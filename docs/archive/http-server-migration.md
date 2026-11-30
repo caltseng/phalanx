@@ -1,4 +1,4 @@
-> **Archived history - not current operating instructions.** Use the [current server guide](../../server/README.md) and [release procedure](../go-server-release.md).
+> **Archived history - not current operating instructions.**
 
 # HTTP server migration: compatibility and architecture specification
 
