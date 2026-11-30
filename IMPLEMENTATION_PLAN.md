@@ -13,6 +13,11 @@ and [operating guide](docs/direct-path.md). Source delivery does not establish i
 package, retained-session or live-service adoption; follow [deployment authority and
 verification](docs/deployment.md#standing-authority-for-compatible-upgrades).
 
+**Language decision:** the HTTP server is Go; Python clients and offline admin remain
+supported ([decision 98](docs/decisions.md)). PH-25's full-stack port proposal is retired,
+not remaining integration work. Use the [runtime decision](docs/python-server-deprecation.md)
+and [Go release procedure](docs/go-server-release.md); source delivery is not live adoption.
+
 ## Remaining v1 integration work
 
 Stage 2 remains open until PH-V1b and PH-V1c pass with `main` CI green
@@ -75,4 +80,3 @@ retired relay/slot/journal terminology.
 | **PH-22 Support multi-device execution** | Local execution/envelope acceptance; roadmap stage 5 | Validate cross-machine claims, checkpoint portability, routing, GitHub-write reconciliation and device loss with work in flight. This is P2, not an alternative current local execution path. |
 | **PH-23 Support alternate runtimes** | Native execution/envelope acceptance; roadmap stage 5 | Verify runtime-native visible-session capabilities for additional runtimes as needed, preserving the shared direct stage/recovery contract. Do not reintroduce retired bridge adapters. |
 | **PH-24 Add campaigns** | Dependency/envelope acceptance; roadmap stage 5 | Group items under a goal; propose parallel/dependent work and revisit after verified check-ins or steering. Preserve history and use versioned work-item operations. |
-| **PH-25 Port to TypeScript on Node.js** | After v1 polish; prefer before PH-20 | Port in separately reviewable layers: transition/test fidelity spike, shared models/state machine, server against HTTP contract tests, then direct Captain/writer/reconciler clients and CLI. Preserve API/SQLite boundaries and lifecycle; no relay or Captain CLI scheduler. Use Python test cases as acceptance, keep Python releasable, and pass the v1 muster before replacing it. |
