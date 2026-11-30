@@ -172,13 +172,13 @@ No new scheduler/watchdog/polling framework, quota or blanket serialization.
 
 ## PR title convention
 
-Each publication/delivery/status pass reads current title, `isDraft`, status/flags: use
-`[Blocked] ` for input waits/substantive blockers (failed checks, conflicts, actionable
-requested changes), else `[WIP] ` for drafts, else none.
-Strip only repeated leading `[WIP]`/`[Blocked]` tags case-insensitively plus whitespace; preserve everything else;
-edit only differences. Pending CI/reviews/informational flags alone are not blockers.
-Before questions best-effort mark blocked; after replies recompute. Report title errors via
-progress and retry next pass; cosmetic failure never blocks stages or changes delivery gates.
+Read title, `isDraft` and status/flags each publication/delivery/status pass: use `[Blocked] `
+for input waits/substantive blockers (failed checks, conflicts, actionable requested changes); otherwise `[WIP] `
+for drafts, else none. Pending CI/reviews/informational flags alone are not blockers.
+Replace only repeated leading `[WIP]`/`[Blocked]` tags (case-insensitive) and whitespace;
+preserve the rest, editing only differences.
+Best-effort mark blocked before questions; recompute after replies. Report errors via progress,
+retry next pass; cosmetic failures never block stages or change delivery gates.
 
 ## Stage results
 

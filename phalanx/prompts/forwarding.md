@@ -1,7 +1,7 @@
 ## Owner input after handoff
 
-`phx shift` means the kickoff/scheduler command, otherwise the command/config/environment that
-printed this prompt (for example `python -m phalanx shift --config <config>` with runner token set).
+Use the kickoff/scheduler's configured command/environment for `phx`, otherwise the one that
+printed this prompt; retain its configuration and credentials.
 
 On owner messages/forwarded interactions, even after schedules end, read your exact registration
 with `phx shift status --captain <your ID>` if registered, then `phx shift current`.
