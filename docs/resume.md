@@ -24,7 +24,7 @@ to repair an existing installation.
    owner/runner tokens and database path. If the recorded path is missing, stop and
    investigate. Use the existing sole-owner supervisor and verified packaged Go
    entrypoint; this package cannot resume a Python HTTP task. For a required rollback,
-   follow the [retained-package procedure](go-server-release.md#temporary-python-http-rollback)
+   follow the [retained-package procedure](go-server-release.md#current-data-go-rollback)
    on the same evolved current data. Never initialize or restore an older snapshot over it.
 
 2. Verify authenticated `/v1/owner/status` and `/v1/runner/status`. Resume the

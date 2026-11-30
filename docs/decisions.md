@@ -16,6 +16,8 @@ makes them. Worker questions it answers are also recorded on the item as `answer
 **Historical mechanisms:** PH-DS5 has removed the prior transport, scheduler, reservation,
 PR-stage executor and client SQLite journal implementations. Earlier rows remain as decision
 history, not operating instructions.
+The [HTTP migration archive](archive/README.md) preserves the Python-era stack
+and transition evidence; row 11's FastAPI/Uvicorn extra is retired.
 Both removals shipped in [#209](https://github.com/caltseng/phalanx/pull/209) and
 [#214](https://github.com/caltseng/phalanx/pull/214); the standalone API/Scribe server
 was not the relay and remains. Use the [implementation map](architecture.md) for
@@ -145,7 +147,7 @@ On 2026-11-27 the owner explicitly accepted two separate choices, recorded as
 `answered_by: owner`, execution `22f0004de8634d7b9aa8523aa3c62d77`, reply **v12**:
 eight exact malformed pre-handler native Go rejections and separately the exact
 valid `http-1.0-without-host` response protocol/Connection behavior.
-The [named expectation table and limits](http-server-migration.md#411-separately-approved-named-transport-changes)
+The [named expectation table and limits](archive/http-server-migration.md#411-separately-approved-named-transport-changes)
 and request-SHA-bound `server/conformance/framework.py` define their complete
 scope. P0/D0 agree; this is an explicit transport requirement change, not a
 Captain P0-bug classification or blanket compatibility waiver. Preserve raw
@@ -213,7 +215,7 @@ its broader scope. This changes neither operating authority nor deployment state
 
 ## HTTP migration historical evidence
 
-This is historical source evidence from the original [HTTP migration draft](http-server-migration.md#23-historical-provenance-relevant-to-the-port), not a new decision or implementation/deployment approval. The original report's section 2.3 table is preserved here unchanged so historical PR references remain in the repository's decision log.
+This is historical source evidence from the original [HTTP migration draft](archive/http-server-migration.md#23-historical-provenance-relevant-to-the-port), not a new decision or implementation/deployment approval. The original report's section 2.3 table is preserved here unchanged so historical PR references remain in the repository's decision log.
 
 | Pin | What it proves; how used |
 | --- | --- |

@@ -1,6 +1,8 @@
+> **Archived history - not current operating instructions.**
+
 # HTTP server migration: compatibility and architecture specification
 
-**Current implementation pointer:** the [packaged Go server](../server/README.md)
+**Current implementation pointer:** the [packaged Go server](../../server/README.md)
 is now the only supported repository HTTP runtime. Python HTTP is
 [removed; rollback uses a verified previous Go package](python-server-deprecation.md).
 Python CLI/reconciler/admin and Scribe remain supported. The original report status,
@@ -9,7 +11,7 @@ that Go is unimplemented, blanket parity approval or a live cutover receipt.
 The deprecation guide records the independent audit's exact heads/G1-G4 findings
 and subsequent integrated remediation separately from this original report.
 The historical conformance harness/commands below are retired and available only
-at their recorded Git revisions; use [the current release guide](go-server-release.md).
+at their recorded Git revisions; use [the current release guide](../go-server-release.md).
 
 **Status: substantial draft for collaborative owner review, not authorization to implement or deploy.**
 
@@ -21,7 +23,7 @@ Prepared 2026-11-26 for Phalanx item `e9eec24973954316938ca68aef79a0f2`, executi
 
 **Separately authorized foundation:** the first disposable implementation slice
 and its executable P0/D0 conformance boundary are documented in
-[the compatibility archive](../server/COMPATIBILITY.md). The historical proposal/review text below
+[the compatibility archive](go-server-compatibility.md). The historical proposal/review text below
 is preserved as provenance. Partial routes and synthetic slice proofs do not
 authorize production cutover or establish complete API/package rollback parity.
 
@@ -64,7 +66,7 @@ Read-only remote-main pinning changed no checkout. Evidence/test activity used t
 
 ### 2.3 Historical provenance relevant to the port
 
-The complete original pin/evidence table is retained in the [decision log's HTTP migration historical evidence](decisions.md#http-migration-historical-evidence). Repository documentation keeps PR history in that historical log, not in operating/design guidance. This relocation preserves every original row and its attribution; it is not a new owner decision.
+The complete original pin/evidence table is retained in the [decision log's HTTP migration historical evidence](../decisions.md#http-migration-historical-evidence). Repository documentation keeps PR history in that historical log, not in operating/design guidance. This relocation preserves every original row and its attribution; it is not a new owner decision.
 
 These are local repository history pins, not deployment receipts or new permissions. Historical PH-19/PH-DS5 numbers and decision 87's unmatched claim mix are not a Go baseline. Measure an identical manifest and successful-claim mix before drawing a performance conclusion.
 
@@ -113,7 +115,7 @@ There is no second production writer. Test two services only on separate isolate
 The owner explicitly accepted two separate choices in execution
 `22f0004de8634d7b9aa8523aa3c62d77`, reply **v12**, 2026-11-27.
 These amend only the exact named requests in
-[`framework.py`](../server/conformance/framework.py), whose approved expectations
+[`framework.py`](https://github.com/caltseng/phalanx/blob/e6e8cba9a8d79234936ac632d973ce74305dfdd0/server/conformance/framework.py), whose approved expectations
 bind each request's SHA-256. P0 and D0 agree; these are **not P0-bug exceptions**.
 All predecision raw evidence and immutable source/runtime pins remain unchanged.
 
@@ -166,7 +168,7 @@ and new-input versus buffered-prefix distinctions. It does not waive parity,
 permit a replacement parser or add a global header cap/deadline. Adoption
 requires original stream/body/disconnect/drain/typed-state regressions,
 independent exact-final-head review and fresh required CI. The
-[production regression](../server/COMPATIBILITY.md#deployment-retirement-and-incomplete-header-regression)
+[production regression](go-server-compatibility.md#deployment-retirement-and-incomplete-header-regression)
 retains the original failing evidence and measured complete/incomplete boundary.
 
 The same execution's owner reply **v11** separately authorizes bounded owned

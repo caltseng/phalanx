@@ -21,11 +21,10 @@ guidance; it never silently changes engine or restores Python HTTP. An explicit 
 override does not rewrite the saved configuration.
 These options apply only to `server`; the reconciler remains Python.
 
-Existing configs with only `host`/`port` remain readable, but now select Go when no
-engine is specified. Before upgrading a Python supervisor's package, its owner must
-complete the [reviewed Go adoption](go-server-release.md). Subsequent rollback uses
-a verified previous Go package on compatible current data;
-the upgrade does not edit its command/task. See [deprecation and rollback](python-server-deprecation.md).
+Existing configs with only `host`/`port` remain readable and select Go when no
+engine is specified. The service owner follows the [release procedure](go-server-release.md)
+for explicit package selection, upgrades and current-data rollback; upgrading
+does not edit its command/task.
 
 ## Direct muster discovery and status
 
