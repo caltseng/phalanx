@@ -84,66 +84,46 @@ Publication may proceed with auto-merge off while gates remain outstanding. Ques
 dependencies and retries preserve context; failure and cancellation reports retain partial
 results and recovery information. Every closed execution records a verified PR or stored report.
 
-## Quickstart: new install
+## Quickstart: local source preview
 
-Use the packaged **Go HTTP server** with the Python CLI, Captain/writer clients,
-reconciler and offline server-host admin. Follow the [release procedure](docs/go-server-release.md)
-for operator-owned upgrades and current-data rollback; repository changes do not
-change a live installation.
-
-Use CPython 3.12 or later (3.14 for deployment/admin), Git, a verified
-[Go server package](docs/go-server-release.md), and a runtime with native visible
-sessions. From the repository root in PowerShell:
+Use CPython 3.14, Git and Go 1.27.4 (see [server/go.mod](server/go.mod)).
+From a clean checkout's root in PowerShell, install the Python client/admin tooling:
 
 ```powershell
 py -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.lock -e .
+.\.venv\Scripts\python.exe -m pip install -r requirements.lock -e .
 ```
 
-For reproducible setup, [deployment tooling](docs/deployment.md) creates credential-free
-templates with `python -m phalanx deploy init` under a new `~/.phalanx_muster` directory
-by default. Configure credentials, the charter, runtime workspace, repository mappings and
-prepared checks environments before starting its foreground service entrypoints.
-
-For a manual **new** install, generate and privately store the owner and runner tokens
-once. Start the API with a new database:
+In a **fresh shell with no existing Phalanx configuration**, build and run a disposable
+Go server using the checked-in Scribe assets. Each run creates a new temporary directory,
+database and process-local credentials; this is not an installation or an upgrade:
 
 ```powershell
-$env:PHALANX_OWNER_TOKEN = python -c "import secrets; print(secrets.token_urlsafe(32))"
-$env:PHALANX_RUNNER_TOKEN = python -c "import secrets; print(secrets.token_urlsafe(32))"
-$env:PHALANX_DB = Join-Path $HOME ".phalanx_muster\db\phalanx.sqlite3"
+$preview = Join-Path ([System.IO.Path]::GetTempPath()) ("phalanx-preview-" + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $preview | Out-Null
+go -C server build -trimpath -buildvcs=false -o "$preview\phalanx-server.exe" ./cmd/phalanx-server
+if ($LASTEXITCODE -ne 0) { throw "Go build failed" }
+$env:PHALANX_OWNER_TOKEN = .\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(32))"
+$env:PHALANX_RUNNER_TOKEN = .\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(32))"
+$env:PHALANX_DB = Join-Path $preview "phalanx.sqlite3"
 $env:PHALANX_LOCAL_BOARD = "1"
-python -m phalanx server initialize
-& "C:\packages\reviewed\phalanx-server.exe" --host 127.0.0.1 --port 8000 --assets "C:\packages\reviewed\assets"
+.\.venv\Scripts\python.exe -m phalanx server initialize
+if ($LASTEXITCODE -ne 0) { throw "Database initialization failed" }
+& "$preview\phalanx-server.exe" --host 127.0.0.1 --port 8000 --assets "$PWD\phalanx\static"
 ```
 
-Replace the example package path with the verified extracted package. Initialization
-is a new-store-only offline admin operation, not a Python HTTP launch or a migration;
-it refuses existing data. For supervised operation use `deploy run` with `server.go_binary`
-or `--go-binary` as described in [deployment](docs/deployment.md).
-Record the database path, package revision/digest, API URL and credential locations in a private runbook.
-From a second shell with the same environment activated and stored owner token set:
+Port 8000 must be unused; do not stop an existing server to make room.
+From a second PowerShell shell, verify health:
 
 ```powershell
 Invoke-RestMethod http://127.0.0.1:8000/health
-python -m phalanx register example https://github.com/example/project.git
-python -m phalanx intake example "Review the test coverage" --target report --key test-coverage-1
-python -m phalanx intake example "Add regression tests for the parser" --key parser-tests-1
 ```
 
-Open `http://127.0.0.1:8000/operator/` to view and create work on the explicitly enabled,
-directly accessed loopback-only board. `/v1` writes still require bearer credentials.
-Leave local-board mode off behind proxies/tunnels or on hosted servers; read
-[local-board security](docs/work-items.md#operator-work-board) before enabling it.
-
-To execute work, follow [Install Phalanx](docs/install.md) and [Direct path](docs/direct-path.md):
-configure runner and GitHub observation tokens, reconciler mappings and validation policy,
-then start `python -m phalanx reconcile`. Prepare the shift config, charter, shared worktrees
-workspace and per-repository `checks_environment`. Obtain native Captain instructions with
-`python -m phalanx shift prompt captain`, then attach Captain and keeper schedules through
-the runtime. The install guide covers macOS/Linux setup and
-[one-time owner-granted repository trust](docs/install.md#grant-repository-trust-once).
+Open `http://127.0.0.1:8000/operator/` directly, never through a proxy or tunnel
+([local-board security](docs/work-items.md#operator-work-board)). Stop with Ctrl+C;
+close the preview shell to discard its credentials. The disposable data stays in `$preview`.
+For a durable install, macOS/Linux setup, verified packages and executing agent work,
+follow [Install Phalanx](docs/install.md). Existing installations use the resume guide below.
 
 ## Resume an existing install
 
@@ -160,6 +140,8 @@ checks and shared fixtures, use [Develop Phalanx](docs/development.md).
 
 - [Install Phalanx](docs/install.md): first-time setup, credentials and repository trust.
 - [Deployment tooling](docs/deployment.md): templates, service ownership and reviewed rollout.
+- [Windows API supervision](docs/windows-api-supervisor.md): opt-in foreground ownership and stop receipts.
+- [Go server releases](docs/go-server-release.md): package verification, cutover and current-data rollback.
 - [Resume an existing install](docs/resume.md): restart order and existing-state recovery.
 - [Configuration](docs/configuration.md): environment, muster discovery, capacity and reconciler settings.
 - [Work items](docs/work-items.md): intake, issue import, questions and the operator board.
@@ -177,6 +159,7 @@ checks and shared fixtures, use [Develop Phalanx](docs/development.md).
 - [Dashboard](DASHBOARD.md): Scribe design and interaction reference.
 
 Design references: [spec](SPEC.md), [state machine](STATE_MACHINE.md),
-[roadmap](ROADMAP.md), [implementation plan](IMPLEMENTATION_PLAN.md) and
-[pilot reports](docs/pilots/). Open [state-machine.html](state-machine.html) locally for
-the hand-maintained lifecycle diagram.
+[roadmap](ROADMAP.md) and [implementation plan](IMPLEMENTATION_PLAN.md).
+Historical [pilot reports](docs/pilots/) and the [HTTP migration archive](docs/archive/README.md)
+are evidence, not current setup instructions. Open [state-machine.html](state-machine.html)
+locally for the hand-maintained lifecycle diagram.

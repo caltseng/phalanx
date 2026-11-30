@@ -33,15 +33,13 @@ CLI/Captain/writer/reconciler and offline admin. Install Python tooling below an
 Go package with its unchanged `assets` beside the binary. Record both revisions/digests.
 Repository defaults do not prove an existing installation runs that engine.
 
-Use CPython 3.14 for deployment and pilot runs. Phalanx supports CPython 3.12 and later. The CLI, native sessions and reconciler run on Windows, macOS and Linux; CI tests all three. From the repository root in PowerShell on Windows:
-
-```powershell
-py -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.lock -e .
-```
-
-Or in a POSIX shell on macOS or Linux:
+Use CPython 3.14 for deployment and pilot runs. Phalanx supports CPython 3.12 and later.
+The CLI, native sessions and reconciler run on Windows, macOS and Linux; CI tests all three.
+For Windows Python setup, use the first code block in the
+[README quickstart](../README.md#quickstart-local-source-preview), then activate with
+`.\.venv\Scripts\Activate.ps1`. The rest of that quickstart is a disposable source preview,
+not part of this durable package installation; continue below with stored credentials.
+In a POSIX shell on macOS or Linux, install the Python tooling from the repository root:
 
 ```sh
 python3 -m venv .venv

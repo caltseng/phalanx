@@ -6,13 +6,17 @@ This is the order of the big steps. Each stage links to the specs that define it
 polished and running smoothly (decision 51). Decision 57 explicitly allows the local
 dashboard during stage 2; hosting/sign-in remain later work.
 
+The HTTP runtime is Go, with Python clients and offline admin retained
+([decision 98](docs/decisions.md)). PH-25's full-stack port proposal is retired;
+it is not a hosting prerequisite or future roadmap stage.
+
 | Stage | Goal | Defined in | Plan rows | Status |
 | --- | --- | --- | --- | --- |
 | **1. v1 local release** | One person runs a large queue with many concurrent workers on one machine, from dispatch through a verified PR or stored report, recovering from restarts without duplicate work. | [SPEC.md](SPEC.md), [STATE_MACHINE.md](STATE_MACHINE.md) | Every row up to PH-V1, plus PH-19c | **Done**: PH-V1 accepted and PH-19c delivered; historical evidence is in [decisions](docs/decisions.md). |
 | **2. v1 polished and running smoothly** | Phalanx delivers its own backlog through the direct muster with the owner only watching. **Done when** PH-V1b and PH-V1c pass and `main` CI stays green throughout (decision 53). Fix blocking findings first; send other work to the backlog. Both PH-DS5 removals are delivered; this does not certify remaining live acceptance cases. | [SPEC.md](SPEC.md), [direct pilot evidence](docs/pilots/direct-sessions.md) | PH-V1a, PH-V1b, PH-V1c, PH-DS4/5, PH-26 (report required; code optional and only if simple) | **In progress** |
 | **3. Hosted for one user** | Run the same server on the internet over HTTPS. The owner signs in with Google, then watches and acts on work from anywhere. | [SPEC.md](SPEC.md#operator-view), [DASHBOARD.md](DASHBOARD.md) phases D1 and D2 | PH-20, PH-27, PH-29, PH-30, PH-21 | After stage 2, except PH-29's local parts, which run during stage 2 (decision 57). PH-27 remains paused. |
 | **4. Many users** | Other people and teams use one hosted server, each in their own workspace with roles, their own runners and their own Git credentials. | [SPEC.md](SPEC.md#users-and-workspaces), [DASHBOARD.md](DASHBOARD.md) | PH-28, PH-31 | After stage 3 |
-| **5. Wider reach** | More machines, more runtimes, larger goals, and a port decision. | [SPEC.md](SPEC.md) | PH-22, PH-23, PH-24, PH-25 | Unordered, after stage 2 |
+| **5. Wider reach** | More machines, more runtimes and larger goals. | [SPEC.md](SPEC.md) | PH-22, PH-23, PH-24 | Unordered, after stage 2 |
 
 Rules for every stage:
 
