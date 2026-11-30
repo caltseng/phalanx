@@ -29,14 +29,28 @@ The CLI, Captain/writer clients and reconciler support Windows, macOS and Linux.
 Each operator supplies their own identities, credentials, paths and repository mappings;
 configured identity verification and ownership checks still apply.
 
+### In your agent app
+
+Phalanx works **inside your agent tooling**, not as a separate headless agent service.
+For example, in the GitHub Copilot or Codex apps, the Captain chat and its delegated
+writer sessions are native sessions in the app. You can switch to them, see their work
+and steer them when necessary, just as you would a coding chat you started yourself.
+Captain coordination and delegation use the runtime's native session tools, keeping
+the app's conversation, visibility and steering experience rather than replacing it.
+
+Scribe complements these chats with a durable work board; it does not replace the
+agent app. The backend tracks work across sessions, while the sessions themselves
+run in your configured runtime on an execution host with the required checkouts.
+
 ## Architecture and lifecycle
 
 | Component | Responsibility |
 | --- | --- |
-| **HTTP API and SQLite** | Authenticated, durable work state, fenced attempts, questions, history and verified outputs. |
-| **Scribe** | Work board at `/operator/`: intake, timelines, questions, flags and dispatch settings. |
-| **Captain chat** | Reads the charter and runtime inventory, prepares worktrees, registers writers and coordinates recovery. |
-| **Writer session** | Implements, checks, self-reviews, publishes and fixes its primary PR through delivery. |
+| **Backend: HTTP API and SQLite** | Authenticated, durable storage for work state, fenced attempts, questions, history and verified outputs; only the server writes queue state. |
+| **Scribe dashboard** | Browser work board at `/operator/`: create work, follow timelines, answer questions and inspect flags and dispatch settings. |
+| **Local Captain chat** | Native session in your agent runtime that reads the charter and runtime inventory, prepares worktrees, registers writers and coordinates recovery. |
+| **Writer sessions** | Visible, steerable native sessions that implement, check, self-review, publish and fix their primary PR through delivery. |
+| **Execution host** | Holds local checkouts, isolated item worktrees, prepared checks environments and private Git and scoped writer credentials. |
 | **GitHub reconciler** | Independently observes GitHub and runs trusted local checks; the API derives flags and verifies delivery. |
 | **Runtime keeper** | Uses native schedules and session tools to start a Captain when needed, preserving existing writers. |
 
@@ -46,6 +60,12 @@ Operator-owned Building and Total limits apply across Captains and repositories,
 waiting writers retaining Total. See [configuration](docs/configuration.md) for capacity
 settings and [architecture](docs/architecture.md) for code ownership, diagrams and recovery
 boundaries. Hosted operation requires HTTPS, persistent storage, authentication and backups.
+
+**Multi-device aspiration:** host the backend so the same durable work queue and
+dashboard can be accessed across devices, while Captain and writer sessions remain
+in each device's agent runtime and credentials stay on its execution host. The API
+boundary is designed for hosting, but the supported starting point is a local server;
+multi-device execution and handoff remain roadmap work, not a current capability.
 
 PR work follows `development -> self_review -> publication -> delivery`, with review
 bound to the candidate commit. Publication records one primary PR; it is not completion.
