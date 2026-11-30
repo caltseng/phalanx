@@ -66,7 +66,7 @@ def package(binary, output):
                 "build_flags": ["-trimpath", "-buildvcs=false", "-ldflags=-X main.revision=" + revision],
                 "clients": "unchanged Python CLI/reconciler and canonical Scribe",
                 "deployment": "Go-only HTTP runtime; operator-owned adoption; "
-                              "rollback uses a separately retained known-good package"}
+                              "rollback uses a verified previous Go package on current compatible data"}
     files["manifest.json"] = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode()
     output = output.resolve()
     if output.is_relative_to(ROOT):

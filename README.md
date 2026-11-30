@@ -88,7 +88,7 @@ results and recovery information. Every closed execution records a verified PR o
 
 The packaged **Go HTTP server is the only supported HTTP runtime**. The Python HTTP
 implementation has been [removed](docs/python-server-deprecation.md); rollback uses a
-separately retained known-good package, never an old data snapshot.
+verified previous Go package on current compatible data, never an old data snapshot.
 Python CLI, Captain/writer clients, reconciler and server-host admin remain supported;
 Scribe assets are unchanged. Repository defaults do not change any live installation.
 

@@ -13,7 +13,25 @@ import unittest
 from unittest.mock import Mock, patch
 
 from phalanx import windows_supervisor as w
+from test_bootstrap import ServerFixture
 from timing import WAIT_SECONDS
+import windows_supervisor_rehearsal as rehearsal
+
+
+class RehearsalFixtureTest(ServerFixture, unittest.TestCase):
+    def test_native_seed_and_original_key_replay_need_no_historical_source(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        database = rehearsal.fresh(root / "owned")
+        server = self.start_server(database)
+        accepted, body, headers = rehearsal.mutation(self.url, "native-rehearsal", "Synthetic work")
+        self.assertEqual(accepted["status"], 201, accepted)
+        identities = rehearsal.durable_identities(database)
+        receipts = rehearsal.receipt_rows(database)
+        self.stop_server(server)
+        self.start_server(database)
+        self.assertEqual(rehearsal.wire(self.url, "POST", "/v1/items", headers, body), accepted)
+        self.assertEqual(rehearsal.durable_identities(database), identities)
+        self.assertEqual(rehearsal.receipt_rows(database), receipts)
 
 
 class PublicationTest(unittest.TestCase):

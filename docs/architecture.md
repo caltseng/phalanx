@@ -14,12 +14,12 @@ Historical decisions and pilot
 results referring to them are not instructions for a second execution path.
 
 The [native Go server](../server/README.md) implements the public
-HTTP/application/schema26 SQLite families with pinned P0/D0 conformance fixtures.
+HTTP/application/schema26 SQLite families with native Go regression vectors.
 Its [versioned entrypoint and existing launch adapter](go-server-release.md) are the
 repository default, not proof of any installation's live engine/revision.
-Python HTTP is removed; rollback uses a separate retained known-good package. Python clients,
+Python HTTP is removed; rollback uses a verified previous Go package on current data. Python clients,
 reconciler and admin remain supported; [removal boundaries](python-server-deprecation.md)
-retain shared domain/model/schema and historical oracle dependencies.
+retain shared domain/model/schema dependencies, not a runnable historical oracle.
 Its immutable-source/raw-wire/current-data evidence and
 [owner-approved named transport limits](http-server-migration.md#411-separately-approved-named-transport-changes)
 remain separate from exact-head review, required CI and installation adoption.
@@ -33,7 +33,7 @@ remain separate from exact-head review, required CI and installation adoption.
 | `server/internal/instancelock` | Database-adjacent sole-instance lock |
 | `server/cmd/phalanx-server`, `server/package.py`, `phalanx/deployment.py` | Versioned server-only binary/assets and explicit existing-supervisor engine selection; no live adoption or client replacement |
 | `phalanx/windows_supervisor.py`, `phalanx/windows_task.ps1` | Opt-in same-task foreground Windows Job containment, retained-native-handle exact-task stop and exclusion receipts; no uninstrumented live-tree adoption or task mutation; [operator boundary](windows-api-supervisor.md) |
-| `server/cmd/conformance-*`, `server/conformance` | Disposable-only fixture adapters, pinned Python oracles, raw wire/typed-store differential and package-only current-data rehearsal; no runtime Python proxy |
+| `server/release.py`, `tests/windows_supervisor_rehearsal.py` | Verified Go package regressions and isolated Windows ownership/restart proof; no historical source exports or Python HTTP oracle |
 
 Application display and scouting use native Go whitespace and case handling;
 Python-only ASCII information separators and special case aliases are not emulated.

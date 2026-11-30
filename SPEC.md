@@ -16,7 +16,7 @@ and deployment boundaries. The relay's removal did not remove the HTTP API or Sc
 
 The only supported HTTP runtime is the versioned Go server; the Python HTTP
 implementation is removed. Historical compatibility evidence and separately retained
-known-good rollback packages remain immutable.
+known-good Go rollback packages remain immutable.
 Python CLI/Captain/writer/reconciler, shared domain models, offline server admin and
 Scribe assets remain supported. See [the deprecation perimeter](docs/python-server-deprecation.md).
 Repository defaults are not evidence of live adoption. No setup command rewrites
@@ -24,7 +24,8 @@ existing configuration, tasks, credentials or data. `deploy run` resolves an exp
 CLI engine first, then saved `server.engine`, then Go; a missing verified Go binary
 fails visibly, never falls back to Python. Existing Python commands/configurations
 fail with migration guidance until the operator explicitly selects a verified Go
-package or uses a separately retained known-good package. Go opens only an existing supported store;
+package. Rollback uses a verified previous Go package on compatible current data;
+Python HTTP rollback is unsupported. Go opens only an existing supported store;
 `server initialize` exclusively creates a new canonical database under the shared
 service lock without starting an HTTP server or modifying an existing file.
 

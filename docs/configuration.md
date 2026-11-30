@@ -23,8 +23,8 @@ These options apply only to `server`; the reconciler remains Python.
 
 Existing configs with only `host`/`port` remain readable, but now select Go when no
 engine is specified. Before upgrading a Python supervisor's package, its owner must
-complete the [reviewed Go adoption](go-server-release.md) or keep the separate known-good
-package for coordinated rollback;
+complete the [reviewed Go adoption](go-server-release.md). Subsequent rollback uses
+a verified previous Go package on compatible current data;
 the upgrade does not edit its command/task. See [deprecation and rollback](python-server-deprecation.md).
 
 ## Direct muster discovery and status
