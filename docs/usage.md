@@ -26,6 +26,9 @@ has no separate multi-account/workspace grant model. Native tools must also auth
 to that exact session in the caller's account/backend. `account` is an opaque source-account
 partition label, not a credential and not proof of provider access.
 
+The clients transport the snapshot JSON object unchanged; the Go API validates its
+allowlisted fields, measurements, and observation window.
+
 In the Copilot App, resolve the actual native identity with the supported session metadata
 tool, then compare it with `work status`'s confirmed `writer.session_id`. For a recent,
 newly created item-exclusive session, use the App's **read-only `session_store_sql` tool** with

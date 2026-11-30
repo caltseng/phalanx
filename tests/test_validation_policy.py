@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 from phalanx.local_checks import LocalCheck, run_check
 from phalanx.validation import CheckKind, PreCheck, PreOutcome, RequiredCheck
 from phalanx.validation_policy import (
-    PublishedValidationPolicy, ValidationPolicyError, load_validation_policy,
+    ValidationPolicyError, load_validation_policy,
 )
 
 
@@ -45,8 +45,8 @@ class ValidationPolicyTests(unittest.TestCase):
         self.assertEqual(policy.draft_checks, (
             RequiredCheck("draft-build", CheckKind.CHECK_RUN, 42, True, True),
         ))
-        self.assertIsInstance(policy.ready, PublishedValidationPolicy)
-        self.assertEqual(asdict(policy.ready.required[0]), {
+        self.assertIs(type(policy.ready_checks[0]), RequiredCheck)
+        self.assertEqual(asdict(policy.ready_checks[0]), {
             "name": "deploy-smoke", "kind": CheckKind.CHECK_RUN, "app_id": None,
             "use_merge_sha": False, "require_execution": True,
         })
@@ -83,10 +83,10 @@ class ValidationPolicyTests(unittest.TestCase):
 
     def test_unavailable_policy_never_becomes_explicit_empty(self):
         empty = self.load()
-        self.assertEqual((empty.local_checks, empty.draft_checks, empty.ready.required), ((), (), ()))
+        self.assertEqual((empty.local_checks, empty.draft_checks, empty.ready_checks), ((), (), ()))
         unavailable = self.load(dict.fromkeys(self.repo))
         self.assertEqual((unavailable.local_checks, unavailable.draft_checks,
-                          unavailable.ready.required), (None, None, None))
+                          unavailable.ready_checks), (None, None, None))
         with self.assertRaisesRegex(ValidationPolicyError, "No validation policy"):
             load_validation_policy(self.path, "unregistered")
         self.path.unlink()
@@ -116,6 +116,7 @@ class ValidationPolicyTests(unittest.TestCase):
             {"ready_checks": [{"name": "ci", "kind": "check_run", "use_merge_sha": 1}]},
             {"draft_checks": [{"name": "ci", "kind": "check_run", "require_execution": "true"}]},
             {"ready_checks": [{"name": "ci", "kind": "unknown"}]},
+            {"ready_checks": [{"name": "ci", "kind": "check_run", "allow_skip": True}]},
             {"ready_checks": [{"name": "legacy", "kind": "status", "app_id": 42}]},
             {"ready_checks": [{"name": "preview", "kind": "preview"}]},
             {"preview": {"reader": "checkout.py"}},
@@ -146,7 +147,7 @@ class ValidationPolicyTests(unittest.TestCase):
         policy = self.load({**self.repo, "ready_checks": [
             run, {**run, "app_id": 43}, {"name": "ci", "kind": "status"},
         ]})
-        self.assertEqual(len(policy.ready.required), 3)
+        self.assertEqual(len(policy.ready_checks), 3)
 
     def test_whole_file_is_strict_and_other_repository_cannot_hide_invalid_policy(self):
         for raw in (

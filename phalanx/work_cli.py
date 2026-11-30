@@ -98,9 +98,10 @@ def run_work(args):
     elif args.work_command == "progress":
         result = api("/v1/writer/progress", body={"note": args.note})
     elif args.work_command == "usage":
-        from .usage_models import Snapshot
-        payload = Snapshot.model_validate_json(args.file.read_text(encoding="utf-8"))
-        result = api("/v1/writer/usage", body=payload.model_dump(mode="json"))
+        payload = json.loads(args.file.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict):
+            raise ValueError("The usage file must hold a JSON object")
+        result = api("/v1/writer/usage", body=payload)
     elif args.work_command == "result":
         payload = json.loads(args.file.read_text(encoding="utf-8"))
         if not isinstance(payload, dict):

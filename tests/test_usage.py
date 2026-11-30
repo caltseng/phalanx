@@ -8,7 +8,7 @@ from pathlib import Path
 from secrets import token_urlsafe
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from phalanx import shift, work_cli
 from phalanx.store import read_transaction
@@ -278,6 +278,36 @@ class UsageTest(ServerFixture, unittest.TestCase):
         observed = self.detail()["usage"]["execution"]["tokens"]
         self.assertEqual(observed["input"], 571954)
         self.assertEqual(observed["cache_write"], 63565)
+
+    def test_clients_transport_snapshot_without_adding_defaults_or_normalizing_values(self):
+        snapshot = self.snapshot(tokens={"input": 10})
+        for field in ("model", "credits", "money"):
+            del snapshot[field]
+        path = self.path.parent / "snapshot.json"
+        path.write_text(json.dumps(snapshot), encoding="utf-8")
+        with (patch.object(work_cli, "credential", return_value=(self.url, self.token)),
+              patch.object(work_cli.APIClient, "call", return_value={}) as api,
+              redirect_stdout(StringIO())):
+            work_cli.run_work(Namespace(work_command="usage", file=path))
+        api.assert_called_once_with("/v1/writer/usage", body=snapshot)
+        api = Mock()
+        shift._usage_command(api, Namespace(file=path, captain=self.captain,
+                                           item=self.item, execution=self.execution, writer=self.writer))
+        api.assert_called_once_with(self.coordinator_route(),
+                                    body={"captain_id": self.captain, "snapshot": snapshot})
+
+    def test_clients_reject_non_object_usage_files(self):
+        path = self.path.parent / "snapshot.json"
+        for value in ([], None, "snapshot"):
+            path.write_text(json.dumps(value), encoding="utf-8")
+            with (self.subTest(value=value),
+                  patch.object(work_cli, "credential", return_value=(self.url, self.token)),
+                  patch.object(work_cli.APIClient, "call") as api):
+                with self.assertRaisesRegex(ValueError, "usage file must hold a JSON object"):
+                    work_cli.run_work(Namespace(work_command="usage", file=path))
+                with self.assertRaisesRegex(ValueError, "usage file must hold a JSON object"):
+                    shift._usage_command(api, Namespace(file=path))
+                api.assert_not_called()
 
 
 if __name__ == "__main__":
