@@ -3,6 +3,8 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 from phalanx.store import connect, initialize, write_transaction
 from test_bootstrap import OWNER, RUNNER, ServerFixture
@@ -15,6 +17,17 @@ class DispatchTest(ServerFixture, unittest.TestCase):
         initialize(self.path)
         self.server = self.start_server(self.path)
         self.request("/v1/repositories", OWNER, {"id": "repo", "remote": "https://github.com/e/r.git"})
+
+    def test_settings_method_not_allowed_lists_read_and_write(self):
+        for path in ("/v1/dispatch/settings", "/operator/api/dispatch/settings"):
+            for method in ("POST", "PATCH", "DELETE", "OPTIONS"):
+                with self.subTest(path=path, method=method):
+                    with self.assertRaises(HTTPError) as caught:
+                        urlopen(Request(self.url + path, method=method), timeout=10)
+                    with caught.exception as response:
+                        self.assertEqual(response.code, 405)
+                        self.assertEqual(response.headers["Allow"], "GET, PUT")
+                        self.assertEqual(response.read(), b'{"detail":"Method Not Allowed"}')
 
     def test_capacity_is_owner_controlled_validated_and_persistent(self):
         route = "/v1/dispatch/settings"

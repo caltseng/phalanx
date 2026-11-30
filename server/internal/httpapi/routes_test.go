@@ -183,10 +183,10 @@ func TestRouteOriginMatrix(t *testing.T) {
 func TestRouteMethodWireBytes(t *testing.T) {
 	tests := []struct{ path, allow string }{
 		{"/health", "GET"}, {"/v1/flags", "PUT"}, {"/v1/captains", "POST"},
-		{"/v1/repositories", "POST"}, {"/v1/dispatch/settings", "GET"},
+		{"/v1/repositories", "POST"}, {"/v1/dispatch/settings", "GET, PUT"},
 		{"/v1/session-archives", "GET"}, {"/v1/captains/id", "PUT"},
 		{"/v1/items/id/title", "GET"}, {"/v1/items/id/executions/execution/writer", "POST"},
-		{"/operator/api/dispatch/settings", "GET"}, {"/docs", "GET, HEAD"},
+		{"/operator/api/dispatch/settings", "GET, PUT"}, {"/docs", "GET, HEAD"},
 		{"/operator/assets/app.js", "GET, HEAD"}, {"/operator/queue", "GET"},
 	}
 	for _, tt := range tests {
@@ -198,6 +198,29 @@ func TestRouteMethodWireBytes(t *testing.T) {
 				response.Header().Get("Content-Type") != "application/json" ||
 				response.Body.String() != `{"detail":"Method Not Allowed"}` {
 				t.Fatalf("method response changed: %d %v %s", response.Code, response.Header(), response.Body.String())
+			}
+		})
+	}
+}
+
+func TestDispatchMethodAllowUsesRegisteredMethods(t *testing.T) {
+	for _, path := range []string{"/v1/dispatch/settings", "/operator/api/dispatch/settings"} {
+		t.Run(path, func(t *testing.T) {
+			for _, method := range []string{"POST", "PATCH", "DELETE", "HEAD", "OPTIONS"} {
+				response := httptest.NewRecorder()
+				(&Handler{}).ServeHTTP(response, httptest.NewRequest(method, path, nil))
+				if response.Code != 405 || response.Header().Get("Allow") != "GET, PUT" {
+					t.Fatalf("%s: %d %v", method, response.Code, response.Header())
+				}
+			}
+			target, _ := match(path, "PUT")
+			original := target.method
+			t.Cleanup(func() { target.method = original })
+			target.method = "PATCH"
+			response := httptest.NewRecorder()
+			(&Handler{}).ServeHTTP(response, httptest.NewRequest("PUT", path, nil))
+			if response.Code != 405 || response.Header().Get("Allow") != "GET, PATCH" {
+				t.Fatalf("Allow did not follow route table: %d %v", response.Code, response.Header())
 			}
 		})
 	}
