@@ -236,9 +236,11 @@ func (s *Store) Read(ctx context.Context, perform func(*Tx) error) (result error
 	if err != nil {
 		return err
 	}
+	// DELETE journal readers retain a shared lock until transaction cleanup.
+	// Keep their admission for that lifetime, not just snapshot acquisition.
+	defer release()
 	conn, close, err := s.connection(ctx, "ro")
 	if err != nil {
-		release()
 		return err
 	}
 	defer func() {
@@ -247,7 +249,6 @@ func (s *Store) Read(ctx context.Context, perform func(*Tx) error) (result error
 		}
 	}()
 	if err = begin(ctx, conn, "BEGIN"); err != nil {
-		release()
 		return err
 	}
 	committed := false
@@ -263,7 +264,6 @@ func (s *Store) Read(ctx context.Context, perform func(*Tx) error) (result error
 	if err == sql.ErrNoRows {
 		err = nil
 	}
-	release()
 	if err != nil {
 		return err
 	}

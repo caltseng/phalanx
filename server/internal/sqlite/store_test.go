@@ -349,6 +349,53 @@ func TestBusyBeginBoundAndCommitRollback(t *testing.T) {
 	}
 }
 
+func TestOwnReadSnapshotCannotRollBackConcurrentWrite(t *testing.T) {
+	store := fixture(t)
+	ctx := context.Background()
+	started := make(chan struct{})
+	readDone := make(chan error, 1)
+	go func() {
+		readDone <- store.Read(ctx, func(tx *Tx) error {
+			var before, after int
+			if err := tx.conn.QueryRowContext(ctx, "SELECT count(*) FROM parent").Scan(&before); err != nil {
+				return err
+			}
+			close(started)
+			time.Sleep(time.Duration(BusyTimeoutMS+250) * time.Millisecond)
+			if err := tx.conn.QueryRowContext(ctx, "SELECT count(*) FROM parent").Scan(&after); err != nil {
+				return err
+			}
+			if before != 0 || after != before {
+				return fmt.Errorf("read snapshot changed: %d -> %d", before, after)
+			}
+			return nil
+		})
+	}()
+	<-started
+	err := store.Write(ctx, func(tx *Tx) error {
+		_, err := tx.conn.ExecContext(ctx, "INSERT INTO parent VALUES (1)")
+		return err
+	})
+	if err != nil {
+		t.Error("ordinary in-process read caused write failure", err)
+	}
+	if err := <-readDone; err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Read(ctx, func(tx *Tx) error {
+		var count int
+		if err := tx.conn.QueryRowContext(ctx, "SELECT count(*) FROM parent").Scan(&count); err != nil {
+			return err
+		}
+		if count != 1 {
+			return fmt.Errorf("concurrent write was not committed: %d rows", count)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestUnknownCommitReconcilesReceiptWithoutReplay(t *testing.T) {
 	store := fixture(t)
 	store.commit = func(ctx context.Context, conn *sql.Conn) error {

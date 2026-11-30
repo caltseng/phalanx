@@ -120,24 +120,25 @@ queue, offline transitions or admission bypass.
 
 ### SQLite contention and request threads
 
-Go's `internal/sqlite` owns separate store-lifetime read-only/read-write pools
-(eight/one idle connections, no additional active-connection limit), exclusive
-transaction leases, DELETE/EXTRA/FK, alternating writer/read-batch admission,
-rollback and unknown-commit errors. Failed cleanup discards the connection rather
-than returning an uncertain transaction to the pool. `internal/application`
-owns atomic workflows and durable finalization/refresh jobs. Disconnect does not cancel
-accepted work; shutdown drains HTTP/background work and closes both pools before
-releasing the shared OS lock.
+Go's `internal/sqlite` owns read-only/read-write pools (eight/one idle connections,
+unlimited active connections), transaction leases, DELETE/EXTRA/FK and alternating
+FIFO-writer/read-batch admission. Concurrent readers retain admission through
+COMMIT/rollback and connection cleanup; failed cleanup discards uncertain connections.
 
-Both engines retain two-second SQLite busy and four-second admission bounds, not
-request/header/drain deadlines. Interrupted waiters remove their counts. Contention
-returns **503**, `Retry-After: 1`; retry the original key under unchanged fences.
-Unknown commits require reconciliation, not blind retry. Backup can outwait busy bounds.
+Captain lists capture consistent ordered inventories/details before decoding/projecting
+outside SQLite. Availability preserves heartbeat/rowid and runtime precedence without
+per-session SQL JSON expansion. Flags project responses after COMMIT.
 
-The retained Python reference uses synchronous request workers and an async busy-response
-handler, not Go goroutines. See [native/reference transaction guidance](development.md#route-permissions-and-transactions),
+`internal/application` owns atomic workflows and durable jobs. Accepted work outlives
+disconnects; shutdown drains work and closes pools before releasing the OS lock.
+
+Two-second busy and four-second admission bounds remain unchanged. Interrupted waiters
+remove counts. Contention returns **503**, `Retry-After: 1`; retry original keys/fences.
+Unknown commits require reconciliation; backup may outwait busy bounds.
+
+See [transaction guidance](development.md#route-permissions-and-transactions),
 [contention tests](../tests/test_contention.py) and the [production probe](../tests/envelope_probe.py).
-Unit fault timings do not change safety semantics; [adoption remains operator-owned](deployment.md#standing-authority-for-compatible-upgrades).
+[Adoption remains operator-owned](deployment.md#standing-authority-for-compatible-upgrades).
 
 ## Intake and supported commands
 

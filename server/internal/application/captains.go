@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -113,26 +114,50 @@ func captainView(tx *sqlite.Tx, row sqlite.Captain, now time.Time) (any, error) 
 }
 
 func captainViews(tx *sqlite.Tx, rows []sqlite.Captain, now time.Time) ([]CaptainView, error) {
-	_, live, err := liveSnapshot(tx, now)
+	snapshot, err := captainViewSnapshot(tx, rows)
 	if err != nil {
 		return nil, err
 	}
-	reports, err := sessionReportsSnapshot(tx)
+	return snapshot.views(now)
+}
+
+type captainProjection struct {
+	rows        []sqlite.Captain
+	inventories []sqlite.CaptainInventory
+	details     map[string]sqlite.CaptainDetails
+}
+
+func captainViewSnapshot(tx *sqlite.Tx, rows []sqlite.Captain) (captainProjection, error) {
+	snapshot := captainProjection{rows: rows}
+	var err error
+	snapshot.inventories, err = tx.CaptainInventories()
 	if err != nil {
-		return nil, err
+		return snapshot, err
 	}
 	ids := make([]string, 0, len(rows))
 	for _, row := range rows {
 		ids = append(ids, row.ID)
 	}
-	details, err := tx.CaptainDetailsBatch(ids)
+	snapshot.details, err = tx.CaptainDetailsBatch(ids)
+	return snapshot, err
+}
+
+func (snapshot captainProjection) views(now time.Time) ([]CaptainView, error) {
+	reports, err := sessionReports(snapshot.inventories)
 	if err != nil {
 		return nil, err
 	}
-	views := make([]CaptainView, 0, len(rows))
-	for _, row := range rows {
-		_, isLive := live[row.ID]
-		view, err := captainViewWithContext(row, now, isLive, reports, details[row.ID])
+	views := make([]CaptainView, 0, len(snapshot.rows))
+	for _, row := range snapshot.rows {
+		isLive := false
+		if row.State != "ended" {
+			gone, err := captainGone(row)
+			if err != nil {
+				return nil, err
+			}
+			isLive = now.Before(gone)
+		}
+		view, err := captainViewWithContext(row, now, isLive, reports, snapshot.details[row.ID])
 		if err != nil {
 			return nil, err
 		}
@@ -142,22 +167,38 @@ func captainViews(tx *sqlite.Tx, rows []sqlite.Captain, now time.Time) ([]Captai
 }
 
 func sessionReportsSnapshot(tx *sqlite.Tx) (map[sessionKey]string, error) {
-	availability, err := tx.CaptainAvailability()
+	inventories, err := tx.CaptainInventories()
 	if err != nil {
 		return nil, err
 	}
+	return sessionReports(inventories)
+}
+
+func sessionReports(inventories []sqlite.CaptainInventory) (map[sessionKey]string, error) {
 	reports := map[sessionKey]string{}
-	for _, report := range availability {
-		id, runtime := "", ""
-		if report.ID != nil {
-			id = *report.ID
+	for _, inventory := range inventories {
+		var sessions []struct {
+			ID, Runtime  *string
+			Availability string
 		}
-		if present(report.Runtime) {
-			runtime = *report.Runtime
-		} else {
-			runtime = recordedSessionKey(report.Session, "").runtime
+		if err := json.Unmarshal([]byte(inventory.SessionsJSON), &sessions); err != nil {
+			return nil, err
 		}
-		reports[recordedSessionKey(id, runtime)] = report.Availability
+		for _, report := range sessions {
+			if report.Availability != "present" && report.Availability != "missing" && report.Availability != "deleted" {
+				continue
+			}
+			id, runtime := "", ""
+			if report.ID != nil {
+				id = *report.ID
+			}
+			if present(report.Runtime) {
+				runtime = *report.Runtime
+			} else {
+				runtime = recordedSessionKey(inventory.Session, "").runtime
+			}
+			reports[recordedSessionKey(id, runtime)] = report.Availability
+		}
 	}
 	return reports, nil
 }
@@ -236,20 +277,25 @@ func (a *App) Captain(ctx context.Context, id string) (any, error) {
 }
 
 func (a *App) Captains(ctx context.Context, limit int) (any, error) {
-	var result any
+	var snapshot captainProjection
+	var now time.Time
 	err := a.Store.Read(ctx, func(tx *sqlite.Tx) error {
 		rows, err := tx.Captains(limit)
 		if err != nil {
 			return err
 		}
-		views, err := captainViews(tx, rows, a.Clock().UTC())
-		if err != nil {
-			return err
-		}
-		result, err = responseValue(map[string]any{"captains": views})
+		now = a.Clock().UTC()
+		snapshot, err = captainViewSnapshot(tx, rows)
 		return err
 	})
-	return result, err
+	if err != nil {
+		return nil, err
+	}
+	views, err := snapshot.views(now)
+	if err != nil {
+		return nil, err
+	}
+	return responseValue(map[string]any{"captains": views})
 }
 
 func (a *App) RegisterCaptain(ctx context.Context, request contract.CaptainRegistration, key *string) (any, error) {

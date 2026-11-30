@@ -604,16 +604,16 @@ func executionFlags(tx *sqlite.Tx, now time.Time, executionID string, snapshot *
 }
 
 func (a *App) Flags(ctx context.Context) (any, error) {
-	var result any
+	var flags []FlagView
 	err := a.Store.Read(ctx, func(tx *sqlite.Tx) error {
-		flags, err := executionFlags(tx, a.Clock().UTC(), "", nil)
-		if err != nil {
-			return err
-		}
-		result, err = responseValue(map[string]any{"flags": flags})
+		var err error
+		flags, err = executionFlags(tx, a.Clock().UTC(), "", nil)
 		return err
 	})
-	return result, err
+	if err != nil {
+		return nil, err
+	}
+	return responseValue(map[string]any{"flags": flags})
 }
 
 func (a *App) CurrentWriter(ctx context.Context, writerID string) (any, error) {
