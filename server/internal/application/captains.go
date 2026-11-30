@@ -127,7 +127,12 @@ func liveSnapshot(tx *sqlite.Tx, now time.Time) ([]sqlite.Captain, map[string]sq
 		return nil, nil, err
 	}
 	live := map[string]sqlite.Captain{}
+	registered := make([]sqlite.Captain, 0, len(rows))
 	for _, row := range rows {
+		if row.RegistryRemovalJSON != nil {
+			continue
+		}
+		registered = append(registered, row)
 		if row.State == "ended" {
 			continue
 		}
@@ -139,7 +144,7 @@ func liveSnapshot(tx *sqlite.Tx, now time.Time) ([]sqlite.Captain, map[string]sq
 			live[row.ID] = row
 		}
 	}
-	return rows, live, nil
+	return registered, live, nil
 }
 
 type ReinforcementView struct {

@@ -49,7 +49,7 @@ func archiveStatus(tx *sqlite.Tx, sessionID string) (ArchiveStatusView, error) {
 		detail := details[captain.ID]
 		clean := captain.HandoffNote != nil && strings.HasPrefix(*captain.HandoffNote, "Stop condition met:")
 		if !clean {
-			clean = len(detail.Successors) > 0
+			clean = detail.HasHistoricalSuccessor
 		}
 		active = active || captain.State != "ended" || len(detail.OpenIntents) > 0 || detail.CleanupPending > 0 || !clean
 	}

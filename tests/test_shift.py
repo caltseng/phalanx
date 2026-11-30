@@ -644,6 +644,35 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
                                             (item["execution"]["id"],)).fetchone(), execution)
                 self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
+    def test_removal_preserves_historical_handoff_and_archive_safeguards(self):
+        parent_session = "11111111-2222-3333-4444-555555555551"
+        child_session = "11111111-2222-3333-4444-555555555552"
+        parent = self.api("/v1/captains", body={"session_ref": "ghapp://sessions/" + parent_session,
+                          "charter_revision": self.charter["revision"]})["id"]
+        child = self.api("/v1/captains", body={"session_ref": "ghapp://sessions/" + child_session,
+                         "charter_revision": self.charter["revision"], "parent_id": parent})["id"]
+        for captain in (parent, child):
+            row = self.api(f"/v1/captains/{captain}", method="PUT",
+                           body={"charter_revision": self.charter["revision"], "wake_count": 1,
+                                 "state": "ended", "handoff_note": "Normal successor handoff"})
+        status, receipt = self.request(f"/v1/captains/{child}/remove", OWNER, {
+            "session_ref": row["session_ref"], "runtime": "copilot-app", "session_id": child_session,
+            "expected_heartbeat_at": row["heartbeat_at"], "observed_at": datetime.now(UTC).isoformat(),
+            "outcome": "deleted", "evidence": "Exact native lookup confirms deletion"})
+        self.assertEqual(status, 200, receipt)
+        self.assertEqual(self.api(f"/v1/captains/{parent}")["successors"], [])
+        checked = shift.archive_check(self.api, self.config, self.charter,
+                                      parent_session, "creator", no_worktree=True)
+        self.assertTrue(checked["can_archive"], checked)
+        record = shift.archive_result(self.api, parent_session, "archived", "Native archival verified", "creator")
+        self.assertEqual(record["outcome"], "archived")
+        checked = shift.archive_check(self.api, self.config, self.charter,
+                                      child_session, "creator", no_worktree=True)
+        self.assertFalse(checked["can_archive"], checked)
+        self.assertEqual(self.request("/v1/session-archives", RUNNER, {
+            "session_id": child_session, "outcome": "archived", "reason": "Not a handoff waiver",
+            "reported_by": "creator"}, method="PUT")[0], 409)
+
     def test_wake_reads_captain_once_and_reuses_successful_readiness_probes(self):
         captain = shift.start(self.api, self.charter, "cached-captain")["captain"]["id"]
         api = mock.Mock(wraps=self.api)

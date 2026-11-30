@@ -47,7 +47,7 @@ func (tx *Tx) Captains(limit int) ([]Captain, error) {
 }
 
 func (tx *Tx) AllCaptains() ([]Captain, error) {
-	rows, err := tx.conn.QueryContext(tx.ctx, "SELECT "+captainColumns+" FROM captains WHERE "+registeredCaptain+" ORDER BY heartbeat_at,id")
+	rows, err := tx.conn.QueryContext(tx.ctx, "SELECT "+captainColumns+" FROM captains ORDER BY heartbeat_at,id")
 	if err != nil {
 		return nil, err
 	}
@@ -119,10 +119,11 @@ type EndedCaptainWriter struct {
 }
 
 type CaptainDetails struct {
-	OpenIntents    []CaptainIntent      `json:"open_intents"`
-	Successors     []string             `json:"successors"`
-	CleanupPending int64                `json:"cleanup_pending"`
-	EndedWriters   []EndedCaptainWriter `json:"ended_writers"`
+	OpenIntents            []CaptainIntent      `json:"open_intents"`
+	Successors             []string             `json:"successors"`
+	CleanupPending         int64                `json:"cleanup_pending"`
+	EndedWriters           []EndedCaptainWriter `json:"ended_writers"`
+	HasHistoricalSuccessor bool                 `json:"-"`
 }
 
 func (tx *Tx) CaptainDetailsBatch(captainIDs []string) (map[string]CaptainDetails, error) {
@@ -160,18 +161,22 @@ func (tx *Tx) CaptainDetailsBatch(captainIDs []string) (map[string]CaptainDetail
 		return result, err
 	}
 	rows.Close()
-	rows, err = tx.conn.QueryContext(tx.ctx, "SELECT parent_id,id FROM captains WHERE parent_id IN ("+placeholders+") AND "+registeredCaptain+" ORDER BY created_at,id", parameters...)
+	rows, err = tx.conn.QueryContext(tx.ctx, "SELECT parent_id,id,"+registeredCaptain+" FROM captains WHERE parent_id IN ("+placeholders+") ORDER BY created_at,id", parameters...)
 	if err != nil {
 		return result, err
 	}
 	for rows.Next() {
 		var captainID, id string
-		if err := rows.Scan(&captainID, &id); err != nil {
+		var registered bool
+		if err := rows.Scan(&captainID, &id, &registered); err != nil {
 			rows.Close()
 			return result, err
 		}
 		detail := result[captainID]
-		detail.Successors = append(detail.Successors, id)
+		detail.HasHistoricalSuccessor = true
+		if registered {
+			detail.Successors = append(detail.Successors, id)
+		}
 		result[captainID] = detail
 	}
 	if err := rows.Err(); err != nil {

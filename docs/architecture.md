@@ -105,6 +105,8 @@ Owner-only [registry removal](api.md#removing-obsolete-captain-registrations) st
 an immutable `captain-removal` receipt keyed by Captain ID in existing receipt storage.
 Registry reads exclude these tombstones while historical Captain/writer/action rows
 remain intact. Native non-live verification belongs to the operator, not the server.
+Archive safety uses retained historical registrations/successors independently
+of current registry projections, so cleanup never waives or invents handoff completion.
 Flags share one request-local live-Captain snapshot with pickup and hold decisions;
 native-session archive membership and latest overdue-work actions are also read in batches.
 

@@ -60,6 +60,9 @@ as an audit tombstone; ordinary detail/heartbeat requests then return 404.
 Removed successors leave the predecessor's current `successors` projection so a
 later handoff remains runnable; stored parent relationships and deterministic
 successor-launch identity are unchanged.
+Archive safety still reads historical registrations and successor relationships,
+including removed ones: removal neither erases completed handoff evidence nor
+waives unfinished handoff or writer-cleanup blockers.
 
 The service operator must first inspect the exact chat in its matching native runtime.
 Retain live and idle chats and unresolved identities. A stale heartbeat, an Ended
