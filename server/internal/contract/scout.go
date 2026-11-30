@@ -99,7 +99,7 @@ func ValidateScoutSettings(value any, keys []string) (ScoutSettings, []Issue) {
 		result.CadenceMinutes = v.scoutCadence(value, location(at, "cadence_minutes"))
 	}
 	if value, exists := v.required(body, "author_login", at); exists {
-		result.AuthorLogin = v.text(value, location(at, "author_login"), false, 0, 0, ScoutLoginPattern)
+		result.AuthorLogin = v.text(value, location(at, "author_login"), false, 0, 0, scoutLogin)
 	}
 	if value, exists := v.required(body, "author_id", at); exists {
 		result.AuthorID = v.positive(value, location(at, "author_id"))
@@ -112,7 +112,7 @@ func ValidateScoutSettings(value any, keys []string) (ScoutSettings, []Issue) {
 		} else {
 			start := len(v.issues)
 			for index, entry := range entries {
-				result.Repositories = append(result.Repositories, v.text(entry, location(where, index), false, 0, 0, IdentifierPattern))
+				result.Repositories = append(result.Repositories, v.text(entry, location(where, index), false, 0, 0, identifier))
 			}
 			if len(v.issues) == start {
 				if len(entries) > 100 {
@@ -145,7 +145,7 @@ func ValidateScoutClaim(value any, keys []string) (ScoutClaim, []Issue) {
 	}
 	v, result := validator{}, ScoutClaim{}
 	if value, exists := v.required(body, "captain_id", at); exists {
-		result.CaptainID = v.text(value, location(at, "captain_id"), false, 0, 0, IdentifierPattern)
+		result.CaptainID = v.text(value, location(at, "captain_id"), false, 0, 0, identifier)
 	}
 	v.extras(keys, []string{"captain_id"}, at)
 	return result, v.issues
@@ -162,7 +162,7 @@ func (v *validator) scoutIssue(value any, at []any) ScoutIssue {
 		result.Number = v.positive(value, location(at, "number"))
 	}
 	if value, exists := v.required(body, "author_login", at); exists && value != nil {
-		text := v.text(value, location(at, "author_login"), false, 0, 0, ScoutAuthorPattern)
+		text := v.text(value, location(at, "author_login"), false, 0, 0, scoutAuthor)
 		result.AuthorLogin = &text
 	}
 	if value, exists := v.required(body, "author_id", at); exists && value != nil {
@@ -173,10 +173,10 @@ func (v *validator) scoutIssue(value any, at []any) ScoutIssue {
 		result.State = v.choice(value, location(at, "state"), []string{"open", "closed"})
 	}
 	if value, exists := v.required(body, "title", at); exists {
-		result.Title = v.text(value, location(at, "title"), false, 1, 16000, "")
+		result.Title = v.text(value, location(at, "title"), false, 1, 16000, nil)
 	}
 	if value, exists := v.required(body, "body", at); exists {
-		result.Body = v.text(value, location(at, "body"), false, 0, 1000000, "")
+		result.Body = v.text(value, location(at, "body"), false, 0, 1000000, nil)
 	}
 	if value, exists := v.required(body, "updated_at", at); exists {
 		result.UpdatedAt = v.timestamp(value, location(at, "updated_at"))
@@ -193,16 +193,16 @@ func ValidateScoutPage(value any, keys []string) (ScoutPage, []Issue) {
 	}
 	v, result := validator{}, ScoutPage{Issues: []ScoutIssue{}}
 	if value, exists := v.required(body, "claim_id", at); exists {
-		result.ClaimID = v.text(value, location(at, "claim_id"), false, 0, 0, IdentifierPattern)
+		result.ClaimID = v.text(value, location(at, "claim_id"), false, 0, 0, identifier)
 	}
 	if value, exists := v.required(body, "repository_id", at); exists {
-		result.RepositoryID = v.text(value, location(at, "repository_id"), false, 0, 0, IdentifierPattern)
+		result.RepositoryID = v.text(value, location(at, "repository_id"), false, 0, 0, identifier)
 	}
 	if value, exists := v.required(body, "page", at); exists {
 		result.Page = v.positive(value, location(at, "page"))
 	}
 	if value, exists := v.required(body, "verified_login", at); exists {
-		result.VerifiedLogin = v.text(value, location(at, "verified_login"), false, 0, 0, ScoutLoginPattern)
+		result.VerifiedLogin = v.text(value, location(at, "verified_login"), false, 0, 0, scoutLogin)
 	}
 	if value, exists := v.required(body, "verified_id", at); exists {
 		result.VerifiedID = v.positive(value, location(at, "verified_id"))
@@ -237,7 +237,7 @@ func ValidateScoutFailure(value any, keys []string) (ScoutFailure, []Issue) {
 	}
 	v, result := validator{}, ScoutFailure{RetryAfterSeconds: "300"}
 	if value, exists := v.required(body, "claim_id", at); exists {
-		result.ClaimID = v.text(value, location(at, "claim_id"), false, 0, 0, IdentifierPattern)
+		result.ClaimID = v.text(value, location(at, "claim_id"), false, 0, 0, identifier)
 	}
 	if value, exists := v.required(body, "kind", at); exists {
 		result.Kind = v.choice(value, location(at, "kind"), []string{"github", "identity", "credential", "api"})
@@ -269,7 +269,7 @@ func ValidateScoutDecision(value any, keys []string) (ScoutDecision, []Issue) {
 	}
 	v, result := validator{}, ScoutDecision{}
 	if value, exists := v.required(body, "expected_fingerprint", at); exists {
-		result.ExpectedFingerprint = v.text(value, location(at, "expected_fingerprint"), false, 0, 0, RevisionPattern)
+		result.ExpectedFingerprint = v.text(value, location(at, "expected_fingerprint"), false, 0, 0, revision)
 	}
 	if value, exists := v.required(body, "decision", at); exists {
 		result.Decision = v.choice(value, location(at, "decision"), []string{"approved", "declined"})

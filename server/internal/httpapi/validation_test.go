@@ -15,8 +15,70 @@ import (
 	"testing"
 	"time"
 
+	"github.com/caltseng/phalanx/server/internal/contract"
 	"github.com/caltseng/phalanx/server/internal/sqlite"
 )
+
+func TestSharedPreamblePreservesValidationOrderAndHeaderScope(t *testing.T) {
+	handler := &Handler{App: fixtureApp(t), Owner: "owner", Runner: "runner"}
+	emptyKey := ""
+	for _, test := range []struct {
+		method, path, body string
+		key                *string
+		want               []string
+	}{
+		{"POST", "/v1/items", "", nil, []string{"body"}},
+		{"POST", "/v1/items", "", &emptyKey, []string{"header.Idempotency-Key", "body"}},
+		{"POST", "/v1/items", `{"repository_id":"fixture","goal":"Audit"}`, &emptyKey, []string{"header.Idempotency-Key"}},
+		{"PUT", "/v1/items/bad!/title", "", nil, []string{"path.item_id", "header.Idempotency-Key", "body"}},
+		{"PUT", "/v1/items/item/title", `{}`, nil, []string{"header.Idempotency-Key", "body.expected_revision", "body.title"}},
+		{"POST", "/v1/items/item/executions/execution/reply", "", nil, []string{"header.Idempotency-Key", "body"}},
+		{"POST", "/v1/items/item/executions/execution/cancel", "", &emptyKey, []string{"header.Idempotency-Key", "body"}},
+		{"POST", "/v1/captains", "", &emptyKey, []string{"header.Idempotency-Key", "body"}},
+		{"PUT", "/v1/captains/captain", "", &emptyKey, []string{"body"}},
+		{"POST", "/v1/repositories", "", &emptyKey, []string{"body"}},
+		{"PUT", "/v1/flags", "", nil, []string{"body"}},
+		{"PUT", "/v1/dispatch/settings", "", nil, []string{"body"}},
+		{"PUT", "/v1/session-archives", "", nil, []string{"body"}},
+		{"POST", "/v1/issue-scout/passes/bad!/page", "", nil, []string{"path.pass_id", "body"}},
+	} {
+		t.Run(test.method+test.path+test.body, func(t *testing.T) {
+			request := httptest.NewRequest(test.method, test.path, strings.NewReader(test.body))
+			request.Header.Set("Authorization", "Bearer owner")
+			request.Header.Set("Content-Type", "application/json")
+			if test.key != nil {
+				request.Header.Set("Idempotency-Key", *test.key)
+			}
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			var body struct {
+				Detail []contract.Issue `json:"detail"`
+			}
+			if response.Code != 422 || json.Unmarshal(response.Body.Bytes(), &body) != nil {
+				t.Fatal(response.Code, response.Body.String())
+			}
+			var locations []string
+			for _, issue := range body.Detail {
+				parts := make([]string, len(issue.Loc))
+				for i, part := range issue.Loc {
+					parts[i] = fmt.Sprint(part)
+				}
+				locations = append(locations, strings.Join(parts, "."))
+			}
+			if !reflect.DeepEqual(locations, test.want) {
+				t.Fatalf("locations = %v, want %v; %s", locations, test.want, response.Body.String())
+			}
+		})
+	}
+	response := nativeRequest(handler, "POST", "/v1/reconcilers/runner/heartbeat", "runner", "", "")
+	if response.Code != 200 {
+		t.Fatal("optional heartbeat body rejected", response.Code, response.Body.String())
+	}
+	response = nativeRequest(handler, "POST", "/v1/items", "", "", "")
+	if response.Code != 401 {
+		t.Fatal("missing body took precedence over authorization", response.Code, response.Body.String())
+	}
+}
 
 func TestHTTP10ValidationPreservesFramingAndNativeIssues(t *testing.T) {
 	server := httptest.NewServer(&Handler{App: fixtureApp(t), Owner: "owner", Runner: "runner"})

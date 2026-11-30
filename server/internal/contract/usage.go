@@ -111,16 +111,16 @@ func (v *validator) quantity(value any, at []any) *Quantity {
 	}
 	result := &Quantity{}
 	if value, exists := v.required(body, "amount", at); exists {
-		result.Amount = v.text(value, location(at, "amount"), false, 0, 0, UsageAmountPattern)
+		result.Amount = v.text(value, location(at, "amount"), false, 0, 0, usageAmount)
 	}
 	if value, exists := v.required(body, "unit", at); exists {
-		result.Unit = v.text(value, location(at, "unit"), true, 1, 200, "")
+		result.Unit = v.text(value, location(at, "unit"), true, 1, 200, nil)
 	}
 	if value, exists := v.required(body, "basis", at); exists {
 		result.Basis = v.choice(value, location(at, "basis"), []string{"provider_reported", "estimated"})
 	}
 	if value, exists := v.required(body, "source", at); exists {
-		result.Source = v.text(value, location(at, "source"), true, 1, 200, "")
+		result.Source = v.text(value, location(at, "source"), true, 1, 200, nil)
 	}
 	v.extras(ObjectKeys(value), []string{"amount", "unit", "basis", "source"}, at)
 	return result
@@ -139,11 +139,11 @@ func (v *validator) usageSnapshot(value any, at []any, keys []string, now time.T
 		&result.Source, &result.SourceVersion, &result.Epoch}
 	for index, name := range names {
 		if value, exists := v.required(body, name, at); exists {
-			*fields[index] = v.text(value, location(at, name), true, 1, 200, "")
+			*fields[index] = v.text(value, location(at, name), true, 1, 200, nil)
 		}
 	}
 	if value, exists := body["model"]; exists && value != nil {
-		text := v.text(value, location(at, "model"), true, 1, 200, "")
+		text := v.text(value, location(at, "model"), true, 1, 200, nil)
 		result.Model = &text
 	}
 	if value, exists := v.required(body, "sequence", at); exists {
@@ -162,7 +162,7 @@ func (v *validator) usageSnapshot(value any, at []any, keys []string, now time.T
 		result.Status = v.choice(value, location(at, "status"), []string{"observed", "partial", "unavailable", "pending_final"})
 	}
 	if value, exists := v.required(body, "reason", at); exists {
-		result.Reason = v.text(value, location(at, "reason"), true, 1, 1000, "")
+		result.Reason = v.text(value, location(at, "reason"), true, 1, 1000, nil)
 	}
 	if value, exists := body["tokens"]; exists {
 		result.Tokens = v.tokens(value, location(at, "tokens"))
@@ -213,7 +213,7 @@ func ValidateCaptainUsage(value any, keys []string, now time.Time) (CaptainUsage
 	}
 	v, result := validator{}, CaptainUsage{}
 	if value, exists := v.required(body, "captain_id", at); exists {
-		result.CaptainID = v.text(value, location(at, "captain_id"), false, 0, 0, IdentifierPattern)
+		result.CaptainID = v.text(value, location(at, "captain_id"), false, 0, 0, identifier)
 	}
 	if value, exists := v.required(body, "snapshot", at); exists {
 		result.Snapshot = v.usageSnapshot(value, location(at, "snapshot"), ObjectKeys(value), now)

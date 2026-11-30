@@ -98,6 +98,10 @@ C compiler cannot provide a local race-check result.
 | `internal/testdb` | Disposable test schemas and fixture connections, never production initialization. |
 | `package.py` | Deterministic server-only release packaging. |
 
+HTTP handlers share the request preamble for idempotency headers and required
+bodies, preserving path/header/body issue ordering. Contract text validators
+reference package-scoped compiled patterns with their original public spelling.
+
 Keep provider calls and native-session work outside database transactions.
 Preserve authorization, receipt bytes, unknown-commit reporting and ownership
 through drain. See [architecture](../docs/architecture.md) for the wider system.

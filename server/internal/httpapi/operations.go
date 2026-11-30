@@ -10,7 +10,6 @@ import (
 func (h *Handler) serveOperatorRead(w http.ResponseWriter, r *http.Request, q *requestState) {
 	var result any
 	var err error
-	status := 200
 	var request contract.OperatorQuery
 	var issues []contract.Issue
 	if q.route.operation == opOperatorList {
@@ -20,7 +19,7 @@ func (h *Handler) serveOperatorRead(w http.ResponseWriter, r *http.Request, q *r
 	}
 	issues = append(q.pathIssues, issues...)
 	if len(issues) > 0 {
-		writeJSON(w, 422, map[string]any{"detail": issues})
+		writeValidationError(w, issues)
 		return
 	}
 	condition := application.ConditionalRead{Path: r.URL.Path, Query: r.URL.RawQuery, IfNoneMatch: r.Header.Get("If-None-Match")}
@@ -52,7 +51,7 @@ func (h *Handler) serveOperatorRead(w http.ResponseWriter, r *http.Request, q *r
 	if q.route.operation != opOperatorTimeline {
 		result = response.Body
 	}
-	writeJSONValue(w, status, result, true)
+	writeJSONValue(w, 200, result, true)
 }
 
 func (h *Handler) serveMusterStatus(w http.ResponseWriter, r *http.Request, q *requestState) {
@@ -73,37 +72,27 @@ func (h *Handler) serveWriterCurrent(w http.ResponseWriter, r *http.Request, q *
 func (h *Handler) serveFlagMutation(w http.ResponseWriter, r *http.Request, q *requestState) {
 	var result any
 	var err error
-	status := 200
-	if !q.bodyPresent {
-		writeJSON(w, 422, map[string]any{"detail": missingBody()})
-		return
-	}
 	if q.route.operation == opFlagWrite {
 		request, issues := contract.ValidateFlag(q.input, q.keys)
 		if len(issues) > 0 {
-			writeJSON(w, 422, map[string]any{"detail": issues})
+			writeValidationError(w, issues)
 			return
 		}
 		result, err = h.App.RaiseFlag(q.ctx, request)
 	} else {
 		request, issues := contract.ValidateFlagKey(q.input, q.keys)
 		if len(issues) > 0 {
-			writeJSON(w, 422, map[string]any{"detail": issues})
+			writeValidationError(w, issues)
 			return
 		}
 		result, err = h.App.ClearFlag(q.ctx, request)
 	}
-	h.respond(w, status, result, err)
+	h.respond(w, 200, result, err)
 }
 
 func (h *Handler) serveScout(w http.ResponseWriter, r *http.Request, q *requestState) {
 	var result any
 	var err error
-	status := 200
-	if q.route.body && !q.bodyPresent {
-		writeJSON(w, 422, map[string]any{"detail": append(q.pathIssues, missingBody()...)})
-		return
-	}
 	var issues []contract.Issue
 	switch q.route.operation {
 	case opScoutStatus:
@@ -140,20 +129,15 @@ func (h *Handler) serveScout(w http.ResponseWriter, r *http.Request, q *requestS
 		}
 	}
 	if len(issues) > 0 {
-		writeJSON(w, 422, map[string]any{"detail": issues})
+		writeValidationError(w, issues)
 		return
 	}
-	h.respond(w, status, result, err)
+	h.respond(w, 200, result, err)
 }
 
 func (h *Handler) serveUsage(w http.ResponseWriter, r *http.Request, q *requestState) {
 	var result any
 	var err error
-	status := 200
-	if !q.bodyPresent {
-		writeJSON(w, 422, map[string]any{"detail": append(q.pathIssues, missingBody()...)})
-		return
-	}
 	var issues []contract.Issue
 	if q.route.operation == opWriterUsage {
 		request, bodyIssues := contract.ValidateUsageSnapshot(q.input, q.keys, h.App.Clock())
@@ -169,20 +153,15 @@ func (h *Handler) serveUsage(w http.ResponseWriter, r *http.Request, q *requestS
 		}
 	}
 	if len(issues) > 0 {
-		writeJSON(w, 422, map[string]any{"detail": issues})
+		writeValidationError(w, issues)
 		return
 	}
-	h.respond(w, status, result, err)
+	h.respond(w, 200, result, err)
 }
 
 func (h *Handler) serveReconciliation(w http.ResponseWriter, r *http.Request, q *requestState) {
 	var result any
 	var err error
-	status := 200
-	if q.route.body && !q.bodyPresent && q.route.operation != opReconcilerHeartbeat {
-		writeJSON(w, 422, map[string]any{"detail": append(q.pathIssues, missingBody()...)})
-		return
-	}
 	var issues []contract.Issue
 	switch q.route.operation {
 	case opGithubObservation:
@@ -212,60 +191,37 @@ func (h *Handler) serveReconciliation(w http.ResponseWriter, r *http.Request, q 
 		result, err = h.App.RetireReconciler(q.ctx, q.route.runnerID)
 	}
 	if len(issues) > 0 {
-		writeJSON(w, 422, map[string]any{"detail": issues})
+		writeValidationError(w, issues)
 		return
 	}
-	h.respond(w, status, result, err)
+	h.respond(w, 200, result, err)
 }
 
 func (h *Handler) serveArchiveRead(w http.ResponseWriter, r *http.Request, q *requestState) {
-	var result any
-	var err error
-	status := 200
 	sessionID, issues := contract.ValidateArchiveQuery(r.URL.Query())
 	if len(issues) > 0 {
-		writeJSON(w, 422, map[string]any{"detail": issues})
+		writeValidationError(w, issues)
 		return
 	}
-	result, err = h.App.ArchiveStatus(q.ctx, sessionID)
-	h.respond(w, status, result, err)
+	result, err := h.App.ArchiveStatus(q.ctx, sessionID)
+	h.respond(w, 200, result, err)
 }
 
 func (h *Handler) serveArchiveWrite(w http.ResponseWriter, r *http.Request, q *requestState) {
-	var result any
-	var err error
-	status := 200
-	if !q.bodyPresent {
-		writeJSON(w, 422, map[string]any{"detail": missingBody()})
-		return
-	}
 	request, issues := contract.ValidateArchive(q.input, q.keys)
 	if len(issues) > 0 {
-		writeJSON(w, 422, map[string]any{"detail": issues})
+		writeValidationError(w, issues)
 		return
 	}
-	result, err = h.App.RecordArchive(q.ctx, request)
-	h.respond(w, status, result, err)
+	result, err := h.App.RecordArchive(q.ctx, request)
+	h.respond(w, 200, result, err)
 }
 
 func (h *Handler) serveCaptains(w http.ResponseWriter, r *http.Request, q *requestState) {
-	var result any
-	var err error
 	status := 200
-	key, keyIssues := requestKey(r)
-	if q.route.operation == opCaptainRegister || q.route.operation == opCaptainAction {
-		q.pathIssues = append(q.pathIssues, keyIssues...)
-	} else {
-		key = nil
-	}
-	if q.route.body && !q.bodyPresent {
-		writeJSON(w, 422, map[string]any{"detail": append(q.pathIssues, missingBody()...)})
-		return
-	}
-	var issues []contract.Issue
-	result, issues, err = h.captainOperation(q.ctx, r, q.route, q.input, q.keys, q.pathIssues, key)
+	result, issues, err := h.captainOperation(q.ctx, r, q.route, q.input, q.keys, q.pathIssues, q.key)
 	if len(issues) > 0 {
-		writeJSON(w, 422, map[string]any{"detail": issues})
+		writeValidationError(w, issues)
 		return
 	}
 	if q.route.operation == opCaptainRegister || q.route.operation == opCaptainAction {
@@ -275,79 +231,47 @@ func (h *Handler) serveCaptains(w http.ResponseWriter, r *http.Request, q *reque
 }
 
 func (h *Handler) serveWriter(w http.ResponseWriter, r *http.Request, q *requestState) {
-	var result any
-	var err error
-	status := 200
-	var key *string
-	if q.route.operation == opWriterResult || q.route.operation == opWriterStop {
-		var keyIssues []contract.Issue
-		key, keyIssues = requestKey(r)
-		q.pathIssues = append(q.pathIssues, keyIssues...)
-	}
-	if q.route.body && !q.bodyPresent {
-		writeJSON(w, 422, map[string]any{"detail": append(q.pathIssues, missingBody()...)})
-		return
-	}
-	var issues []contract.Issue
-	result, issues, err = h.writerOperation(q.ctx, q.route, q.writerID, q.input, q.keys, q.pathIssues, key)
+	result, issues, err := h.writerOperation(q.ctx, q.route, q.writerID, q.input, q.keys, q.pathIssues, q.key)
 	if len(issues) > 0 {
-		writeJSON(w, 422, map[string]any{"detail": issues})
+		writeValidationError(w, issues)
 		return
 	}
-	h.respond(w, status, result, err)
+	h.respond(w, 200, result, err)
 }
 
 func (h *Handler) serveReply(w http.ResponseWriter, r *http.Request, q *requestState) {
-	var result any
-	var err error
-	status := 200
-	key, issues := requestKey(r)
-	issues = append(q.pathIssues, issues...)
-	if key == nil {
-		issues = append(issues, contract.Issue{Loc: []any{"header", "Idempotency-Key"}, Msg: "Field required"})
-	}
-	if !q.bodyPresent {
-		writeJSON(w, 422, map[string]any{"detail": append(issues, missingBody()...)})
-		return
-	}
 	request, bodyIssues := contract.ValidateReply(q.input, q.keys)
-	issues = append(issues, bodyIssues...)
+	issues := append(q.pathIssues, bodyIssues...)
 	if len(issues) > 0 {
-		writeJSON(w, 422, map[string]any{"detail": issues})
+		writeValidationError(w, issues)
 		return
 	}
-	result, err = h.App.Reply(q.ctx, q.route.itemID, q.route.executionID, request, *key)
-	h.respond(w, status, result, err)
+	result, err := h.App.Reply(q.ctx, q.route.itemID, q.route.executionID, request, *q.key)
+	h.respond(w, 200, result, err)
 }
 
 func (h *Handler) serveSteering(w http.ResponseWriter, r *http.Request, q *requestState) {
 	var result any
 	var err error
-	status := 200
-	key, issues := requestKey(r)
-	issues = append(q.pathIssues, issues...)
-	if !q.bodyPresent {
-		writeJSON(w, 422, map[string]any{"detail": append(issues, missingBody()...)})
-		return
-	}
+	issues := q.pathIssues
 	if q.route.operation == opSteer {
 		request, bodyIssues := contract.ValidateSteering(q.input, q.keys)
 		issues = append(issues, bodyIssues...)
 		if len(issues) > 0 {
-			writeJSON(w, 422, map[string]any{"detail": issues})
+			writeValidationError(w, issues)
 			return
 		}
-		result, err = h.App.Steer(q.ctx, q.route.itemID, q.route.executionID, request, key)
+		result, err = h.App.Steer(q.ctx, q.route.itemID, q.route.executionID, request, q.key)
 	} else {
 		request, bodyIssues := contract.ValidateRerun(q.input, q.keys)
 		issues = append(issues, bodyIssues...)
 		if len(issues) > 0 {
-			writeJSON(w, 422, map[string]any{"detail": issues})
+			writeValidationError(w, issues)
 			return
 		}
-		result, err = h.App.Rerun(q.ctx, q.route.itemID, q.route.executionID, request, key)
+		result, err = h.App.Rerun(q.ctx, q.route.itemID, q.route.executionID, request, q.key)
 	}
-	h.respond(w, status, result, err)
+	h.respond(w, 200, result, err)
 }
 
 func (h *Handler) serveRole(w http.ResponseWriter, r *http.Request, q *requestState) {
@@ -365,50 +289,33 @@ func (h *Handler) serveDispatch(w http.ResponseWriter, r *http.Request, q *reque
 }
 
 func (h *Handler) serveSetDispatch(w http.ResponseWriter, r *http.Request, q *requestState) {
-	var result any
-	var err error
-	status := 200
-	if !q.bodyPresent {
-		writeJSON(w, 422, map[string]any{"detail": missingBody()})
-		return
-	}
 	request, issues := contract.ValidateDispatchUpdate(q.input, q.keys)
 	if len(issues) > 0 {
-		writeJSON(w, 422, map[string]any{"detail": issues})
+		writeValidationError(w, issues)
 		return
 	}
-	result, err = h.App.SetDispatch(q.ctx, request)
-	h.respond(w, status, result, err)
+	result, err := h.App.SetDispatch(q.ctx, request)
+	h.respond(w, 200, result, err)
 }
 
 func (h *Handler) serveInbox(w http.ResponseWriter, r *http.Request, q *requestState) {
-	var result any
-	var err error
-	status := 200
 	query, issues := contract.ValidateInboxQuery(r.URL.Query())
 	if len(issues) > 0 {
-		writeJSON(w, 422, map[string]any{"detail": issues})
+		writeValidationError(w, issues)
 		return
 	}
-	result, err = h.App.Inbox(q.ctx, query)
-	h.respond(w, status, result, err)
+	result, err := h.App.Inbox(q.ctx, query)
+	h.respond(w, 200, result, err)
 }
 
 func (h *Handler) serveRegister(w http.ResponseWriter, r *http.Request, q *requestState) {
-	var result any
-	var err error
-	status := 200
-	if !q.bodyPresent {
-		writeJSON(w, 422, map[string]any{"detail": missingBody()})
-		return
-	}
 	request, issues := contract.ValidateRegistration(q.input, q.keys)
 	if len(issues) > 0 {
-		writeJSON(w, 422, map[string]any{"detail": issues})
+		writeValidationError(w, issues)
 		return
 	}
-	result, err = h.App.Register(q.ctx, request)
-	h.respond(w, status, result, err)
+	result, err := h.App.Register(q.ctx, request)
+	h.respond(w, 200, result, err)
 }
 
 func (h *Handler) serveInspect(w http.ResponseWriter, r *http.Request, q *requestState) {
@@ -454,90 +361,54 @@ func (h *Handler) serveReport(w http.ResponseWriter, r *http.Request, q *request
 }
 
 func (h *Handler) serveSetTitle(w http.ResponseWriter, r *http.Request, q *requestState) {
-	var result any
-	var err error
-	status := 200
-	issues := q.pathIssues
-	key := ""
-	if values, exists := r.Header["Idempotency-Key"]; exists && len(values) > 0 {
-		key = values[0]
-		issues = append(issues, contract.ValidateKey(key)...)
-	} else {
-		issues = append(issues, contract.Issue{Loc: []any{"header", "Idempotency-Key"}, Msg: "Field required"})
-	}
-	if !q.bodyPresent {
-		writeJSON(w, 422, map[string]any{"detail": append(issues, missingBody()...)})
-		return
-	}
 	request, bodyIssues := contract.ValidateDisplayTitle(q.input, q.keys)
-	issues = append(issues, bodyIssues...)
+	issues := append(q.pathIssues, bodyIssues...)
 	if len(issues) > 0 {
-		writeJSON(w, 422, map[string]any{"detail": issues})
+		writeValidationError(w, issues)
 		return
 	}
-	result, err = h.App.SetDisplayTitle(q.ctx, q.route.itemID, request, key)
-	h.respond(w, status, result, err)
+	result, err := h.App.SetDisplayTitle(q.ctx, q.route.itemID, request, *q.key)
+	h.respond(w, 200, result, err)
 }
 
 func (h *Handler) serveStopRequest(w http.ResponseWriter, r *http.Request, q *requestState) {
 	var result any
 	var err error
-	status := 200
-	key, issues := requestKey(r)
-	issues = append(q.pathIssues, issues...)
-	if !q.bodyPresent {
-		writeJSON(w, 422, map[string]any{"detail": append(issues, missingBody()...)})
-		return
-	}
+	issues := q.pathIssues
 	if q.route.operation == opRetryFinalization {
 		request, bodyIssues := contract.ValidateVersioned(q.input, q.keys)
 		issues = append(issues, bodyIssues...)
 		if len(issues) > 0 {
-			writeJSON(w, 422, map[string]any{"detail": issues})
+			writeValidationError(w, issues)
 			return
 		}
-		result, err = h.App.RetryFinalization(q.ctx, q.route.itemID, q.route.executionID, request, key)
+		result, err = h.App.RetryFinalization(q.ctx, q.route.itemID, q.route.executionID, request, q.key)
 	} else {
 		request, bodyIssues := contract.ValidateCancellation(q.input, q.keys)
 		issues = append(issues, bodyIssues...)
 		if len(issues) > 0 {
-			writeJSON(w, 422, map[string]any{"detail": issues})
+			writeValidationError(w, issues)
 			return
 		}
 		event := application.Cancel
 		if q.route.operation == opCloseFailure {
 			event = application.CloseFailure
 		}
-		result, err = h.App.RequestStop(q.ctx, q.route.itemID, q.route.executionID, request, event, key)
+		result, err = h.App.RequestStop(q.ctx, q.route.itemID, q.route.executionID, request, event, q.key)
 	}
-	h.respond(w, status, result, err)
+	h.respond(w, 200, result, err)
 }
 
 func (h *Handler) serveIntake(w http.ResponseWriter, r *http.Request, q *requestState) {
-	var result any
-	var err error
-	status := 200
-	var issues []contract.Issue
-	var key *string
-	if values, exists := r.Header["Idempotency-Key"]; exists && len(values) > 0 {
-		value := values[0]
-		key = &value
-		issues = contract.ValidateKey(value)
-	}
-	if !q.bodyPresent {
-		writeJSON(w, 422, map[string]any{"detail": append(issues, missingBody()...)})
-		return
-	}
 	request, bodyIssues := contract.ValidateIntake(q.input, q.keys)
-	issues = append(issues, bodyIssues...)
+	issues := append(q.pathIssues, bodyIssues...)
 	if len(issues) > 0 {
-		writeJSON(w, 422, map[string]any{"detail": issues})
+		writeValidationError(w, issues)
 		return
 	}
 	if h.dispatch != nil {
 		h.dispatch()
 	}
-	result, err = h.App.Intake(q.ctx, request, key)
-	status = 201
-	h.respond(w, status, result, err)
+	result, err := h.App.Intake(q.ctx, request, q.key)
+	h.respond(w, 201, result, err)
 }

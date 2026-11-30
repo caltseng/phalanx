@@ -2,7 +2,6 @@ package contract
 
 import (
 	"encoding/json"
-	"math/big"
 	"regexp"
 	"strconv"
 )
@@ -22,8 +21,10 @@ func (v *validator) integerType(value any, loc []any) (json.Number, bool) {
 		v.issue("Input should be a valid integer", loc)
 		return "0", false
 	}
-	result, _ := new(big.Int).SetString(string(number), 10)
-	return json.Number(result.String()), true
+	if number == "-0" {
+		number = "0"
+	}
+	return number, true
 }
 
 func (v *validator) strictInteger(value any, loc []any, minimum int64) json.Number {
@@ -31,12 +32,13 @@ func (v *validator) strictInteger(value any, loc []any, minimum int64) json.Numb
 	if !ok {
 		return number
 	}
-	result, _ := new(big.Int).SetString(string(number), 10)
-	if result.Cmp(big.NewInt(minimum)) < 0 {
+	result, err := number.Int64()
+	// Valid integer tokens outside int64 still have a definite sign.
+	if (err == nil && result < minimum) || (err != nil && number[0] == '-') {
 		v.issue("Input should be greater than or equal to "+strconv.FormatInt(minimum, 10),
 			loc)
 	}
-	return json.Number(result.String())
+	return number
 }
 
 func ValidateDisplayTitle(value any, keys []string) (DisplayTitle, []Issue) {
@@ -51,7 +53,7 @@ func ValidateDisplayTitle(value any, keys []string) (DisplayTitle, []Issue) {
 		result.ExpectedRevision = v.strictInteger(x, location(prefix, "expected_revision"), 0)
 	}
 	if x, ok := v.required(body, "title", prefix); ok && x != nil {
-		text := v.text(x, location(prefix, "title"), true, 1, 200, `^[^\r\n]+$`)
+		text := v.text(x, location(prefix, "title"), true, 1, 200, singleLine)
 		result.Title = &text
 	}
 	v.extras(keys, []string{"expected_revision", "title"}, prefix)
@@ -60,6 +62,6 @@ func ValidateDisplayTitle(value any, keys []string) (DisplayTitle, []Issue) {
 
 func ValidateRevision(value string) []Issue {
 	v := validator{}
-	v.text(value, []any{"path", "revision"}, false, 0, 0, RevisionPattern)
+	v.text(value, []any{"path", "revision"}, false, 0, 0, revision)
 	return v.issues
 }

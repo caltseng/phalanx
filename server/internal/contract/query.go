@@ -62,10 +62,10 @@ func ValidateInboxQuery(values url.Values) (InboxQuery, []Issue) {
 		result.Limit = v.queryLimit(value, []any{"query", "limit"}, 1, 100)
 	}
 	if value, present := lastQuery(values, "after_time"); present {
-		result.AfterTime = v.text(value, []any{"query", "after_time"}, false, 0, 40, "")
+		result.AfterTime = v.text(value, []any{"query", "after_time"}, false, 0, 40, nil)
 	}
 	if value, present := lastQuery(values, "after_id"); present {
-		result.AfterID = v.text(value, []any{"query", "after_id"}, false, 0, 0, IdentifierPattern)
+		result.AfterID = v.text(value, []any{"query", "after_id"}, false, 0, 0, identifier)
 	}
 	return result, v.issues
 }

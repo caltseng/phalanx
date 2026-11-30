@@ -100,19 +100,19 @@ func ValidateWriterRegistration(value any, keys []string) (WriterRegistration, [
 		result.ExpectedVersion = v.strictInteger(x, location(prefix, "expected_version"), 1)
 	}
 	if x, ok := v.required(body, "captain_id", prefix); ok {
-		result.CaptainID = v.text(x, location(prefix, "captain_id"), false, 0, 0, IdentifierPattern)
+		result.CaptainID = v.text(x, location(prefix, "captain_id"), false, 0, 0, identifier)
 	}
 	if x, ok := v.required(body, "runtime", prefix); ok {
-		result.Runtime = v.text(x, location(prefix, "runtime"), true, 1, 200, "")
+		result.Runtime = v.text(x, location(prefix, "runtime"), true, 1, 200, nil)
 	}
 	if x, ok := v.required(body, "nonce", prefix); ok {
-		result.Nonce = v.text(x, location(prefix, "nonce"), false, 0, 0, NoncePattern)
+		result.Nonce = v.text(x, location(prefix, "nonce"), false, 0, 0, nonce)
 	}
 	if x, ok := v.required(body, "token_digest", prefix); ok {
-		result.TokenDigest = v.text(x, location(prefix, "token_digest"), false, 0, 0, RevisionPattern)
+		result.TokenDigest = v.text(x, location(prefix, "token_digest"), false, 0, 0, revision)
 	}
 	if x, ok := body["replaces"]; ok && x != nil {
-		text := v.text(x, location(prefix, "replaces"), false, 0, 0, IdentifierPattern)
+		text := v.text(x, location(prefix, "replaces"), false, 0, 0, identifier)
 		result.Replaces = &text
 	}
 	if x, ok := body["replaced_stopped"]; ok {
@@ -130,17 +130,17 @@ func ValidateWriterUpdate(value any, keys []string) (WriterUpdate, []Issue) {
 	}
 	v, result := validator{}, WriterUpdate{}
 	if x, ok := v.required(body, "captain_id", prefix); ok {
-		result.CaptainID = v.text(x, location(prefix, "captain_id"), false, 0, 0, IdentifierPattern)
+		result.CaptainID = v.text(x, location(prefix, "captain_id"), false, 0, 0, identifier)
 	}
 	if x, ok := v.required(body, "writer_id", prefix); ok {
-		result.WriterID = v.text(x, location(prefix, "writer_id"), false, 0, 0, IdentifierPattern)
+		result.WriterID = v.text(x, location(prefix, "writer_id"), false, 0, 0, identifier)
 	}
 	if x, ok := body["session_id"]; ok && x != nil {
-		text := v.text(x, location(prefix, "session_id"), true, 1, 200, "")
+		text := v.text(x, location(prefix, "session_id"), true, 1, 200, nil)
 		result.SessionID = &text
 	}
 	if x, ok := body["session_url"]; ok && x != nil {
-		text := v.text(x, location(prefix, "session_url"), false, 0, 0, URLPattern)
+		text := v.text(x, location(prefix, "session_url"), false, 0, 0, urlText)
 		result.SessionURL = &text
 	}
 	if x, ok := body["state"]; ok && x != nil {
@@ -162,13 +162,13 @@ func ValidateWriterWithdrawal(value any, keys []string) (WriterWithdrawal, []Iss
 	}
 	v, result := validator{}, WriterWithdrawal{}
 	if x, ok := v.required(body, "captain_id", prefix); ok {
-		result.CaptainID = v.text(x, location(prefix, "captain_id"), false, 0, 0, IdentifierPattern)
+		result.CaptainID = v.text(x, location(prefix, "captain_id"), false, 0, 0, identifier)
 	}
 	if x, ok := v.required(body, "writer_id", prefix); ok {
-		result.WriterID = v.text(x, location(prefix, "writer_id"), false, 0, 0, IdentifierPattern)
+		result.WriterID = v.text(x, location(prefix, "writer_id"), false, 0, 0, identifier)
 	}
 	if x, ok := v.required(body, "reason", prefix); ok {
-		result.Reason = v.text(x, location(prefix, "reason"), true, 1, 16000, "")
+		result.Reason = v.text(x, location(prefix, "reason"), true, 1, 16000, nil)
 	}
 	if x, ok := body["stopped"]; ok {
 		result.Stopped = v.boolean(x, location(prefix, "stopped"), false)
@@ -185,7 +185,7 @@ func ValidateWriterProgress(value any, keys []string) (WriterProgress, []Issue) 
 	}
 	v, result := validator{}, WriterProgress{}
 	if x, ok := body["note"]; ok && x != nil {
-		text := v.text(x, location(prefix, "note"), true, 1, 16000, "")
+		text := v.text(x, location(prefix, "note"), true, 1, 16000, nil)
 		result.Note = &text
 	}
 	v.extras(keys, []string{"note"}, prefix)
@@ -206,7 +206,7 @@ func ValidateWriterCapacity(value any, keys []string) (WriterCapacity, []Issue) 
 		result.ExpectedRevision = v.strictInteger(x, location(prefix, "expected_revision"), 0)
 	}
 	if x, ok := body["handoff_head"]; ok && x != nil {
-		text := v.text(x, location(prefix, "handoff_head"), false, 0, 0, SHAPattern)
+		text := v.text(x, location(prefix, "handoff_head"), false, 0, 0, sha)
 		result.HandoffHead = &text
 	}
 	v.extras(keys, []string{"phase", "expected_revision", "handoff_head"}, prefix)

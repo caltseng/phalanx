@@ -38,7 +38,7 @@ func ValidateCancellation(value any, keys []string) (Cancellation, []Issue) {
 		result.ExpectedVersion = v.strictInteger(x, location(prefix, "expected_version"), 1)
 	}
 	if x, ok := v.required(body, "reason", prefix); ok {
-		result.Reason = v.text(x, location(prefix, "reason"), true, 1, 16000, "")
+		result.Reason = v.text(x, location(prefix, "reason"), true, 1, 16000, nil)
 	}
 	v.extras(keys, []string{"expected_version", "reason"}, prefix)
 	return result, v.issues

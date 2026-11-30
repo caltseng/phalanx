@@ -17,16 +17,16 @@ func ValidateArchive(value any, keys []string) (SessionArchive, []Issue) {
 	}
 	v, result := validator{}, SessionArchive{}
 	if value, exists := v.required(body, "session_id", prefix); exists {
-		result.SessionID = v.text(value, location(prefix, "session_id"), true, 1, 200, "")
+		result.SessionID = v.text(value, location(prefix, "session_id"), true, 1, 200, nil)
 	}
 	if value, exists := v.required(body, "outcome", prefix); exists {
 		result.Outcome = v.choice(value, location(prefix, "outcome"), []string{"archived", "blocked", "refused"})
 	}
 	if value, exists := v.required(body, "reason", prefix); exists {
-		result.Reason = v.text(value, location(prefix, "reason"), true, 1, 16000, "")
+		result.Reason = v.text(value, location(prefix, "reason"), true, 1, 16000, nil)
 	}
 	if value, exists := v.required(body, "reported_by", prefix); exists {
-		result.ReportedBy = v.text(value, location(prefix, "reported_by"), true, 1, 200, "")
+		result.ReportedBy = v.text(value, location(prefix, "reported_by"), true, 1, 200, nil)
 	}
 	v.extras(keys, []string{"session_id", "outcome", "reason", "reported_by"}, prefix)
 	return result, v.issues
@@ -39,5 +39,5 @@ func ValidateArchiveQuery(values url.Values) (string, []Issue) {
 		v.issue("Field required", []any{"query", "session_id"})
 		return "", v.issues
 	}
-	return v.text(value, []any{"query", "session_id"}, true, 1, 200, ""), v.issues
+	return v.text(value, []any{"query", "session_id"}, true, 1, 200, nil), v.issues
 }

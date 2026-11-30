@@ -45,6 +45,39 @@ func TestNativeIntegerParameters(t *testing.T) {
 	}
 }
 
+func TestStrictIntegerRetainsPrecisionAndMinimumIssues(t *testing.T) {
+	for _, test := range []struct {
+		input   any
+		minimum int64
+		want    json.Number
+		message string
+	}{
+		{json.Number("-0"), 0, "0", ""},
+		{json.Number("9007199254740993"), 1, "9007199254740993", ""},
+		{json.Number("9223372036854775808"), 1, "9223372036854775808", ""},
+		{json.Number("-9223372036854775809"), 0, "-9223372036854775809", "Input should be greater than or equal to 0"},
+		{json.Number("0"), 1, "0", "Input should be greater than or equal to 1"},
+		{json.Number("1.0"), 0, "0", "Input should be a valid integer"},
+		{json.Number("1e2"), 0, "0", "Input should be a valid integer"},
+		{"1", 0, "0", "Input should be a valid integer"},
+		{true, 0, "0", "Input should be a valid integer"},
+	} {
+		v := validator{}
+		loc := []any{"body", "expected_revision"}
+		got := v.strictInteger(test.input, loc, test.minimum)
+		if got != test.want {
+			t.Fatalf("%v: got %q, want %q", test.input, got, test.want)
+		}
+		var want []Issue
+		if test.message != "" {
+			want = []Issue{{Loc: loc, Msg: test.message}}
+		}
+		if !reflect.DeepEqual(v.issues, want) {
+			t.Fatalf("%v: issues = %v, want %v", test.input, v.issues, want)
+		}
+	}
+}
+
 func TestRFC3339TimestampsAndReceiptSpelling(t *testing.T) {
 	for _, test := range []struct{ input, expected string }{
 		{"2026-11-27T12:34:56Z", `"2026-11-27T12:34:56Z"`},

@@ -25,7 +25,7 @@ func operatorPageQuery(v *validator, values url.Values, result *OperatorQuery) {
 		result.Limit = v.queryLimit(value, []any{"query", "limit"}, 1, 100)
 	}
 	if value, exists := lastQuery(values, "cursor"); exists {
-		text := v.text(value, []any{"query", "cursor"}, false, 0, 512, "")
+		text := v.text(value, []any{"query", "cursor"}, false, 0, 512, nil)
 		result.Cursor = &text
 	}
 }
@@ -43,11 +43,11 @@ func ValidateOperatorQuery(values url.Values) (OperatorQuery, []Issue) {
 	}
 	operatorPageQuery(&v, values, &result)
 	if value, exists := lastQuery(values, "repository"); exists {
-		text := v.text(value, []any{"query", "repository"}, false, 0, 0, IdentifierPattern)
+		text := v.text(value, []any{"query", "repository"}, false, 0, 0, identifier)
 		result.Repository = &text
 	}
 	if value, exists := lastQuery(values, "label"); exists {
-		text := v.text(value, []any{"query", "label"}, false, 0, 0, LabelPattern)
+		text := v.text(value, []any{"query", "label"}, false, 0, 0, label)
 		result.Label = &text
 	}
 	if value, exists := lastQuery(values, "status"); exists {
@@ -65,7 +65,7 @@ func ValidateOperatorQuery(values url.Values) (OperatorQuery, []Issue) {
 		result.Outcome = &text
 	}
 	if value, exists := lastQuery(values, "q"); exists {
-		text := v.text(value, []any{"query", "q"}, false, 1, 200, "")
+		text := v.text(value, []any{"query", "q"}, false, 1, 200, nil)
 		result.Query = &text
 	}
 	if value, exists := lastQuery(values, "closed_after"); exists {
@@ -77,13 +77,13 @@ func ValidateOperatorQuery(values url.Values) (OperatorQuery, []Issue) {
 
 func ValidateLabel(value, locationType string) []Issue {
 	v := validator{}
-	v.text(value, []any{locationType, "label"}, false, 0, 0, LabelPattern)
+	v.text(value, []any{locationType, "label"}, false, 0, 0, label)
 	return v.issues
 }
 
 func ValidateBoardIdentifier(value, name string) []Issue {
 	v := validator{}
-	v.text(value, []any{"path", name}, false, 0, 0, `^[0-9a-f]{32}$`)
+	v.text(value, []any{"path", name}, false, 0, 0, cursorID)
 	return v.issues
 }
 
@@ -96,7 +96,7 @@ func EncodeCursor(scope string, key []any) (string, error) {
 }
 
 var cursorStamp = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}\+00:00$`)
-var cursorID = regexp.MustCompile(`^[0-9a-f]{32}$`)
+var cursorID = compileTextPattern(`^[0-9a-f]{32}$`)
 
 func DecodeCursor(cursor *string, scope string, shape []string) ([]any, error) {
 	if cursor == nil {
