@@ -1,7 +1,7 @@
 """Disposable Windows proof. Task Scheduler operations require an isolated CI host."""
 
 import argparse
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, contextmanager
 import hashlib
 import http.client
 import json
@@ -48,6 +48,24 @@ def fresh(directory):
     with write_transaction(database) as db:
         intake.register(db, "fixture", "https://github.com/example/fixture.git")
     return database
+
+
+@contextmanager
+def disposable_root():
+    temporary = TemporaryDirectory(prefix="phalanx-windows-supervisor-")
+    try:
+        yield Path(temporary.name)
+    finally:
+        # Task Scheduler stop can precede release of the process's working directory.
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                temporary.cleanup()
+                break
+            except PermissionError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(.05)
 
 
 def wait_for(predicate, description):
@@ -163,8 +181,7 @@ def task_rehearsal(args):
         "source": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
         "binary_sha256": hashlib.sha256(args.binary.read_bytes()).hexdigest(), "passed": False,
     }, indent=2), encoding="utf-8")
-    with TemporaryDirectory(prefix="phalanx-windows-supervisor-") as temporary, ExitStack() as stack:
-        root = Path(temporary)
+    with disposable_root() as root, ExitStack() as stack:
         database = fresh(root / "owned")
         lock_path = database.with_name(database.name + ".service.lock")
         lock_path.touch()

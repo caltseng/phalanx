@@ -18,6 +18,28 @@ from timing import WAIT_SECONDS
 import windows_supervisor_rehearsal as rehearsal
 
 
+class RehearsalCleanupTest(unittest.TestCase):
+    def test_temporary_sharing_violation_retries_until_owned_root_is_removed(self):
+        temporary = Mock(name="temporary")
+        temporary.name = "disposable-fixture"
+        temporary.cleanup.side_effect = [PermissionError("directory still held"), None]
+        with patch.object(rehearsal, "TemporaryDirectory", return_value=temporary), \
+                patch.object(rehearsal.time, "sleep"):
+            with rehearsal.disposable_root() as root:
+                self.assertEqual(root, Path(temporary.name))
+        self.assertEqual(temporary.cleanup.call_count, 2)
+
+    def test_persistent_sharing_violation_remains_a_visible_failure(self):
+        temporary = Mock(name="temporary")
+        temporary.name = "disposable-fixture"
+        temporary.cleanup.side_effect = PermissionError("directory still held")
+        with patch.object(rehearsal, "TemporaryDirectory", return_value=temporary), \
+                patch.object(rehearsal.time, "monotonic", side_effect=[0, 6]):
+            with self.assertRaisesRegex(PermissionError, "directory still held"):
+                with rehearsal.disposable_root():
+                    pass
+
+
 class RehearsalFixtureTest(ServerFixture, unittest.TestCase):
     def test_native_seed_and_original_key_replay_need_no_historical_source(self):
         root = Path(self.enterContext(TemporaryDirectory()))
