@@ -115,4 +115,3 @@ assert kernel.GetPriorityClass(kernel.GetCurrentProcess()) == 0x20
                         patch.object(ctypes, "get_last_error", return_value=5):
                     with self.assertRaises(OSError):
                         priority.foreground_priority()
-
