@@ -261,11 +261,11 @@ def task_rehearsal(args):
                            ("Content-Type", "application/json")]
         before_unknown = receipt_rows(database)
         with socket.create_connection(("127.0.0.1", port), timeout=10) as client:
-            wire = (f"POST /v1/items HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+            raw_request = (f"POST /v1/items HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
                     + "".join(f"{key}: {value}\r\n" for key, value in unknown_headers)
                     + f"Content-Length: {len(unknown_body.encode())}\r\nConnection: close\r\n\r\n"
                     + unknown_body)
-            client.sendall(wire.encode())
+            client.sendall(raw_request.encode())
             # Intentionally receive no HTTP response: caller outcome remains unknown.
             wait_for(lambda: len(receipt_rows(database)) > len(before_unknown), "unknown request durability witness")
         identities = durable_identities(database)
