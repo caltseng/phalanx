@@ -23,7 +23,7 @@ func (h *Handler) serveOperatorRead(w http.ResponseWriter, r *http.Request, q *r
 		writeJSON(w, 422, map[string]any{"detail": issues})
 		return
 	}
-	condition := application.ConditionalRead{Path: r.URL.Path, Query: r.URL.RawQuery, IfNoneMatch: headerText(r.Header.Get("If-None-Match"))}
+	condition := application.ConditionalRead{Path: r.URL.Path, Query: r.URL.RawQuery, IfNoneMatch: r.Header.Get("If-None-Match")}
 	var response application.OperatorResponse
 	switch q.route.operation {
 	case opOperatorList:
@@ -460,7 +460,7 @@ func (h *Handler) serveSetTitle(w http.ResponseWriter, r *http.Request, q *reque
 	issues := q.pathIssues
 	key := ""
 	if values, exists := r.Header["Idempotency-Key"]; exists && len(values) > 0 {
-		key = headerText(values[0])
+		key = values[0]
 		issues = append(issues, contract.ValidateKey(key)...)
 	} else {
 		issues = append(issues, contract.Issue{Loc: []any{"header", "Idempotency-Key"}, Msg: "Field required"})
@@ -520,7 +520,7 @@ func (h *Handler) serveIntake(w http.ResponseWriter, r *http.Request, q *request
 	var issues []contract.Issue
 	var key *string
 	if values, exists := r.Header["Idempotency-Key"]; exists && len(values) > 0 {
-		value := headerText(values[0])
+		value := values[0]
 		key = &value
 		issues = contract.ValidateKey(value)
 	}

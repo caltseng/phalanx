@@ -35,7 +35,7 @@ func ProxyHeaders(next http.Handler, trustedHosts string) http.Handler {
 		if trusted && len(values) > 0 {
 			// Uvicorn uses the last occurrence, strips whitespace, and accepts
 			// only these exact lower-case values (including ws/wss on HTTP).
-			value := strings.TrimSpace(headerText(values[len(values)-1]))
+			value := strings.TrimSpace(values[len(values)-1])
 			switch value {
 			case "http", "https", "ws", "wss":
 				r = r.WithContext(context.WithValue(r.Context(), proxySchemeKey{}, value))
