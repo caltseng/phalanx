@@ -1,7 +1,9 @@
 """Disposable Windows proof. Task Scheduler operations require an isolated CI host."""
 
 import argparse
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, contextmanager
+import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -10,20 +12,60 @@ import socket
 import sqlite3
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import time
 import traceback
 import uuid
 from unittest.mock import patch
 from xml.sax.saxutils import escape
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "server" / "conformance"))
 
-import harness as h
-from phalanx import deployment
+from phalanx import deployment, intake
+from phalanx.store import initialize, write_transaction
 from phalanx import windows_supervisor as w
 from phalanx.workspaces import any_file_lock
+
+OWNER = "o" * 32
+RUNNER = "r" * 32
+
+
+def wire(url, method, path, headers, body):
+    target = urlsplit(url)
+    with closing(http.client.HTTPConnection(target.hostname, target.port, timeout=15)) as client:
+        client.request(method, path, body=body.encode(), headers=dict(headers))
+        response = client.getresponse()
+        return {"status": response.status, "body": response.read()}
+
+
+def fresh(directory):
+    directory.mkdir()
+    (directory / "DISPOSABLE").write_bytes(b"phalanx-windows-supervisor-v1\n")
+    database = directory / "fixture.sqlite3"
+    initialize(database)
+    with write_transaction(database) as db:
+        intake.register(db, "fixture", "https://github.com/example/fixture.git")
+    return database
+
+
+@contextmanager
+def disposable_root():
+    temporary = TemporaryDirectory(prefix="phalanx-windows-supervisor-")
+    try:
+        yield Path(temporary.name)
+    finally:
+        # Task Scheduler stop can precede release of the process's working directory.
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                temporary.cleanup()
+                break
+            except PermissionError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(.05)
 
 
 def wait_for(predicate, description):
@@ -105,9 +147,9 @@ def xml_action(command, cwd):
 
 def mutation(url, key, goal):
     body = json.dumps({"repository_id": "fixture", "goal": goal})
-    headers = [("Authorization", "Bearer " + h.OWNER), ("Idempotency-Key", key),
+    headers = [("Authorization", "Bearer " + OWNER), ("Idempotency-Key", key),
                ("Content-Type", "application/json")]
-    return h.wire(url, "POST", "/v1/items", headers, body), body, headers
+    return wire(url, "POST", "/v1/items", headers, body), body, headers
 
 
 def receipt_rows(database):
@@ -116,12 +158,15 @@ def receipt_rows(database):
 
 
 def durable_identities(database):
-    snapshot = h.snapshot(database)
     result = {}
-    for table, content in snapshot["tables"].items():
-        if "id" in content["columns"]:
-            index = content["columns"].index("id")
-            result[table] = sorted(json.dumps(row[index], sort_keys=True) for row in content["rows"])
+    with closing(sqlite3.connect(database)) as db:
+        for table, in db.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"):
+            quoted = '"' + table.replace('"', '""') + '"'
+            cursor = db.execute(f"SELECT * FROM {quoted}")
+            columns = [entry[0] for entry in cursor.description]
+            if "id" in columns:
+                index = columns.index("id")
+                result[table] = sorted(json.dumps(row[index], sort_keys=True) for row in cursor)
     return result
 
 
@@ -134,11 +179,10 @@ def task_rehearsal(args):
     (args.output / "attempt.json").write_text(json.dumps({
         "status": "in_progress", "scope": "owned disposable isolated Windows TaskScheduler proof",
         "source": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
-        "binary_sha256": h.digest(args.binary.read_bytes()), "passed": False,
+        "binary_sha256": hashlib.sha256(args.binary.read_bytes()).hexdigest(), "passed": False,
     }, indent=2), encoding="utf-8")
-    with h.disposable_root() as root, ExitStack() as stack:
-        sources = {label: h.export(label, root) for label in h.PINS}
-        database = h.fresh(root / "owned", sources)
+    with disposable_root() as root, ExitStack() as stack:
+        database = fresh(root / "owned")
         lock_path = database.with_name(database.name + ".service.lock")
         lock_path.touch()
         home = deployment.initialize(root / "supervised")
@@ -150,7 +194,7 @@ def task_rehearsal(args):
         config["server"]["port"] = port
         config_path.write_text(json.dumps(config), encoding="utf-8")
         (home / "private.env").write_text(
-            f"PHALANX_DB={database}\nPHALANX_OWNER_TOKEN={h.OWNER}\nPHALANX_RUNNER_TOKEN={h.RUNNER}\n"
+            f"PHALANX_DB={database}\nPHALANX_OWNER_TOKEN={OWNER}\nPHALANX_RUNNER_TOKEN={RUNNER}\n"
             "PHALANX_LOCAL_BOARD=0\n", encoding="utf-8")
         # The task receives only synthetic settings; inherited PHALANX_* settings
         # cannot replace the fixture's database or credentials.
@@ -179,8 +223,8 @@ def task_rehearsal(args):
 
         def healthy():
             try:
-                return h.wire(url, "GET", "/v1/owner/status",
-                              [("Authorization", "Bearer " + h.OWNER)], "")["status"] == 200
+                return wire(url, "GET", "/v1/owner/status",
+                            [("Authorization", "Bearer " + OWNER)], "")["status"] == 200
             except OSError:
                 return False
 
@@ -230,15 +274,15 @@ def task_rehearsal(args):
         accepted, accepted_body, accepted_headers = mutation(url, "accepted-before-stop", "Accepted synthetic work")
         assert accepted["status"] == 201, accepted
         unknown_body = json.dumps({"repository_id": "fixture", "goal": "Unknown caller outcome"})
-        unknown_headers = [("Authorization", "Bearer " + h.OWNER), ("Idempotency-Key", "unknown-before-stop"),
+        unknown_headers = [("Authorization", "Bearer " + OWNER), ("Idempotency-Key", "unknown-before-stop"),
                            ("Content-Type", "application/json")]
         before_unknown = receipt_rows(database)
         with socket.create_connection(("127.0.0.1", port), timeout=10) as client:
-            wire = (f"POST /v1/items HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+            raw_request = (f"POST /v1/items HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
                     + "".join(f"{key}: {value}\r\n" for key, value in unknown_headers)
                     + f"Content-Length: {len(unknown_body.encode())}\r\nConnection: close\r\n\r\n"
                     + unknown_body)
-            client.sendall(wire.encode())
+            client.sendall(raw_request.encode())
             # Intentionally receive no HTTP response: caller outcome remains unknown.
             wait_for(lambda: len(receipt_rows(database)) > len(before_unknown), "unknown request durability witness")
         identities = durable_identities(database)
@@ -252,9 +296,9 @@ def task_rehearsal(args):
         shutil.move(record, args.output / "first-ownership.json")
         second = start()
         assert first["containment_id"] != second["containment_id"], "Restart reused containment"
-        replay = h.wire(url, "POST", "/v1/items", accepted_headers, accepted_body)
-        assert h.comparable(replay) == h.comparable(accepted), "Accepted original-key replay changed"
-        reconciled = h.wire(url, "POST", "/v1/items", unknown_headers, unknown_body)
+        replay = wire(url, "POST", "/v1/items", accepted_headers, accepted_body)
+        assert replay == accepted, "Accepted original-key replay changed"
+        reconciled = wire(url, "POST", "/v1/items", unknown_headers, unknown_body)
         assert reconciled["status"] == 201, reconciled
         assert receipt_rows(database) == receipts, "Original-key reconciliation duplicated a write"
         assert durable_identities(database) == identities, "Restart/replay changed durable identities"
@@ -271,7 +315,7 @@ def task_rehearsal(args):
         (args.output / "proof.json").write_text(json.dumps({
             "passed": True, "scope": "owned disposable cmd/deploy/Go task; no production adoption",
             "source": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
-            "binary_sha256": h.digest(args.binary.read_bytes()),
+            "binary_sha256": hashlib.sha256(args.binary.read_bytes()).hexdigest(),
             "accepted_original_key_replay": True, "transport_unknown_original_key_reconciliation": True,
             "durable_identities_unchanged": True, "receipt_count": len(receipts),
             "unrelated_task_preserved": True, "database_rollback": False,
@@ -293,7 +337,7 @@ def main():
         # Only the already-gated parent registers this disposable worker action.
         marker = args.config.parent.parent / "owned" / "DISPOSABLE"
         if (os.name != "nt" or not args.task.startswith("\\PhalanxSynthetic-")
-                or not marker.is_file() or marker.read_bytes() != b"phalanx-go-conformance-v1\n"):
+                or not marker.is_file() or marker.read_bytes() != b"phalanx-windows-supervisor-v1\n"):
             raise SystemExit("Owned disposable task fixture required")
         os.environ["PYTHONPATH"] = str(ROOT)
         for key in list(os.environ):

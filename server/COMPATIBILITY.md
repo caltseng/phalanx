@@ -6,6 +6,12 @@ It is not current launch guidance or a live-deployment receipt. For supported
 operation and contributor checks, use [the server guide](README.md);
 Python HTTP is removed from the current package.
 
+The Python differential harness and its conformance binaries have been retired.
+Paths, commands and Python rollback references below describe historical evidence
+at the recorded revisions, not supported release or recovery instructions.
+Use [the current Go release and rollback guide](../docs/go-server-release.md).
+Native Go tests retain current receipts, 422 shape, replay, roles and Scribe coverage.
+
 **Supported repository default; not automatically deployed.** The native server implements the
 [HTTP server migration specification](../docs/http-server-migration.md).
 `deploy run` selects the verified Go package; explicit CLI/saved Python selections

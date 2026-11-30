@@ -7,7 +7,7 @@ See [ownership](architecture.md#deployment-and-recovery-boundaries).
 
 The [packaged Go server](go-server-release.md) is the supported repository default.
 Python HTTP is [removed](python-server-deprecation.md); coordinated rollback uses a
-separately retained known-good package, not the current installation.
+verified previous Go package on compatible current data, never a Python server.
 Python clients/admin remain supported. Live adoption needs separate receipts.
 
 ## Standing authority for compatible upgrades
