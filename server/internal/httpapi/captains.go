@@ -11,6 +11,14 @@ import (
 func (h *Handler) captainOperation(ctx context.Context, r *http.Request, target route, input any, keys []string,
 	pathIssues []contract.Issue, key *string) (any, []contract.Issue, error) {
 	switch target.operation {
+	case opCaptainRemove:
+		request, issues := contract.ValidateCaptainRemoval(input, keys)
+		issues = append(pathIssues, issues...)
+		if len(issues) > 0 {
+			return nil, issues, nil
+		}
+		result, err := h.App.RemoveCaptain(ctx, target.captainID, request)
+		return result, nil, err
 	case opCaptains:
 		limit, issues := contract.ValidateLimit(r.URL.Query(), 25)
 		if len(issues) > 0 {

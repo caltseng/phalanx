@@ -21,6 +21,7 @@ const (
 	opCaptainCurrent
 	opCaptainHeartbeat
 	opCaptainRegister
+	opCaptainRemove
 	opCaptainReinforce
 	opCaptainUsage
 	opCaptains
@@ -193,6 +194,7 @@ var routes = []routeSpec{
 	{"/v1/captains/{captainID}", "GET", "PUT", opCaptain, boardReader, noOrigin, false, (*Handler).serveCaptains},
 	{"/v1/captains/{captainID}", "PUT", "PUT", opCaptainHeartbeat, ownerRunner, noOrigin, true, (*Handler).serveCaptains},
 	{"/v1/captains/{captainID}/reinforcement", "PUT", "PUT", opCaptainReinforce, ownerRunner, noOrigin, true, (*Handler).serveCaptains},
+	{"/v1/captains/{captainID}/remove", "POST", "POST", opCaptainRemove, ownerOnly, browserOrigin, true, (*Handler).serveCaptains},
 }
 
 func match(path, method string) (route, string) {
