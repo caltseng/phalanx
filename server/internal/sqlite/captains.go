@@ -217,25 +217,21 @@ func (tx *Tx) CaptainDetailsBatch(captainIDs []string) (map[string]CaptainDetail
 	return result, rows.Err()
 }
 
-type SessionAvailability struct {
-	ID, Runtime           *string
-	Availability, Session string
+type CaptainInventory struct {
+	Session, SessionsJSON string
 }
 
-func (tx *Tx) CaptainAvailability() ([]SessionAvailability, error) {
-	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT json_extract(s.value,'$.id'),
-		json_extract(s.value,'$.runtime'),json_extract(s.value,'$.availability'),c.session_ref
-		FROM captains c,json_each(c.sessions_json) s
-		WHERE json_extract(s.value,'$.availability') IN ('present','missing','deleted')
-		ORDER BY c.heartbeat_at,c.rowid`)
+func (tx *Tx) CaptainInventories() ([]CaptainInventory, error) {
+	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT session_ref,sessions_json FROM captains
+		ORDER BY heartbeat_at,rowid`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	result := []SessionAvailability{}
+	result := []CaptainInventory{}
 	for rows.Next() {
-		var row SessionAvailability
-		if err := rows.Scan(&row.ID, &row.Runtime, &row.Availability, &row.Session); err != nil {
+		var row CaptainInventory
+		if err := rows.Scan(&row.Session, &row.SessionsJSON); err != nil {
 			return nil, err
 		}
 		result = append(result, row)

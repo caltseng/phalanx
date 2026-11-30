@@ -124,7 +124,15 @@ Go's `internal/sqlite` owns separate store-lifetime read-only/read-write pools
 (eight/one idle connections, no additional active-connection limit), exclusive
 transaction leases, DELETE/EXTRA/FK, alternating writer/read-batch admission,
 rollback and unknown-commit errors. Failed cleanup discards the connection rather
-than returning an uncertain transaction to the pool. `internal/application`
+than returning an uncertain transaction to the pool. Read batches retain admission
+through COMMIT or rollback and connection cleanup: acquiring a snapshot alone does
+not release DELETE-journal shared locks. Concurrent readers still share a batch;
+writers wait in admission rather than timing out a COMMIT behind the service's own
+reads. Flag response projection and Captain-list inventory decoding and response
+projection run after the read transaction, using the values captured in that same
+consistent snapshot. Captain availability decodes each stored inventory once in Go
+rather than expanding and extracting each session repeatedly in SQLite; heartbeat
+and rowid precedence and runtime identity remain unchanged. `internal/application`
 owns atomic workflows and durable finalization/refresh jobs. Disconnect does not cancel
 accepted work; shutdown drains HTTP/background work and closes both pools before
 releasing the shared OS lock.

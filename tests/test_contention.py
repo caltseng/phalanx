@@ -1,6 +1,8 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+from datetime import datetime, timezone
+import json
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
@@ -22,6 +24,52 @@ class ContentionTests(ServerFixture, unittest.TestCase):
         self.fault_timeouts = self.enterContext(ExitStack())
         self.fault_timeouts.enter_context(patch.object(store, "BUSY_TIMEOUT", 0.05))
         self.fault_timeouts.enter_context(patch.object(store, "ADMISSION_TIMEOUT", 0.2))
+
+    def test_authenticated_status_reads_and_dispatch_writes_share_one_process(self):
+        with TemporaryDirectory() as directory, ExitStack() as processes:
+            path = Path(directory) / "status.sqlite3"
+            store.initialize(path)
+            stamp = datetime.now(timezone.utc).isoformat()
+            sessions = json.dumps([
+                {"id": f"synthetic-session-{index:03}", "name": f"Synthetic writer {index:03}",
+                 "runtime": "synthetic-runtime", "availability": "present", "first_seen": stamp}
+                for index in range(300)
+            ])
+            with store.write_transaction(path) as db:
+                db.executemany(
+                    """INSERT INTO captains
+                       (id,session_ref,charter_revision,state,created_at,heartbeat_at,sessions_json)
+                       VALUES (?,?,'synthetic-charter','active',?,?,?)""",
+                    [(f"synthetic-captain-{index:03}", f"synthetic-captain-{index:03}", stamp, stamp, sessions)
+                     for index in range(39)])
+            server = self.start_server(path)
+            processes.callback(self.stop_server, server)
+            barrier = threading.Barrier(5)
+
+            def read(route):
+                barrier.wait(timeout=30)
+                return self.get(route, RUNNER)
+
+            def write():
+                barrier.wait(timeout=30)
+                return [self.request("/v1/dispatch/settings", OWNER, {"max_writers": limit}, method="PUT")
+                        for limit in (21, 22, 23)]
+
+            with ThreadPoolExecutor(max_workers=5) as pool:
+                reads = [(route, pool.submit(read, route))
+                         for route in ("/v1/flags", "/v1/captains?limit=100") * 2]
+                writes = pool.submit(write)
+                for route, response in reads:
+                    status, body = response.result(timeout=60)
+                    self.assertEqual(status, 200, body)
+                    if route.startswith("/v1/captains"):
+                        self.assertEqual(len(body["captains"]), 39)
+                    else:
+                        self.assertEqual(len(body["flags"]), 200)
+                for status, body in writes.result(timeout=60):
+                    self.assertEqual(status, 200, body)
+            self.assertIsNone(server.poll())
+            self.assertEqual(self.get("/v1/dispatch/settings", RUNNER)[1]["max_writers"], 23)
 
     def test_interrupted_reader_does_not_leave_phantom_admission(self):
         for transferred in (False, True):
