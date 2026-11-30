@@ -563,7 +563,7 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         config = {**self.config, "repositories": {"new": self.config["repositories"]["repo"]}}
         first = shift.pickup_scope(self.api, charter, config)
         self.assertIn("not registered", first["repositories"]["new"])
-        self.api("/v1/repositories", body={"id": "new", "remote": remote})
+        self.assertEqual(self.request("/v1/repositories", OWNER, {"id": "new", "remote": remote})[0], 200)
         self.assertIsNone(shift.pickup_scope(self.api, charter, config)["repositories"]["new"])
 
     def test_normal_intake_enters_real_captain_discovery_without_named_charter_ids(self):
