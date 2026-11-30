@@ -54,7 +54,20 @@ func (a *App) RemoveCaptain(ctx context.Context, id string, request contract.Cap
 			return &Conflict{"Captain registration changed; inspect it and verify its native session again"}
 		}
 		identity := recordedSessionKey(row.SessionRef, "")
-		if identity.runtime == "" || identity.id == row.SessionRef ||
+		resolvedLegacy := false
+		if nativeID.MatchString(row.SessionRef) && row.SessionRef == request.SessionID &&
+			(request.Outcome == "archived" || request.Outcome == "deleted") {
+			// A positive native record lets the owner attest a legacy bare ID's runtime.
+			// Not-found evidence cannot establish which runtime owns an unbound ID.
+			for _, known := range nativePrefixes {
+				if request.Runtime == known.runtime {
+					identity = sessionKey{known.runtime, row.SessionRef}
+					resolvedLegacy = true
+					break
+				}
+			}
+		}
+		if identity.runtime == "" || (identity.id == row.SessionRef && !resolvedLegacy) ||
 			identity.runtime != request.Runtime || identity.id != request.SessionID {
 			return &Conflict{"Removal requires the exact native session identity and matching runtime; unresolved bindings must be retained"}
 		}
