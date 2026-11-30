@@ -205,13 +205,13 @@ func observationFlags(tx *sqlite.Tx, now time.Time, executionID string) ([]FlagV
 			if err != nil {
 				return nil, err
 			}
-			if elapsedSeconds(now, last) >= 900 {
+			if !now.Before(last.Add(observationStaleDelay)) {
 				for index := range found {
 					found[index].Reason += " (last observed " + row.LastObservedAt + ")"
 				}
 				stale := serverFlag("observation_stale", "GitHub was last observed for this item at "+row.LastObservedAt,
 					"A Captain checks the reconciler's pass log for this item's error and repairs it",
-					timestamp(last.Add(15*time.Minute)), contract.FlagKey{ItemID: row.ItemID, ExecutionID: row.ExecutionID}, false)
+					timestamp(last.Add(observationStaleDelay)), contract.FlagKey{ItemID: row.ItemID, ExecutionID: row.ExecutionID}, false)
 				found = append([]FlagView{stale}, found...)
 			}
 		}
@@ -234,11 +234,11 @@ func reconcilerStaleFlags(tx *sqlite.Tx, now time.Time) ([]FlagView, error) {
 		if err != nil {
 			return nil, err
 		}
-		if elapsedSeconds(now, last) >= 900 {
+		if !now.Before(last.Add(observationStaleDelay)) {
 			result = append(result, serverFlag("reconciler_stale", "Reconciler "+row.RunnerID+" has sent no heartbeat since "+row.LastSeen,
 				"A Captain restarts reconciler "+row.RunnerID+", reports it to the owner, or retires it "+
 					"with `phx shift retire-reconciler` if it was decommissioned",
-				timestamp(last.Add(15*time.Minute)), contract.FlagKey{}, false))
+				timestamp(last.Add(observationStaleDelay)), contract.FlagKey{}, false))
 		}
 	}
 	return result, nil
