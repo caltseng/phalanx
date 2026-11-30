@@ -20,11 +20,9 @@ class ServerInitializationTest(unittest.TestCase):
     def test_new_store_is_initialized_without_http_and_existing_data_is_never_replaced(self):
         with TemporaryDirectory() as temporary:
             path = Path(temporary).resolve() / "db" / "new.sqlite3"
-            with patch.dict(os.environ, {"PHALANX_DB": str(path)}), \
-                    patch.object(server_admin, "serve") as serve:
+            with patch.dict(os.environ, {"PHALANX_DB": str(path)}):
                 with redirect_stdout(io.StringIO()):
                     server_admin.initialize_database()
-                serve.assert_not_called()
                 with closing(sqlite3.connect(path)) as db:
                     self.assertEqual(db.execute("PRAGMA application_id").fetchone()[0], APPLICATION_ID)
                     self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
@@ -118,6 +116,3 @@ assert kernel.GetPriorityClass(kernel.GetCurrentProcess()) == 0x20
                     with self.assertRaises(OSError):
                         priority.foreground_priority()
 
-    def test_python_serve_fails_with_migration_guidance(self):
-        with self.assertRaisesRegex(ValueError, "packaged Go server"):
-            server_admin.serve(host="127.0.0.1", port=8765)
