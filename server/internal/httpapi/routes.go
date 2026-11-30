@@ -84,7 +84,7 @@ type routeHandler func(*Handler, http.ResponseWriter, *http.Request, *requestSta
 type routeSpec struct {
 	pattern   string
 	method    string
-	allow     string
+	allow     string // Empty derives Allow from the pattern's registered methods.
 	operation operation
 	policy    accessPolicy
 	origin    originRule
@@ -109,7 +109,7 @@ type requestState struct {
 	pathNumber     json.Number
 }
 
-// Ordering selects the legacy method fallback and Allow bytes, not a union.
+// Ordering selects the method fallback and any explicit legacy Allow bytes.
 var routes = []routeSpec{
 	{"/health", "GET", "GET", opHealth, public, noOrigin, false, (*Handler).serveHealth},
 	{"/v1/owner/status", "GET", "GET", opOwner, ownerOnly, noOrigin, false, (*Handler).serveRole},
@@ -131,8 +131,8 @@ var routes = []routeSpec{
 	{"/v1/muster/status", "GET", "GET", opMusterStatus, ownerRunner, noOrigin, false, (*Handler).serveMusterStatus},
 	{"/operator/api/repositories", "GET", "GET", opRepositories, boardOwner, localOrigin, false, (*Handler).serveRepositories},
 	{"/operator/api/items", "POST", "POST", opIntake, boardOwner, browserAndLocalOrigin, true, (*Handler).serveIntake},
-	{"/operator/api/dispatch/settings", "GET", "GET", opDispatch, boardOwner, localOrigin, false, (*Handler).serveDispatch},
-	{"/operator/api/dispatch/settings", "PUT", "GET", opSetDispatch, boardOwner, browserAndLocalOrigin, true, (*Handler).serveSetDispatch},
+	{"/operator/api/dispatch/settings", "GET", "", opDispatch, boardOwner, localOrigin, false, (*Handler).serveDispatch},
+	{"/operator/api/dispatch/settings", "PUT", "", opSetDispatch, boardOwner, browserAndLocalOrigin, true, (*Handler).serveSetDispatch},
 	{"/operator/", "GET", "GET", opOperatorShell, public, noOrigin, false, (*Handler).serveOperatorShell},
 	{"/operator/queue", "GET", "GET", opOperatorShell, public, noOrigin, false, (*Handler).serveOperatorShell},
 	{"/operator/history", "GET", "GET", opOperatorShell, public, noOrigin, false, (*Handler).serveOperatorShell},
@@ -144,8 +144,8 @@ var routes = []routeSpec{
 	{"/docs/oauth2-redirect", "HEAD", "GET, HEAD", opDocumentation, public, noOrigin, false, (*Handler).serveDocumentationRoute},
 	{"/redoc", "GET", "GET, HEAD", opDocumentation, public, noOrigin, false, (*Handler).serveDocumentationRoute},
 	{"/redoc", "HEAD", "GET, HEAD", opDocumentation, public, noOrigin, false, (*Handler).serveDocumentationRoute},
-	{"/v1/dispatch/settings", "GET", "GET", opDispatch, boardReader, noOrigin, false, (*Handler).serveDispatch},
-	{"/v1/dispatch/settings", "PUT", "GET", opSetDispatch, ownerOnly, browserOrigin, true, (*Handler).serveSetDispatch},
+	{"/v1/dispatch/settings", "GET", "", opDispatch, boardReader, noOrigin, false, (*Handler).serveDispatch},
+	{"/v1/dispatch/settings", "PUT", "", opSetDispatch, ownerOnly, browserOrigin, true, (*Handler).serveSetDispatch},
 	{"/v1/captains", "GET", "POST", opCaptains, boardReader, noOrigin, false, (*Handler).serveCaptains},
 	{"/v1/captains", "POST", "POST", opCaptainRegister, ownerRunner, noOrigin, true, (*Handler).serveCaptains},
 	{"/v1/captains/current", "GET", "GET", opCaptainCurrent, boardReader, noOrigin, false, (*Handler).serveCaptains},
@@ -195,6 +195,7 @@ var routes = []routeSpec{
 
 func match(path, method string) (route, string) {
 	var fallback route
+	var methods []string
 	for i := range routes {
 		spec := &routes[i]
 		// Once a path matches, only its other method variants participate.
@@ -208,11 +209,17 @@ func match(path, method string) (route, string) {
 		if fallback.routeSpec == nil {
 			fallback = target
 		}
+		if fallback.allow == "" {
+			methods = append(methods, spec.method)
+		}
 		if spec.method == method || spec.method == "*" {
 			return target, spec.allow
 		}
 	}
 	if fallback.routeSpec != nil {
+		if fallback.allow == "" {
+			return fallback, strings.Join(methods, ", ")
+		}
 		return fallback, fallback.allow
 	}
 	return route{}, ""

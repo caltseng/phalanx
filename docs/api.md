@@ -20,6 +20,9 @@ for transport framing, without decoding or validating their JSON. This prevents
 unread input from resetting an authorization reply when the connection closes;
 it adds no body timeout.
 
+Unsupported methods on `/v1/dispatch/settings` and `/operator/api/dispatch/settings`
+return HTTP 405 with `Allow: GET, PUT`, derived from the registered route methods.
+
 Timestamps must be RFC3339 strings with a timezone, such as
 `2026-11-27T12:34:56.123456Z`, in years 0001-9999. Date-only, naive, numeric Unix timestamps and
 Python-specific coercions are not accepted. Integer query/path parameters use
