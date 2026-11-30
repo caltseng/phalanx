@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from phalanx import captains, shift, workspaces
+from phalanx import shift, workspaces
 from phalanx.api_client import APIClient
 from phalanx.store import initialize, write_transaction
 from phalanx.work_cli import credential
@@ -101,19 +101,6 @@ class CharterTest(unittest.TestCase):
             with self.subTest(path=path), self.assertRaisesRegex(shift.ShiftError, "outside every checkout"):
                 self.charter(CHARTER, path)
 
-    def test_reinforcement_boundaries_and_clock_rollback(self):
-        created = datetime(2026, 1, 1, tzinfo=UTC)
-        row = {"created_at": created.isoformat(), "state": "active", "reinforced_interval": 0}
-        for seconds, interval in ((-60, 0), (0, 0), (5399, 0), (5400, 1), (5401, 1),
-                                  (10799, 1), (10800, 2), (21601, 4)):
-            with self.subTest(seconds=seconds):
-                result = captains.reinforcement(row, created + timedelta(seconds=seconds))
-                self.assertEqual(result["interval"], interval)
-                self.assertEqual(result["due"], interval > 0)
-        acknowledged = dict(row, reinforced_interval=4)
-        self.assertFalse(captains.reinforcement(acknowledged, created + timedelta(hours=3))["due"])
-        for state in ("ending", "ended"):
-            self.assertFalse(captains.reinforcement(dict(row, state=state), created + timedelta(days=2))["due"])
 
     def test_checks_environment_config_requires_non_empty_text_when_present(self):
         path = self.root / "shift.json"
@@ -898,16 +885,13 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         self.assertEqual((pending["interval"], pending["acknowledged_interval"], pending["due"]), (4, 1, True))
         self.assertTrue(self.api(route, method="PUT", body={"interval": 1})["due"])
         self.assertFalse(self.api(route, method="PUT", body={"interval": 4})["due"])
-        # A late acknowledgement remains idempotent even if the server clock rolls back.
+        # Simulate clock rollback by moving creation closer to the present.
         with write_transaction(self.database) as db:
-            row = captains.captain_row(db, captain_id)
-            self.assertEqual(row["reinforced_interval"], 4)
-            with mock.patch.object(captains, "datetime", wraps=datetime) as clock:
-                clock.now.return_value = datetime.fromisoformat(row["created_at"]) + timedelta(minutes=180)
-                result = captains.acknowledge_reinforcement(
-                    db, captain_id, captains.ReinforcementAcknowledgement(interval=4))
-                self.assertEqual(result["acknowledged_interval"], 4)
-                self.assertFalse(result["due"])
+            db.execute("UPDATE captains SET created_at=? WHERE id=?",
+                       ((datetime.now(UTC) - timedelta(minutes=180)).isoformat(), captain_id))
+        result = self.api(route, method="PUT", body={"interval": 4})
+        self.assertEqual(result["acknowledged_interval"], 4)
+        self.assertFalse(result["due"])
 
     def test_wake_fails_without_consuming_reinforcement_when_prerequisites_fail(self):
         api = mock.Mock(return_value={"id": "captain"})

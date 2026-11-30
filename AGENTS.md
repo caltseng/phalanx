@@ -50,11 +50,11 @@
 - Before you open or update a Phalanx PR, run only the tests that cover the change, one module at a time with `python -m unittest discover -s tests -p test_x.py`. The full suite runs in GitHub CI and gates the merge. Run:
   - every changed test module;
   - every test module that imports a changed `phalanx/` module;
-  - for native server-side changes under `server/internal/`, or retained Python `store`, `transitions` and `intake*` fixture/admin changes, also the modules that start the real Go server and drive affected routes.
+  - for native server-side changes under `server/internal/`, or retained Python schema/store/admin and shared fixture changes, also the modules that start the real Go server and drive affected routes. Python server-domain modules and their unit tests are retired; seed through Go HTTP or plain SQL.
   - Some changes always need their safety tests as well:
-    - store, claims, leases, fencing or dispatch: `test_dispatch`, `test_writers`, `test_transitions` and `test_bootstrap`
+    - store, claims, leases, fencing or dispatch: `test_dispatch`, `test_writers` and `test_bootstrap`
     - Captain sessions or recovery: `test_shift`, `test_writers` and `test_reconciler`
-    - workspaces, Git publication or check-in: `test_workspaces`, `test_writers`, `test_reconciler` and `test_transitions`
+    - workspaces, Git publication or check-in: `test_workspaces`, `test_writers` and `test_reconciler`
   - Run the full suite locally when you change shared test fixtures (`tests/test_bootstrap.py`, `tests/timing.py`, `tests/shard.py`, `tests/envelope_probe.py`), dependencies or the CI workflow.
 - For Phalanx work items, record the report or PR and its verification. Check in only when authorized by the work item or repository policy and after the current PR head satisfies the required checks and approvals.
 - End PR descriptions that Phalanx creates with `Spearheaded by [Phalanx](https://github.com/caltseng/phalanx)`. Preserve the footer across updates and retries.

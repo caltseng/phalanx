@@ -10,10 +10,10 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from phalanx import intake, shift, work_cli
+from phalanx import shift, work_cli
 from phalanx.store import read_transaction
 
-from test_bootstrap import OWNER, RUNNER, ServerFixture
+from test_bootstrap import OWNER, RUNNER, ServerFixture, digest
 
 
 class UsageTest(ServerFixture, unittest.TestCase):
@@ -45,7 +45,7 @@ class UsageTest(ServerFixture, unittest.TestCase):
         token = token_urlsafe(32)
         binding = self.ok(f"/v1/items/{item}/executions/{execution}/writer", RUNNER, {
             "captain_id": self.captain, "runtime": "native-app",
-            "expected_version": version, "nonce": token_urlsafe(16), "token_digest": intake.digest(token),
+            "expected_version": version, "nonce": token_urlsafe(16), "token_digest": digest(token),
             **({"replaces": replaces, "replaced_stopped": True} if replaces else {})})
         writer = binding["writer"]["id"]
         self.ok(f"/v1/items/{item}/executions/{execution}/writer", RUNNER, {
@@ -81,8 +81,8 @@ class UsageTest(ServerFixture, unittest.TestCase):
 
     def finish(self):
         for field in ({"report_markdown": "# Report\n"},
-                      {"report_revision": intake.digest("# Report\n")},
-                      {"report_revision": intake.digest("# Report\n")}):
+                      {"report_revision": digest("# Report\n")},
+                      {"report_revision": digest("# Report\n")}):
             binding = self.ok("/v1/writer", self.token)
             self.ok(f"/v1/items/{self.item}/executions/{self.execution}/result", self.token, {
                 "attempt_id": binding["writer"]["attempt_id"], "stage": binding["state"]["stage"],

@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from phalanx import deployment, intake
+from phalanx import deployment
 from phalanx.store import initialize, write_transaction
 from phalanx import windows_supervisor as w
 from phalanx.workspaces import any_file_lock
@@ -46,7 +46,9 @@ def fresh(directory):
     database = directory / "fixture.sqlite3"
     initialize(database)
     with write_transaction(database) as db:
-        intake.register(db, "fixture", "https://github.com/example/fixture.git")
+        db.execute("INSERT INTO repositories VALUES (?, ?, ?)",
+                   ("fixture", "https://github.com/example/fixture.git",
+                    "2026-01-01T00:00:00.000000+00:00"))
     return database
 
 

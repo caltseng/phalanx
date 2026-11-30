@@ -1,5 +1,4 @@
 from argparse import ArgumentParser, Namespace
-from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -12,16 +11,13 @@ import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
 
-from phalanx import captains, dispatch, finalization, flags, intake, shift, store, work_cli, writers
+from phalanx import shift, store, work_cli
 from phalanx.api_client import APIClient
-from phalanx.dispatch_models import DispatchSettings
-from phalanx.intake_models import Intake
-from phalanx.pr_models import DEPLOYMENT_WINDOW
 from phalanx.store import connect, initialize, write_transaction
 from phalanx.transitions import item_branch
 
 from cli_runner import run_cli
-from test_bootstrap import OWNER, RUNNER, ServerFixture
+from test_bootstrap import OWNER, RUNNER, ServerFixture, digest, encode
 
 
 STAGES = ["report_drafting", "report_review", "report_storage"]
@@ -50,61 +46,6 @@ class WriterTest(ServerFixture, unittest.TestCase):
         item = self.ok("/v1/items", OWNER, {"repository_id": "repo", "goal": "Write it", "target": "report"}, 201)
         return item["id"], item["execution"]["id"]
 
-    def test_captain_and_flags_routes_share_batched_reads(self):
-        counts = []
-        operation = captains.captains
-
-        def counted(db, limit):
-            statements = []
-            db.set_trace_callback(statements.append)
-            result = operation(db, limit)
-            counts.append(len(statements))
-            return result
-
-        for count in (1, 9):
-            if count > 1:
-                for index in range(count - 1):
-                    self.ok("/v1/captains", RUNNER, {
-                        "session_ref": f"captain-{index}", "charter_revision": "c1"}, 201)
-            with patch.object(captains, "captains", side_effect=counted):
-                with connect(self.path, mode="ro") as db:
-                    self.assertEqual(len(captains.captains(db, 100)["captains"]), count)
-                self.assertEqual(len(self.ok("/v1/captains?limit=100", OWNER)["captains"]), count)
-            with patch.object(flags, "live_captains", wraps=captains.live_captains) as live:
-                with connect(self.path, mode="ro") as db:
-                    flags.all_flags(db)
-                self.assertEqual(live.call_count, 1)
-                self.ok("/v1/flags", OWNER)
-        self.assertEqual(counts[0], counts[1])
-
-    def test_writer_flags_are_scoped_and_capacity_is_read_once(self):
-        registered = [self.register(*self.item())[:2] for _ in range(3)]
-        now = datetime.now(UTC)
-        with write_transaction(self.path) as db:
-            db.execute("UPDATE writers SET building=0, building_requested_at=?", (intake.timestamp(),))
-            db.execute("UPDATE attempts SET started_at=?", ((now - timedelta(hours=2)).isoformat(),))
-            flags.raise_flag(db, flags.Flag(kind="review_wait", execution_id=registered[-1][0]["id"],
-                                           reason="Exact-head review pending", recovery="Reviewer approves"))
-            expected = flags.all_flags(db, now)["flags"]
-        binding, _ = registered[-1]
-        with ExitStack() as stack:
-            stack.enter_context(patch("phalanx.writers.all_flags", create=True, side_effect=AssertionError))
-            stack.enter_context(patch("phalanx.flags.datetime", wraps=datetime)).now.return_value = now
-            reads = [stack.enter_context(patch.object(dispatch, name, wraps=getattr(dispatch, name)))
-                     for name in ("settings", "first_rework")]
-            with connect(self.path, mode="ro") as db:
-                current = writers.current(db, binding["writer"]["id"])
-            self.assertEqual([read.call_count for read in reads], [1, 1])
-        self.assertEqual(current["flags"], [entry for entry in expected if entry["execution_id"] == binding["id"]])
-        self.assertIn("review_wait", {entry["kind"] for entry in current["flags"]})
-        self.assertIsNotNone(current["writer"]["capacity_wait"])
-        with patch.object(flags, "DERIVED_LIMIT", 1), connect(self.path, mode="ro") as db:
-            scoped = flags.execution_flags(db, binding["id"], now=now)["flags"]
-            self.assertIn("active_overdue", {entry["kind"] for entry in scoped})
-        with patch.object(dispatch, "first_rework", wraps=dispatch.first_rework) as rework:
-            with connect(self.path, mode="ro") as db:
-                flags.all_flags(db)
-            self.assertEqual(rework.call_count, 1)
 
     def version(self, item_id):
         return self.ok(f"/v1/items/{item_id}", OWNER)["execution"]["version"]
@@ -113,7 +54,7 @@ class WriterTest(ServerFixture, unittest.TestCase):
         token = token or token_urlsafe(32)
         body = {"expected_version": self.version(item_id), "captain_id": captain or self.captain["id"],
                 "runtime": "any-runtime", "nonce": nonce or token_urlsafe(16),
-                "token_digest": intake.digest(token), **fields}
+                "token_digest": digest(token), **fields}
         response = self.ok(f"/v1/items/{item_id}/executions/{execution_id}/writer", RUNNER, body, code)
         return response, token, body
 
@@ -138,16 +79,18 @@ class WriterTest(ServerFixture, unittest.TestCase):
                          (status, response))
         with connect(self.path) as db:
             stored = db.execute("SELECT request_digest FROM request_receipts WHERE idempotency_key='result'").fetchone()[0]
-        self.assertEqual(stored, intake.digest(intake.encode({
+        self.assertEqual(stored, digest(encode({
             "body": Result(**body).model_dump(mode="json"), "writer_id": binding["writer"]["id"]})))
 
     def test_long_queue_new_writer_has_fresh_active_and_stage_age_without_overdue_warning(self):
         queued_at = (datetime.now(UTC) - timedelta(days=3)).isoformat(timespec="microseconds")
-        with patch("phalanx.intake.datetime", wraps=datetime) as clock:
-            clock.now.return_value = datetime.fromisoformat(queued_at)
-            with write_transaction(self.path) as db:
-                item = intake.create(db, Intake(repository_id="repo", goal="Long queued work", target="report"))
-        item_id, execution_id = item["id"], item["execution"]["id"]
+        item_id, execution_id = self.item()
+        with write_transaction(self.path) as db:
+            db.execute("UPDATE work_items SET created_at=? WHERE id=?", (queued_at, item_id))
+            db.execute("UPDATE executions SET created_at=?, updated_at=? WHERE id=?",
+                       (queued_at, queued_at, execution_id))
+            db.execute("UPDATE transition_history SET created_at=? WHERE execution_id=?",
+                       (queued_at, execution_id))
         board = f"/v1/operator/items/{item_id}"
         queued = self.ok(board, OWNER)["item"]
         self.assertIsNone(queued["active_started_at"])
@@ -172,7 +115,7 @@ class WriterTest(ServerFixture, unittest.TestCase):
         rework = self.ok(f"/v1/items/{item_id}/executions/{execution_id}/result", token, {
             "attempt_id": review["writer"]["attempt_id"], "stage": "report_review",
             "expected_version": review["version"], "outcome": "changes_required",
-            "report_revision": intake.digest("# Report\n"), "report_review_notes": "Clarify evidence"})
+            "report_revision": digest("# Report\n"), "report_review_notes": "Clarify evidence"})
         self.assertEqual(rework["state"]["stage"], "report_drafting")
         current = self.ok(board, OWNER)["item"]
         self.assertEqual(current["active_started_at"], started)
@@ -209,8 +152,8 @@ class WriterTest(ServerFixture, unittest.TestCase):
         active = self.ok(board, OWNER)["item"]
         self.assertEqual(active["active_started_at"], started.isoformat(timespec="microseconds"))
         self.assertGreaterEqual(active["active_age_seconds"], 91 * 60)
-        binding = self.submit(replacement_token, replacement, report_revision=intake.digest("# Report\n"))
-        done = self.submit(replacement_token, binding, report_revision=intake.digest("# Report\n"))
+        binding = self.submit(replacement_token, replacement, report_revision=digest("# Report\n"))
+        done = self.submit(replacement_token, binding, report_revision=digest("# Report\n"))
         self.assertEqual(done["state"]["status"], "completed")
         closed = self.ok(board, OWNER)["item"]
         self.assertEqual(closed["active_started_at"], active["active_started_at"])
@@ -265,7 +208,7 @@ class WriterTest(ServerFixture, unittest.TestCase):
         replay = self.ok(f"/v1/items/{item_id}/executions/{execution_id}/writer", RUNNER, body)
         self.assertEqual(replay["writer"]["id"], binding["writer"]["id"])
         self.ok(f"/v1/items/{item_id}/executions/{execution_id}/writer", RUNNER,
-                dict(body, token_digest=intake.digest("other")), 409)
+                dict(body, token_digest=digest("other")), 409)
         self.register(item_id, execution_id, code=409)
         self.assertEqual(self.ok(f"/v1/items/{head}", OWNER)["execution"]["state"]["status"], "queued")
 
@@ -283,7 +226,7 @@ class WriterTest(ServerFixture, unittest.TestCase):
         binding = self.submit(token, binding, report_markdown="# Report\n")
         self.assertEqual((binding["state"]["stage"], binding["state"]["status"]), ("report_review", "running"))
         for _ in ("report_review", "report_storage"):
-            binding = self.submit(token, binding, report_revision=intake.digest("# Report\n"))
+            binding = self.submit(token, binding, report_revision=digest("# Report\n"))
         self.assertEqual(binding["state"]["status"], "completed")
         self.ok("/v1/writer", token, code=401)
 
@@ -296,9 +239,9 @@ class WriterTest(ServerFixture, unittest.TestCase):
                                "session_id": native, "session_url": "codex://threads/" + native},
                 method="PATCH")
         binding = self.submit(token, binding, report_markdown="# Report\n")
-        binding = self.submit(token, binding, report_revision=intake.digest("# Report\n"))
+        binding = self.submit(token, binding, report_revision=digest("# Report\n"))
         self.assertEqual(binding["state"]["stage"], "report_storage")
-        finished = self.submit(token, binding, report_revision=intake.digest("# Report\n"))
+        finished = self.submit(token, binding, report_revision=digest("# Report\n"))
         self.assertEqual(finished["state"]["status"], "completed")
         with connect(self.path, mode="ro") as db:
             writer = db.execute("SELECT * FROM writers WHERE id=?", (binding["writer"]["id"],)).fetchone()
@@ -352,7 +295,7 @@ class WriterTest(ServerFixture, unittest.TestCase):
         items = [self.item() for _ in range(8)]
         bodies = [{"expected_version": self.version(item_id), "captain_id": self.captain["id"],
                    "runtime": "any-runtime", "nonce": token_urlsafe(16),
-                   "token_digest": intake.digest(token_urlsafe(32))}
+                   "token_digest": digest(token_urlsafe(32))}
                   for item_id, _ in items]
 
         def register(index):
@@ -395,7 +338,7 @@ class WriterTest(ServerFixture, unittest.TestCase):
                 self.ok(f"/v1/items/{item_id}/executions/{execution_id}/writer/withdraw", RUNNER,
                         {"captain_id": self.captain["id"], "writer_id": binding["writer"]["id"],
                          "reason": "stopped", "stopped": True})
-                closed = finalization.attempt(self.path, execution_id)
+                closed = self.wait_execution(item_id, ending)
                 self.assertEqual(closed["state"]["status"], ending)
                 following, following_execution = self.item()
                 launched, _, _ = self.register(following, following_execution)
@@ -403,32 +346,6 @@ class WriterTest(ServerFixture, unittest.TestCase):
                         {"captain_id": self.captain["id"], "writer_id": launched["writer"]["id"],
                          "reason": "never launched"})
 
-    def test_capacity_limit_does_not_scan_unrelated_executions(self):
-        from phalanx import writers
-
-        self.ok("/v1/dispatch/settings", OWNER, {"max_writers": 1, "max_building_writers": 1}, method="PUT")
-        item_id, execution_id = self.item()
-        binding, _, _ = self.register(item_id, execution_id)
-        with write_transaction(self.path) as db:
-            for index in range(1000):
-                item = intake.create(db, Intake(repository_id="repo", goal=f"Work {index}", target="report"))
-            payload = writers.Registration(
-                expected_version=item["execution"]["version"], captain_id=self.captain["id"],
-                runtime="any-runtime", nonce=token_urlsafe(16), token_digest=intake.digest(token_urlsafe(32)))
-            steps = 0
-
-            def budget():
-                nonlocal steps
-                steps += 100
-                return steps > 1000
-
-            db.set_progress_handler(budget, 100)
-            try:
-                with self.assertRaisesRegex(intake.Conflict, "max_writers=1") as refused:
-                    writers.register(db, item["id"], item["execution"]["id"], payload)
-                self.assertIn(binding["writer"]["id"], str(refused.exception))
-            finally:
-                db.set_progress_handler(None, 0)
 
     def test_raising_and_lowering_share_one_workspace_budget(self):
         self.ok("/v1/dispatch/settings", OWNER, {"max_writers": 1, "max_building_writers": 1}, method="PUT")
@@ -472,7 +389,7 @@ class WriterTest(ServerFixture, unittest.TestCase):
                 {"expected_version": self.version(item_id), "priority": "urgent"}, method="PATCH")
         with write_transaction(self.path) as db:
             db.execute("UPDATE executions SET ready_since=0 WHERE id=?", (execution_id,))
-            dispatch.set_dispatch(db, DispatchSettings(paused=True))
+            db.execute("UPDATE dispatch_settings SET paused=1")
         attempt = self.ok("/v1/writer/attempt", token, method="POST")
         self.assertEqual(attempt["state"]["status"], "running")
         self.assertIsNotNone(attempt["writer"]["attempt_id"])
@@ -482,10 +399,10 @@ class WriterTest(ServerFixture, unittest.TestCase):
     def test_pause_replacement_ownership_and_withdrawal(self):
         item_id, execution_id = self.item()
         with write_transaction(self.path) as db:
-            dispatch.set_dispatch(db, DispatchSettings(paused=True))
+            db.execute("UPDATE dispatch_settings SET paused=1")
         self.register(item_id, execution_id, code=409)
         with write_transaction(self.path) as db:
-            dispatch.set_dispatch(db, DispatchSettings(paused=False))
+            db.execute("UPDATE dispatch_settings SET paused=0")
         first, old_token, _ = self.register(item_id, execution_id)
         writer = f"/v1/items/{item_id}/executions/{execution_id}/writer"
         rival = self.ok("/v1/captains", RUNNER, {"session_ref": "chat-2", "charter_revision": "c1"}, 201)
@@ -782,7 +699,7 @@ class WriterTest(ServerFixture, unittest.TestCase):
         items = [self.item() for _ in range(8)]
         bodies = [{"expected_version": self.version(item_id), "captain_id": self.captain["id"],
                    "runtime": "native", "nonce": token_urlsafe(16),
-                   "token_digest": intake.digest(token_urlsafe(32))} for item_id, _ in items]
+                   "token_digest": digest(token_urlsafe(32))} for item_id, _ in items]
         def launch(index):
             item_id, execution_id = items[index]
             return self.request(f"/v1/items/{item_id}/executions/{execution_id}/writer", RUNNER, bodies[index])
@@ -830,7 +747,7 @@ class WriterTest(ServerFixture, unittest.TestCase):
         self.withdraw_binding(builds[0])
         item_id, execution_id = self.item()
         body = {"expected_version": self.version(item_id), "captain_id": self.captain["id"],
-                "runtime": "native", "nonce": token_urlsafe(16), "token_digest": intake.digest("new")}
+                "runtime": "native", "nonce": token_urlsafe(16), "token_digest": digest("new")}
         current = self.ok("/v1/writer", token)
         acquire = {"phase": "building", "expected_revision": current["writer"]["capacity_revision"]}
         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -1340,10 +1257,9 @@ class WriterTest(ServerFixture, unittest.TestCase):
                 ended = self.ok(route + "/writer/withdraw", RUNNER, dict(withdrawal, stopped=True))
                 self.assertEqual((ended["state"]["stopping"], ended["state"]["pending_output"],
                                   ended["writer"]["state"]), (None, disposition, "ended"))
-                closed = finalization.attempt(self.path, binding["id"])
+                closed = self.wait_execution(binding["item_id"], disposition)
                 self.assertEqual(closed["state"]["status"], disposition)
-                with store.read_transaction(self.path) as db:
-                    markdown = intake.report(db, binding["item_id"], binding["id"])
+                markdown = self.ok(route + "/report", OWNER)
                 self.assertIn("Stop delivery", markdown)
                 self.assertIn(PR_URL, markdown)
                 self.ok("/v1/writer", token, code=401)
@@ -1382,7 +1298,7 @@ class WriterTest(ServerFixture, unittest.TestCase):
         ended = self.ok(route + "/writer/withdraw", RUNNER, withdrawal)
         self.assertEqual(ended["state"]["pending_output"], "cancelled")
         # Finalization may advance the execution between withdrawal responses.
-        closed = finalization.attempt(self.path, binding["id"])
+        closed = self.wait_execution(binding["item_id"], "cancelled")
         self.assertEqual(closed["state"]["status"], "cancelled")
         replay = self.ok(route + "/writer/withdraw", RUNNER, withdrawal)
         self.assertEqual(replay["state"]["status"], "cancelled")
@@ -1457,15 +1373,6 @@ class WriterTest(ServerFixture, unittest.TestCase):
             self.assertEqual((page["items"][0]["outcome"], page["items"][0]["delivery"]["merge_commit"]),
                              ("checked_in", MERGE))
             self.assertEqual(page["items"][0]["deployment"]["state"], state)
-            with connect(self.path, mode="ro") as db:
-                later = flags.all_flags(db, datetime.now(UTC) + DEPLOYMENT_WINDOW)["flags"]
-            kinds = {flag["kind"] for flag in later if flag["execution_id"] == binding["id"]}
-            self.assertNotIn("observation_stale", kinds)
-            self.assertEqual(kinds, {"deployment_missing"} if state == "pending"
-                             else {"deployment_failed"} if state == "failed" else set())
-            if state == "pending":
-                missing, = [flag for flag in later if flag["kind"] == "deployment_missing"]
-                self.assertTrue(missing["notify_owner"])
         # A delayed older snapshot cannot restore a previous failed state.
         stale = dict(body, deployment=dict(body["deployment"], state="failed"),
                      observed_at=(datetime.now(UTC) - timedelta(minutes=5)).isoformat())
@@ -1490,10 +1397,6 @@ class WriterTest(ServerFixture, unittest.TestCase):
         self.ok("/v1/reconcilers/local/heartbeat", RUNNER, {"deployment_checks": {"repo": None}})
         self.assertEqual(self.ok("/v1/operator/executions?kind=closed", OWNER)["items"][0]["deployment"]["state"],
                          "disabled")
-        with connect(self.path, mode="ro") as db:
-            later = flags.all_flags(db, datetime.now(UTC) + DEPLOYMENT_WINDOW)["flags"]
-        self.assertFalse([flag for flag in later if flag["execution_id"] == binding["id"]])
-
     def test_a_pr_into_another_base_never_delivers(self):
         binding, token = self.publish("ready_for_check_in")
         binding = self.submit(token, binding, pr_url=PR_URL)
@@ -1667,42 +1570,9 @@ class WriterTest(ServerFixture, unittest.TestCase):
         self.assertEqual(self.ok(route, RUNNER, body, method="PUT")["compaction_count"], 3)
 
     def test_unconfirmed_launch_wait_is_visible_without_claiming_native_execution(self):
-        from operator_fixture import SUMMARY, dispatch_context, summary, validator
-
         item_id, execution_id = self.item()
         binding, token, _ = self.register(item_id, execution_id)
         writer = binding["writer"]
-        created = datetime.fromisoformat(writer["created_at"])
-        etags = []
-        for age in (timedelta(seconds=30), flags.LAUNCH_UNCONFIRMED - timedelta(microseconds=1),
-                    flags.LAUNCH_UNCONFIRMED, timedelta(minutes=30)):
-            with self.subTest(age=age), connect(self.path) as db:
-                now = created + age
-                etags.append(validator(db, now, "/v1/operator/executions"))
-                row = db.execute(SUMMARY + " WHERE execution.id=?", (execution_id,)).fetchone()
-                projected = summary(row, now, dispatch_context(db, now))
-                overdue = age >= flags.LAUNCH_UNCONFIRMED
-                self.assertEqual(projected["status"], "running")
-                self.assertEqual(projected["writer"]["state"], "launching")
-                self.assertEqual(projected["writer"]["nonce"], writer["nonce"])
-                self.assertEqual(projected["wait_since"], writer["created_at"])
-                self.assertEqual(projected["wait_age_seconds"], int(age.total_seconds()))
-                self.assertIsNone(projected["next_action"])
-                self.assertIn("recovery overdue" if overdue else "handoff pending", projected["wait_reason"])
-                self.assertIn("not prove a native writer is running", projected["wait_reason"])
-                for text in (writer["nonce"], writer["id"], "fresh full native inventory",
-                             "no create is in flight", "same nonce", "retain the reservation"):
-                    self.assertIn(text, projected["resume_trigger"])
-                alerts = [entry for entry in flags.writer_flags(db, now)
-                          if entry["kind"] == "launch_unconfirmed"]
-                self.assertEqual(len(alerts), int(overdue))
-                if overdue:
-                    self.assertTrue(alerts[0]["notify_owner"])
-                    self.assertEqual(alerts[0]["first_seen"],
-                                     (created + flags.LAUNCH_UNCONFIRMED).isoformat(timespec="microseconds"))
-                    self.assertEqual(alerts[0]["recovery"], projected["resume_trigger"])
-        self.assertEqual(etags[0], etags[1])
-        self.assertNotEqual(etags[1], etags[2])
         # Both HTTP views expose the reservation, but never call it native execution.
         for projected in (
                 self.ok("/v1/operator/executions?kind=open", OWNER)["items"][0],
@@ -1718,7 +1588,6 @@ class WriterTest(ServerFixture, unittest.TestCase):
         self.assertEqual(confirmed["writer"]["attempt_id"], writer["attempt_id"])
         self.assertEqual(self.ok("/v1/writer", token)["writer"]["id"], writer["id"])
         with connect(self.path) as db:
-            self.assertEqual(flags.writer_flags(db, created + timedelta(minutes=30)), [])
             self.assertEqual(db.execute("SELECT count(*) FROM writers").fetchone()[0], 1)
             self.assertEqual(db.execute("SELECT building FROM writers").fetchone()[0], 1)
 
@@ -1783,13 +1652,13 @@ class WriterTest(ServerFixture, unittest.TestCase):
             "captain_id": self.captain["id"], "action": "noted", "reason": "x"}, 409)
 
         self.ok("/v1/reconcilers/r-1/heartbeat", RUNNER, method="POST")
-        later = datetime.now(UTC) + timedelta(days=1)
-        with connect(self.path) as db:
-            self.assertIn("reconciler_stale", {entry["kind"] for entry in flags.all_flags(db, later)["flags"]})
+        with write_transaction(self.path) as db:
+            db.execute("UPDATE reconciler_heartbeats SET last_seen=?",
+                       ((datetime.now(UTC) - timedelta(days=1)).isoformat(),))
+        self.assertIn("reconciler_stale", {entry["kind"] for entry in self.ok("/v1/flags", OWNER)["flags"]})
         self.assertEqual(self.ok("/v1/reconcilers/r-1", RUNNER, method="DELETE"), {"runner_id": "r-1", "retired": True})
         self.assertEqual(self.ok("/v1/reconcilers/r-1", RUNNER, method="DELETE")["retired"], False)
-        with connect(self.path) as db:
-            self.assertNotIn("reconciler_stale", {entry["kind"] for entry in flags.all_flags(db, later)["flags"]})
+        self.assertNotIn("reconciler_stale", {entry["kind"] for entry in self.ok("/v1/flags", OWNER)["flags"]})
 
     def test_task_first_inventory_uses_full_nonce_not_duplicate_titles(self):
         first_item, first_execution = self.item()
@@ -1884,476 +1753,6 @@ class WriterTest(ServerFixture, unittest.TestCase):
         self.assertEqual(self.ok(timeline, OWNER)["item"]["wait_reason"], "Charter max_writers=1")
         self.ok(route, RUNNER, dict(action, action="released", reason="Capacity available"), 201)
         self.assertIsNone(self.ok(timeline, OWNER)["item"]["wait_reason"])
-
-
-class CaptainFlagTest(ServerFixture, unittest.TestCase):
-    def setUp(self):
-        temporary = TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.path = Path(temporary.name) / "queue.sqlite3"
-        initialize(self.path)
-
-    def kinds(self, now):
-        with connect(self.path) as db:
-            return {(flag["kind"], flag["source"]) for flag in flags.all_flags(db, now)["flags"]}
-
-    def test_captain_list_batches_details_and_preserves_each_captains_results(self):
-        with write_transaction(self.path) as db:
-            captain, binding, _ = self.backlog(db)
-            db.execute("UPDATE writers SET session_id='ended-session', ended_at=?, end_reason='done'",
-                       (intake.timestamp(),))
-            captains.record_archive(db, captains.SessionArchive(
-                session_id="ended-session", outcome="blocked", reason="Preserve work", reported_by="test"))
-            statements = []
-            db.set_trace_callback(statements.append)
-            first = captains.captains(db, 100)["captains"]
-            baseline = len(statements)
-            db.set_trace_callback(None)
-            for index in range(8):
-                captains.register(db, captains.CaptainRegistration(
-                    session_ref=f"successor-{index}", charter_revision="c1", parent_id=captain["id"]))
-            statements.clear()
-            db.set_trace_callback(statements.append)
-            listed = captains.captains(db, 100)["captains"]
-            db.set_trace_callback(None)
-            self.assertEqual(len(statements), baseline)
-            for entry in listed:
-                expected = captains.view(db, captains.captain_row(db, entry["id"]))
-                self.assertEqual(entry, expected)
-            original = next(row for row in listed if row["id"] == captain["id"])
-            self.assertEqual(len(original["successors"]), 8)
-            self.assertEqual(original["cleanup_pending"], 1)
-            self.assertEqual(original["ended_writers"][0]["id"], binding["writer"]["id"])
-            self.assertEqual(first[0]["ended_writers"], original["ended_writers"])
-
-    def test_captain_ended_writers_limit_is_per_captain_with_archive_ordering(self):
-        with write_transaction(self.path) as db:
-            captain, binding, _ = self.backlog(db)
-            other = captains.register(db, captains.CaptainRegistration(
-                session_ref="other", charter_revision="c1"))
-            db.execute("UPDATE writers SET ended_at=?", (intake.timestamp(),))
-            template = dict(db.execute("SELECT * FROM writers WHERE id=?", (binding["writer"]["id"],)).fetchone())
-            expected = {}
-            for owner in (captain["id"], other["id"]):
-                for index in range(102):
-                    key = f"{owner}-{index:03}"
-                    writer = dict(template, id=key, captain_id=owner, session_id=key, nonce=key, token_digest=key)
-                    db.execute(f"INSERT INTO writers ({','.join(writer)}) VALUES ({','.join('?' for _ in writer)})",
-                               tuple(writer.values()))
-                expected[owner] = [f"{owner}-{index:03}" for index in range(1, 101)]
-                for index, outcome in ((0, "archived"), (101, "blocked")):
-                    captains.record_archive(db, captains.SessionArchive(
-                        session_id=f"{owner}-{index:03}", outcome=outcome, reason="Cleanup", reported_by="test"))
-            for row in captains.captains(db, 100)["captains"]:
-                self.assertEqual([writer["id"] for writer in row["ended_writers"]], expected[row["id"]])
-                self.assertEqual(row["cleanup_pending"], 101)
-
-    def test_flags_reuse_one_live_captains_snapshot(self):
-        with write_transaction(self.path) as db:
-            captain, _, _ = self.backlog(db)
-            now = datetime.now(UTC)
-            for live in (captains.live_captains(db, now), {}):
-                with self.subTest(live=bool(live)), ExitStack() as stack:
-                    reads = [stack.enter_context(patch(
-                        f"phalanx.{module}.live_captains", return_value=live))
-                        for module in ("captains", "flags", "pickup")]
-                    result = flags.all_flags(db, now)["flags"]
-                    self.assertEqual(sum(read.call_count for read in reads), 1)
-                    self.assertEqual("no_live_captain" in {row["kind"] for row in result}, not bool(live))
-
-    def test_session_flags_batch_archive_lookups(self):
-        with write_transaction(self.path) as db:
-            captain = captains.register(db, captains.CaptainRegistration(session_ref="chat", charter_revision="c1"))
-            counts = []
-            for count in (1, 10):
-                sessions = [captains.Session(id=f"session-{index}", name="Unregistered") for index in range(count)]
-                captains.heartbeat(db, captain["id"], captains.Heartbeat(
-                    charter_revision="c1", wake_count=1, state="active", sessions=sessions))
-                statements = []
-                db.set_trace_callback(statements.append)
-                result = flags.session_flags(db, datetime.now(UTC))
-                db.set_trace_callback(None)
-                counts.append(len(statements))
-                self.assertEqual(len(result), count)
-            self.assertEqual(counts[0], counts[1])
-            captains.record_archive(db, captains.SessionArchive(
-                session_id="session-0", outcome="refused", reason="Runtime refusal", reported_by="test"))
-            self.assertEqual(len(flags.session_flags(db, datetime.now(UTC))), 9)
-
-    def test_overdue_flags_batch_latest_actions_and_break_timestamp_ties(self):
-        with write_transaction(self.path) as db:
-            captain, binding, queued = self.backlog(db)
-            now = datetime.now(UTC)
-            db.execute("UPDATE attempts SET started_at=?", ((now - timedelta(hours=2)).isoformat(),))
-            for reason in ("Old action", "Newest action"):
-                captains.record_action(db, binding["item_id"], captains.Action(
-                    captain_id=captain["id"], action="assessed", reason=reason))
-            db.execute("UPDATE captain_actions SET created_at=?", (now.isoformat(),))
-            statements = []
-            db.set_trace_callback(statements.append)
-            result = flags.active_overdue(db, now, [])
-            db.set_trace_callback(None)
-            baseline = len(statements)
-            self.assertIn("Newest action", result[0]["reason"])
-            self.assertNotIn("Old action", result[0]["reason"])
-            dispatch.set_dispatch(db, DispatchSettings(max_writers=2, max_building_writers=2))
-            writers.register(db, queued["id"], queued["execution"]["id"], writers.Registration(
-                expected_version=queued["execution"]["version"], captain_id=captain["id"],
-                runtime="test", nonce=token_urlsafe(16), token_digest=intake.digest(token_urlsafe(32))))
-            db.execute("UPDATE attempts SET started_at=?", ((now - timedelta(hours=2)).isoformat(),))
-            statements.clear()
-            db.set_trace_callback(statements.append)
-            result = flags.active_overdue(db, now, [])
-            db.set_trace_callback(None)
-            self.assertEqual(len(result), 2)
-            self.assertEqual(len(statements), baseline)
-
-    def backlog(self, db):
-        intake.register(db, "repo", "https://github.com/e/r.git")
-        captain = captains.register(db, captains.CaptainRegistration(
-            session_ref="chat", charter_revision="c1", pickup=captains.Pickup(repositories={"repo": None})))
-        active = intake.create(db, Intake(repository_id="repo", goal="Building", target="report"))
-        binding = writers.register(db, active["id"], active["execution"]["id"], writers.Registration(
-            expected_version=active["execution"]["version"], captain_id=captain["id"],
-            runtime="test", nonce=token_urlsafe(16), token_digest=intake.digest(token_urlsafe(32))))
-        queued = intake.create(db, Intake(repository_id="repo", goal="Backlog", target="report"))
-        db.execute("UPDATE executions SET ready_since=0 WHERE id=?", (queued["execution"]["id"],))
-        dispatch.set_dispatch(db, DispatchSettings(max_writers=1, max_building_writers=1))
-        return captain, binding, queued
-
-    def test_active_overdue_strict_boundary_never_claimed_and_terminal_exclusion(self):
-        with write_transaction(self.path) as db:
-            _, binding, queued = self.backlog(db)
-            started = datetime(2026, 1, 1, tzinfo=UTC)
-            db.execute("UPDATE attempts SET started_at=? WHERE execution_id=?",
-                       (started.isoformat(timespec="microseconds"), binding["id"]))
-            for delta in (-timedelta(microseconds=1), timedelta(), timedelta(microseconds=1)):
-                now = started + timedelta(minutes=90) + delta
-                with self.subTest(delta=delta):
-                    warnings = flags.active_overdue(db, now, [])
-                    self.assertEqual(len(warnings), int(delta > timedelta()))
-                    if warnings:
-                        self.assertEqual(warnings[0]["execution_id"], binding["id"])
-                        self.assertNotEqual(warnings[0]["execution_id"], queued["execution"]["id"])
-                        self.assertIn("5400", warnings[0]["reason"])
-                        self.assertEqual(warnings[0]["first_seen"],
-                                         (started + timedelta(minutes=90)).isoformat(timespec="microseconds"))
-                        self.assertIn("No concrete blocker", warnings[0]["reason"])
-            for status in ("queued", "running", "waiting_for_input", "waiting_for_external",
-                           "completed", "failed", "cancelled"):
-                with self.subTest(status=status):
-                    state = dict(binding["state"], status=status)
-                    if status in ("completed", "failed", "cancelled"):
-                        state["final_output"] = {"reference": "phalanx://reports/test"}
-                    db.execute("UPDATE executions SET state_json=? WHERE id=?",
-                               (intake.encode(state), binding["id"]))
-                    warnings = flags.active_overdue(db, started + timedelta(hours=5), [])
-                    self.assertEqual(len(warnings), int(status not in ("completed", "failed", "cancelled")))
-
-    def test_capacity_backlog_uses_assigned_writers_and_keeps_fresh_holds_visible(self):
-        with write_transaction(self.path) as db:
-            captain, binding, queued = self.backlog(db)
-            captains.record_action(db, queued["id"], captains.Action(
-                captain_id=captain["id"], action="held", reason="Waiting for writer capacity"))
-            for state in ("launching", "busy", "idle", "stopped", "error"):
-                with self.subTest(state=state):
-                    db.execute("UPDATE writers SET state=?", (state,))
-                    (backlog,) = flags.captain_idle_with_work(db, datetime.now(UTC))
-                    self.assertEqual(backlog["kind"], "queue_backlogged")
-                    self.assertEqual(backlog["execution_id"], queued["execution"]["id"])
-                    self.assertEqual(backlog["item_id"], queued["id"])
-                    self.assertIn("Total capacity exhausted", backlog["reason"])
-                    self.assertIn("Captain hold: Waiting for writer capacity", backlog["reason"])
-                    self.assertFalse(backlog["notify_owner"])
-            # A lower limit never implies an ended writer or resets the waiting age.
-            dispatch.set_dispatch(db, DispatchSettings(max_writers=2, max_building_writers=2))
-            second = intake.create(db, Intake(repository_id="repo", goal="Second writer", target="report"))
-            writers.register(db, second["id"], second["execution"]["id"], writers.Registration(
-                expected_version=second["execution"]["version"], captain_id=captain["id"],
-                runtime="test", nonce=token_urlsafe(16), token_digest=intake.digest(token_urlsafe(32))))
-            dispatch.set_dispatch(db, DispatchSettings(max_writers=1, max_building_writers=1))
-            (lowered,) = flags.captain_idle_with_work(db, datetime.now(UTC))
-            self.assertIn("Total 2/1", lowered["reason"])
-            self.assertEqual(lowered["first_seen"], backlog["first_seen"])
-
-    def test_queue_age_threshold_preserves_backlog_and_delays_only_dispatch_overdue(self):
-        with write_transaction(self.path) as db:
-            _, _, queued = self.backlog(db)
-            now = datetime.now(UTC)
-            for maximum, kind, minutes in ((1, "queue_backlogged", 30), (2, "captain_idle_with_work", 60)):
-                with self.subTest(maximum=maximum):
-                    cutoff = int((now - timedelta(minutes=minutes)).timestamp() * 1000)
-                    dispatch.set_dispatch(db, DispatchSettings(max_writers=maximum, max_building_writers=maximum))
-                    for delta in (1, 0, -1):
-                        with self.subTest(delta=delta):
-                            ready_since = cutoff + delta
-                            db.execute("UPDATE executions SET ready_since=? WHERE id=?",
-                                       (ready_since, queued["execution"]["id"]))
-                            warnings = flags.captain_idle_with_work(db, now)
-                            self.assertEqual(len(warnings), int(delta <= 0))
-                            if warnings:
-                                self.assertEqual(warnings[0]["kind"], kind)
-                                self.assertEqual(warnings[0]["first_seen"],
-                                                 (datetime.fromtimestamp(ready_since / 1000, UTC)
-                                                  + timedelta(minutes=minutes)).isoformat(timespec="microseconds"))
-                                if maximum == 2:
-                                    self.assertIn("runnable for 60 min", warnings[0]["reason"])
-                    if maximum == 2:
-                        db.execute("UPDATE executions SET ready_since=? WHERE id=?",
-                                   (int((now - timedelta(minutes=30)).timestamp() * 1000),
-                                    queued["execution"]["id"]))
-                        self.assertEqual(flags.captain_idle_with_work(db, now), [])
-
-    def test_owner_action_pickup_blockers_remain_visible_after_the_existing_queue_budget(self):
-        from operator_fixture import SUMMARY, dispatch_context, summary
-
-        with write_transaction(self.path) as db:
-            intake.register(db, "repo", "https://github.com/e/r.git")
-            captain = captains.register(db, captains.CaptainRegistration(
-                session_ref="chat", charter_revision="c1"))
-            item = intake.create(db, Intake(repository_id="repo", goal="Queued intake", target="report"))
-            now = datetime.now(UTC)
-            cutoff = int((now - flags.IDLE_WITH_WORK).timestamp() * 1000)
-            cases = (
-                ("uninitialized", {}),
-                ("out_of_scope", {"other": None}),
-                ("repository_blocked", {"repo": "Owner trust approval required"}),
-            )
-            for code, repositories in cases:
-                with self.subTest(code=code):
-                    captains.heartbeat(db, captain["id"], captains.Heartbeat(
-                        charter_revision="c1", wake_count=1, state="active",
-                        pickup=captains.Pickup(repositories=repositories)))
-                    db.execute("UPDATE executions SET ready_since=? WHERE id=?",
-                               (cutoff + 1, item["execution"]["id"]))
-                    self.assertEqual(flags.captain_idle_with_work(db, now), [])
-                    db.execute("UPDATE executions SET ready_since=? WHERE id=?",
-                               (cutoff, item["execution"]["id"]))
-                    (blocked,) = flags.all_flags(db, now)["flags"]
-                    row = db.execute(SUMMARY + " WHERE execution.id=?", (item["execution"]["id"],)).fetchone()
-                    board = summary(row, now, dispatch_context(db, now))
-                    self.assertEqual(board["pickup"]["code"], code)
-                    self.assertEqual(blocked["kind"], "pickup_blocked")
-                    self.assertEqual(blocked["execution_id"], item["execution"]["id"])
-                    self.assertEqual(blocked["reason"], board["wait_reason"])
-                    self.assertEqual(blocked["recovery"], board["resume_trigger"])
-                    self.assertTrue(blocked["notify_owner"])
-
-    def test_slot_release_changes_backlog_to_overdue_and_assignment_clears_it_over_http(self):
-        with write_transaction(self.path) as db:
-            captain, binding, queued = self.backlog(db)
-        self.start_server(self.path)
-        status, page = self.request("/v1/flags", OWNER)
-        self.assertEqual(status, 200)
-        (backlog,) = page["flags"]
-        self.assertEqual(backlog["kind"], "queue_backlogged")
-        with write_transaction(self.path) as db:
-            writers.release(db, writers.writer_row(db, binding["writer"]["id"]), "Slot released")
-            # Keep the released execution out of this old-backlog assertion.
-            db.execute("UPDATE executions SET ready_since=NULL WHERE id=?", (binding["id"],))
-        status, page = self.request("/v1/flags", OWNER)
-        self.assertEqual(status, 200)
-        (overdue,) = page["flags"]
-        self.assertEqual(overdue["kind"], "captain_idle_with_work")
-        self.assertIn("Dispatch overdue", overdue["reason"])
-        self.assertIn("0 of 1", overdue["reason"])
-        self.assertEqual(datetime.fromisoformat(overdue["first_seen"]),
-                         datetime.fromisoformat(backlog["first_seen"]) + timedelta(minutes=30))
-        status, _ = self.request(
-            f"/v1/items/{queued['id']}/executions/{queued['execution']['id']}/writer", RUNNER, {
-                "expected_version": queued["execution"]["version"], "captain_id": captain["id"],
-                "runtime": "test", "nonce": token_urlsafe(16),
-                "token_digest": intake.digest(token_urlsafe(32)),
-            })
-        self.assertEqual(status, 200)
-        self.assertEqual(self.request("/v1/flags", OWNER)[1]["flags"], [])
-
-    def test_dependency_holds_and_new_work_are_not_missed_launches_and_pause_is_informational(self):
-        with write_transaction(self.path) as db:
-            captain, binding, queued = self.backlog(db)
-            now = datetime.now(UTC)
-            intake.create(db, Intake(repository_id="repo", goal="Just arrived", target="report"))
-            db.execute("UPDATE executions SET dependency_wait_json='[]' WHERE id=?",
-                       (queued["execution"]["id"],))
-            self.assertEqual(flags.captain_idle_with_work(db, now), [])
-            db.execute("UPDATE executions SET dependency_wait_json=NULL WHERE id=?",
-                       (queued["execution"]["id"],))
-            dispatch.set_dispatch(db, DispatchSettings(max_writers=2, max_building_writers=2))
-            captains.record_action(db, queued["id"], captains.Action(
-                captain_id=captain["id"], action="held", reason="Charter sequence"))
-            self.assertEqual(flags.captain_idle_with_work(db, now), [])
-            captains.record_action(db, queued["id"], captains.Action(
-                captain_id=captain["id"], action="released", reason="Sequence clear"))
-            self.assertEqual(flags.captain_idle_with_work(db, now)[0]["kind"], "captain_idle_with_work")
-            dispatch.set_dispatch(db, DispatchSettings(paused=True))
-            (paused,) = flags.captain_idle_with_work(db, now)
-            self.assertEqual(paused["kind"], "queue_backlogged")
-            self.assertEqual(paused["reason"], "Dispatch is paused; Building 1/2, Delivering 0, Total 1/2")
-
-    def test_building_backlog_does_not_infer_availability_from_spare_total(self):
-        with write_transaction(self.path) as db:
-            _, _, queued = self.backlog(db)
-            dispatch.set_dispatch(db, DispatchSettings(max_writers=10))
-            (backlog,) = flags.captain_idle_with_work(db, datetime.now(UTC))
-            self.assertEqual(backlog["kind"], "queue_backlogged")
-            self.assertIn("Building capacity exhausted", backlog["reason"])
-            self.assertIn("Total 1/10", backlog["reason"])
-            dispatch.set_dispatch(db, DispatchSettings(max_building_writers=2))
-            (overdue,) = flags.captain_idle_with_work(db, datetime.now(UTC))
-            self.assertEqual(overdue["kind"], "captain_idle_with_work")
-            self.assertEqual(overdue["execution_id"], queued["execution"]["id"])
-
-    def test_captain_liveness_drives_server_flags(self):
-        now = datetime.now(UTC)
-        self.assertEqual(self.kinds(now), set())
-        with write_transaction(self.path) as db:
-            intake.register(db, "repo", "https://github.com/e/r.git")
-            intake.create(db, Intake(repository_id="repo", goal="Work", target="report"))
-        self.assertEqual(self.kinds(now), {("no_live_captain", "server")})
-        with write_transaction(self.path) as db:
-            captain = captains.register(db, captains.CaptainRegistration(
-                session_ref="chat", charter_revision="c1", pickup=captains.Pickup(repositories={"repo": None})))
-        now = datetime.now(UTC)  # after the item and heartbeat exist, so slow hosts can't make them look newer
-        self.assertEqual(self.kinds(now), set())
-        later = now + captains.STALE + timedelta(seconds=1)
-        self.assertEqual(self.kinds(later), {("no_live_captain", "server"), ("captain_stale", "server")})
-        idle = now + flags.DISPATCH_OVERDUE + timedelta(seconds=1)
-        with write_transaction(self.path) as db:
-            db.execute("UPDATE captains SET heartbeat_at=?", (idle.isoformat(timespec="microseconds"),))
-        self.assertEqual(self.kinds(idle), {("captain_idle_with_work", "server")})
-        with write_transaction(self.path) as db:
-            captains.heartbeat(db, captain["id"], captains.Heartbeat(
-                charter_revision="c2", wake_count=3, state="ended", handoff_note="Item X needs review"))
-            with self.assertRaises(intake.Conflict):
-                captains.heartbeat(db, captain["id"], captains.Heartbeat(
-                    charter_revision="c2", wake_count=4, state="active"))
-        with connect(self.path) as db:
-            (missing,) = flags.all_flags(db, now)["flags"]
-        self.assertTrue(missing["notify_owner"])
-        self.assertIn("Item X needs review", missing["reason"])
-
-    def test_a_captain_ending_past_its_limit_is_stale(self):
-        now = datetime.now(UTC)
-        with write_transaction(self.path) as db:
-            captain = captains.register(db, captains.CaptainRegistration(session_ref="chat", charter_revision="c1"))
-            ending = captains.heartbeat(db, captain["id"], captains.Heartbeat(
-                charter_revision="c1", wake_count=1, state="ending"))
-        self.assertTrue(ending["live"])
-        self.assertEqual(self.kinds(now), set())
-        with write_transaction(self.path) as db:
-            db.execute("UPDATE captains SET ending_at=?",
-                       ((now - captains.ENDING_LIMIT - timedelta(seconds=1)).isoformat(timespec="microseconds"),))
-        with connect(self.path) as db:
-            (stale,) = flags.all_flags(db, now)["flags"]
-        self.assertEqual(stale["kind"], "captain_stale")
-        self.assertIn("without finishing its handoff", stale["reason"])
-
-    def test_deliberate_hold_suppresses_idle_only_while_current_fresh_and_live(self):
-        from operator_fixture import SUMMARY, dispatch_context, summary
-
-        with write_transaction(self.path) as db:
-            intake.register(db, "repo", "https://github.com/e/r.git")
-            # A second live Captain keeps idle detection enabled when the holder goes stale/ends.
-            captains.register(db, captains.CaptainRegistration(
-                session_ref="other", charter_revision="c1", pickup=captains.Pickup(repositories={"repo": None})))
-        for lapse in ("none", "expired", "stale", "ended", "version", "superseded", "ending_overdue"):
-            with self.subTest(lapse=lapse), write_transaction(self.path) as db:
-                item = intake.create(db, Intake(repository_id="repo", goal="Work", target="report"))
-                execution_id = item["execution"]["id"]
-                captain = captains.register(db, captains.CaptainRegistration(
-                    session_ref=f"holder-{lapse}", charter_revision="c1"))
-                now = datetime.now(UTC)
-                db.execute("UPDATE executions SET ready_since=0 WHERE id=?", (execution_id,))
-                self.assertIn(execution_id, {entry["execution_id"] for entry in flags.captain_idle_with_work(db, now)})
-                with patch("phalanx.intake.timestamp", return_value=now.isoformat(timespec="microseconds")):
-                    captains.record_action(db, item["id"], captains.Action(
-                        captain_id=captain["id"], action="held", reason="Charter mutual exclusion"))
-                if lapse == "expired":
-                    db.execute("UPDATE captain_actions SET created_at=? WHERE execution_id=?",
-                               ((now - flags.IDLE_WITH_WORK).isoformat(timespec="microseconds"), execution_id))
-                elif lapse == "stale":
-                    db.execute("UPDATE captains SET heartbeat_at=? WHERE id=?",
-                               ((now - captains.STALE).isoformat(timespec="microseconds"), captain["id"]))
-                elif lapse == "ended":
-                    captains.heartbeat(db, captain["id"], captains.Heartbeat(
-                        charter_revision="c1", wake_count=1, state="ended"))
-                elif lapse == "version":
-                    db.execute("UPDATE executions SET version=version+1 WHERE id=?", (execution_id,))
-                elif lapse == "superseded":
-                    # Equal timestamps still honor recording order, not random action IDs.
-                    with patch("phalanx.intake.timestamp", return_value=now.isoformat(timespec="microseconds")):
-                        captains.record_action(db, item["id"], captains.Action(
-                            captain_id=captain["id"], action="released", reason="Lane open"))
-                elif lapse == "ending_overdue":
-                    db.execute("UPDATE captains SET state='ending', ending_at=? WHERE id=?",
-                               ((now - captains.ENDING_LIMIT).isoformat(timespec="microseconds"), captain["id"]))
-                idle = {entry["execution_id"] for entry in flags.captain_idle_with_work(db, now)}
-                self.assertEqual(execution_id in idle, lapse != "none")
-                row = db.execute(SUMMARY + " WHERE execution.id=?", (execution_id,)).fetchone()
-                wait = summary(row, now, dispatch_context(db, now))["wait_reason"]
-                self.assertEqual(wait, "Charter mutual exclusion" if lapse == "none" else None)
-
-    def test_latest_hold_lookup_does_not_scan_unrelated_executions(self):
-        with write_transaction(self.path) as db:
-            intake.register(db, "repo", "https://github.com/e/r.git")
-            for index in range(1000):
-                item = intake.create(db, Intake(repository_id="repo", goal=f"Work {index}", target="report"))
-            captain = captains.register(db, captains.CaptainRegistration(
-                session_ref="holder", charter_revision="c1"))
-            now = datetime.now(UTC)
-            for action, reason in (("held", "First hold"), ("released", "Released"), ("held", "New hold")):
-                with patch("phalanx.intake.timestamp", return_value=now.isoformat(timespec="microseconds")):
-                    captains.record_action(db, item["id"], captains.Action(
-                        captain_id=captain["id"], action=action, reason=reason))
-                steps = 0
-
-                def budget():
-                    nonlocal steps
-                    steps += 1000
-                    return steps > 5000
-
-                db.set_progress_handler(budget, 1000)
-                try:
-                    expected = {item["execution"]["id"]: reason} if action == "held" else {}
-                    self.assertEqual(captains.active_holds(db, now), expected)
-                finally:
-                    db.set_progress_handler(None, 0)
-
-    def test_expired_hold_invalidates_board_cache_without_a_write(self):
-        from operator_fixture import validator
-
-        with write_transaction(self.path) as db:
-            intake.register(db, "repo", "https://github.com/e/r.git")
-            item = intake.create(db, Intake(repository_id="repo", goal="Work", target="report"))
-            captain = captains.register(db, captains.CaptainRegistration(session_ref="chat", charter_revision="c1"))
-            now = datetime.now(UTC)
-            held_at = now - flags.IDLE_WITH_WORK + timedelta(seconds=1)
-            with patch("phalanx.intake.timestamp", return_value=held_at.isoformat(timespec="microseconds")):
-                captains.record_action(db, item["id"], captains.Action(
-                    captain_id=captain["id"], action="held", reason="Charter writer cap"))
-            first = validator(db, now, "/v1/operator/executions")
-            second = validator(db, now + timedelta(seconds=1), "/v1/operator/executions")
-            self.assertNotEqual(first, second)
-
-
-
-
-
-
-    def test_stored_flags_are_idempotent_and_cleared_by_their_raiser(self):
-        self.start_server(self.path)
-        flag = {"kind": "head_drift", "item_id": "i", "execution_id": "e", "reason": "Moved",
-                "recovery": "Re-review"}
-        status, first = self.request("/v1/flags", RUNNER, flag, method="PUT")
-        self.assertEqual(status, 200, first)
-        status, again = self.request("/v1/flags", OWNER, dict(flag, reason="Moved again"), method="PUT")
-        self.assertEqual((again["first_seen"], again["reason"], again["source"]),
-                         (first["first_seen"], "Moved again", "stored"))
-        self.assertEqual(self.request("/v1/flags", OWNER)[1]["flags"], [again])
-        key = {"kind": "head_drift", "item_id": "i", "execution_id": "e"}
-        self.assertEqual(self.request("/v1/flags/clear", RUNNER, key)[1], {"cleared": True})
-        self.assertEqual(self.request("/v1/flags/clear", RUNNER, key)[1], {"cleared": False})
-        self.assertEqual(self.request("/v1/flags", RUNNER, dict(flag, kind="Bad"), method="PUT")[0], 422)
 
 
 if __name__ == "__main__":

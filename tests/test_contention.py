@@ -13,8 +13,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from phalanx import captains, dependencies, finalization, intake, store, writers
-from phalanx.intake_models import Cancel, Intake, Result
+from phalanx import store
 from test_bootstrap import OWNER, RUNNER, ServerFixture
 
 
@@ -178,98 +177,6 @@ class ContentionTests(ServerFixture, unittest.TestCase):
                     self.assertEqual(gate.admitted, 1)
                 self.assertEqual(gate.admitted, 0)
 
-    def test_refresh_retries_real_admission_failure_without_losing_its_audit(self):
-        self.check_refresh_recovery(external=False)
-
-    def test_refresh_retries_external_sqlite_lock_without_losing_its_audit(self):
-        self.check_refresh_recovery(external=True)
-
-    def check_refresh_recovery(self, *, external):
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "refresh.sqlite3"
-            store.initialize(path)
-            with store.write_transaction(path) as db:
-                db.execute("UPDATE dependency_audit SET cursor=''")
-            refreshed = threading.Event()
-            original = dependencies.process_refresh
-
-            def process(path):
-                worked = original(path)
-                if worked:
-                    refreshed.set()
-                return worked
-
-            async def run():
-                with self.assertLogs("phalanx.dependencies", level="ERROR") as errors:
-                    with ExitStack() as held:
-                        if external:
-                            lock = held.enter_context(store.connect(path))
-                            lock.execute("BEGIN IMMEDIATE")
-                        else:
-                            held.enter_context(store._gate.write())
-                        task = asyncio.create_task(dependencies.run_refresh(path))
-                        try:
-                            deadline = asyncio.get_running_loop().time() + 5
-                            while not errors.output:
-                                self.assertLess(asyncio.get_running_loop().time(), deadline)
-                                await asyncio.sleep(0.01)
-                            self.assertFalse(task.done())
-                            with store.connect(path, mode="ro") as db:
-                                self.assertEqual(db.execute(
-                                    "SELECT cursor FROM dependency_audit").fetchone()[0], "")
-                        except BaseException:
-                            task.cancel()
-                            await asyncio.gather(task, return_exceptions=True)
-                            raise
-                    try:
-                        self.assertTrue(await asyncio.to_thread(refreshed.wait, 5))
-                        self.assertFalse(task.done())
-                    finally:
-                        task.cancel()
-                        await asyncio.gather(task, return_exceptions=True)
-                with store.connect(path, mode="ro") as db:
-                    self.assertIsNone(db.execute("SELECT cursor FROM dependency_audit").fetchone()[0])
-
-            with patch.object(store, "ADMISSION_TIMEOUT", 0.05), patch.object(
-                dependencies, "process_refresh", side_effect=process,
-            ):
-                asyncio.run(run())
-
-    def test_background_finalization_keeps_intent_through_external_lock(self):
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "finalization.sqlite3"
-            store.initialize(path)
-            with store.write_transaction(path) as db:
-                intake.register(db, "repo", "https://github.com/e/r.git")
-                item = intake.create(db, Intake(repository_id="repo", goal="Withdraw work"))
-                execution = item["execution"]
-                intake.cancel(db, item["id"], execution["id"],
-                              Cancel(expected_version=execution["version"], reason="Canceled during contention"))
-
-            async def run():
-                with self.assertLogs("phalanx.finalization", level="ERROR") as errors:
-                    with store.connect(path) as lock:
-                        lock.execute("BEGIN IMMEDIATE")
-                        task = asyncio.create_task(finalization.run(path))
-                        try:
-                            deadline = asyncio.get_running_loop().time() + 5
-                            while not errors.output:
-                                self.assertLess(asyncio.get_running_loop().time(), deadline)
-                                await asyncio.sleep(0.01)
-                            with store.connect(path, mode="ro") as db:
-                                self.assertEqual(db.execute("SELECT failures FROM report_finalizations").fetchone()[0], 0)
-                                self.assertEqual(db.execute("SELECT count(*) FROM reports").fetchone()[0], 0)
-                        finally:
-                            lock.execute("ROLLBACK")
-                            task.cancel()
-                            await asyncio.gather(task, return_exceptions=True)
-                await asyncio.to_thread(finalization.process_due, path)
-
-            asyncio.run(run())
-            with store.read_transaction(path) as db:
-                self.assertEqual(db.execute("SELECT count(*) FROM report_finalizations").fetchone()[0], 0)
-                self.assertIn("Canceled during contention", db.execute("SELECT markdown FROM reports").fetchone()[0])
-                self.assertEqual(intake.current_execution(db, item["id"])["status"], "cancelled")
 
     def test_http_writer_contention_is_retryable_and_recovers_without_restarting(self):
         self.check_http_writer_recovery(external=False)
@@ -281,39 +188,49 @@ class ContentionTests(ServerFixture, unittest.TestCase):
         with TemporaryDirectory() as directory, ExitStack() as cleanup, ExitStack() as held:
             path = Path(directory) / "http.sqlite3"
             store.initialize(path)
-            with store.write_transaction(path) as db:
-                intake.register(db, "repo", "https://github.com/e/r.git")
-                db.execute("UPDATE dispatch_settings SET max_building_writers=10, max_writers=20")
-                captain = captains.register(db, captains.CaptainRegistration(
-                    session_ref="fixture", charter_revision="test"))
-                for index in range(20):
-                    token = f"fixture-writer-token-{index:032}"
-                    item = intake.create(db, Intake(repository_id="repo", goal="Keep writer moving"))
-                    binding = writers.register(db, item["id"], item["execution"]["id"], writers.Registration(
-                        captain_id=captain["id"], runtime="native", nonce=f"fixture-nonce-{index:032}",
-                        token_digest=intake.digest(token), expected_version=item["execution"]["version"]))
-                    if index < 10:
-                        for fields in ({"candidate": "a" * 40}, {"reviewed_candidate": "a" * 40}):
-                            payload = Result(
-                                attempt_id=binding["writer"]["attempt_id"], stage=binding["state"]["stage"],
-                                expected_version=binding["version"], outcome="succeeded", **fields)
-                            view = intake.result(db, item["id"], binding["id"], payload, binding["writer"]["id"])
-                            binding = writers.advance(db, binding["writer"]["id"], payload.attempt_id, view)
+            server = self.start_server(path)
+            cleanup.callback(self.stop_server, server)
+            from test_bootstrap import digest
+            self.assertEqual(self.request("/v1/repositories", OWNER, {
+                "id": "repo", "remote": "https://github.com/e/r.git"})[0], 200)
+            self.assertEqual(self.request("/v1/dispatch/settings", OWNER, {
+                "max_building_writers": 10, "max_writers": 20}, method="PUT")[0], 200)
+            code, captain = self.request("/v1/captains", RUNNER, {
+                "session_ref": "fixture", "charter_revision": "test"})
+            self.assertEqual(code, 201, captain)
+            for index in range(21):
+                token = f"fixture-writer-token-{index:032}"
+                code, item = self.request("/v1/items", OWNER, {
+                    "repository_id": "repo", "goal": "Keep writer moving"})
+                self.assertEqual(code, 201, item)
+                code, registered = self.request(
+                    f"/v1/items/{item['id']}/executions/{item['execution']['id']}/writer", RUNNER, {
+                        "captain_id": captain["id"], "runtime": "native",
+                        "nonce": f"fixture-nonce-{index:032}", "token_digest": digest(token),
+                        "expected_version": item["execution"]["version"]})
+                self.assertEqual(code, 409 if index == 20 else 200, registered)
+                if index == 20:
+                    break
+                binding = registered
+                if index < 10:
+                    for fields in ({"candidate": "a" * 40}, {"reviewed_candidate": "a" * 40}):
+                        code, binding = self.request(
+                            f"/v1/items/{item['id']}/executions/{binding['id']}/result", token, {
+                                "attempt_id": binding["writer"]["attempt_id"],
+                                "stage": binding["state"]["stage"], "expected_version": binding["version"],
+                                "outcome": "succeeded", **fields})
+                        self.assertEqual(code, 200, binding)
+                last_item, last_token = item, token
+            item, token = last_item, last_token
+            with store.connect(path, mode="ro") as db:
                 self.assertEqual(tuple(db.execute(
                     "SELECT count(*), sum(building) FROM writers WHERE ended_at IS NULL").fetchone()), (20, 10))
-                extra = intake.create(db, Intake(repository_id="repo", goal="Wait for capacity"))
-                with self.assertRaises(intake.Conflict):
-                    writers.register(db, extra["id"], extra["execution"]["id"], writers.Registration(
-                        captain_id=captain["id"], runtime="native", nonce="extra-fixture-nonce",
-                        token_digest=intake.digest("extra-token"), expected_version=extra["execution"]["version"]))
             result_path = f"/v1/items/{item['id']}/executions/{binding['id']}/result"
             result = {
                 "attempt_id": binding["writer"]["attempt_id"], "stage": "development",
                 "expected_version": binding["version"], "outcome": "succeeded", "candidate": "a" * 40,
             }
             headers = {"Idempotency-Key": "contention-result"}
-            server = self.start_server(path)
-            cleanup.callback(self.stop_server, server)
             with store.connect(path, mode="ro") as db:
                 before = {
                     table: [tuple(row) for row in db.execute(f"SELECT * FROM {table} ORDER BY rowid")]

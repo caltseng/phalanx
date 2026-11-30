@@ -6,43 +6,12 @@ import unittest
 from urllib.request import urlopen
 
 
-from phalanx import captains
 from phalanx.store import write_transaction
-from phalanx.session_links import session_target
 
 from test_bootstrap import OWNER, REQUEST_TIMEOUT, RUNNER, ServerFixture
 
 
 class OperatorWebTest(ServerFixture, unittest.TestCase):
-    def test_recorded_session_links_resolve_once_without_guessing_or_replacing_invalid_urls(self):
-        identity = "12345678-1234-1234-1234-123456789abc"
-        copilot = "ghapp://sessions/" + identity
-        codex = "codex://threads/" + identity
-        self.assertEqual(session_target(identity=identity, runtime="copilot-app")["url"], copilot)
-        self.assertEqual(session_target(identity=identity, runtime="codex")["url"], codex)
-        self.assertEqual(session_target(codex)["url"], codex)
-        self.assertEqual(session_target(identity, runtime="codex")["url"], codex)
-        self.assertEqual(session_target("https://example.com/chat")["url"], "https://example.com/chat")
-        for reference in (
-            identity, "javascript:alert(1)", "file:///tmp/chat", "unknown://sessions/" + identity,
-            copilot + "?run=1", copilot + "#x", "ghapp://sessions/../" + identity,
-            "ghapp://user@sessions/" + identity, copilot + "/", "ghapp://sessions/%31" + identity,
-            " " + copilot, "https://user:pass@example.com/chat", "https://[bad",
-            "https://example.com/\\chat", "https://example.com:bad/chat", "/operator/new",
-            "codex://threads/not-a-thread", codex,
-        ):
-            with self.subTest(reference=reference):
-                self.assertIsNone(session_target(
-                    reference, runtime="copilot-app", identity=identity, explicit_url=True)["url"])
-        for args in ({"identity": identity}, {"reference": identity},
-                     {"runtime": "copilot-cli", "identity": identity},
-                     {"reference": copilot, "identity": "other"}):
-            self.assertIsNone(session_target(**args)["url"])
-        for availability in ("missing", "deleted"):
-            self.assertEqual(session_target(copilot, availability=availability),
-                             {"url": None, "reason": "session " + availability})
-        self.assertIn("unverified", session_target(copilot)["reason"])
-        self.assertIn("present", session_target(copilot, availability="present")["reason"])
 
     def test_local_dashboard_settings_share_authority_and_canonical_validation(self):
         directory = self.enterContext(TemporaryDirectory())
@@ -251,14 +220,15 @@ class OperatorWebTest(ServerFixture, unittest.TestCase):
         self.start_server(path, PHALANX_LOCAL_BOARD="1")
         now = datetime.now(UTC)
         ids = {}
+        for kind in ("live", "stale", "ended"):
+            code, row = self.request("/v1/captains", RUNNER, {
+                "session_ref": ("codex://threads/12345678-1234-1234-1234-123456789abc"
+                                if kind == "live" else kind), "charter_revision": "test"})
+            self.assertEqual(code, 201, row)
+            ids[kind] = row["id"]
         with write_transaction(path) as db:
-            for kind in ("live", "stale", "ended"):
-                row = captains.register(db, captains.CaptainRegistration(
-                    session_ref=("codex://threads/12345678-1234-1234-1234-123456789abc"
-                                 if kind == "live" else kind), charter_revision="test"))
-                ids[kind] = row["id"]
             db.execute("UPDATE captains SET heartbeat_at=? WHERE id=?",
-                       ((now - captains.STALE - timedelta(seconds=1)).isoformat(), ids["stale"]))
+                       ((now - timedelta(minutes=15) - timedelta(seconds=1)).isoformat(), ids["stale"]))
             db.execute("UPDATE captains SET state='ended' WHERE id=?", (ids["ended"],))
             expected = {ids[kind]: kind == "live" for kind in ids}
         status, page = self.get("/v1/captains?limit=25")
@@ -284,7 +254,7 @@ class OperatorWebTest(ServerFixture, unittest.TestCase):
             "repository_id": "example", "goal": "Recorded writer link",
         })
         self.assertEqual(status, 201)
-        claim_stage(path, item["id"], "x" * 32)
+        claim_stage(self, item["id"], "x" * 32)
         identity = "12345678-1234-1234-1234-123456789abc"
         with write_transaction(path) as db:
             db.execute("UPDATE writers SET runtime='codex', session_id=?", (identity,))
