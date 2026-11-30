@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
 import json
 import os
 from pathlib import Path
@@ -90,6 +91,39 @@ class IssueScoutTest(ServerFixture, unittest.TestCase):
         self.assertEqual((capacity["paused"], capacity["active_writers"], capacity["building_writers"]), (True, 0, 0))
         self.assertEqual((capacity["max_writers"], capacity["max_building_writers"]), (2, 1))
         self.assertNotIn("UNTRUSTED PRIVATE BODY", json.dumps(result))
+        self.assertIsNone(self.claim())
+
+    def test_cadence_only_save_preserves_claim_cursor_and_schedules_with_saved_frequency(self):
+        first = self.claim()
+        self.submit(first, [self.issue()], has_more=True)
+        current = self.claim()
+        before = self.get("/v1/issue-scout", RUNNER)[1]
+        saved = self.configure(cadence_minutes=180)
+        self.assertEqual(saved["last_pass"], before["last_pass"])
+        self.assertEqual(saved["settings"]["due_at"], before["settings"]["due_at"])
+        self.assertEqual(saved["settings"]["revision"], before["settings"]["revision"] + 1)
+        self.assertEqual(saved["settings"]["cadence_minutes"], 180)
+        self.assertEqual(self.source()["state"], "imported")
+        self.submit(current, [self.issue(number=2, author_id=99)])
+        after = self.get("/v1/issue-scout", RUNNER)[1]
+        self.assertEqual(datetime.fromisoformat(after["settings"]["due_at"]) -
+                         datetime.fromisoformat(after["last_pass"]["completed_at"]), timedelta(minutes=180))
+        self.assertEqual(self.source(2)["state"], "needs_owner")
+        self.assertIsNone(self.claim())
+
+    def test_cadence_only_save_preserves_failed_pass_retry_and_reference_state(self):
+        current = self.claim()
+        self.api(f"/v1/issue-scout/passes/{current['id']}/failure", body={
+            "claim_id": current["claim_id"], "kind": "github", "retry_after_seconds": 600})
+        before = self.get("/v1/issue-scout", RUNNER)[1]
+        with write_transaction(self.path) as db:
+            result = issue_scout.configure(db, issue_scout.Settings(
+                expected_revision=before["settings"]["revision"], enabled=True, cadence_minutes=30,
+                author_login="configured-owner", author_id=42, repositories=["example"]))
+        self.assertEqual(result["last_pass"], before["last_pass"])
+        self.assertEqual(result["settings"]["due_at"], before["settings"]["due_at"])
+        saved = self.configure(cadence_minutes=15)
+        self.assertEqual(saved["last_pass"], before["last_pass"])
         self.assertIsNone(self.claim())
 
     def test_other_authors_require_owner_decision_and_fresh_observation(self):

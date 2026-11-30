@@ -23,7 +23,7 @@
     <button id="operator-disconnect" type="button" hidden>Disconnect</button>
     <p id="operator-session-status" role="status">Loading…</p>
     <details id="operator-settings" hidden>
-      <summary>Writer concurrency</summary>
+      <summary>Settings</summary>
       <p id="operator-capacity" role="status">Open to load Building, Delivering and Total capacity.</p>
       <button id="operator-settings-refresh" type="button">Refresh capacity</button>
       <form id="operator-settings-form">
@@ -39,6 +39,24 @@
         <button type="submit">Save concurrency</button>
       </form>
       <p id="operator-settings-status" role="status"></p>
+      <form id="operator-scout-form">
+        <label for="operator-scout-cadence">GitHub issue scout frequency</label>
+        <select id="operator-scout-cadence" name="cadence_minutes" disabled aria-describedby="operator-scout-help">
+          <option value="15">Every 15 minutes</option>
+          <option value="30">Every 30 minutes</option>
+          <option value="60">Every hour</option>
+          <option value="180">Every 3 hours</option>
+          <option value="360">Every 6 hours</option>
+          <option value="720">Every 12 hours</option>
+          <option value="1440">Every day</option>
+        </select>
+        <p id="operator-scout-help">Measured after a full pass, on existing Captain wakes.
+          Saving preserves the current due time and active pass; the next completed pass uses
+          the saved frequency. Author identity, repository scope and approvals do not change.</p>
+        <button type="submit" disabled>Save scout frequency</button>
+        <button id="operator-scout-refresh" type="button">Refresh scout settings</button>
+      </form>
+      <p id="operator-scout-status" role="status"></p>
     </details>
     <noscript>Enable JavaScript to use Scribe.</noscript>
   </div>

@@ -137,7 +137,8 @@ body { margin: 0; }
 }
 .toolbar-settings:not([open]) > .toolbar-settings-panel { display: none; }
 .toolbar-settings-panel label { display: grid; gap: .25rem; }
-.toolbar-settings-panel input, .toolbar-settings-panel button { min-width: 44px; min-height: 44px; max-width: 100%; box-sizing: border-box; }
+.toolbar-settings-panel input, .toolbar-settings-panel select, .toolbar-settings-panel button { min-width: 44px; min-height: 44px; max-width: 100%; box-sizing: border-box; }
+.toolbar-settings-panel select { width: 100%; font: inherit; color: var(--ink); background: var(--surface); }
 .tool-badge { font-size: 10px; font-weight: 700; }
 .tool-button::after {
   content: attr(data-tooltip); display: none; position: absolute; z-index: 5; top: 100%;

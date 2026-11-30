@@ -67,7 +67,12 @@ func (tx *Tx) ScoutPass(id string) (*ScoutPass, error) {
 		"SELECT "+scoutPassColumns+" FROM issue_scout_passes WHERE id=?", id))
 }
 
-func (tx *Tx) ConfigureScout(enabled bool, cadence int64, author string, authorID int64, repositories, now string) error {
+func (tx *Tx) ConfigureScout(enabled bool, cadence int64, author string, authorID int64, repositories, now string, preservePass bool) error {
+	if preservePass {
+		_, err := tx.conn.ExecContext(tx.ctx, `UPDATE issue_scout_settings SET cadence_minutes=?,
+			revision=revision+1,changed_by='owner',updated_at=? WHERE id=1`, cadence, now)
+		return err
+	}
 	_, err := tx.conn.ExecContext(tx.ctx, `UPDATE issue_scout_settings SET enabled=?,cadence_minutes=?,author_login=?,
 		author_id=?,repositories_json=?,revision=revision+1,due_at=?,changed_by='owner',updated_at=? WHERE id=1`,
 		enabled, cadence, author, authorID, repositories, now, now)

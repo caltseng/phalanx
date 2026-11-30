@@ -79,12 +79,22 @@ wakes; due does not promise a full pass within one wake. A live active Captain m
 the full configured repository scope. No separate scout session or replacement Captain
 is started, and scouting consumes no writer capacity.
 
+In Scribe, open **Settings** and use **GitHub issue scout frequency** to save one of
+these cadences. The control uses the existing `cadence_minutes` setting and its
+revision-fenced validation, preserving enabled state, configured identity and repository
+scope. Configure that identity and scope through the owner API first. Cadence-only saves
+preserve the current due time, active page claim/cursor and retry; the next completed
+pass schedules its next due time with the saved cadence. Refresh scout settings after
+a conflict or uncertain save before retrying. Hosted settings require the owner token;
+explicit loopback local-board mode uses the same same-origin owner controls as concurrency.
+
 Claims are server-fenced for ten minutes. Page intake/cursor updates commit atomically;
 lost responses, restart and Captain handoff resume the same durable pass/cursor.
 Provider/credential failures retain progress and retry no sooner than five minutes later.
 An uncertain API response leaves its claim intact until expiry, rather than asserting
-an empty scan or repeating intake. Settings changes fence the old pass and start the next
-configured pass without removing source/decision history. Disabling settings stops new
+an empty scan or repeating intake. Identity, repository scope or enabled-state changes
+fence the old pass and start the next configured pass without removing source/decision history.
+Disabling settings stops new
 scouting effects, not already admitted work.
 The wake reports a separate redacted `observation_error: api` for an API outage; this
 does not invalidate its already-recorded heartbeat or require Captain replacement.

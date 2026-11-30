@@ -158,6 +158,7 @@ var routes = []routeSpec{
 	{"/operator/items/{itemID}", "GET", "GET", opOperatorShell, public, noOrigin, false, (*Handler).serveOperatorShell},
 	{"/operator/executions/{executionID}", "GET", "GET", opOperatorShell, public, noOrigin, false, (*Handler).serveOperatorShell},
 	{"/operator/api/issue-scout/{repositoryID}/{number}/decision", "POST", "POST", opScoutDecision, boardOwner, browserAndLocalOrigin, true, (*Handler).serveScout},
+	{"/operator/api/issue-scout/settings", "PUT", "PUT", opScoutSettings, boardOwner, browserAndLocalOrigin, true, (*Handler).serveScout},
 	{"/v1/operator/items/{itemID}", "GET", "GET", opOperatorItem, boardReader, noOrigin, false, (*Handler).serveOperatorRead},
 	{"/v1/operator/groups/{label}", "GET", "GET", opOperatorGroup, boardReader, noOrigin, false, (*Handler).serveOperatorRead},
 	{"/v1/operator/executions/{executionID}/timeline", "GET", "GET", opOperatorTimeline, boardReader, noOrigin, false, (*Handler).serveOperatorRead},
