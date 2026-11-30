@@ -6,9 +6,8 @@ item's worktree. The file is a credential under the git directory, never committ
 
 import json
 from pathlib import Path
-from urllib.parse import quote
 
-from .api_client import APIClient
+from .api_client import APIClient, quote_segment
 from .git import git_text
 from .json_utils import print_json
 
@@ -49,8 +48,8 @@ def post_result(api, attempt, payload, key=None):
                          "Check `phx work status` before posting again")
     body = {"attempt_id": attempt, "stage": binding["state"]["stage"],
             "expected_version": binding["version"], **payload}
-    route = (f"/v1/items/{quote(binding['item_id'], safe='')}"
-             f"/executions/{quote(binding['id'], safe='')}/result")
+    route = (f"/v1/items/{quote_segment(binding['item_id'])}"
+             f"/executions/{quote_segment(binding['id'])}/result")
     default_key = f"{attempt}-result" if attempt else f"{binding['id']}-question-{binding['version']}"
     return api(route, body=body, key=key or default_key)
 

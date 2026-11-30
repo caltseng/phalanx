@@ -132,6 +132,13 @@ A Captain is an agent chat in any runtime that can start visible sessions. It la
 
 The Captain's commands are `python -m phalanx shift ...`. They need `PHALANX_RUNNER_TOKEN` and a shift config, passed with `--config` (before or after the action) or set in `PHALANX_SHIFT_CONFIG`. Alternatively, the [per-user muster locator](configuration.md#direct-muster-discovery-and-status) derives `shift.json`, `charter.toml`, `reconciler.json` and `private.env` from an existing muster directory (`--home`, then `PHALANX_HOME`, then `~/.phalanx/muster.json`). With that layout, `shift status`, `reconcile` and `muster status` need no explicit config paths. Discovery/status never initialize or migrate state.
 
+Within one client process, Captain commands reuse repository registrations and successful
+checkout readiness probes keyed by checkout, expected remote and worktree root. Failed
+probes are retried; changed mappings use new probes. This cache is not persisted across
+CLI invocations. Launch and archive checks still inspect current Git state before acting.
+A wake reuses its single Captain read for the heartbeat; native runtime blockers remain
+until explicitly cleared.
+
 Example explicit shift config:
 
 ```json
@@ -318,8 +325,9 @@ the current charter, verified checkout readiness and concrete runtime blockers.
 The API does not read local charter files or checkout paths.
 `shift status --captain ID` exposes `pickup_candidates`, the discovery list to launch,
 ordered by urgent/normal/low intake priority and FIFO within each priority,
-and each unbound queued item's `pickup` decision. `excluded_items` exposes out-of-scope work
-with its reason, never as a launch candidate. Scribe and operator API reads use the same
+and each unbound queued item's `pickup` decision. `excluded_items` counts out-of-scope work
+(also reported as `out_of_scope_open_items`), never as launch candidates; inspect Scribe or
+the operator API for those items' details. Scribe and operator API reads use the same
 server decision and `wait_reason`. Named writer registration remains a trusted low-level
 operation; normal Captain dispatch uses `shift launch`, which checks the discovery decision.
 

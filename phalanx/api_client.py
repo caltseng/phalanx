@@ -3,12 +3,17 @@
 from http.client import HTTPException
 import json
 from urllib.error import HTTPError
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
 class APIError(ValueError):
     pass
+
+
+def quote_segment(value):
+    """Encode one complete API path segment, including embedded slashes."""
+    return quote(value, safe="")
 
 
 class NoRedirect(HTTPRedirectHandler):

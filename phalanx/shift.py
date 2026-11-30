@@ -7,6 +7,7 @@ the charter and each item worktree's writer credential file; everything else is 
 
 from argparse import SUPPRESS, ArgumentParser
 from datetime import UTC, datetime
+from functools import lru_cache
 import hashlib
 from importlib import resources
 import json
@@ -17,13 +18,13 @@ import secrets
 from string import Template
 import tomllib
 import unicodedata
-from urllib.parse import quote, urlencode
+from urllib.parse import urlencode
 
-from .api_client import APIClient
+from .api_client import APIClient, quote_segment as _q
 from .work_cli import CREDENTIAL
 from .git import run_git
 from .json_utils import print_json, write_json as _write_credential
-from .workspaces import WorkspaceError, WorkspaceManager, _git, _status
+from .workspaces import WorkspaceError, WorkspaceManager, git, status as workspace_status
 from .display_text import reason_text, short_title
 from .session_links import session_reference
 
@@ -107,10 +108,6 @@ def load_charter(config):
             "path": str(path)}
 
 
-def _q(value):
-    return quote(value, safe="")
-
-
 def shift_bounds(captain, charter, now=None):
     age = (now or datetime.now(UTC)) - datetime.fromisoformat(captain["created_at"])
     bounds = charter["shift"]
@@ -122,24 +119,42 @@ def shift_bounds(captain, charter, now=None):
             "compaction_count": compactions, "handoff_due": due}
 
 
+@lru_cache(maxsize=32)
+def _repositories(api):
+    return {entry["id"]: entry["remote"] for entry in api("/v1/repositories")}
+
+
+def _repository_remote(api, repository):
+    registered = _repositories(api)
+    if repository not in registered:
+        _repositories.cache_clear()
+        registered = _repositories(api)
+    return registered.get(repository)
+
+
+@lru_cache(maxsize=128)
+def _verify_checkout(checkout, remote, worktrees):
+    # Cache only successful readiness probes; launch and archive still verify live Git state.
+    WorkspaceManager(Path(checkout), remote, Path(worktrees)).verify_checkout()
+
+
 def pickup_scope(api, charter, config=None):
     repositories = {repository: None for repository in charter["repositories"]}
     if config is not None:
-        registered = {entry["id"]: entry["remote"] for entry in api("/v1/repositories")}
         for repository in repositories:
             mapping = config["repositories"].get(repository)
+            remote = _repository_remote(api, repository)
             if not mapping:
                 repositories[repository] = f"Repository {repository} has no checkout mapping"
             elif not mapping.get("checkout") or not mapping.get("base_branch"):
                 repositories[repository] = f"Repository {repository} mapping needs checkout and base_branch"
-            elif repository not in registered:
+            elif remote is None:
                 repositories[repository] = f"Repository {repository} is not registered"
             elif not config.get("session_workspace"):
                 repositories[repository] = "Native session_workspace is not configured"
             else:
                 try:
-                    WorkspaceManager(Path(mapping["checkout"]), registered[repository],
-                                     Path(config["worktrees"])).verify_checkout()
+                    _verify_checkout(mapping["checkout"], remote, config["worktrees"])
                 except WorkspaceError as error:
                     repositories[repository] = f"Checkout blocked: {error}"
     return {"repositories": repositories}
@@ -158,9 +173,11 @@ def start(api, charter, session_ref, parent_id=None, *, runtime=None, config=Non
 
 
 def heartbeat(api, charter, captain_id, *, wake=False, state=None, focus=None, sessions=None,
-              handoff_note=None, compaction_count=None, config=None, repository_blocks=(), repository_ready=()):
+              handoff_note=None, compaction_count=None, config=None, repository_blocks=(), repository_ready=(),
+              current=None):
     """Post a heartbeat with the charter's current revision. Omitted fields keep their last value."""
-    current = api(f"/v1/captains/{_q(captain_id)}")
+    if current is None:
+        current = api(f"/v1/captains/{_q(captain_id)}")
     if sessions is None:
         sessions = [{key: value for key, value in session.items() if key != "first_seen"}
                     for session in current["sessions"]]
@@ -221,13 +238,14 @@ def status(api, charter, captain_id=None):
             break
     scope = set(charter["repositories"])
     scoped = [_summary(item) for item in items if item["repository_id"] in scope]
+    excluded = len(items) - len(scoped)
     capacity = api("/v1/dispatch/settings")
     return {
         "issue_scout": api("/v1/issue-scout"),
         "flags": api("/v1/flags")["flags"],
         "captains": api("/v1/captains?limit=100")["captains"],
         "items": scoped,
-        "excluded_items": [_summary(item) for item in items if item["repository_id"] not in scope],
+        "excluded_items": excluded,
         "pickup_candidates": [item["item_id"] for item in sorted(
                                   scoped, key=lambda item: ("urgent", "normal", "low").index(item["priority"]))
                               if item["pickup"] and item["pickup"]["eligible"]
@@ -237,7 +255,7 @@ def status(api, charter, captain_id=None):
         "building_writers": capacity["building_writers"],
         "max_building_writers": capacity["max_building_writers"],
         "delivering_writers": capacity["delivering_writers"],
-        "out_of_scope_open_items": sum(item["repository_id"] not in scope for item in items),
+        "out_of_scope_open_items": excluded,
         **({"captain": api(f"/v1/captains/{_q(captain_id)}")} if captain_id else {}),
     }
 
@@ -330,7 +348,7 @@ def launch(api, config, charter, captain_id, item_id, *, replaces=None,
     mapping = config["repositories"].get(repository)
     if not mapping:
         raise ShiftError(f"Repository {repository} has no checkout mapping")
-    remote = next((entry["remote"] for entry in api("/v1/repositories") if entry["id"] == repository), None)
+    remote = _repository_remote(api, repository)
     if remote is None:
         raise ShiftError(f"Repository {repository} is not registered")
     manager = WorkspaceManager(Path(mapping["checkout"]), remote, Path(config["worktrees"]))
@@ -395,7 +413,7 @@ def wake(api, charter, captain_id, *, config):
     current = api(f"/v1/captains/{_q(captain_id)}")
     if "reinforcement" not in current:
         raise ShiftError("The API needs the Captain reinforcement deployment; no wake was recorded")
-    result = heartbeat(api, charter, captain_id, wake=True, config=config)
+    result = heartbeat(api, charter, captain_id, wake=True, config=config, current=current)
     captain = result["captain"]
     result["shift"] = shift_bounds(captain, charter, datetime.fromisoformat(captain["heartbeat_at"]))
     result["instructions"] = instructions
@@ -433,34 +451,36 @@ def archive_check(api, config, charter, session_id, reported_by, *, item_id=None
             if repository not in charter["repositories"]:
                 raise WorkspaceError(f"Repository {repository} is outside the charter")
             mapping = config["repositories"][repository]
-            remote = next(entry["remote"] for entry in api("/v1/repositories") if entry["id"] == repository)
+            remote = _repository_remote(api, repository)
+            if remote is None:
+                raise WorkspaceError(f"Repository {repository} is not registered")
             workspace = WorkspaceManager(mapping["checkout"], remote, config["worktrees"]).inspect(item_id)
             worktree = workspace.path
         elif not worktree and not no_worktree:
             raise WorkspaceError("Identify the session's worktree, or explicitly pass --no-worktree")
         if worktree:
             path = Path(worktree)
-            if _status(path):
+            if workspace_status(path):
                 raise WorkspaceError(f"Worktree has local changes or untracked files: {path}")
-            entries = _git(path, "ls-files", "-v", "-z")
+            entries = git(path, "ls-files", "-v", "-z")
             if any(not entry.startswith("H ") for entry in entries.split("\0") if entry):
                 raise WorkspaceError(f"Index entries can hide local changes: {path}")
-            git_dir = Path(_git(path, "rev-parse", "--absolute-git-dir").strip())
+            git_dir = Path(git(path, "rev-parse", "--absolute-git-dir").strip())
             # Git can retain REBASE_HEAD after a successful rebase; its state directories are authoritative.
             if any((git_dir / name).exists() for name in (
                     "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD",
                     "rebase-merge", "rebase-apply", "sequencer", "BISECT_START")):
                 raise WorkspaceError(f"Worktree has an in-progress Git operation: {path}")
-            branch = _git(path, "symbolic-ref", "--short", "HEAD").strip()
-            _git(path, "check-ref-format", f"refs/heads/{branch}")
-            if not _git(path, "ls-remote", "--heads", "origin", f"refs/heads/{branch}").strip():
+            branch = git(path, "symbolic-ref", "--short", "HEAD").strip()
+            git(path, "check-ref-format", f"refs/heads/{branch}")
+            if not git(path, "ls-remote", "--heads", "origin", f"refs/heads/{branch}").strip():
                 if not item_id:
                     raise WorkspaceError(f"Origin branch {branch} is absent; use --item to identify its base")
                 branch = item.get("target_branch") or mapping["base_branch"]
-                _git(path, "check-ref-format", f"refs/heads/{branch}")
+                git(path, "check-ref-format", f"refs/heads/{branch}")
             ref = f"refs/remotes/origin/{branch}"
-            _git(path, "fetch", "--quiet", "origin", f"+refs/heads/{branch}:{ref}")
-            unpushed = _git(path, "--no-replace-objects", "rev-list", "HEAD", "--not", ref).strip()
+            git(path, "fetch", "--quiet", "origin", f"+refs/heads/{branch}:{ref}")
+            unpushed = git(path, "--no-replace-objects", "rev-list", "HEAD", "--not", ref).strip()
             if unpushed:
                 raise WorkspaceError(f"Worktree has commits not pushed to origin/{branch}: {path}")
     except WorkspaceError as error:
@@ -603,88 +623,85 @@ def add_shift_command(commands):
     usage.add_argument("--file", type=Path, required=True, help="allowlisted cumulative snapshot JSON")
 
 
+def _heartbeat_command(api, config, charter, args):
+    if args.no_sessions and (args.sessions or args.session_writer or args.session_availability):
+        raise ShiftError("Pass --session or --no-sessions, not both")
+    sessions = [] if args.no_sessions else args.sessions and [
+        {"id": session_id, "name": name, "runtime": config["runtime"]} for session_id, name in args.sessions]
+    by_id = {session["id"]: session for session in sessions or []}
+    for session_id, nonce in args.session_writer or []:
+        if session_id not in by_id:
+            raise ShiftError("--session-writer requires a matching --session")
+        by_id[session_id]["writer_nonce"] = nonce
+    for session_id, availability in args.session_availability or []:
+        if session_id not in by_id or availability not in ("present", "missing", "deleted"):
+            raise ShiftError("--session-availability requires a matching --session and present, missing or deleted")
+        by_id[session_id]["availability"] = availability
+    return heartbeat(api, charter, args.captain, wake=args.wake, state=args.state,
+                     focus=args.focus, sessions=sessions, handoff_note=args.handoff_note,
+                     compaction_count=args.compaction_count, config=config,
+                     repository_blocks=args.repository_blocked or (),
+                     repository_ready=args.repository_ready or ())
+
+
+def _usage_command(api, args):
+    from .usage_models import Snapshot
+    snapshot = Snapshot.model_validate_json(args.file.read_text(encoding="utf-8"))
+    route = (f"/v1/items/{_q(args.item)}/executions/{_q(args.execution)}"
+             f"/writers/{_q(args.writer)}/usage")
+    return api(route, body={"captain_id": args.captain, "snapshot": snapshot.model_dump(mode="json")})
+
+
+def _writer_command(api, args):
+    body = {"captain_id": args.captain, "writer_id": args.writer}
+    for field in ("session_id", "session_url", "state"):
+        if getattr(args, field) is not None:
+            body[field] = getattr(args, field)
+    if args.abandon:
+        body["abandon"] = True
+    return api(_writer_route(args), body=body, method="PATCH")
+
+
 def run_shift(args):
     if args.shift_command == "prompt":
         print(prompt(args.name))
         return
     home = None
-    if args.config is None or getattr(args, "home", None) is not None:
+    if args.config is None or args.home is not None:
         from .muster import direct_config
-        home, args.config = direct_config("shift", getattr(args, "home", None))
+        home, args.config = direct_config("shift", args.home)
     config = load_config(args.config, home=home)
     charter = load_charter(config)
     if args.shift_command == "charter":
-        print_json(charter)
-        return
-    token = os.environ.get("PHALANX_RUNNER_TOKEN")
-    if not token:
-        raise ShiftError("Set PHALANX_RUNNER_TOKEN for Captain commands")
-    api = APIClient(config["base_url"], token).call
-    if args.shift_command == "wake":
-        result = wake(api, charter, args.captain, config=config)
-    elif args.shift_command == "ack-reinforcement":
-        result = api(f"/v1/captains/{_q(args.captain)}/reinforcement",
-                             method="PUT", body={"interval": args.interval})
-    elif args.shift_command == "start":
-        result = start(api, charter, args.session_ref, args.parent, runtime=config["runtime"], config=config)
-    elif args.shift_command == "heartbeat":
-        if args.no_sessions and (args.sessions or args.session_writer or args.session_availability):
-            raise ShiftError("Pass --session or --no-sessions, not both")
-        sessions = [] if args.no_sessions else args.sessions and [
-            {"id": session_id, "name": name, "runtime": config["runtime"]} for session_id, name in args.sessions]
-        by_id = {session["id"]: session for session in sessions or []}
-        for session_id, nonce in args.session_writer or []:
-            if session_id not in by_id:
-                raise ShiftError("--session-writer requires a matching --session")
-            by_id[session_id]["writer_nonce"] = nonce
-        for session_id, availability in args.session_availability or []:
-            if session_id not in by_id or availability not in ("present", "missing", "deleted"):
-                raise ShiftError("--session-availability requires a matching --session and present, missing or deleted")
-            by_id[session_id]["availability"] = availability
-        result = heartbeat(api, charter, args.captain, wake=args.wake, state=args.state,
-                           focus=args.focus, sessions=sessions, handoff_note=args.handoff_note,
-                           compaction_count=args.compaction_count, config=config,
-                           repository_blocks=args.repository_blocked or (),
-                           repository_ready=args.repository_ready or ())
-    elif args.shift_command == "status":
-        result = {**status(api, charter, args.captain),
-                  "dashboard_url": config["base_url"].rstrip("/") + "/operator/"}
-    elif args.shift_command == "current":
-        result = api("/v1/captains/current")
-    elif args.shift_command == "action":
-        result = api(f"/v1/items/{_q(args.item)}/captain-actions", body={
-            "captain_id": args.captain, "action": args.action, "reason": args.reason})
-    elif args.shift_command == "handoff":
-        command = config.get("shift_command") or f"python -m phalanx shift --config {Path(args.config).resolve()}"
-        result = handoff(api, charter, args.captain, args.note, command)
-    elif args.shift_command == "retire-reconciler":
-        result = api(f"/v1/reconcilers/{_q(args.runner_id)}", method="DELETE")
-    elif args.shift_command == "archive-check":
-        result = archive_check(api, config, charter, args.session, args.by, item_id=args.item,
-                               worktree=args.worktree, no_worktree=args.no_worktree)
-    elif args.shift_command == "archive-result":
-        result = archive_result(api, args.session, args.outcome, args.reason, args.by)
-    elif args.shift_command == "launch":
-        result = launch(api, config, charter, args.captain, args.item, replaces=args.replaces,
-                        independent_final_head_review=args.independent_final_head_review,
-                        charter_revision=args.charter_revision)
-    elif args.shift_command == "usage":
-        from .usage_models import Snapshot
-        snapshot = Snapshot.model_validate_json(args.file.read_text(encoding="utf-8"))
-        route = (f"/v1/items/{_q(args.item)}/executions/{_q(args.execution)}"
-                 f"/writers/{_q(args.writer)}/usage")
-        result = api(route, body={
-            "captain_id": args.captain, "snapshot": snapshot.model_dump(mode="json")})
-    elif args.shift_command == "writer":
-        body = {"captain_id": args.captain, "writer_id": args.writer}
-        for field in ("session_id", "session_url", "state"):
-            if getattr(args, field) is not None:
-                body[field] = getattr(args, field)
-        if args.abandon:
-            body["abandon"] = True
-        result = api(_writer_route(args), body=body, method="PATCH")
+        result = charter
     else:
-        result = api(_writer_route(args, "/withdraw"), body={
-            "captain_id": args.captain, "writer_id": args.writer, "reason": args.reason,
-            "stopped": args.stopped})
+        token = os.environ.get("PHALANX_RUNNER_TOKEN")
+        if not token:
+            raise ShiftError("Set PHALANX_RUNNER_TOKEN for Captain commands")
+        api = APIClient(config["base_url"], token).call
+        handlers = {
+            "wake": lambda: wake(api, charter, args.captain, config=config),
+            "ack-reinforcement": lambda: api(f"/v1/captains/{_q(args.captain)}/reinforcement",
+                                            method="PUT", body={"interval": args.interval}),
+            "start": lambda: start(api, charter, args.session_ref, args.parent, runtime=config["runtime"], config=config),
+            "heartbeat": lambda: _heartbeat_command(api, config, charter, args),
+            "status": lambda: {**status(api, charter, args.captain),
+                               "dashboard_url": config["base_url"].rstrip("/") + "/operator/"},
+            "current": lambda: api("/v1/captains/current"),
+            "action": lambda: api(f"/v1/items/{_q(args.item)}/captain-actions", body={
+                "captain_id": args.captain, "action": args.action, "reason": args.reason}),
+            "handoff": lambda: handoff(api, charter, args.captain, args.note,
+                config.get("shift_command") or f"python -m phalanx shift --config {Path(args.config).resolve()}"),
+            "retire-reconciler": lambda: api(f"/v1/reconcilers/{_q(args.runner_id)}", method="DELETE"),
+            "archive-check": lambda: archive_check(api, config, charter, args.session, args.by,
+                item_id=args.item, worktree=args.worktree, no_worktree=args.no_worktree),
+            "archive-result": lambda: archive_result(api, args.session, args.outcome, args.reason, args.by),
+            "launch": lambda: launch(api, config, charter, args.captain, args.item, replaces=args.replaces,
+                independent_final_head_review=args.independent_final_head_review, charter_revision=args.charter_revision),
+            "usage": lambda: _usage_command(api, args),
+            "writer": lambda: _writer_command(api, args),
+            "withdraw": lambda: api(_writer_route(args, "/withdraw"), body={
+                "captain_id": args.captain, "writer_id": args.writer, "reason": args.reason, "stopped": args.stopped}),
+        }
+        result = handlers[args.shift_command]()
     print_json(result)

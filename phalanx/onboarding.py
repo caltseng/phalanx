@@ -6,7 +6,7 @@ from pathlib import Path
 from .api_client import APIClient, APIError
 from .github import github_repository
 from .json_utils import write_json
-from .workspaces import WorkspaceError, WorkspaceManager, _git
+from .workspaces import WorkspaceError, WorkspaceManager, git
 
 DONE, OK, MISSING, MANUAL = "done", "ok", "missing", "manual"
 
@@ -107,12 +107,12 @@ def onboard(config_path: Path, state: Path, repository: str, *, remote=None, che
             cloned = not checkout.exists() or (checkout.is_dir() and not any(checkout.iterdir()))
             if cloned:
                 checkout.parent.mkdir(parents=True, exist_ok=True)
-                _git(checkout.parent, "clone", "--", remote, str(checkout))
+                git(checkout.parent, "clone", "--", remote, str(checkout))
             manager = WorkspaceManager(checkout, remote, Path(state) / "worktrees")
             manager.verify_checkout()
             if not base_branch:
                 try:
-                    head = _git(checkout, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").strip()
+                    head = git(checkout, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").strip()
                     base_branch = head.removeprefix("origin/")
                 except WorkspaceError:
                     base_branch = "main"

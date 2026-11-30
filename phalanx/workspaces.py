@@ -27,21 +27,21 @@ class Workspace:
     dirty: bool
 
 
-_git = partial(git_text, error=WorkspaceError)
+git = partial(git_text, error=WorkspaceError)
 
 
 def _rev_parse(path: Path, *args: str, count: int) -> list[str]:
     """Run one rev-parse that prints one line per query, in argument order."""
-    lines = _git(path, "rev-parse", *args).split("\n")
+    lines = git(path, "rev-parse", *args).split("\n")
     if len(lines) != count + 1 or lines[-1]:
         # Also refuses paths containing newlines, which cannot be split reliably.
         raise WorkspaceError(f"Unexpected Git rev-parse output in {path}")
     return lines[:-1]
 
 
-def _status(path: Path, *flags: str) -> str:
-    return _git(path, "status", "--porcelain=v1", "-z", "--untracked-files=all",
-                "--ignore-submodules=none", *flags)
+def status(path: Path, *flags: str) -> str:
+    return git(path, "status", "--porcelain=v1", "-z", "--untracked-files=all",
+               "--ignore-submodules=none", *flags)
 
 
 def _remote_identity(remote: str, checkout: Path) -> tuple:
@@ -145,7 +145,7 @@ class WorkspaceManager:
             raise WorkspaceError(f"Mapped checkout {self.checkout} is not its Git worktree root {top}; "
                                  "configure the exact on-disk path")
         # Compare the configured identity, not a local insteadOf transport rewrite.
-        origin = _git(self.checkout, "config", "--get-all", "remote.origin.url").rstrip("\n")
+        origin = git(self.checkout, "config", "--get-all", "remote.origin.url").rstrip("\n")
         if _remote_identity(origin, self.checkout) != self.expected_remote:
             raise WorkspaceError(f"Origin of {self.checkout} does not match the registered remote")
         if self.root.is_relative_to(self.checkout):
@@ -166,7 +166,7 @@ class WorkspaceManager:
         return path, branch, f"refs/phalanx/workspaces/{owner}"
 
     def _registered(self, path: Path, branch: str) -> bool:
-        records = _git(self.checkout, "worktree", "list", "--porcelain", "-z")
+        records = git(self.checkout, "worktree", "list", "--porcelain", "-z")
         found = False
         for record in records.split("\0\0"):
             location, *fields = record.split("\0")
@@ -192,7 +192,7 @@ class WorkspaceManager:
             path, "--show-toplevel", "--path-format=absolute", "--git-common-dir",
             "--absolute-git-dir", "--verify", "HEAD^{commit}", count=4,
         )
-        actual_branch = _git(path, "symbolic-ref", "--no-recurse", "HEAD").rstrip("\n")
+        actual_branch = git(path, "symbolic-ref", "--no-recurse", "HEAD").rstrip("\n")
         if (Path(top).resolve() != path or Path(actual_common).resolve() != common
                 or actual_branch != f"refs/heads/{branch}"):
             raise WorkspaceError(f"Workspace checkout identity changed: {path}")
@@ -208,7 +208,7 @@ class WorkspaceManager:
         if (git_dir / backlink).resolve() != path / ".git":
             raise WorkspaceError(f"Workspace Git metadata points to a different checkout: {path}")
         # Ignored build output cannot change the candidate, so it is not dirty.
-        dirty = bool(_status(path))
+        dirty = bool(status(path))
         return Workspace(path, branch, head, dirty)
 
     def verify_checkout(self) -> None:
@@ -222,7 +222,7 @@ class WorkspaceManager:
             path, branch, owner_ref = self._location(common, item_id)
             if not self._registered(path, branch):
                 raise WorkspaceError("The item worktree is absent")
-            owners = _git(self.checkout, "for-each-ref", "--format=%(refname)", owner_ref)
+            owners = git(self.checkout, "for-each-ref", "--format=%(refname)", owner_ref)
             if owner_ref not in owners.splitlines():
                 raise WorkspaceError("Cannot verify workspace ownership")
             return self._snapshot(path, branch, common)
@@ -236,11 +236,11 @@ class WorkspaceManager:
         ref = f"refs/remotes/origin/{branch}"
         if not branch:
             raise WorkspaceError("A development base branch is required")
-        _git(self.checkout, "check-ref-format", f"refs/heads/{branch}")
+        git(self.checkout, "check-ref-format", f"refs/heads/{branch}")
         if fetch:
-            _git(self.checkout, "fetch", "--quiet", "origin", f"+refs/heads/{branch}:{ref}")
-        sha = _git(self.checkout, "show-ref", "--verify", "--hash", ref).strip()
-        if _git(self.checkout, "--no-replace-objects", "cat-file", "-t", sha).strip() != "commit":
+            git(self.checkout, "fetch", "--quiet", "origin", f"+refs/heads/{branch}:{ref}")
+        sha = git(self.checkout, "show-ref", "--verify", "--hash", ref).strip()
+        if git(self.checkout, "--no-replace-objects", "cat-file", "-t", sha).strip() != "commit":
             raise WorkspaceError("The exact origin tracking ref must point to a commit")
         return sha
 
@@ -260,13 +260,13 @@ class WorkspaceManager:
             path, branch, owner_ref = self._location(common, item_id)
             registered = self._registered(path, branch)
             branch_ref = f"refs/heads/{branch}"
-            refs = set(_git(
+            refs = set(git(
                 self.checkout, "for-each-ref", "--format=%(refname)", owner_ref, branch_ref,
             ).splitlines())
             if refs & {owner_ref, branch_ref} != {owner_ref, branch_ref}:
                 if registered or refs:
                     raise WorkspaceError(f"Workspace ownership or branch is inconsistent: {path}")
-                commit = _git(
+                commit = git(
                     self.checkout, "rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}",
                 ).strip()
             else:
@@ -279,9 +279,9 @@ class WorkspaceManager:
                         if commit is not None:
                             # Reserve both refs together so retries can attach the
                             # branch without resetting its tip.
-                            _git(self.checkout, "-c", hooks, "update-ref", "--stdin",
+                            git(self.checkout, "-c", hooks, "update-ref", "--stdin",
                                  stdin=f"create {branch_ref} {commit}\ncreate {owner_ref} {commit}\n")
-                        _git(self.checkout, "-c", hooks, "worktree", "add", "--", str(path), branch)
+                        git(self.checkout, "-c", hooks, "worktree", "add", "--", str(path), branch)
                 except OSError as exc:
                     raise WorkspaceError(f"Cannot prepare workspace at {path}: {exc}") from exc
             return self._snapshot(path, branch, common)
