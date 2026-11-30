@@ -28,6 +28,7 @@ HEAD /redoc`, "owner runner writer local", ""},
 	{`
 GET /v1/owner/status
 GET /v1/owner/inbox
+POST /v1/captains/{captainID}/remove
 PUT /v1/issue-scout/settings
 PUT /v1/dispatch/settings
 POST /v1/repositories

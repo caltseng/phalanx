@@ -32,6 +32,13 @@ Operational policy lives in the [worker prompt](phalanx/prompts/worker.md) and
 [Captain prompt](phalanx/prompts/captain.md); this spec defines persisted contracts.
 For transport failures use the worker's [outage protocol](phalanx/prompts/worker.md#control-plane-outages).
 
+Owner-authorized removal of obsolete Captain registrations retains historical rows
+with an immutable removal receipt while excluding them from the registry and Scribe.
+It requires an ended registration, no open writers/intents, an unchanged heartbeat,
+and fresh exact-identity non-live evidence from the matching native runtime.
+Stale, idle and unknown are not deleted. It never deletes native chats or cascades
+to work; see the [removal contract](docs/api.md#removing-obsolete-captain-registrations).
+
 Direct clients discover the existing muster via `--home`, `PHALANX_HOME`, then the single
 per-user `~/.phalanx/muster.json` locator. Discovery is read-only: never initialize or migrate
 state to repair discovery. Authenticated `muster status` reads identity, Captains, writers,

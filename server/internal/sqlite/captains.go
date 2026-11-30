@@ -8,16 +8,20 @@ type Captain struct {
 	ParentID, HandoffNote, EndingAt                                *string
 	WakeCount, ReinforcedInterval                                  int64
 	CompactionCount                                                *int64
+	RegistryRemovalJSON                                            *string
 }
 
 const captainColumns = `id,session_ref,charter_revision,state,created_at,heartbeat_at,
-	pickup_json,focus_json,sessions_json,parent_id,handoff_note,ending_at,wake_count,reinforced_interval,compaction_count`
+	pickup_json,focus_json,sessions_json,parent_id,handoff_note,ending_at,wake_count,reinforced_interval,compaction_count,
+	(SELECT response_json FROM request_receipts WHERE scope='captain-removal' AND idempotency_key=captains.id)`
+
+const registeredCaptain = `NOT EXISTS (SELECT 1 FROM request_receipts WHERE scope='captain-removal' AND idempotency_key=captains.id)`
 
 func scanCaptain(row scanner) (Captain, error) {
 	var result Captain
 	err := row.Scan(&result.ID, &result.SessionRef, &result.CharterRevision, &result.State, &result.CreatedAt,
 		&result.HeartbeatAt, &result.PickupJSON, &result.FocusJSON, &result.SessionsJSON,
-		&result.ParentID, &result.HandoffNote, &result.EndingAt, &result.WakeCount, &result.ReinforcedInterval, &result.CompactionCount)
+		&result.ParentID, &result.HandoffNote, &result.EndingAt, &result.WakeCount, &result.ReinforcedInterval, &result.CompactionCount, &result.RegistryRemovalJSON)
 	return result, err
 }
 
@@ -26,7 +30,7 @@ func (tx *Tx) Captain(id string) (Captain, error) {
 }
 
 func (tx *Tx) Captains(limit int) ([]Captain, error) {
-	rows, err := tx.conn.QueryContext(tx.ctx, "SELECT "+captainColumns+" FROM captains ORDER BY state='ended',heartbeat_at DESC,id LIMIT ?", limit)
+	rows, err := tx.conn.QueryContext(tx.ctx, "SELECT "+captainColumns+" FROM captains WHERE "+registeredCaptain+" ORDER BY state='ended',heartbeat_at DESC,id LIMIT ?", limit)
 	if err != nil {
 		return nil, err
 	}
@@ -83,6 +87,12 @@ func (tx *Tx) CaptainReinforcement(id string, interval int64) error {
 	return err
 }
 
+func (tx *Tx) CaptainHasOpenWriters(id string) (bool, error) {
+	var exists bool
+	err := tx.conn.QueryRowContext(tx.ctx, "SELECT EXISTS(SELECT 1 FROM writers WHERE captain_id=? AND ended_at IS NULL)", id).Scan(&exists)
+	return exists, err
+}
+
 func (tx *Tx) InsertCaptainAction(id, executionID, captainID string, version int64, action, reason, now string) error {
 	_, err := tx.conn.ExecContext(tx.ctx, "INSERT INTO captain_actions VALUES (?,?,?,?,?,?,?)",
 		id, executionID, captainID, version, action, reason, now)
@@ -109,10 +119,11 @@ type EndedCaptainWriter struct {
 }
 
 type CaptainDetails struct {
-	OpenIntents    []CaptainIntent      `json:"open_intents"`
-	Successors     []string             `json:"successors"`
-	CleanupPending int64                `json:"cleanup_pending"`
-	EndedWriters   []EndedCaptainWriter `json:"ended_writers"`
+	OpenIntents            []CaptainIntent      `json:"open_intents"`
+	Successors             []string             `json:"successors"`
+	CleanupPending         int64                `json:"cleanup_pending"`
+	EndedWriters           []EndedCaptainWriter `json:"ended_writers"`
+	HasHistoricalSuccessor bool                 `json:"-"`
 }
 
 func (tx *Tx) CaptainDetailsBatch(captainIDs []string) (map[string]CaptainDetails, error) {
@@ -150,18 +161,22 @@ func (tx *Tx) CaptainDetailsBatch(captainIDs []string) (map[string]CaptainDetail
 		return result, err
 	}
 	rows.Close()
-	rows, err = tx.conn.QueryContext(tx.ctx, "SELECT parent_id,id FROM captains WHERE parent_id IN ("+placeholders+") ORDER BY created_at,id", parameters...)
+	rows, err = tx.conn.QueryContext(tx.ctx, "SELECT parent_id,id,"+registeredCaptain+" FROM captains WHERE parent_id IN ("+placeholders+") ORDER BY created_at,id", parameters...)
 	if err != nil {
 		return result, err
 	}
 	for rows.Next() {
 		var captainID, id string
-		if err := rows.Scan(&captainID, &id); err != nil {
+		var registered bool
+		if err := rows.Scan(&captainID, &id, &registered); err != nil {
 			rows.Close()
 			return result, err
 		}
 		detail := result[captainID]
-		detail.Successors = append(detail.Successors, id)
+		detail.HasHistoricalSuccessor = true
+		if registered {
+			detail.Successors = append(detail.Successors, id)
+		}
 		result[captainID] = detail
 	}
 	if err := rows.Err(); err != nil {
@@ -222,7 +237,7 @@ type CaptainInventory struct {
 }
 
 func (tx *Tx) CaptainInventories() ([]CaptainInventory, error) {
-	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT session_ref,sessions_json FROM captains
+	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT session_ref,sessions_json FROM captains WHERE `+registeredCaptain+`
 		ORDER BY heartbeat_at,rowid`)
 	if err != nil {
 		return nil, err
