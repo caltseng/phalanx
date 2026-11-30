@@ -91,6 +91,8 @@ class WriterTest(ServerFixture, unittest.TestCase):
                        (queued_at, queued_at, execution_id))
             db.execute("UPDATE transition_history SET created_at=? WHERE execution_id=?",
                        (queued_at, execution_id))
+            db.execute("UPDATE operator_progress SET last_advanced_at=? WHERE execution_id=?",
+                       (queued_at, execution_id))
         board = f"/v1/operator/items/{item_id}"
         queued = self.ok(board, OWNER)["item"]
         self.assertIsNone(queued["active_started_at"])
