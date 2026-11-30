@@ -48,7 +48,7 @@ type ReconcilerHeartbeat struct {
 	DeploymentOrder  []string           `json:"-"`
 }
 
-func (v *validator) optionalPattern(body map[string]any, field string, at []any, pattern string) *string {
+func (v *validator) optionalPattern(body map[string]any, field string, at []any, pattern *textPattern) *string {
 	if value, exists := body[field]; exists && value != nil {
 		text := v.text(value, location(at, field), false, 0, 0, pattern)
 		return &text
@@ -92,9 +92,9 @@ func (v *validator) observedPull(value any, at []any) *ObservedPull {
 		if value, exists := v.required(body, field, at); exists {
 			var text string
 			if field == "head_ref" || field == "base_ref" {
-				text = v.text(value, location(at, field), false, 1, 255, "")
+				text = v.text(value, location(at, field), false, 1, 255, nil)
 			} else {
-				text = v.text(value, location(at, field), false, 0, 0, SHAPattern)
+				text = v.text(value, location(at, field), false, 0, 0, sha)
 			}
 			switch field {
 			case "head_ref":
@@ -108,7 +108,7 @@ func (v *validator) observedPull(value any, at []any) *ObservedPull {
 			}
 		}
 	}
-	result.MergeCommit = v.optionalPattern(body, "merge_commit", at, SHAPattern)
+	result.MergeCommit = v.optionalPattern(body, "merge_commit", at, sha)
 	if value, exists := body["mergeable"]; exists && value != nil {
 		flag := v.boolean(value, location(at, "mergeable"), false)
 		result.Mergeable = &flag
@@ -121,7 +121,7 @@ func (v *validator) observedPull(value any, at []any) *ObservedPull {
 		stamp := v.timestamp(value, location(at, "merged_at"))
 		result.MergedAt = &stamp
 	}
-	result.MergedHeadAncestor = v.optionalPattern(body, "merged_head_ancestor", at, SHAPattern)
+	result.MergedHeadAncestor = v.optionalPattern(body, "merged_head_ancestor", at, sha)
 	result.Additions = v.optionalCount(body, "additions", at)
 	result.Deletions = v.optionalCount(body, "deletions", at)
 	v.extras(ObjectKeys(value), []string{"number", "state", "merged", "draft", "head_ref", "head_sha", "base_ref",
@@ -141,7 +141,7 @@ func (v *validator) reconciliationReasons(value any, at []any, maximum int) []st
 	}
 	start := len(v.issues)
 	for index, entry := range values {
-		result = append(result, v.text(entry, location(at, index), true, 1, 4000, ""))
+		result = append(result, v.text(entry, location(at, index), true, 1, 4000, nil))
 	}
 	if len(v.issues) == start && len(values) > maximum {
 		v.tooLong(at, maximum, len(values))
@@ -157,10 +157,10 @@ func (v *validator) deployment(value any, at []any) *Deployment {
 	}
 	result := &Deployment{}
 	if value, exists := v.required(body, "commit", at); exists {
-		result.Commit = v.text(value, location(at, "commit"), false, 0, 0, SHAPattern)
+		result.Commit = v.text(value, location(at, "commit"), false, 0, 0, sha)
 	}
 	if value, exists := v.required(body, "check_name", at); exists {
-		result.CheckName = v.text(value, location(at, "check_name"), true, 1, 255, "")
+		result.CheckName = v.text(value, location(at, "check_name"), true, 1, 255, nil)
 	}
 	if value, exists := v.required(body, "state", at); exists {
 		result.State = v.choice(value, location(at, "state"), []string{"pending", "failed", "deployed", "disabled"})
@@ -196,7 +196,7 @@ func ValidateObservation(value any, keys []string) (Observation, []Issue) {
 		result.MergedBranch = v.boolean(value, location(at, "merged_branch"), false)
 	}
 	if value, exists := body["target_base"]; exists && value != nil {
-		text := v.text(value, location(at, "target_base"), false, 1, 255, "")
+		text := v.text(value, location(at, "target_base"), false, 1, 255, nil)
 		result.TargetBase = &text
 	}
 	if value, exists := body["deployment"]; exists && value != nil {
@@ -233,7 +233,7 @@ func ValidateLocalChecks(value any, keys []string) (LocalChecks, []Issue) {
 	}
 	v, result := validator{}, LocalChecks{Failures: []string{}}
 	if value, exists := v.required(body, "head", at); exists {
-		result.Head = v.text(value, location(at, "head"), false, 0, 0, SHAPattern)
+		result.Head = v.text(value, location(at, "head"), false, 0, 0, sha)
 	}
 	if value, exists := body["failures"]; exists {
 		result.Failures = v.reconciliationReasons(value, location(at, "failures"), 50)
@@ -257,10 +257,10 @@ func ValidateReconcilerHeartbeat(value any, keys []string) (ReconcilerHeartbeat,
 		} else {
 			result.DeploymentOrder = ObjectKeys(value)
 			for _, key := range ObjectKeys(value) {
-				v.text(key, location(location(where, key), "[key]"), false, 0, 0, IdentifierPattern)
+				v.text(key, location(location(where, key), "[key]"), false, 0, 0, identifier)
 				var name *string
 				if entries[key] != nil {
-					text := v.text(entries[key], location(where, key), false, 1, 255, "")
+					text := v.text(entries[key], location(where, key), false, 1, 255, nil)
 					name = &text
 				}
 				result.DeploymentChecks[key] = name

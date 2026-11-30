@@ -1,8 +1,7 @@
 # Go HTTP server
 
-The packaged Go server is Phalanx's only supported HTTP runtime. Python clients,
-the reconciler and offline server admin remain supported; Python HTTP has been
-[removed](../docs/python-server-deprecation.md). Repository changes do not
+The packaged Go server serves Phalanx's HTTP API and Scribe. Python clients,
+the reconciler and offline server admin remain supported. Repository changes do not
 upgrade a live installation. The service owner coordinates deployment and
 rollback using verified packages and current data.
 
@@ -102,8 +101,10 @@ C compiler cannot provide a local race-check result.
 | `internal/testdb` | Disposable test schemas and fixture connections, never production initialization. |
 | `package.py` | Deterministic server-only release packaging. |
 
+HTTP handlers share the request preamble for idempotency headers and required
+bodies, preserving path/header/body issue ordering. Contract text validators
+reference package-scoped compiled patterns with their original public spelling.
+
 Keep provider calls and native-session work outside database transactions.
 Preserve authorization, receipt bytes, unknown-commit reporting and ownership
-through drain. See [architecture](../docs/architecture.md) for the wider system
-and [historical compatibility evidence](COMPATIBILITY.md) for retained transition
-records; neither historical evidence nor source integration proves live adoption.
+through drain. See [architecture](../docs/architecture.md) for the wider system.

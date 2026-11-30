@@ -31,7 +31,7 @@ func (v *validator) prerequisites(value any, loc []any) []Prerequisite {
 		}
 		link := Prerequisite{Milestone: "checked_in"}
 		if value, ok := v.required(body, "upstream_id", at); ok {
-			link.UpstreamID = v.text(value, location(at, "upstream_id"), false, 0, 0, IdentifierPattern)
+			link.UpstreamID = v.text(value, location(at, "upstream_id"), false, 0, 0, identifier)
 		}
 		if value, ok := body["milestone"]; ok {
 			link.Milestone = v.choice(value, location(at, "milestone"), targets)
@@ -66,13 +66,13 @@ func ValidateSteering(value any, keys []string) (Steering, []Issue) {
 		if value != nil {
 			switch field {
 			case "goal":
-				normalized = v.text(value, location(prefix, field), true, 1, 16000, "")
+				normalized = v.text(value, location(prefix, field), true, 1, 16000, nil)
 			case "context_links", "acceptance_criteria":
 				normalized = v.texts(value, location(prefix, field), 50)
 			case "priority":
 				normalized = v.choice(value, location(prefix, field), []string{"low", "normal", "urgent"})
 			case "label":
-				normalized = v.text(value, location(prefix, field), false, 0, 0, labelPattern)
+				normalized = v.text(value, location(prefix, field), false, 0, 0, label)
 			case "dependencies":
 				normalized = v.prerequisites(value, location(prefix, field))
 			case "target":

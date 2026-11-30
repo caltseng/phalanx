@@ -47,7 +47,7 @@ type AttemptEvent struct {
 
 func (v *validator) optionalText(body map[string]any, name string, prefix []any) *string {
 	if value, exists := body[name]; exists && value != nil {
-		text := v.text(value, location(prefix, name), true, 1, 16000, "")
+		text := v.text(value, location(prefix, name), true, 1, 16000, nil)
 		return &text
 	}
 	return nil
@@ -61,10 +61,10 @@ func (v *validator) waitInput(value any, prefix []any) *WaitInput {
 	}
 	result := &WaitInput{}
 	if x, ok := v.required(body, "reason", prefix); ok {
-		result.Reason = v.text(x, location(prefix, "reason"), true, 1, 16000, "")
+		result.Reason = v.text(x, location(prefix, "reason"), true, 1, 16000, nil)
 	}
 	if x, ok := v.required(body, "trigger", prefix); ok {
-		result.Trigger = v.text(x, location(prefix, "trigger"), true, 1, 16000, "")
+		result.Trigger = v.text(x, location(prefix, "trigger"), true, 1, 16000, nil)
 	}
 	v.extras(ObjectKeys(value), []string{"reason", "trigger"}, prefix)
 	return result
@@ -78,14 +78,14 @@ func (v *validator) question(value any, prefix []any) *Question {
 	}
 	result := &Question{Options: []string{}}
 	if x, ok := v.required(body, "prompt", prefix); ok {
-		result.Prompt = v.text(x, location(prefix, "prompt"), true, 1, 16000, "")
+		result.Prompt = v.text(x, location(prefix, "prompt"), true, 1, 16000, nil)
 	}
 	if x, ok := body["options"]; ok {
 		result.Options = v.texts(x, location(prefix, "options"), 20)
 	}
 	result.ProposedDefault = v.optionalText(body, "proposed_default", prefix)
 	if x, ok := v.required(body, "handoff", prefix); ok {
-		result.Handoff = v.text(x, location(prefix, "handoff"), true, 1, 16000, "")
+		result.Handoff = v.text(x, location(prefix, "handoff"), true, 1, 16000, nil)
 	}
 	v.extras(ObjectKeys(value), []string{"prompt", "options", "proposed_default", "handoff"}, prefix)
 	return result
@@ -102,7 +102,7 @@ func ValidateWriterResult(value any, keys []string) (WriterResult, []Issue) {
 		result.ExpectedVersion = v.strictInteger(x, location(prefix, "expected_version"), 1)
 	}
 	if x, ok := body["attempt_id"]; ok && x != nil {
-		text := v.text(x, location(prefix, "attempt_id"), false, 0, 0, IdentifierPattern)
+		text := v.text(x, location(prefix, "attempt_id"), false, 0, 0, identifier)
 		result.AttemptID = &text
 	}
 	if x, ok := v.required(body, "stage", prefix); ok {
@@ -129,18 +129,18 @@ func ValidateWriterResult(value any, keys []string) (WriterResult, []Issue) {
 	result.FailureReason = v.optionalText(body, "failure_reason", prefix)
 	result.Candidate = v.optionalText(body, "candidate", prefix)
 	if x, ok := body["report_markdown"]; ok && x != nil {
-		text := v.text(x, location(prefix, "report_markdown"), false, 1, 256000, `\S`)
+		text := v.text(x, location(prefix, "report_markdown"), false, 1, 256000, nonspace)
 		result.ReportMarkdown = &text
 	}
 	if x, ok := body["report_revision"]; ok && x != nil {
-		text := v.text(x, location(prefix, "report_revision"), false, 0, 0, RevisionPattern)
+		text := v.text(x, location(prefix, "report_revision"), false, 0, 0, revision)
 		result.ReportRevision = &text
 	}
 	result.ReportReviewNotes = v.optionalText(body, "report_review_notes", prefix)
 	result.ReviewedCandidate = v.optionalText(body, "reviewed_candidate", prefix)
 	result.ReviewNotes = v.optionalText(body, "review_notes", prefix)
 	if x, ok := body["pr_url"]; ok && x != nil {
-		text := v.text(x, location(prefix, "pr_url"), false, 0, 0, PullURLPattern)
+		text := v.text(x, location(prefix, "pr_url"), false, 0, 0, pullURL)
 		result.PRURL = &text
 	}
 	v.extras(keys, []string{"expected_version", "attempt_id", "stage", "outcome", "retry_after_seconds", "wait", "question",
@@ -163,7 +163,7 @@ func ValidateAttemptEvent(value any, keys []string) (AttemptEvent, []Issue) {
 		result.ExpectedVersion = v.strictInteger(x, location(prefix, "expected_version"), 1)
 	}
 	if x, ok := v.required(body, "attempt_id", prefix); ok {
-		result.AttemptID = v.text(x, location(prefix, "attempt_id"), false, 0, 0, IdentifierPattern)
+		result.AttemptID = v.text(x, location(prefix, "attempt_id"), false, 0, 0, identifier)
 	}
 	if x, ok := v.required(body, "stage", prefix); ok {
 		result.Stage = v.choice(x, location(prefix, "stage"), stages)

@@ -14,11 +14,10 @@ and OS locks, not SQLite queues or publication journals.
 The [implementation map and diagrams](docs/architecture.md) trace current code ownership
 and deployment boundaries. The relay's removal did not remove the HTTP API or Scribe.
 
-The only supported HTTP runtime is the versioned Go server; the Python HTTP
-implementation is removed. Historical compatibility evidence and separately retained
-known-good Go rollback packages remain immutable.
-Python CLI/Captain/writer/reconciler, shared domain models, offline server admin and
-Scribe assets remain supported. See [the deprecation perimeter](docs/python-server-deprecation.md).
+The HTTP runtime is the versioned Go server. Python CLI/Captain/writer/reconciler,
+shared domain models, offline server admin and Scribe assets remain supported.
+See the [runtime decision](docs/python-server-deprecation.md) and
+[release procedure](docs/go-server-release.md).
 Repository defaults are not evidence of live adoption. No setup command rewrites
 existing configuration, tasks, credentials or data. `deploy run` resolves an explicit
 CLI engine first, then saved `server.engine`, then Go; a missing verified Go binary

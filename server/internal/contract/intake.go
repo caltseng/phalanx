@@ -2,7 +2,6 @@
 package contract
 
 import (
-	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -12,27 +11,27 @@ import (
 const IdentifierPattern = `^[A-Za-z0-9_-]{1,100}$`
 const labelPattern = `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`
 
-var identifier = regexp.MustCompile(IdentifierPattern)
-var label = regexp.MustCompile(labelPattern)
-
-// Keys retain the public patterns used in validation messages.
-var textPatterns = map[string]*regexp.Regexp{
-	IdentifierPattern:  identifier,
-	labelPattern:       label,
-	FlagKindPattern:    regexp.MustCompile(FlagKindPattern),
-	FlagSubjectPattern: regexp.MustCompile(FlagSubjectPattern),
-	NoncePattern:       regexp.MustCompile(NoncePattern),
-	URLPattern:         regexp.MustCompile(validationPatternSource(URLPattern)),
-	SHAPattern:         regexp.MustCompile(SHAPattern),
-	RevisionPattern:    regexp.MustCompile(RevisionPattern),
-	PullURLPattern:     regexp.MustCompile(PullURLPattern),
-	ScoutLoginPattern:  regexp.MustCompile(ScoutLoginPattern),
-	ScoutAuthorPattern: regexp.MustCompile(ScoutAuthorPattern),
-	UsageAmountPattern: regexp.MustCompile(UsageAmountPattern),
-	`^[0-9a-f]{32}$`:   cursorID,
-	`\S`:               regexp.MustCompile(validationPatternSource(`\S`)),
-	`^[^\r\n]+$`:       regexp.MustCompile(`^[^\r\n]+$`),
+type textPattern struct {
+	source string
+	*regexp.Regexp
 }
+
+var (
+	identifier  = compileTextPattern(IdentifierPattern)
+	label       = compileTextPattern(labelPattern)
+	flagKind    = compileTextPattern(FlagKindPattern)
+	flagSubject = compileTextPattern(FlagSubjectPattern)
+	nonce       = compileTextPattern(NoncePattern)
+	urlText     = compileTextPattern(URLPattern)
+	sha         = compileTextPattern(SHAPattern)
+	revision    = compileTextPattern(RevisionPattern)
+	pullURL     = compileTextPattern(PullURLPattern)
+	scoutLogin  = compileTextPattern(ScoutLoginPattern)
+	scoutAuthor = compileTextPattern(ScoutAuthorPattern)
+	usageAmount = compileTextPattern(UsageAmountPattern)
+	nonspace    = compileTextPattern(`\S`)
+	singleLine  = compileTextPattern(`^[^\r\n]+$`)
+)
 
 type Prerequisite struct {
 	UpstreamID string `json:"upstream_id"`
@@ -82,7 +81,7 @@ func (v *validator) required(body map[string]any, field string, prefix []any) (a
 	return value, ok
 }
 
-func (v *validator) text(value any, loc []any, strip bool, min, max int, pattern string) string {
+func (v *validator) text(value any, loc []any, strip bool, min, max int, pattern *textPattern) string {
 	text, ok := value.(string)
 	if !ok {
 		v.issue("Input should be a valid string", loc)
@@ -96,18 +95,14 @@ func (v *validator) text(value any, loc []any, strip bool, min, max int, pattern
 		v.issue(fmt.Sprintf("String should have at least %d character", min), loc)
 	} else if max > 0 && size > max {
 		v.issue(fmt.Sprintf("String should have at most %d characters", max), loc)
-	} else if pattern != "" && !validationPattern(pattern).MatchString(text) {
-		v.issue(fmt.Sprintf("String should match pattern '%s'", pattern), loc)
+	} else if pattern != nil && !pattern.MatchString(text) {
+		v.issue(fmt.Sprintf("String should match pattern '%s'", pattern.source), loc)
 	}
 	return text
 }
 
-func validationPattern(pattern string) *regexp.Regexp {
-	compiled, ok := textPatterns[pattern]
-	if !ok {
-		panic(fmt.Sprintf("unregistered validation pattern %q", pattern))
-	}
-	return compiled
+func compileTextPattern(pattern string) *textPattern {
+	return &textPattern{source: pattern, Regexp: regexp.MustCompile(validationPatternSource(pattern))}
 }
 
 func validationPatternSource(pattern string) string {
@@ -146,7 +141,7 @@ func (v *validator) texts(value any, loc []any, limit int) []string {
 	start := len(v.issues)
 	result := make([]string, len(values))
 	for i, entry := range values {
-		result[i] = v.text(entry, location(loc, i), true, 1, 16000, "")
+		result[i] = v.text(entry, location(loc, i), true, 1, 16000, nil)
 	}
 	// Pydantic validates elements before checking the collection bound.
 	if len(v.issues) == start && len(values) > limit {
@@ -198,10 +193,10 @@ func ValidateIntake(value any, keys []string) (Intake, []Issue) {
 	v := validator{}
 	result := Intake{Target: "checked_in", ContextLinks: []string{}, AcceptanceCriteria: []string{}, Dependencies: []Prerequisite{}, Priority: "normal", PublicationMode: "ready"}
 	if x, ok := v.required(body, "repository_id", prefix); ok {
-		result.RepositoryID = v.text(x, location(prefix, "repository_id"), false, 0, 0, IdentifierPattern)
+		result.RepositoryID = v.text(x, location(prefix, "repository_id"), false, 0, 0, identifier)
 	}
 	if x, ok := v.required(body, "goal", prefix); ok {
-		result.Goal = v.text(x, location(prefix, "goal"), true, 1, 16000, "")
+		result.Goal = v.text(x, location(prefix, "goal"), true, 1, 16000, nil)
 	}
 	if x, ok := body["target"]; ok {
 		result.Target = v.choice(x, location(prefix, "target"), targets)
@@ -213,14 +208,14 @@ func ValidateIntake(value any, keys []string) (Intake, []Issue) {
 		result.AcceptanceCriteria = v.texts(x, location(prefix, "acceptance_criteria"), 50)
 	}
 	if x, ok := body["target_branch"]; ok && x != nil {
-		text := v.text(x, location(prefix, "target_branch"), true, 1, 16000, "")
+		text := v.text(x, location(prefix, "target_branch"), true, 1, 16000, nil)
 		result.TargetBranch = &text
 	}
 	if x, ok := body["priority"]; ok {
 		result.Priority = v.choice(x, location(prefix, "priority"), []string{"low", "normal", "urgent"})
 	}
 	if x, ok := body["label"]; ok && x != nil {
-		text := v.text(x, location(prefix, "label"), false, 0, 0, labelPattern)
+		text := v.text(x, location(prefix, "label"), false, 0, 0, label)
 		result.Label = &text
 	}
 	if x, ok := body["dependencies"]; ok {
@@ -239,7 +234,7 @@ func ValidateIntake(value any, keys []string) (Intake, []Issue) {
 				}
 				link := Prerequisite{Milestone: "checked_in"}
 				if y, ok := v.required(dependency, "upstream_id", at); ok {
-					link.UpstreamID = v.text(y, location(at, "upstream_id"), false, 0, 0, IdentifierPattern)
+					link.UpstreamID = v.text(y, location(at, "upstream_id"), false, 0, 0, identifier)
 				}
 				if y, ok := dependency["milestone"]; ok {
 					link.Milestone = v.choice(y, location(at, "milestone"), targets)
@@ -271,10 +266,10 @@ func ValidateRegistration(value any, keys []string) (Registration, []Issue) {
 	v := validator{}
 	result := Registration{}
 	if x, ok := v.required(body, "id", prefix); ok {
-		result.ID = v.text(x, location(prefix, "id"), false, 0, 0, IdentifierPattern)
+		result.ID = v.text(x, location(prefix, "id"), false, 0, 0, identifier)
 	}
 	if x, ok := v.required(body, "remote", prefix); ok {
-		result.Remote = v.text(x, location(prefix, "remote"), true, 1, 16000, "")
+		result.Remote = v.text(x, location(prefix, "remote"), true, 1, 16000, nil)
 	}
 	v.extras(keys, []string{"id", "remote"}, prefix)
 	return result, v.issues
@@ -289,18 +284,24 @@ func ValidateIdentifier(text string, name string) []Issue {
 
 func ValidateKey(key string) []Issue {
 	v := validator{}
-	v.text(key, []any{"header", "Idempotency-Key"}, false, 1, 200, "")
+	v.text(key, []any{"header", "Idempotency-Key"}, false, 1, 200, nil)
 	return v.issues
 }
 
 // Material includes all validated defaults and explicit nulls. Only intake's
 // internal compatibility fingerprint adds the removed field.
-func (request Intake) Material() (map[string]any, error) {
-	data, err := json.Marshal(request)
-	if err != nil {
-		return nil, err
+func (request Intake) Material() map[string]any {
+	var branch, label any
+	if request.TargetBranch != nil {
+		branch = *request.TargetBranch
 	}
-	var value map[string]any
-	err = json.Unmarshal(data, &value)
-	return value, err
+	if request.Label != nil {
+		label = *request.Label
+	}
+	return map[string]any{
+		"repository_id": request.RepositoryID, "goal": request.Goal, "target": request.Target,
+		"context_links": request.ContextLinks, "acceptance_criteria": request.AcceptanceCriteria,
+		"target_branch": branch, "priority": request.Priority, "label": label,
+		"dependencies": request.Dependencies, "publication_mode": request.PublicationMode,
+	}
 }

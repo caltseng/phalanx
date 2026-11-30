@@ -19,7 +19,7 @@ func ValidateReply(value any, keys []string) (Reply, []Issue) {
 		result.ExpectedVersion = v.strictInteger(x, location(prefix, "expected_version"), 1)
 	}
 	if x, ok := v.required(body, "answer", prefix); ok {
-		result.Answer = v.text(x, location(prefix, "answer"), true, 1, 16000, "")
+		result.Answer = v.text(x, location(prefix, "answer"), true, 1, 16000, nil)
 	}
 	if x, ok := body["answered_by"]; ok {
 		result.AnsweredBy = v.choice(x, location(prefix, "answered_by"), []string{"owner", "captain"})

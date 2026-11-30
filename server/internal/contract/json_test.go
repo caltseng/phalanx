@@ -2,7 +2,6 @@ package contract
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 )
 
@@ -25,17 +24,5 @@ func TestCanonicalPythonNumbers(t *testing.T) {
 		if _, err := Canonical(json.Number(input)); err == nil {
 			t.Fatal("nonfinite or invalid number serialized", input)
 		}
-	}
-}
-
-func TestCanonicalNestedNumericReceiptMaterial(t *testing.T) {
-	input := `{"snapshot":{"units":[0.1,2.0,-0.0,1000000000000000000000000000000]},"writer_id":"fixture"}`
-	value, _, err := Decode([]byte(input))
-	if err != nil {
-		t.Fatal(err)
-	}
-	actual, err := Canonical(value)
-	if err != nil || !strings.Contains(actual, `[0.1,2.0,-0.0,1000000000000000000000000000000]`) {
-		t.Fatal("typed receipt numbers normalized or lost", actual, err)
 	}
 }

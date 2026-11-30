@@ -152,6 +152,7 @@
   const firstOverview = new Promise(resolve => { releaseOverview = resolve; });
   let overviewReady = false;
   const scoutDecisions = [];
+  let scoutState = "failed";
   let scoutNeeds = [1, 2].map(number => ({
     repository_id: "example", number, url: "https://github.com/example/project/issues/" + number,
     author_login: "<img src=x>", reason: "Other author requires owner approval.",
@@ -166,7 +167,7 @@
     if (!overviewReady) await firstOverview;
     return snapshot("overview", {
       sections: { needs_you: 10, running: 200, queued: 9390, blocked: 0, waiting_on_checks: 400 },
-      issue_scout: { state: "failed", settings: { due_at: now },
+      issue_scout: { state: scoutState, settings: { enabled: true, cadence_minutes: 60, due_at: hourAgo },
         counts: { imported: 3, needs_owner: scoutNeeds.length, approved: scoutDecisions.filter(row => row[1] === "approved").length },
         last_pass: { failure_kind: "github", repository_index: 0, page: 2 },
         resume_trigger: "Restore GitHub access; next Captain wake resumes." },
@@ -340,14 +341,57 @@
     releaseOpen();
     await tick();
     assert(root.querySelector(".h-live"), "Live appears after all enabled reads succeed");
+    const scoutTiming = window.PhalanxOperatorHelpers.scoutTiming;
+    const clock = Date.parse("2026-11-30T19:00:00Z");
+    const future = "2026-11-30T19:30:00Z";
+    const past = "2026-11-30T18:30:00Z";
+    const scheduled = { state: "configured", settings: { enabled: true, cadence_minutes: 60, due_at: future } };
+    const local = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "long" }).format(Date.parse(future));
+    assert(scoutTiming(scheduled, clock).includes(local + " (in 30 minutes)") &&
+      scoutTiming(scheduled, clock).startsWith("Next scan due at"),
+    "Schedule includes visible local date/time/timezone, relative timing and eligibility rather than an exact-start promise");
+    const overdue = { ...scheduled, settings: { ...scheduled.settings, due_at: past } };
+    assert(scoutTiming(overdue, clock).startsWith("Scan due since") &&
+      scoutTiming(overdue, clock).includes("30 minutes ago") &&
+      scoutTiming(overdue, clock).includes("Captain wake"), "Overdue scans wait for a wake, not a fictional future run");
+    assert(scoutTiming(scheduled, Date.parse(future)).startsWith("Scan due since"),
+      "The relative clock crosses from future eligibility to due at the boundary");
+    const active = { ...overdue, state: "running", last_pass: { completed_at: null } };
+    assert(scoutTiming(active, clock) === "Scan in progress. Pages advance on Captain wakes. " +
+      "The next scan is scheduled 60 minutes after this scan finishes.",
+    "An active pass never presents its old due timestamp as the next run");
+    const retry = { ...active, state: "failed", last_pass: { retry_at: future } };
+    assert(scoutTiming(retry, clock).startsWith("Retry no earlier than " + local + " (in 30 minutes)") &&
+      scoutTiming(retry, clock).includes("same scan"), "Retry uses retry_at, not the original due time or a new scan");
+    assert(scoutTiming({ ...retry, last_pass: { retry_at: past } }, clock).startsWith("Retry eligible since"),
+      "Overdue retries do not claim to be running");
+    assert(scoutTiming({ ...retry, last_pass: {}, resume_trigger: "Restore access." }, clock) ===
+      "Scan interrupted. Restore access.", "Missing retry time surfaces recovery without inventing a schedule");
+    assert(scoutTiming({ ...active, settings: { ...active.settings, enabled: false } }, clock) ===
+      "Scouting is disabled. No scan is scheduled.", "Disabled settings override retained pass history");
+    assert(scoutTiming({ ...scheduled, settings: { enabled: true, due_at: "invalid" } }, clock).includes("unavailable"),
+      "Invalid timing is explicit, never a fabricated due time");
+    assert(scoutTiming({ ...scheduled, last_pass: { completed_at: past } }, clock).startsWith("Next scan due at"),
+      "Completed history uses the next configured due time");
     assert(section("issue-scout").textContent.includes("Failure: github") &&
-      section("issue-scout").textContent.includes("page 2"), "Scouting exposes real failure and durable cursor");
+      section("issue-scout").querySelector("details").textContent.includes("page 2") &&
+      !section("issue-scout").querySelector("details").open &&
+      section("issue-scout").querySelector("ul").textContent.includes("Imported into work: 3"),
+    "Scouting separates progress and labeled counts from collapsed technical cursor details");
+    scoutState = "running";
+    refresh();
+    await tick();
+    assert(section("issue-scout").querySelector("[data-scout-timing]").textContent.startsWith("Scan in progress.") &&
+      !section("issue-scout").textContent.includes(hourAgo) &&
+      !section("issue-scout").textContent.includes("Failure:"),
+    "Running scan suppresses stale due timestamp and historical failure");
+    result.dataset.scout = "passed";
     assert(!section("needs").querySelector("img") &&
       section("needs").textContent.includes("<img src=x>"), "Scouted author is untrusted text");
     const scoutButton = name => [...section("needs").querySelectorAll("button")].find(node => node.textContent === name);
     scoutButton("Approve intake").click();
     await tick();
-    assert(section("issue-scout").textContent.includes("approved waiting for recheck (not queued): 1"),
+    assert(section("issue-scout").textContent.includes("Approved, awaiting recheck (not queued): 1"),
       "Approval remains visibly distinct from queued intake after the decision row leaves Needs you");
     scoutButton("Decline").click();
     await tick();

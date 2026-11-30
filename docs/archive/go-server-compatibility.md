@@ -1,23 +1,25 @@
+> **Archived history - not current operating instructions.**
+
 # Historical Go server compatibility evidence
 
 This archive preserves implementation and disposable-proof evidence from the Go
 transition, including earlier failures and superseded readiness assessments.
 It is not current launch guidance or a live-deployment receipt. For supported
-operation and contributor checks, use [the server guide](README.md);
+operation and contributor checks, use [the server guide](../../server/README.md);
 Python HTTP is removed from the current package.
 
 The Python differential harness and its conformance binaries have been retired.
 Paths, commands and Python rollback references below describe historical evidence
 at the recorded revisions, not supported release or recovery instructions.
-Use [the current Go release and rollback guide](../docs/go-server-release.md).
+Use [the current Go release and rollback guide](../go-server-release.md).
 Native Go tests retain current receipts, 422 shape, replay, roles and Scribe coverage.
 
 **Supported repository default; not automatically deployed.** The native server implements the
-[HTTP server migration specification](../docs/http-server-migration.md).
+[HTTP server migration specification](http-server-migration.md).
 `deploy run` selects the verified Go package; explicit CLI/saved Python selections
 fail with migration guidance. It never rewrites live configuration/tasks, migrates a database,
 or changes Python clients/reconciler/Scribe. Python HTTP is
-[removed; rollback uses a retained known-good package](../docs/python-server-deprecation.md);
+[removed; rollback uses a retained known-good package](python-server-deprecation.md);
 the live installation's engine/revision remains a separate operator-owned fact.
 Implemented HTTP operations are `/health`, the owner/runner role probes,
 repository registration/listing, owner intake, scoped item reads, display-title
@@ -87,14 +89,14 @@ initial dependency-wait refresh.
 boundary. `internal/instancelock` holds the Python-compatible database-adjacent OS
 lock for the entire server lifetime. The explicitly selected
 `cmd/phalanx-server` and deterministic `package.py` produce a server-only package
-for [operator-owned rehearsal/cutover/rollback](../docs/go-server-release.md).
+for [operator-owned rehearsal/cutover/rollback](../go-server-release.md).
 The existing `deploy run` adapter defaults to Go and requires an absolute verified
 package binary through `server.go_binary` or `--go-binary`; it never falls back
 automatically. Explicit Python selection now fails with migration guidance. Go cannot
 initialize a DB: new-install-only `python -m phalanx server initialize` uses retained
 offline Python schema/admin tooling under the same lock without starting Python HTTP.
 
-The [independent parity audit and fix map](../docs/python-server-deprecation.md#reviewed-parity-evidence)
+The [independent parity audit and fix map](python-server-deprecation.md#reviewed-parity-evidence)
 retain exact audited/fix heads and all four original findings. Inventory/family labels
 alone never established full parity: real-entrypoint `identity.py` now covers proxy/
 home identity, retirement tests require actual disabled effects, and `headers.py`
@@ -293,7 +295,7 @@ The original valid HTTP/1.0-without-Host characterization returned pinned HTTP/1
 200 JSON payload and close. Protocol and Connection differences are retained,
 not silently excluded from comparison. The owner accepted these two separate
 choices in execution22f0004de8634d7b9aa8523aa3c62d77 replyv12; the
-[tracked exact limits](../docs/http-server-migration.md#411-separately-approved-named-transport-changes)
+[tracked exact limits](http-server-migration.md#411-separately-approved-named-transport-changes)
 and request-SHA-bound expectations preserve strict rejection, actual close and
 zero effects on both schema shapes. Every other comparison remains strict.
 No body/status rewriting, broad framework exemption or silent normalization

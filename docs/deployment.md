@@ -5,10 +5,8 @@ entrypoints, not scheduling, trust grants or live changes.
 Keep revisions and private rollout receipts in the operator's runbook.
 See [ownership](architecture.md#deployment-and-recovery-boundaries).
 
-The [packaged Go server](go-server-release.md) is the supported repository default.
-Python HTTP is [removed](python-server-deprecation.md); coordinated rollback uses a
-verified previous Go package on compatible current data, never a Python server.
-Python clients/admin remain supported. Live adoption needs separate receipts.
+Use the [Go release procedure](go-server-release.md) for package verification,
+cutover and current-data rollback. Live adoption needs separate receipts.
 
 ## Standing authority for compatible upgrades
 

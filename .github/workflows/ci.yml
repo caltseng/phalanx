@@ -36,35 +36,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@v7
+      - uses: ./.github/actions/setup-ci
         with:
           python-version: ${{ matrix.target.python }}
-          cache: pip
-          cache-dependency-path: |
-            requirements.lock
-            pyproject.toml
-
-      - name: Install dependencies
-        run: |
-          python -m pip install -r requirements.lock
-          python -m pip install -e .
-
-      - uses: actions/setup-go@v6
-        with:
-          go-version: "1.27.4"
-          cache-dependency-path: server/go.sum
-
-      - name: Build the real HTTP fixture
-        env:
-          GOTOOLCHAIN: local
-          GOENV: "off"
-          CGO_ENABLED: "0"
-        run: >-
-          python -c "import os,pathlib,shutil,subprocess;
-          binary=pathlib.Path(os.environ['RUNNER_TEMP'])/('phalanx-test-server.exe' if os.name=='nt' else 'phalanx-test-server');
-          subprocess.run(['go','build','-trimpath','-buildvcs=false','-o',str(binary),'./cmd/phalanx-server'],cwd='server',check=True);
-          shutil.copytree('phalanx/static',binary.parent/'assets',dirs_exist_ok=True);
-          pathlib.Path(os.environ['GITHUB_ENV']).open('a').write('PHALANX_TEST_SERVER='+str(binary)+'\n')"
 
       - name: Run tests
         run: python tests/shard.py ${{ matrix.shard }} ${{ matrix.target.shards }}
@@ -78,34 +52,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.14"
-          cache: pip
-          cache-dependency-path: |
-            requirements.lock
-            pyproject.toml
-
-      - name: Install dependencies
-        run: |
-          python -m pip install -r requirements.lock
-          python -m pip install -e .
-
-      - uses: actions/setup-go@v6
-        with:
-          go-version: "1.27.4"
-          cache-dependency-path: server/go.sum
-
-      - name: Build the real HTTP fixture
-        env:
-          GOTOOLCHAIN: local
-          GOENV: "off"
-          CGO_ENABLED: "0"
-        run: >-
-          python -c "import os,pathlib,subprocess;
-          binary=pathlib.Path(os.environ['RUNNER_TEMP'])/'phalanx-test-server';
-          subprocess.run(['go','build','-trimpath','-buildvcs=false','-o',str(binary),'./cmd/phalanx-server'],cwd='server',check=True);
-          pathlib.Path(os.environ['GITHUB_ENV']).open('a').write('PHALANX_TEST_SERVER='+str(binary)+'\n')"
+      - uses: ./.github/actions/setup-ci
 
       - name: Run envelope probe once
         run: >-
@@ -139,19 +86,28 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@v6
+      - uses: ./.github/actions/setup-ci
         with:
-          go-version: "1.27.4"
-          cache-dependency-path: server/go.sum
+          install-client: "false"
 
-      - name: Build and check the pinned foundation
+      - name: Check the pinned foundation (with races on Unix)
+        shell: bash
         working-directory: server
+        env:
+          CGO_ENABLED: ${{ runner.os == 'Windows' && '0' || '1' }}
         run: |
           go version
           go mod verify
-          go build -trimpath -buildvcs=false ./...
           go vet ./...
-          go test -count=1 -json ./... > "${{ runner.temp }}/go-tests.jsonl"
+          go test -count=1 -json ${{ runner.os != 'Windows' && '-race' || '' }} ./... > "${{ runner.temp }}/go-tests.jsonl"
+
+      - name: Preserve the independent Windows build
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v6
+        with:
+          name: windows-foundation-server
+          path: ${{ env.PHALANX_TEST_SERVER }}
+          if-no-files-found: error
 
       - name: Preserve native test IDs and durations
         if: always()
@@ -161,15 +117,9 @@ jobs:
           path: ${{ runner.temp }}/go-tests.jsonl
           if-no-files-found: error
 
-      - name: Race-check admission, storage, and HTTP operations
-        if: runner.os != 'Windows'
-        working-directory: server
-        env:
-          CGO_ENABLED: "1"
-        run: go test -race ./...
-
   go-runtime-safety:
     name: Go runtime safety (windows-latest)
+    needs: go-foundation
     runs-on: windows-latest
     timeout-minutes: 30
     env:
@@ -181,31 +131,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@v6
-        with:
-          go-version: "1.27.4"
-          cache-dependency-path: server/go.sum
+      - uses: ./.github/actions/setup-ci
 
-      - uses: actions/setup-python@v7
+      - name: Retrieve the independent Windows build
+        uses: actions/download-artifact@v7
         with:
-          python-version: "3.14"
-
-      - name: Install supported client and admin dependencies
-        run: |
-          python -m pip install -r requirements.lock
-          python -m pip install -e .
+          name: windows-foundation-server
+          path: ${{ runner.temp }}/foundation-build
 
       - name: Package reproducibly and exercise the verified Go package
         run: |
-          $revision = git rev-parse HEAD
-          Set-Location server
-          go build -trimpath -buildvcs=false -ldflags "-X main.revision=$revision" -o "$env:RUNNER_TEMP\phalanx-server.exe" ./cmd/phalanx-server
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          go build -trimpath -buildvcs=false -ldflags "-X main.revision=$revision" -o "$env:RUNNER_TEMP\phalanx-server-repeat.exe" ./cmd/phalanx-server
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ((Get-FileHash "$env:RUNNER_TEMP\phalanx-server.exe").Hash -ne (Get-FileHash "$env:RUNNER_TEMP\phalanx-server-repeat.exe").Hash) { throw "Server build is not reproducible" }
-          Set-Location ..
-          python server\package.py --binary "$env:RUNNER_TEMP\phalanx-server.exe" --output "$env:RUNNER_TEMP\server-package"
+          if ((Get-FileHash $env:PHALANX_TEST_SERVER).Hash -ne (Get-FileHash "$env:RUNNER_TEMP\foundation-build\phalanx-server.exe").Hash) { throw "Server build is not reproducible" }
+          python server\package.py --binary $env:PHALANX_TEST_SERVER --output "$env:RUNNER_TEMP\server-package"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $package = (Get-ChildItem "$env:RUNNER_TEMP\server-package" -Filter "*.zip").FullName
           python server\release.py --package $package --output "$env:RUNNER_TEMP\release-proof"
@@ -218,7 +155,7 @@ jobs:
           $package = Join-Path $env:RUNNER_TEMP "windows-supervisor-package"
           New-Item -ItemType Directory -Path (Join-Path $package "assets") | Out-Null
           Copy-Item phalanx\static\* (Join-Path $package "assets")
-          Copy-Item "$env:RUNNER_TEMP\phalanx-server.exe" "$package\phalanx-server.exe"
+          Copy-Item $env:PHALANX_TEST_SERVER "$package\phalanx-server.exe"
           python tests\windows_supervisor_rehearsal.py --binary "$package\phalanx-server.exe" --output "$env:RUNNER_TEMP\windows-supervisor-proof"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

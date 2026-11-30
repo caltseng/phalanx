@@ -20,13 +20,13 @@ type Flag struct {
 func (v *validator) flagKey(body map[string]any, at []any) FlagKey {
 	result := FlagKey{}
 	if value, exists := v.required(body, "kind", at); exists {
-		result.Kind = v.text(value, location(at, "kind"), false, 0, 0, FlagKindPattern)
+		result.Kind = v.text(value, location(at, "kind"), false, 0, 0, flagKind)
 	}
 	names := []string{"item_id", "execution_id", "captain_id"}
 	fields := []*string{&result.ItemID, &result.ExecutionID, &result.CaptainID}
 	for index, name := range names {
 		if value, exists := body[name]; exists {
-			*fields[index] = v.text(value, location(at, name), false, 0, 0, FlagSubjectPattern)
+			*fields[index] = v.text(value, location(at, name), false, 0, 0, flagSubject)
 		}
 	}
 	return result
@@ -53,10 +53,10 @@ func ValidateFlag(value any, keys []string) (Flag, []Issue) {
 	v := validator{}
 	result := Flag{FlagKey: v.flagKey(body, at)}
 	if value, exists := v.required(body, "reason", at); exists {
-		result.Reason = v.text(value, location(at, "reason"), true, 1, 16000, "")
+		result.Reason = v.text(value, location(at, "reason"), true, 1, 16000, nil)
 	}
 	if value, exists := v.required(body, "recovery", at); exists {
-		result.Recovery = v.text(value, location(at, "recovery"), true, 1, 16000, "")
+		result.Recovery = v.text(value, location(at, "recovery"), true, 1, 16000, nil)
 	}
 	if value, exists := body["notify_owner"]; exists {
 		result.NotifyOwner = v.boolean(value, location(at, "notify_owner"), false)

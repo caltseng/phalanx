@@ -103,6 +103,7 @@ type requestState struct {
 	route          route
 	input          any
 	keys           []string
+	key            *string
 	bodyPresent    bool
 	role, writerID string
 	pathIssues     []contract.Issue

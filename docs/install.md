@@ -28,9 +28,8 @@ under running workers. [Resume an existing install](resume.md) uses the recorded
 
 ## Install the package
 
-The supported HTTP default is a verified [Go server package](go-server-release.md).
-Python HTTP is removed; Python CLI/Captain/writer/reconciler and
-offline admin remain supported. Install Python tooling below and extract the reviewed
+Use a verified [Go server package](go-server-release.md) with the Python
+CLI/Captain/writer/reconciler and offline admin. Install Python tooling below and extract the reviewed
 Go package with its unchanged `assets` beside the binary. Record both revisions/digests.
 Repository defaults do not prove an existing installation runs that engine.
 

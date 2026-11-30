@@ -1,0 +1,52 @@
+name: Set up CI
+description: Prepare the pinned toolchains and build one reusable native HTTP fixture.
+inputs:
+  python-version:
+    description: Python version for this job.
+    default: "3.14"
+  install-client:
+    description: Install Python client and admin dependencies.
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v7
+      with:
+        python-version: ${{ inputs.python-version }}
+        cache: ${{ inputs.install-client == 'true' && 'pip' || '' }}
+        cache-dependency-path: |
+          requirements.lock
+          pyproject.toml
+
+    - name: Install dependencies
+      if: inputs.install-client == 'true'
+      shell: bash
+      run: |
+        python -m pip install -r requirements.lock
+        python -m pip install -e .
+
+    - uses: actions/setup-go@v6
+      with:
+        go-version: "1.27.4"
+        cache-dependency-path: server/go.sum
+
+    - name: Build the real HTTP fixture
+      shell: python
+      env:
+        GOTOOLCHAIN: local
+        GOENV: "off"
+        CGO_ENABLED: "0"
+      run: |
+        import os
+        from pathlib import Path
+        import shutil
+        import subprocess
+
+        binary = Path(os.environ["RUNNER_TEMP"]) / ("phalanx-server.exe" if os.name == "nt" else "phalanx-server")
+        revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        subprocess.run(["go", "build", "-trimpath", "-buildvcs=false",
+                        "-ldflags", "-X main.revision=" + revision,
+                        "-o", str(binary), "./cmd/phalanx-server"], cwd="server", check=True)
+        shutil.copytree("phalanx/static", binary.parent / "assets", dirs_exist_ok=True)
+        with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as environment:
+            environment.write("PHALANX_TEST_SERVER=" + str(binary) + "\n")
