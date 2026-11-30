@@ -17,9 +17,13 @@ Python client/admin dependencies; historical oracle dependencies have their own
 
 The [CI workflow](../.github/workflows/ci.yml) runs the full unit suite with locked
 dependencies on every pull request and push to `main`: Windows/Python 3.12 (three
-shards), Linux/Python 3.14 (two), and macOS/Python 3.14 (two), plus one standalone
-envelope probe: eight test jobs. The `Tests` aggregate remains the required check
-and passes only when all shards, the probe, native Go checks and runtime-safety jobs pass.
+shards), Linux/Python 3.14 (two), and macOS/Python 3.14 (two). Each shard builds
+the native Go HTTP fixture. One standalone envelope probe also uses the real Go
+executable. Native Go foundation and runtime-safety checks each run on all three
+platforms: fourteen jobs before the `Tests` aggregate. That required aggregate
+passes only when all seven Python shards, the probe, and all six native jobs pass.
+Historical differential corpora are opt-in through `workflow_dispatch`'s
+`historical_conformance` input; required native safety checks are not optional.
 
 `python tests/shard.py INDEX COUNT` discovers the full suite, sorts by test ID, and
 assigns tests round-robin using a one-based shard index. Every test, including new
