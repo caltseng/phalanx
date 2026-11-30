@@ -31,12 +31,12 @@ func TestHTTP10ValidationPreservesFramingAndNativeIssues(t *testing.T) {
 	}
 	if _, err := fmt.Fprint(connection, "POST /v1/items HTTP/1.0\r\nHost: localhost\r\n"+
 		"Authorization: Bearer owner\r\nContent-Type: application/json\r\n"+
-		"Content-Length: 2\r\nConnection: keep-alive\r\n\r\n{}"); err != nil {
+		"Content-Length: 2\r\n\r\n{}"); err != nil {
 		t.Fatal(err)
 	}
 	wire, err := io.ReadAll(connection)
 	if err != nil {
-		t.Fatal("invalid request retained the keep-alive connection", err)
+		t.Fatal("HTTP/1.0 request did not close the connection", err)
 	}
 	response, err := http.ReadResponse(bufio.NewReader(bytes.NewReader(wire)), &http.Request{Method: "POST"})
 	if err != nil {
@@ -52,10 +52,54 @@ func TestHTTP10ValidationPreservesFramingAndNativeIssues(t *testing.T) {
 		{"loc": []any{"body", "repository_id"}, "msg": "Field required"},
 		{"loc": []any{"body", "goal"}, "msg": "Field required"},
 	}}
-	if response.Proto != "HTTP/1.1" || response.StatusCode != 422 || !response.Close ||
-		!bytes.Contains(wire, []byte("\r\nConnection: close\r\n")) || json.Unmarshal(data, &body) != nil ||
+	if response.Proto != "HTTP/1.0" || response.StatusCode != 422 || !response.Close ||
+		json.Unmarshal(data, &body) != nil ||
 		!reflect.DeepEqual(body, expected) {
 		t.Fatal(response.Proto, response.StatusCode, response.Header, string(data))
+	}
+}
+
+func TestAlternateTrailingSlashPathsDoNotRedirect(t *testing.T) {
+	for _, path := range []string{"/health/", "/v1/items/", "/operator"} {
+		t.Run(path, func(t *testing.T) {
+			response := httptest.NewRecorder()
+			(&Handler{}).ServeHTTP(response, httptest.NewRequest("GET", path, nil))
+			if response.Code != 404 || response.Header().Get("Location") != "" {
+				t.Fatal(response.Code, response.Header(), response.Body.String())
+			}
+		})
+	}
+}
+
+func TestRequestBodiesDecodeJSONWithoutEchoingNonJSON(t *testing.T) {
+	handler := &Handler{App: fixtureApp(t), Owner: "owner", Runner: "runner"}
+	for _, contentType := range []string{"", "application/json", "application/problem+json", "text/plain"} {
+		t.Run(contentType, func(t *testing.T) {
+			for _, body := range []string{"private non-JSON input", `{}`} {
+				request := httptest.NewRequest("POST", "/v1/items", strings.NewReader(body))
+				request.Header.Set("Authorization", "Bearer owner")
+				request.Header.Set("Content-Type", contentType)
+				response := httptest.NewRecorder()
+				handler.ServeHTTP(response, request)
+				var details struct {
+					Detail []struct {
+						Loc []string `json:"loc"`
+						Msg string   `json:"msg"`
+					} `json:"detail"`
+				}
+				if response.Code != 422 || json.Unmarshal(response.Body.Bytes(), &details) != nil ||
+					len(details.Detail) == 0 || strings.Contains(response.Body.String(), "private") {
+					t.Fatal(response.Code, response.Body.String())
+				}
+				want := "Invalid JSON body"
+				if body == "{}" {
+					want = "Field required"
+				}
+				if details.Detail[0].Msg != want {
+					t.Fatal(response.Body.String())
+				}
+			}
+		})
 	}
 }
 

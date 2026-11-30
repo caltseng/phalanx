@@ -16,9 +16,6 @@ func (h *Handler) localBoardAuthority(r *http.Request) bool {
 	if _, present := r.Header["Authorization"]; present {
 		return false
 	}
-	if hosts := r.Header.Values("Host"); len(hosts) > 1 {
-		return false
-	}
 	for name := range r.Header {
 		name = strings.ToLower(name)
 		if name == "forwarded" || strings.HasPrefix(name, "x-forwarded-") || name == "x-real-ip" {
@@ -30,7 +27,7 @@ func (h *Handler) localBoardAuthority(r *http.Request) bool {
 		host = r.RemoteAddr
 	}
 	address := net.ParseIP(host)
-	return address != nil && address.IsLoopback() && directLocalHost.MatchString(headerText(r.Host))
+	return address != nil && address.IsLoopback() && directLocalHost.MatchString(r.Host)
 }
 
 func localBoardOrigin(r *http.Request) bool {
@@ -38,15 +35,15 @@ func localBoardOrigin(r *http.Request) bool {
 	if len(origins) > 1 || len(sites) > 1 {
 		return false
 	}
-	expected := scheme(r) + "://" + headerText(r.Host)
+	expected := scheme(r) + "://" + r.Host
 	origin := ""
 	if len(origins) == 1 {
-		origin = headerText(origins[0])
+		origin = origins[0]
 		if origin != expected {
 			return false
 		}
 	}
-	if len(sites) == 1 && headerText(sites[0]) != "same-origin" {
+	if len(sites) == 1 && sites[0] != "same-origin" {
 		return false
 	}
 	return r.Method == "GET" || r.Method == "HEAD" || origin == expected
