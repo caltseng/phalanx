@@ -52,7 +52,7 @@ python -m pip install -r requirements.lock -e .
 
 The `python -m phalanx` commands in these docs are the same in either shell once the virtual environment is active. Examples use Windows paths such as `C:\phalanx-runner` for the runner state directory and `C:/enlistments/example` for a checkout. On macOS or Linux use paths such as `~/phalanx-runner` on the command line and absolute paths such as `/Users/you/src/example` in JSON config. Set environment variables with `$env:NAME = "value"` in PowerShell or `export NAME="value"` in a POSIX shell. On macOS, configure checkout and state paths with their exact on-disk letter case.
 
-If the machine cannot reach PyPI, install from a local wheel directory with `python -m pip install --no-index --find-links <wheel-dir> -r requirements.lock -e .`. The lock file pins client/admin runtime dependencies; package metadata keeps compatible ranges. There is no current Python `server` extra. Historical P0/D0 conformance uses a separate `server/conformance/requirements.lock` in its isolated prepared environment; never replace retained rollback packages or their pinned dependencies with current runtime files.
+If the machine cannot reach PyPI, install from a local wheel directory with `python -m pip install --no-index --find-links <wheel-dir> -r requirements.lock -e .`. The lock file pins client/admin runtime dependencies; package metadata keeps compatible ranges. There is no Python `server` extra or conformance lock. Retain a verified previous Go package for current-data rollback.
 
 ## Create credentials and start the server
 

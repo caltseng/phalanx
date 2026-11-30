@@ -9,8 +9,7 @@ tests with `python -m unittest discover -s tests -v`. Before opening or updating
 run only the modules that cover the change, as [AGENTS.md](../AGENTS.md) describes.
 Test modules import sibling fixtures, so use discovery with `-p test_intake.py`, not
 `python -m unittest tests.test_intake`. Tests use standard-library unittest and locked
-Python client/admin dependencies; historical oracle dependencies have their own
-`server/conformance/requirements.lock`. Git fixtures set their own identity and use
+Python client/admin dependencies. Git fixtures set their own identity and use
 `--git-dir`, requiring no global Git configuration.
 
 ### CI shards
@@ -19,11 +18,11 @@ The [CI workflow](../.github/workflows/ci.yml) runs the full unit suite with loc
 dependencies on every pull request and push to `main`: Windows/Python 3.12 (three
 shards), Linux/Python 3.14 (two), and macOS/Python 3.14 (two). Each shard builds
 the native Go HTTP fixture. One standalone envelope probe also uses the real Go
-executable. Native Go foundation and runtime-safety checks each run on all three
-platforms: fourteen jobs before the `Tests` aggregate. That required aggregate
-passes only when all seven Python shards, the probe, and all six native jobs pass.
-Historical differential corpora are opt-in through `workflow_dispatch`'s
-`historical_conformance` input; required native safety checks are not optional.
+executable. Native Go foundation checks run on all three platforms; the separate
+runtime-safety job exercises Windows packaging and isolated Task Scheduler ownership.
+The required `Tests` aggregate passes only when all seven Python shards, the probe,
+all three foundation jobs and the Windows runtime-safety job pass.
+The retired Python differential harness is not provisioned or run.
 
 `python tests/shard.py INDEX COUNT` discovers the full suite, sorts by test ID, and
 assigns tests round-robin using a one-based shard index. Every test, including new
@@ -62,8 +61,8 @@ in the deep-paging case.
 
 `tests/operator-create-fixture.html` exercises the real shell/client with mocked transport,
 including owner connections (`?owner`) and tokenless local mode. The production Go
-route/asset flows are covered by `test_operator_web.py` and the Scribe conformance
-family on disposable loopback stores. There is no Python fixture mount or production
+route/asset flows are covered by `test_operator_web.py` and native Scribe tests
+on disposable loopback stores. There is no Python fixture mount or production
 `/fixtures` route. Never run fixture writes on a production muster; no browser
 visual/layout recertification is inferred from HTTP tests.
 
@@ -89,22 +88,16 @@ no Python oracle or generated source manifest. Test schemas are initialized in o
 transaction without disabling foreign keys, production synchronization or admission.
 Native JSON test logs preserve exact test IDs and per-test durations.
 
-The separate required runtime-safety job retains [real packaged release/identity/rollback proofs](go-server-release.md),
-both-direction OS locks, Windows Task Scheduler supervision and production headers.
-The historical P0/D0 differential corpora are opt-in through the CI workflow's
-`historical_conformance` dispatch input; no historical source, manifest or golden is
-deleted. This includes live frozen-Python load/header comparisons via
-`release.py --historical` and `headers.py --historical`. Default required jobs retain
-all native workload/status/framing/refusal/drain/receipt predicates and actual
-P0/D0 clients, current-data rollback and both-direction locks. Native header
-expectations are explicit contracts, never inferred from the tested Go responses.
-Their harness checks immutable golden integrity and records current
-working-file provenance instead of rejecting routine `.go` edits against an old
-source hash. Neither normal checks nor explicit reruns require manifest regeneration.
-The independent
-[parity report and remediation map](python-server-deprecation.md#reviewed-parity-evidence)
-are evidence, not permission to normalize a failure or refreeze P0/D0.
-Unix race/OS exclusion and the complete Python suite remain required CI.
+The separate required runtime-safety job retains [verified Go package regressions](go-server-release.md)
+and isolated Windows Task Scheduler supervision. `server/release.py` verifies package
+bytes/identity and reuses maintained Go-backed bootstrap/deployment/contract/Scribe tests.
+Cross-platform native tests cover OS locks and production header boundaries; Unix
+race checks and the complete Python client/admin suite remain required CI.
+No historical source exports, oracle interpreter, conformance lock or Python rollback
+are required. The retired harness and goldens remain available in Git history;
+native receipt/validation/role/asset vectors remain executable Go tests.
+Historical [parity evidence](python-server-deprecation.md#reviewed-parity-evidence)
+is not a current deployment or previous-version rollback certificate.
 
 Native replacement coverage is maintained in executable Go tests, not only an inventory:
 
@@ -131,8 +124,8 @@ Python clients, models, admin/schema/backup and synthetic domain fixtures remain
 `tests/operator_fixture.py` retains only offline expected projections, not routes,
 request/response framework classes, application startup or a server. Mixed domain
 modules retain the helpers consumed by fixture seeding and assertions, with their
-HTTP imports/decorators removed. P0/D0 exports and historical goldens remain immutable
-independent evidence in conformance; they are not current production implementations.
+HTTP imports/decorators removed. Historical P0/D0 evidence remains in Git history
+and `server/COMPATIBILITY.md`, not a runnable Python server or release dependency.
 
 Follow [AGENTS.md](../AGENTS.md) and decision 67 before adding schema changes; do not
 add migrations or compatibility machinery without authorization. `store.initialize`
