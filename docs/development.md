@@ -18,8 +18,12 @@ The [CI workflow](../.github/workflows/ci.yml) runs the full unit suite with loc
 dependencies on every pull request and push to `main`: Windows/Python 3.12 (three
 shards), Linux/Python 3.14 (two), and macOS/Python 3.14 (two). Each shard builds
 the native Go HTTP fixture. One standalone envelope probe also uses the real Go
-executable. Native Go foundation checks run on all three platforms; the separate
-runtime-safety job exercises Windows packaging and isolated Task Scheduler ownership.
+executable. All jobs use one shared setup action and build the server once, reusing
+that executable for their checks. Native Go foundation checks run on all three
+platforms, with one Go test invocation per job (including `-race` on Unix).
+The separate runtime-safety job exercises Windows packaging and isolated Task
+Scheduler ownership. It compares its build with the Windows foundation artifact
+to retain the reproducibility proof without rebuilding either executable.
 The required `Tests` aggregate passes only when all seven Python shards, the probe,
 all three foundation jobs and the Windows runtime-safety job pass.
 
@@ -82,7 +86,7 @@ unchanged four-second admission bound. Cancelling the last waiting writer releas
 queued readers without inventing a completed write or retaining phantom admission.
 
 Use the prepared checks prefix from `server` for `go mod verify`, `go build -trimpath
--buildvcs=false ./...`, `go vet ./...` and `go test ./...`. The native Go CI job needs
+-buildvcs=false ./...`, `go vet ./...` and `go test ./...` (`-race` on Unix). The native Go CI job needs
 no Python oracle or generated source manifest. Test schemas are initialized in one
 transaction without disabling foreign keys, production synchronization or admission.
 Native JSON test logs preserve exact test IDs and per-test durations.
