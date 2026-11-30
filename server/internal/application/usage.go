@@ -127,7 +127,7 @@ func (a *App) observeUsage(tx *sqlite.Tx, writer sqlite.WriterRecord, snapshot c
 					return nil, err
 				}
 				if first == second {
-					return responseValue(map[string]any{"accepted": false, "reason": "Identical cumulative snapshot already observed"})
+					return map[string]any{"accepted": false, "reason": "Identical cumulative snapshot already observed"}, nil
 				}
 				return nil, &Conflict{"Stale or conflicting usage sequence; read the latest observation"}
 			}
@@ -182,7 +182,7 @@ func (a *App) observeUsage(tx *sqlite.Tx, writer sqlite.WriterRecord, snapshot c
 	if err := tx.SaveUsage(writer.ID, sequence, stamp.(string), snapshotJSON, failureJSON); err != nil {
 		return nil, err
 	}
-	return responseValue(map[string]any{"accepted": true, "status": snapshot.Status})
+	return map[string]any{"accepted": true, "status": snapshot.Status}, nil
 }
 
 func (a *App) OwnUsage(ctx context.Context, writerID string, snapshot contract.UsageSnapshot) (any, error) {

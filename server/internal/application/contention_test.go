@@ -109,6 +109,10 @@ func TestSyntheticStatusReadWorkload(t *testing.T) {
 		if err != nil {
 			return err
 		}
+		raw, _, err = contract.Decode(responseJSON(t, raw))
+		if err != nil {
+			return err
+		}
 		body, ok := contract.ObjectValues(raw)
 		if !ok {
 			return fmt.Errorf("%s response is not an object", field)

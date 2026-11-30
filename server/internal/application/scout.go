@@ -112,8 +112,8 @@ func (a *App) ScoutStatus(ctx context.Context) (any, error) {
 		if err != nil {
 			return err
 		}
-		result, err = responseValue(view)
-		return err
+		result = view
+		return nil
 	})
 	return result, err
 }
@@ -156,8 +156,8 @@ func (a *App) ConfigureScout(ctx context.Context, request contract.ScoutSettings
 		if err != nil {
 			return err
 		}
-		result, err = responseValue(view)
-		return err
+		result = view
+		return nil
 	})
 	return result, err
 }
@@ -233,7 +233,7 @@ func (a *App) ClaimScout(ctx context.Context, request contract.ScoutClaim) (any,
 			if blockedReason != "" {
 				view["blocked_reason"] = blockedReason
 			}
-			result, err = responseValue(view)
+			result = view
 		}()
 		if captain.State != "active" || !now.Before(gone) || !covered {
 			blockedReason = "Scout requires a live active Captain covering all configured repositories"
@@ -306,16 +306,11 @@ func (a *App) ClaimScout(ctx context.Context, request contract.ScoutClaim) (any,
 		if err != nil {
 			return err
 		}
-		value, err := responseValue(row)
-		if err != nil {
-			return err
-		}
-		claimBody, ok := contract.ObjectValues(value)
-		if !ok {
-			return errors.New("Scout pass is not an object")
-		}
-		claimBody["repository_id"], claimBody["remote"] = repositoryID, repository.Remote
-		claim = claimBody
+		claim = struct {
+			*sqlite.ScoutPass
+			RepositoryID string `json:"repository_id"`
+			Remote       string `json:"remote"`
+		}{row, repositoryID, repository.Remote}
 		now = a.Clock().UTC()
 		return nil
 	})
@@ -453,19 +448,18 @@ func (a *App) observeScout(tx *sqlite.Tx, repositoryID, repository string, issue
 				if len(issues) != 0 {
 					return "", fmt.Errorf("Scouted intake validation failed: %v", issues)
 				}
-				imported, err := a.intake(tx, payload, &key)
+				_, err := a.intake(tx, payload, &key)
 				if err != nil {
 					return "", err
 				}
-				item, ok := contract.ObjectValues(imported)
-				if !ok {
-					return "", errors.New("Imported item is not an object")
+				id, err := tx.ScoutIntakeItem(key, repositoryID)
+				if err != nil {
+					return "", err
 				}
-				id, ok := item["id"].(string)
-				if !ok {
+				if id == nil {
 					return "", errors.New("Imported item has no id")
 				}
-				source.ItemID, source.State, source.Reason = &id, "imported", "Owner approved this issue revision"
+				source.ItemID, source.State, source.Reason = id, "imported", "Owner approved this issue revision"
 				if own {
 					source.Reason = "Configured verified author"
 				}
@@ -600,7 +594,7 @@ func (a *App) ScoutPage(ctx context.Context, passID string, request contract.Sco
 			if err != nil {
 				return nil, err
 			}
-			return responseValue(view)
+			return view, nil
 		})
 		return err
 	})
@@ -636,7 +630,7 @@ func (a *App) ScoutFailure(ctx context.Context, passID string, request contract.
 			if err != nil {
 				return nil, err
 			}
-			return responseValue(view)
+			return view, nil
 		})
 		return err
 	})
@@ -676,8 +670,8 @@ func (a *App) ScoutDecision(ctx context.Context, repositoryID string, number jso
 		if err != nil {
 			return err
 		}
-		result, err = responseValue(view)
-		return err
+		result = view
+		return nil
 	})
 	return result, err
 }

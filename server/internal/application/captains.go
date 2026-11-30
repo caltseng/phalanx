@@ -110,7 +110,7 @@ func captainView(tx *sqlite.Tx, row sqlite.Captain, now time.Time) (any, error) 
 	if err != nil {
 		return nil, err
 	}
-	return responseValue(views[0])
+	return views[0], nil
 }
 
 func captainViews(tx *sqlite.Tx, rows []sqlite.Captain, now time.Time) ([]CaptainView, error) {
@@ -295,7 +295,7 @@ func (a *App) Captains(ctx context.Context, limit int) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return responseValue(map[string]any{"captains": views})
+	return map[string]any{"captains": views}, nil
 }
 
 func (a *App) RegisterCaptain(ctx context.Context, request contract.CaptainRegistration, key *string) (any, error) {
@@ -386,22 +386,17 @@ func (a *App) CaptainHeartbeat(ctx context.Context, id string, request contract.
 			seen[text] = first
 		}
 		now := timestamp(a.Clock())
-		sessions := []map[string]any{}
+		type observedSession struct {
+			contract.NativeSession
+			FirstSeen any `json:"first_seen"`
+		}
+		sessions := []observedSession{}
 		for _, session := range request.Sessions {
-			value, err := responseValue(session)
-			if err != nil {
-				return err
-			}
-			body, ok := contract.ObjectValues(value)
-			if !ok {
-				return errors.New("Native session is not an object")
-			}
 			first, exists := seen[session.ID]
 			if !exists {
 				first = now
 			}
-			body["first_seen"] = first
-			sessions = append(sessions, body)
+			sessions = append(sessions, observedSession{session, first})
 		}
 		sessionJSON, err := contract.Canonical(sessions)
 		if err != nil {
@@ -473,8 +468,8 @@ func (a *App) CaptainReinforcement(ctx context.Context, id string, request contr
 		if err != nil {
 			return err
 		}
-		result, err = responseValue(current)
-		return err
+		result = current
+		return nil
 	})
 	return result, err
 }
@@ -522,8 +517,8 @@ func (a *App) CurrentCaptain(ctx context.Context) (any, error) {
 				reason = "Unique live active registration; verify its session_ref and conversation link in the runtime"
 			}
 		}
-		result, err = responseValue(map[string]any{"captain": captain, "candidates": candidates, "reason": reason, "observed_at": timestamp(now)})
-		return err
+		result = map[string]any{"captain": captain, "candidates": candidates, "reason": reason, "observed_at": timestamp(now)}
+		return nil
 	})
 	return result, err
 }
@@ -550,8 +545,8 @@ func (a *App) CaptainAction(ctx context.Context, itemID string, request contract
 			if err := tx.InsertCaptainAction(id, row.ID, request.CaptainID, row.Version, request.Action, request.Reason, timestamp(a.Clock())); err != nil {
 				return nil, err
 			}
-			return responseValue(map[string]any{"id": id, "item_id": itemID, "execution_id": row.ID, "version": row.Version,
-				"captain_id": request.CaptainID, "action": request.Action, "reason": request.Reason})
+			return map[string]any{"id": id, "item_id": itemID, "execution_id": row.ID, "version": row.Version,
+				"captain_id": request.CaptainID, "action": request.Action, "reason": request.Reason}, nil
 		})
 		return err
 	})

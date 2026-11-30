@@ -226,7 +226,7 @@ func (a *App) Rerun(ctx context.Context, itemID, executionID string, request con
 			if err != nil {
 				return nil, err
 			}
-			return responseValue(view)
+			return view, nil
 		})
 		return err
 	})

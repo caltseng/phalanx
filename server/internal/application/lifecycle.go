@@ -213,14 +213,14 @@ func replay(tx *sqlite.Tx, scope string, key *string, payload any, perform func(
 	if err != nil {
 		return nil, err
 	}
-	text, err := contract.Canonical(result)
+	response, err := encodeResponse(result)
 	if err != nil {
 		return nil, err
 	}
-	if err := tx.SaveReceipt(scope, *key, contract.Digest(material), text); err != nil {
+	if err := tx.SaveReceipt(scope, *key, contract.Digest(material), string(response.JSON)); err != nil {
 		return nil, err
 	}
-	return result, nil
+	return response, nil
 }
 
 func (a *App) RequestStop(ctx context.Context, itemID, executionID string, request contract.Cancellation,
@@ -258,7 +258,7 @@ func (a *App) RequestStop(ctx context.Context, itemID, executionID string, reque
 					}
 				}
 			}
-			return responseValue(updated)
+			return updated, nil
 		})
 		return err
 	})
@@ -289,7 +289,7 @@ func (a *App) RetryFinalization(ctx context.Context, itemID, executionID string,
 			if err != nil {
 				return nil, err
 			}
-			return responseValue(updated)
+			return updated, nil
 		})
 		return err
 	})
@@ -300,30 +300,36 @@ func (a *App) RetryFinalization(ctx context.Context, itemID, executionID string,
 }
 
 func (a *App) finishResponse(ctx context.Context, result any) (any, error) {
-	body, ok := contract.ObjectValues(result)
-	if !ok {
-		return nil, errors.New("Execution response is not an object")
+	var execution sqlite.Execution
+	switch value := result.(type) {
+	case EncodedResponse:
+		if value.execution == nil {
+			return result, nil
+		}
+		execution = *value.execution
+	case sqlite.Execution:
+		execution = value
+	case writerBinding:
+		execution = value.Execution
+	default:
+		return nil, errors.New("Execution response is not an execution")
 	}
-	id, ok := body["id"].(string)
-	if !ok {
-		return nil, errors.New("Execution response has no id")
+	state, err := readState(execution.State)
+	if err != nil {
+		return nil, err
 	}
-	state, ok := contract.ObjectValues(body["state"])
-	if !ok {
-		return nil, errors.New("Execution response state is not an object")
-	}
-	if state["pending_output"] == nil {
+	if state.PendingOutput == nil {
 		return result, nil
 	}
 	if a.afterIntent != nil {
 		a.afterIntent()
 	}
-	finished, err := a.FinalizeAttempt(ctx, id)
+	finished, err := a.FinalizeAttempt(ctx, execution.ID)
 	if err != nil {
 		var unknown *sqlite.UnknownCommit
 		if sqlite.IsBusy(err) || sqlite.IsDriverError(err) || errors.As(err, &unknown) {
 			slog.Error("Finalization could not access the store; return committed pending intent and reconcile current state",
-				"execution_id", id, "error", err)
+				"execution_id", execution.ID, "error", err)
 			// Phase one is already committed. This is its explicit pending
 			// snapshot, never a claimed final output or blind mutation replay.
 			return result, nil
@@ -333,7 +339,7 @@ func (a *App) finishResponse(ctx context.Context, result any) (any, error) {
 	if finished == nil {
 		return result, nil
 	}
-	return responseValue(finished)
+	return finished, nil
 }
 
 func (a *App) FinalizeAttempt(ctx context.Context, executionID string) (*sqlite.Execution, error) {

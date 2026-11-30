@@ -70,46 +70,71 @@ func admissionReason(capacity sqlite.DispatchSettings, rework *string, stage Sta
 	return &reason
 }
 
-func (a *App) bindingWithContext(tx *sqlite.Tx, writer sqlite.WriterRecord, current *admissionContext) (any, error) {
+type writerView struct {
+	ID                  string  `json:"id"`
+	CaptainID           string  `json:"captain_id"`
+	Runtime             string  `json:"runtime"`
+	Nonce               string  `json:"nonce"`
+	State               string  `json:"state"`
+	AttemptID           *string `json:"attempt_id"`
+	ReplacedID          *string `json:"replaced_id"`
+	SessionID           *string `json:"session_id"`
+	SessionURL          *string `json:"session_url"`
+	CreatedAt           string  `json:"created_at"`
+	ConfirmedAt         *string `json:"confirmed_at"`
+	AbandonedAt         *string `json:"abandoned_at"`
+	StateReportedAt     *string `json:"state_reported_at"`
+	LastProgressAt      *string `json:"last_progress_at"`
+	ProgressNote        *string `json:"progress_note"`
+	EndedAt             *string `json:"ended_at"`
+	EndReason           *string `json:"end_reason"`
+	Building            bool    `json:"building"`
+	BuildingRequestedAt *string `json:"building_requested_at"`
+	CapacityRevision    int64   `json:"capacity_revision"`
+	HandoffHead         *string `json:"handoff_head"`
+	CapacityWait        *string `json:"capacity_wait"`
+}
+
+type writerBinding struct {
+	sqlite.Execution
+	ItemID       string              `json:"item_id"`
+	ContextLinks any                 `json:"context_links"`
+	LastReply    *sqlite.Reply       `json:"last_reply"`
+	Usage        *sqlite.LatestUsage `json:"usage"`
+	Writer       writerView          `json:"writer"`
+}
+
+func (a *App) bindingWithContext(tx *sqlite.Tx, writer sqlite.WriterRecord, current *admissionContext) (writerBinding, error) {
 	execution, err := tx.Execution(writer.ItemID, writer.ExecutionID)
 	if err != nil {
-		return nil, err
-	}
-	value, err := responseValue(execution)
-	if err != nil {
-		return nil, err
-	}
-	body, ok := contract.ObjectValues(value)
-	if !ok {
-		return nil, errors.New("Execution view is not an object")
+		return writerBinding{}, err
 	}
 	_, request, err := requestObject(tx, writer.ItemID)
 	if err != nil {
-		return nil, err
+		return writerBinding{}, err
 	}
 	contextLinks, exists := request["context_links"]
 	if !exists {
 		contextLinks = []string{}
 	}
-	body["context_links"] = contextLinks
 	reply, err := tx.LatestReply(execution.ID)
 	if err != nil {
-		return nil, err
+		return writerBinding{}, err
 	}
 	usage, err := tx.LatestUsage(writer.ID)
 	if err != nil {
-		return nil, err
+		return writerBinding{}, err
 	}
 	handoff, err := tx.Handoff(execution.ID)
 	if err != nil {
-		return nil, err
+		return writerBinding{}, err
 	}
 	var capacityWait *string
 	if present(writer.BuildingRequestedAt) && !writer.Building {
 		if current == nil {
 			snapshot, err := admissionSnapshot(tx, nil, a.Clock())
 			if err != nil {
-				return nil, err
+				return writerBinding{}, err
 			}
 			current = &snapshot
 		}
@@ -123,18 +148,19 @@ func (a *App) bindingWithContext(tx *sqlite.Tx, writer sqlite.WriterRecord, curr
 	if present(writer.EndedAt) {
 		state = "ended"
 	}
-	body["item_id"], body["last_reply"], body["usage"] = writer.ItemID, reply, usage
-	body["writer"] = map[string]any{
-		"id": writer.ID, "captain_id": writer.CaptainID, "runtime": writer.Runtime, "nonce": writer.Nonce,
-		"state": state, "attempt_id": writer.AttemptID, "replaced_id": writer.ReplacedID,
-		"session_id": writer.SessionID, "session_url": writer.SessionURL, "created_at": writer.CreatedAt,
-		"confirmed_at": writer.ConfirmedAt, "abandoned_at": writer.AbandonedAt, "state_reported_at": writer.StateReportedAt,
-		"last_progress_at": writer.LastProgressAt, "progress_note": writer.ProgressNote,
-		"ended_at": writer.EndedAt, "end_reason": writer.EndReason,
-		"building": writer.Building, "building_requested_at": writer.BuildingRequestedAt,
-		"capacity_revision": writer.CapacityRevision, "handoff_head": handoff, "capacity_wait": capacityWait,
-	}
-	return responseValue(body)
+	return writerBinding{
+		Execution: execution, ItemID: writer.ItemID, ContextLinks: contextLinks, LastReply: reply, Usage: usage,
+		Writer: writerView{
+			ID: writer.ID, CaptainID: writer.CaptainID, Runtime: writer.Runtime, Nonce: writer.Nonce,
+			State: state, AttemptID: writer.AttemptID, ReplacedID: writer.ReplacedID,
+			SessionID: writer.SessionID, SessionURL: writer.SessionURL, CreatedAt: writer.CreatedAt,
+			ConfirmedAt: writer.ConfirmedAt, AbandonedAt: writer.AbandonedAt, StateReportedAt: writer.StateReportedAt,
+			LastProgressAt: writer.LastProgressAt, ProgressNote: writer.ProgressNote,
+			EndedAt: writer.EndedAt, EndReason: writer.EndReason,
+			Building: writer.Building, BuildingRequestedAt: writer.BuildingRequestedAt,
+			CapacityRevision: writer.CapacityRevision, HandoffHead: handoff, CapacityWait: capacityWait,
+		},
+	}, nil
 }
 
 func (a *App) acquireBuilding(tx *sqlite.Tx, writer sqlite.WriterRecord, capacity *sqlite.DispatchSettings) (bool, *admissionContext, error) {

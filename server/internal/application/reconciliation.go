@@ -144,7 +144,7 @@ func (a *App) recordObservation(tx *sqlite.Tx, itemID, executionID string, reque
 			return nil, err
 		}
 	}
-	return responseValue(map[string]any{"recorded": recorded, "local_checks_recorded": checked})
+	return map[string]any{"recorded": recorded, "local_checks_recorded": checked}, nil
 }
 
 func (a *App) advanceObservation(tx *sqlite.Tx, itemID string, row sqlite.Execution, state State, url string,
@@ -269,8 +269,8 @@ func (a *App) RecordLocalChecks(ctx context.Context, itemID, executionID string,
 		if err != nil {
 			return err
 		}
-		result, err = responseValue(map[string]any{"recorded": recorded})
-		return err
+		result = map[string]any{"recorded": recorded}
+		return nil
 	})
 	return result, err
 }
@@ -312,9 +312,8 @@ func (a *App) ReconcilerHeartbeat(ctx context.Context, runnerID string, request 
 				}
 			}
 		}
-		var err error
-		result, err = responseValue(map[string]any{"runner_id": runnerID, "last_seen": now})
-		return err
+		result = map[string]any{"runner_id": runnerID, "last_seen": now}
+		return nil
 	})
 	return result, err
 }
@@ -326,8 +325,8 @@ func (a *App) RetireReconciler(ctx context.Context, runnerID string) (any, error
 		if err != nil {
 			return err
 		}
-		result, err = responseValue(map[string]any{"runner_id": runnerID, "retired": retired})
-		return err
+		result = map[string]any{"runner_id": runnerID, "retired": retired}
+		return nil
 	})
 	return result, err
 }

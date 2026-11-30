@@ -14,8 +14,8 @@ func (a *App) Inbox(ctx context.Context, query contract.InboxQuery) (any, error)
 		if err != nil {
 			return err
 		}
-		result, err = responseValue(entries)
-		return err
+		result = entries
+		return nil
 	})
 	return result, err
 }

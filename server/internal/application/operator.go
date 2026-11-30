@@ -492,8 +492,8 @@ func (a *App) OperatorList(ctx context.Context, request contract.OperatorQuery, 
 			}
 			cursor = &value
 		}
-		response.Body, err = responseValue(map[string]any{"items": items, "next_cursor": cursor})
-		return err
+		response.Body = map[string]any{"items": items, "next_cursor": cursor}
+		return nil
 	})
 	return response, err
 }
@@ -550,8 +550,8 @@ func (a *App) OperatorItem(ctx context.Context, itemID string, condition Conditi
 			return err
 		}
 		item.OperatorBrief = brief
-		response.Body, err = responseValue(map[string]any{"item": item})
-		return err
+		response.Body = map[string]any{"item": item}
+		return nil
 	})
 	return response, err
 }
@@ -640,11 +640,11 @@ func (a *App) OperatorOverview(ctx context.Context, condition ConditionalRead) (
 			value := max(int64(0), (now.UnixMicro()/1000-*oldest)/1000)
 			age = &value
 		}
-		response.Body, err = responseValue(map[string]any{"issue_scout": scouting, "issue_scout_needs_owner": needs,
+		response.Body = map[string]any{"issue_scout": scouting, "issue_scout_needs_owner": needs,
 			"generated_at": timestamp(now), "sections": sections, "closed_24h": closed,
 			"dispatch":            map[string]bool{"paused": current.Pickup.Capacity.Paused},
-			"oldest_queued_since": oldestStamp, "oldest_queued_age_seconds": age})
-		return err
+			"oldest_queued_since": oldestStamp, "oldest_queued_age_seconds": age}
+		return nil
 	})
 	return response, err
 }
@@ -731,11 +731,11 @@ func (a *App) OperatorGroup(ctx context.Context, label string, request contract.
 				return err
 			}
 		}
-		response.Body, err = responseValue(map[string]any{"label": label, "items": items, "next_cursor": cursor,
+		response.Body = map[string]any{"label": label, "items": items, "next_cursor": cursor,
 			"rollup": map[string]any{"scope": "page", "items": len(rows), "open": open, "additions": totals[0], "deletions": totals[1],
 				"size_unknown_count": unknown, "first_created_at": first, "last_closed_at": lastClosed,
-				"oldest_open_since": oldestOpen, "outcomes": closed}})
-		return err
+				"oldest_open_since": oldestOpen, "outcomes": closed}}
+		return nil
 	})
 	return response, err
 }
@@ -928,10 +928,10 @@ func (a *App) OperatorTimeline(ctx context.Context, executionID string, request 
 			return err
 		}
 		item.OperatorBrief = brief
-		result, err = responseValue(map[string]any{"item": item, "usage": usage, "attempt": execution.StageOwner,
+		result = map[string]any{"item": item, "usage": usage, "attempt": execution.StageOwner,
 			"previous_execution_id": previous, "next_execution_id": next, "prerequisites": prerequisites,
-			"question": question, "events": events, "next_cursor": cursor})
-		return err
+			"question": question, "events": events, "next_cursor": cursor}
+		return nil
 	})
 	return result, err
 }
@@ -981,10 +981,10 @@ func (a *App) MusterStatus(ctx context.Context, home *string) (any, error) {
 		if err != nil {
 			return err
 		}
-		result, err = responseValue(map[string]any{"status": "ok", "identity": map[string]any{"home": home},
+		result = map[string]any{"status": "ok", "identity": map[string]any{"home": home},
 			"captains": captains, "writers": writers, "reconcilers": reconcilers,
-			"dispatch_paused": settings.Paused, "observed_at": automaticISO(now)})
-		return err
+			"dispatch_paused": settings.Paused, "observed_at": automaticISO(now)}
+		return nil
 	})
 	return result, err
 }

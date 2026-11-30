@@ -13,6 +13,8 @@ import (
 func responseJSON(t *testing.T, value any) []byte {
 	t.Helper()
 	switch value := value.(type) {
+	case EncodedResponse:
+		return value.JSON
 	case []byte:
 		return value
 	case json.RawMessage:
@@ -23,6 +25,46 @@ func responseJSON(t *testing.T, value any) []byte {
 		t.Fatal(err)
 	}
 	return data
+}
+
+type countedResponse struct{ calls *int }
+
+func (value countedResponse) MarshalJSON() ([]byte, error) {
+	*value.calls++
+	if *value.calls > 1 {
+		return nil, errors.New("response marshaled more than once")
+	}
+	return []byte(`{"note":"<>&\u00e9","number":1e0}`), nil
+}
+
+func TestReceiptEncodesOnceAndReplaysStoredBytes(t *testing.T) {
+	store, _ := dependencyStore(t)
+	key, calls := "encode-once", 0
+	var first []byte
+	for range 2 {
+		if err := store.Write(context.Background(), func(tx *sqlite.Tx) error {
+			value, err := replay(tx, "encode-once", &key, nil, func() (any, error) {
+				return countedResponse{&calls}, nil
+			})
+			if err != nil {
+				return err
+			}
+			data := responseJSON(t, value)
+			if first == nil {
+				first = data
+			}
+			receipt, err := tx.Receipt("encode-once", key)
+			if err != nil {
+				return err
+			}
+			if calls != 1 || string(data) != string(first) || receipt.Response != string(data) {
+				t.Fatal("response was re-encoded or receipt bytes changed", calls, string(data), receipt.Response)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func TestNativeDecodedRequestsReplayHistoricalNumericAndUnicodeDigests(t *testing.T) {
@@ -54,8 +96,8 @@ func TestNativeDecodedRequestsReplayHistoricalNumericAndUnicodeDigests(t *testin
 				if err != nil {
 					return err
 				}
-				if text, err := contract.Canonical(result); err != nil || text != snapshot {
-					t.Fatal(text, err)
+				if text := string(responseJSON(t, result)); text != snapshot {
+					t.Fatal(text)
 				}
 				if test.digest == "3a7d647740ec6f86b72e0bf3948ab456551e07e9605e3a2785de1c66842ebb48" {
 					integer, _, err := contract.Decode([]byte(`{"value":1}`))
@@ -101,9 +143,9 @@ func TestLegacyReceiptDigestsAndSnapshotsReplayUnchanged(t *testing.T) {
 		if err != nil {
 			t.Fatal("legacy intake key stopped replaying", err)
 		}
-		text, err := contract.Canonical(result)
-		if err != nil || text != snapshot {
-			t.Fatal("captured receipt response changed", text, err)
+		text := string(responseJSON(t, result))
+		if text != snapshot {
+			t.Fatal("captured receipt response changed", text)
 		}
 		if err := store.Read(context.Background(), func(tx *sqlite.Tx) error {
 			receipt, err := tx.Receipt("intake", key)
@@ -128,11 +170,11 @@ func TestLegacyReceiptDigestsAndSnapshotsReplayUnchanged(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		text, err := contract.Canonical(value)
-		if err == nil && text != snapshot {
+		text := string(responseJSON(t, value))
+		if text != snapshot {
 			t.Fatal("stage replay changed captured response", text)
 		}
-		return err
+		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}

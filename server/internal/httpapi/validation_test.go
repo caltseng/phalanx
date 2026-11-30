@@ -178,8 +178,7 @@ func TestHTTPReplaysHistoricalReceiptWithNativeDecodedRequest(t *testing.T) {
 		request.Header.Set("Idempotency-Key", "old-receipt")
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, request)
-		if response.Code != 201 || !strings.Contains(response.Body.String(), `"id":"legacy"`) ||
-			!strings.Contains(response.Body.String(), `"number":1.0`) {
+		if response.Code != 201 || response.Body.String() != snapshot {
 			t.Fatal(response.Code, response.Body.String())
 		}
 	}

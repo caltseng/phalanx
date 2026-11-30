@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -55,16 +56,28 @@ func timestamp(now time.Time) string {
 	return now.UTC().Format("2006-01-02T15:04:05.000000+00:00")
 }
 
-func responseValue(value any) (any, error) {
-	return contract.JSONValue(value)
+// EncodedResponse is a complete JSON response, including a stored receipt replay.
+// The transport writes it verbatim rather than invoking a JSON marshaler again.
+type EncodedResponse struct {
+	JSON []byte
+	// Only fresh mutations may trigger phase-two finalization.
+	execution *sqlite.Execution
+}
+
+func encodeResponse(value any) (EncodedResponse, error) {
+	data, err := json.Marshal(value)
+	response := EncodedResponse{JSON: data}
+	switch value := value.(type) {
+	case sqlite.Execution:
+		response.execution = &value
+	case writerBinding:
+		response.execution = &value.Execution
+	}
+	return response, err
 }
 
 func storedResponse(text string) (any, error) {
-	value, _, err := contract.Decode([]byte(text))
-	if err != nil {
-		return nil, err
-	}
-	return responseValue(value)
+	return EncodedResponse{JSON: []byte(text)}, nil
 }
 
 func (a *App) Register(ctx context.Context, request contract.Registration) (any, error) {
@@ -80,8 +93,8 @@ func (a *App) Register(ctx context.Context, request contract.Registration) (any,
 		if err != nil {
 			return err
 		}
-		result, err = responseValue(repository)
-		return err
+		result = repository
+		return nil
 	})
 	return result, err
 }
@@ -93,8 +106,8 @@ func (a *App) Repositories(ctx context.Context) (any, error) {
 		if err != nil {
 			return err
 		}
-		result, err = responseValue(repositories)
-		return err
+		result = repositories
+		return nil
 	})
 	return result, err
 }
@@ -145,7 +158,7 @@ func inspect(tx *sqlite.Tx, itemID string) (any, error) {
 	body["dependencies"] = links
 	body["execution"] = execution
 	body["last_reply"] = reply
-	return responseValue(body)
+	return body, nil
 }
 
 func (a *App) Intake(ctx context.Context, request contract.Intake, key *string) (any, error) {
@@ -190,13 +203,14 @@ func (a *App) intake(tx *sqlite.Tx, request contract.Intake, key *string) (any, 
 		return nil, err
 	}
 	if key != nil {
-		text, err := contract.Canonical(result)
+		response, err := encodeResponse(result)
 		if err != nil {
 			return nil, err
 		}
-		if err := tx.SaveReceipt("intake", *key, contract.Digest(compatible), text); err != nil {
+		if err := tx.SaveReceipt("intake", *key, contract.Digest(compatible), string(response.JSON)); err != nil {
 			return nil, err
 		}
+		return response, nil
 	}
 	return result, nil
 }
