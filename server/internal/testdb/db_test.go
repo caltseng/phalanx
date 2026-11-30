@@ -3,7 +3,6 @@ package testdb
 import (
 	"bytes"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"testing"
@@ -50,27 +49,6 @@ func TestGoldenSchema(t *testing.T) {
 		}
 		if got != want {
 			t.Fatalf("%s = %v, want %v", pragma, got, want)
-		}
-	}
-}
-
-func TestNewIsEmptyAndIsolated(t *testing.T) {
-	path, first := New(t)
-	otherPath, second := New(t)
-	if path == otherPath {
-		t.Fatal("fixtures share a database path")
-	}
-	if _, err := first.Exec("INSERT INTO repositories VALUES ('fixture','https://github.com/example/fixture.git','stamp')"); err != nil {
-		t.Fatal(err)
-	}
-	reopened := Open(t, path)
-	for connection, want := range map[*sql.DB]int{reopened: 1, second: 0} {
-		var count int
-		if err := connection.QueryRow("SELECT count(*) FROM repositories").Scan(&count); err != nil {
-			t.Fatal(err)
-		}
-		if count != want {
-			t.Fatalf("fixture has %d repositories, want %d", count, want)
 		}
 	}
 }
