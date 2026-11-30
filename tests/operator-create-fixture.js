@@ -282,6 +282,9 @@
     const scoutCadence = doc.querySelector("#operator-scout-cadence");
     const scoutStatus = doc.querySelector("#operator-scout-status");
     await until(() => !scoutCadence.disabled);
+    assert(scoutStatus.textContent.startsWith("Scan due since") &&
+      scoutStatus.textContent.includes("ago") && !scoutStatus.textContent.includes(scoutSettings.due_at),
+    "Scout settings show local/relative eligibility instead of raw ISO timing");
     assert(doc.querySelector('label[for="operator-scout-cadence"]') &&
       scoutCadence.getAttribute("aria-describedby") === "operator-scout-help", "Scout frequency is labelled with help");
     assert(Array.from(scoutCadence.options, option => option.value).join() === "15,30,60,180,360,720,1440",
@@ -298,6 +301,8 @@
     scoutCadence.value = "180";
     scoutForm.requestSubmit();
     await until(() => scoutStatus.textContent.startsWith("Scout frequency saved."));
+    assert(scoutStatus.textContent.includes("Scouting is disabled. No scan is scheduled."),
+      "Saved disabled frequency never advertises a future scan");
     const scoutRequest = JSON.parse(scoutWrites.at(-1).body);
     assert(JSON.stringify(scoutRequest) === JSON.stringify({ expected_revision: 4, enabled: false, cadence_minutes: 180,
       author_login: "configured-owner", author_id: 42, repositories: ["second-repo", "example"] }),

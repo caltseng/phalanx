@@ -15,7 +15,7 @@
   const DISPLAY_LABEL = { checked_in: "Merged", queue_backlogged: "Queue backlogged",
     captain_idle_with_work: "Dispatch overdue" };
   const absolute = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
-  const { h, svg, safeUrl, readSignal } = window.PhalanxOperatorHelpers;
+  const { h, svg, safeUrl, readSignal, scoutTiming } = window.PhalanxOperatorHelpers;
   const BRAND_ASSET = new URL("phalanx-brand.svg", document.currentScript.src).href;
 
   function brand() {
@@ -1073,17 +1073,29 @@
       const scout = state.overview.scout;
       if (page === "home" && scout) {
         const pass = scout.last_pass;
-        sections.push(section("issue-scout", "GitHub issue scouting", scout.state,
+        const content = h("div", {},
+          h("p", { "data-scout-timing": "", text: scoutTiming(scout, now) }),
+          h("ul", { class: "plain" }, [
+            ["Imported into work", scout.counts.imported],
+            ["Needs owner approval", scout.counts.needs_owner],
+            ["Approved, awaiting recheck (not queued)", scout.counts.approved],
+            ["Skipped issues", scout.counts.skipped]
+          ].map(([name, count]) => h("li", {}, h("strong", { text: name + ": " }), String(count || 0)))));
+        if (scout.state === "failed" && pass?.failure_kind && !pass.completed_at) {
+          content.append(h("p", { text: "Failure: " + pass.failure_kind +
+            (pass.failure_status ? " (HTTP " + pass.failure_status + ")" : "") +
+            ". " + scout.resume_trigger }));
+        }
+        if (pass?.completed_at) content.append(h("p", {}, "Last scan completed ", ago(pass.completed_at, now), "."));
+        if (pass && !pass.completed_at) {
+          content.append(h("details", {}, h("summary", { text: "Technical scan details" }),
+            h("p", { text: "Durable cursor: repository " + pass.repository_index + " (zero-based), page " + pass.page })));
+        }
+        const statusLabel = { running: "In progress", failed: "Interrupted", due: "Due",
+          configured: "Scheduled", disabled: "Disabled" }[scout.state] || label(scout.state);
+        sections.push(section("issue-scout", "GitHub issue scouting", statusLabel,
           scout.state === "failed" ? "attn" : "",
-          h("p", { text: "Next due: " + (scout.settings.due_at || "not configured")
-            + ". Imported: " + (scout.counts.imported || 0)
-            + "; needs owner: " + (scout.counts.needs_owner || 0)
-            + "; approved waiting for recheck (not queued): " + (scout.counts.approved || 0)
-            + "; skipped: " + (scout.counts.skipped || 0)
-            + (pass?.failure_kind ? ". Failure: " + pass.failure_kind + ". " + scout.resume_trigger : "")
-            + (pass?.failure_status ? " (HTTP " + pass.failure_status + ")" : "")
-            + (pass && !pass.completed_at ? ". Durable cursor: repository " + pass.repository_index + ", page " + pass.page : "")
-          })));
+          content));
       }
       if (page === "home" && enabled.flags) {
         sections.push(section("flags", "Flags", otherFlags.length,
@@ -1320,6 +1332,8 @@
     function tick() {
       if (document.hidden) return;
       const now = Date.now();
+      const scoutStatus = body.querySelector("[data-scout-timing]");
+      if (scoutStatus) scoutStatus.textContent = scoutTiming(state.overview.scout, now);
       for (const node of body.querySelectorAll("time[datetime]")) {
         const time = epoch(node.dateTime);
         const text = span(now - time) + " ago";
