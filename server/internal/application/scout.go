@@ -147,7 +147,9 @@ func (a *App) ConfigureScout(ctx context.Context, request contract.ScoutSettings
 		if err != nil {
 			return err
 		}
-		if err := tx.ConfigureScout(request.Enabled, request.CadenceMinutes, request.AuthorLogin, authorID, text, timestamp(a.Clock())); err != nil {
+		preservePass := current.Enabled == request.Enabled && sameText(current.AuthorLogin, &request.AuthorLogin) &&
+			current.AuthorID != nil && *current.AuthorID == authorID && current.RepositoriesJSON == text
+		if err := tx.ConfigureScout(request.Enabled, request.CadenceMinutes, request.AuthorLogin, authorID, text, timestamp(a.Clock()), preservePass); err != nil {
 			return err
 		}
 		view, err := scoutStatus(tx, a.Clock().UTC())

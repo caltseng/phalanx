@@ -90,6 +90,13 @@ def configure(db, payload):
         if repository is None or github_repository(repository["remote"]) is None:
             raise intake.Conflict("Scouting requires registered github.com repositories")
     now = intake.timestamp()
+    if (current["enabled"] == payload.enabled and current["author_login"] == payload.author_login
+            and current["author_id"] == payload.author_id
+            and current["repositories"] == sorted(payload.repositories)):
+        db.execute(
+            """UPDATE issue_scout_settings SET cadence_minutes=?, revision=revision+1,
+               changed_by='owner', updated_at=? WHERE id=1""", (payload.cadence_minutes, now))
+        return status(db)
     db.execute(
         """UPDATE issue_scout_settings SET enabled=?, cadence_minutes=?, author_login=?, author_id=?,
            repositories_json=?, revision=revision+1, due_at=?, changed_by='owner', updated_at=?

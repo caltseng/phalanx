@@ -267,6 +267,7 @@ for `/v1`:
 | `POST /operator/api/items` | Same body, validation, target/publication rules, response and `Idempotency-Key` receipt as `POST /v1/items`. |
 | `GET /operator/api/dispatch/settings` | Canonical dispatch settings and current active-writer usage. |
 | `PUT /operator/api/dispatch/settings` | Same validated partial update and response as owner-authenticated `PUT /v1/dispatch/settings`; omitted fields are preserved. |
+| `PUT /operator/api/issue-scout/settings` | Same full settings body, supported cadence validation, revision fence and response as owner-authenticated `PUT /v1/issue-scout/settings`. Scribe preserves enabled state, author identity and repository scope when saving frequency. Cadence-only or unchanged saves retain the current due time and active pass/claim/cursor/retry; the next completed pass uses the saved cadence. Identity, scope or enabled-state changes still supersede the old pass. Read current settings through `GET /v1/issue-scout`. |
 
 These adapters require an owner bearer token unless the server explicitly enables local-board
 mode and verifies a direct loopback peer and local Host. Tokenless writes additionally require

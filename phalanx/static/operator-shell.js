@@ -145,6 +145,17 @@
         return response.json();
       },
       boardAccess: signal => read(EXECUTIONS + "?limit=1", signal),
+      scoutSettings: signal => read("/v1/issue-scout", signal),
+      async saveScoutSettings(settings, cadence) {
+        const response = await transport.write("/operator/api/issue-scout/settings", {
+          method: "PUT", body: JSON.stringify({
+            expected_revision: settings.revision, enabled: settings.enabled, cadence_minutes: cadence,
+            author_login: settings.author_login, author_id: settings.author_id, repositories: settings.repositories
+          })
+        });
+        if (!response.ok) throw new Error("Save rejected (HTTP " + response.status + ").");
+        return response.json();
+      },
       capacity: signal => read("/operator/api/dispatch/settings", signal),
       async saveCapacity(building, maximum) {
         const response = await transport.write("/operator/api/dispatch/settings", {
@@ -252,6 +263,96 @@
   let clearSettings;
   let reportRead;
 
+  function scoutFrequency(source, panel) {
+    const form = document.querySelector("#operator-scout-form");
+    const cadence = document.querySelector("#operator-scout-cadence");
+    const status = document.querySelector("#operator-scout-status");
+    const refresh = document.querySelector("#operator-scout-refresh");
+    const submit = form.querySelector('button[type="submit"]');
+    const supported = [15, 30, 60, 180, 360, 720, 1440];
+    let settings;
+    let disposed = false;
+    let busy = false;
+    let generation = 0;
+    function display(value) {
+      settings = value.settings;
+      if (!supported.includes(settings.cadence_minutes) || !Number.isSafeInteger(settings.revision)) {
+        throw new Error("The server returned invalid scout settings.");
+      }
+      cadence.value = String(settings.cadence_minutes);
+      const configured = typeof settings.author_login === "string" &&
+        Number.isSafeInteger(settings.author_id) && settings.author_id > 0 && settings.repositories?.length > 0;
+      cadence.disabled = submit.disabled = !configured;
+      status.textContent = configured
+        ? "Scouting is " + (settings.enabled ? "enabled" : "disabled") + ". Next due: " +
+          (settings.due_at || "not scheduled") + "."
+        : "Configure the scout author identity and repository scope through the owner API before saving frequency.";
+    }
+    async function load() {
+      if (busy) return;
+      const current = ++generation;
+      settings = null;
+      cadence.disabled = submit.disabled = true;
+      status.textContent = "Loading scout settings...";
+      try {
+        const value = await source.scoutSettings(readSignal());
+        if (disposed || generation !== current) return;
+        display(value);
+      } catch (error) {
+        if (!disposed && generation === current) {
+          settings = null;
+          cadence.disabled = submit.disabled = true;
+          status.textContent = "Could not load scout settings. " + error.message;
+        }
+      }
+    }
+    async function save(event) {
+      event.preventDefault();
+      if (busy || !settings || cadence.disabled) return;
+      const value = Number(cadence.value);
+      if (!supported.includes(value)) {
+        status.textContent = "Choose a supported scout frequency.";
+        cadence.focus();
+        return;
+      }
+      busy = true;
+      generation++;
+      cadence.disabled = submit.disabled = refresh.disabled = true;
+      status.textContent = "Saving scout frequency...";
+      try {
+        const result = await source.saveScoutSettings(settings, value);
+        if (disposed) return;
+        display(result);
+        status.textContent = "Scout frequency saved. " + status.textContent;
+      } catch (error) {
+        if (!disposed) {
+          settings = null;
+          cadence.disabled = submit.disabled = true;
+          status.textContent = "Could not confirm the save. " + error.message +
+            " Refresh scout settings before retrying.";
+        }
+      } finally {
+        busy = false;
+        refresh.disabled = false;
+      }
+    }
+    const toggle = () => { if (panel.open) load(); };
+    panel.addEventListener("toggle", toggle);
+    refresh.addEventListener("click", load);
+    form.addEventListener("submit", save);
+    if (panel.open) load();
+    return () => {
+      disposed = true;
+      generation++;
+      settings = null;
+      cadence.disabled = submit.disabled = true;
+      status.textContent = "";
+      panel.removeEventListener("toggle", toggle);
+      refresh.removeEventListener("click", load);
+      form.removeEventListener("submit", save);
+    };
+  }
+
   function concurrency(source) {
     const panel = document.querySelector("#operator-settings");
     const home = panel.parentElement;
@@ -320,9 +421,11 @@
     refresh.addEventListener("click", load);
     form.addEventListener("submit", save);
     source.concurrencyControl = panel;
+    const clearScout = scoutFrequency(source, panel);
     if (panel.open) load();
     return () => {
       disposed = true;
+      clearScout();
       generation++;
       panel.hidden = true;
       maximum.value = "";

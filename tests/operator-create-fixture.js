@@ -89,6 +89,11 @@
     const doc = win.document;
     const posts = [];
     const settingsWrites = [];
+    const scoutWrites = [];
+    let rejectScoutSave = true;
+    let scoutSettings = { revision: 3, enabled: true, cadence_minutes: 60,
+      author_login: "configured-owner", author_id: 42, repositories: ["second-repo", "example"],
+      due_at: "2026-01-01T00:00:00Z" };
     let rejectSettingsSave = true;
     let maximum = 5;
     let buildingMaximum = 2;
@@ -110,6 +115,19 @@
           ? json({ role: "owner" }) : json({ detail: "Owner token required" }, 403);
       }
       if (path === "/operator/api/repositories") return json([{ id: "example" }, { id: "second-repo" }]);
+      if (path === "/v1/issue-scout") return json({ settings: scoutSettings });
+      if (path === "/operator/api/issue-scout/settings") {
+        scoutWrites.push(options);
+        if (ownerMode && options.headers.Authorization !== "Bearer " + "o".repeat(32)) return json({}, 403);
+        if (rejectScoutSave) {
+          rejectScoutSave = false;
+          return json({}, 409);
+        }
+        const request = JSON.parse(options.body);
+        assert(request.expected_revision === scoutSettings.revision, "Scout save fences loaded revision");
+        scoutSettings = { ...scoutSettings, cadence_minutes: request.cadence_minutes, revision: scoutSettings.revision + 1 };
+        return json({ settings: scoutSettings });
+      }
       if (path === "/operator/api/dispatch/settings") {
         if (options.method === "PUT") {
           settingsWrites.push(options);
@@ -260,6 +278,36 @@
     await until(() => capacityInput.value === "7");
     assert(capacity.textContent.includes("Building 2/1 | Delivering 1 | Total 3/7"),
       "Refresh reads persisted effective capacity");
+    const scoutForm = doc.querySelector("#operator-scout-form");
+    const scoutCadence = doc.querySelector("#operator-scout-cadence");
+    const scoutStatus = doc.querySelector("#operator-scout-status");
+    await until(() => !scoutCadence.disabled);
+    assert(doc.querySelector('label[for="operator-scout-cadence"]') &&
+      scoutCadence.getAttribute("aria-describedby") === "operator-scout-help", "Scout frequency is labelled with help");
+    assert(Array.from(scoutCadence.options, option => option.value).join() === "15,30,60,180,360,720,1440",
+      "Scout choices match authoritative supported cadences");
+    scoutCadence.value = "180";
+    scoutForm.requestSubmit();
+    scoutForm.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }));
+    await until(() => scoutStatus.textContent.includes("HTTP 409"));
+    assert(scoutWrites.length === 1 && scoutCadence.disabled &&
+      scoutStatus.textContent.includes("Refresh scout settings"), "Conflict locks stale state until reload");
+    scoutSettings = { ...scoutSettings, revision: 4, enabled: false };
+    doc.querySelector("#operator-scout-refresh").click();
+    await until(() => !scoutCadence.disabled && scoutCadence.value === "60");
+    scoutCadence.value = "180";
+    scoutForm.requestSubmit();
+    await until(() => scoutStatus.textContent.startsWith("Scout frequency saved."));
+    const scoutRequest = JSON.parse(scoutWrites.at(-1).body);
+    assert(JSON.stringify(scoutRequest) === JSON.stringify({ expected_revision: 4, enabled: false, cadence_minutes: 180,
+      author_login: "configured-owner", author_id: 42, repositories: ["second-repo", "example"] }),
+    "Frequency save preserves refreshed enablement, identity and scope");
+    assert(scoutWrites.every(write => ownerMode ? write.headers.Authorization === "Bearer " + "o".repeat(32)
+      : !("Authorization" in write.headers)), "Scout settings share owner/local transport");
+    scoutSettings = { ...scoutSettings, author_login: null, author_id: null, repositories: [] };
+    doc.querySelector("#operator-scout-refresh").click();
+    await until(() => scoutStatus.textContent.includes("Configure the scout author"));
+    assert(scoutCadence.disabled, "Unconfigured scout cannot invent identity or scope");
     if (ownerMode) {
       doc.querySelector("#operator-board").append(settings);
       doc.querySelector("#operator-disconnect").click();
@@ -274,7 +322,8 @@
     result.textContent = "PASS: owner authorization, inline validation, double submit, lost-response retry, queued row, focus and scroll";
     document.documentElement.dataset.result = "passed";
   } catch (error) {
-    result.textContent = "FAIL: " + error.stack;
+    result.textContent = "FAIL: " + error.stack + "\nShell status: " +
+      (frame.contentDocument?.querySelector("#operator-session-status")?.textContent || "not loaded");
     document.documentElement.dataset.result = "failed";
   }
 })();

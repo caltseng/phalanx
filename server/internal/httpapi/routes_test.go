@@ -77,6 +77,7 @@ GET /operator/api/repositories
 POST /operator/api/items
 GET /operator/api/dispatch/settings
 PUT /operator/api/dispatch/settings
+PUT /operator/api/issue-scout/settings
 POST /operator/api/issue-scout/{repositoryID}/{number}/decision`, "owner local", "Owner token required"},
 	{`
 GET /v1/issue-scout

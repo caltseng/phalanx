@@ -133,6 +133,36 @@ class OperatorWebTest(ServerFixture, unittest.TestCase):
         })[0], 401)
         self.assertEqual(len(self.get("/v1/operator/executions")[1]["items"]), 1)
 
+    def test_scout_frequency_uses_canonical_validation_revision_and_board_authority(self):
+        directory = self.enterContext(TemporaryDirectory())
+        self.start_server(Path(directory) / "scout-settings.sqlite3", PHALANX_LOCAL_BOARD="1")
+        self.request("/v1/repositories", OWNER, {"id": "example", "remote": "https://github.com/example/project.git"})
+        board = "/operator/api/issue-scout/settings"
+        headers = {"Origin": self.url, "Sec-Fetch-Site": "same-origin"}
+        body = {"expected_revision": 0, "enabled": True, "cadence_minutes": 60,
+                "author_login": "configured-owner", "author_id": 42, "repositories": ["example"]}
+        code, configured = self.request(board, body=body, headers=headers, method="PUT")
+        self.assertEqual(code, 200, configured)
+        body["expected_revision"] = configured["settings"]["revision"]
+        for value in (0, 5, 16, None, True, 2.5, "30"):
+            invalid = dict(body, cadence_minutes=value)
+            self.assertEqual(self.request(board, body=invalid, headers=headers, method="PUT")[0], 422)
+        for override in ({"Origin": "null"}, {"Origin": "https://evil.example"},
+                         {"Sec-Fetch-Site": "cross-site"}, {"X-Forwarded-For": "127.0.0.1"}):
+            self.assertIn(self.request(board, body=body, headers=headers | override, method="PUT")[0], (401, 403))
+        self.assertEqual(self.request(board, body=body, method="PUT")[0], 403)
+        self.assertEqual(self.request(board, RUNNER, body, headers, method="PUT")[0], 403)
+        self.assertEqual(self.request("/v1/issue-scout/settings", body=body, headers=headers, method="PUT")[0], 401)
+        for cadence in (15, 30, 60, 180, 360, 720, 1440):
+            body["cadence_minutes"] = cadence
+            code, saved = self.request(board, body=body, headers=headers, method="PUT")
+            self.assertEqual(code, 200, saved)
+            self.assertEqual(saved["settings"]["cadence_minutes"], cadence)
+            self.assertEqual(saved["settings"]["due_at"], configured["settings"]["due_at"])
+            self.assertEqual(self.get("/v1/issue-scout")[1], saved)
+            self.assertEqual(self.request(board, body=body, headers=headers, method="PUT")[0], 409)
+            body["expected_revision"] = saved["settings"]["revision"]
+
     def test_nonlocal_dashboard_stays_owner_authenticated(self):
         directory = self.enterContext(TemporaryDirectory())
         self.start_server(Path(directory) / "remote-create.sqlite3")

@@ -339,7 +339,7 @@
       concurrency.classList.add("toolbar-settings");
       const summary = concurrency.querySelector("summary");
       summary.classList.add("tool-button");
-      describeTool(summary, "Writer concurrency settings");
+      describeTool(summary, "Settings");
       summary.replaceChildren(toolbarIcon("settings"));
       const settingsPanel = h("div", { class: "toolbar-settings-panel" });
       for (const child of [...concurrency.childNodes]) {

@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -184,15 +186,68 @@ func TestScoutSingleClaimHandoffAndSettingsSupersedeFenceOldPages(t *testing.T) 
 	if _, err := app.ScoutPage(ctx, claim.ID, oldPage); !errors.As(err, &conflict) {
 		t.Fatal("superseded claim was not fenced", err)
 	}
-	if _, err := app.ConfigureScout(ctx, contract.ScoutSettings{ExpectedRevision: "1", Enabled: true,
+	if _, err := app.ConfigureScout(ctx, contract.ScoutSettings{ExpectedRevision: "1", Enabled: false,
 		CadenceMinutes: 60, AuthorLogin: "synthetic-author", AuthorID: "9001", Repositories: []string{"fixture"}}); err != nil {
 		t.Fatal(err)
 	}
+
 	if _, err := app.ScoutPage(ctx, current.ID, nativeScoutPage(current)); !errors.As(err, &conflict) {
 		t.Fatal("settings supersession did not fence the prior pass", err)
 	}
 	var sourceCount int
 	if err := db.QueryRow("SELECT count(*) FROM issue_sources").Scan(&sourceCount); err != nil || sourceCount != 0 {
 		t.Fatal("refused old pages changed source or intake state", sourceCount, err)
+	}
+}
+
+func TestScoutCadenceOnlyChangesPreserveActivePassAndScheduleSavedCadence(t *testing.T) {
+	app, db := scoutStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Add(time.Minute)
+	app.Clock = func() time.Time { return now }
+	raw, err := app.ClaimScout(ctx, contract.ScoutClaim{CaptainID: "captain"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := decodeScoutClaim(t, raw)
+	if claim == nil {
+		t.Fatal("no scout claim")
+	}
+	var dueBefore string
+	if err := db.QueryRow("SELECT due_at FROM issue_scout_settings").Scan(&dueBefore); err != nil {
+		t.Fatal(err)
+	}
+	request := contract.ScoutSettings{Enabled: true, AuthorLogin: "synthetic-author", AuthorID: "9001",
+		Repositories: []string{"fixture"}}
+	for index, cadence := range []int64{15, 30, 60, 180, 360, 720, 1440} {
+		request.ExpectedRevision = json.Number(fmt.Sprint(index + 1))
+		request.CadenceMinutes = cadence
+		if _, err := app.ConfigureScout(ctx, request); err != nil {
+			t.Fatal(err)
+		}
+		var current *sqlite.ScoutPass
+		if err := app.Store.Read(ctx, func(tx *sqlite.Tx) error {
+			current, err = tx.ScoutPass(claim.ID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(current, claim) {
+			t.Fatal("cadence save changed active claim/cursor/retry", current, claim)
+		}
+		var due string
+		if err := db.QueryRow("SELECT due_at FROM issue_scout_settings").Scan(&due); err != nil || due != dueBefore {
+			t.Fatal("cadence save changed current due time", due, err)
+		}
+	}
+	if _, err := app.ScoutPage(ctx, claim.ID, nativeScoutPage(claim)); err != nil {
+		t.Fatal("saved cadence fenced active page", err)
+	}
+	var nextDue string
+	if err := db.QueryRow("SELECT due_at FROM issue_scout_settings").Scan(&nextDue); err != nil {
+		t.Fatal(err)
+	}
+	if nextDue != timestamp(now.Add(1440*time.Minute)) {
+		t.Fatal("scheduler did not use saved cadence", nextDue)
 	}
 }
