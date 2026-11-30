@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 import json
 import os
 from pathlib import Path
@@ -8,7 +8,6 @@ import unittest
 from unittest.mock import patch
 from urllib.request import Request, urlopen
 
-from phalanx import intake, issue_scout
 from phalanx.api_client import APIClient, APIError
 from phalanx.github import GitHubClient, HTTPResponse
 from phalanx.issue_scout_client import scout
@@ -65,7 +64,8 @@ class IssueScoutTest(ServerFixture, unittest.TestCase):
 
     def items(self):
         with read_transaction(self.path) as db:
-            return [intake.inspect(db, row[0]) for row in db.execute("SELECT id FROM work_items")]
+            ids = [row[0] for row in db.execute("SELECT id FROM work_items")]
+        return [self.get(f"/v1/items/{item}", OWNER)[1] for item in ids]
 
     def due(self):
         with write_transaction(self.path) as db:
@@ -116,10 +116,7 @@ class IssueScoutTest(ServerFixture, unittest.TestCase):
         self.api(f"/v1/issue-scout/passes/{current['id']}/failure", body={
             "claim_id": current["claim_id"], "kind": "github", "retry_after_seconds": 600})
         before = self.get("/v1/issue-scout", RUNNER)[1]
-        with write_transaction(self.path) as db:
-            result = issue_scout.configure(db, issue_scout.Settings(
-                expected_revision=before["settings"]["revision"], enabled=True, cadence_minutes=30,
-                author_login="configured-owner", author_id=42, repositories=["example"]))
+        result = self.configure(cadence_minutes=30)
         self.assertEqual(result["last_pass"], before["last_pass"])
         self.assertEqual(result["settings"]["due_at"], before["settings"]["due_at"])
         saved = self.configure(cadence_minutes=15)
@@ -207,42 +204,6 @@ class IssueScoutTest(ServerFixture, unittest.TestCase):
         self.assertEqual(len(self.items()), 1)
         self.assertEqual(self.source()["state"], "imported")
 
-    def test_known_sources_skip_history_scans_even_without_imported_work(self):
-        issues = [
-            self.issue(1),
-            self.issue(2, author_login="another-author", author_id=99),
-            self.issue(3, author_login="another-author", author_id=99),
-            self.issue(4, body="x" * 16000),
-            self.issue(5, state="closed"),
-        ]
-        with patch("phalanx.issue_scout.historical_item", wraps=issue_scout.historical_item) as history:
-            claimed = self.claim()
-            with write_transaction(self.path) as db:
-                issue_scout.page(db, claimed["id"], issue_scout.Page(
-                    claim_id=claimed["claim_id"], repository_id="example", page=claimed["page"],
-                    verified_login="configured-owner", verified_id=42,
-                    issues=issues, has_more=False))
-            self.assertEqual(history.call_count, len(issues))
-            self.decide("declined", 3)
-            self.due()
-            claimed = self.claim()
-            statements = []
-            with write_transaction(self.path) as db:
-                db.set_trace_callback(statements.append)
-                issue_scout.page(db, claimed["id"], issue_scout.Page(
-                    claim_id=claimed["claim_id"], repository_id="example", page=claimed["page"],
-                    verified_login="configured-owner", verified_id=42,
-                    issues=issues, has_more=False))
-            self.assertEqual(history.call_count, len(issues))
-        self.assertFalse(any("instr(lower(request_json)" in sql for sql in statements))
-        with read_transaction(self.path) as db:
-            for sql in statements:
-                if sql.lstrip().startswith("SELECT") and "work_items" in sql:
-                    plans = db.execute("EXPLAIN QUERY PLAN " + sql).fetchall()
-                    self.assertFalse(any("SCAN" in row["detail"] for row in plans), plans)
-        self.assertEqual([self.source(n)["state"] for n in range(1, 6)],
-                         ["imported", "needs_owner", "skipped", "skipped", "skipped"])
-        self.assertEqual(len(self.items()), 1)
 
     def test_known_unlinked_source_reconciles_later_manual_intake_key(self):
         other = self.issue(author_login="another-author", author_id=99)
@@ -250,8 +211,7 @@ class IssueScoutTest(ServerFixture, unittest.TestCase):
         self.request("/v1/items", OWNER, {"repository_id": "example", "goal": "Later manual import"},
                      {"Idempotency-Key": github_issue_key("example", "example/project", 1)})
         self.due()
-        with patch("phalanx.issue_scout.historical_item", side_effect=AssertionError("history rescanned")):
-            self.submit(self.claim(), [other])
+        self.submit(self.claim(), [other])
         self.assertEqual(len(self.items()), 1)
         self.assertEqual(self.source()["state"], "imported")
 
@@ -310,7 +270,7 @@ class IssueScoutTest(ServerFixture, unittest.TestCase):
         old = self.claim()
         with write_transaction(self.path) as db:
             db.execute("UPDATE captains SET state='ending', ending_at=? WHERE id=?",
-                       (intake.timestamp(), self.captain))
+                       (datetime.now(UTC).isoformat(timespec="microseconds"), self.captain))
         with self.assertRaisesRegex(ValueError, "409"):
             self.submit(old, [self.issue(2)])
         successor = self.register_captain("successor")

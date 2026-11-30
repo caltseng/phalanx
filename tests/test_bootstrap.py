@@ -1,7 +1,9 @@
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
+from secrets import token_urlsafe
 import socket
 import signal
 import subprocess
@@ -31,43 +33,64 @@ def git(path, *args):
     ).stdout.strip()
 
 
-def claim_stage(path, item_id, token, session_ref="fixture"):
-    """Register or resume a real direct writer for HTTP lifecycle tests."""
-    from phalanx import intake
-    from phalanx import captains, writers
-    from secrets import token_urlsafe
+def digest(value):
+    return sha256(value.encode("utf-8")).hexdigest()
 
-    with write_transaction(path) as db:
-        row = intake.current_execution(db, item_id)
-        writer = writers.open_writer(db, row["id"])
-        if writer is None:
-            captain = captains.register(db, captains.CaptainRegistration(
-                session_ref=session_ref, charter_revision="test"))
-            binding = writers.register(db, item_id, row["id"], writers.Registration(
-                expected_version=row["version"], captain_id=captain["id"], runtime="native",
-                nonce=token_urlsafe(16), token_digest=intake.digest(token)))
-        else:
-            binding = writers.next_attempt(db, writer["id"])
-        assignment = json.loads(db.execute(
-            "SELECT details_json FROM transition_history WHERE attempt_id=? AND event='claim'",
-            (binding["writer"]["attempt_id"],)).fetchone()[0])
-        resume = db.execute(
-            """SELECT event, details_json FROM transition_history
-               WHERE execution_id=? AND version=? AND event='reply'""",
-            (row["id"], binding["version"] - 1)).fetchone()
-        resumed = ({"input_reply": json.loads(resume["details_json"])} if resume else {})
-        return {"execution": {key: value for key, value in binding.items()
-                              if key not in {"writer", "item_id"}},
-                "attempt_id": binding["writer"]["attempt_id"],
-                "dependencies": assignment["dependencies"],
-                **resumed,
-                "item_id": item_id,
-                "request": json.loads(intake.item_row(db, item_id)["request_json"])}
+
+def encode(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def claim_stage(fixture, item_id, token, session_ref="fixture"):
+    """Register or resume a real direct writer for HTTP lifecycle tests."""
+    status, item = fixture.get(f"/v1/items/{item_id}", OWNER)
+    fixture.assertEqual(status, 200, item)
+    row = item["execution"]
+    tokens = getattr(fixture, "_claim_tokens", {})
+    key = (item_id, row["id"])
+    if key not in tokens:
+        status, captain = fixture.request("/v1/captains", RUNNER, {
+            "session_ref": session_ref, "charter_revision": "test"})
+        fixture.assertEqual(status, 201, captain)
+        status, binding = fixture.request(
+            f"/v1/items/{item_id}/executions/{row['id']}/writer", RUNNER, {
+                "expected_version": row["version"], "captain_id": captain["id"],
+                "runtime": "native", "nonce": token_urlsafe(16), "token_digest": digest(token)})
+        tokens[key] = token
+        fixture._claim_tokens = tokens
+    else:
+        status, binding = fixture.request("/v1/writer/attempt", tokens[key], method="POST")
+    fixture.assertEqual(status, 200, binding)
+    status, history = fixture.get(
+        f"/v1/items/{item_id}/executions/{row['id']}/timeline", OWNER)
+    fixture.assertEqual(status, 200, history)
+    assignment = next(event["details"] for event in history
+                      if event["event"] == "claim"
+                      and event["attempt_id"] == binding["writer"]["attempt_id"])
+    resume = next((event["details"] for event in history
+                   if event["event"] == "reply" and event["version"] == binding["version"] - 1), None)
+    return {"execution": {key: value for key, value in binding.items()
+                          if key not in {"writer", "item_id"}},
+            "attempt_id": binding["writer"]["attempt_id"],
+            "dependencies": assignment["dependencies"],
+            **({"input_reply": resume} if resume else {}),
+            "item_id": item_id, "request": item}
 # Loaded or hosted machines can stall a single fsync-heavy request or server start.
 # Tests never assert on these timeouts.
 REQUEST_TIMEOUT = STARTUP_TIMEOUT = WAIT_SECONDS
 
 class ServerFixture:
+    def wait_execution(self, item_id, status):
+        deadline = time.monotonic() + WAIT_SECONDS
+        while True:
+            code, item = self.get(f"/v1/items/{item_id}", OWNER)
+            self.assertEqual(code, 200, item)
+            execution = item["execution"]
+            if execution["state"]["status"] == status:
+                return execution
+            self.assertLess(time.monotonic(), deadline, execution)
+            time.sleep(0.05)
+
     def start_server(self, path, **environment):
         if any(not isinstance(value, str) for value in environment.values()):
             raise TypeError("Go HTTP fixture environment values must be strings")

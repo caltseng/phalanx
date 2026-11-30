@@ -125,7 +125,7 @@ class IssueIntakeTest(ServerFixture, unittest.TestCase):
         self.assertEqual(self.item_count(), 1)
         from test_bootstrap import claim_stage
 
-        assignment = claim_stage(self.path, item["id"], "x" * 32)
+        assignment = claim_stage(self, item["id"], "x" * 32)
         self.assertEqual(assignment["item_id"], item["id"])
         self.assertEqual(assignment["request"]["goal"], item["goal"])
         self.assertEqual(assignment["request"]["context_links"], [ISSUE_URL])

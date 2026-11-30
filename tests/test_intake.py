@@ -1,6 +1,5 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
@@ -8,13 +7,10 @@ import unittest
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from phalanx.finalization import BACKOFF_SECONDS, attempt
-from phalanx.intake import apply, check_current, claim_attempt, digest, encode
 from phalanx.store import connect, write_transaction
-from phalanx.transitions import Event, Evidence, Outcome, PullRequest, Revision, Stage, Status, Wait
 
 from cli_runner import run_cli
-from test_bootstrap import OWNER, RUNNER, ServerFixture, claim_stage
+from test_bootstrap import OWNER, RUNNER, ServerFixture, claim_stage, digest, encode
 from timing import WAIT_SECONDS
 
 
@@ -49,7 +45,7 @@ class IntakeTest(ServerFixture, unittest.TestCase):
         return item, body, base, execution
 
     def claim(self, item, execution):
-        claim = claim_stage(self.path, item["id"], LEASE)
+        claim = claim_stage(self, item["id"], LEASE)
         updated = claim["execution"]
         return {"expected_version": updated["version"], "attempt_id": claim["attempt_id"],
                 "stage": updated["state"]["stage"], "outcome": "succeeded"}
@@ -263,18 +259,8 @@ class IntakeTest(ServerFixture, unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM work_items").fetchone()[0], 1)
             self.assertEqual(db.execute("SELECT count(*) FROM request_receipts").fetchone()[0], 1)
 
-    def test_retired_null_hash_match_is_intake_only_and_does_not_bypass_auth(self):
-        from phalanx.intake import Conflict, replayable
-        from phalanx.intake_models import Intake
-
+    def test_retired_null_receipt_does_not_bypass_auth(self):
         item, body, _, _ = self.create()
-        canonical = Intake(**body).model_dump(mode="json")
-        with write_transaction(self.path) as db:
-            db.execute("INSERT INTO request_receipts VALUES (?, ?, ?, ?)",
-                       ("other", "first", digest(encode({**canonical, "runner_affinity": None})),
-                        encode(item)))
-            with self.assertRaises(Conflict):
-                replayable(db, "other", "first", canonical, lambda: self.fail("Must not perform"))
         self.claim(item, item["execution"])
         for token, expected in ((None, 401), (RUNNER, 403), (LEASE, 403)):
             self.assertEqual(self.submit("/v1/items", body, token=token, key="first")[0], expected)
@@ -403,6 +389,9 @@ class IntakeTest(ServerFixture, unittest.TestCase):
         self.assertEqual([event["event"] for event in self.get(route + "/timeline", OWNER)[1]],
                          ["intake", "claim", "cancel", "stop_confirmed", "finalize"])
         self.assertEqual(self.submit(route + "/rerun", rerun)[0], 409)
+        following = claim_stage(self, item["id"], "y" * 32)
+        self.assertEqual(following["execution"]["id"], replacement["id"])
+        self.assertEqual(following["execution"]["state"]["stage"], "report_drafting")
 
     def test_cancel_before_first_claim(self):
         _, _, _, route = self.create()
@@ -466,7 +455,7 @@ class IntakeTest(ServerFixture, unittest.TestCase):
         self.assertEqual(json.loads(cli.stdout), queued)
         from test_bootstrap import claim_stage
 
-        resumed = claim_stage(self.path, item["id"], "y" * 32)
+        resumed = claim_stage(self, item["id"], "y" * 32)
         self.assertEqual(resumed["execution"]["state"]["stage"], waiting["state"]["stage"])
         self.assertEqual(resumed["input_reply"], {
             "answer": answer["answer"], "answered_by": "owner", "wait_version": waiting["version"],
@@ -507,37 +496,13 @@ class IntakeTest(ServerFixture, unittest.TestCase):
         self.assertEqual((last_reply["answer"], last_reply["answered_by"]), ("unittest", "captain"))
         from test_bootstrap import claim_stage
 
-        resumed = claim_stage(self.path, item["id"], "y" * 32)
+        resumed = claim_stage(self, item["id"], "y" * 32)
         self.assertEqual(resumed["execution"]["state"]["stage"], waiting["state"]["stage"])
         self.assertEqual(resumed["input_reply"], {
             "answer": "unittest", "answered_by": "captain", "wait_version": waiting["version"],
             "question": question,
         })
 
-    def test_trusted_success_can_open_a_human_wait_without_worker_question(self):
-        item, _, _, route = self.create("ready_for_check_in")
-        url = "https://github.com/example/project/pull/1"
-        revision = Revision("head-one", "base-one")
-        execution = item["execution"]
-        with write_transaction(self.path) as db:
-            row, state = check_current(db, item["id"], execution["id"], execution["version"])
-            state = replace(state, stage=Stage.DELIVERY, primary_pr=url,
-                            candidate=revision.head)
-            claim = claim_attempt(db, row, state, writer_id="fixture")
-            row, state = check_current(db, item["id"], execution["id"], claim["execution"]["version"])
-            waiting = apply(
-                db, row, replace(state, status=Status.WAITING_FOR_EXTERNAL), Event.PR_OBSERVED,
-                attempt_id=claim["attempt_id"], details={},
-                evidence=Evidence(pr=PullRequest(url, revision, closed=True)),
-                wait=Wait("PR closed without merge", "owner reply"),
-            )
-        self.assertEqual(waiting["state"]["status"], "waiting_for_input")
-        status, queued = self.submit(
-            route + "/reply", {"expected_version": waiting["version"], "answer": "Investigate"},
-            key="resume-closed-pr",
-        )
-        self.assertEqual(status, 200, queued)
-        self.assertEqual(queued["state"]["stage"], "delivery")
 
     def test_cancel_storage_error_rolls_back_and_recovers_after_restart(self):
         item, _, base, route = self.create()
@@ -595,21 +560,28 @@ class IntakeTest(ServerFixture, unittest.TestCase):
         status, pending = self.submit(route + "/close-failure", body)
         self.assertEqual(status, 200, pending)
         self.assertEqual(pending["state"]["pending_output"], "failed")
-        self.stop_server(self.server)
-        for _ in BACKOFF_SECONDS:
+        for failures in range(2, 6):
             with write_transaction(self.path) as db:
                 db.execute("UPDATE report_finalizations SET due_at=0 WHERE execution_id=?", (pending["id"],))
-            stalled = attempt(self.path, pending["id"])
+            deadline = monotonic() + WAIT_SECONDS
+            while True:
+                with connect(self.path, mode="ro") as db:
+                    attempts = db.execute("SELECT failures FROM report_finalizations WHERE execution_id=?",
+                                          (pending["id"],)).fetchone()[0]
+                if attempts >= failures:
+                    break
+                self.assertLess(monotonic(), deadline)
+                sleep(0.05)
+        stalled = self.get(f"/v1/items/{item['id']}", OWNER)[1]["execution"]
         self.assertIn("stalled after 5 failures", stalled["state"]["wait"]["reason"])
         self.assertEqual(stalled["state"]["wait"]["trigger"], "owner retry finalization")
         self.assertIsNone(stalled["state"]["final_output"])
-        self.assertEqual(attempt(self.path, pending["id"]), stalled)
+        self.assertEqual(self.get(f"/v1/items/{item['id']}", OWNER)[1]["execution"], stalled)
 
         with write_transaction(self.path) as db:
             self.assertEqual(db.execute("SELECT markdown FROM reports").fetchone()[0], "# Conflicting report")
             self.assertEqual(db.execute("SELECT count(*) FROM attempts WHERE ended_at IS NULL").fetchone()[0], 0)
             db.execute("DELETE FROM reports WHERE execution_id=?", (pending["id"],))
-        self.server = self.start_server(self.path)
         retry = {"expected_version": stalled["version"]}
         self.assertEqual(self.submit(route + "/retry-finalization", retry, token=RUNNER)[0], 403)
         status, closed = self.submit(route + "/retry-finalization", retry)

@@ -4,8 +4,6 @@ import runpy
 from tempfile import TemporaryDirectory
 import unittest
 
-from phalanx import finalization, intake
-from phalanx.intake_models import Cancel, Intake
 from phalanx.store import connect, initialize, write_transaction
 
 from test_bootstrap import OWNER, ServerFixture, claim_stage
@@ -19,18 +17,26 @@ class StoreConversionTest(ServerFixture, unittest.TestCase):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.source = self.root / "source.sqlite3"
         initialize(self.source)
+        server = self.start_server(self.source)
+        self.assertEqual(self.request("/v1/repositories", OWNER, {
+            "id": "repo", "remote": "https://github.com/example/repo"})[0], 200)
+        code, self.item = self.request("/v1/items", OWNER, {
+            "repository_id": "repo", "goal": "Keep active work", "target": "report"})
+        self.assertEqual(code, 201, self.item)
+        code, self.closed = self.request("/v1/items", OWNER, {
+            "repository_id": "repo", "goal": "Keep history", "target": "report"})
+        self.assertEqual(code, 201, self.closed)
+        code, closed = self.request(
+            f"/v1/items/{self.closed['id']}/executions/{self.closed['execution']['id']}/cancel", OWNER,
+            {"expected_version": 1, "reason": "Keep historical report"})
+        self.assertEqual(code, 200, closed)
+        self.wait_execution(self.closed["id"], "cancelled")
+        self.token = "w" * 32
+        self.claim = claim_stage(self, self.item["id"], self.token)
+        self.stop_server(server)
         with write_transaction(self.source) as db:
             for table in ("issue_scout_decisions", "issue_sources", "issue_scout_passes", "issue_scout_settings"):
                 db.execute(f"DROP TABLE {table}")
-            intake.register(db, "repo", "https://github.com/example/repo")
-            self.item = intake.create(db, Intake(repository_id="repo", goal="Keep active work", target="report"))
-            self.closed = intake.create(db, Intake(repository_id="repo", goal="Keep history", target="report"))
-            intake.cancel(db, self.closed["id"], self.closed["execution"]["id"],
-                          Cancel(expected_version=1, reason="Keep historical report"))
-        finalization.attempt(self.source, self.closed["execution"]["id"])
-        self.token = "w" * 32
-        self.claim = claim_stage(self.source, self.item["id"], self.token)
-        with write_transaction(self.source) as db:
             for name in ("runner_id", "lease_digest", "blocker"):
                 db.execute(f"ALTER TABLE attempts ADD COLUMN {name} TEXT NOT NULL DEFAULT 'retired'")
             db.execute("ALTER TABLE attempts ADD COLUMN lease_expires_at INTEGER NOT NULL DEFAULT 42")

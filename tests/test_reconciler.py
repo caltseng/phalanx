@@ -1,4 +1,4 @@
-from dataclasses import asdict, replace
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from http.client import IncompleteRead, RemoteDisconnected
 import json
@@ -12,20 +12,17 @@ import unittest
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from phalanx import intake
 from phalanx.api_client import APIClient, APIError
 from phalanx.git import run_git
-from phalanx.intake_models import Intake
 from phalanx.local_checks import kill_tree
 from phalanx.github import CommitChecks, GitHubError, PullRequest
 from phalanx.github_checks import CheckCollection
 from phalanx.pr_models import DEPLOYMENT_WINDOW
 from phalanx.reconciler import Reconciler, ReconcilerError
-from phalanx.reconciliation import heartbeat, observation_flags, reconciler_stale
 from phalanx.validation import GateResult, GateState
 from phalanx.workspaces import any_file_lock
 from phalanx.store import connect, initialize, read_transaction, write_transaction
-from phalanx.transitions import Execution, PullRequest as OutputPR, Revision, Stage, Status, Target, item_branch
+from phalanx.transitions import item_branch
 
 from test_bootstrap import OWNER, RUNNER, ServerFixture, claim_stage, git
 
@@ -38,15 +35,17 @@ class ObservationRouteTest(ServerFixture, unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.path = Path(temporary.name) / "queue.sqlite3"
         initialize(self.path)
-        with write_transaction(self.path) as db:
-            intake.register(db, "repo", "git@github.com:Example/Repo.git")
-            item = intake.create(db, Intake(repository_id="repo", goal="Update tests",
-                                            target="ready_for_check_in", target_branch="main"))
         self.start_server(self.path)
+        self.assertEqual(self.request("/v1/repositories", OWNER, {
+            "id": "repo", "remote": "git@github.com:Example/Repo.git"})[0], 200)
+        code, item = self.request("/v1/items", OWNER, {
+            "repository_id": "repo", "goal": "Update tests",
+            "target": "ready_for_check_in", "target_branch": "main"})
+        self.assertEqual(code, 201, item)
         self.head_ref = item_branch(item["id"])
         self.item = f"/v1/items/{item['id']}"
         self.execution = f"{self.item}/executions/{item['execution']['id']}"
-        assignment = claim_stage(self.path, item["id"], "w" * 32)
+        assignment = claim_stage(self, item["id"], "w" * 32)
         claim = assignment["execution"]
         self.assertEqual(self.request(self.execution + "/result", "w" * 32, {
             "attempt_id": assignment["attempt_id"], "stage": "development",
@@ -64,10 +63,12 @@ class ObservationRouteTest(ServerFixture, unittest.TestCase):
         return {"number": 7, "state": "open", "merged": False, "draft": False, "head_ref": self.head_ref,
                 "head_sha": HEAD, "base_ref": "main", "base_sha": BASE, **fields}
 
-    def flags(self, minute=10):
-        with read_transaction(self.path) as db:
-            return {flag["kind"]: flag
-                    for flag in observation_flags(db, self.start + timedelta(minutes=minute))}
+    def flags(self):
+        code, result = self.get("/v1/flags", OWNER)
+        self.assertEqual(code, 200, result)
+        return {flag["kind"]: flag for flag in result["flags"]
+                if flag["execution_id"] == self.execution.rsplit("/", 1)[1]
+                and flag["kind"] != "observation_stale"}
 
     def stamp(self, minute):
         return (self.start + timedelta(minutes=minute)).isoformat(timespec="microseconds")
@@ -145,7 +146,8 @@ class ObservationRouteTest(ServerFixture, unittest.TestCase):
                      {"head": HEAD, "failures": ["lint: Exited with status 1\n\ntail"]})
         flags = self.flags()
         self.assertEqual(flags["pre_pr_checks_failed"]["reason"],
-                         f"Local checks failed on {HEAD}: lint: Exited with status 1")
+                         f"Local checks failed on {HEAD}: lint: Exited with status 1 "
+                         f"(last observed {self.stamp(2)})")
         with read_transaction(self.path) as db:
             checked_at, = db.execute(
                 "SELECT checked_at FROM local_check_results WHERE head_sha=?", (HEAD,)).fetchone()
@@ -157,38 +159,35 @@ class ObservationRouteTest(ServerFixture, unittest.TestCase):
         self.request(f"{self.execution}/local-checks", RUNNER, {"head": OTHER, "failures": ["lint: failed"]})
         self.assertEqual(set(self.flags()), {"pr_closed"})
 
+
     def test_an_old_observation_is_flagged_stale(self):
         self.request(self.post, RUNNER, self.body(1, pr=self.pull(mergeable=False)))
-        self.assertEqual(set(self.flags(15)), {"merge_conflict"})
-        flags = self.flags(16)
+        code, result = self.get("/v1/flags", OWNER)
+        self.assertEqual(code, 200, result)
+        flags = {flag["kind"]: flag for flag in result["flags"]
+                 if flag["execution_id"] == self.execution.rsplit("/", 1)[1]}
         self.assertEqual(set(flags), {"merge_conflict", "observation_stale"})
         self.assertTrue(flags["merge_conflict"]["reason"].endswith(f"(last observed {self.stamp(1)})"))
         self.assertEqual(flags["observation_stale"]["first_seen"], self.stamp(16))
-        self.request(self.post, RUNNER, self.body(20, pr=self.pull(mergeable=False)))
-        self.assertEqual(set(self.flags(21)), {"merge_conflict"})
+        self.request(self.post, RUNNER, self.body(59, pr=self.pull(mergeable=False)))
+        self.assertNotIn("observation_stale", {
+            flag["kind"] for flag in self.get("/v1/flags", OWNER)[1]["flags"]})
+
+    def test_flags_each_reconciler_that_goes_quiet(self):
+        self.assertEqual(self.request("/v1/reconcilers/dead/heartbeat", RUNNER, {})[0], 200)
+        with write_transaction(self.path) as db:
+            db.execute("UPDATE reconciler_heartbeats SET last_seen=?", (self.stamp(0),))
+        self.assertEqual(self.request("/v1/reconcilers/live/heartbeat", RUNNER, {})[0], 200)
+        code, result = self.get("/v1/flags", OWNER)
+        self.assertEqual(code, 200, result)
+        flag, = [flag for flag in result["flags"] if flag["kind"] == "reconciler_stale"]
+        self.assertEqual(flag["first_seen"], self.stamp(15))
+        self.assertIn("Reconciler dead ", flag["reason"])
 
     def test_heartbeat_is_runner_only(self):
         self.assertEqual(self.request("/v1/reconcilers/local/heartbeat", OWNER, {})[0], 403)
         status, body = self.request("/v1/reconcilers/local/heartbeat", RUNNER, {})
         self.assertEqual((status, body["runner_id"]), (200, "local"))
-
-
-class ReconcilerStaleTest(unittest.TestCase):
-    def test_flags_each_reconciler_that_goes_quiet(self):
-        with TemporaryDirectory() as root:
-            path = Path(root) / "queue.sqlite3"
-            initialize(path)
-            with write_transaction(path) as db:
-                self.assertEqual(reconciler_stale(db, datetime.now(UTC)), [])
-                seen = datetime.fromisoformat(heartbeat(db, "dead")["last_seen"])
-                self.assertEqual(reconciler_stale(db, seen + timedelta(minutes=14)), [])
-                later = seen + timedelta(minutes=16)
-                db.execute("INSERT INTO reconciler_heartbeats VALUES ('live', ?)",
-                           (later.isoformat(timespec="microseconds"),))
-                flag, = reconciler_stale(db, later)
-        self.assertEqual((flag["kind"], flag["first_seen"]),
-                         ("reconciler_stale", (seen + timedelta(minutes=15)).isoformat(timespec="microseconds")))
-        self.assertIn("Reconciler dead ", flag["reason"])
 
 
 class APITest(unittest.TestCase):
@@ -321,13 +320,13 @@ class ClosedReadyReconcilerTest(ServerFixture, unittest.TestCase):
                     "repository_id": "repo", "goal": "Ship it", "target": "ready_for_check_in"})
                 self.assertEqual(status, 201, item)
                 primary = "https://github.com/example/repo/pull/7"
-                revision = Revision(HEAD, BASE)
-                ready = Execution(Target.READY, Stage.DELIVERY, Status.COMPLETED,
-                                  candidate=HEAD, primary_pr=primary, ready_revision=revision,
-                                  final_output=OutputPR(primary, revision))
+                revision = {"head": HEAD, "base": BASE}
+                ready = {"target": "ready_for_check_in", "stage": "delivery", "status": "completed",
+                         "candidate": HEAD, "primary_pr": primary, "ready_revision": revision,
+                         "final_output": {"url": primary, "revision": revision}}
                 with write_transaction(self.path) as db:
                     db.execute("UPDATE executions SET state_json=? WHERE id=?",
-                               (json.dumps(asdict(ready)),
+                               (json.dumps(ready),
                                 item["execution"]["id"]))
                 initialize(self.path)
                 rows = api.call("/v1/operator/executions?kind=closed&outcome=ready_for_check_in")["items"]

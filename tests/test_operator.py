@@ -1,22 +1,13 @@
-from dataclasses import asdict, replace
-from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
 from urllib.request import Request, urlopen
 
-from phalanx import dispatch, intake
-import operator_fixture as operator_api
-from phalanx.intake import record, steer
-from phalanx.intake_models import Intake, Steering
-from operator_fixture import closed_page, filtered_open_page, open_page, short_title, validator
-from phalanx.reconciliation import Observation, record as record_observation
+from phalanx.display_text import short_title
 from phalanx.store import APPLICATION_ID, connect, initialize, write_transaction
-from phalanx.transitions import Execution, PullRequest, Revision, Stage, Status, StoredReport, Target, Wait, item_branch
+from phalanx.transitions import Stage, Status, Target, item_branch
 
 from test_bootstrap import OWNER, RUNNER, ServerFixture
 
@@ -25,17 +16,33 @@ BOARD = "/v1/operator/executions"
 EARLY = "2025-01-01T00:00:00.000000+00:00"
 LATER = "2025-01-02T00:00:00.000000+00:00"
 LATEST = "2025-01-03T00:00:00.000000+00:00"
-QUEUED = Execution(Target.REPORT, Stage.REPORT_DRAFTING)
-WAITING = replace(QUEUED, status=Status.WAITING_FOR_INPUT, wait=Wait("Choose scope", "reply"))
+QUEUED = {"status": "queued", "final_output": None, "target": Target.REPORT, "stage": Stage.REPORT_DRAFTING}
+WAITING = {**QUEUED, "status": Status.WAITING_FOR_INPUT, "wait": {"reason": "Choose scope", "trigger": "reply"}}
 
 
 def identifier(value):
     return f"{value:032x}"
 
 
+def record(db, execution_id, version, event, details, data, at, attempt=None):
+    db.execute("INSERT INTO transition_history VALUES (?, ?, ?, ?, ?, ?, ?)",
+               (execution_id, version, attempt, event, json.dumps(details), data, at))
+
+
+def record_observation(db, item, execution, body):
+    """Insert historical provider facts without a Python workflow implementation."""
+    at = body.pop("observed_at").isoformat(timespec="microseconds")
+    pull = body.get("pr")
+    url = f"https://github.com/a/b/pull/{pull['number']}" if pull else ""
+    if pull:
+        body["pr"] = {**pull, "url": url}
+    db.execute("INSERT INTO github_observations VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+               (execution, url, pull["head_sha"] if pull else "", at, 1, at, at, json.dumps(body)))
+
+
 def insert(db, number, state=QUEUED):
     item, execution = identifier(number + 100000), identifier(number)
-    data = json.dumps(asdict(state))
+    data = json.dumps(state)
     db.execute("INSERT INTO work_items VALUES (?, 'repo', ?, ?)",
                (item, json.dumps({"goal": f"Work {number}"}), EARLY))
     db.execute(
@@ -46,95 +53,10 @@ def insert(db, number, state=QUEUED):
 
 def transition(db, number, version, state, at=LATER, attempt=None):
     execution = identifier(number)
-    data = json.dumps(asdict(state))
+    data = json.dumps(state)
     db.execute("UPDATE executions SET version=?, state_json=?, updated_at=? WHERE id=?",
                (version, data, at, execution))
     record(db, execution, version, "result", {}, data, at, attempt)
-
-
-class SummaryWaitTest(unittest.TestCase):
-    def setUp(self):
-        self.now = datetime.fromisoformat(LATER)
-        self.row = {
-            "id": "execution", "status": Status.QUEUED, "stage": Stage.DEVELOPMENT,
-            "writer_id": "writer", "writer_ended_at": None, "writer_building": False,
-            "building_requested_at": None, "writer_confirmed_at": None,
-            "writer_nonce": "nonce", "writer_created_at": EARLY,
-            "handoff_head": None, "pr_head_sha": None,
-            "wait_since": LATER, "blocked_count": 0, "retry_at": None,
-        }
-        self.context = {"pickup": {"capacity": {"paused": False}, "holds": {}, "rework": None}}
-        self.state = {"wait": None}
-
-    def select(self):
-        return operator_api.summary_wait(self.row, self.state, self.now, self.context)
-
-    def test_writerless_queue_uses_only_pickup_even_with_competing_waits(self):
-        self.state["wait"] = {"reason": "Persisted wait", "trigger": "reply"}
-        self.row.update(blocked_count=2, building_requested_at=EARLY, retry_at=2**53)
-        self.context["pickup"]["capacity"]["paused"] = True
-        self.context["pickup"]["holds"]["execution"] = "Hold"
-        for writer_id, ended_at in ((None, None), ("writer", EARLY)):
-            self.row.update(writer_id=writer_id, writer_ended_at=ended_at)
-            for eligible in (False, True):
-                decision = {"eligible": eligible, "reason": "Pickup reason", "trigger": "Pickup trigger"}
-                with self.subTest(writer_id=writer_id, eligible=eligible), patch.object(
-                    operator_api.pickup, "decision", return_value=decision,
-                ) as pickup, patch.object(operator_api.dispatch, "building_wait") as building:
-                    wait, since, projected = self.select()
-                    self.assertEqual(wait, {} if eligible else {
-                        "reason": decision["reason"], "trigger": decision["trigger"],
-                    })
-                    self.assertEqual(since, LATER)
-                    self.assertEqual(projected, decision)
-                    pickup.assert_called_once_with(self.row, self.now, self.context["pickup"])
-                    building.assert_not_called()
-
-    def test_rework_waits_override_persisted_waits_but_capacity_respects_dependencies(self):
-        self.row.update(status=Status.WAITING_FOR_EXTERNAL, stage=Stage.DELIVERY,
-                        building_requested_at=EARLY, handoff_head="a" * 40, pr_head_sha="b" * 40)
-        self.state["wait"] = {"reason": "Waiting for CI", "trigger": "Checks finish"}
-        with patch.object(operator_api.dispatch, "building_wait", return_value="Building capacity exhausted"):
-            self.assertEqual(self.select()[0]["reason"], "Building capacity exhausted")
-        with patch.object(operator_api.dispatch, "building_wait", return_value=None):
-            self.assertEqual(self.select()[0]["reason"], "Building capacity available; retry acquisition")
-        self.row["writer_building"] = True
-        self.assertEqual(self.select()[0]["reason"], "Writer is building or reviewing PR rework")
-        self.row.update(writer_building=False, blocked_count=1)
-        self.assertEqual(self.select()[0]["reason"], "Awaiting publication handoff " + "a" * 40)
-        self.row["pr_head_sha"] = "a" * 40
-        self.assertEqual(self.select()[0], self.state["wait"])
-        self.state["wait"] = None
-        self.assertEqual(self.select()[0]["reason"], "Waiting for 1 prerequisite")
-
-    def test_retained_writer_queue_and_launch_fallbacks_preserve_precedence_and_age(self):
-        self.state["wait"] = {"reason": "Persisted wait", "trigger": "reply"}
-        self.row.update(blocked_count=2, retry_at=int(self.now.timestamp() * 1000) + 1000)
-        self.context["pickup"]["capacity"]["paused"] = True
-        self.context["pickup"]["holds"]["execution"] = "Hold"
-        self.assertEqual(self.select()[0], self.state["wait"])
-        self.state["wait"] = None
-        self.assertEqual(self.select()[0]["reason"], "Waiting for 2 prerequisites")
-        self.row["blocked_count"] = 0
-        self.assertEqual(self.select()[0]["reason"], "Dispatch is paused")
-        self.context["pickup"]["capacity"]["paused"] = False
-        self.assertEqual(self.select()[0]["reason"], "Retry scheduled for 2025-01-02T00:00:01+00:00")
-        self.row["retry_at"] = int(self.now.timestamp() * 1000)
-        self.assertEqual(self.select()[0]["reason"], "Hold")
-        self.context["pickup"]["holds"].clear()
-        self.assertEqual(self.select(), ({}, LATER, None))
-        self.row["status"] = Status.RUNNING
-        wait, since, projected = self.select()
-        self.assertIn("Native writer launch unconfirmed", wait["reason"])
-        self.assertEqual((since, projected), (EARLY, None))
-        for updates in ({"writer_confirmed_at": EARLY}, {"writer_ended_at": EARLY}):
-            with self.subTest(updates=updates):
-                original = self.row.copy()
-                self.row.update(updates)
-                self.assertEqual(self.select(), ({}, LATER, None))
-                self.row = original
-        self.state["stopping"] = {"reason": "Stop"}
-        self.assertEqual(self.select(), ({}, LATER, None))
 
 
 class OperatorTest(ServerFixture, unittest.TestCase):
@@ -165,9 +87,9 @@ class OperatorTest(ServerFixture, unittest.TestCase):
 
     @staticmethod
     def closed(number):
-        return replace(QUEUED, status=Status.CANCELLED,
-                       final_output=StoredReport(f"/v1/items/{identifier(number + 100000)}"
-                                                 f"/executions/{identifier(number)}/report"))
+        return {**QUEUED, "status": Status.CANCELLED, "final_output": {
+            "reference": f"/v1/items/{identifier(number + 100000)}/executions/{identifier(number)}/report",
+            "draft_revision": None}}
 
     def page(self, url):
         status, body = self.get(url, OWNER)
@@ -231,7 +153,7 @@ class OperatorTest(ServerFixture, unittest.TestCase):
         closed_first = self.page(BOARD + "?kind=closed&limit=2")
         self.assertEqual([row["id"] for row in closed_first["items"]], list(map(identifier, [7999, 7998])))
         with write_transaction(self.path) as db:
-            transition(db, 2, 2, replace(QUEUED, stage=Stage.REPORT_REVIEW))
+            transition(db, 2, 2, {**QUEUED, 'stage': Stage.REPORT_REVIEW})
             db.execute("UPDATE executions SET retry_at=? WHERE id=?", (1700000000000, identifier(2)))
             transition(db, 3, 2, self.closed(3))
             transition(db, 4999, 2, WAITING)
@@ -252,16 +174,15 @@ class OperatorTest(ServerFixture, unittest.TestCase):
         self.assertEqual(self.get(newest["output"]["url"], OWNER), (200, "Cancellation report"))
         self.assertIsNone(newest["output_revision"])
 
-        pr = PullRequest("https://github.com/example/project/pull/123", Revision("head", "base"))
-        ready = Execution(Target.READY, Stage.DELIVERY, Status.COMPLETED, final_output=pr)
-        merged = Execution(Target.MERGED, Stage.DELIVERY, Status.COMPLETED,
-                           final_output=replace(pr, merge_commit="merge"))
+        pr = {"url": "https://github.com/example/project/pull/123", "revision": {"head": "head", "base": "base"}}
+        ready = {"status": Status.COMPLETED, "final_output": pr, "target": Target.READY, "stage": Stage.DELIVERY}
+        merged = {**ready, "final_output": {**pr, "merge_commit": "merge"}, "target": Target.MERGED}
         with write_transaction(self.path) as db:
             transition(db, 7, 2, ready, LATEST)
             transition(db, 8, 2, merged, LATEST)
         results = self.page(BOARD + "?kind=closed&limit=2")["items"]
         self.assertEqual([row["outcome"] for row in results], ["checked_in", "ready_for_check_in"])
-        self.assertEqual(results[0]["output"], {"kind": "pr", "url": pr.url})
+        self.assertEqual(results[0]["output"], {"kind": "pr", "url": pr["url"]})
         self.assertEqual([row["output_revision"] for row in results],
                          [{"head": "head", "base": "base"}] * 2)
         self.assertEqual(results[0]["delivery"], {"merged": True, "merge_commit": "merge", "merge_method": None,
@@ -284,12 +205,12 @@ class OperatorTest(ServerFixture, unittest.TestCase):
         self.assertEqual(short_title("  \n "), "Untitled")
 
     def test_closed_rerun_uses_execution_target_not_original_request(self):
-        pr = PullRequest("https://github.com/example/project/pull/144", Revision("head", "base"))
+        pr = {"url": "https://github.com/example/project/pull/144", "revision": {"head": "head", "base": "base"}}
         with write_transaction(self.path) as db:
             db.execute("UPDATE work_items SET request_json=? WHERE id=?",
                        (json.dumps({"goal": "Ready-only rerun", "target": "checked_in"}), identifier(100007)))
-            transition(db, 7, 2, Execution(Target.READY, Stage.DELIVERY,
-                                           Status.COMPLETED, final_output=pr), LATEST)
+            transition(db, 7, 2, {"status": Status.COMPLETED, "final_output": pr,
+                                  "target": Target.READY, "stage": Stage.DELIVERY}, LATEST)
         row = self.page(BOARD + "?kind=closed&limit=1")["items"][0]
         self.assertEqual((row["id"], row["target"], row["outcome"]),
                          (identifier(7), "ready_for_check_in", "ready_for_check_in"))
@@ -310,8 +231,8 @@ class OperatorTest(ServerFixture, unittest.TestCase):
         self.assertEqual([row["version"] for row in first["events"]], [4, 3])
         with write_transaction(self.path) as db:
             db.execute("INSERT INTO attempts VALUES (?, ?, ?, ?, NULL)",
-                       ("attempt", identifier(10), QUEUED.stage, LATEST))
-            transition(db, 10, 5, replace(QUEUED, status=Status.RUNNING), LATEST, "attempt")
+                       ("attempt", identifier(10), QUEUED["stage"], LATEST))
+            transition(db, 10, 5, {**QUEUED, "status": Status.RUNNING}, LATEST, "attempt")
         later = self.page(f"{route}?limit=2&cursor={first['next_cursor']}")
         self.assertEqual(later["attempt"], "attempt")
         self.assertEqual(later["item"]["stage_owner"], later["attempt"])
@@ -337,7 +258,7 @@ class OperatorTest(ServerFixture, unittest.TestCase):
         self.assertEqual(self.request(route, OWNER, headers={"If-None-Match": etag})[0], 304)
         self.assertEqual(self.request(route, headers={"If-None-Match": etag})[0], 401)
         with write_transaction(self.path) as db:
-            data = json.dumps(asdict(QUEUED))
+            data = json.dumps(QUEUED)
             db.execute(
                 """INSERT INTO executions
                    (id, item_id, previous_id, version, state_json, created_at, updated_at)
@@ -375,15 +296,16 @@ class OperatorTest(ServerFixture, unittest.TestCase):
             }, candidate, "changes_required; at aaaaaaaaaaaa"),
         ]
         with write_transaction(self.path) as db:
-            insert(db, 9000, Execution(Target.READY, cases[0][0]))
+            insert(db, 9000, {**QUEUED, "target": Target.READY, "stage": cases[0][0]})
             for index, (stage, details, _, _) in enumerate(cases):
                 version = 2 * index + 2
                 if index:
-                    transition(db, 9000, version - 1, Execution(Target.READY, stage))
+                    transition(db, 9000, version - 1, {**QUEUED, "target": Target.READY, "stage": stage})
                 attempt = f"result-attempt-{index}"
                 db.execute("INSERT INTO attempts VALUES (?, ?, ?, ?, ?)",
                            (attempt, identifier(9000), stage, EARLY, LATER))
-                transition(db, 9000, version, Execution(Target.READY, Stage.DEVELOPMENT), attempt=attempt)
+                transition(db, 9000, version, {**QUEUED, "target": Target.READY, "stage": Stage.DEVELOPMENT},
+                           attempt=attempt)
                 db.execute("UPDATE transition_history SET details_json=? WHERE execution_id=? AND version=?",
                            (json.dumps(details), identifier(9000), version))
         route = f"{BOARD}/{identifier(9000)}/timeline"
@@ -406,13 +328,13 @@ class OperatorTest(ServerFixture, unittest.TestCase):
         wait_reason = "Waiting for required checks on " + "a" * 40
         explicit_reason = "Writer recorded why publication must wait"
         with write_transaction(self.path) as db:
-            insert(db, 9000, Execution(Target.READY, Stage.SELF_REVIEW))
+            insert(db, 9000, {**QUEUED, "target": Target.READY, "stage": Stage.SELF_REVIEW})
             for version, stage, reason in (
                 (2, Stage.DELIVERY, None),
                 (3, Stage.PUBLICATION, explicit_reason),
             ):
-                state = Execution(Target.READY, stage, Status.WAITING_FOR_EXTERNAL,
-                                  wait=Wait(wait_reason, "recheck"))
+                state = {**QUEUED, "status": Status.WAITING_FOR_EXTERNAL, "target": Target.READY, "stage": stage,
+                         "wait": {"reason": wait_reason, "trigger": "recheck"}}
                 transition(db, 9000, version, state)
                 details = {"outcome": "succeeded", "candidate": "a" * 40, "reason": reason}
                 db.execute("UPDATE transition_history SET details_json=? WHERE execution_id=? AND version=?",
@@ -440,9 +362,9 @@ class OperatorTest(ServerFixture, unittest.TestCase):
             "credentials": {"token": "PRIVATE CREDENTIAL"}, "lease_token": "PRIVATE LEASE",
         }
         with write_transaction(self.path) as db:
-            insert(db, 9000, Execution(Target.READY, Stage.SELF_REVIEW))
+            insert(db, 9000, {**QUEUED, "target": Target.READY, "stage": Stage.SELF_REVIEW})
             for version in (2, 3):
-                transition(db, 9000, version, Execution(Target.READY, Stage.DEVELOPMENT))
+                transition(db, 9000, version, {**QUEUED, "target": Target.READY, "stage": Stage.DEVELOPMENT})
                 db.execute("UPDATE transition_history SET details_json=? WHERE execution_id=? AND version=?",
                            (json.dumps(details), identifier(9000), version))
                 details["failure_reason"] = "Push rejected: " + cause + " " + "failure " * 200
@@ -458,27 +380,6 @@ class OperatorTest(ServerFixture, unittest.TestCase):
                 self.assertNotIn(secret, reason)
             self.assertIn("; Push rejected: [redacted]", reason)
 
-    def test_deep_queue_pages_seek_to_cursor(self):
-        with connect(self.path, mode="ro") as db:
-            # Interrupt after 2,000 VM instructions. A scan through thousands
-            # of rows before either boundary would exceed this budget.
-            db.set_progress_handler(lambda: 1, 2000)
-            opened = open_page(db, [1, EARLY, identifier(4900)], 3)
-            closed = closed_page(db, [EARLY, identifier(6100)], 3)
-            self.assertEqual([row["id"] for row in opened], list(map(identifier, [4901, 4902, 4903])))
-            self.assertEqual([row["id"] for row in closed], list(map(identifier, [6099, 6098, 6097])))
-        with connect(self.path, mode="ro") as db:
-            db.set_progress_handler(lambda: 1, 200000)
-            rows, cursor = filtered_open_page(
-                db, [1, EARLY, identifier(100)], 3, " AND execution.id = ?", [identifier(4999)],
-            )
-            self.assertEqual(rows, [])
-            self.assertEqual(cursor, [1, EARLY, identifier(2100)])
-            rows, cursor = filtered_open_page(
-                db, [1, EARLY, identifier(4900)], 3, " AND execution.id = ?", [identifier(4999)],
-            )
-            self.assertEqual([row["id"] for row in rows], [identifier(4999)])
-            self.assertIsNone(cursor)
 
     def test_timeline_exposes_prerequisite_blockers_and_clears_after_steering(self):
         upstream = identifier(100001)
@@ -497,9 +398,10 @@ class OperatorTest(ServerFixture, unittest.TestCase):
             "item_id": upstream, "title": "Work 1", "milestone": "report",
             "reason": "Waiting for prerequisite milestone report",
         }])
-        with write_transaction(self.path) as db:
-            steer(db, item["id"], execution["id"],
-                  Steering(expected_version=execution["version"], dependencies=[]))
+        code, changed = self.request(
+            f"/v1/items/{item['id']}/executions/{execution['id']}", OWNER,
+            {"expected_version": execution["version"], "dependencies": []}, method="PATCH")
+        self.assertEqual(code, 200, changed)
         ready = self.page(route)
         self.assertEqual(ready["item"]["blocked_prerequisite_count"], 0)
         self.assertEqual(ready["item"]["wait_reason"], "No live active Captain with pickup authority")
@@ -508,13 +410,13 @@ class OperatorTest(ServerFixture, unittest.TestCase):
 
 
 def observe(db, execution, version, stage, pull, **details):
-    state = replace(Execution(Target.READY, Stage.DEVELOPMENT), stage=stage)
-    data = json.dumps(asdict(state))
+    state = {**QUEUED, "target": Target.READY, "stage": stage}
+    data = json.dumps(state)
     db.execute("UPDATE executions SET version=?, state_json=? WHERE id=?", (version, data, execution))
     details = {"pr_url": "https://github.com/a/b/pull/5", "pull": pull, **details}
     record(db, execution, version, "pr_observation", details, data, LATER)
     item = db.execute("SELECT item_id FROM executions WHERE id=?", (execution,)).fetchone()[0]
-    record_observation(db, item, execution, Observation(
+    record_observation(db, item, execution, dict(
         observed_at=datetime.fromisoformat(LATER) + timedelta(seconds=version),
         target_base="main",
         pr={**pull, "head_ref": item_branch(item), "base_ref": "main", "base_sha": "f" * 40},
@@ -529,18 +431,23 @@ class DashboardTest(ServerFixture, unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.path = Path(temporary.name) / "queue.sqlite3"
         initialize(self.path)
+        self.start_server(self.path)
+        self.assertEqual(self.request("/v1/repositories", OWNER, {
+            "id": "repo", "remote": "https://github.com/a/b.git"})[0], 200)
+        code, item = self.request("/v1/items", OWNER, {
+            "repository_id": "repo", "goal": "Ship it", "target": "ready_for_check_in", "label": "wave-1"})
+        self.assertEqual(code, 201, item)
+        self.execution = item["execution"]["id"]
         with write_transaction(self.path) as db:
-            intake.register(db, "repo", "https://github.com/a/b.git")
-            item = intake.create(db, Intake(repository_id="repo", goal="Ship it", target="ready_for_check_in", label="wave-1"))
-            self.execution = item["execution"]["id"]
             pull = {"number": 5, "state": "open", "draft": True, "merged": False, "head_sha": "a" * 40}
             observe(db, self.execution, 2, Stage.SELF_REVIEW, pull,
                     gate_result={"state": "satisfied", "reasons": []}, duplicate_numbers=[6])
             observe(db, self.execution, 3, Stage.DEVELOPMENT, pull)
             observe(db, self.execution, 4, Stage.SELF_REVIEW, pull,
                     gate_result={"state": "satisfied", "reasons": []}, duplicate_numbers=[6])
-            intake.create(db, Intake(repository_id="repo", goal="Write notes", target="report"))
-        self.start_server(self.path)
+        code, notes = self.request("/v1/items", OWNER, {
+            "repository_id": "repo", "goal": "Write notes", "target": "report"})
+        self.assertEqual(code, 201, notes)
 
     def page(self, url, status=200):
         code, body = self.get(url, OWNER)
@@ -572,7 +479,7 @@ class DashboardTest(ServerFixture, unittest.TestCase):
         rollup = self.page("/v1/operator/groups/wave-1")["rollup"]
         self.assertEqual((rollup["additions"], rollup["deletions"], rollup["size_unknown_count"]), (10, 2, 0))
         with write_transaction(self.path) as db:
-            record_observation(db, row["item_id"], self.execution, Observation(
+            record_observation(db, row["item_id"], self.execution, dict(
                 observed_at=datetime.fromisoformat(LATER) + timedelta(seconds=1),
                 target_base="main",
                 pr={**pull, "head_sha": "a" * 40, "head_ref": item_branch(row["item_id"]),
@@ -581,7 +488,7 @@ class DashboardTest(ServerFixture, unittest.TestCase):
         self.assertEqual(self.row(BOARD)["pr"]["head_sha"], "b" * 40)
         with write_transaction(self.path) as db:
             item = row["item_id"]
-            record_observation(db, item, self.execution, Observation(
+            record_observation(db, item, self.execution, dict(
                 observed_at=datetime.fromisoformat(LATEST),
             ))
         # A writer's transition-history PR claim must never substitute for reconciler facts.
@@ -590,8 +497,10 @@ class DashboardTest(ServerFixture, unittest.TestCase):
         self.assertIsNone(unknown["duplicate_count"])
 
     def test_draft_completion_outcome_is_consistent_across_dashboard_reads(self):
-        draft = PullRequest("https://github.com/a/b/pull/5", Revision("a" * 40, "b" * 40), draft=True)
-        completed = Execution(Target.READY, Stage.DELIVERY, Status.COMPLETED, final_output=draft)
+        draft = {"url": "https://github.com/a/b/pull/5", "revision": {"head": "a" * 40, "base": "b" * 40},
+                 "draft": True}
+        completed = {"status": Status.COMPLETED, "final_output": draft, "target": Target.READY,
+                     "stage": Stage.DELIVERY}
         with write_transaction(self.path) as db:
             transition(db, int(self.execution, 16), 5, completed, datetime.now(UTC).isoformat())
         with connect(self.path, mode="ro") as db:
@@ -629,47 +538,6 @@ class DashboardTest(ServerFixture, unittest.TestCase):
         self.assertEqual(self.request("/v1/operator/groups/missing", OWNER,
                                       headers={"If-None-Match": "*"})[0], 404)
 
-    def test_read_context_is_shared_with_validators_and_304_skips_summary(self):
-        item_id = self.row(BOARD)["item_id"]
-        routes = (BOARD, "/v1/operator/overview", "/v1/operator/groups/wave-1",
-                  "/v1/operator/items/" + item_id)
-        for route in routes:
-            with self.subTest(route=route), ExitStack() as stack:
-                reads = [stack.enter_context(patch.object(module, name, wraps=getattr(module, name)))
-                         for module, name in ((dispatch, "settings"), (dispatch, "first_rework"),
-                                              (operator_api, "availability_reports"), (operator_api.pickup, "active_holds"))]
-                now = datetime.now(UTC)
-                with connect(self.path, mode="ro") as db:
-                    context = operator_api.dispatch_context(db, now)
-                    token = validator(db, now, route, context=context)
-                self.assertEqual([read.call_count for read in reads], [1, 1, 1, 1])
-                for read in reads:
-                    read.reset_mock()
-                stack.enter_context(patch.object(operator_api, "SUMMARY", "INVALID SUMMARY"))
-                with connect(self.path, mode="ro") as db:
-                    self.assertEqual(validator(db, now, route), token)
-                self.assertEqual([read.call_count for read in reads], [1, 1, 1, 1])
-                with urlopen(Request(self.url + route, headers={"Authorization": f"Bearer {OWNER}"})) as response:
-                    go_token = response.headers["ETag"]
-                self.assertEqual(self.request(route, OWNER, headers={"If-None-Match": go_token}), (304, ""))
-
-    def test_retry_expiry_changes_token_and_queue_reason_without_a_write(self):
-        before = datetime.fromisoformat(LATER)
-        with write_transaction(self.path) as db:
-            ready_at = int((before + timedelta(seconds=1)).timestamp() * 1000)
-            db.execute("UPDATE executions SET retry_at=?, ready_since=? WHERE id=?",
-                       (ready_at, ready_at, self.execution))
-        with connect(self.path, mode="ro") as db:
-            first = validator(db, before, BOARD)
-            second = validator(db, before + timedelta(seconds=2), BOARD)
-        self.assertNotEqual(first, second)
-        from operator_fixture import dispatch_context, summary, SUMMARY
-        with connect(self.path, mode="ro") as db:
-            row = db.execute(f"{SUMMARY} WHERE execution.id=?", (self.execution,)).fetchone()
-            context = dispatch_context(db, before)
-        self.assertIn("Retry scheduled", summary(row, before, context)["wait_reason"])
-        self.assertEqual(summary(row, before + timedelta(seconds=2), context)["wait_reason"],
-                         "No live active Captain with pickup authority")
 
     def test_open_rows_always_say_why_without_capacity_inference(self):
         for row in self.page(BOARD)["items"]:
@@ -687,7 +555,7 @@ class DashboardTest(ServerFixture, unittest.TestCase):
 
         queued_rows = self.page(BOARD)["items"]
         selected = next(row for row in queued_rows if row["id"] != self.execution)
-        claimed = claim_stage(self.path, selected["item_id"], "x" * 32, "runner-a")
+        claimed = claim_stage(self, selected["item_id"], "x" * 32, "runner-a")
         rows = self.page(BOARD)["items"]
         running = next(row for row in rows if row["status"] == "running")
         self.assertIsNone(running["next_action"])
@@ -740,7 +608,8 @@ class DashboardTest(ServerFixture, unittest.TestCase):
         self.page("/v1/operator/groups/wave-1", 404)
         with write_transaction(self.path) as db:
             transition(db, int(self.execution, 16), moved["items"][0]["version"] + 1,
-                       replace(QUEUED, status=Status.CANCELLED, final_output=StoredReport("/v1/report")))
+                       {**QUEUED, "status": Status.CANCELLED,
+                        "final_output": {"draft_revision": None, "reference": "/v1/report"}})
         closed = self.page(BOARD + "?kind=closed&label=wave-2&outcome=cancelled&closed_after=2025-01-01T12:00:00Z")
         self.assertEqual([row["id"] for row in closed["items"]], [self.execution])
         self.assertEqual([row["id"] for row in self.page(BOARD + "?kind=closed&outcome=cancelled")["items"]],
@@ -756,8 +625,8 @@ class DashboardTest(ServerFixture, unittest.TestCase):
                 insert(db, number)
                 db.execute("UPDATE work_items SET request_json=json_set(request_json, '$.label', 'wave-1') "
                            "WHERE id=?", (identifier(number + 100000),))
-            transition(db, 23, 2, replace(QUEUED, status=Status.CANCELLED,
-                                         final_output=StoredReport("/v1/report")))
+            transition(db, 23, 2, {**QUEUED, "status": Status.CANCELLED,
+                                   "final_output": {"draft_revision": None, "reference": "/v1/report"}})
         cursor = None
         seen = set()
         totals = {"items": 0, "open": 0, "cancelled": 0}

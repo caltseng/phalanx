@@ -21,7 +21,7 @@ from bisect import bisect_left
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
-from datetime import datetime
+from datetime import UTC, datetime
 import http.client
 import json
 import os
@@ -42,11 +42,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from phalanx import dispatch, intake  # noqa: E402
-from phalanx.dispatch_models import DispatchSettings  # noqa: E402
 from phalanx.intake_models import Intake  # noqa: E402
 from phalanx.store import connect, initialize, write_transaction  # noqa: E402
-from phalanx.transitions import Event, Outcome, Wait  # noqa: E402
+from test_bootstrap import digest  # noqa: E402
+from uuid import uuid4
 
 
 OWNER = "o" * 32
@@ -212,18 +211,19 @@ class Probe:
         started = time.perf_counter()
         initialize(self.path)
         with write_transaction(self.path) as db:
-            for repository in GENERAL + LANES:
-                intake.register(db, repository, f"https://github.com/example/{repository}.git")
-            dispatch.set_dispatch(db, DispatchSettings(
-                paused=False,
-                max_writers=self.writer_capacity, max_building_writers=self.writer_capacity))
+            stamp = datetime.now(UTC).isoformat(timespec="microseconds")
+            db.executemany("INSERT INTO repositories VALUES (?, ?, ?)",
+                           [(repository, f"https://github.com/example/{repository}.git", stamp)
+                            for repository in GENERAL + LANES])
+            db.execute("UPDATE dispatch_settings SET paused=0, max_writers=?, max_building_writers=?",
+                       (self.writer_capacity, self.writer_capacity))
 
         now_ms = int(time.time() * 1000)
         ready, blocked, closed = [], [], []
         for start in range(0, config.executions, 5000):
             with write_transaction(self.path) as db:
                 for index in range(start, min(config.executions, start + 5000)):
-                    item = intake.create(db, Intake(
+                    item = self.seed_item(db, Intake(
                         repository_id=GENERAL[index % len(GENERAL)], goal=f"Backlog item {index}",
                         target="report", priority=self.rng.choice(PRIORITY_NAMES),
                     ))
@@ -246,32 +246,35 @@ class Probe:
                    WHERE id=?""", ((execution,) for execution in closed))
 
         with write_transaction(self.path) as db:
-            upstream = intake.create(db, Intake(repository_id="fanout-source", goal="Shared prerequisite",
+            upstream = self.seed_item(db, Intake(repository_id="fanout-source", goal="Shared prerequisite",
                                                 target="report"))
             self.ids["fanout_upstream"] = upstream["id"]
             for index in range(config.fanout):
-                intake.create(db, Intake(
+                self.seed_item(db, Intake(
                     repository_id="fanout", goal=f"Fan-out dependent {index}", target="report",
                     dependencies=[{"upstream_id": upstream["id"], "milestone": "report"}],
                 ))
-            prerequisite = intake.create(db, Intake(repository_id="prereq", goal="Blocked prerequisite",
+            prerequisite = self.seed_item(db, Intake(repository_id="prereq", goal="Blocked prerequisite",
                                                     target="report"))
-            row, state = self.current(db, prerequisite)
-            claim = intake.claim_attempt(db, row, state, writer_id="seed-prereq")
-            row, state = intake.check_current(db, prerequisite["id"], row["id"], row["version"] + 1)
             question = {"prompt": "Which source should the report cite?", "handoff": "Seeded question"}
-            intake.apply(db, row, state, Event.RESULT, details={"question": question},
-                         attempt_id=claim["attempt_id"], outcome=Outcome.NEEDS_INPUT,
-                         wait=Wait(question["prompt"], "owner reply"))
+            execution = prerequisite["execution"]["id"]
+            state = json.loads(db.execute("SELECT state_json FROM executions WHERE id=?",
+                                          (execution,)).fetchone()[0])
+            state.update(status="waiting_for_input", wait={"reason": question["prompt"], "trigger": "owner reply"})
+            data = json.dumps(state)
+            db.execute("UPDATE executions SET version=2, state_json=?, ready_since=NULL WHERE id=?",
+                       (data, execution))
+            db.execute("INSERT INTO transition_history VALUES (?, 2, NULL, 'result', ?, ?, ?)",
+                       (execution, json.dumps({"outcome": "needs_input", "question": question}), data, stamp))
             self.ids["prerequisite"] = prerequisite["id"]
-            self.ids["dependent"] = intake.create(db, Intake(
+            self.ids["dependent"] = self.seed_item(db, Intake(
                 repository_id="dependent", goal="Waits on the blocked prerequisite", target="report",
                 priority="urgent", dependencies=[{"upstream_id": prerequisite["id"], "milestone": "report"}],
             ))["id"]
-            self.ids["throttled"] = [intake.create(db, Intake(
+            self.ids["throttled"] = [self.seed_item(db, Intake(
                 repository_id="throttle", goal=f"Throttled provider call {index}", target="report",
             ))["id"] for index in range(config.throttled)]
-            self.ids["interrupted"] = intake.create(db, Intake(
+            self.ids["interrupted"] = self.seed_item(db, Intake(
                 repository_id="interrupt", goal="Worker interrupted in review", target="report",
             ))["id"]
         with connect(self.path, mode="ro") as db:
@@ -281,9 +284,28 @@ class Probe:
                                 "database_mib": round(self.path.stat().st_size / 2**20, 1)}
 
     @staticmethod
-    def current(db, item):
-        execution = item["execution"]
-        return intake.check_current(db, item["id"], execution["id"], execution["version"])
+    def seed_item(db, payload):
+        """Bulk workload rows only; real transitions run through the Go server."""
+        item, execution = uuid4().hex, uuid4().hex
+        stamp = datetime.now(UTC).isoformat(timespec="microseconds")
+        request = payload.model_dump(mode="json", exclude={"dependencies"})
+        state = {"target": "report", "stage": "report_drafting", "status": "queued",
+                 "final_output": None, "publication_mode": "ready"}
+        data = json.dumps(state)
+        db.execute("INSERT INTO work_items VALUES (?, ?, ?, ?)",
+                   (item, payload.repository_id, json.dumps(request), stamp))
+        db.execute("""INSERT INTO executions
+            (id, item_id, version, state_json, created_at, updated_at,
+             queue_repository, queue_priority, ready_since, dependency_wait_json)
+            VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?)""",
+                   (execution, item, data, stamp, stamp, payload.repository_id,
+                    PRIORITY_NAMES.index(payload.priority), int(time.time() * 1000),
+                    "[]" if payload.dependencies else None))
+        db.execute("INSERT INTO transition_history VALUES (?, 1, NULL, 'intake', '{}', ?, ?)",
+                   (execution, data, stamp))
+        db.executemany("INSERT INTO work_dependencies VALUES (?, ?, ?)",
+                       [(item, link.upstream_id, link.milestone) for link in payload.dependencies])
+        return {"id": item, "execution": {"id": execution}}
 
     def captain_names(self):
         return [f"captain-{index}" for index in range(self.config.captains)]
@@ -401,7 +423,7 @@ class Probe:
             status, binding = client.call(
                 label, "POST", f"/v1/items/{item_id}/executions/{execution_id}/writer", RUNNER,
                 {"expected_version": selected["version"], "captain_id": captain["id"],
-                 "runtime": "synthetic", "nonce": token_urlsafe(16), "token_digest": intake.digest(token)},
+                 "runtime": "synthetic", "nonce": token_urlsafe(16), "token_digest": digest(token)},
             )
             if status == 409:
                 with self.lock:
@@ -700,7 +722,7 @@ class Probe:
             f"/v1/items/{item_id}/executions/{previous['id']}/writer", RUNNER,
             {"expected_version": previous["version"], "captain_id": self.captains[runner]["id"],
              "runtime": "synthetic", "nonce": token_urlsafe(16),
-             "token_digest": intake.digest(replacement_token),
+             "token_digest": digest(replacement_token),
              "replaces": previous["writer"]["id"], "replaced_stopped": True},
         )
         if status != 200 or recovered["state"]["status"] != "running":

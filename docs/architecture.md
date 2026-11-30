@@ -17,8 +17,12 @@ The [native Go server](../server/README.md) implements the public
 HTTP/application/schema26 SQLite families with native Go regression vectors.
 Its [versioned entrypoint and existing launch adapter](go-server-release.md) are the
 repository default, not proof of any installation's live engine/revision.
-Python clients, reconciler, admin and shared domain/model/schema dependencies
-remain supported; see the [runtime decision](python-server-deprecation.md).
+Python clients, reconciler, offline admin, request models, lifecycle vocabulary
+and the canonical SQLite schema remain supported; see the
+[runtime decision](python-server-deprecation.md). The retired Python server-domain
+implementation is deleted: lifecycle decisions, flags, pickup and operator
+projections exist only in Go. HTTP test fixtures call the real Go server;
+bulk load and historical-state fixtures use plain SQL, not a Python state machine.
 Historical immutable-source/raw-wire/current-data evidence and
 [owner-approved named transport limits](archive/http-server-migration.md#411-separately-approved-named-transport-changes)
 remain separate from exact-head review, required CI and installation adoption.
