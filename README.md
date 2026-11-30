@@ -86,11 +86,10 @@ results and recovery information. Every closed execution records a verified PR o
 
 ## Quickstart: new install
 
-The packaged **Go HTTP server is the only supported HTTP runtime**. The Python HTTP
-implementation has been [removed](docs/python-server-deprecation.md); rollback uses a
-verified previous Go package on current compatible data, never an old data snapshot.
-Python CLI, Captain/writer clients, reconciler and server-host admin remain supported;
-Scribe assets are unchanged. Repository defaults do not change any live installation.
+Use the packaged **Go HTTP server** with the Python CLI, Captain/writer clients,
+reconciler and offline server-host admin. Follow the [release procedure](docs/go-server-release.md)
+for operator-owned upgrades and current-data rollback; repository changes do not
+change a live installation.
 
 Use CPython 3.12 or later (3.14 for deployment/admin), Git, a verified
 [Go server package](docs/go-server-release.md), and a runtime with native visible
@@ -169,8 +168,7 @@ checks and shared fixtures, use [Develop Phalanx](docs/development.md).
 - [Writer operations](docs/writer-operations.md): publication, validation flags and delivery.
 - [Recovery](docs/recovery.md): writer replacement, troubleshooting, backup and restore.
 - [Architecture](docs/architecture.md): implementation map and ownership diagrams.
-- [Python HTTP retirement](docs/python-server-deprecation.md): reviewed parity findings, retained Python scope, replacement vectors and archived-package rollback.
-- [HTTP server migration](docs/http-server-migration.md): historical proposal/decision evidence and current implementation pointer; not a live-deployment receipt.
+- [HTTP runtime decision](docs/python-server-deprecation.md): supported components and archived migration history.
 - [API reference](docs/api.md): routes, scoped attempts and correlated timelines.
 - [Develop Phalanx](docs/development.md): tests, CI, fixtures and transactions.
 - [Validation policy](docs/validation-policy.md): trusted local checks and required GitHub checks.

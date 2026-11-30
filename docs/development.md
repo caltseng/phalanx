@@ -22,7 +22,6 @@ executable. Native Go foundation checks run on all three platforms; the separate
 runtime-safety job exercises Windows packaging and isolated Task Scheduler ownership.
 The required `Tests` aggregate passes only when all seven Python shards, the probe,
 all three foundation jobs and the Windows runtime-safety job pass.
-The retired Python differential harness is not provisioned or run.
 
 `python tests/shard.py INDEX COUNT` discovers the full suite, sorts by test ID, and
 assigns tests round-robin using a one-based shard index. Every test, including new
@@ -93,11 +92,6 @@ and isolated Windows Task Scheduler supervision. `server/release.py` verifies pa
 bytes/identity and reuses maintained Go-backed bootstrap/deployment/contract/Scribe tests.
 Cross-platform native tests cover OS locks and production header boundaries; Unix
 race checks and the complete Python client/admin suite remain required CI.
-No historical source exports, oracle interpreter, conformance lock or Python rollback
-are required. The retired harness and goldens remain available in Git history;
-native receipt/validation/role/asset vectors remain executable Go tests.
-Historical [parity evidence](python-server-deprecation.md#reviewed-parity-evidence)
-is not a current deployment or previous-version rollback certificate.
 
 Native replacement coverage is maintained in executable Go tests, not only an inventory:
 
@@ -124,8 +118,8 @@ Python clients, models, admin/schema/backup and synthetic domain fixtures remain
 `tests/operator_fixture.py` retains only offline expected projections, not routes,
 request/response framework classes, application startup or a server. Mixed domain
 modules retain the helpers consumed by fixture seeding and assertions, with their
-HTTP imports/decorators removed. Historical P0/D0 evidence remains in Git history
-and `server/COMPATIBILITY.md`, not a runnable Python server or release dependency.
+HTTP imports/decorators removed. Historical P0/D0 evidence is in the
+[migration archive](archive/README.md), not a release dependency.
 
 Follow [AGENTS.md](../AGENTS.md) and decision 67 before adding schema changes; do not
 add migrations or compatibility machinery without authorization. `store.initialize`
