@@ -1,3 +1,4 @@
+from contextlib import closing
 from hashlib import sha256
 from pathlib import Path
 import runpy
@@ -19,7 +20,7 @@ class SchemaTest(unittest.TestCase):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "python.sqlite3"
             initialize(path)
-            with connect(path) as python, sqlite3.connect(":memory:") as go:
+            with connect(path) as python, closing(sqlite3.connect(":memory:")) as go:
                 go.executescript(schema.read_text(encoding="utf-8"))
                 query = "SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name"
                 self.assertEqual([tuple(row) for row in python.execute(query)],
