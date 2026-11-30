@@ -422,6 +422,10 @@ lifetime, reinforcement, recovery and handoff rules.
 
 The [forwarding prompt](../phalanx/prompts/forwarding.md) owns routing, provenance,
 display naming and retirement. Captain startup owns [dashboard handling](../phalanx/prompts/captain.md#first-wake).
+For request-specific authority gaps and failed forwarding, apply the Captain's
+[authority policy](../phalanx/prompts/captain.md#authority-and-shift-lifetime):
+pending requests do not suspend unrelated authorized coordination or existing wakes.
+Captain-wide authority and safety stops remain binding.
 The API derives `dashboard_url` from the configured base plus `/operator/`, including host,
 port and path. `shift current` resolves across all Captain history, not just recent rows.
 
@@ -435,5 +439,12 @@ explicitly relay the changed section
 verbatim from `shift prompt forwarding` to retained Captain/keeper chats via supported messaging.
 Do not claim that merge/deployment updated those chats or that the relay was delivered without
 runtime evidence. This item does not itself grant authority to edit unrelated retained chats.
+
+For this request-continuity instruction update, record source check-in (PR/merge revision),
+installed-client prompt revision and retained-conversation receipt/read evidence separately.
+Prompt composition/reinforcement uses the installed client; source merge alone refreshes neither
+installation nor running conversations. Follow the existing
+[adoption boundary](deployment.md#coordination-policy-adoption-boundary), without private charter
+edits or unrelated service changes.
 
 Watch the run on the [operator board](work-items.md#operator-work-board), which shows each item's writer, the live Captains and the flags. `GET /v1/captains` and `GET /v1/flags` return the same data.
