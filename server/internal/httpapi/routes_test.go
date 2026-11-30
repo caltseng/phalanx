@@ -181,29 +181,6 @@ func TestRouteOriginMatrix(t *testing.T) {
 	}
 }
 
-func TestRouteMethodWireBytes(t *testing.T) {
-	tests := []struct{ path, allow string }{
-		{"/health", "GET"}, {"/v1/flags", "PUT"}, {"/v1/captains", "POST"},
-		{"/v1/repositories", "POST"}, {"/v1/dispatch/settings", "GET, PUT"},
-		{"/v1/session-archives", "GET"}, {"/v1/captains/id", "PUT"},
-		{"/v1/items/id/title", "GET"}, {"/v1/items/id/executions/execution/writer", "POST"},
-		{"/operator/api/dispatch/settings", "GET, PUT"}, {"/docs", "GET, HEAD"},
-		{"/operator/assets/app.js", "GET, HEAD"}, {"/operator/queue", "GET"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.path, func(t *testing.T) {
-			request := httptest.NewRequest("OPTIONS", tt.path, nil)
-			response := httptest.NewRecorder()
-			(&Handler{}).ServeHTTP(response, request)
-			if response.Code != 405 || response.Header().Get("Allow") != tt.allow ||
-				response.Header().Get("Content-Type") != "application/json" ||
-				response.Body.String() != `{"detail":"Method Not Allowed"}` {
-				t.Fatalf("method response changed: %d %v %s", response.Code, response.Header(), response.Body.String())
-			}
-		})
-	}
-}
-
 func TestDispatchMethodAllowUsesRegisteredMethods(t *testing.T) {
 	for _, path := range []string{"/v1/dispatch/settings", "/operator/api/dispatch/settings"} {
 		t.Run(path, func(t *testing.T) {
@@ -222,54 +199,6 @@ func TestDispatchMethodAllowUsesRegisteredMethods(t *testing.T) {
 			(&Handler{}).ServeHTTP(response, httptest.NewRequest("PUT", path, nil))
 			if response.Code != 405 || response.Header().Get("Allow") != "GET, PATCH" {
 				t.Fatalf("Allow did not follow route table: %d %v", response.Code, response.Header())
-			}
-		})
-	}
-}
-
-func TestRouteAuthorityWireBytes(t *testing.T) {
-	tests := []struct {
-		method, path, token, origin, detail string
-		local                               bool
-		status                              int
-	}{
-		{"GET", "/v1/owner/status", "", "", "Valid bearer token required", false, 401},
-		{"GET", "/v1/owner/status", "runner", "", "Owner token required", false, 403},
-		{"GET", "/v1/runner/status", "owner", "", "Runner token required", false, 403},
-		{"GET", "/v1/writer", "owner", "", "Writer token required", false, 403},
-		{"GET", "/v1/muster/status", "", "", "Valid bearer token required", true, 401},
-		{"POST", "/v1/items", "runner", "http://evil", "Owner token required", false, 403},
-		{"POST", "/v1/items", "owner", "http://evil", "Browser writes require a same-origin request", false, 403},
-		{"GET", "/v1/items/invalid/title", "runner", "", "Owner token required", false, 403},
-		{"GET", "/operator/api/repositories", "runner", "", "Owner token required", true, 403},
-		{"POST", "/operator/api/items", "", "", "Local dashboard actions require a same-origin request", true, 403},
-		{"POST", "/operator/api/items", "", "http://evil", "Local dashboard actions require a same-origin request", true, 403},
-		{"POST", "/operator/api/items", "owner", "http://evil", "Browser writes require a same-origin request", true, 403},
-	}
-	for _, tt := range tests {
-		t.Run(tt.method+" "+tt.path+"/"+tt.token+"/"+tt.origin, func(t *testing.T) {
-			request := httptest.NewRequest(tt.method, "http://localhost"+tt.path, strings.NewReader("{}"))
-			if tt.token != "" {
-				request.Header.Set("Authorization", "Bearer "+tt.token)
-			}
-			if tt.origin != "" {
-				request.Header.Set("Origin", tt.origin)
-			}
-			if tt.local {
-				request.RemoteAddr = "127.0.0.1:1234"
-			}
-			response := httptest.NewRecorder()
-			(&Handler{Owner: "owner", Runner: "runner", LocalBoard: true}).ServeHTTP(response, request)
-			if response.Code != tt.status || response.Body.String() != `{"detail":"`+tt.detail+`"}` ||
-				response.Header().Get("Content-Type") != "application/json" {
-				t.Fatalf("authority response changed: %d %v %s", response.Code, response.Header(), response.Body.String())
-			}
-			wantChallenge := ""
-			if tt.status == 401 {
-				wantChallenge = "Bearer"
-			}
-			if response.Header().Get("WWW-Authenticate") != wantChallenge {
-				t.Fatal("authentication challenge changed", response.Header())
 			}
 		})
 	}

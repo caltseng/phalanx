@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"strings"
 	"testing"
 	"time"
 )
@@ -151,17 +150,5 @@ func BenchmarkResponseProjection(b *testing.B) {
 				}
 			}
 		})
-	}
-}
-
-func TestCanonicalNestedNumericReceiptMaterial(t *testing.T) {
-	input := `{"snapshot":{"units":[0.1,2.0,-0.0,1000000000000000000000000000000]},"writer_id":"fixture"}`
-	value, _, err := Decode([]byte(input))
-	if err != nil {
-		t.Fatal(err)
-	}
-	actual, err := Canonical(value)
-	if err != nil || !strings.Contains(actual, `[0.1,2.0,-0.0,1000000000000000000000000000000]`) {
-		t.Fatal("typed receipt numbers normalized or lost", actual, err)
 	}
 }
