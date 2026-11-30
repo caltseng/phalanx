@@ -193,7 +193,7 @@ Eligible sessions must be natively ended/stopped, not merely idle/waiting/stale/
 writers need `completed`, `failed` or `cancelled` executions, or ended abandoned/replaced bindings
 with confirmed native stop; Captains need `ended`, no `open_intents`, zero `cleanup_pending` and a
 registered successor or recorded charter stop. Stale alone is not a clean handoff.
-Preserve work before including your ended/stopped helpers.
+Preserve work before including all your ended/stopped helpers.
 Do not stop a still-running terminal writer merely to archive it.
 
 1. Verify native creator, session state and workspace removal scope. Immediately run
