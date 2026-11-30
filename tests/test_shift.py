@@ -404,7 +404,7 @@ class CharterTest(unittest.TestCase):
               mock.patch.object(shift, "APIClient"),
               mock.patch.object(shift, "status", return_value={"items": []}),
               mock.patch("builtins.print") as output):
-            shift.run_shift(Namespace(shift_command="status", config="shift.json", captain=None))
+            shift.run_shift(Namespace(shift_command="status", config="shift.json", home=None, captain=None))
         self.assertEqual(json.loads(output.call_args.args[0]),
                          {"items": [], "dashboard_url": "https://muster.example.test:8443/team/operator/"})
 
@@ -419,6 +419,32 @@ class CharterTest(unittest.TestCase):
               mock.patch("phalanx.issue_scout_client.scout", return_value={"state": "disabled"})):
             result = shift.wake(api, charter, "captain", config=self.config)
         self.assertEqual(result["shift"]["handoff_due"], ["shift age reached 24 h"])
+
+    def test_owner_dispatch_prints_once_and_quotes_complete_path_segments(self):
+        identifier = "part/ %?#"
+        encoded = "part%2F%20%25%3F%23"
+        for arguments, route in (
+                (["inspect", identifier], f"/v1/items/{encoded}"),
+                (["reply", identifier, identifier, "answer", "--version", "3", "--key", "reply"],
+                 f"/v1/items/{encoded}/executions/{encoded}/reply"),
+                (["cancel", identifier, "--reason", "stop"],
+                 f"/v1/items/{encoded}/executions/{encoded}/cancel"),
+                (["inbox", "--limit", "2", "--after-id", identifier],
+                 "/v1/owner/inbox?limit=2&after_time=&after_id=part%2F+%25%3F%23"),
+                (["register", "repo", "https://example.test/repo"], "/v1/repositories"),
+                (["intake", "repo", "goal", "--after", "upstream:report"], "/v1/items")):
+            response = {"execution": {"id": identifier, "version": 3}}
+            with (self.subTest(command=arguments[0]), mock.patch("phalanx.__main__.APIClient") as client):
+                client.return_value.call.return_value = response
+                result = run_cli(arguments, env={"PHALANX_OWNER_TOKEN": OWNER})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout), response)
+                self.assertEqual(client.return_value.call.call_args.args[0], route)
+                if arguments[0] == "cancel":
+                    self.assertEqual(client.return_value.call.call_args.kwargs["key"], f"cancel-{identifier}-3")
+                if arguments[0] == "intake":
+                    self.assertEqual(client.return_value.call.call_args.kwargs["body"]["dependencies"],
+                                     [{"upstream_id": "upstream", "milestone": "report"}])
 
 
 class ShiftFixture(ServerFixture):
@@ -470,6 +496,47 @@ class ShiftFixture(ServerFixture):
 
 
 class ShiftTest(ShiftFixture, unittest.TestCase):
+    def test_wake_reads_captain_once_and_reuses_successful_readiness_probes(self):
+        captain = shift.start(self.api, self.charter, "cached-captain")["captain"]["id"]
+        api = mock.Mock(wraps=self.api)
+        with mock.patch("phalanx.git.subprocess.Popen", wraps=subprocess.Popen) as processes:
+            shift.wake(api, self.charter, captain, config=self.config)
+            self.assertEqual(processes.call_count, 2)
+            processes.reset_mock()
+            api.reset_mock()
+            shift.wake(api, self.charter, captain, config=self.config)
+            processes.assert_not_called()
+        reads = [call.args[0] for call in api.call_args_list
+                 if call.kwargs.get("body") is None and call.kwargs.get("method", "GET") == "GET"]
+        self.assertEqual(reads.count(f"/v1/captains/{captain}"), 1)
+        self.assertNotIn("/v1/repositories", reads)
+        changed = {**self.config, "worktrees": str(Path(self.config["worktrees"]) / "changed")}
+        with mock.patch("phalanx.git.subprocess.Popen", wraps=subprocess.Popen) as processes:
+            shift.heartbeat(api, self.charter, captain, config=changed)
+            self.assertEqual(processes.call_count, 2)
+        # A cache hit for readiness must not bypass live verification before writing a workspace.
+        checkout = Path(self.config["repositories"]["repo"]["checkout"])
+        git(checkout, "remote", "set-url", "origin", "https://example.test/wrong")
+        with self.assertRaisesRegex(workspaces.WorkspaceError, "does not match"):
+            shift.launch(api, self.config, self.charter, captain, self.item()["id"])
+
+    def test_failed_readiness_and_missing_registration_are_retried(self):
+        captain = shift.start(self.api, self.charter, "retry-captain")["captain"]["id"]
+        checkout = Path(self.config["repositories"]["repo"]["checkout"])
+        remote = workspaces.git(checkout, "remote", "get-url", "origin").strip()
+        git(checkout, "remote", "set-url", "origin", "https://example.test/wrong")
+        first = shift.heartbeat(self.api, self.charter, captain, config=self.config)
+        self.assertIn("Checkout blocked:", first["captain"]["pickup"]["repositories"]["repo"])
+        git(checkout, "remote", "set-url", "origin", remote)
+        recovered = shift.heartbeat(self.api, self.charter, captain, config=self.config)
+        self.assertIsNone(recovered["captain"]["pickup"]["repositories"]["repo"])
+        charter = {**self.charter, "repositories": ["new"]}
+        config = {**self.config, "repositories": {"new": self.config["repositories"]["repo"]}}
+        first = shift.pickup_scope(self.api, charter, config)
+        self.assertIn("not registered", first["repositories"]["new"])
+        self.api("/v1/repositories", body={"id": "new", "remote": remote})
+        self.assertIsNone(shift.pickup_scope(self.api, charter, config)["repositories"]["new"])
+
     def test_normal_intake_enters_real_captain_discovery_without_named_charter_ids(self):
         captain = shift.start(self.api, self.charter, "intake-captain", config=self.config)["captain"]["id"]
         item = self.item()
@@ -477,8 +544,8 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         status = shift.status(self.api, self.charter, captain)
         self.assertEqual(status["pickup_candidates"], [item["id"]])
         self.assertTrue(status["items"][0]["pickup"]["eligible"])
-        self.assertEqual(status["excluded_items"][0]["pickup"]["code"], "out_of_scope")
-        self.assertIn("other", status["excluded_items"][0]["wait_reason"])
+        self.assertEqual(status["excluded_items"], 1)
+        self.assertEqual(status["out_of_scope_open_items"], 1)
         board = self.api(f"/v1/operator/items/{item['id']}")["item"]
         self.assertEqual(board["pickup"], status["items"][0]["pickup"])
         self.assertEqual(board["next_action"], "Next to run: a Captain dispatches a writer")
@@ -616,7 +683,7 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         item = self.item()
         self.item("other")
 
-        with mock.patch("phalanx.workspaces._git", wraps=workspaces._git) as calls:
+        with mock.patch("phalanx.workspaces.git", wraps=workspaces.git) as calls:
             launched = shift.launch(self.api, self.config, self.charter, captain, item["id"])
         checkout = Path(self.config["repositories"]["repo"]["checkout"]).resolve()
         checkout_calls = [call.args[1:] for call in calls.call_args_list if call.args[0] == checkout]
@@ -1538,10 +1605,10 @@ class ShiftArchiveTest(ShiftFixture, unittest.TestCase):
         self.assertIn("not pushed to origin/main", checked["reason"])
         self.assertEqual(self.api("/v1/session-archives?session_id=worker")["record"]["outcome"], "blocked")
         checkout = Path(self.config["repositories"]["repo"]["checkout"])
-        stale_base = shift._git(worktree, "rev-parse", "refs/remotes/origin/main").strip()
-        git(checkout, "push", "-q", "origin", f"{shift._git(worktree, 'rev-parse', 'HEAD').strip()}:main")
+        stale_base = shift.git(worktree, "rev-parse", "refs/remotes/origin/main").strip()
+        git(checkout, "push", "-q", "origin", f"{shift.git(worktree, 'rev-parse', 'HEAD').strip()}:main")
         git(worktree, "update-ref", "refs/remotes/origin/main", stale_base)
-        self.assertTrue(shift._git(worktree, "rev-list", "HEAD", "--not", "refs/remotes/origin/main").strip())
+        self.assertTrue(shift.git(worktree, "rev-list", "HEAD", "--not", "refs/remotes/origin/main").strip())
         checked = self.check_archive(item)
         self.assertTrue(checked["can_archive"], checked)
         shift.archive_result(self.api, "worker", "archived", "Creator archived after retry", "creator")
@@ -1574,7 +1641,7 @@ class ShiftArchiveTest(ShiftFixture, unittest.TestCase):
 
     def test_archive_remote_lookup_and_fetch_failures_block(self):
         _, item, _ = self.ended_writer(push=False)
-        original_git = shift._git
+        original_git = shift.git
         for operation in ("ls-remote", "fetch"):
             with self.subTest(operation=operation):
                 def failing_git(path, *args):
@@ -1582,7 +1649,7 @@ class ShiftArchiveTest(ShiftFixture, unittest.TestCase):
                         raise shift.WorkspaceError(f"Git {operation} failed: temporary network failure")
                     return original_git(path, *args)
 
-                with mock.patch.object(shift, "_git", side_effect=failing_git):
+                with mock.patch.object(shift, "git", side_effect=failing_git):
                     checked = self.check_archive(item)
                 self.assertFalse(checked["can_archive"])
                 self.assertIn(f"Git {operation} failed: temporary network failure", checked["reason"])
@@ -1593,7 +1660,7 @@ class ShiftArchiveTest(ShiftFixture, unittest.TestCase):
         self.assertTrue(self.check_archive(item)["can_archive"])
         shift.archive_result(self.api, "worker", "refused", "Only the creator may archive", "creator")
         shift.heartbeat(self.api, self.charter, captain, state="ended", sessions=[])
-        with mock.patch.object(shift, "_git", side_effect=AssertionError("Must not retry")):
+        with mock.patch.object(shift, "git", side_effect=AssertionError("Must not retry")):
             checked = self.check_archive(item)
         self.assertFalse(checked["can_archive"])
         self.assertEqual((checked["outcome"], checked["reason"]),

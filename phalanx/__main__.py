@@ -2,9 +2,9 @@ import argparse
 import os
 from pathlib import Path
 import sqlite3
-from urllib.parse import quote, urlencode
+from urllib.parse import urlencode
 
-from .api_client import APIClient
+from .api_client import APIClient, quote_segment
 from .deployment import add_deploy_command, run_deploy
 from .github import GitHubError
 from .issue_intake import ingest_issue
@@ -30,7 +30,7 @@ def prerequisite(value):
     return {"upstream_id": upstream, "milestone": milestone or "checked_in"}
 
 
-def main() -> None:
+def build_parser():
     parser = argparse.ArgumentParser(prog="python -m phalanx")
     parser.add_argument("--api-url", default=os.environ.get("PHALANX_API_URL", "http://127.0.0.1:8000"))
     commands = parser.add_subparsers(dest="command", required=True)
@@ -102,90 +102,82 @@ def main() -> None:
     add_shift_command(commands)
     add_muster_command(commands)
     add_deploy_command(commands)
+    return parser
+
+
+def _run_server(args):
+    from .server_admin import run_server_command
+    run_server_command(args)
+
+
+def _run_onboard(args):
+    from .onboarding import onboard
+    return onboard(
+        args.config, args.state, args.repository, remote=args.remote, checkout=args.checkout,
+        base_branch=args.base_branch, project_id=args.project_id, host_id=args.host_id,
+        owner_token=os.environ.get("PHALANX_OWNER_TOKEN"),
+        runner_token=os.environ.get("PHALANX_RUNNER_TOKEN"),
+        github_token=os.environ.get("PHALANX_GITHUB_TOKEN"),
+    )
+
+
+OWNER_COMMANDS = ("register", "intake", "ingest-issue", "inbox", "reply", "cancel", "inspect")
+
+
+def _run_owner(args):
+    token = os.environ.get("PHALANX_OWNER_TOKEN")
+    if not token:
+        raise ValueError("PHALANX_OWNER_TOKEN is required for this command")
+    api = APIClient(args.api_url, token, timeout=10).call
+    if args.command == "register":
+        return api("/v1/repositories", body={"id": args.repository, "remote": args.remote})
+    if args.command == "intake":
+        body = {"repository_id": args.repository, "goal": args.goal, "target": args.target,
+                "context_links": args.context, "acceptance_criteria": args.accept,
+                "priority": args.priority, "publication_mode": args.publication_mode}
+        if args.after:
+            body["dependencies"] = args.after
+        if args.label is not None:
+            body["label"] = args.label
+        return api("/v1/items", key=args.key, body=body)
+    if args.command == "ingest-issue":
+        return ingest_issue(api, args.repository, args.number, args.target,
+                            key=args.key, publication_mode=args.publication_mode)
+    if args.command == "inbox":
+        query = {"limit": args.limit, "after_time": args.after_time}
+        if args.after_id:
+            query["after_id"] = args.after_id
+        return api("/v1/owner/inbox?" + urlencode(query))
+    item = quote_segment(args.item_id)
+    if args.command == "reply":
+        return api(f"/v1/items/{item}/executions/{quote_segment(args.execution_id)}/reply", key=args.key,
+                   body={"expected_version": args.version, "answer": args.answer, "answered_by": args.answered_by})
+    if args.command == "cancel":
+        execution = api(f"/v1/items/{item}")["execution"]
+        # Bind retries to the observed version, never a later execution.
+        return api(f"/v1/items/{item}/executions/{quote_segment(execution['id'])}/cancel",
+                   key=f"cancel-{execution['id']}-{execution['version']}",
+                   body={"expected_version": execution["version"], "reason": args.reason})
+    return api(f"/v1/items/{item}")
+
+
+def main() -> None:
+    parser = build_parser()
     args = parser.parse_args()
+    handlers = {
+        "deploy": run_deploy, "server": _run_server, "onboard": _run_onboard,
+        "work": run_work, "reconcile": run_reconcile, "shift": run_shift, "muster": run_muster,
+        **dict.fromkeys(OWNER_COMMANDS, _run_owner),
+    }
     try:
-        if args.command in {"register", "intake", "ingest-issue", "inbox", "reply", "cancel", "inspect"}:
-            token = os.environ.get("PHALANX_OWNER_TOKEN")
-            if not token:
-                raise ValueError("PHALANX_OWNER_TOKEN is required for this command")
-            api = APIClient(args.api_url, token, timeout=10).call
-        if args.command == "deploy":
-            code = run_deploy(args)
-            if code:
-                parser.exit(code)
-        elif args.command == "server":
-            from .server_admin import run_server_command
-
-            run_server_command(args)
-        elif args.command == "onboard":
-            from .onboarding import onboard as run_onboard
-
-            result = run_onboard(
-                args.config, args.state, args.repository, remote=args.remote, checkout=args.checkout,
-                base_branch=args.base_branch, project_id=args.project_id, host_id=args.host_id,
-                owner_token=os.environ.get("PHALANX_OWNER_TOKEN"),
-                runner_token=os.environ.get("PHALANX_RUNNER_TOKEN"),
-                github_token=os.environ.get("PHALANX_GITHUB_TOKEN"),
-            )
+        result = handlers[args.command](args)
+        if args.command in {"deploy", "reconcile"}:
+            if result:
+                parser.exit(result if args.command == "deploy" else 1)
+        elif args.command in {*OWNER_COMMANDS, "onboard"}:
             print_json(result)
-            if not result["complete"]:
-                raise SystemExit(1)
-        elif args.command == "work":
-            run_work(args)
-        elif args.command == "reconcile":
-            if run_reconcile(args):
+            if args.command == "onboard" and not result["complete"]:
                 parser.exit(1)
-        elif args.command == "shift":
-            run_shift(args)
-        elif args.command == "muster":
-            run_muster(args)
-        elif args.command == "register":
-            result = api("/v1/repositories",
-                         body={"id": args.repository, "remote": args.remote})
-            print_json(result)
-        elif args.command == "intake":
-            body = {"repository_id": args.repository, "goal": args.goal, "target": args.target,
-                    "context_links": args.context, "acceptance_criteria": args.accept,
-                    "priority": args.priority, "publication_mode": args.publication_mode}
-            if args.after:
-                body["dependencies"] = args.after
-            if args.label is not None:
-                body["label"] = args.label
-            result = api("/v1/items", key=args.key, body=body)
-            print_json(result)
-        elif args.command == "ingest-issue":
-            result = ingest_issue(api, args.repository, args.number,
-                                  args.target, key=args.key, publication_mode=args.publication_mode)
-            print_json(result)
-        elif args.command == "inbox":
-            query = {"limit": args.limit, "after_time": args.after_time}
-            if args.after_id:
-                query["after_id"] = args.after_id
-            result = api("/v1/owner/inbox?" + urlencode(query))
-            print_json(result)
-        elif args.command == "reply":
-            item = quote(args.item_id, safe="")
-            execution = quote(args.execution_id, safe="")
-            result = api(
-                f"/v1/items/{item}/executions/{execution}/reply", key=args.key,
-                body={"expected_version": args.version, "answer": args.answer,
-                      "answered_by": args.answered_by},
-            )
-            print_json(result)
-        elif args.command == "cancel":
-            item = quote(args.item_id, safe="")
-            execution = api(f"/v1/items/{item}")["execution"]
-            # The key is bound to the version read, so a retried request is idempotent and a
-            # retry after the state moved fails visibly on the stale version instead.
-            result = api(
-                f"/v1/items/{item}/executions/{quote(execution['id'], safe='')}/cancel",
-                key=f"cancel-{execution['id']}-{execution['version']}",
-                body={"expected_version": execution["version"], "reason": args.reason},
-            )
-            print_json(result)
-        else:
-            result = api(f"/v1/items/{quote(args.item_id, safe='')}")
-            print_json(result)
     except (OSError, ValueError, sqlite3.Error, WorkspaceError, GitHubError,
             ReconcilerError) as error:
         parser.exit(1, f"phalanx: {error}\n")

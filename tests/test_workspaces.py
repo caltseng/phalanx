@@ -87,7 +87,7 @@ class WorkspaceTests(unittest.TestCase):
         git(self.checkout, "config", f"url.{remote.as_uri()}.insteadOf", "https://github.com/owner/repo.git")
         manager = WorkspaceManager(self.checkout, "git@github.com:owner/repo", self.root)
         for existing in (False, True):
-            with self.subTest(existing=existing), patch("phalanx.workspaces._git", wraps=workspaces._git) as calls:
+            with self.subTest(existing=existing), patch("phalanx.workspaces.git", wraps=workspaces.git) as calls:
                 workspace = manager.prepare_from_origin("item", branch="main")
             checkout_calls = [call.args[1:] for call in calls.call_args_list if call.args[0] == self.checkout]
             self.assertEqual(sum(args[:2] == ("rev-parse", "--show-toplevel")
@@ -106,7 +106,7 @@ class WorkspaceTests(unittest.TestCase):
     def test_origin_preparation_reverifies_each_operation_before_fetch(self):
         self.prepare()
         git(self.checkout, "remote", "set-url", "origin", "https://github.com/owner/other")
-        with patch("phalanx.workspaces._git", wraps=workspaces._git) as calls, \
+        with patch("phalanx.workspaces.git", wraps=workspaces.git) as calls, \
                 self.assertRaisesRegex(WorkspaceError, "does not match"):
             self.manager.prepare_from_origin("item", branch="main")
         self.assertFalse(any(call.args[1] == "fetch" for call in calls.call_args_list))
