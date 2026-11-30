@@ -60,6 +60,12 @@ database connections, then releases ownership. Caller disconnect does not cancel
 accepted work. After forced termination or an unknown commit, reconcile receipts
 and current state before retrying; do not restore an old data snapshot.
 
+HTTP framing, connection handling and header limits use Go's `net/http` defaults,
+with a 10-second request-header timeout and a 5-second keep-alive idle timeout.
+Routes match their documented paths exactly; alternate trailing-slash paths
+return 404 rather than redirecting. Request bodies are decoded as JSON without
+echoing non-JSON input, and header values are not transcoded to Latin-1.
+
 ## Contribute
 
 Follow [repository instructions](../AGENTS.md) and

@@ -22,7 +22,7 @@ func (h *Handler) serveOperatorRead(w http.ResponseWriter, r *http.Request, q *r
 		writeValidationError(w, issues)
 		return
 	}
-	condition := application.ConditionalRead{Path: r.URL.Path, Query: r.URL.RawQuery, IfNoneMatch: headerText(r.Header.Get("If-None-Match"))}
+	condition := application.ConditionalRead{Path: r.URL.Path, Query: r.URL.RawQuery, IfNoneMatch: r.Header.Get("If-None-Match")}
 	var response application.OperatorResponse
 	switch q.route.operation {
 	case opOperatorList:

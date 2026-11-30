@@ -30,14 +30,9 @@ type Handler struct {
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.ProtoMajor == 1 && r.ProtoMinor == 0 {
-		// Parsing is complete; net/http serializes the reply from these fields.
-		r.Proto, r.ProtoMinor = "HTTP/1.1", 1
-		w.Header().Set("Connection", "close")
-	}
 	route, allowed := match(r.URL.Path, r.Method)
 	if route.routeSpec == nil {
-		h.notFound(w, r)
+		writeJSON(w, http.StatusNotFound, map[string]any{"detail": "Not Found"})
 		return
 	}
 	if route.method != "*" && r.Method != route.method {
@@ -63,26 +58,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	route.serve(h, w, r, q)
 }
 
-func (h *Handler) notFound(w http.ResponseWriter, r *http.Request) {
-	// Starlette's trailing-slash redirect precedes dependencies.
-	path := strings.TrimRight(r.URL.Path, "/")
-	if path == r.URL.Path {
-		path += "/"
-	}
-	if path != r.URL.Path {
-		other, _ := match(path, r.Method)
-		if other.routeSpec != nil {
-			target := *r.URL
-			target.Path, target.RawPath = path, ""
-			target.Scheme, target.Host = scheme(r), headerText(r.Host)
-			w.Header().Set("Location", target.String())
-			w.WriteHeader(http.StatusTemporaryRedirect)
-			return
-		}
-	}
-	writeJSON(w, http.StatusNotFound, map[string]any{"detail": "Not Found"})
-}
-
 func (h *Handler) readBody(w http.ResponseWriter, r *http.Request, q *requestState) bool {
 	var data []byte
 	var err error
@@ -105,18 +80,12 @@ func (h *Handler) readBody(w http.ResponseWriter, r *http.Request, q *requestSta
 	if q.route.body {
 		if len(data) > 0 {
 			q.bodyPresent = true
-			contentType := strings.ToLower(strings.TrimSpace(strings.Split(r.Header.Get("Content-Type"), ";")[0]))
-			if contentType == "" || contentType == "application/json" ||
-				(strings.HasPrefix(contentType, "application/") && strings.HasSuffix(contentType, "+json")) {
-				q.input, q.keys, err = contract.Decode(data)
-				if err != nil {
-					writeValidationError(w, []contract.Issue{
-						{Loc: []any{"body"}, Msg: "Invalid JSON body"},
-					})
-					return false
-				}
-			} else {
-				q.input = string(data)
+			q.input, q.keys, err = contract.Decode(data)
+			if err != nil {
+				writeValidationError(w, []contract.Issue{
+					{Loc: []any{"body"}, Msg: "Invalid JSON body"},
+				})
+				return false
 			}
 		}
 	}
@@ -165,7 +134,7 @@ func (q *requestState) validatePath() {
 
 func requestKey(r *http.Request) (*string, []contract.Issue) {
 	if values, exists := r.Header["Idempotency-Key"]; exists && len(values) > 0 {
-		value := headerText(values[0])
+		value := values[0]
 		return &value, contract.ValidateKey(value)
 	}
 	return nil, nil
@@ -190,7 +159,7 @@ func (q *requestState) prepareOperation(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Handler) authenticate(ctx context.Context, r *http.Request, itemID, executionID string) (string, string, error) {
-	authorization := headerText(r.Header.Get("Authorization"))
+	authorization := r.Header.Get("Authorization")
 	scheme, token, found := strings.Cut(authorization, " ")
 	if !found || !strings.EqualFold(scheme, "bearer") || token == "" {
 		return "", "", nil
@@ -237,19 +206,10 @@ func sameOrigin(r *http.Request) bool {
 	site, sitePresent := r.Header["Sec-Fetch-Site"]
 	value := ""
 	if len(origin) > 0 {
-		value = headerText(origin[0])
+		value = origin[0]
 	}
-	return (!present || value == scheme(r)+"://"+headerText(r.Host)) &&
+	return (!present || value == scheme(r)+"://"+r.Host) &&
 		(!sitePresent || (len(site) > 0 && site[0] == "same-origin" && present))
-}
-
-// ASGI/Starlette decodes HTTP header bytes as Latin-1, not UTF-8.
-func headerText(value string) string {
-	runes := make([]rune, len(value))
-	for i := 0; i < len(value); i++ {
-		runes[i] = rune(value[i])
-	}
-	return string(runes)
 }
 
 func missingBody() []contract.Issue {

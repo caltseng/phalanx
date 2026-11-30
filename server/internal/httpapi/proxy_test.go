@@ -27,7 +27,7 @@ func TestProxySchemeRetainsUvicornPeerTrustAndHeaderSemantics(t *testing.T) {
 		{"case-sensitive", "127.0.0.1", "127.0.0.1:42", []string{"HTTPS"}, "http"},
 		{"not-a-list", "127.0.0.1", "127.0.0.1:42", []string{"http,https"}, "http"},
 		{"trimmed", "127.0.0.1", "127.0.0.1:42", []string{" https "}, "https"},
-		{"latin1-space", "127.0.0.1", "127.0.0.1:42", []string{"\xa0https\xa0"}, "https"},
+		{"invalid-utf8-space", "127.0.0.1", "127.0.0.1:42", []string{"\xa0https\xa0"}, "http"},
 		{"last-value", "127.0.0.1", "127.0.0.1:42", []string{"http", "https"}, "https"},
 		{"invalid-last", "127.0.0.1", "127.0.0.1:42", []string{"https", "invalid"}, "http"},
 		{"websocket-value", "127.0.0.1", "127.0.0.1:42", []string{"wss"}, "wss"},

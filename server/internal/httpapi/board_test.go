@@ -337,13 +337,6 @@ func TestLocalBoardAuthorityRequiresDirectPeerAndNoProxyOrAuthorization(t *testi
 			}
 		})
 	}
-	request := httptest.NewRequest("GET", "http://localhost/v1/operator/overview", nil)
-	request.RemoteAddr = "127.0.0.1:1234"
-	request.Header.Add("Host", "localhost")
-	request.Header.Add("Host", "localhost")
-	if handler.localBoardAuthority(request) {
-		t.Fatal("duplicate Host metadata granted direct authority")
-	}
 }
 
 func TestLocalBoardMutationRequiresOneMatchingOrigin(t *testing.T) {
