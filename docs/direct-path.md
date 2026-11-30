@@ -122,6 +122,15 @@ The dashboard's narrowly authorized local action keeps same-origin checks.
 
 Scribe and `shift status` expose configuration, due/running state, durable cursor, last
 completion, classified failure/retry, and imported/needs-owner/approved/skipped counts.
+Scribe shows schedule and retry eligibility in your browser's local time zone with a
+relative time. Eligibility is not an exact start time: the next Captain wake advances
+the pass. While a scan is in progress, its old due time is not the next run; the next
+scan is scheduled from completion using the configured cadence. Counts are labeled
+separately, and the raw cursor is under **Technical scan details**.
+There is no **Run now** button: the current protocol has fenced page claims but no
+durable manual-run request or immediate Captain-wake acknowledgment. Changing a due
+time alone would not reliably start or report completion of a scan. Existing wakes
+remain the only execution path, including recovery of the retained pass after failure.
 Only metadata and digests enter scouting diagnostics; raw issue bodies are stored only
 in admitted work. Neither issue content nor a coordinator message grants permission to
 change identity, scope, configuration or to approve another author's issue.

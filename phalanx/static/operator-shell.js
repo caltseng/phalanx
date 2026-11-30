@@ -284,8 +284,7 @@
         Number.isSafeInteger(settings.author_id) && settings.author_id > 0 && settings.repositories?.length > 0;
       cadence.disabled = submit.disabled = !configured;
       status.textContent = configured
-        ? "Scouting is " + (settings.enabled ? "enabled" : "disabled") + ". Next due: " +
-          (settings.due_at || "not scheduled") + "."
+        ? window.PhalanxOperatorHelpers.scoutTiming(value)
         : "Configure the scout author identity and repository scope through the owner API before saving frequency.";
     }
     async function load() {
