@@ -37,6 +37,7 @@ def main() -> None:
     server = commands.add_parser(
         "server", help="server-host-only admin; opens PHALANX_DB directly, never through the API")
     admin = server.add_subparsers(dest="server_command", required=True)
+    admin.add_parser("initialize", help="create a NEW database only; never starts an HTTP server")
     backup = admin.add_parser("backup", help="snapshot PHALANX_DB to a new file")
     backup.add_argument("destination", type=Path)
     restore = admin.add_parser("restore", help="restore a snapshot to a new PHALANX_DB path")
@@ -109,12 +110,7 @@ def main() -> None:
                 raise ValueError("PHALANX_OWNER_TOKEN is required for this command")
             api = APIClient(args.api_url, token, timeout=10).call
         if args.command == "deploy":
-            if args.deploy_command == "run" and args.service == "server":
-                from .server_admin import serve
-
-                code = run_deploy(args, serve=serve)
-            else:
-                code = run_deploy(args)
+            code = run_deploy(args)
             if code:
                 parser.exit(code)
         elif args.command == "server":

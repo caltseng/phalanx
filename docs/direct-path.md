@@ -79,12 +79,22 @@ wakes; due does not promise a full pass within one wake. A live active Captain m
 the full configured repository scope. No separate scout session or replacement Captain
 is started, and scouting consumes no writer capacity.
 
+In Scribe, open **Settings** and use **GitHub issue scout frequency** to save one of
+these cadences. The control uses the existing `cadence_minutes` setting and its
+revision-fenced validation, preserving enabled state, configured identity and repository
+scope. Configure that identity and scope through the owner API first. Cadence-only saves
+preserve the current due time, active page claim/cursor and retry; the next completed
+pass schedules its next due time with the saved cadence. Refresh scout settings after
+a conflict or uncertain save before retrying. Hosted settings require the owner token;
+explicit loopback local-board mode uses the same same-origin owner controls as concurrency.
+
 Claims are server-fenced for ten minutes. Page intake/cursor updates commit atomically;
 lost responses, restart and Captain handoff resume the same durable pass/cursor.
 Provider/credential failures retain progress and retry no sooner than five minutes later.
 An uncertain API response leaves its claim intact until expiry, rather than asserting
-an empty scan or repeating intake. Settings changes fence the old pass and start the next
-configured pass without removing source/decision history. Disabling settings stops new
+an empty scan or repeating intake. Identity, repository scope or enabled-state changes
+fence the old pass and start the next configured pass without removing source/decision history.
+Disabling settings stops new
 scouting effects, not already admitted work.
 The wake reports a separate redacted `observation_error: api` for an API outage; this
 does not invalidate its already-recorded heartbeat or require Captain replacement.
@@ -244,10 +254,21 @@ Interpret charter authority under the [Captain workflow](../phalanx/prompts/capt
 and execution delivery under the [worker policy](../phalanx/prompts/worker.md#merge-decision-publication-and-delivery).
 
 `shift charter` validates the file and returns its SHA-256 revision; each heartbeat
-re-reads it. Concurrency keys are rejected in charters: configure persisted Building/Total
+re-reads it. `[shift]` accepts only a positive integer `max_hours`; unsupported keys receive
+the same validation error. Configure persisted Building/Total
 limits through Scribe or the owner dispatch settings API. See [dispatch settings](../SPEC.md#settings-and-dispatch-gates)
 and [writer capacity operations](writer-operations.md). Capacity exhaustion is a normal wait,
 not authority to raise limits, stop writers or infer Building from spare Total.
+
+For charter-required independent final-head review, `shift launch` accepts
+`--independent-final-head-review --charter-revision <validated SHA-256>`. It refuses a
+missing or changed revision before preparing/registering the writer, and returns
+`writer_authority` with the charter revision, repository and required review constraint
+in both JSON and kickoff. The Captain projects applicable requirements from current
+validated authority; the client does not semantically parse free-form historical notes.
+It copies neither full notes nor `allowed_actions`. Omission is `unspecified`, not
+an approval or waiver. See the [writer authority contract](../phalanx/prompts/worker.md#current-writer-review-authority)
+and [Captain launch procedure](../phalanx/prompts/captain.md#every-wake).
 
 ### Captain shifts and handoff
 
@@ -343,6 +364,9 @@ it instead freshly fetches the item's target branch (or configured base branch) 
 local commit to be on that origin base. Report-only writers need not push a branch. Tracked or
 staged changes, untracked non-ignored files, hidden index changes, in-progress Git operations and
 unavailable Git evidence all prevent archival. Gitignored build output does not block archival.
+Rebase activity is identified by `rebase-merge` or `rebase-apply` state directories, not
+`REBASE_HEAD` alone: Git can retain that file after a successful rebase. The check leaves
+all Git state untouched.
 Nothing is discarded or reset. For a helper or Captain
 with a Git worktree use `--worktree`; use `--no-worktree` only after runtime inspection confirms
 there is no Git worktree or persistent work that archival would remove. `can_archive: true` is
@@ -398,6 +422,10 @@ lifetime, reinforcement, recovery and handoff rules.
 
 The [forwarding prompt](../phalanx/prompts/forwarding.md) owns routing, provenance,
 display naming and retirement. Captain startup owns [dashboard handling](../phalanx/prompts/captain.md#first-wake).
+For request-specific authority gaps and failed forwarding, apply the Captain's
+[authority policy](../phalanx/prompts/captain.md#authority-and-shift-lifetime):
+pending requests do not suspend unrelated authorized coordination or existing wakes.
+Captain-wide authority and safety stops remain binding.
 The API derives `dashboard_url` from the configured base plus `/operator/`, including host,
 port and path. `shift current` resolves across all Captain history, not just recent rows.
 
@@ -411,5 +439,12 @@ explicitly relay the changed section
 verbatim from `shift prompt forwarding` to retained Captain/keeper chats via supported messaging.
 Do not claim that merge/deployment updated those chats or that the relay was delivered without
 runtime evidence. This item does not itself grant authority to edit unrelated retained chats.
+
+For this request-continuity instruction update, record source check-in (PR/merge revision),
+installed-client prompt revision and retained-conversation receipt/read evidence separately.
+Prompt composition/reinforcement uses the installed client; source merge alone refreshes neither
+installation nor running conversations. Follow the existing
+[adoption boundary](deployment.md#coordination-policy-adoption-boundary), without private charter
+edits or unrelated service changes.
 
 Watch the run on the [operator board](work-items.md#operator-work-board), which shows each item's writer, the live Captains and the flags. `GET /v1/captains` and `GET /v1/flags` return the same data.

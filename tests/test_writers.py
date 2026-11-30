@@ -14,7 +14,7 @@ from urllib.error import HTTPError
 
 from phalanx import captains, dispatch, finalization, flags, intake, shift, store, work_cli, writers
 from phalanx.api_client import APIClient
-from phalanx.dispatch_api import DispatchSettings
+from phalanx.dispatch_models import DispatchSettings
 from phalanx.intake_models import Intake
 from phalanx.pr_models import DEPLOYMENT_WINDOW
 from phalanx.store import connect, initialize, write_transaction
@@ -67,10 +67,14 @@ class WriterTest(ServerFixture, unittest.TestCase):
                     self.ok("/v1/captains", RUNNER, {
                         "session_ref": f"captain-{index}", "charter_revision": "c1"}, 201)
             with patch.object(captains, "captains", side_effect=counted):
+                with connect(self.path, mode="ro") as db:
+                    self.assertEqual(len(captains.captains(db, 100)["captains"]), count)
                 self.assertEqual(len(self.ok("/v1/captains?limit=100", OWNER)["captains"]), count)
             with patch.object(flags, "live_captains", wraps=captains.live_captains) as live:
-                self.ok("/v1/flags", OWNER)
+                with connect(self.path, mode="ro") as db:
+                    flags.all_flags(db)
                 self.assertEqual(live.call_count, 1)
+                self.ok("/v1/flags", OWNER)
         self.assertEqual(counts[0], counts[1])
 
     def test_writer_flags_are_scoped_and_capacity_is_read_once(self):
@@ -88,9 +92,8 @@ class WriterTest(ServerFixture, unittest.TestCase):
             stack.enter_context(patch("phalanx.flags.datetime", wraps=datetime)).now.return_value = now
             reads = [stack.enter_context(patch.object(dispatch, name, wraps=getattr(dispatch, name)))
                      for name in ("settings", "first_rework")]
-            current = writers.get_current(SimpleNamespace(
-                app=SimpleNamespace(state=SimpleNamespace(database_path=self.path)),
-                state=SimpleNamespace(writer=binding["writer"])))
+            with connect(self.path, mode="ro") as db:
+                current = writers.current(db, binding["writer"]["id"])
             self.assertEqual([read.call_count for read in reads], [1, 1])
         self.assertEqual(current["flags"], [entry for entry in expected if entry["execution_id"] == binding["id"]])
         self.assertIn("review_wait", {entry["kind"] for entry in current["flags"]})
@@ -666,6 +669,80 @@ class WriterTest(ServerFixture, unittest.TestCase):
         self.assertIsNone(self.ok("/v1/writer/attempt", replacement_token, method="POST")["last_reply"])
         self.ok(route + "/timeline", replacement_token, code=403)
         self.ok("/v1/writer", token, code=401)
+
+    def test_writer_status_recovers_current_context_with_existing_cli_shape(self):
+        context = ['https://example.test/playlist?id=1', 'Approved "schema"\n  Privacy details\n$nonce']
+        item = self.ok("/v1/items", OWNER, {
+            "repository_id": "repo", "goal": "Write it", "target": "report",
+            "context_links": context}, 201)
+        item_id, execution_id = item["id"], item["execution"]["id"]
+        binding, token, _ = self.register(item_id, execution_id)
+        self.assertEqual(binding["context_links"], context)
+        with patch.object(work_cli, "credential", return_value=(self.url, token)):
+            for command in ("status", "next"):
+                result = run_cli(["work", command])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                current = json.loads(result.stdout)
+                self.assertEqual(current["context_links"], context)
+                for field in ("id", "item_id", "state", "version", "writer", "last_reply", "usage"):
+                    self.assertEqual(current[field], binding[field])
+                self.assertNotIn("request", current)
+                self.assertNotIn("token_digest", current["writer"])
+
+        waiting = self.submit(token, binding, outcome="needs_input",
+                              question={"prompt": "Which detail?", "handoff": "Keep working"})
+        route = f"/v1/items/{item_id}/executions/{execution_id}"
+        queued = self.ok(route + "/reply", OWNER, {
+            "expected_version": waiting["version"], "answer": "Update the accepted context"},
+            headers={"Idempotency-Key": "context-reply"})
+        updated = ['Current "schema"\nDo not retain the original context']
+        steered = self.ok(route, OWNER, {
+            "expected_version": queued["version"], "context_links": updated}, method="PATCH")
+        current = self.ok("/v1/writer", token)
+        self.assertEqual(current["context_links"], updated)
+        self.assertEqual(current["version"], steered["execution"]["version"])
+        self.assertEqual(self.ok("/v1/writer/attempt", token, method="POST")["context_links"], updated)
+
+    def test_writer_context_defaults_empty_and_preserves_item_execution_fences(self):
+        for missing in (False, True):
+            with self.subTest(missing=missing):
+                item_id, execution_id = self.item()
+                if missing:
+                    with write_transaction(self.path) as db:
+                        db.execute("UPDATE work_items SET request_json=json_remove(request_json, '$.context_links') "
+                                   "WHERE id=?", (item_id,))
+                binding, token, _ = self.register(item_id, execution_id)
+                self.assertEqual(binding["context_links"], [])
+                self.assertEqual(self.ok("/v1/writer", token)["context_links"], [])
+                drafted = self.submit(token, binding, report_markdown="# Report\n")
+                reviewed = self.submit(token, drafted, report_revision=drafted["state"]["report_draft"])
+                self.submit(token, reviewed, report_revision=reviewed["state"]["report_draft"])
+                self.ok("/v1/writer", token, code=401)
+
+        context = ["Only the first item's context"]
+        item = self.ok("/v1/items", OWNER, {
+            "repository_id": "repo", "goal": "Write it", "target": "report",
+            "context_links": context}, 201)
+        item_id, execution_id = item["id"], item["execution"]["id"]
+        original, token, _ = self.register(item_id, execution_id)
+        other_id, other_execution = self.item()
+        other, other_token, _ = self.register(other_id, other_execution)
+        self.assertEqual(self.ok("/v1/writer", other_token)["context_links"], [])
+        self.assertEqual(self.ok("/v1/writer", token)["context_links"], context)
+        self.ok(f"/v1/items/{item_id}", other_token, code=403)
+        route = f"/v1/items/{item_id}/executions/{execution_id}"
+        self.ok(route + "/timeline", other_token, code=403)
+        self.ok(f"/v1/items/{other_id}/executions/{other_execution}/timeline", token, code=403)
+        drafted = self.submit(token, original, report_markdown="# Report\n")
+        reviewed = self.submit(token, drafted, report_revision=drafted["state"]["report_draft"])
+        done = self.submit(token, reviewed, report_revision=reviewed["state"]["report_draft"])
+        rerun = self.ok(route + "/rerun", OWNER, {"expected_version": done["version"], "target": "report"})
+        replacement, replacement_token, _ = self.register(item_id, rerun["id"])
+        self.assertEqual(replacement["context_links"], context)
+        self.assertEqual(self.ok("/v1/writer", replacement_token)["context_links"], context)
+        self.ok(route + "/timeline", replacement_token, code=403)
+        self.ok("/v1/writer", token, code=401)
+        self.ok("/v1/writer/attempt", token, code=401, method="POST")
 
     def pr_item(self, target, **fields):
         item = self.ok("/v1/items", OWNER, {"repository_id": "repo", "goal": "Fix it", "target": target,
@@ -1590,23 +1667,18 @@ class WriterTest(ServerFixture, unittest.TestCase):
         self.assertEqual(self.ok(route, RUNNER, body, method="PUT")["compaction_count"], 3)
 
     def test_unconfirmed_launch_wait_is_visible_without_claiming_native_execution(self):
-        from fastapi import Response
-        from starlette.requests import Request
-        from phalanx.operator_api import SUMMARY, conditional_read, dispatch_context, summary
+        from operator_fixture import SUMMARY, dispatch_context, summary, validator
 
         item_id, execution_id = self.item()
         binding, token, _ = self.register(item_id, execution_id)
         writer = binding["writer"]
         created = datetime.fromisoformat(writer["created_at"])
-        request = Request({"type": "http", "path": "/v1/operator/executions", "query_string": b"", "headers": []})
         etags = []
         for age in (timedelta(seconds=30), flags.LAUNCH_UNCONFIRMED - timedelta(microseconds=1),
                     flags.LAUNCH_UNCONFIRMED, timedelta(minutes=30)):
             with self.subTest(age=age), connect(self.path) as db:
                 now = created + age
-                response = Response()
-                conditional_read(request, response, db, now)
-                etags.append(response.headers["ETag"])
+                etags.append(validator(db, now, "/v1/operator/executions"))
                 row = db.execute(SUMMARY + " WHERE execution.id=?", (execution_id,)).fetchone()
                 projected = summary(row, now, dispatch_context(db, now))
                 overdue = age >= flags.LAUNCH_UNCONFIRMED
@@ -2033,7 +2105,7 @@ class CaptainFlagTest(ServerFixture, unittest.TestCase):
                         self.assertEqual(flags.captain_idle_with_work(db, now), [])
 
     def test_owner_action_pickup_blockers_remain_visible_after_the_existing_queue_budget(self):
-        from phalanx.operator_api import SUMMARY, dispatch_context, summary
+        from operator_fixture import SUMMARY, dispatch_context, summary
 
         with write_transaction(self.path) as db:
             intake.register(db, "repo", "https://github.com/e/r.git")
@@ -2177,7 +2249,7 @@ class CaptainFlagTest(ServerFixture, unittest.TestCase):
         self.assertIn("without finishing its handoff", stale["reason"])
 
     def test_deliberate_hold_suppresses_idle_only_while_current_fresh_and_live(self):
-        from phalanx.operator_api import SUMMARY, dispatch_context, summary
+        from operator_fixture import SUMMARY, dispatch_context, summary
 
         with write_transaction(self.path) as db:
             intake.register(db, "repo", "https://github.com/e/r.git")
@@ -2248,9 +2320,7 @@ class CaptainFlagTest(ServerFixture, unittest.TestCase):
                     db.set_progress_handler(None, 0)
 
     def test_expired_hold_invalidates_board_cache_without_a_write(self):
-        from fastapi import Response
-        from starlette.requests import Request
-        from phalanx.operator_api import conditional_read
+        from operator_fixture import validator
 
         with write_transaction(self.path) as db:
             intake.register(db, "repo", "https://github.com/e/r.git")
@@ -2261,11 +2331,9 @@ class CaptainFlagTest(ServerFixture, unittest.TestCase):
             with patch("phalanx.intake.timestamp", return_value=held_at.isoformat(timespec="microseconds")):
                 captains.record_action(db, item["id"], captains.Action(
                     captain_id=captain["id"], action="held", reason="Charter writer cap"))
-            request = Request({"type": "http", "path": "/v1/operator/executions", "query_string": b"", "headers": []})
-            first, second = Response(), Response()
-            conditional_read(request, first, db, now)
-            conditional_read(request, second, db, now + timedelta(seconds=1))
-            self.assertNotEqual(first.headers["ETag"], second.headers["ETag"])
+            first = validator(db, now, "/v1/operator/executions")
+            second = validator(db, now + timedelta(seconds=1), "/v1/operator/executions")
+            self.assertNotEqual(first, second)
 
 
 

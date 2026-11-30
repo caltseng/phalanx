@@ -29,14 +29,28 @@ The CLI, Captain/writer clients and reconciler support Windows, macOS and Linux.
 Each operator supplies their own identities, credentials, paths and repository mappings;
 configured identity verification and ownership checks still apply.
 
+### In your agent app
+
+Phalanx works **inside your agent tooling**, not as a separate headless agent service.
+For example, in the GitHub Copilot or Codex apps, the Captain chat and its delegated
+writer sessions are native sessions in the app. You can switch to them, see their work
+and steer them when necessary, just as you would a coding chat you started yourself.
+Captain coordination and delegation use the runtime's native session tools, keeping
+the app's conversation, visibility and steering experience rather than replacing it.
+
+Scribe complements these chats with a durable work board; it does not replace the
+agent app. The backend tracks work across sessions, while the sessions themselves
+run in your configured runtime on an execution host with the required checkouts.
+
 ## Architecture and lifecycle
 
 | Component | Responsibility |
 | --- | --- |
-| **HTTP API and SQLite** | Authenticated, durable work state, fenced attempts, questions, history and verified outputs. |
-| **Scribe** | Work board at `/operator/`: intake, timelines, questions, flags and dispatch settings. |
-| **Captain chat** | Reads the charter and runtime inventory, prepares worktrees, registers writers and coordinates recovery. |
-| **Writer session** | Implements, checks, self-reviews, publishes and fixes its primary PR through delivery. |
+| **Backend: HTTP API and SQLite** | Authenticated, durable storage for work state, fenced attempts, questions, history and verified outputs; only the server writes queue state. |
+| **Scribe dashboard** | Browser work board at `/operator/`: create work, follow timelines, answer questions and inspect flags and dispatch settings. |
+| **Local Captain chat** | Native session in your agent runtime that reads the charter and runtime inventory, prepares worktrees, registers writers and coordinates recovery. |
+| **Writer sessions** | Visible, steerable native sessions that implement, check, self-review, publish and fix their primary PR through delivery. |
+| **Execution host** | Holds local checkouts, isolated item worktrees, prepared checks environments and private Git and scoped writer credentials. |
 | **GitHub reconciler** | Independently observes GitHub and runs trusted local checks; the API derives flags and verifies delivery. |
 | **Runtime keeper** | Uses native schedules and session tools to start a Captain when needed, preserving existing writers. |
 
@@ -46,6 +60,12 @@ Operator-owned Building and Total limits apply across Captains and repositories,
 waiting writers retaining Total. See [configuration](docs/configuration.md) for capacity
 settings and [architecture](docs/architecture.md) for code ownership, diagrams and recovery
 boundaries. Hosted operation requires HTTPS, persistent storage, authentication and backups.
+
+**Multi-device aspiration:** host the backend so the same durable work queue and
+dashboard can be accessed across devices, while Captain and writer sessions remain
+in each device's agent runtime and credentials stay on its execution host. The API
+boundary is designed for hosting, but the supported starting point is a local server;
+multi-device execution and handoff remain roadmap work, not a current capability.
 
 PR work follows `development -> self_review -> publication -> delivery`, with review
 bound to the candidate commit. Publication records one primary PR; it is not completion.
@@ -66,7 +86,14 @@ results and recovery information. Every closed execution records a verified PR o
 
 ## Quickstart: new install
 
-Use CPython 3.12 or later (3.14 for deployment), Git, and a runtime with native visible
+The packaged **Go HTTP server is the only supported HTTP runtime**. The Python HTTP
+implementation has been [removed](docs/python-server-deprecation.md); rollback uses a
+separately retained known-good package, never an old data snapshot.
+Python CLI, Captain/writer clients, reconciler and server-host admin remain supported;
+Scribe assets are unchanged. Repository defaults do not change any live installation.
+
+Use CPython 3.12 or later (3.14 for deployment/admin), Git, a verified
+[Go server package](docs/go-server-release.md), and a runtime with native visible
 sessions. From the repository root in PowerShell:
 
 ```powershell
@@ -88,10 +115,15 @@ $env:PHALANX_OWNER_TOKEN = python -c "import secrets; print(secrets.token_urlsaf
 $env:PHALANX_RUNNER_TOKEN = python -c "import secrets; print(secrets.token_urlsafe(32))"
 $env:PHALANX_DB = Join-Path $HOME ".phalanx_muster\db\phalanx.sqlite3"
 $env:PHALANX_LOCAL_BOARD = "1"
-python -m uvicorn phalanx.api:app --host 127.0.0.1 --port 8000
+python -m phalanx server initialize
+& "C:\packages\reviewed\phalanx-server.exe" --host 127.0.0.1 --port 8000 --assets "C:\packages\reviewed\assets"
 ```
 
-Record the database path, API URL and credential locations in a private runbook.
+Replace the example package path with the verified extracted package. Initialization
+is a new-store-only offline admin operation, not a Python HTTP launch or a migration;
+it refuses existing data. For supervised operation use `deploy run` with `server.go_binary`
+or `--go-binary` as described in [deployment](docs/deployment.md).
+Record the database path, package revision/digest, API URL and credential locations in a private runbook.
 From a second shell with the same environment activated and stored owner token set:
 
 ```powershell
@@ -137,6 +169,8 @@ checks and shared fixtures, use [Develop Phalanx](docs/development.md).
 - [Writer operations](docs/writer-operations.md): publication, validation flags and delivery.
 - [Recovery](docs/recovery.md): writer replacement, troubleshooting, backup and restore.
 - [Architecture](docs/architecture.md): implementation map and ownership diagrams.
+- [Python HTTP retirement](docs/python-server-deprecation.md): reviewed parity findings, retained Python scope, replacement vectors and archived-package rollback.
+- [HTTP server migration](docs/http-server-migration.md): historical proposal/decision evidence and current implementation pointer; not a live-deployment receipt.
 - [API reference](docs/api.md): routes, scoped attempts and correlated timelines.
 - [Develop Phalanx](docs/development.md): tests, CI, fixtures and transactions.
 - [Validation policy](docs/validation-policy.md): trusted local checks and required GitHub checks.

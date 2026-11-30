@@ -107,26 +107,35 @@
   let releaseOpen;
   const firstOpen = new Promise(resolve => { releaseOpen = resolve; });
   let openReady = false;
+  let retainSnapshots = false;
+  const snapshots = new Map();
+  const newItemRequests = [];
+  function snapshot(key, data) {
+    if (retainSnapshots && snapshots.has(key)) return snapshots.get(key);
+    snapshots.set(key, data);
+    return data;
+  }
 
   const source = {
     openReport(output) { openedReports.push(output); },
+    openNewItem(trigger) { newItemRequests.push(trigger); },
     concurrencyControl: document.querySelector("#operator-settings"),
     async list({ kind, cursor, limit }) {
       calls.push([kind, cursor, limit]);
       if (offline) throw new Error("API offline");
       if (kind === "open") {
         if (!openReady) await firstOpen;
-        return { items: cursor ? [queued] : [waiting, running, queued, external, resumed], nextCursor: cursor ? null : "more-open" };
+        return snapshot("open:" + cursor, { items: cursor ? [queued] : [waiting, running, queued, external, resumed], nextCursor: cursor ? null : "more-open" });
       }
-      return { items: cursor ? [] : [success, observed, ready, short, failure, draft, cancelled, report], nextCursor: cursor ? null : "older-closed" };
+      return snapshot("closed:" + cursor, { items: cursor ? [] : [success, observed, ready, short, failure, draft, cancelled, report], nextCursor: cursor ? null : "older-closed" });
     },
     async flags() {
       if (offline) throw new Error("API offline");
-      return { flags };
+      return snapshot("flags", { flags });
     },
     async captains() {
       if (offline) throw new Error("API offline");
-      return { captains };
+      return snapshot("captains", { captains });
     },
     async detail({ id, cursor, limit, signal }) {
       calls.push([id, cursor, limit]);
@@ -135,7 +144,8 @@
         pendingSignal = signal;
         return new Promise(resolve => { pending = resolve; });
       }
-      return detailData([running, success, observed, ready, short, failure, draft].find(row => row.id === id), cursor);
+      return snapshot("detail:" + id + ":" + cursor,
+        detailData([running, success, observed, ready, short, failure, draft].find(row => row.id === id), cursor));
     }
   };
   let releaseOverview;
@@ -154,14 +164,14 @@
   source.overview = async () => {
     if (offline) throw new Error("API offline");
     if (!overviewReady) await firstOverview;
-    return {
+    return snapshot("overview", {
       sections: { needs_you: 10, running: 200, queued: 9390, blocked: 0, waiting_on_checks: 400 },
       issue_scout: { state: "failed", settings: { due_at: now },
         counts: { imported: 3, needs_owner: scoutNeeds.length, approved: scoutDecisions.filter(row => row[1] === "approved").length },
         last_pass: { failure_kind: "github", repository_index: 0, page: 2 },
         resume_trigger: "Restore GitHub access; next Captain wake resumes." },
       issue_scout_needs_owner: scoutNeeds
-    };
+    });
   };
 
   const tick = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -254,9 +264,11 @@
   let rowClickRegistrations = 0;
   let rowClickRemovals = 0;
   let perRowRegistrations = 0;
+  let perControlRegistrations = 0;
   EventTarget.prototype.addEventListener = function(type, listener, options) {
     if (this === root && type === "click") rowClickRegistrations++;
     if (type === "click" && this.matches?.(".line, button.title, button[data-report]")) perRowRegistrations++;
+    if (this !== root && this instanceof Element) perControlRegistrations++;
     return addListener.call(this, type, listener, options);
   };
   EventTarget.prototype.removeEventListener = function(type, listener, options) {
@@ -420,6 +432,44 @@
     }));
     assert(filterPanel.hidden && document.activeElement === filterTrigger,
       "The next Escape closes the parent disclosure and restores its trigger");
+    filterTrigger.querySelector("path").dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    const filterInput = dropdown.querySelector("input");
+    filterInput.value = " example/service ";
+    filterInput.dispatchEvent(new Event("input", { bubbles: true }));
+    assert(dropdown.querySelector(".filter-value").textContent === "example/service" &&
+      dropdown.classList.contains("is-selected"), "Delegated filter input updates its summary");
+    dropdown.querySelector("summary").click();
+    const secondDropdown = filterPanel.querySelectorAll("details")[1];
+    secondDropdown.querySelector("summary").click();
+    assert(!dropdown.open && secondDropdown.open, "Delegated filter summaries close sibling dropdowns");
+    filterTrigger.click();
+    const themeButton = root.querySelector('[data-action="theme"]');
+    const storedTheme = localStorage.getItem("phalanx-board-theme");
+    const viewTransition = document.startViewTransition;
+    let transitionCalls = 0;
+    document.startViewTransition = apply => { transitionCalls++; apply(); };
+    localStorage.setItem("phalanx-board-theme", "auto");
+    for (const choice of ["dark", "light", "auto"]) {
+      themeButton.querySelector("path").dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      assert(localStorage.getItem("phalanx-board-theme") === choice &&
+        (document.documentElement.dataset.theme || "auto") === choice &&
+        themeButton.getAttribute("aria-label").startsWith("Theme: " + choice + "."),
+      "Delegated theme cycle updates storage, document and label together: " + choice);
+    }
+    assert(transitionCalls === (matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 3),
+      "Theme cycling preserves transitions and reduced-motion behavior");
+    document.startViewTransition = viewTransition;
+    if (storedTheme === null) localStorage.removeItem("phalanx-board-theme");
+    else localStorage.setItem("phalanx-board-theme", storedTheme);
+    themeButton.focus();
+    themeButton.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    assert(themeButton.classList.contains("tooltip-dismissed"), "Delegated Escape dismisses a tool tooltip");
+    themeButton.querySelector("path").dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+    assert(!themeButton.classList.contains("tooltip-dismissed"), "Delegated pointer entry restores a tool tooltip");
+    const createButton = root.querySelector('[data-action="create"]');
+    createButton.querySelector("path").dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    assert(newItemRequests.length === 1 && newItemRequests[0] === createButton,
+      "Nested New control delegates once with its original trigger");
     settingsSummary.click();
     await tick();
     result.click();
@@ -474,7 +524,16 @@
     assert(captainLine().textContent.includes("wakes 3") && captainLine().textContent.includes("compactions 0") &&
       captainLine().textContent.includes("focus:") && !section("captains").textContent.includes("abcdef1"),
       "Captain line labels native zero and retains wakes/focus without charter hash");
-    assert(section("captains").textContent.includes("compactions unavailable"), "Missing runtime telemetry is not zero");
+    const staleCaptainLine = () => section("captains").querySelector(".captains .t-attn");
+    assert(!staleCaptainLine().textContent.includes("compactions"),
+      "Missing runtime telemetry has no compaction badge");
+    for (const count of [null, -1, 1.5, "2", Number.MAX_SAFE_INTEGER + 1]) {
+      captains[1].compactionCount = count;
+      refresh();
+      await tick();
+      assert(!staleCaptainLine().textContent.includes("compactions"),
+        "Unknown or invalid runtime telemetry has no compaction badge: " + count);
+    }
     const ended = () => section("captains").querySelector(".ended-captains");
     assert(!ended().open && ended().querySelector("summary").textContent === "Ended (1)", "Ended Captains collapsed by default");
     assert(ended().textContent.includes("compactions 2"), "Ended Captain retains session count");
@@ -482,6 +541,13 @@
     refresh();
     await tick();
     assert(captainLine().textContent.includes("compactions 1"), "Compaction telemetry refreshes on normal polling");
+    captains[2].compactionCount = null;
+    refresh();
+    await tick();
+    assert(!captainLine().textContent.includes("compactions") &&
+      captainLine().textContent.includes("wakes 3") && captainLine().textContent.includes("focus:"),
+      "Unavailable refreshed telemetry removes only the compaction badge");
+    captains[2].compactionCount = 1;
     assert(section("captains").querySelector(".captains li").textContent.includes("cap-1"), "Live Captains sort first");
     assert(/heartbeat \d+s ago/.test(section("captains").textContent), "Heartbeat age has context and ago");
     assert(section("captains").querySelector("time").getAttribute("aria-label").includes("T"), "Absolute time accessible");
@@ -570,6 +636,22 @@
     await tick();
     const detail = () => root.querySelector("#detail-run");
     assert(detail() && detail().previousElementSibling.contains(item("run")), "Detail opens in place under its row");
+    retainSnapshots = true;
+    const sectionsBefore = [...root.querySelector(".sections").children];
+    const rowBefore = item("run");
+    const detailBefore = detail();
+    rowBefore.focus();
+    let sectionRebuilds = 0;
+    const observer = new MutationObserver(records => { sectionRebuilds += records.length; });
+    observer.observe(root.querySelector(".sections"), { childList: true });
+    refresh();
+    await tick();
+    observer.disconnect();
+    assert(sectionRebuilds === 0 && sectionsBefore.every((node, index) =>
+      node === root.querySelector(".sections").children[index]) &&
+      rowBefore === item("run") && detailBefore === detail() && document.activeElement === rowBefore,
+    "An unchanged poll rebuilds no sections and preserves expanded detail and focused row nodes");
+    retainSnapshots = false;
     const usageText = detail().textContent;
     for (const text of ["Observed usage", "Current execution writer subtotal", "All executions item writer subtotal",
       "input tokens: 123", "output tokens: 0", "cache write tokens: unavailable", "1/2 bound sessions",
@@ -656,6 +738,8 @@
     assert(status() === "Connected." && !root.textContent.includes("Disconnected"), "Refresh recovers");
     assert(rowClickRegistrations === 1 && perRowRegistrations === 0,
       "Renders and refreshes never register row listeners");
+    assert(perControlRegistrations === 1,
+      "Board controls never register listeners; only the fixture's one-shot native-link check does");
     unmount();
     assert(rowClickRemovals === 1, "Unmount removes the delegated row listener");
     unmount = window.PhalanxOperatorBoard.mount(root, source);
@@ -668,6 +752,16 @@
     await tick();
     assert(item("run").getAttribute("aria-expanded") === "true",
       "Remounted row toggles once without an old delegated listener");
+    const remountedTheme = root.querySelector('[data-action="theme"]');
+    const choiceBefore = localStorage.getItem("phalanx-board-theme") || "auto";
+    document.startViewTransition = apply => apply();
+    remountedTheme.click();
+    assert(localStorage.getItem("phalanx-board-theme") ===
+      ({ auto: "dark", dark: "light", light: "auto" }[choiceBefore] || "auto"),
+    "Remounted theme cycles once without an old delegated listener");
+    document.startViewTransition = viewTransition;
+    if (storedTheme === null) localStorage.removeItem("phalanx-board-theme");
+    else localStorage.setItem("phalanx-board-theme", storedTheme);
     result.textContent = "PASS";
     result.dataset.status = "passed";
   } catch (error) {

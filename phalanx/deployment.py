@@ -1,7 +1,6 @@
 """Explicit installation and foreground service entrypoints; never discover live processes."""
 
 import argparse
-from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -12,7 +11,6 @@ from .api_client import validate_api_url
 from .json_utils import unique_object
 from .muster import read_environment, resolve_home
 from .shift import SHIFT_DEFAULTS
-from .workspaces import any_file_lock
 
 DEFAULT_HOME = ".phalanx_muster"
 
@@ -33,7 +31,7 @@ def initialize(home=None, *, api_url=None, port=8000):
         "deployment.json": {
             "environment_file": str(root / "private.env"),
             "shift_config": str(root / "shift.json"),
-            "server": {"host": "127.0.0.1", "port": port},
+            "server": {"host": "127.0.0.1", "port": port, "engine": "go"},
             "reconciler_config": str(root / "reconciler.json"),
             "reconciler_state": str(root / "reconciler"),
         },
@@ -122,56 +120,72 @@ def configuration(path):
         if not isinstance(config[name], str) or not Path(config[name]).is_absolute():
             raise ValueError(f"Deployment {name} must be an absolute path")
     server = config["server"]
-    if (not isinstance(server, dict) or set(server) != {"host", "port"}
+    if (not isinstance(server, dict) or not {"host", "port"} <= set(server)
+            or set(server) - {"host", "port", "engine", "go_binary"}
             or server["host"] not in ("127.0.0.1", "::1", "localhost")
             or type(server["port"]) is not int or not 1 <= server["port"] <= 65535):
         raise ValueError("Deployment server needs a loopback host and a port between 1 and 65535")
+    if "engine" in server and server["engine"] not in ("python", "go"):
+        raise ValueError("Deployment server engine must be python or go")
+    if "go_binary" in server and (not isinstance(server["go_binary"], str)
+                                or not Path(server["go_binary"]).is_absolute()):
+        raise ValueError("Deployment server go_binary must be an absolute packaged binary path")
     env = {**read_environment(Path(config["environment_file"])), **os.environ}
     env.setdefault("PHALANX_SHIFT_CONFIG", config["shift_config"])
     return config, env
 
 
-@contextmanager
-def service_environment(env):
-    previous = dict(os.environ)
-    os.environ.clear()
-    os.environ.update(env)
-    try:
-        yield
-    finally:
-        os.environ.clear()
-        os.environ.update(previous)
+def selected_server_engine(config, engine):
+    engine = engine if engine is not None else config["server"].get("engine", "go")
+    if engine == "python":
+        raise ValueError("Python HTTP server has been removed. Use a verified Go server package "
+                         "with --engine go and --go-binary (or server.go_binary); "
+                         "see docs/python-server-deprecation.md. For rollback, use the retained "
+                         "known-good package, not this installation. No configuration or data was changed")
+    if engine != "go":
+        raise ValueError("Server engine must be go")
+    return engine
 
 
-def run_service(config, env, service, *, initialize_database=False, once=False, serve=None):
+def run_service(config, env, service, *, initialize_database=False, once=False,
+                engine=None, go_binary=None):
+    if (engine is not None or go_binary is not None) and service != "server":
+        raise ValueError("Engine selection applies only to the server")
     if service == "reconciler":
         command = [sys.executable, "-P", "-m", "phalanx", "reconcile",
                    "--config", config["reconciler_config"], "--state", config["reconciler_state"]]
         if once:
             command.append("--once")
         return subprocess.call(command, env=env)
+    engine = selected_server_engine(config, engine)
+    if go_binary is not None and engine != "go":
+        raise ValueError("--go-binary requires the Go engine")
+    if engine == "go" and go_binary is None:
+        go_binary = config["server"].get("go_binary")
     database = env.get("PHALANX_DB", "")
     if not database or not Path(database).is_absolute():
         raise ValueError("Server requires an explicit absolute PHALANX_DB")
     path = Path(database).resolve()
     if not path.is_file() and not initialize_database:
         raise ValueError("Recorded database is missing; refuse to create a replacement. "
-                         "For a new install only, pass --initialize-database")
+                         "For a new install only, run python -m phalanx server initialize")
     if path.exists() and initialize_database:
         raise ValueError("--initialize-database is only for a new database")
-    if serve is None:
-        raise ValueError("Server launch requires the server-host entrypoint")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with any_file_lock([path.with_name(path.name + ".service.lock")]) as locked:
-        if locked is None:
-            raise ValueError("A deployment server already owns this database")
-        if path.exists() and initialize_database:
-            raise ValueError("--initialize-database is only for a new database")
-        if not initialize_database and not path.is_file():
-            raise ValueError("Recorded database disappeared before startup; refusing to create a replacement")
-        with service_environment(env):
-            serve(host=config["server"]["host"], port=config["server"]["port"])
-        return 0
+    if engine == "go":
+        if initialize_database:
+            raise ValueError("Go requires an existing database; for a new install only, "
+                             "run python -m phalanx server initialize first")
+        if go_binary is None or not Path(go_binary).is_absolute() or not Path(go_binary).is_file():
+            raise ValueError("Go requires an absolute packaged --go-binary or server.go_binary; "
+                             "no Python fallback is automatic")
+        binary = Path(go_binary).resolve()
+        # The Go child owns the same OS lock; acquiring it here would fence our child.
+        from .priority import foreground_priority
+
+        foreground_priority()
+        return subprocess.call([str(binary), "--host", config["server"]["host"],
+                                "--port", str(config["server"]["port"]),
+                                "--assets", str(binary.parent / "assets")], env=env)
 
 
 def add_deploy_command(commands):
@@ -181,19 +195,33 @@ def add_deploy_command(commands):
     init.add_argument("--home", type=Path, help="new absolute directory (default: ~/.phalanx_muster)")
     init.add_argument("--api-url", help="client API URL (default: loopback at --port)")
     init.add_argument("--port", type=int, default=8000)
-    for name in ("check", "run", "cli"):
+    for name in ("check", "run", "cli", "supervise", "stop"):
         action = actions.add_parser(name)
         action.add_argument("--config", type=Path, help="explicit deployment.json, including existing layouts")
         action.add_argument("--home", help="existing home; otherwise PHALANX_HOME or locator")
-        if name == "run":
+        if name in ("supervise", "stop"):
+            action.add_argument("--task", required=True, help="exact existing Windows task path")
+            action.add_argument("--record", type=Path, required=True, help="private containment ownership record")
+            if name == "stop":
+                action.add_argument("--receipt", type=Path, required=True, help="new private stop receipt")
+            else:
+                action.add_argument("--engine", choices=("python", "go"),
+                                    help="overrides server.engine; otherwise uses the deploy run selection; "
+                                         "python is removed and fails before containment")
+                action.add_argument("--go-binary", type=Path)
+        elif name == "run":
             action.add_argument("service", choices=("server", "reconciler"))
             action.add_argument("--initialize-database", action="store_true")
             action.add_argument("--once", action="store_true")
+            action.add_argument("--engine", choices=("python", "go"),
+                                help="server only; overrides server.engine (default: go); "
+                                     "python is removed and fails with migration guidance")
+            action.add_argument("--go-binary", type=Path, help="absolute versioned Go package binary")
         elif name == "cli":
             action.add_argument("arguments", nargs=argparse.REMAINDER)
 
 
-def run_deploy(args, *, serve=None):
+def run_deploy(args):
     if args.deploy_command == "init":
         print(f"Templates created in {initialize(args.home, api_url=args.api_url, port=args.port)}; "
               "configure credentials, mappings, runtime and charter before starting anything.")
@@ -202,6 +230,17 @@ def run_deploy(args, *, serve=None):
         raise ValueError("Use either --config or --home")
     path = args.config if args.config is not None else resolve_home(args.home) / "deployment.json"
     config, env = configuration(path)
+    if args.deploy_command in ("supervise", "stop"):
+        from . import windows_supervisor
+
+        if args.deploy_command == "supervise":
+            return windows_supervisor.supervise(
+                path.resolve(), config, env, task=args.task, record=args.record,
+                engine=args.engine, go_binary=args.go_binary)
+        result = windows_supervisor.stop(
+            path.resolve(), config, env, task=args.task, record=args.record, receipt=args.receipt)
+        print(json.dumps(result, indent=2))
+        return 0
     if args.deploy_command == "check":
         database = env.get("PHALANX_DB", "")
         if not database or not Path(database).is_absolute() or not Path(database).is_file():
@@ -224,4 +263,5 @@ def run_deploy(args, *, serve=None):
     if args.once and args.service != "reconciler":
         raise ValueError("--once applies only to the reconciler")
     return run_service(config, env, args.service,
-                       initialize_database=args.initialize_database, once=args.once, serve=serve)
+                       initialize_database=args.initialize_database, once=args.once,
+                       engine=getattr(args, "engine", None), go_binary=getattr(args, "go_binary", None))

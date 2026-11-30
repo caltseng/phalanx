@@ -4,6 +4,32 @@ The HTTP API is the only path to queue state. Owner routes use the owner bearer 
 Captain/reconciler routes use the trusted runner token, and writer routes use a scoped writer
 bearer token. All routes below are under `/v1` unless shown in full.
 
+## Request validation
+
+The Go server accepts standard JSON, retaining exact numeric tokens for existing
+idempotency receipt digests. JSON syntax and model/field validation failures return
+HTTP 422 with `{"detail":[{"loc":["body","goal"],"msg":"Field required"}]}`.
+Locations identify `body`, `query`, `path` or `header`, followed by the field and,
+where applicable, nested fields/list indexes. Scribe highlights the body field
+using `loc`; clients should display `msg`, not depend on its exact wording.
+Errors do not echo request input or expose Python/Pydantic `type` or `ctx` fields.
+Malformed JSON uses `loc: ["body"]`. Authentication, authorization, conflict and
+other route status codes are unchanged.
+Authenticated endpoints without a JSON-body model consume ignored request bytes
+for transport framing, without decoding or validating their JSON. This prevents
+unread input from resetting an authorization reply when the connection closes;
+it adds no body timeout.
+
+Unsupported methods on `/v1/dispatch/settings` and `/operator/api/dispatch/settings`
+return HTTP 405 with `Allow: GET, PUT`, derived from the registered route methods.
+
+Timestamps must be RFC3339 strings with a timezone, such as
+`2026-11-27T12:34:56.123456Z`, in years 0001-9999. Date-only, naive, numeric Unix timestamps and
+Python-specific coercions are not accepted. Integer query/path parameters use
+decimal integers, not whitespace/underscore/decimal-point coercions.
+Historical receipt canonicalization, including numeric and timestamp spelling,
+is retained separately from request parsing so old receipts still replay.
+
 ## Direct muster status
 
 `GET /v1/muster/status` requires an owner or runner bearer token, even with the local board
@@ -39,7 +65,8 @@ across service restarts. A successor has its own unknown count, not its parent's
 Charter revision, wake counts and liveness retain their existing contracts.
 
 `phx shift heartbeat --captain <id> --compaction-count <count>` reports the same counter;
-normal dashboard refreshes display it as `compactions N` or `compactions unavailable`.
+normal dashboard refreshes display known counts as `compactions N`, including an explicit zero,
+and omit the compaction badge when no verified runtime count is available.
 `shift heartbeat` returns `compaction_count` and `wakes` as telemetry only.
 For `handoff_due` and rotation policy, see [Captain shifts and handoff](direct-path.md#captain-shifts-and-handoff).
 
@@ -190,7 +217,7 @@ never advance work or affect capacity. The existing operator timeline response i
 | `PUT /v1/dispatch/settings` | Owner changes any settings above except derived counts; omitted fields are preserved. Both limits must be strict integers 1..2147483647, with Building <= Total against the saved pair (409 for an incoherent pair). Set both in one request for an atomic pair update. Null, unknown fields and aliases are rejected. Browser writes must be same-origin. Returns saved settings and usage. Pause stops new registrations/attempts/acquisitions; existing progress/results remain accepted. Lowering never ends writers or revokes existing allocations. |
 | `POST /v1/items/{item}/executions/{execution}/writer` | Captain registers a named writer intent, expected version, nonce and token digest. Atomically enforces Total and, for building work, Building; no caller-supplied limit. Replacement requires the current writer ID and stopped attestation; transfers its allocation and pending request, revoking the old identity. |
 | `PATCH /v1/items/{item}/executions/{execution}/writer` | Captain confirms the native session ID/link for its registered intent. |
-| `GET /v1/writer` | Scoped writer reads its binding, execution, open flags and latest persisted reply. |
+| `GET /v1/writer` | Scoped writer reads its binding, execution, open flags, latest persisted reply and current own-item `context_links` (an empty list when absent). No other item or private history is included. |
 | `POST /v1/writer/attempt` | Scoped writer claims/resumes its own next runnable stage, acquiring Building when required. On full Building, returns a binding with no attempt and visible capacity wait; the same writer retains Total. |
 | `POST /v1/writer/progress` | Scoped writer records progress without a timed lease. |
 | `POST /v1/writer/capacity` | Scoped writer posts `{"phase":"building","expected_revision":N}` before rework, or phase `delivering` with `handoff_head` (the full reviewed commit SHA) after local work. The CLI reads HEAD automatically. Read N from `writer.capacity_revision`. Inspect returned `writer.building`; false means wait/retry, not permission to build. Binding includes durable `building_requested_at`, `capacity_wait` and `handoff_head`. Repeated requests do not double-allocate; stale revisions fail 409 without releasing later work. Eligible waiting PR fixes precede new builds. Building stages cannot release. A mismatched open head waits visibly with `head_drift`; review/hand off a superseding head or stop/withdraw the writer to clear it. Verified merges remain authoritative and release the writer. |
@@ -203,6 +230,12 @@ waits. It has no timed expiry. See the [complete fencing and evidence contract](
 Writer bindings include `last_reply`, scoped to the bound execution: `null` before a reply,
 otherwise `{version, created_at, answer, answered_by}`, the same shape as owner inspection.
 Both `phx work status` and `next` expose it; claiming an attempt does not change the reply.
+
+Writer bindings also include top-level `context_links` from the bound item's current
+accepted request, not an attempt snapshot or history. Existing writer authentication and
+execution fencing apply; this additive field does not revive ended credentials or permit
+broader reads. Context is task data, not an authority grant; see the
+[worker read-context instructions](../phalanx/prompts/worker.md#task-context).
 
 Unbound queued items include `pickup` (`eligible`, `code`, `reason`, `trigger`, and eligible
 `captain_ids`). `wait_reason` is the same concrete exclusion reason, or null when eligible;
@@ -235,6 +268,7 @@ for `/v1`:
 | `POST /operator/api/items` | Same body, validation, target/publication rules, response and `Idempotency-Key` receipt as `POST /v1/items`. |
 | `GET /operator/api/dispatch/settings` | Canonical dispatch settings and current active-writer usage. |
 | `PUT /operator/api/dispatch/settings` | Same validated partial update and response as owner-authenticated `PUT /v1/dispatch/settings`; omitted fields are preserved. |
+| `PUT /operator/api/issue-scout/settings` | Same full settings body, supported cadence validation, revision fence and response as owner-authenticated `PUT /v1/issue-scout/settings`. Scribe preserves enabled state, author identity and repository scope when saving frequency. Cadence-only or unchanged saves retain the current due time and active pass/claim/cursor/retry; the next completed pass uses the saved cadence. Identity, scope or enabled-state changes still supersede the old pass. Read current settings through `GET /v1/issue-scout`. |
 
 These adapters require an owner bearer token unless the server explicitly enables local-board
 mode and verifies a direct loopback peer and local Host. Tokenless writes additionally require
@@ -256,6 +290,11 @@ The [local-board setup](work-items.md#operator-work-board) covers the service-ow
 Paginated routes default to 25 entries and accept `limit` from 1 through 100. Pass the returned `next_cursor` as `cursor` on the same route and list kind until it is null. Pages read live state: an open execution entering or leaving the input-wait group can cross the cursor between requests, so refresh from the first page to see the current order. New timeline events and closures normally precede the current cursor. The timestamp and version fields describe the persisted state.
 
 Execution lists accept `repository`, `label`, `status`, `stage`, `outcome`, `q` and `closed_after`. Outcome and closure-time filters apply only to closed lists. Filtered pages inspect at most 2,000 indexed candidates and may return an empty page with a continuation cursor. Lists, overview and groups support weak `ETag`/`If-None-Match` conditional reads (`private, no-cache`); unchanged state returns 304. Display ages alone do not invalidate the token: calculate elapsed time from the retained snapshot's timestamps. State changes, retry/queue deadlines, unconfirmed-launch deadlines and 24-hour closure boundaries invalidate it.
+
+ETags hash JSON inputs and cursor filter scopes hash sorted URL-encoded filters
+with SHA-256, not Python representations. Both are opaque: after a server upgrade, refresh from the first
+page if a retained cursor is rejected. An unchanged conditional read hashes one
+JSON serialization of validator inputs and skips row/response projection.
 
 Intake accepts `label` (also `phalanx intake --label`); steering can change or clear it with `null`. Summaries add `label`, `revision_round`, `duplicate_count`, `pr`, and a `next_action` whenever an open row has no wait reason. The summary `target` is the execution's `state.target`, including reruns and steered targets, not the item's original request. Summaries also include the execution's `publication_mode` and nullable requested `target_branch`; a null branch uses the client's configured repository base. The reconciler uses these fields without fetching individual item details. PR fields and duplicate counts come only from the latest reconciler GitHub observation, never from a writer's claim, and are null when unobserved. The local-board contract is detailed in [DASHBOARD.md](../DASHBOARD.md#api-additions). It adds no runners endpoint or capacity fields.
 

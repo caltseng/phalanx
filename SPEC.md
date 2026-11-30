@@ -14,6 +14,20 @@ and OS locks, not SQLite queues or publication journals.
 The [implementation map and diagrams](docs/architecture.md) trace current code ownership
 and deployment boundaries. The relay's removal did not remove the HTTP API or Scribe.
 
+The only supported HTTP runtime is the versioned Go server; the Python HTTP
+implementation is removed. Historical compatibility evidence and separately retained
+known-good rollback packages remain immutable.
+Python CLI/Captain/writer/reconciler, shared domain models, offline server admin and
+Scribe assets remain supported. See [the deprecation perimeter](docs/python-server-deprecation.md).
+Repository defaults are not evidence of live adoption. No setup command rewrites
+existing configuration, tasks, credentials or data. `deploy run` resolves an explicit
+CLI engine first, then saved `server.engine`, then Go; a missing verified Go binary
+fails visibly, never falls back to Python. Existing Python commands/configurations
+fail with migration guidance until the operator explicitly selects a verified Go
+package or uses a separately retained known-good package. Go opens only an existing supported store;
+`server initialize` exclusively creates a new canonical database under the shared
+service lock without starting an HTTP server or modifying an existing file.
+
 Operational policy lives in the [worker prompt](phalanx/prompts/worker.md) and
 [Captain prompt](phalanx/prompts/captain.md); this spec defines persisted contracts.
 For transport failures use the worker's [outage protocol](phalanx/prompts/worker.md#control-plane-outages).
@@ -29,6 +43,15 @@ service entrypoints preserve explicitly configured existing paths and require an
 database unless new-database initialization is explicitly requested. Adoption never moves
 live state or restarts services; the service owner coordinates rollout after review.
 See [deployment tooling and migration](docs/deployment.md).
+Opt-in Windows API supervision retains the same logical task/foreground owner,
+contains a suspended root in a non-breakaway native Job before execution and
+stops only through the exact task instance and duplicated original kernel handles.
+Uninstrumented existing trees remain unsupported without a separately proven
+operator bootstrap boundary. Stop receipts require original-handle, full Job,
+listener and shared-lock exclusion; hard-stop caller outcomes remain transport-
+unknown until original-key/current-data reconciliation. No task settings, service
+timeouts, new daemon or API route are implied; see the
+[explicit invocation and recovery contract](docs/windows-api-supervisor.md).
 On Windows the API and reconciler entrypoints normalize their own inherited Idle/BelowNormal CPU priority
 to Normal, preserving explicitly higher priorities; supervisor tasks should also use Normal.
 This prevents routine host load from starving API control and writer traffic without changing
@@ -315,9 +338,10 @@ Campaign planning/decomposition and automated replanning remain later work.
 
 One standalone HTTP API owns the relational queue, attempts, history and reports; clients
 never write its store directly. Local config, checkouts, credentials and worktrees remain
-on their host. Local deployment is FastAPI/plain Uvicorn and standard sqlite3, DELETE journal,
-synchronous EXTRA, short serialized writes and fair reads. CPython 3.14 is the deployment
-baseline; 3.12+ is supported. Server credentials distinguish owner/runner roles; scoped
+on their host. The versioned Go HTTP package owns native SQLite, DELETE journal,
+synchronous EXTRA, short serialized writes and fair reads. Python offline admin retains
+standard sqlite3; CPython 3.14 is its deployment baseline and clients support 3.12+.
+Server credentials distinguish owner/runner roles; scoped
 writer credentials fence item work.
 
 Use existing `MIGRATIONS` for one-time schema changes; decision 67 permits the appended

@@ -6,11 +6,48 @@ This implementation map describes shipped code, not proof that a particular inst
 [direct sessions](direct-sessions.md) specifies the coordination contract.
 
 **Relay-free does not mean server-free.** The retired relay was the Captain chat
-transport used by the old scheduling loop. The FastAPI HTTP API and Scribe dashboard
-are still running components. The old `captain`, `relay` and `attended*` CLI paths,
+transport used by the old scheduling loop. The HTTP API and Scribe dashboard
+are still components, now supported by the packaged Go server by default.
+The old `captain`, `relay` and `attended*` CLI paths,
 numbered slots, runner-only PR executors and client SQLite journals are retired.
 Historical decisions and pilot
 results referring to them are not instructions for a second execution path.
+
+The [native Go server](../server/README.md) implements the public
+HTTP/application/schema26 SQLite families with pinned P0/D0 conformance fixtures.
+Its [versioned entrypoint and existing launch adapter](go-server-release.md) are the
+repository default, not proof of any installation's live engine/revision.
+Python HTTP is removed; rollback uses a separate retained known-good package. Python clients,
+reconciler and admin remain supported; [removal boundaries](python-server-deprecation.md)
+retain shared domain/model/schema and historical oracle dependencies.
+Its immutable-source/raw-wire/current-data evidence and
+[owner-approved named transport limits](http-server-migration.md#411-separately-approved-named-transport-changes)
+remain separate from exact-head review, required CI and installation adoption.
+
+| Supported native boundary | Responsibility |
+| --- | --- |
+| `server/internal/httpapi` | Declarative route table with typed operations, per-method role/body/origin rules and handlers; scope/browser authority, exact response/error projection, Scribe/static assets and pinned documentation |
+| `server/internal/contract` | Native JSON/presence/default/model validation, RFC3339 timestamps, loc/msg issues and historical receipt digest canonicalization |
+| `server/internal/application` | Authoritative atomic workflows, writer/capacity continuation, reconciliation, usage, scouting, pickup/flags/operator projection and existing finalization/refresh jobs |
+| `server/internal/sqlite` | Schema26 query/storage, connection-local PRAGMAs, admission, rollback and unknown-commit outcomes; no migration or new scheduler |
+| `server/internal/instancelock` | Database-adjacent sole-instance lock |
+| `server/cmd/phalanx-server`, `server/package.py`, `phalanx/deployment.py` | Versioned server-only binary/assets and explicit existing-supervisor engine selection; no live adoption or client replacement |
+| `phalanx/windows_supervisor.py`, `phalanx/windows_task.ps1` | Opt-in same-task foreground Windows Job containment, retained-native-handle exact-task stop and exclusion receipts; no uninstrumented live-tree adoption or task mutation; [operator boundary](windows-api-supervisor.md) |
+| `server/cmd/conformance-*`, `server/conformance` | Disposable-only fixture adapters, pinned Python oracles, raw wire/typed-store differential and package-only current-data rehearsal; no runtime Python proxy |
+
+Application display and scouting use native Go whitespace and case handling;
+Python-only ASCII information separators and special case aliases are not emulated.
+Displayed reasons redact tokens, authorization values and secret assignments before
+truncation. Dependency waits use ordinary typed JSON, and flags share the existing
+UTC timestamp formatter. Historical receipt digest canonicalization remains isolated
+in contract `json.go`; public validation patterns and loc/msg messages are unchanged.
+
+Scribe files use `http.ServeContent` for GET/HEAD, byte ranges (including multipart),
+conditional requests and cache validators. Range syntax and error responses follow
+Go's standard library rather than the retired Python server's parser. Asset paths
+must be local regular files without symlink components; `os.Root` confines opens
+to the configured asset directory even if paths change concurrently. The shell
+and assets carry CSP, no-referrer and nosniff headers.
 
 ## Components and ownership
 
@@ -45,19 +82,19 @@ It does not launch sessions, write GitHub, or merge PRs.
 
 | Boundary | Authoritative state / responsibility | Implementation |
 | --- | --- | --- |
-| API and database | Items, dependencies, executions, attempts, questions/replies, reports, bindings, actions, observations and flags; atomic transitions and finalization | [API startup](../phalanx/api.py), [store](../phalanx/store.py), [intake](../phalanx/intake.py), [transitions](../phalanx/transitions.py) |
+| API and database | Items, dependencies, executions, attempts, questions/replies, reports, bindings, actions, observations and flags; atomic transitions and finalization | [Go startup](../server/cmd/phalanx-server/main.go), [application](../server/internal/application), [storage](../server/internal/sqlite); Python offline [store/admin](../phalanx/server_admin.py), shared [transitions](../phalanx/transitions.py) |
 | Python API clients | One authenticated, no-redirect transport with explicit full routes, HTTP status/details and uncertain-mutation diagnostics; shared CLI JSON output | [APIClient.call](../phalanx/api_client.py), [print_json](../phalanx/json_utils.py) |
-| GitHub | PR identity, actual head/base, checks, feedback, merge and deployment facts | [GitHub reader](../phalanx/github.py), [reconciliation](../phalanx/reconciliation.py) |
+| GitHub | PR identity, actual head/base, checks, feedback, merge and deployment facts | [GitHub reader](../phalanx/github.py), [native reconciliation](../server/internal/application/reconciliation.go) |
 | Captain runtime | Native launch/discovery, coordination, trust-block escalation, shift handoff and creator-owned cleanup | [shift client](../phalanx/shift.py), [Captain prompt](../phalanx/prompts/captain.md), [keeper prompt](../phalanx/prompts/keeper.md) |
-| Pickup projection | Captain liveness comes from `captains.live_captains`; routing/pickup select only active registrations. Request-local capacity/rework, holds and native availability snapshots feed board validators and rows; writer reads derive only their execution's flags, sharing capacity with the binding | [captains](../phalanx/captains.py), [pickup](../phalanx/pickup.py), [operator views](../phalanx/operator_api.py), [flags](../phalanx/flags.py) |
-| Scribe browser | Shared DOM/SVG/link and request-deadline helpers, visible-page board rendering with delegated row controls, Markdown rendering, fetch/auth transport, and shell-owned response projections and form/dialog wiring. Recorded session targets are resolved by the server, not inferred by the browser. | [helpers](../phalanx/static/operator-helpers.js), [board](../phalanx/static/operator-board.js), [Markdown](../phalanx/static/operator-markdown.js), [HTTP](../phalanx/static/operator-http.js), [shell](../phalanx/static/operator-shell.js), [session targets](../phalanx/session_links.py) |
-| Writer runtime | Implement, run repository checks, self-review, commit, publish, and fix its primary PR through delivery | [writer binding](../phalanx/writers.py), [work CLI](../phalanx/work_cli.py), [worker prompt](../phalanx/prompts/worker.md) |
+| Pickup projection | Routing/pickup select only live active registrations. Request-local capacity/rework, holds and native availability snapshots feed board validators and rows; writer reads derive only their execution's flags, sharing capacity with the binding | [captains](../server/internal/application/captains.go), [pickup](../server/internal/application/pickup.go), [operator views](../server/internal/application/operator.go), [flags](../server/internal/application/flags.go) |
+| Scribe browser | Shared DOM/SVG/link and request-deadline helpers, visible-page board rendering with root-delegated row/toolbar/form/tooltip controls and one theme function, Markdown rendering, fetch/auth transport, and shell-owned response projections and form/dialog wiring. Unchanged read snapshots retain section and expanded-detail nodes; document listeners handle only outside dismissal and visibility refresh. Recorded session targets are resolved by the server, not inferred by the browser. | [helpers](../phalanx/static/operator-helpers.js), [board](../phalanx/static/operator-board.js), [Markdown](../phalanx/static/operator-markdown.js), [HTTP](../phalanx/static/operator-http.js), [shell](../phalanx/static/operator-shell.js), [session targets](../phalanx/session_links.py) |
+| Writer runtime | Implement, run repository checks, self-review, commit, publish, and fix its primary PR through delivery | [native writer binding](../server/internal/application/writers.go), [work CLI](../phalanx/work_cli.py), [worker prompt](../phalanx/prompts/worker.md) |
 | Execution host | Mapped checkouts, isolated item worktrees, Git credentials, prepared checks environments, scoped credential files and artifacts | [workspaces](../phalanx/workspaces.py), [configuration](configuration.md) |
 | Reconciler | Read provider facts independently, post timestamped observations, run trusted local checks serially and notify on owner-needed flags | [reconciler](../phalanx/reconciler.py), [validation policy](validation-policy.md) |
-| Observed usage | Optional allowlisted cumulative native writer measurements, separate from lifecycle state; read-only native tools transport through existing authorized runtime passes | [contract](usage.md), [models](../phalanx/usage_models.py), [API/projection](../phalanx/usage.py), [schema](../phalanx/schema.py) |
-| Periodic issue scouting | Owner settings, due/cursor, fenced page claims, retry and source/owner-decision metadata in server SQLite; local credential verifies configured login/ID; ordinary intake owns admitted work | [server](../phalanx/issue_scout.py), [wake client](../phalanx/issue_scout_client.py), [activation](direct-path.md#periodic-github-issue-scouting) |
+| Observed usage | Optional allowlisted cumulative native writer measurements, separate from lifecycle state; read-only native tools transport through existing authorized runtime passes | [contract](usage.md), [client models](../phalanx/usage_models.py), [native projection](../server/internal/application/usage.go), [schema](../phalanx/schema.py) |
+| Periodic issue scouting | Owner settings, due/cursor, fenced page claims, retry and source/owner-decision metadata in server SQLite; local credential verifies configured login/ID; ordinary intake owns admitted work | [native server](../server/internal/application/scout.go), [wake client](../phalanx/issue_scout_client.py), [activation](direct-path.md#periodic-github-issue-scouting) |
 
-Operator summary waits are selected in `operator_api.summary_wait`: writerless queued
+Operator summary waits are selected in Go application `operator.go`: writerless queued
 work uses only `pickup.decision`; otherwise Building acquisition, delivery rework/handoff,
 persisted waits, prerequisites, retained-writer queue controls and unconfirmed launch
 waits take precedence in that order. The projection reuses the request-local context
@@ -68,7 +105,7 @@ page-wide queries, with the 100-ended-writer limit applied separately to each Ca
 Flags share one request-local live-Captain snapshot with pickup and hold decisions;
 native-session archive membership and latest overdue-work actions are also read in batches.
 
-Execution clients never open the queue database. `server backup` and `server restore`
+Execution clients never open the queue database. `server initialize`, `server backup` and `server restore`
 are explicit **server-host-only administration**, not an alternative client state path.
 The API and reconciler reuse the storage-free [own-process priority helper](../phalanx/priority.py);
 the reconciler never imports server-host administration or queue storage for scheduling.
@@ -83,28 +120,30 @@ queue, offline transitions or admission bypass.
 
 ### SQLite contention and request threads
 
-SQLite uses DELETE journaling, `synchronous=EXTRA`, short transactions and a two-second
-busy timeout. The process-local gate alternates writers with waiting read batches;
-admission has a separate four-second bound. Timed-out/interrupted waiters remove their
-queue counts. Contention returns **503**, `Retry-After: 1`; retry the original request/key
-under unchanged writer/result fences.
+Go's `internal/sqlite` owns separate store-lifetime read-only/read-write pools
+(eight/one idle connections, no additional active-connection limit), exclusive
+transaction leases, DELETE/EXTRA/FK, alternating writer/read-batch admission,
+rollback and unknown-commit errors. Failed cleanup discards the connection rather
+than returning an uncertain transaction to the pool. `internal/application`
+owns atomic workflows and durable finalization/refresh jobs. Disconnect does not cancel
+accepted work; shutdown drains HTTP/background work and closes both pools before
+releasing the shared OS lock.
 
-SQLite stays in request workers, not the event loop; the JSON-only contention handler
-is async so it needs no additional worker slot. Cancellation/disconnection cannot retract
-a running transaction, which may commit; unfinished transactions roll back on connection
-close. Gate, SQLite, worker-queue and route waits can accumulate: these are not an overall
-latency deadline or forced transaction termination. Backup can also outwait the busy timeout.
-See [transaction guidance](development.md#route-permissions-and-transactions) and
-[contention regressions](../tests/test_contention.py). Service adoption remains operator-owned
-under [deployment safeguards](deployment.md#standing-authority-for-compatible-upgrades).
-Unit tests shorten fault waits, not safety semantics; [the standalone probe](../tests/envelope_probe.py)
-owns production timing/load evidence.
+Both engines retain two-second SQLite busy and four-second admission bounds, not
+request/header/drain deadlines. Interrupted waiters remove their counts. Contention
+returns **503**, `Retry-After: 1`; retry the original key under unchanged fences.
+Unknown commits require reconciliation, not blind retry. Backup can outwait busy bounds.
+
+The retained Python reference uses synchronous request workers and an async busy-response
+handler, not Go goroutines. See [native/reference transaction guidance](development.md#route-permissions-and-transactions),
+[contention tests](../tests/test_contention.py) and the [production probe](../tests/envelope_probe.py).
+Unit fault timings do not change safety semantics; [adoption remains operator-owned](deployment.md#standing-authority-for-compatible-upgrades).
 
 ## Intake and supported commands
 
 The [CLI dispatcher](../phalanx/__main__.py) exposes `register`, `intake`, `ingest-issue`,
 `inspect`, `inbox`, `reply`, `cancel`, `onboard`, `shift`, `work`, `reconcile`, `muster`,
-`deploy` and server-host `server backup|restore`. `phx` in the guides is a configured
+`deploy` and server-host `server initialize|backup|restore`. `phx` in the guides is a configured
 local shorthand, not a separately installed executable.
 
 - Owner `intake`, the owner API and Scribe's **New work item** use the same intake
@@ -207,6 +246,9 @@ merge or auto-merge activation.
 Publication can finish first with auto-merge off and the same writer waiting in delivery.
 This prompt boundary adds no engine approval predicate, review agent or lifecycle stage.
 Self-review and previous-head/content-only approval cannot satisfy independent final review.
+GitHub's formal approval-count zero is not a charter waiver. Existing writer evidence
+channels retain reviewer/verdict/scope/SHA but do not authenticate a NON-AUTHOR issuer;
+missing/stale independent evidence remains a pre-merge instruction obligation.
 The reconciler's observations do not certify that review. Trusted local-check failures
 are flags, not another Phalanx delivery gate. Required ready checks come from trusted
 policy; missing policy is not success. A verified merge into the target by anyone
@@ -256,13 +298,13 @@ storage, authentication and backups; multi-user tenancy and multi-device handoff
 remain separate work.
 
 [Deployment tooling](deployment.md) provides foreground service entrypoints and a
-database-adjacent OS lock for `deploy run server`; raw Uvicorn does not acquire that
-lock. One supervisor owns each service. Reconciler scratch locking is independent.
+database-adjacent OS lock owned by the Go child for `deploy run server`.
+One supervisor owns each service. Reconciler scratch locking is independent.
 Templates do not install a supervisor, launch sessions or deploy themselves. Adoption
 on an existing installation is a reviewed service-owner operation preserving paths,
 database, tokens, active writers and capacity; never initialize a replacement database
 or restart another owner's services from a writer.
-The [Windows API entrypoint](../phalanx/server_admin.py) normalizes only its own inherited
+The [Windows API launcher](../phalanx/deployment.py) and native Go entrypoint normalize only their own inherited
 background CPU priority to Normal before serving; the operator configures the existing
 supervisor at Normal as well. This does not change writer capacity or other processes.
 

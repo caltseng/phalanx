@@ -88,6 +88,11 @@ environment and absolute `PHALANX_DB`. Backup uses SQLite's snapshot API while t
 The destination directory must exist and support hard links. Commands validate copies and
 refuse to overwrite existing files.
 
+These Python admin commands remain supported with the default Go HTTP server.
+For an engine/package regression follow [temporary Python HTTP rollback](go-server-release.md#temporary-python-http-rollback)
+on the same evolved current database, not the snapshot-restore procedure below.
+Never use `server initialize` for recovery; it is only for a new empty installation.
+
 ```powershell
 python -m phalanx server backup C:\muster\backups\phalanx-01.sqlite3
 ```
@@ -105,5 +110,6 @@ python -m phalanx server restore C:\muster\backups\phalanx-01.sqlite3
 ```
 
 Restart with the recorded service entrypoint/supervisor and restored path. Do not start
-a raw Uvicorn process alongside a deployment-managed server. See
+a second API process alongside a deployment-managed server. Python HTTP is removed
+from current packages; historical rollback uses its separately retained installation. See
 [deployment and recovery boundaries](architecture.md#deployment-and-recovery-boundaries).
