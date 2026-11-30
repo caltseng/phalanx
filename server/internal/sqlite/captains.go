@@ -160,7 +160,7 @@ func (tx *Tx) CaptainDetailsBatch(captainIDs []string) (map[string]CaptainDetail
 		return result, err
 	}
 	rows.Close()
-	rows, err = tx.conn.QueryContext(tx.ctx, "SELECT parent_id,id FROM captains WHERE parent_id IN ("+placeholders+") ORDER BY created_at,id", parameters...)
+	rows, err = tx.conn.QueryContext(tx.ctx, "SELECT parent_id,id FROM captains WHERE parent_id IN ("+placeholders+") AND "+registeredCaptain+" ORDER BY created_at,id", parameters...)
 	if err != nil {
 		return result, err
 	}

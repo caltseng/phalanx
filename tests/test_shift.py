@@ -608,8 +608,10 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
                                          ("deleted", "codex", "codex://threads/"),
                                          ("not_found", "copilot-app", "ghapp://sessions/")):
             reference = prefix + identity
+            parent = self.api("/v1/captains", body={"session_ref": "predecessor-" + outcome,
+                              "charter_revision": self.charter["revision"]})["id"]
             captain = self.api("/v1/captains", body={"session_ref": reference,
-                               "charter_revision": self.charter["revision"]})["id"]
+                               "charter_revision": self.charter["revision"], "parent_id": parent})["id"]
             route = f"/v1/captains/{captain}"
             item = self.item()
             self.api(f"/v1/items/{item['id']}/executions/{item['execution']['id']}/writer",
@@ -630,7 +632,12 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
                     "evidence": "Authoritative exact native lookup result: " + outcome}
             status, receipt = self.request(route + "/remove", OWNER, body)
             self.assertEqual(status, 200, receipt)
+            handoff = shift.handoff(self.api, self.charter, parent, "Replace the removed successor", "phx shift")
+            self.assertEqual(handoff["successors"], [])
+            self.assertEqual(handoff["session_name"], "phx captain " + parent[:8])
             with closing(sqlite3.connect(self.database)) as db:
+                self.assertEqual(db.execute("SELECT parent_id FROM captains WHERE id=?",
+                                            (captain,)).fetchone()[0], parent)
                 self.assertEqual(db.execute("SELECT * FROM writers WHERE captain_id=?", (captain,)).fetchall(),
                                  before)
                 self.assertEqual(db.execute("SELECT * FROM executions WHERE id=?",
