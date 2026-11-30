@@ -64,8 +64,8 @@ func (a *App) RaiseFlag(ctx context.Context, request contract.Flag) (any, error)
 		if err != nil {
 			return err
 		}
-		result, err = responseValue(storedFlag(row))
-		return err
+		result = storedFlag(row)
+		return nil
 	})
 	return result, err
 }
@@ -77,8 +77,8 @@ func (a *App) ClearFlag(ctx context.Context, request contract.FlagKey) (any, err
 		if err != nil {
 			return err
 		}
-		result, err = responseValue(map[string]bool{"cleared": cleared})
-		return err
+		result = map[string]bool{"cleared": cleared}
+		return nil
 	})
 	return result, err
 }
@@ -613,7 +613,7 @@ func (a *App) Flags(ctx context.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return responseValue(map[string]any{"flags": flags})
+	return map[string]any{"flags": flags}, nil
 }
 
 func (a *App) CurrentWriter(ctx context.Context, writerID string) (any, error) {
@@ -628,21 +628,19 @@ func (a *App) CurrentWriter(ctx context.Context, writerID string) (any, error) {
 		if err != nil {
 			return err
 		}
-		view, err := a.bindingWithContext(tx, writer, &current.admissionContext)
+		binding, err := a.bindingWithContext(tx, writer, &current.admissionContext)
 		if err != nil {
 			return err
-		}
-		body, ok := contract.ObjectValues(view)
-		if !ok {
-			return errors.New("Writer binding is not an object")
 		}
 		flags, err := executionFlags(tx, now, writer.ExecutionID, &current)
 		if err != nil {
 			return err
 		}
-		body["flags"] = flags
-		result, err = responseValue(body)
-		return err
+		result = struct {
+			writerBinding
+			Flags []FlagView `json:"flags"`
+		}{binding, flags}
+		return nil
 	})
 	return result, err
 }

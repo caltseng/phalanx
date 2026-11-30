@@ -259,6 +259,12 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 }
 
 func writeJSONValue(w http.ResponseWriter, status int, value any, escapeHTML bool) {
+	if data, ok := value.(application.EncodedResponse); ok {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		w.Write(data.JSON)
+		return
+	}
 	var buffer bytes.Buffer
 	encoder := json.NewEncoder(&buffer)
 	// Preserve application responses' historical HTML escaping.

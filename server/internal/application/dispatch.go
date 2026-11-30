@@ -14,8 +14,8 @@ func (a *App) DispatchSettings(ctx context.Context) (any, error) {
 		if err != nil {
 			return err
 		}
-		result, err = responseValue(settings)
-		return err
+		result = settings
+		return nil
 	})
 	return result, err
 }
@@ -59,8 +59,8 @@ func (a *App) SetDispatch(ctx context.Context, request contract.DispatchUpdate) 
 		if err != nil {
 			return err
 		}
-		result, err = responseValue(current)
-		return err
+		result = current
+		return nil
 	})
 	return result, err
 }

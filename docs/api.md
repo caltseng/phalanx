@@ -29,6 +29,9 @@ Python-specific coercions are not accepted. Integer query/path parameters use
 decimal integers, not whitespace/underscore/decimal-point coercions.
 Historical receipt canonicalization, including numeric and timestamp spelling,
 is retained separately from request parsing so old receipts still replay.
+Receipt response bytes are returned verbatim, without decoding or re-encoding.
+A receipt captured before report finalization remains that pending snapshot;
+read current execution state to observe subsequent finalization.
 
 ## Direct muster status
 

@@ -85,7 +85,7 @@ func TestOperatorWaitReusesDecodedState(t *testing.T) {
 	}
 }
 
-func TestOperatorSummaryDefersDeploymentDecodeToResponseProjection(t *testing.T) {
+func TestOperatorSummaryDefersDeploymentValidationToEncoding(t *testing.T) {
 	goal, deployment := "Stored deployment", `{"unknown":999999999999999999999999999999,"ratio":1e0}`
 	row := sqlite.OperatorRow{
 		StateJSON: `{"target":"checked_in","stage":"development","publication_mode":null}`,
@@ -98,11 +98,7 @@ func TestOperatorSummaryDefersDeploymentDecodeToResponseProjection(t *testing.T)
 	if item.PublicationMode != nil || string(item.Deployment) != deployment || item.Pickup == nil {
 		t.Fatalf("null mode, raw deployment or pickup changed: %+v", item)
 	}
-	body, err := responseValue(item)
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(responseJSON(t, body))
+	text := string(responseJSON(t, item))
 	if !strings.Contains(text, `"unknown":999999999999999999999999999999`) ||
 		!strings.Contains(text, `"publication_mode":null`) ||
 		strings.Contains(text, `"acceptance_criteria"`) {
@@ -113,7 +109,7 @@ func TestOperatorSummaryDefersDeploymentDecodeToResponseProjection(t *testing.T)
 	if err != nil {
 		t.Fatal("summary parsed deployment before the response boundary", err)
 	}
-	if _, err := responseValue(item); err == nil {
+	if _, err := json.Marshal(item); err == nil {
 		t.Fatal("invalid stored deployment did not fail response projection")
 	}
 }

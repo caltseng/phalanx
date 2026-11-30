@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -20,7 +21,7 @@ import (
 	"github.com/caltseng/phalanx/server/internal/testdb"
 )
 
-func TestApplicationResponsePreservesWireBytes(t *testing.T) {
+func TestApplicationResponsePreservesJSONValues(t *testing.T) {
 	app := fixtureApp(t)
 	request, issues := contract.ValidateIntake(map[string]any{
 		"repository_id": "fixture", "goal": "<>&\u00e9\U0001f600\u2028\n",
@@ -50,9 +51,44 @@ func TestApplicationResponsePreservesWireBytes(t *testing.T) {
 	r.Header.Set("Authorization", "Bearer owner")
 	actual := httptest.NewRecorder()
 	(&Handler{App: app, Owner: "owner", Runner: "runner"}).ServeHTTP(actual, r)
-	if actual.Code != expected.Code || !bytes.Equal(actual.Body.Bytes(), expected.Body.Bytes()) {
+	oldJSON, oldErr := contract.Canonical(previous)
+	actualJSON, _, decodeErr := contract.Decode(actual.Body.Bytes())
+	newJSON, newErr := contract.Canonical(actualJSON)
+	if actual.Code != expected.Code || oldErr != nil || decodeErr != nil || newErr != nil || oldJSON != newJSON {
 		t.Fatalf("wire response changed:\nold %d %s\nnew %d %s",
 			expected.Code, expected.Body.Bytes(), actual.Code, actual.Body.Bytes())
+	}
+}
+
+func TestIntakeWritesReceiptBytesOnFirstResponseAndReplay(t *testing.T) {
+	app := fixtureApp(t)
+	handler := &Handler{App: app, Owner: "owner", Runner: "runner"}
+	var first string
+	for range 2 {
+		request := httptest.NewRequest("POST", "/v1/items", strings.NewReader(
+			`{"repository_id":"fixture","goal":"<>&\u00e9","context_links":["1e0"]}`))
+		request.Header.Set("Authorization", "Bearer owner")
+		request.Header.Set("Idempotency-Key", "wire-once")
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusCreated {
+			t.Fatal(response.Code, response.Body.String())
+		}
+		if first == "" {
+			first = response.Body.String()
+		}
+		if response.Body.String() != first {
+			t.Fatal("replay changed response bytes")
+		}
+		if err := app.Store.Read(context.Background(), func(tx *sqlite.Tx) error {
+			receipt, err := tx.Receipt("intake", "wire-once")
+			if err == nil && receipt.Response != first {
+				t.Fatal("HTTP did not write the stored receipt bytes")
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -63,11 +99,14 @@ func fixtureApp(t *testing.T) *application.App {
 
 func responseJSON(t *testing.T, value any) []byte {
 	t.Helper()
-	text, err := contract.Canonical(value)
+	if response, ok := value.(application.EncodedResponse); ok {
+		return response.JSON
+	}
+	data, err := json.Marshal(value)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return []byte(text)
+	return data
 }
 
 func fixtureAppDatabase(t *testing.T) (*application.App, string) {

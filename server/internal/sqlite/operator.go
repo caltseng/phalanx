@@ -24,11 +24,8 @@ func (n *Number) Scan(value any) error {
 	return nil
 }
 
-func (n Number) JSONValue() (any, error) {
-	if integer, err := json.Number(n).Int64(); err == nil {
-		return integer, nil
-	}
-	return json.Number(n).Float64()
+func (n Number) MarshalJSON() ([]byte, error) {
+	return json.Marshal(json.Number(n))
 }
 
 type OperatorRow struct {

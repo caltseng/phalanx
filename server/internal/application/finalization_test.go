@@ -20,6 +20,7 @@ func TestUnavailableFinalizerReturnsCommittedPendingIntent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	defer holder.Close()
 	app.afterIntent = func() {
 		if _, err := holder.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
@@ -62,5 +63,35 @@ func TestUnavailableFinalizerReturnsCommittedPendingIntent(t *testing.T) {
 	if err != nil || state.Status != Cancelled || state.PendingOutput != nil || state.FinalOutput == nil ||
 		state.FinalOutput.Report == nil || finished.Version != 3 {
 		t.Fatal("pending finalization did not resume exactly once", finished, err)
+	}
+}
+
+func TestKeyedStopFinalizesFreshIntentAndReplaysStoredSnapshot(t *testing.T) {
+	store, db := dependencyStore(t)
+	putDependencyState(t, db, "stop", nil, Start(MergedTarget, ReadyMode))
+	app := New(store)
+	ctx := context.Background()
+	key := "stop-receipt"
+	request := contract.Cancellation{ExpectedVersion: "1", Reason: "Durable stop"}
+	result, err := app.RequestStop(ctx, "up", "stop", request, Cancel, &key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var row sqlite.Execution
+	if err := json.Unmarshal(responseJSON(t, result), &row); err != nil {
+		t.Fatal(err)
+	}
+	state, err := readState(row.State)
+	if err != nil || row.Version != 3 || state.Status != Cancelled || state.FinalOutput == nil {
+		t.Fatal("fresh keyed stop did not finalize", row, err)
+	}
+	var snapshot string
+	if err := db.QueryRow("SELECT response_json FROM request_receipts WHERE scope='cancel:up:stop' AND idempotency_key=?", key).Scan(&snapshot); err != nil {
+		t.Fatal(err)
+	}
+	app.afterIntent = func() { t.Fatal("receipt replay attempted finalization") }
+	result, err = app.RequestStop(ctx, "up", "stop", request, Cancel, &key)
+	if err != nil || string(responseJSON(t, result)) != snapshot {
+		t.Fatal("replay did not preserve the committed receipt snapshot", err)
 	}
 }

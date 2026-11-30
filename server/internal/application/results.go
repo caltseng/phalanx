@@ -122,21 +122,21 @@ func (a *App) result(tx *sqlite.Tx, itemID, executionID, writerID string, reques
 			return sqlite.Execution{}, err
 		}
 	}
-	value, err := responseValue(request)
-	if err != nil {
-		return sqlite.Execution{}, err
+	details := map[string]any{
+		"attempt_id": request.AttemptID, "stage": request.Stage, "outcome": request.Outcome,
+		"retry_after_seconds": request.RetryAfterSeconds, "wait": request.Wait, "question": nil,
+		"failure_reason": request.FailureReason, "candidate": request.Candidate,
+		"report_revision": request.ReportRevision, "report_review_notes": request.ReportReviewNotes,
+		"reviewed_candidate": request.ReviewedCandidate,
 	}
-	details, ok := contract.ObjectValues(value)
-	if !ok {
-		return sqlite.Execution{}, errors.New("Writer result is not an object")
+	if request.Question != nil {
+		details["question"] = request.Question
 	}
-	delete(details, "report_markdown")
-	delete(details, "expected_version")
-	if request.ReviewNotes == nil {
-		delete(details, "review_notes")
+	if request.ReviewNotes != nil {
+		details["review_notes"] = request.ReviewNotes
 	}
-	if request.PRURL == nil {
-		delete(details, "pr_url")
+	if request.PRURL != nil {
+		details["pr_url"] = request.PRURL
 	}
 	if request.AttemptID == nil {
 		details["writer_id"] = writerID

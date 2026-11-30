@@ -63,8 +63,8 @@ func (a *App) ArchiveStatus(ctx context.Context, sessionID string) (any, error) 
 		if err != nil {
 			return err
 		}
-		result, err = responseValue(status)
-		return err
+		result = status
+		return nil
 	})
 	return result, err
 }
@@ -81,8 +81,8 @@ func (a *App) RecordArchive(ctx context.Context, request contract.SessionArchive
 		}
 		previous := status.Record
 		if previous != nil && (previous.Outcome == "archived" || previous.Outcome == "refused" && request.Outcome != "archived") {
-			result, err = responseValue(previous)
-			return err
+			result = previous
+			return nil
 		}
 		if err := tx.RecordArchive(request.SessionID, request.Outcome, request.Reason, request.ReportedBy, timestamp(a.Clock())); err != nil {
 			return err
@@ -91,8 +91,8 @@ func (a *App) RecordArchive(ctx context.Context, request contract.SessionArchive
 		if err != nil {
 			return err
 		}
-		result, err = responseValue(updated)
-		return err
+		result = updated
+		return nil
 	})
 	return result, err
 }

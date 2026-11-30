@@ -64,6 +64,9 @@ with a 10-second request-header timeout and a 5-second keep-alive idle timeout.
 Routes match their documented paths exactly; alternate trailing-slash paths
 return 404 rather than redirecting. Request bodies are decoded as JSON without
 echoing non-JSON input, and header values are not transcoded to Latin-1.
+Application responses use native typed values and are encoded once. Keyed
+mutations store those encoded bytes and replay them verbatim, including receipts
+created by earlier versions; request-digest canonicalization remains unchanged.
 
 ## Contribute
 

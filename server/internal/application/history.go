@@ -40,8 +40,8 @@ func (a *App) History(ctx context.Context, itemID string) (any, error) {
 		if err != nil {
 			return err
 		}
-		result, err = responseValue(history)
-		return err
+		result = history
+		return nil
 	})
 	return result, err
 }
@@ -56,8 +56,8 @@ func (a *App) Timeline(ctx context.Context, itemID, executionID string) (any, er
 		if err != nil {
 			return err
 		}
-		result, err = responseValue(events)
-		return err
+		result = events
+		return nil
 	})
 	return result, err
 }
@@ -96,7 +96,7 @@ func displayTitle(tx *sqlite.Tx, itemID string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return responseValue(title)
+	return title, nil
 }
 
 func (a *App) SetDisplayTitle(ctx context.Context, itemID string, request contract.DisplayTitle, key string) (any, error) {
