@@ -524,7 +524,16 @@
     assert(captainLine().textContent.includes("wakes 3") && captainLine().textContent.includes("compactions 0") &&
       captainLine().textContent.includes("focus:") && !section("captains").textContent.includes("abcdef1"),
       "Captain line labels native zero and retains wakes/focus without charter hash");
-    assert(section("captains").textContent.includes("compactions unavailable"), "Missing runtime telemetry is not zero");
+    const staleCaptainLine = () => section("captains").querySelector(".captains .t-attn");
+    assert(!staleCaptainLine().textContent.includes("compactions"),
+      "Missing runtime telemetry has no compaction badge");
+    for (const count of [null, -1, 1.5, "2", Number.MAX_SAFE_INTEGER + 1]) {
+      captains[1].compactionCount = count;
+      refresh();
+      await tick();
+      assert(!staleCaptainLine().textContent.includes("compactions"),
+        "Unknown or invalid runtime telemetry has no compaction badge: " + count);
+    }
     const ended = () => section("captains").querySelector(".ended-captains");
     assert(!ended().open && ended().querySelector("summary").textContent === "Ended (1)", "Ended Captains collapsed by default");
     assert(ended().textContent.includes("compactions 2"), "Ended Captain retains session count");
@@ -532,6 +541,13 @@
     refresh();
     await tick();
     assert(captainLine().textContent.includes("compactions 1"), "Compaction telemetry refreshes on normal polling");
+    captains[2].compactionCount = null;
+    refresh();
+    await tick();
+    assert(!captainLine().textContent.includes("compactions") &&
+      captainLine().textContent.includes("wakes 3") && captainLine().textContent.includes("focus:"),
+      "Unavailable refreshed telemetry removes only the compaction badge");
+    captains[2].compactionCount = 1;
     assert(section("captains").querySelector(".captains li").textContent.includes("cap-1"), "Live Captains sort first");
     assert(/heartbeat \d+s ago/.test(section("captains").textContent), "Heartbeat age has context and ago");
     assert(section("captains").querySelector("time").getAttribute("aria-label").includes("T"), "Absolute time accessible");

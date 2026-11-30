@@ -562,8 +562,9 @@
     const captainLinks = captainRows.querySelectorAll('a[href="' + captainUrl + '"]');
     assert(captainLinks.length === 2 && [...captainLinks].every(link => link.tabIndex === 0) &&
       captainLinks[0].querySelector(".mark-captain"), "HTTP adapter links both Captain helmet and name to the recorded app");
-    assert(captainRows.textContent.includes("compactions unavailable") && captainRows.textContent.includes("compactions 0") &&
-      !captainRows.textContent.includes("opaque-hash"), "HTTP adapter preserves known, zero and unknown native counters");
+    assert(!captainRows.querySelector(".captains .t-attn").textContent.includes("compactions") &&
+      captainRows.textContent.includes("compactions 4") && captainRows.textContent.includes("compactions 0") &&
+      !captainRows.textContent.includes("opaque-hash"), "HTTP adapter displays known counters and hides unknown telemetry");
     const heights = [];
     for (const width of [280, 480, 760, 761, 900]) {
       frame.style.width = width + "px";
@@ -637,7 +638,7 @@
       searchToggle.click();
       assert(app.doc.documentElement.scrollWidth <= width, "Filters do not cause horizontal overflow");
       const captainStats = app.doc.querySelectorAll(".sec-captains > div > .captains .stat");
-      assert(captainStats.length === 6, "Both current Captain rows expose their three telemetry fields");
+      assert(captainStats.length === 5, "Current Captain rows expose heartbeat/wakes and only known compaction telemetry");
       for (const stat of captainStats) {
         assert(stat.scrollWidth <= stat.clientWidth + 1, "Captain telemetry stays readable at " + width + "px");
       }

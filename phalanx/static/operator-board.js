@@ -956,9 +956,8 @@
         h("span", { class: "stat" }, h("span", { class: captain.live ? "beat" : "", "aria-hidden": "true", text: "♥" }),
           " heartbeat ", ago(captain.heartbeatAt, now)),
         h("span", { class: "stat", text: "wakes " + (captain.wakeCount ?? 0) }),
-        h("span", { class: "stat", text: "compactions " +
-          (Number.isSafeInteger(captain.compactionCount) && captain.compactionCount >= 0
-            ? captain.compactionCount : "unavailable") }),
+        Number.isSafeInteger(captain.compactionCount) && captain.compactionCount >= 0
+          ? h("span", { class: "stat", text: "compactions " + captain.compactionCount }) : null,
         h("span", { class: "reason", title: [focus.join(", "), captain.handoffNote].filter(Boolean).join("\n"),
           text: captain.handoffNote ? "handoff: " + firstLine(captain.handoffNote)
             : focus.length ? "focus: " + focus.join(", ") : "no focus" })));
