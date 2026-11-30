@@ -289,9 +289,16 @@ class CharterTest(unittest.TestCase):
     def test_prompt_budgets_and_long_lines_do_not_regress(self):
         root = Path(__file__).resolve().parents[1]
         prompts = root / "phalanx" / "prompts"
+        for path in prompts.glob("*.md"):
+            with self.subTest(prompt=path.name):
+                self.assertNotIn("python -m phalanx", path.read_text(encoding="utf-8"))
+        self.assertIn("`phx reply <item>", shift.prompt("captain"))
+        self.assertIn("*PR title convention*", shift.prompt("captain"))
+        self.assertEqual(sum(path.read_text(encoding="utf-8").count("## PR title convention")
+                             for path in prompts.glob("*.md")), 1)
         self.assertLessEqual(len((prompts / "worker.md").read_text(encoding="utf-8").split()), 1600)
         self.assertLessEqual(sum(len((prompts / f"{name}.md").read_text(encoding="utf-8").split())
-                                 for name in ("captain", "forwarding", "keeper", "wake")), 3200)
+                                 for name in ("captain", "forwarding", "keeper", "wake")), 3150)
         paths = [root / "AGENTS.md", root / "SPEC.md"]
         for directory in (prompts, root / "docs", root / ".agents" / "skills"):
             paths.extend(path for path in directory.rglob("*") if path.is_file())
