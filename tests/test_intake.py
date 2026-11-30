@@ -569,7 +569,14 @@ class IntakeTest(ServerFixture, unittest.TestCase):
                 break
             sleep(0.05)
         self.assertEqual(closed["state"]["status"], "cancelled")
-        self.assertEqual(self.submit(route + "/cancel", body, key="cancel"), (200, closed))
+        with connect(self.path, mode="ro") as db:
+            receipt = db.execute(
+                "SELECT response_json FROM request_receipts WHERE scope=? AND idempotency_key=?",
+                (f"cancel:{item['id']}:{execution_id}", "cancel"),
+            ).fetchone()[0]
+        self.assertEqual(self.submit(route + "/cancel", body, key="cancel"),
+                         (200, json.loads(receipt)))
+        self.assertEqual(self.get(base, OWNER)[1]["execution"], closed)
         self.assertIn("Withdrawn during outage", self.get(route + "/report", OWNER)[1])
         with connect(self.path, mode="ro") as db:
             self.assertEqual(db.execute("SELECT count(*) FROM reports").fetchone()[0], 1)
