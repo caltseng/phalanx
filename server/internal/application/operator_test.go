@@ -201,6 +201,35 @@ func TestFilteredOperatorPageContinuesAfterExactCandidateWindow(t *testing.T) {
 	if len(first.Items) != 1 || first.Items[0]["goal"] != "Find this needle" || first.Next != nil {
 		t.Fatal("continuation skipped a match beyond the 2000-candidate window", string(responseJSON(t, response.Body)))
 	}
+	if _, err := db.Exec(`UPDATE executions SET state_json=json_set(state_json,'$.status','completed','$.final_output',json('{}'))`); err != nil {
+		t.Fatal(err)
+	}
+	// Closed pages run in reverse order, so put the match beyond their first window.
+	closedQuery := fmt.Sprintf("%032x", 5+0x10000)
+	request = contract.OperatorQuery{Kind: "closed", Limit: 1, Query: &closedQuery}
+	filters, where, parameters, err := operatorFilters(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Store.Read(context.Background(), func(tx *sqlite.Tx) error {
+		rows, next, err := operatorPage(tx, request, nil, filters, where, parameters)
+		if err != nil {
+			return err
+		}
+		if len(rows) != 0 || next == nil {
+			t.Fatal("closed filtered window lost its continuation", rows, next)
+		}
+		rows, next, err = operatorPage(tx, request, next, filters, where, parameters)
+		if err != nil {
+			return err
+		}
+		if len(rows) != 1 || rows[0].ItemID != closedQuery || next != nil {
+			t.Fatal("closed continuation skipped its match", rows, next)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestOperatorValidatorHashesEveryInputDeterministically(t *testing.T) {

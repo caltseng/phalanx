@@ -2,13 +2,11 @@ package application
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"time"
 
-	"github.com/caltseng/phalanx/server/internal/contract"
 	"github.com/caltseng/phalanx/server/internal/sqlite"
 )
 
@@ -45,29 +43,9 @@ func pickupSnapshot(tx *sqlite.Tx, now time.Time) (pickupContext, error) {
 		if row.State != "active" {
 			continue
 		}
-		value, _, err := contract.Decode([]byte(row.PickupJSON))
+		scope, err := captainScope(row)
 		if err != nil {
 			return result, err
-		}
-		body, ok := contract.ObjectValues(value)
-		if !ok {
-			return result, errors.New("Stored Captain pickup is not an object")
-		}
-		repositories, ok := contract.ObjectValues(body["repositories"])
-		if !ok {
-			return result, errors.New("Stored Captain repositories are not an object")
-		}
-		scope := map[string]*string{}
-		for repository, value := range repositories {
-			var reason *string
-			if value != nil {
-				text, ok := value.(string)
-				if !ok {
-					return result, errors.New("Stored Captain readiness reason is not text")
-				}
-				reason = &text
-			}
-			scope[repository] = reason
 		}
 		result.Captains = append(result.Captains, pickupCaptain{ID: row.ID, Repositories: scope, RawPickup: json.RawMessage(row.PickupJSON)})
 	}
@@ -118,31 +96,21 @@ func pickupDecisionForState(row sqlite.QueueProjection, state State, now time.Ti
 		return blockedPickup("paused", "Dispatch is paused", "The owner resumes dispatch"), nil
 	}
 	if row.DependencyWait != nil {
-		value, _, err := contract.Decode([]byte(*row.DependencyWait))
-		if err != nil {
+		var links []unmet
+		if err := json.Unmarshal([]byte(*row.DependencyWait), &links); err != nil {
 			return PickupDecision{}, err
 		}
-		links, ok := value.([]any)
-		if !ok {
-			return PickupDecision{}, errors.New("Stored dependency wait is not a list")
+		if links == nil {
+			return PickupDecision{}, fmt.Errorf("Stored dependency wait is not a list")
 		}
 		reason := "Persisted dependency wait requires reconciliation"
 		if len(links) > 0 {
 			pieces := []string{}
-			for _, value := range links {
-				link, ok := contract.ObjectValues(value)
-				if !ok {
-					return PickupDecision{}, errors.New("Stored dependency wait entry is not an object")
+			for _, link := range links {
+				if link.UpstreamID == "" || link.Reason == "" {
+					return PickupDecision{}, fmt.Errorf("Stored dependency wait entry has no upstream id or reason")
 				}
-				id, ok := link["upstream_id"].(string)
-				if !ok {
-					return PickupDecision{}, errors.New("Stored dependency upstream id is not text")
-				}
-				message, ok := link["reason"].(string)
-				if !ok {
-					return PickupDecision{}, errors.New("Stored dependency reason is not text")
-				}
-				pieces = append(pieces, id+": "+message)
+				pieces = append(pieces, link.UpstreamID+": "+link.Reason)
 			}
 			reason = "Waiting on dependency " + strings.Join(pieces, "; ")
 		}

@@ -122,9 +122,63 @@ func TestPickupKeepsEmptyPersistedDependencyWaitAsBlocker(t *testing.T) {
 		decision.Reason == nil || *decision.Reason != "Persisted dependency wait requires reconciliation" {
 		t.Fatal("empty non-null dependency marker became permission to dispatch", decision, err)
 	}
+	wait := `[{"upstream_id":"first","reason":"needs merge"},{"upstream_id":"second","reason":"needs report"}]`
+	row.DependencyWait = &wait
+	decision, err = pickupDecision(row, now, current)
+	if err != nil || decision.Reason == nil || *decision.Reason != "Waiting on dependency first: needs merge; second: needs report" {
+		t.Fatal("typed dependency wait changed the ordered explanation", decision, err)
+	}
+	for _, invalid := range []string{`null`, `{}`, `[null]`, `[{"upstream_id":"first","reason":7}]`} {
+		row.DependencyWait = &invalid
+		if _, err := pickupDecision(row, now, current); err == nil {
+			t.Fatal("malformed persisted wait allowed pickup", invalid)
+		}
+	}
 	row.DependencyWait = nil
 	decision, err = pickupDecision(row, now, current)
 	if err != nil || !decision.Eligible || len(decision.CaptainIDs) != 1 || decision.CaptainIDs[0] != "captain" {
 		t.Fatal("cleared dependency marker did not restore scoped pickup", decision, err)
+	}
+
+}
+
+func TestTypedCaptainScopeRejectsInvalidReadiness(t *testing.T) {
+	scope, err := captainScope(sqlite.Captain{PickupJSON: `{"repositories":{"ready":null,"blocked":"checkout missing"}}`})
+	if err != nil || len(scope) != 2 || scope["ready"] != nil || textValue(scope["blocked"]) != "checkout missing" {
+		t.Fatal("typed pickup lost repository readiness", scope, err)
+	}
+	for _, raw := range []string{`null`, `{}`, `{"repositories":null}`, `{"repositories":{"repo":true}}`} {
+		if _, err := captainScope(sqlite.Captain{PickupJSON: raw}); err == nil {
+			t.Fatal("invalid stored readiness was accepted", raw)
+		}
+	}
+}
+
+func TestSessionFlagsMergeTypedReportsWithEarliestFirstSeen(t *testing.T) {
+	app, _ := writerStore(t, 2, 1)
+	now := time.Now().UTC()
+	first := timestamp(now.Add(-time.Hour))
+	later := timestamp(now.Add(-time.Minute))
+	current := pickupContext{
+		AllCaptains: []sqlite.Captain{
+			{ID: "older", SessionsJSON: `[{"id":"orphan","name":"old name","first_seen":"` + first + `","writer_nonce":"nonce","availability":"present"}]`},
+			{ID: "newer", SessionsJSON: `[{"id":"orphan","name":"new name","first_seen":"` + later + `"}]`},
+		},
+		Live: map[string]sqlite.Captain{"older": {}, "newer": {}},
+	}
+	if err := app.Store.Read(context.Background(), func(tx *sqlite.Tx) error {
+		registered := "registered"
+		flags, err := sessionFlags(tx, []sqlite.FlagWriter{{Nonce: "nonce", ItemID: "item", ExecutionID: "execution", SessionID: &registered}},
+			now, current, true)
+		if err != nil {
+			return err
+		}
+		if len(flags) != 1 || flags[0].Kind != "duplicate_writer" || flags[0].FirstSeen != first ||
+			flags[0].CaptainID != "newer" || flags[0].Reason != "Session orphan (new name) carries item item, whose writer is registered" {
+			t.Fatal("session merge lost earliest time, latest name/owner or inherited nonce", flags)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

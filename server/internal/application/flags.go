@@ -2,7 +2,6 @@ package application
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -15,9 +14,13 @@ import (
 )
 
 const (
-	derivedLimit       = 200
-	queueBacklogDelay  = 30 * time.Minute
-	activeOverdueDelay = 90 * time.Minute
+	derivedLimit          = 200
+	queueBacklogDelay     = 30 * time.Minute
+	activeOverdueDelay    = 90 * time.Minute
+	captainIdleDelay      = time.Hour
+	writerLaunchDelay     = 10 * time.Minute
+	writerProgressDelay   = 2 * time.Hour
+	observationStaleDelay = 15 * time.Minute
 )
 
 type FlagView struct {
@@ -194,7 +197,7 @@ func idleCaptainFlags(tx *sqlite.Tx, now time.Time, current pickupContext) ([]Fl
 		} else if !decision.Eligible {
 			kind, reason, recovery = "pickup_blocked", *decision.Reason, decision.Trigger
 		} else {
-			if *row.ReadySince > now.Add(-60*time.Minute).UnixMicro()/1000 {
+			if *row.ReadySince > now.Add(-captainIdleDelay).UnixMicro()/1000 {
 				continue
 			}
 			kind = "captain_idle_with_work"
@@ -207,7 +210,7 @@ func idleCaptainFlags(tx *sqlite.Tx, now time.Time, current pickupContext) ([]Fl
 		}
 		delay := queueBacklogDelay
 		if kind == "captain_idle_with_work" {
-			delay = 60 * time.Minute
+			delay = captainIdleDelay
 		}
 		result = append(result, serverFlag(kind, reason, recovery,
 			timestamp(time.UnixMilli(*row.ReadySince).UTC().Add(delay)),
@@ -226,7 +229,7 @@ func launchWait(id, nonce, created string, now time.Time) (*Wait, error) {
 	}
 	age := max(int64(0), int64(elapsedSeconds(now, stamp)))
 	detail := " (handoff pending)"
-	if elapsedSeconds(now, stamp) >= 600 {
+	if !now.Before(stamp.Add(writerLaunchDelay)) {
 		detail = " (recovery overdue)"
 	}
 	return &Wait{
@@ -247,13 +250,13 @@ func writerFlags(rows []sqlite.FlagWriter, now time.Time, current pickupContext)
 		if err != nil {
 			return nil, err
 		}
-		if row.ConfirmedAt == nil && elapsedSeconds(now, created) >= 600 {
+		if row.ConfirmedAt == nil && !now.Before(created.Add(writerLaunchDelay)) {
 			wait, err := launchWait(row.ID, row.Nonce, row.CreatedAt, now)
 			if err != nil {
 				return nil, err
 			}
 			result = append(result, serverFlag("launch_unconfirmed", wait.Reason, wait.Trigger,
-				timestamp(created.Add(10*time.Minute)), subject, true))
+				timestamp(created.Add(writerLaunchDelay)), subject, true))
 		}
 		capacityWait := present(row.BuildingRequestedAt) && !row.Building &&
 			buildingReason(current.Capacity, current.Rework, row.ID) != nil
@@ -273,14 +276,14 @@ func writerFlags(rows []sqlite.FlagWriter, now time.Time, current pickupContext)
 					}
 				}
 			}
-			if elapsedSeconds(now, moved) >= 7200 {
+			if !now.Before(moved.Add(writerProgressDelay)) {
 				layout := "2006-01-02T15:04:05"
 				if moved.Nanosecond() != 0 {
 					layout += ".000000"
 				}
 				reason := "Busy with no progress or stage advance since " + moved.Format(layout+"-07:00")
 				result = append(result, serverFlag("no_progress", reason, "Check the session, then nudge or replace it",
-					timestamp(moved.Add(2*time.Hour)), subject, false))
+					timestamp(moved.Add(writerProgressDelay)), subject, false))
 			}
 		}
 		if row.State == "stopped" || row.State == "error" {
@@ -298,57 +301,34 @@ func writerFlags(rows []sqlite.FlagWriter, now time.Time, current pickupContext)
 	return result, nil
 }
 
-func sessionString(body map[string]any, key string) (string, error) {
-	value, ok := body[key].(string)
-	if !ok {
-		return "", errors.New("Stored native session " + key + " is missing or not text")
-	}
-	return value, nil
-}
-
 func sessionFlags(tx *sqlite.Tx, rows []sqlite.FlagWriter, now time.Time, current pickupContext, scoped bool) ([]FlagView, error) {
-	reported := map[string]map[string]any{}
+	type reportedSession struct {
+		observedSession
+		CaptainID string
+	}
+	reported := map[string]reportedSession{}
 	for _, captain := range current.AllCaptains {
 		if _, live := current.Live[captain.ID]; !live {
 			continue
 		}
-		value, _, err := contract.Decode([]byte(captain.SessionsJSON))
+		sessions, err := storedSessions(captain.SessionsJSON)
 		if err != nil {
 			return nil, err
 		}
-		sessions, ok := value.([]any)
-		if !ok {
-			return nil, errors.New("Stored native sessions are not a list")
-		}
-		for _, value := range sessions {
-			session, ok := contract.ObjectValues(value)
-			if !ok {
-				return nil, errors.New("Stored native session is not an object")
+		for _, session := range sessions {
+			if session.ID == "" || session.FirstSeen == "" {
+				return nil, fmt.Errorf("Stored native session has no id or first_seen")
 			}
-			id, err := sessionString(session, "id")
-			if err != nil {
-				return nil, err
-			}
-			first, err := sessionString(session, "first_seen")
-			if err != nil {
-				return nil, err
-			}
-			merged := map[string]any{}
-			if known := reported[id]; known != nil {
-				for key, value := range known {
-					merged[key] = value
+			if known, exists := reported[session.ID]; exists {
+				session.FirstSeen = min(session.FirstSeen, known.FirstSeen)
+				if session.WriterNonce == nil {
+					session.WriterNonce = known.WriterNonce
 				}
-				previous, err := sessionString(known, "first_seen")
-				if err != nil {
-					return nil, err
+				if session.Availability == nil {
+					session.Availability = known.Availability
 				}
-				first = min(first, previous)
 			}
-			for key, value := range session {
-				merged[key] = value
-			}
-			merged["captain_id"], merged["first_seen"] = captain.ID, first
-			reported[id] = merged
+			reported[session.ID] = reportedSession{session, captain.ID}
 		}
 	}
 	if len(reported) == 0 {
@@ -375,48 +355,37 @@ func sessionFlags(tx *sqlite.Tx, rows []sqlite.FlagWriter, now time.Time, curren
 	if err != nil {
 		return nil, err
 	}
-	sessions := make([]map[string]any, 0, len(reported))
+	sessions := make([]reportedSession, 0, len(reported))
 	for _, session := range reported {
 		sessions = append(sessions, session)
 	}
 	sort.SliceStable(sessions, func(i, j int) bool {
-		a, b := sessions[i]["first_seen"].(string), sessions[j]["first_seen"].(string)
-		return a < b || a == b && sessions[i]["id"].(string) < sessions[j]["id"].(string)
+		a, b := sessions[i], sessions[j]
+		return a.FirstSeen < b.FirstSeen || a.FirstSeen == b.FirstSeen && a.ID < b.ID
 	})
 	result := []FlagView{}
 	for _, session := range sessions {
-		availability, _ := session["availability"].(string)
+		availability := textValue(session.Availability)
 		if availability == "missing" || availability == "deleted" {
 			continue
 		}
-		id, err := sessionString(session, "id")
-		if err != nil {
-			return nil, err
-		}
-		name, err := sessionString(session, "name")
-		if err != nil {
-			return nil, err
+		id, name := session.ID, session.Name
+		if name == "" {
+			return nil, fmt.Errorf("Stored native session has no name")
 		}
 		if archived[id] || registered[id] || successors[name] {
 			continue
 		}
-		nonce, _ := session["writer_nonce"].(string)
+		nonce := textValue(session.WriterNonce)
 		writer, bound := byNonce[nonce]
 		if scoped && !bound {
 			continue
 		}
-		first, err := sessionString(session, "first_seen")
+		stamp, err := time.Parse(time.RFC3339Nano, session.FirstSeen)
 		if err != nil {
 			return nil, err
 		}
-		stamp, err := time.Parse(time.RFC3339Nano, first)
-		if err != nil {
-			return nil, err
-		}
-		captainID, err := sessionString(session, "captain_id")
-		if err != nil {
-			return nil, err
-		}
+		captainID := session.CaptainID
 		label := "Session " + id + " (" + name + ")"
 		if !bound {
 			result = append(result, serverFlag("orphan_session", label+" has no registered writer or Captain",

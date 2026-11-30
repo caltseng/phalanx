@@ -20,6 +20,8 @@ import (
 	"github.com/caltseng/phalanx/server/internal/sqlite"
 )
 
+const scoutClaimLease = 10 * time.Minute
+
 func scoutSettings(tx *sqlite.Tx) (sqlite.ScoutConfiguration, []string, error) {
 	row, err := tx.ScoutConfiguration()
 	if err != nil {
@@ -291,7 +293,7 @@ func (a *App) ClaimScout(ctx context.Context, request contract.ScoutClaim) (any,
 		if err != nil {
 			return err
 		}
-		if err := tx.ClaimScoutPage(passID, claimID, request.CaptainID, timestamp(now.Add(10*time.Minute))); err != nil {
+		if err := tx.ClaimScoutPage(passID, claimID, request.CaptainID, timestamp(now.Add(scoutClaimLease))); err != nil {
 			return err
 		}
 		row, err = tx.ScoutPass(passID)

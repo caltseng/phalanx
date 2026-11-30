@@ -84,20 +84,31 @@ func (a *App) RemoveCaptain(ctx context.Context, id string, request contract.Cap
 	return result, err
 }
 
-func captainScope(row sqlite.Captain) (map[string]any, error) {
-	value, _, err := contract.Decode([]byte(row.PickupJSON))
-	if err != nil {
+func captainScope(row sqlite.Captain) (map[string]*string, error) {
+	var pickup contract.Pickup
+	if err := json.Unmarshal([]byte(row.PickupJSON), &pickup); err != nil {
 		return nil, err
 	}
-	body, ok := contract.ObjectValues(value)
-	if !ok {
-		return nil, errors.New("Stored Captain pickup is not an object")
-	}
-	scope, ok := contract.ObjectValues(body["repositories"])
-	if !ok {
+	if pickup.Repositories == nil {
 		return nil, errors.New("Stored Captain repositories are not an object")
 	}
-	return scope, nil
+	return pickup.Repositories, nil
+}
+
+type observedSession struct {
+	contract.NativeSession
+	FirstSeen string `json:"first_seen"`
+}
+
+func storedSessions(raw string) ([]observedSession, error) {
+	var sessions []observedSession
+	if err := json.Unmarshal([]byte(raw), &sessions); err != nil {
+		return nil, err
+	}
+	if sessions == nil {
+		return nil, errors.New("Stored Captain sessions are not a list")
+	}
+	return sessions, nil
 }
 
 func captainGone(row sqlite.Captain) (time.Time, error) {
@@ -236,27 +247,22 @@ func sessionReportsSnapshot(tx *sqlite.Tx) (map[sessionKey]string, error) {
 func sessionReports(inventories []sqlite.CaptainInventory) (map[sessionKey]string, error) {
 	reports := map[sessionKey]string{}
 	for _, inventory := range inventories {
-		var sessions []struct {
-			ID, Runtime  *string
-			Availability string
-		}
-		if err := json.Unmarshal([]byte(inventory.SessionsJSON), &sessions); err != nil {
+		sessions, err := storedSessions(inventory.SessionsJSON)
+		if err != nil {
 			return nil, err
 		}
 		for _, report := range sessions {
-			if report.Availability != "present" && report.Availability != "missing" && report.Availability != "deleted" {
+			availability := textValue(report.Availability)
+			if availability != "present" && availability != "missing" && availability != "deleted" {
 				continue
 			}
-			id, runtime := "", ""
-			if report.ID != nil {
-				id = *report.ID
-			}
+			runtime := ""
 			if present(report.Runtime) {
 				runtime = *report.Runtime
 			} else {
 				runtime = recordedSessionKey(inventory.Session, "").runtime
 			}
-			reports[recordedSessionKey(id, runtime)] = report.Availability
+			reports[recordedSessionKey(report.ID, runtime)] = availability
 		}
 	}
 	return reports, nil
@@ -413,42 +419,18 @@ func (a *App) CaptainHeartbeat(ctx context.Context, id string, request contract.
 				return err
 			}
 		}
-		old, _, err := contract.Decode([]byte(row.SessionsJSON))
+		oldSessions, err := storedSessions(row.SessionsJSON)
 		if err != nil {
 			return err
 		}
-		oldSessions, ok := old.([]any)
-		if !ok {
-			return errors.New("Stored Captain sessions are not a list")
-		}
-		seen := map[string]any{}
+		seen := map[string]string{}
 		for _, session := range oldSessions {
-			body, ok := contract.ObjectValues(session)
-			if !ok {
-				return errors.New("Stored Captain session is not an object")
+			if session.ID == "" || session.FirstSeen == "" {
+				return errors.New("Stored Captain session has no id or first_seen")
 			}
-			id, exists := body["id"]
-			if !exists {
-				return errors.New("Stored Captain session has no id")
-			}
-			first, exists := body["first_seen"]
-			if !exists {
-				return errors.New("Stored Captain session has no first_seen")
-			}
-			if id == nil {
-				continue
-			}
-			text, ok := id.(string)
-			if !ok {
-				return errors.New("Stored Captain session id is not a string")
-			}
-			seen[text] = first
+			seen[session.ID] = session.FirstSeen
 		}
 		now := timestamp(a.Clock())
-		type observedSession struct {
-			contract.NativeSession
-			FirstSeen any `json:"first_seen"`
-		}
 		sessions := []observedSession{}
 		for _, session := range request.Sessions {
 			first, exists := seen[session.ID]

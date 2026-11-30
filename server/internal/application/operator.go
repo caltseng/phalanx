@@ -295,7 +295,7 @@ func operatorValidator(tx *sqlite.Tx, now time.Time, current operatorContext, re
 	if err != nil {
 		return "", false, err
 	}
-	deadlines, err := tx.OperatorDeadlines(now.UnixMicro()/1000, timestamp(now.Add(-10*time.Minute)), timestamp(now.Add(-24*time.Hour)))
+	deadlines, err := tx.OperatorDeadlines(now.UnixMicro()/1000, timestamp(now.Add(-writerLaunchDelay)), timestamp(now.Add(-24*time.Hour)))
 	if err != nil {
 		return "", false, err
 	}
@@ -394,6 +394,46 @@ func openOperatorKey(row sqlite.OperatorRow) []any {
 
 func closedOperatorKey(row sqlite.OperatorRow) []any { return []any{row.UpdatedAt, row.ID} }
 
+const operatorCandidateLimit = 2000
+
+func operatorPage(tx *sqlite.Tx, request contract.OperatorQuery, after []any, filters map[string]string,
+	where string, parameters []any) ([]sqlite.OperatorRow, []any, error) {
+	page, key := tx.OperatorOpenPage, openOperatorKey
+	if request.Kind != "open" {
+		page, key = tx.OperatorClosedPage, closedOperatorKey
+	}
+	var last []any
+	fullWindow := false
+	if len(filters) > 0 {
+		var keys [][]any
+		var err error
+		if request.Kind == "open" {
+			keys, err = tx.OperatorOpenCandidates(after, operatorCandidateLimit)
+		} else {
+			var floor *string
+			if value, exists := filters["closed_after"]; exists {
+				floor = &value
+			}
+			keys, err = tx.OperatorClosedCandidates(after, floor, operatorCandidateLimit)
+		}
+		if err != nil || len(keys) == 0 {
+			return nil, nil, err
+		}
+		last, fullWindow = keys[len(keys)-1], len(keys) == operatorCandidateLimit
+	}
+	rows, err := page(after, last, request.Limit+1, where, parameters)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(rows) > request.Limit {
+		return rows[:request.Limit], key(rows[request.Limit-1]), nil
+	}
+	if fullWindow {
+		return rows, last, nil
+	}
+	return rows, nil, nil
+}
+
 func (a *App) OperatorList(ctx context.Context, request contract.OperatorQuery, condition ConditionalRead) (OperatorResponse, error) {
 	var response OperatorResponse
 	filters, where, parameters, err := operatorFilters(request)
@@ -426,53 +466,7 @@ func (a *App) OperatorList(ctx context.Context, request contract.OperatorQuery, 
 		if err != nil || response.NotModified {
 			return err
 		}
-		var rows []sqlite.OperatorRow
-		var next []any
-		if request.Kind == "open" {
-			if len(filters) == 0 {
-				rows, err = tx.OperatorOpenPage(after, nil, request.Limit+1, "", nil)
-				if len(rows) > request.Limit {
-					next, rows = openOperatorKey(rows[request.Limit-1]), rows[:request.Limit]
-				}
-			} else {
-				keys, failure := tx.OperatorOpenCandidates(after, 2000)
-				if failure != nil {
-					return failure
-				}
-				if len(keys) > 0 {
-					last := keys[len(keys)-1]
-					rows, err = tx.OperatorOpenPage(after, last, request.Limit+1, where, parameters)
-					if len(rows) > request.Limit {
-						next, rows = openOperatorKey(rows[request.Limit-1]), rows[:request.Limit]
-					} else if len(keys) == 2000 {
-						next = last
-					}
-				}
-			}
-		} else if len(filters) == 0 {
-			rows, err = tx.OperatorClosedPage(after, nil, request.Limit+1, "", nil)
-			if len(rows) > request.Limit {
-				next, rows = closedOperatorKey(rows[request.Limit-1]), rows[:request.Limit]
-			}
-		} else {
-			var floor *string
-			if value, exists := filters["closed_after"]; exists {
-				floor = &value
-			}
-			keys, failure := tx.OperatorClosedCandidates(after, floor, 2000)
-			if failure != nil {
-				return failure
-			}
-			if len(keys) > 0 {
-				last := keys[len(keys)-1]
-				rows, err = tx.OperatorClosedPage(after, last, request.Limit+1, where, parameters)
-				if len(rows) > request.Limit {
-					next, rows = closedOperatorKey(rows[request.Limit-1]), rows[:request.Limit]
-				} else if len(keys) == 2000 {
-					next = last
-				}
-			}
-		}
+		rows, next, err := operatorPage(tx, request, after, filters, where, parameters)
 		if err != nil {
 			return err
 		}
@@ -975,7 +969,7 @@ func (a *App) MusterStatus(ctx context.Context, home *string) (any, error) {
 				age = int64(0)
 			}
 			reconcilers = append(reconcilers, map[string]any{"runner_id": row.RunnerID, "last_seen": row.LastSeen,
-				"age_seconds": age, "stale": seconds >= 900})
+				"age_seconds": age, "stale": seconds >= observationStaleDelay.Seconds()})
 		}
 		settings, err := tx.DispatchSettings()
 		if err != nil {
