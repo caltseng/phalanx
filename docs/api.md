@@ -65,7 +65,8 @@ across service restarts. A successor has its own unknown count, not its parent's
 Charter revision, wake counts and liveness retain their existing contracts.
 
 `phx shift heartbeat --captain <id> --compaction-count <count>` reports the same counter;
-normal dashboard refreshes display it as `compactions N` or `compactions unavailable`.
+normal dashboard refreshes display known counts as `compactions N`, including an explicit zero,
+and omit the compaction badge when no verified runtime count is available.
 `shift heartbeat` returns `compaction_count` and `wakes` as telemetry only.
 For `handoff_due` and rotation policy, see [Captain shifts and handoff](direct-path.md#captain-shifts-and-handoff).
 

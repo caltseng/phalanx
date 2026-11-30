@@ -149,7 +149,8 @@ expanding to recovery/item links; rows also carry flag chips.
 Captain liveness uses server `captains.is_live`, never browser inference. Live gold
 helmets precede stale attention-colored ones; muted ended entries live in a default-closed
 native disclosure whose state survives refresh/detail changes. Show heartbeat, wakes,
-reported successful compactions or **compactions unavailable**, and focus/handoff.
+reported successful compactions only when a verified runtime count exists, and focus/handoff.
+Omit the compaction badge when unavailable; an explicitly reported zero remains visible.
 Charter revision is API enforcement metadata, not main-row clutter. Out-of-page Captain
 references explicitly show status unavailable.
 
