@@ -3,6 +3,10 @@
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Annotated
+
+from pydantic import ConfigDict, Field, StringConstraints
+from pydantic.dataclasses import dataclass as validated_dataclass
 
 from phalanx.transitions import Revision
 
@@ -60,13 +64,13 @@ class PublishedCandidate:
     merge_sha: str | None = None
 
 
-@dataclass(frozen=True)
+@validated_dataclass(frozen=True, config=ConfigDict(extra="forbid"))
 class RequiredCheck:
-    name: str
+    name: Annotated[str, StringConstraints(min_length=1, max_length=255)]
     kind: CheckKind
-    app_id: int | None = None
-    use_merge_sha: bool = False
-    require_execution: bool = False
+    app_id: Annotated[int, Field(strict=True, ge=1, le=2**63 - 1)] | None = None
+    use_merge_sha: Annotated[bool, Field(strict=True)] = False
+    require_execution: Annotated[bool, Field(strict=True)] = False
 
 
 @dataclass(frozen=True)

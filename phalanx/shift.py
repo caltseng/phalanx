@@ -645,11 +645,12 @@ def _heartbeat_command(api, config, charter, args):
 
 
 def _usage_command(api, args):
-    from .usage_models import Snapshot
-    snapshot = Snapshot.model_validate_json(args.file.read_text(encoding="utf-8"))
+    snapshot = json.loads(args.file.read_text(encoding="utf-8"))
+    if not isinstance(snapshot, dict):
+        raise ValueError("The usage file must hold a JSON object")
     route = (f"/v1/items/{_q(args.item)}/executions/{_q(args.execution)}"
              f"/writers/{_q(args.writer)}/usage")
-    return api(route, body={"captain_id": args.captain, "snapshot": snapshot.model_dump(mode="json")})
+    return api(route, body={"captain_id": args.captain, "snapshot": snapshot})
 
 
 def _writer_command(api, args):

@@ -65,8 +65,6 @@ class WriterTest(ServerFixture, unittest.TestCase):
         return self.ok(f"/v1/items/{binding['item_id']}/executions/{binding['id']}/result", token, body)
 
     def test_result_receipt_fingerprints_complete_validated_body_and_writer(self):
-        from phalanx.intake_models import Result
-
         item_id, execution_id = self.item()
         binding, token, _ = self.register(item_id, execution_id)
         body = {"attempt_id": binding["writer"]["attempt_id"], "stage": "report_drafting",
@@ -79,8 +77,12 @@ class WriterTest(ServerFixture, unittest.TestCase):
                          (status, response))
         with connect(self.path) as db:
             stored = db.execute("SELECT request_digest FROM request_receipts WHERE idempotency_key='result'").fetchone()[0]
+        canonical = dict.fromkeys((
+            "retry_after_seconds", "wait", "question", "failure_reason", "candidate",
+            "report_revision", "report_review_notes", "reviewed_candidate", "review_notes", "pr_url",
+        ))
         self.assertEqual(stored, digest(encode({
-            "body": Result(**body).model_dump(mode="json"), "writer_id": binding["writer"]["id"]})))
+            "body": {**canonical, **body}, "writer_id": binding["writer"]["id"]})))
 
     def test_long_queue_new_writer_has_fresh_active_and_stage_age_without_overdue_warning(self):
         queued_at = (datetime.now(UTC) - timedelta(days=3)).isoformat(timespec="microseconds")

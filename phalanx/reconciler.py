@@ -223,7 +223,7 @@ class Reconciler:
             draft_only = execution["publication_mode"] == "draft"
             if pull.state == "open" and not draft_only and execution.get("outcome") != "ready_for_check_in":
                 policy = self.policy(repo, policies)
-                required = policy and (policy.draft_checks if pull.draft else policy.ready.required)
+                required = policy and (policy.draft_checks if pull.draft else policy.ready_checks)
                 # None means the policy doesn't establish this phase's checks, so there is nothing to report.
                 if required is not None:
                     collected = collect_github_checks(

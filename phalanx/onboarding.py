@@ -175,7 +175,7 @@ def onboard(config_path: Path, state: Path, repository: str, *, remote=None, che
                 selected = load_validation_policy(policy, repository)
             unset = [name for name, value in (("local_checks", selected.local_checks),
                                               ("draft_checks", selected.draft_checks),
-                                              ("ready_checks", selected.ready.required))
+                                              ("ready_checks", selected.ready_checks))
                      if value is None]
             if unset:
                 step("validation", MISSING, written + "set " + " and ".join(unset) + " for the repository "

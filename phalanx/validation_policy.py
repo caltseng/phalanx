@@ -10,7 +10,6 @@ from pydantic import Field, StringConstraints, TypeAdapter, ValidationError, fie
 from .local_checks import LocalCheck
 from .intake_models import Identifier, Payload
 from .json_utils import unique_object
-from .pr_models import RequiredCheck as CheckConfig
 from .validation import CheckKind, PreCheck, RequiredCheck
 
 _IDENTIFIER = TypeAdapter(Identifier)
@@ -24,17 +23,10 @@ class ValidationPolicyError(ValueError):
 
 
 @dataclass(frozen=True)
-class PublishedValidationPolicy:
-    """Complete ready-phase policy from trusted reconciler configuration."""
-
-    required: tuple[RequiredCheck, ...] | None
-
-
-@dataclass(frozen=True)
 class RepositoryValidationPolicy:
     local_checks: tuple[LocalCheck, ...] | None
     draft_checks: tuple[RequiredCheck, ...] | None
-    ready: PublishedValidationPolicy
+    ready_checks: tuple[RequiredCheck, ...] | None
 
 
 class _LocalConfig(Payload):
@@ -56,26 +48,10 @@ class _LocalConfig(Payload):
         return LocalCheck(PreCheck(self.name), tuple(self.argv), self.timeout_seconds)
 
 
-class _PublishedConfig(CheckConfig):
-    @field_validator("name")
-    @classmethod
-    def exact_name(cls, value):
-        return _exact_name(value)
-
-    @model_validator(mode="after")
-    def supported_source(self):
-        if self.kind == CheckKind.STATUS and self.app_id is not None:
-            raise ValueError("The GitHub status reader cannot verify a source app ID")
-        return self
-
-    def to_check(self) -> RequiredCheck:
-        return RequiredCheck(**self.model_dump())
-
-
 class _RepositoryConfig(Payload):
     local_checks: list[_LocalConfig] | None = Field(max_length=50)
-    draft_checks: list[_PublishedConfig] | None = Field(max_length=100)
-    ready_checks: list[_PublishedConfig] | None = Field(max_length=100)
+    draft_checks: list[RequiredCheck] | None = Field(max_length=100)
+    ready_checks: list[RequiredCheck] | None = Field(max_length=100)
 
     @model_validator(mode="after")
     def unique_checks(self):
@@ -85,6 +61,9 @@ class _RepositoryConfig(Payload):
         for checks in (self.draft_checks, self.ready_checks):
             sources = {}
             for check in checks or ():
+                _exact_name(check.name)
+                if check.kind == CheckKind.STATUS and check.app_id is not None:
+                    raise ValueError("The GitHub status reader cannot verify a source app ID")
                 apps = sources.setdefault((check.kind, check.name), set())
                 if check.app_id in apps or (apps and (None in apps or check.app_id is None)):
                     raise ValueError("Published check identities must not duplicate or overlap")
@@ -144,8 +123,6 @@ def load_validation_policy(config_path: Path, repository_id: str) -> RepositoryV
     selected = config.repositories[repository_id]
     return RepositoryValidationPolicy(
         None if selected.local_checks is None else tuple(check.to_check() for check in selected.local_checks),
-        None if selected.draft_checks is None else tuple(check.to_check() for check in selected.draft_checks),
-        PublishedValidationPolicy(
-            None if selected.ready_checks is None else tuple(check.to_check() for check in selected.ready_checks),
-        ),
+        None if selected.draft_checks is None else tuple(selected.draft_checks),
+        None if selected.ready_checks is None else tuple(selected.ready_checks),
     )
