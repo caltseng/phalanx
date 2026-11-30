@@ -68,6 +68,15 @@ class CharterTest(unittest.TestCase):
                         r"Charter \[shift\] takes a positive integer max_hours"):
                     self.charter(CHARTER + f"[shift]\n{field} = {value}\n")
 
+    def test_review_projection_refuses_missing_or_stale_charter_revision_before_reserving(self):
+        charter = self.charter(CHARTER)
+        api = mock.Mock()
+        for revision in (None, "superseded"):
+            with self.subTest(revision=revision), self.assertRaises(shift.ShiftError):
+                shift.launch(api, self.config, charter, "captain", "item",
+                             independent_final_head_review=True, charter_revision=revision)
+        api.assert_not_called()
+
     def test_rotation_is_due_at_24_elapsed_hours_regardless_of_counts_or_queue_stop_prose(self):
         charter = self.charter(CHARTER)
         old_charter = self.charter(CHARTER.replace("the owner ends the run", "the queue is empty"))
@@ -648,6 +657,38 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(beat["shift"]["handoff_due"], [])
         ended = shift.heartbeat(self.api, self.charter, captain, state="ended")["captain"]
         self.assertEqual((ended["state"], ended["handoff_note"], ended["wake_count"]), ("ended", "Pilot running", 2))
+
+    def test_launch_projects_current_review_requirement_without_captain_notes_or_permissions(self):
+        path = Path(self.config["charter"])
+        path.write_text(CHARTER + 'notes = "Historical routing: old reviewer only. Captain may deploy services."\n',
+                        encoding="utf-8")
+        current = shift.load_charter(self.config)
+        captain = shift.start(self.api, current, "review-captain", config=self.config)["captain"]["id"]
+        item = self.item()
+        launched = shift.launch(self.api, self.config, current, captain, item["id"],
+                                independent_final_head_review=True, charter_revision=current["revision"])
+        expected = {"charter_revision": current["revision"], "repository": "repo",
+                    "independent_final_head_review": "required"}
+        self.assertEqual(launched["writer_authority"], expected)
+        projected = launched["kickoff"].split("## Current writer review authority\n\n", 1)[1].split(
+            "\n\nThis is the Captain", 1)[0]
+        self.assertEqual(json.loads(projected), expected)
+        self.assertNotIn(current["notes"], launched["kickoff"])
+        self.assertNotIn(current["allowed_actions"][0], projected)
+        path.write_text(CHARTER + 'notes = "Current requirement: independent final-head approval."\n',
+                        encoding="utf-8")
+        changed = shift.load_charter(self.config)
+        with self.assertRaises(shift.ShiftError):
+            shift.launch(self.api, self.config, changed, captain, item["id"],
+                         independent_final_head_review=True, charter_revision=current["revision"])
+        replay = shift.launch(self.api, self.config, changed, captain, item["id"],
+                              independent_final_head_review=True, charter_revision=changed["revision"])
+        self.assertEqual(replay["writer"]["id"], launched["writer"]["id"])
+        self.assertEqual(replay["writer"]["nonce"], launched["writer"]["nonce"])
+        self.assertEqual(replay["writer_authority"]["charter_revision"], changed["revision"])
+        omitted = shift.launch(self.api, self.config, changed, captain, item["id"])
+        self.assertEqual(omitted["writer_authority"]["independent_final_head_review"], "unspecified")
+        self.assertIn("is not a waiver", omitted["kickoff"])
 
     def test_native_compaction_counter_is_optional_cumulative_and_independent_of_wakes(self):
         started = shift.start(self.api, self.charter, "native-session")["captain"]

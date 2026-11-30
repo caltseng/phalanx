@@ -254,7 +254,7 @@ def _read_credential(path):
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
 
-def kickoff(item, worktree, nonce, work_command, base, checks_environment=None):
+def kickoff(item, worktree, nonce, work_command, base, checks_environment=None, *, writer_authority=None):
     criteria = item.get("acceptance_criteria") or []
     mode = item["execution"]["state"]["publication_mode"]
     if mode == "draft":
@@ -282,6 +282,7 @@ def kickoff(item, worktree, nonce, work_command, base, checks_environment=None):
         checks_environment=(f"`{checks_environment}`" if checks_environment is not None
                             else "Not configured. Do not guess an interpreter or command prefix."),
         criteria="\n".join(f"- {entry}" for entry in criteria) or "- None beyond the goal",
+        writer_authority=json.dumps(writer_authority, ensure_ascii=True, indent=2),
         context="\n".join("    " + line for line in
                           json.dumps(item.get("context_links") or [], ensure_ascii=True, indent=2).splitlines()),
     )
@@ -297,7 +298,8 @@ def writer_session_name(goal):
     return short_title(text or "Phalanx task", limit=34) + " [phx]"
 
 
-def launch(api, config, charter, captain_id, item_id, *, replaces=None):
+def launch(api, config, charter, captain_id, item_id, *, replaces=None,
+           independent_final_head_review=False, charter_revision=None):
     """Prepare the item's worktree and register a writer intent, ready for its session to launch.
 
     The nonce and token are staged in a pending file next to the worktree's credential before
@@ -305,10 +307,19 @@ def launch(api, config, charter, captain_id, item_id, *, replaces=None):
     replaces the live credential only once the server accepts that nonce, so a refused launch never
     disturbs the current writer. Only an ended writer gets a new nonce.
     """
+    if charter_revision is not None and charter_revision != charter["revision"]:
+        raise ShiftError("Charter revision changed; re-read current requirements before launch")
+    if independent_final_head_review and charter_revision is None:
+        raise ShiftError("Independent final-head review projection requires --charter-revision")
     item = api(f"/v1/items/{_q(item_id)}")
     repository = item["repository_id"]
     if repository not in charter["repositories"]:
         raise ShiftError(f"Repository {repository} is outside the charter")
+    writer_authority = {
+        "charter_revision": charter["revision"],
+        "repository": repository,
+        "independent_final_head_review": "required" if independent_final_head_review else "unspecified",
+    }
     execution = item["execution"]
     if replaces is None and execution["state"]["status"] == "queued":
         decision = api(f"/v1/operator/items/{_q(item_id)}")["item"]["pickup"]
@@ -363,8 +374,9 @@ def launch(api, config, charter, captain_id, item_id, *, replaces=None):
         "session_workspace": config.get("session_workspace"),
         "session_name": writer_session_name(item.get("goal")),
         "session_identity": {"item_id": item_id, "writer_id": binding["writer"]["id"], "writer_nonce": nonce},
+        "writer_authority": writer_authority,
         "kickoff": kickoff(item, workspace.path, nonce, config.get("work_command", "python -m phalanx work"),
-                           base, mapping.get("checks_environment")),
+                           base, mapping.get("checks_environment"), writer_authority=writer_authority),
     }
 
 
@@ -564,6 +576,10 @@ def add_shift_command(commands):
                                       help="prepare an item's worktree and register its writer intent")
     start_writer.add_argument("--captain", required=True)
     start_writer.add_argument("--item", required=True)
+    start_writer.add_argument("--independent-final-head-review", action="store_true",
+                              help="project the current charter's required independent NON-AUTHOR exact-head review")
+    start_writer.add_argument("--charter-revision",
+                              help="pin the validated charter used to project review requirements")
     start_writer.add_argument("--replaces", metavar="WRITER",
                               help="replace this open writer, attesting that its session is stopped")
     for name, help_text in (("writer", "confirm a launched session or report its state"),
@@ -649,7 +665,9 @@ def run_shift(args):
     elif args.shift_command == "archive-result":
         result = archive_result(api, args.session, args.outcome, args.reason, args.by)
     elif args.shift_command == "launch":
-        result = launch(api, config, charter, args.captain, args.item, replaces=args.replaces)
+        result = launch(api, config, charter, args.captain, args.item, replaces=args.replaces,
+                        independent_final_head_review=args.independent_final_head_review,
+                        charter_revision=args.charter_revision)
     elif args.shift_command == "usage":
         from .usage_models import Snapshot
         snapshot = Snapshot.model_validate_json(args.file.read_text(encoding="utf-8"))
