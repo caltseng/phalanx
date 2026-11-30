@@ -10,11 +10,11 @@ For an install already using [tracked deployment tooling](deployment.md), resume
 `reconciler` command under the recorded single service owner. Never add
 `--initialize-database` during recovery. Do not move an existing `phalanx-muster` directory
 to `.phalanx_muster`; the new spelling is only the new-install default.
-Go is the only supported HTTP runtime. Before a package upgrade, preserve a
-recorded explicit `server.engine`/`--engine` choice and verified package path;
-an old Python command/selection fails with migration guidance in this package.
-Coordinate explicit Go adoption, or use the separately retained known-good rollback
-package, not a silently changed task. See [engine precedence](configuration.md#http-engine-and-package-selection).
+Go is the only supported HTTP runtime. Before a tooling upgrade, the service owner
+explicitly removes obsolete `server.engine` fields and `--engine` arguments while
+preserving the verified `server.go_binary`/`--go-binary` package path.
+Use the separately retained known-good rollback package when needed, not a silently
+changed task. See [package selection](configuration.md#http-package-selection).
 Missing Go packages fail rather than starting Python. Never run `server initialize`
 to repair an existing installation.
 

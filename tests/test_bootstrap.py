@@ -1,4 +1,3 @@
-from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import json
 import os
@@ -8,15 +7,12 @@ import socket
 import signal
 import subprocess
 from tempfile import TemporaryDirectory
-import threading
 import time
 import unittest
-from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from phalanx import store
-from phalanx.store import APPLICATION_ID, connect, initialize, read_transaction, write_transaction
+from phalanx.store import APPLICATION_ID, connect, initialize
 from cli_runner import run_cli
 from timing import WAIT_SECONDS
 
@@ -229,145 +225,3 @@ class BootstrapTest(ServerFixture, unittest.TestCase):
                 db.execute("PRAGMA user_version = 999")
             with self.assertRaises(ValueError):
                 initialize(future)
-
-
-    def test_serialized_transactions_commit_and_roll_back(self):
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "writes.sqlite3"
-            initialize(path)
-            with write_transaction(path) as db:
-                self.assertEqual(db.execute("PRAGMA synchronous").fetchone()[0], 3)
-                self.assertEqual(db.execute("PRAGMA busy_timeout").fetchone()[0], 2000)
-                db.execute("CREATE TABLE counter (value INTEGER)")
-                db.execute("INSERT INTO counter VALUES (0)")
-
-            with self.assertRaisesRegex(RuntimeError, "cancel write"):
-                with write_transaction(path) as db:
-                    db.execute("UPDATE counter SET value = -1")
-                    raise RuntimeError("cancel write")
-
-            def increment(_):
-                with write_transaction(path) as db:
-                    value = db.execute("SELECT value FROM counter").fetchone()[0]
-                    db.execute("UPDATE counter SET value = ?", (value + 1,))
-
-            with ThreadPoolExecutor(max_workers=8) as pool:
-                list(pool.map(increment, range(32)))
-            with connect(path, mode="ro") as db:
-                self.assertEqual(db.execute("SELECT value FROM counter").fetchone()[0], 32)
-
-    def test_reads_start_between_back_to_back_writes(self):
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "reads.sqlite3"
-            initialize(path)
-            start = threading.Barrier(8)
-
-            def write(_):
-                start.wait(timeout=WAIT_SECONDS)
-                for _ in range(4):
-                    with write_transaction(path) as db:
-                        # Hold the exclusive lock like a slow commit flush, then hand straight off.
-                        db.execute("COMMIT")
-                        db.execute("BEGIN EXCLUSIVE")
-                        time.sleep(0.002)
-
-            def read(_):
-                slowest = 0.0
-                start.wait(timeout=WAIT_SECONDS)
-                for _ in range(24):
-                    started = time.monotonic()
-                    with read_transaction(path) as db:
-                        db.execute("PRAGMA user_version").fetchone()
-                    slowest = max(slowest, time.monotonic() - started)
-                return slowest
-
-            with ThreadPoolExecutor(max_workers=8) as pool:
-                writers = [pool.submit(write, index) for index in range(6)]
-                readers = list(pool.map(read, range(2)))
-                for writer in writers:
-                    writer.result()
-            self.assertLess(max(readers), 1.0)
-
-    def test_reader_starts_before_writers_queued_past_the_timeout(self):
-        gate, order, release = store._Gate(), [], threading.Event()
-        held = threading.Event()
-
-        def hold():
-            with gate.write():
-                held.set()
-                release.wait(WAIT_SECONDS)
-
-        def write():
-            with gate.write():
-                order.append("write")
-
-        def read():
-            with gate.read_start():
-                order.append("read")
-
-        with patch.object(store, "BUSY_TIMEOUT", 0.01), ThreadPoolExecutor(max_workers=8) as pool:
-            running = pool.submit(hold)
-            self.assertTrue(held.wait(WAIT_SECONDS))
-            writers = [pool.submit(write) for _ in range(5)]
-            self.until(lambda: gate.writers == 5)
-            # Under a deep write backlog, queued writers have already waited longer than the bound.
-            time.sleep(0.03)
-            reader = pool.submit(read)
-            self.until(lambda: gate.queued == 1)
-            release.set()
-            for future in (running, reader, *writers):
-                future.result(timeout=WAIT_SECONDS)
-        self.assertEqual(order, ["read"] + ["write"] * 5)
-
-    def test_reader_waits_out_a_write_longer_than_the_busy_timeout(self):
-        gate, release = store._Gate(), threading.Event()
-        held = threading.Event()
-
-        def hold():
-            with gate.write():
-                held.set()
-                release.wait(WAIT_SECONDS)
-
-        def read():
-            with gate.read_start():
-                return "read"
-
-        # A write turn may wait up to the busy timeout to begin and again to commit.
-        with patch.object(store, "BUSY_TIMEOUT", 0.01), ThreadPoolExecutor(max_workers=2) as pool:
-            running = pool.submit(hold)
-            self.assertTrue(held.wait(WAIT_SECONDS))
-            reader = pool.submit(read)
-            self.until(lambda: gate.queued == 1)
-            time.sleep(0.03)
-            self.assertFalse(reader.done())
-            release.set()
-            running.result(timeout=WAIT_SECONDS)
-            self.assertEqual(reader.result(timeout=WAIT_SECONDS), "read")
-
-    def test_readers_arriving_while_a_writer_waits_go_after_it(self):
-        gate, order = store._Gate(), []
-
-        def write():
-            with gate.write():
-                order.append("write")
-
-        def read():
-            with gate.read_start():
-                order.append("read")
-
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            with gate.read_start():
-                writer = pool.submit(write)
-                self.until(lambda: gate.writers == 1)
-                reader = pool.submit(read)
-                self.until(lambda: gate.queued == 1)
-                self.assertEqual(order, [])
-            writer.result(timeout=WAIT_SECONDS)
-            reader.result(timeout=WAIT_SECONDS)
-        self.assertEqual(order, ["write", "read"])
-
-    def until(self, predicate):
-        deadline = time.monotonic() + WAIT_SECONDS
-        while not predicate():
-            self.assertLess(time.monotonic(), deadline)
-            time.sleep(0.001)

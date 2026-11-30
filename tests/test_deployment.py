@@ -61,7 +61,7 @@ class DeploymentTest(unittest.TestCase):
         self.assertEqual(home, self.root / ".phalanx_muster")
         config = json.loads((home / "deployment.json").read_text())
         self.assertEqual(config["server"]["port"], 8765)
-        self.assertEqual(config["server"]["engine"], "go")
+        self.assertNotIn("engine", config["server"])
         self.assertEqual(Path(config["reconciler_state"]), home / "reconciler")
         self.assertFalse((home / "private.env").exists())
         self.assertFalse((home / "db").exists())
@@ -171,7 +171,7 @@ class DeploymentTest(unittest.TestCase):
                 deployment.configuration(path)
             self.assertNotIn("do-not-print-this", str(caught.exception))
 
-    def test_server_refuses_missing_database_and_removed_python_before_side_effects(self):
+    def test_server_refuses_missing_database_before_side_effects(self):
         home = self.install()
         config, env = deployment.configuration(home / "deployment.json")
         database = Path(env["PHALANX_DB"])
@@ -182,9 +182,6 @@ class DeploymentTest(unittest.TestCase):
             self.assertFalse(database.parent.exists())
             database.parent.mkdir()
             database.write_bytes(b"existing database identity")
-            with self.assertRaisesRegex(ValueError, "Python HTTP server has been removed"):
-                deployment.run_service(config, env, "server", engine="python")
-            call.assert_not_called()
             with self.assertRaisesRegex(ValueError, "only for a new"):
                 deployment.run_service(config, env, "server", initialize_database=True)
             self.assertEqual(database.read_bytes(), b"existing database identity")
@@ -198,8 +195,6 @@ class DeploymentTest(unittest.TestCase):
                 sys.executable, "-P", "-m", "phalanx", "reconcile", "--config",
                 config["reconciler_config"], "--state", config["reconciler_state"], "--once"])
             self.assertEqual(call.call_args.kwargs["env"], env)
-            with self.assertRaisesRegex(ValueError, "Python HTTP server has been removed"):
-                deployment.run_service(config, env, "server", engine="python", initialize_database=True)
             with patch("sys.argv", ["phalanx", "deploy", "cli", "--config",
                                    str(home / "deployment.json"), "--", "shift", "status"]):
                 with self.assertRaises(SystemExit) as caught:
@@ -226,7 +221,7 @@ class DeploymentTest(unittest.TestCase):
             self.assertNotEqual(deployment.run_service(config, env, "server", go_binary=self.binary), 0)
         self.assertFalse(database.exists())
 
-    def test_go_default_and_explicit_engine_child_owns_the_existing_lock(self):
+    def test_go_child_owns_the_existing_lock(self):
         home = self.install()
         config, env = deployment.configuration(home / "deployment.json")
         database = Path(env["PHALANX_DB"])
@@ -235,64 +230,30 @@ class DeploymentTest(unittest.TestCase):
         binary = self.root / "versioned-package" / "phalanx-server.exe"
         binary.parent.mkdir()
         binary.write_bytes(b"synthetic executable")
-        for selected in (None, "go"):
-            with self.subTest(engine=selected), patch("phalanx.file_lock.lock") as lock, \
-                    patch.object(deployment.subprocess, "call", return_value=7) as call:
-                self.assertEqual(deployment.run_service(
-                    config, env, "server", engine=selected, go_binary=binary), 7)
-                call.assert_called_once_with([
-                    str(binary), "--host", "127.0.0.1", "--port", "8000",
-                    "--assets", str(binary.parent / "assets")], env=env)
-                lock.assert_not_called()
-                self.assertEqual(database.read_bytes(), b"existing database")
+        with patch("phalanx.file_lock.lock") as lock, \
+                patch.object(deployment.subprocess, "call", return_value=7) as call:
+            self.assertEqual(deployment.run_service(
+                config, env, "server", go_binary=binary), 7)
+            call.assert_called_once_with([
+                str(binary), "--host", "127.0.0.1", "--port", "8000",
+                "--assets", str(binary.parent / "assets")], env=env)
+            lock.assert_not_called()
+            self.assertEqual(database.read_bytes(), b"existing database")
         for options in (
-                {"engine": "go"}, {"engine": "python", "go_binary": binary},
-                {"engine": "go", "go_binary": Path("relative.exe")},
-                {"engine": "go", "go_binary": binary, "initialize_database": True}):
+                {}, {"go_binary": Path("relative.exe")},
+                {"go_binary": binary, "initialize_database": True}):
             with self.subTest(options=options), patch.object(deployment.subprocess, "call") as call:
                 with self.assertRaises(ValueError):
                     deployment.run_service(config, env, "server", **options)
                 call.assert_not_called()
         with self.assertRaisesRegex(ValueError, "only to the server"):
-            deployment.run_service(config, env, "reconciler", engine="go", go_binary=binary)
+            deployment.run_service(config, env, "reconciler", go_binary=binary)
 
-    def test_saved_engine_is_preserved_and_cli_overrides_without_writing_config(self):
+
+    def test_server_requires_packaged_binary_without_rewriting_config(self):
         home = self.install()
         path = home / "deployment.json"
         config = json.loads(path.read_text())
-        database = home / "db" / "phalanx.sqlite3"
-        database.parent.mkdir()
-        database.write_bytes(b"existing database")
-        binary = self.root / "phalanx-server.exe"
-        binary.write_bytes(b"synthetic executable")
-        config["server"].update(engine="python", go_binary=str(binary))
-        path.write_text(json.dumps(config))
-        before = path.read_bytes()
-        with patch("sys.argv", ["phalanx", "deploy", "run", "--config", str(path), "server"]), \
-                patch("phalanx.server_admin.serve") as serve, \
-                patch.object(deployment.subprocess, "call") as call:
-            with self.assertRaises(SystemExit) as caught, redirect_stdout(io.StringIO()):
-                main()
-            self.assertEqual(caught.exception.code, 1)
-            serve.assert_not_called()
-            call.assert_not_called()
-        for arguments in (["--engine", "go"], ["--engine", "go", "--go-binary", str(binary)]):
-            with self.subTest(arguments=arguments), \
-                    patch("sys.argv", ["phalanx", "deploy", "run", "--config", str(path),
-                                       "server", *arguments]), \
-                    patch("phalanx.server_admin.serve") as serve, \
-                    patch.object(deployment.subprocess, "call", return_value=0) as call:
-                main()
-                serve.assert_not_called()
-                self.assertEqual(call.call_args.args[0][0], str(binary))
-        self.assertEqual(path.read_bytes(), before)
-        self.assertEqual(database.read_bytes(), b"existing database")
-
-    def test_legacy_config_without_engine_defaults_go_and_never_falls_back(self):
-        home = self.install()
-        path = home / "deployment.json"
-        config = json.loads(path.read_text())
-        del config["server"]["engine"]
         path.write_text(json.dumps(config))
         actual, env = deployment.configuration(path)
         database = Path(env["PHALANX_DB"])
@@ -300,11 +261,9 @@ class DeploymentTest(unittest.TestCase):
         database.write_bytes(b"existing database")
         before = path.read_bytes()
         with patch.object(deployment.subprocess, "call") as call:
-            with self.assertRaisesRegex(ValueError, "no Python fallback"):
+            with self.assertRaisesRegex(ValueError, "absolute packaged"):
                 deployment.run_service(actual, env, "server")
             call.assert_not_called()
-            with self.assertRaisesRegex(ValueError, "Python HTTP server has been removed"):
-                deployment.run_service(actual, env, "server", engine="python")
         self.assertEqual(path.read_bytes(), before)
         self.assertEqual(database.read_bytes(), b"existing database")
 
@@ -353,7 +312,7 @@ class DeploymentTest(unittest.TestCase):
         path = home / "deployment.json"
         config = json.loads(path.read_text())
         config["server"]["port"] = port
-        config["server"].update(engine="go", go_binary=str(self.binary))
+        config["server"].update(go_binary=str(self.binary))
         path.write_text(json.dumps(config))
         env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
         _, server_env = deployment.configuration(path)

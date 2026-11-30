@@ -59,6 +59,10 @@ admission faults live in Go tests; production HTTP contention uses real external
 locks and unchanged refusal/replay assertions. Python offline fixture/store unit tests
 retain their own explicit short fault seams, not claimed Go coverage. The standalone
 envelope probe also launches the real Go executable.
+Offline Python storage uses SQLite's busy timeout without an in-process admission
+gate. `test_store.SchemaTest` compares every initialized SQLite schema object and
+identity/version pragma against `server/internal/testdb/schema.sql`; changing either
+DDL copy without the other fails the suite.
 Operator tests seed only the rows they need, keeping the large keyset-paging dataset
 in the deep-paging case.
 

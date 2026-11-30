@@ -21,7 +21,7 @@ from phalanx.pr_models import DEPLOYMENT_WINDOW
 from phalanx.reconciler import Reconciler, ReconcilerError
 from phalanx.validation import GateResult, GateState
 from phalanx.workspaces import any_file_lock
-from phalanx.store import connect, initialize, read_transaction, write_transaction
+from phalanx.store import connect, initialize, write_transaction
 from phalanx.transitions import item_branch
 
 from test_bootstrap import OWNER, RUNNER, ServerFixture, claim_stage, git
@@ -148,7 +148,7 @@ class ObservationRouteTest(ServerFixture, unittest.TestCase):
         self.assertEqual(flags["pre_pr_checks_failed"]["reason"],
                          f"Local checks failed on {HEAD}: lint: Exited with status 1 "
                          f"(last observed {self.stamp(2)})")
-        with read_transaction(self.path) as db:
+        with connect(self.path, mode="ro") as db:
             checked_at, = db.execute(
                 "SELECT checked_at FROM local_check_results WHERE head_sha=?", (HEAD,)).fetchone()
         self.assertEqual(flags["pre_pr_checks_failed"]["first_seen"], checked_at)

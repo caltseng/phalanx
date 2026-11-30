@@ -13,7 +13,7 @@ from phalanx.__main__ import main
 from phalanx.api_client import APIClient
 from phalanx.github import GitHubClient, GitHubError, HTTPResponse
 from phalanx.issue_intake import ingest_issue
-from phalanx.store import read_transaction
+from phalanx.store import connect
 
 from test_bootstrap import OWNER, RUNNER, ServerFixture
 
@@ -72,7 +72,7 @@ class IssueIntakeTest(ServerFixture, unittest.TestCase):
                             repository, 42, target, key=key)
 
     def item_count(self):
-        with read_transaction(self.path) as db:
+        with connect(self.path, mode="ro") as db:
             return db.execute("SELECT count(*) FROM work_items").fetchone()[0]
 
     def file(self, *args):

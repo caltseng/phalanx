@@ -20,11 +20,11 @@ assets remain supported. Server-domain workflows live only in Go.
 See the [runtime decision](docs/python-server-deprecation.md) and
 [release procedure](docs/go-server-release.md).
 Repository defaults are not evidence of live adoption. No setup command rewrites
-existing configuration, tasks, credentials or data. `deploy run` resolves an explicit
-CLI engine first, then saved `server.engine`, then Go; a missing verified Go binary
-fails visibly, never falls back to Python. Existing Python commands/configurations
-fail with migration guidance until the operator explicitly selects a verified Go
-package. Rollback uses a verified previous Go package on compatible current data;
+existing configuration, tasks, credentials or data. `deploy run` selects
+`--go-binary` before saved `server.go_binary`; a missing verified binary fails visibly.
+Engine selection is removed; the service owner explicitly removes obsolete engine
+fields/arguments before upgrading tooling, preserving the verified package path.
+Rollback uses a verified previous Go package on compatible current data;
 Python HTTP rollback is unsupported. Go opens only an existing supported store;
 `server initialize` exclusively creates a new canonical database under the shared
 service lock without starting an HTTP server or modifying an existing file.

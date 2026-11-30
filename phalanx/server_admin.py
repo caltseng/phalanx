@@ -28,11 +28,6 @@ def initialize_database():
     print("Initialized a new Phalanx database; no HTTP server started.")
 
 
-def serve(*, host, port):
-    raise ValueError("Python HTTP server has been removed; use the verified packaged Go server. "
-                     "See docs/python-server-deprecation.md; server initialize/backup/restore remain supported")
-
-
 def run_server_command(args) -> None:
     if args.server_command == "initialize":
         initialize_database()

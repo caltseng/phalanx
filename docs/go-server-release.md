@@ -56,9 +56,9 @@ See [required CI coverage](development.md#native-go-server).
    python -P -m phalanx deploy run --config <existing-absolute-deployment.json> server --go-binary <absolute-package>\phalanx-server.exe
    ```
 
-   Engine precedence is `--engine`, saved `server.engine`, then Go; explicit Python
-   selections fail with no fallback or saved-config rewrite. `--engine go` overrides
-   a saved selection. Go requires an existing regular schema26/application-identified
+   `--go-binary` overrides saved `server.go_binary`, without rewriting config.
+   Remove obsolete `server.engine`/`--engine` selections explicitly before upgrading
+   the tooling. Go requires an existing regular schema26/application-identified
    DELETE-journal database; it never initializes or migrates it.
    `--initialize-database` is forbidden for Go. See [server settings](../server/README.md#operate).
 5. Verify one intended API, owner/runner/current-writer continuity, versions,

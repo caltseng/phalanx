@@ -12,7 +12,7 @@ from phalanx.api_client import APIClient, APIError
 from phalanx.github import GitHubClient, HTTPResponse
 from phalanx.issue_scout_client import scout
 from phalanx.pr_models import github_issue_key
-from phalanx.store import read_transaction, write_transaction
+from phalanx.store import connect, write_transaction
 
 from test_bootstrap import OWNER, RUNNER, ServerFixture
 
@@ -59,11 +59,11 @@ class IssueScoutTest(ServerFixture, unittest.TestCase):
         return self.api(f"/v1/issue-scout/passes/{claim['id']}/page", body=body)
 
     def source(self, number=1):
-        with read_transaction(self.path) as db:
+        with connect(self.path, mode="ro") as db:
             return dict(db.execute("SELECT * FROM issue_sources WHERE number=?", (number,)).fetchone())
 
     def items(self):
-        with read_transaction(self.path) as db:
+        with connect(self.path, mode="ro") as db:
             ids = [row[0] for row in db.execute("SELECT id FROM work_items")]
         return [self.get(f"/v1/items/{item}", OWNER)[1] for item in ids]
 
@@ -140,7 +140,7 @@ class IssueScoutTest(ServerFixture, unittest.TestCase):
         self.submit(self.claim(), [other])
         self.assertEqual(len(self.items()), 1)
         self.assertEqual(self.source()["state"], "imported")
-        with read_transaction(self.path) as db:
+        with connect(self.path, mode="ro") as db:
             self.assertEqual(db.execute("SELECT decision, decided_by FROM issue_scout_decisions").fetchone()[:],
                              ("approved", "owner"))
 
@@ -175,7 +175,7 @@ class IssueScoutTest(ServerFixture, unittest.TestCase):
             self.due()
             self.submit(self.claim(), [self.issue(body="changed", state=state)])
         self.assertEqual(self.items(), [item])
-        with read_transaction(self.path) as db:
+        with connect(self.path, mode="ro") as db:
             self.assertEqual(db.execute("SELECT count(*) FROM executions").fetchone()[0], 1)
 
     def test_historical_manual_context_and_completed_goal_imports_are_reconciled(self):

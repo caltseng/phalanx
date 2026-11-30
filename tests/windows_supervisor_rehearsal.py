@@ -95,7 +95,7 @@ def fixture_supervise(args):
 
     with patch.object(w.Job, "launch", cmd_launch):
         return w.supervise(args.config, config, env, task=args.task, record=args.record,
-                           engine="go", go_binary=args.binary)
+                           go_binary=args.binary)
 
 
 def powershell(script, payload):
@@ -196,8 +196,8 @@ def task_rehearsal(args):
         config["server"]["port"] = port
         config_path.write_text(json.dumps(config), encoding="utf-8")
         (home / "private.env").write_text(
-            f"PHALANX_DB={database}\nPHALANX_OWNER_TOKEN={OWNER}\nPHALANX_RUNNER_TOKEN={RUNNER}\n"
-            "PHALANX_LOCAL_BOARD=0\n", encoding="utf-8")
+            f"PHALANX_DB={database}\nPHALANX_OWNER_TOKEN={OWNER}\nPHALANX_RUNNER_TOKEN={RUNNER}\n",
+            encoding="utf-8")
         # The task receives only synthetic settings; inherited PHALANX_* settings
         # cannot replace the fixture's database or credentials.
         fixture_env = {key: value for key, value in os.environ.items() if not key.startswith("PHALANX_")}
