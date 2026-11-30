@@ -51,7 +51,7 @@ def muster_file(home, name):
 def read_environment(path):
     """Parse private settings without executing shell syntax or exposing values."""
     allowed = {"PHALANX_OWNER_TOKEN", "PHALANX_RUNNER_TOKEN", "PHALANX_GITHUB_TOKEN",
-               "PHALANX_DB", "PHALANX_LOCAL_BOARD", "PHALANX_API_URL",
+               "PHALANX_DB", "PHALANX_API_URL",
                "PHALANX_HOME", "PHALANX_SHIFT_CONFIG"}
     values = {}
     try:

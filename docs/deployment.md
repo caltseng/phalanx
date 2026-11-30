@@ -141,7 +141,9 @@ admission or writer continuity; verify affected authenticated operations under c
 
 `environment_file` accepts literal `KEY=VALUE` syntax or an existing `.json` object of
 supported string settings: owner/runner/GitHub tokens, `PHALANX_DB`, `PHALANX_API_URL`,
-`PHALANX_HOME`, `PHALANX_SHIFT_CONFIG`, `PHALANX_LOCAL_BOARD`. Unknown/duplicate keys
+`PHALANX_HOME`, `PHALANX_SHIFT_CONFIG`. Server-only settings such as
+`PHALANX_LOCAL_BOARD` belong in the owning supervisor's inherited environment.
+Unknown/duplicate keys
 and empty values fail without printing values. No shell is evaluated. Inherited settings
 take precedence; audit them on the service account. `shift_config` supplies
 `PHALANX_SHIFT_CONFIG` only when unset.
@@ -163,8 +165,8 @@ directly. Keep settings, credentials and minimal shims outside Git; reusable beh
 in the pinned package. Use supported runtime discovery/trust tools, not private app SQLite
 queries or ad-hoc trust probes. Only the owner grants repository trust.
 
-[Engine precedence](configuration.md#http-engine-and-package-selection): CLI, saved, then Go;
-CLI package overrides saved package. Neither rewrites files or automatically falls back.
+[Package selection](configuration.md#http-package-selection): CLI package overrides
+saved `server.go_binary`. Neither rewrites files or automatically falls back.
 Reconciler remains Python and rejects HTTP-only CLI options.
 
 For prepared Windows npm environments, retain dependencies, browsers and `lock.sha256`

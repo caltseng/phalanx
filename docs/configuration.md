@@ -9,20 +9,19 @@ privately; never initialize a second store to repair discovery.
 shift/reconciler paths and loopback host/port. Explicit existing locations stay valid.
 This setup never renames or upgrades live directories.
 
-## HTTP engine and package selection
+## HTTP package selection
 
-The supported default is the packaged Go HTTP server. `deploy run ... server`
-selects `--engine`, then saved `server.engine`, then `go`. Set an absolute
+The HTTP server is the packaged Go executable. Set an absolute
 `server.go_binary` in `deployment.json` or pass `--go-binary`; it must name the
 verified extracted package's binary, beside its `assets` directory. Missing
-packages fail explicitly; there is no automatic Python fallback or PATH search.
-An explicit `--engine python` or saved `"engine": "python"` now fails with migration
-guidance; it never silently changes engine or restores Python HTTP. An explicit Go
-override does not rewrite the saved configuration.
-These options apply only to `server`; the reconciler remains Python.
+packages fail explicitly; there is no fallback or PATH search. `--go-binary`
+overrides the saved path without rewriting configuration.
+This option applies only to `server`; the reconciler remains Python.
 
-Existing configs with only `host`/`port` remain readable and select Go when no
-engine is specified. The service owner follows the [release procedure](go-server-release.md)
+Server config accepts only `host`, `port` and optional `go_binary`; engine selection
+and `--engine` have been removed. Before upgrading tooling, the service owner removes
+obsolete `server.engine` fields and `--engine` arguments explicitly, preserving the
+verified package path. The service owner follows the [release procedure](go-server-release.md)
 for explicit package selection, upgrades and current-data rollback; upgrading
 does not edit its command/task.
 
@@ -50,12 +49,15 @@ mappings, should be absolute.
 
 `private.env` holds literal `KEY=VALUE` lines for `PHALANX_RUNNER_TOKEN`,
 `PHALANX_GITHUB_TOKEN`, optionally `PHALANX_OWNER_TOKEN`, `PHALANX_DB`,
-`PHALANX_LOCAL_BOARD`, `PHALANX_API_URL`, `PHALANX_HOME` and `PHALANX_SHIFT_CONFIG`.
+`PHALANX_API_URL`, `PHALANX_HOME` and `PHALANX_SHIFT_CONFIG`.
 Blank lines and whole-line `#` comments are allowed; matching outer single/double
 quotes are removed, without escapes, interpolation, inline comments or shell execution.
 Duplicate/unknown keys and empty values fail. Protect this file with your OS's private-file
 permissions; never commit it. Existing environment values take precedence.
 Tokens are loaded only into the environment and never included in status output.
+Server-only `PHALANX_LOCAL_BOARD` belongs in the owning supervisor's environment,
+not the client private environment file. Remove any old entry from that file when
+upgrading; enabling the board still requires the explicit Go server opt-in below.
 
 ### Status and explicit configuration
 

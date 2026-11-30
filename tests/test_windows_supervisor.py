@@ -333,11 +333,9 @@ class IdentityTest(unittest.TestCase):
             self.assertFalse(result["stopped"])
             self.assertEqual(result["request_outcomes"], "transport-unknown")
 
-    def test_supervise_keeps_server_engine_separate_from_task_engine_identity(self):
-        for selected, saved, launcher in ((engine, saved, parent)
-                                          for engine, saved in ((None, None), ("go", None), ("go", "python"))
-                                          for parent in (False, True)):
-            with self.subTest(engine=selected, launcher=launcher), TemporaryDirectory() as temporary:
+    def test_supervise_verifies_task_action_and_forwards_package_selection(self):
+        for launcher in (False, True):
+            with self.subTest(launcher=launcher), TemporaryDirectory() as temporary:
                 root = Path(temporary).resolve()
                 database = root / "synthetic.sqlite3"
                 database.touch()
@@ -359,36 +357,18 @@ class IdentityTest(unittest.TestCase):
                     return {"task": proof} if operation == "inspect" else {"listeners": []}
 
                 config = {"server": {"port": 12345}}
-                if saved is not None:
-                    config["server"]["engine"] = saved
+                binary = root / "phalanx-server.exe"
                 with patch.object(w, "_native", return_value=self.native), \
                         patch.object(w.Original, "capture", side_effect=[original, parent]), \
                         patch.object(w, "Job", return_value=job), \
                         patch.object(w, "task_control", side_effect=control):
                     code = w.supervise(root / "deployment.json", config,
                                        {"PHALANX_DB": str(database)}, task="\\synthetic",
-                                       record=root / "record.json", engine=selected, go_binary=None)
+                                       record=root / "record.json", go_binary=binary)
                 command = job.launch.call_args.args[0]
-                if selected is None:
-                    self.assertNotIn("--engine", command)
-                else:
-                    self.assertEqual(command[command.index("--engine") + 1], selected)
+                self.assertEqual(command[command.index("--go-binary") + 1], str(binary))
                 self.assertEqual(code, 17)
-                self.assertEqual(config["server"].get("engine"), saved)
 
-    def test_removed_python_selection_refuses_before_native_task_or_record_changes(self):
-        for saved, selected in (("go", "python"), ("python", None), ("python", "python")):
-            with self.subTest(saved=saved, selected=selected), TemporaryDirectory() as temporary, \
-                    patch.object(w, "_native") as native, patch.object(w, "task_control") as task:
-                root = Path(temporary).resolve()
-                config = {"server": {"port": 12345, "engine": saved}}
-                with self.assertRaisesRegex(ValueError, "Python HTTP server has been removed"):
-                    w.supervise(root / "deployment.json", config, {}, task="\\synthetic",
-                                record=root / "record.json", engine=selected, go_binary=None)
-                native.assert_not_called()
-                task.assert_not_called()
-                self.assertEqual(list(root.iterdir()), [])
-                self.assertEqual(config["server"]["engine"], saved)
 
     def test_shared_engine_parent_never_substitutes_for_the_executable_action(self):
         identity = dict(self.row, pid=os.getpid())
@@ -408,7 +388,7 @@ class IdentityTest(unittest.TestCase):
                 with self.assertRaisesRegex(w.OwnershipError, "not the proven executable action"):
                     w.supervise(root / "deployment.json", {"server": {"port": 12345}},
                                 {"PHALANX_DB": str(database)}, task="\\synthetic",
-                                record=root / "record.json", engine="go", go_binary=None)
+                                record=root / "record.json", go_binary=None)
                 job.assert_not_called()
 
 

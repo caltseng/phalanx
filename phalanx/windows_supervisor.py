@@ -14,7 +14,6 @@ import sys
 import uuid
 
 from .json_utils import unique_object
-from .deployment import selected_server_engine
 from .workspaces import any_file_lock
 
 
@@ -427,8 +426,7 @@ def _write_new(path, value):
             temporary.unlink()
 
 
-def supervise(config_path, config, env, *, task, record, engine, go_binary):
-    selected_server_engine(config, engine)
+def supervise(config_path, config, env, *, task, record, go_binary):
     native = _native()
     if not record.is_absolute() or record.exists():
         raise OwnershipError("Use a new absolute ownership record in an operator-private directory")
@@ -483,8 +481,6 @@ def supervise(config_path, config, env, *, task, record, engine, go_binary):
         stack.callback(job.close)
         command = [sys.executable, "-P", "-m", "phalanx", "deploy", "run",
                    "--config", str(config_path), "server"]
-        if engine is not None:
-            command.extend(["--engine", engine])
         if go_binary is not None:
             command.extend(["--go-binary", str(go_binary)])
         root_pid = job.launch(command, env, Path.cwd())

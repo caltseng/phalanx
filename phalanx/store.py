@@ -1,9 +1,8 @@
-from contextlib import ExitStack, closing, contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 import os
 import sqlite3
 from tempfile import TemporaryDirectory
-from threading import Condition
 
 from .schema import SCHEMA
 
@@ -11,82 +10,6 @@ from .schema import SCHEMA
 APPLICATION_ID = 0x50484C58  # PHLX
 SCHEMA_VERSION = 26
 BUSY_TIMEOUT = 2  # seconds
-# A write can spend one SQLite busy timeout starting and another committing.
-ADMISSION_TIMEOUT = 2 * BUSY_TIMEOUT
-
-
-class _Gate:
-    """Alternate serialized in-process writers with batches of waiting readers.
-
-    In DELETE journal mode a writer blocks new readers while it commits, and SQLite's busy
-    handler only polls. Writers queued here hand off to each other in microseconds, so a
-    polling reader can miss every gap and time out. Readers instead wait here: those that
-    arrive during a write start right after it, before the next writer, and those that arrive
-    while a writer waits go after that writer. Each side waits at most one turn of the other,
-    however deep the write queue gets. Admission itself is bounded too: SQLite's busy
-    timeout cannot release request threads waiting on this process-local condition.
-    """
-
-    def __init__(self):
-        self.condition = Condition()
-        self.writing = False
-        self.writers = 0  # writers waiting for their turn
-        self.admitted = 0  # readers taking their read lock before the next writer
-        self.queued = 0  # readers waiting for the current or next write to finish
-        self.writes = 0  # finished writes
-
-    @contextmanager
-    def write(self):
-        with self.condition:
-            self.writers += 1
-            try:
-                if not self.condition.wait_for(
-                    lambda: not self.writing and not self.admitted, timeout=ADMISSION_TIMEOUT,
-                ):
-                    raise sqlite3.OperationalError("SQLite store busy waiting for write admission")
-            finally:
-                self.writers -= 1
-            self.writing = True
-        try:
-            yield
-        finally:
-            with self.condition:
-                self.writing = False
-                self.writes += 1
-                self.admitted += self.queued
-                self.queued = 0
-                self.condition.notify_all()
-
-    @contextmanager
-    def read_start(self):
-        with self.condition:
-            if self.writing or self.writers:
-                self.queued += 1
-                writes = self.writes
-                try:
-                    if not self.condition.wait_for(
-                        lambda: self.writes != writes, timeout=ADMISSION_TIMEOUT,
-                    ):
-                        raise sqlite3.OperationalError("SQLite store busy waiting for read admission")
-                except BaseException:
-                    # A completed write may already have moved this waiter into the read batch.
-                    if self.writes == writes:
-                        self.queued -= 1
-                    else:
-                        self.admitted -= 1
-                    self.condition.notify_all()
-                    raise
-            else:
-                self.admitted += 1
-        try:
-            yield
-        finally:
-            with self.condition:
-                self.admitted -= 1
-                self.condition.notify_all()
-
-
-_gate = _Gate()
 
 @contextmanager
 def connect(path: Path, *, mode: str = "rw"):
@@ -101,22 +24,9 @@ def connect(path: Path, *, mode: str = "rw"):
 
 @contextmanager
 def write_transaction(path: Path, *, create: bool = False):
-    """Serialize short write transactions within the server process."""
-    with _gate.write(), connect(path, mode="rwc" if create else "rw") as db:
+    """Run an offline write transaction, rolling back on failure when the connection closes."""
+    with connect(path, mode="rwc" if create else "rw") as db:
         db.execute("BEGIN IMMEDIATE")
-        yield db
-        db.execute("COMMIT")
-
-
-@contextmanager
-def read_transaction(path: Path):
-    """Read one consistent snapshot without being starved by back-to-back writers."""
-    with ExitStack() as stack:
-        # Opening runs pragmas that load the schema, so it needs the read lock too.
-        with _gate.read_start():
-            db = stack.enter_context(connect(path, mode="ro"))
-            db.execute("BEGIN")
-            db.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchall()
         yield db
         db.execute("COMMIT")
 

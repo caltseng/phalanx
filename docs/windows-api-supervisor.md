@@ -22,7 +22,7 @@ settings, triggers, working directory and existing deployment configuration:
 ```powershell
 python -P -m phalanx deploy supervise --config D:\muster\deployment.json `
   --task '\ExistingApiTask' --record D:\muster\private\api-ownership.json `
-  --engine go --go-binary D:\packages\reviewed\phalanx-server.exe
+  --go-binary D:\packages\reviewed\phalanx-server.exe
 ```
 
 Use the installed, pinned interpreter/package, not an incidental checkout import.

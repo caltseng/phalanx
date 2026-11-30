@@ -1,6 +1,7 @@
 from hashlib import sha256
 from pathlib import Path
 import runpy
+import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -10,6 +11,22 @@ from test_bootstrap import OWNER, ServerFixture, claim_stage
 
 conversion = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts" / "convert_store.py"))
 convert, objects = conversion["convert"], conversion["objects"]
+
+
+class SchemaTest(unittest.TestCase):
+    def test_python_initialization_matches_go_schema(self):
+        schema = Path(__file__).resolve().parents[1] / "server" / "internal" / "testdb" / "schema.sql"
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "python.sqlite3"
+            initialize(path)
+            with connect(path) as python, sqlite3.connect(":memory:") as go:
+                go.executescript(schema.read_text(encoding="utf-8"))
+                query = "SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name"
+                self.assertEqual([tuple(row) for row in python.execute(query)],
+                                 go.execute(query).fetchall())
+                for pragma in ("application_id", "user_version"):
+                    self.assertEqual(python.execute(f"PRAGMA {pragma}").fetchone()[0],
+                                     go.execute(f"PRAGMA {pragma}").fetchone()[0])
 
 
 class StoreConversionTest(ServerFixture, unittest.TestCase):

@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from phalanx import shift, work_cli
-from phalanx.store import read_transaction
+from phalanx.store import connect
 
 from test_bootstrap import OWNER, RUNNER, ServerFixture, digest
 
@@ -70,7 +70,7 @@ class UsageTest(ServerFixture, unittest.TestCase):
         return self.ok(f"/v1/operator/executions/{execution or self.execution}/timeline")
 
     def lifecycle(self):
-        with read_transaction(self.path) as db:
+        with connect(self.path, mode="ro") as db:
             return {table: [tuple(row) for row in db.execute(f"SELECT * FROM {table}")]
                     for table in ("executions", "attempts", "writers", "dispatch_settings",
                                   "transition_history", "flags")}
@@ -91,7 +91,7 @@ class UsageTest(ServerFixture, unittest.TestCase):
     def test_cumulative_replay_zero_partial_and_no_lifecycle_side_effects(self):
         snapshot = self.snapshot()
         before = self.lifecycle()
-        with read_transaction(self.path) as db:
+        with connect(self.path, mode="ro") as db:
             change = db.execute("SELECT token FROM operator_change").fetchone()[0]
         self.ok("/v1/writer/usage", self.token, snapshot)
         recovered = self.ok("/v1/writer", self.token)["usage"]
@@ -99,7 +99,7 @@ class UsageTest(ServerFixture, unittest.TestCase):
         self.assertEqual(recovered["snapshot"]["tokens"]["output"], 0)
         self.assertFalse(self.ok("/v1/writer/usage", self.token, snapshot)["accepted"])
         self.assertEqual(before, self.lifecycle())
-        with read_transaction(self.path) as db:
+        with connect(self.path, mode="ro") as db:
             self.assertNotEqual(change, db.execute("SELECT token FROM operator_change").fetchone()[0])
         usage = self.detail()["usage"]
         self.assertEqual(usage["execution"]["tokens"]["input"], 10)
@@ -176,7 +176,7 @@ class UsageTest(ServerFixture, unittest.TestCase):
         snapshot = self.snapshot()
         self.ok("/v1/writer/usage", self.token, snapshot)
         self.finish()
-        with read_transaction(self.path) as db:
+        with connect(self.path, mode="ro") as db:
             ended_at = db.execute("SELECT ended_at FROM writers WHERE id=?", (self.writer,)).fetchone()[0]
         snapshot.update(sequence=2, cutoff=ended_at, observed_at=datetime.now(UTC).isoformat(),
                         status="observed", reason="Final bounded source refresh")
