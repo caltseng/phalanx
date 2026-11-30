@@ -171,16 +171,7 @@
   }
 
   function queryForm(action, props = {}, ...children) {
-    const form = h("form", { action, method: "get", ...props }, ...children);
-    form.addEventListener("submit", event => {
-      event.preventDefault();
-      const url = new URL(action, location.origin);
-      for (const [name, value] of new FormData(form)) {
-        if (value.trim()) url.searchParams.set(name, value.trim());
-      }
-      location.assign(url);
-    });
-    return form;
+    return h("form", { action, method: "get", "data-query": "", ...props }, ...children);
   }
 
   function toolbarIcon(kind) {
@@ -259,18 +250,6 @@
       node.setAttribute("aria-label", name);
       node.title = name;
       node.dataset.tooltip = name;
-      const show = () => node.classList.remove("tooltip-dismissed");
-      const dismiss = event => {
-        if (event.key === "Escape") node.classList.add("tooltip-dismissed");
-      };
-      node.addEventListener("focus", show);
-      node.addEventListener("pointerenter", show);
-      node.addEventListener("keydown", dismiss);
-      return () => {
-        node.removeEventListener("focus", show);
-        node.removeEventListener("pointerenter", show);
-        node.removeEventListener("keydown", dismiss);
-      };
     }
     const toolButton = (kind, name) => {
       const button = h("button", { type: "button", class: "tool-button", "data-action": kind }, toolbarIcon(kind));
@@ -284,7 +263,6 @@
       create.classList.add("new-item");
       create.append(h("span", { text: "New" }));
     }
-    if (create) create.addEventListener("click", () => source.openNewItem(create, created));
     const body = h("div", { class: "sections" });
     const navigation = h("nav", { class: "board-navigation", "aria-label": "Scribe pages" },
       [["/operator/", "Home"], ["/operator/queue", "Queue"], ["/operator/history", "History"]].map(([href, text]) =>
@@ -327,15 +305,6 @@
       if (activeCount) trigger.append(h("span", { class: "tool-badge", "aria-hidden": "true", text: activeCount }));
       const popover = { panel, trigger };
       popovers.push(popover);
-      trigger.addEventListener("click", () => {
-        const opening = panel.hidden;
-        for (const other of disclosures) closePopover(other);
-        if (opening) {
-          panel.hidden = false;
-          trigger.setAttribute("aria-expanded", "true");
-          content.querySelector("input:not([type=hidden]), summary")?.focus();
-        }
-      });
       disclosures.push(popover);
       actions.append(trigger);
       header.append(panel);
@@ -357,18 +326,7 @@
         const dropdown = h("details", { class: "filter-dropdown" }, summary,
           h("div", { class: "filter-panel" }, h("label", {}, label(name) + " ", input)));
         popovers.push({ panel: dropdown, trigger: summary });
-        const update = () => {
-          selected.textContent = input.value.trim() || "Any";
-          summary.title = label(name) + ": " + selected.textContent;
-          dropdown.classList.toggle("is-selected", Boolean(input.value.trim()));
-        };
-        update();
-        input.addEventListener("input", update);
-        summary.addEventListener("click", () => {
-          for (const other of filters.querySelectorAll("details")) {
-            if (other !== dropdown) other.open = false;
-          }
-        });
+        updateFilter(input);
         filters.append(dropdown);
       }
       if (options.filters?.q) filters.append(h("input", { type: "hidden", name: "q", value: options.filters.q }));
@@ -381,7 +339,7 @@
       concurrency.classList.add("toolbar-settings");
       const summary = concurrency.querySelector("summary");
       summary.classList.add("tool-button");
-      const clearDescription = describeTool(summary, "Writer concurrency settings");
+      describeTool(summary, "Writer concurrency settings");
       summary.replaceChildren(toolbarIcon("settings"));
       const settingsPanel = h("div", { class: "toolbar-settings-panel" });
       for (const child of [...concurrency.childNodes]) {
@@ -390,22 +348,7 @@
       concurrency.append(settingsPanel);
       const popover = { panel: concurrency, trigger: summary };
       popovers.push(popover);
-      const onClick = event => {
-        event.preventDefault();
-        const opening = !concurrency.open;
-        for (const other of disclosures) closePopover(other);
-        concurrency.open = opening;
-      };
-      const onToggle = () => {
-        if (concurrency.open) concurrency.querySelector("input:not(:disabled)")?.focus();
-        else if (concurrency.contains(document.activeElement)) summary.focus();
-      };
-      summary.addEventListener("click", onClick);
-      concurrency.addEventListener("toggle", onToggle);
       clearConcurrency = () => {
-        clearDescription();
-        summary.removeEventListener("click", onClick);
-        concurrency.removeEventListener("toggle", onToggle);
         settingsPanel.replaceWith(...settingsPanel.childNodes);
       };
       disclosures.push(popover);
@@ -420,26 +363,26 @@
     }
     root.append(body);
 
-    function applyTheme() {
+    function applyTheme(cycle = false) {
       let choice = "auto";
       try { choice = localStorage.getItem(THEME_KEY) || "auto"; } catch { /* Storage may be unavailable. */ }
-      if (choice === "auto") delete document.documentElement.dataset.theme;
-      else document.documentElement.dataset.theme = choice;
-      const description = "Theme: " + choice + ". Change to " +
-        ({ auto: "dark", dark: "light", light: "auto" }[choice] || "dark");
-      theme.setAttribute("aria-label", description);
-      theme.title = description;
-      theme.dataset.tooltip = description;
-      theme.replaceChildren(toolbarIcon(choice === "dark" ? "moon" : choice === "light" ? "theme" : "auto"));
-    }
-
-    theme.addEventListener("click", () => {
-      let choice = "auto";
-      try { choice = localStorage.getItem(THEME_KEY) || "auto"; } catch { /* Ignore. */ }
-      const next = { auto: "dark", dark: "light", light: "auto" }[choice] || "auto";
-      try { localStorage.setItem(THEME_KEY, next); } catch { /* Ignore. */ }
-      if (!document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        applyTheme();
+      if (cycle) {
+        const next = { auto: "dark", dark: "light", light: "auto" }[choice] || "auto";
+        try {
+          localStorage.setItem(THEME_KEY, next);
+          choice = next;
+        } catch { /* Keep the stored choice when storage is unavailable. */ }
+      }
+      const apply = () => {
+        if (choice === "auto") delete document.documentElement.dataset.theme;
+        else document.documentElement.dataset.theme = choice;
+        const description = "Theme: " + choice + ". Change to " +
+          ({ auto: "dark", dark: "light", light: "auto" }[choice] || "dark");
+        describeTool(theme, description);
+        theme.replaceChildren(toolbarIcon(choice === "dark" ? "moon" : choice === "light" ? "theme" : "auto"));
+      };
+      if (!cycle || !document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        apply();
         return;
       }
       // The stylesheet spills the new theme outward from the toggle.
@@ -450,8 +393,8 @@
       style.setProperty("--ink-x", x + "px");
       style.setProperty("--ink-y", y + "px");
       style.setProperty("--ink-r", Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)) + "px");
-      document.startViewTransition(applyTheme);
-    });
+      document.startViewTransition(apply);
+    }
 
     // Looping animations start at minus the page clock so rebuilt rows stay in step.
     function syncClock(node) {
@@ -1223,6 +1166,7 @@
     }
 
     function onKey(event) {
+      if (event.key === "Escape") event.target.closest?.("[data-tooltip]")?.classList.add("tooltip-dismissed");
       if (event.key === "Escape" && !event.defaultPrevented) {
         const candidates = popovers.filter(({ panel, trigger }) =>
           (panel.tagName === "DETAILS" ? panel.open : !panel.hidden) &&
@@ -1254,6 +1198,41 @@
     }
 
     async function onRowClick(event) {
+      const control = event.target.closest?.("button, summary");
+      const popover = disclosures.find(({ trigger }) => trigger === control);
+      if (popover) {
+        event.preventDefault();
+        const opening = popover.panel.tagName === "DETAILS" ? !popover.panel.open : popover.panel.hidden;
+        for (const other of disclosures) closePopover(other);
+        if (opening) {
+          if (popover.panel.tagName === "DETAILS") popover.panel.open = true;
+          else {
+            popover.panel.hidden = false;
+            popover.trigger.setAttribute("aria-expanded", "true");
+            popover.panel.querySelector("input:not([type=hidden]), summary")?.focus();
+          }
+        }
+        return;
+      }
+      if (control === theme) {
+        applyTheme(true);
+        return;
+      }
+      if (control === refresh) {
+        refreshAll();
+        return;
+      }
+      if (create && control === create) {
+        source.openNewItem(create, created);
+        return;
+      }
+      const dropdown = control?.closest(".filter-dropdown");
+      if (dropdown) {
+        for (const other of dropdown.parentElement.querySelectorAll(".filter-dropdown")) {
+          if (other !== dropdown) other.open = false;
+        }
+        return;
+      }
       const pagerButton = event.target.closest?.("button[data-page]");
       if (pagerButton && body.contains(pagerButton)) {
         const kind = pagerButton.dataset.page;
@@ -1290,18 +1269,53 @@
       }
       const line = event.target.closest?.(".items > .row > .line");
       if (!line || !body.contains(line)) return;
-      const control = event.target.closest("a, button");
+      const rowControl = event.target.closest("a, button");
       const id = line.parentElement.dataset.id;
-      if (!control || control.matches("button.title")) toggle(id);
+      if (!rowControl || rowControl.matches("button.title")) toggle(id);
     }
 
     function onToggle(event) {
       const group = event.target;
+      if (group === concurrency) {
+        if (group.open) group.querySelector("input:not(:disabled)")?.focus();
+        else if (group.contains(document.activeElement)) group.querySelector("summary").focus();
+        return;
+      }
       if (!body.contains(group)) return;
       if (group.matches(".fgroup")) {
         if (group.open) state.flagGroups.add(group.dataset.kind);
         else state.flagGroups.delete(group.dataset.kind);
       } else if (group.matches(".ended-captains")) state.endedOpen = group.open;
+    }
+
+    function updateFilter(input) {
+      const dropdown = input.closest(".filter-dropdown");
+      if (!dropdown) return;
+      const summary = dropdown.querySelector("summary");
+      const selected = summary.querySelector(".filter-value");
+      selected.textContent = input.value.trim() || "Any";
+      summary.title = label(input.name) + ": " + selected.textContent;
+      dropdown.classList.toggle("is-selected", Boolean(input.value.trim()));
+    }
+
+    function onInput(event) {
+      if (event.target.matches(".filter-dropdown input")) updateFilter(event.target);
+    }
+
+    function onSubmit(event) {
+      const form = event.target;
+      if (!form.matches("form[data-query]")) return;
+      event.preventDefault();
+      const url = new URL(form.action, location.origin);
+      for (const [name, value] of new FormData(form)) {
+        if (value.trim()) url.searchParams.set(name, value.trim());
+      }
+      location.assign(url);
+    }
+
+    function showTooltip(event) {
+      const tool = event.target.closest?.("[data-tooltip]");
+      if (tool && !tool.contains(event.relatedTarget)) tool.classList.remove("tooltip-dismissed");
     }
 
     function tick() {
@@ -1317,10 +1331,13 @@
       renderHealth();
     }
 
-    refresh.addEventListener("click", refreshAll);
     root.addEventListener("click", onRowClick);
     root.addEventListener("keydown", onKey);
     root.addEventListener("toggle", onToggle, true);
+    root.addEventListener("input", onInput);
+    root.addEventListener("submit", onSubmit);
+    root.addEventListener("focusin", showTooltip);
+    root.addEventListener("pointerover", showTooltip);
     document.addEventListener("click", closeOutside);
     const interval = setInterval(refreshAll, REFRESH_MS);
     const ticker = setInterval(tick, TICK_MS);
@@ -1339,6 +1356,10 @@
       root.removeEventListener("click", onRowClick);
       root.removeEventListener("keydown", onKey);
       root.removeEventListener("toggle", onToggle, true);
+      root.removeEventListener("input", onInput);
+      root.removeEventListener("submit", onSubmit);
+      root.removeEventListener("focusin", showTooltip);
+      root.removeEventListener("pointerover", showTooltip);
       document.removeEventListener("click", closeOutside);
       for (const target of [state.open, state.closed, state.route, state.flags, state.captains, state.overview, ...state.details.values()]) target.request?.abort();
       root.replaceChildren();
