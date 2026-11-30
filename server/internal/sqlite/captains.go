@@ -8,16 +8,20 @@ type Captain struct {
 	ParentID, HandoffNote, EndingAt                                *string
 	WakeCount, ReinforcedInterval                                  int64
 	CompactionCount                                                *int64
+	RegistryRemovalJSON                                            *string
 }
 
 const captainColumns = `id,session_ref,charter_revision,state,created_at,heartbeat_at,
-	pickup_json,focus_json,sessions_json,parent_id,handoff_note,ending_at,wake_count,reinforced_interval,compaction_count`
+	pickup_json,focus_json,sessions_json,parent_id,handoff_note,ending_at,wake_count,reinforced_interval,compaction_count,
+	(SELECT response_json FROM request_receipts WHERE scope='captain-removal' AND idempotency_key=captains.id)`
+
+const registeredCaptain = `NOT EXISTS (SELECT 1 FROM request_receipts WHERE scope='captain-removal' AND idempotency_key=captains.id)`
 
 func scanCaptain(row scanner) (Captain, error) {
 	var result Captain
 	err := row.Scan(&result.ID, &result.SessionRef, &result.CharterRevision, &result.State, &result.CreatedAt,
 		&result.HeartbeatAt, &result.PickupJSON, &result.FocusJSON, &result.SessionsJSON,
-		&result.ParentID, &result.HandoffNote, &result.EndingAt, &result.WakeCount, &result.ReinforcedInterval, &result.CompactionCount)
+		&result.ParentID, &result.HandoffNote, &result.EndingAt, &result.WakeCount, &result.ReinforcedInterval, &result.CompactionCount, &result.RegistryRemovalJSON)
 	return result, err
 }
 
@@ -26,7 +30,7 @@ func (tx *Tx) Captain(id string) (Captain, error) {
 }
 
 func (tx *Tx) Captains(limit int) ([]Captain, error) {
-	rows, err := tx.conn.QueryContext(tx.ctx, "SELECT "+captainColumns+" FROM captains ORDER BY state='ended',heartbeat_at DESC,id LIMIT ?", limit)
+	rows, err := tx.conn.QueryContext(tx.ctx, "SELECT "+captainColumns+" FROM captains WHERE "+registeredCaptain+" ORDER BY state='ended',heartbeat_at DESC,id LIMIT ?", limit)
 	if err != nil {
 		return nil, err
 	}
@@ -43,7 +47,7 @@ func (tx *Tx) Captains(limit int) ([]Captain, error) {
 }
 
 func (tx *Tx) AllCaptains() ([]Captain, error) {
-	rows, err := tx.conn.QueryContext(tx.ctx, "SELECT "+captainColumns+" FROM captains ORDER BY heartbeat_at,id")
+	rows, err := tx.conn.QueryContext(tx.ctx, "SELECT "+captainColumns+" FROM captains WHERE "+registeredCaptain+" ORDER BY heartbeat_at,id")
 	if err != nil {
 		return nil, err
 	}
@@ -81,6 +85,12 @@ func (tx *Tx) CaptainHeartbeat(id, revision, state, focus, sessions, now string,
 func (tx *Tx) CaptainReinforcement(id string, interval int64) error {
 	_, err := tx.conn.ExecContext(tx.ctx, "UPDATE captains SET reinforced_interval=max(reinforced_interval,?) WHERE id=?", interval, id)
 	return err
+}
+
+func (tx *Tx) CaptainHasOpenWriters(id string) (bool, error) {
+	var exists bool
+	err := tx.conn.QueryRowContext(tx.ctx, "SELECT EXISTS(SELECT 1 FROM writers WHERE captain_id=? AND ended_at IS NULL)", id).Scan(&exists)
+	return exists, err
 }
 
 func (tx *Tx) InsertCaptainAction(id, executionID, captainID string, version int64, action, reason, now string) error {
@@ -222,7 +232,7 @@ type CaptainInventory struct {
 }
 
 func (tx *Tx) CaptainInventories() ([]CaptainInventory, error) {
-	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT session_ref,sessions_json FROM captains
+	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT session_ref,sessions_json FROM captains WHERE `+registeredCaptain+`
 		ORDER BY heartbeat_at,rowid`)
 	if err != nil {
 		return nil, err

@@ -46,6 +46,46 @@ type Reinforcement struct {
 	Interval json.Number
 }
 
+type CaptainRemoval struct {
+	SessionRef          string    `json:"session_ref"`
+	Runtime             string    `json:"runtime"`
+	SessionID           string    `json:"session_id"`
+	ExpectedHeartbeatAt string    `json:"expected_heartbeat_at"`
+	ObservedAt          Timestamp `json:"observed_at"`
+	Outcome             string    `json:"outcome"`
+	Evidence            string    `json:"evidence"`
+}
+
+func ValidateCaptainRemoval(value any, keys []string) (CaptainRemoval, []Issue) {
+	body, ok := object(value)
+	prefix := []any{"body"}
+	if !ok {
+		return CaptainRemoval{}, modelIssue(prefix)
+	}
+	v := validator{}
+	result := CaptainRemoval{}
+	for _, field := range []struct {
+		name string
+		dest *string
+	}{
+		{"session_ref", &result.SessionRef}, {"runtime", &result.Runtime},
+		{"session_id", &result.SessionID}, {"expected_heartbeat_at", &result.ExpectedHeartbeatAt},
+		{"evidence", &result.Evidence},
+	} {
+		if value, exists := v.required(body, field.name, prefix); exists {
+			*field.dest = v.text(value, location(prefix, field.name), true, 1, 16000, nil)
+		}
+	}
+	if value, exists := v.required(body, "observed_at", prefix); exists {
+		result.ObservedAt = v.timestamp(value, location(prefix, "observed_at"))
+	}
+	if value, exists := v.required(body, "outcome", prefix); exists {
+		result.Outcome = v.choice(value, location(prefix, "outcome"), []string{"archived", "deleted", "not_found"})
+	}
+	v.extras(keys, []string{"session_ref", "runtime", "session_id", "expected_heartbeat_at", "observed_at", "outcome", "evidence"}, prefix)
+	return result, v.issues
+}
+
 func (v *validator) pickup(value any, prefix []any) Pickup {
 	result := Pickup{Repositories: map[string]*string{}}
 	body, ok := object(value)

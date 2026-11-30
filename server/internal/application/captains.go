@@ -27,7 +27,61 @@ func captainRow(tx *sqlite.Tx, id string) (sqlite.Captain, error) {
 	if err == sql.ErrNoRows {
 		return row, &Missing{"Captain not found"}
 	}
+	if err == nil && row.RegistryRemovalJSON != nil {
+		return row, &Missing{"Captain registration removed"}
+	}
 	return row, err
+}
+
+func (a *App) RemoveCaptain(ctx context.Context, id string, request contract.CaptainRemoval) (any, error) {
+	var result any
+	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+		row, err := tx.Captain(id)
+		if err == sql.ErrNoRows {
+			return &Missing{"Captain not found"}
+		}
+		if err != nil {
+			return err
+		}
+		if row.RegistryRemovalJSON != nil {
+			result, _, err = contract.Decode([]byte(*row.RegistryRemovalJSON))
+			return err
+		}
+		if row.State != "ended" {
+			return &Conflict{"End the Captain registration before removal; stale heartbeat is not native-session evidence"}
+		}
+		if row.HeartbeatAt != request.ExpectedHeartbeatAt || row.SessionRef != request.SessionRef {
+			return &Conflict{"Captain registration changed; inspect it and verify its native session again"}
+		}
+		identity := recordedSessionKey(row.SessionRef, "")
+		if identity.runtime == "" || identity.id == row.SessionRef ||
+			identity.runtime != request.Runtime || identity.id != request.SessionID {
+			return &Conflict{"Removal requires the exact native session identity and matching runtime; unresolved bindings must be retained"}
+		}
+		now := a.Clock().UTC()
+		if request.ObservedAt.Time.After(now) || now.Sub(request.ObservedAt.Time) > 5*time.Minute {
+			return &Conflict{"Native-session verification must be within the last five minutes"}
+		}
+		open, err := tx.CaptainHasOpenWriters(id)
+		if err != nil {
+			return err
+		}
+		if open {
+			return &Conflict{"Captain still owns open writers or launch intents; resolve ownership without revoking work before removal"}
+		}
+		result = map[string]any{"captain_id": id, "removed_at": timestamp(now), "removed_by": "owner",
+			"verification": request, "history_retained": true}
+		receipt, err := contract.Canonical(result)
+		if err != nil {
+			return err
+		}
+		evidence, err := contract.Canonical(request)
+		if err != nil {
+			return err
+		}
+		return tx.SaveReceipt("captain-removal", id, contract.Digest(evidence), receipt)
+	})
+	return result, err
 }
 
 func captainScope(row sqlite.Captain) (map[string]any, error) {

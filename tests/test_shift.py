@@ -525,6 +525,118 @@ class ShiftFixture(ServerFixture):
 
 
 class ShiftTest(ShiftFixture, unittest.TestCase):
+    def test_owner_removes_only_verified_non_live_captain_registration(self):
+        reference = "ghapp://sessions/11111111-2222-3333-4444-555555555555"
+        row = self.api("/v1/captains", body={"session_ref": reference,
+                        "charter_revision": self.charter["revision"]})
+        captain = row["id"]
+        route = f"/v1/captains/{captain}"
+
+        def proof(**changes):
+            return {"session_ref": reference, "runtime": "copilot-app",
+                    "session_id": reference.rsplit("/", 1)[1],
+                    "expected_heartbeat_at": self.api(route)["heartbeat_at"],
+                    "observed_at": datetime.now(UTC).isoformat(),
+                    "outcome": "archived", "evidence": "Exact native get_session reports archived",
+                    **changes}
+
+        self.assertEqual(self.request(route + "/remove", OWNER, proof())[0], 409)
+        row = self.api(route, method="PUT", body={"charter_revision": self.charter["revision"],
+                       "wake_count": 1, "state": "ended"})
+        for changes, expected in (
+                ({"runtime": "codex"}, 409), ({"session_id": "different"}, 409),
+                ({"session_id": reference.replace("ghapp://sessions/", "codex://threads/")}, 409),
+                ({"session_ref": "different"}, 409), ({"expected_heartbeat_at": "old"}, 409),
+                ({"observed_at": (datetime.now(UTC) - timedelta(minutes=6)).isoformat()}, 409),
+                ({"observed_at": (datetime.now(UTC) + timedelta(minutes=1)).isoformat()}, 409),
+                ({"outcome": "missing"}, 422), ({"outcome": "present"}, 422),
+                ({"outcome": "idle"}, 422), ({"outcome": "unknown"}, 422),
+                ({"evidence": " "}, 422)):
+            with self.subTest(changes=changes):
+                self.assertEqual(self.request(route + "/remove", OWNER, proof(**changes))[0], expected)
+        for token in (None, RUNNER):
+            self.assertIn(self.request(route + "/remove", token, proof())[0], (401, 403))
+        body = proof()
+        self.assertEqual(self.request(route + "/remove", OWNER, body,
+                         headers={"Origin": "https://untrusted.example"})[0], 403)
+        status, receipt = self.request(route + "/remove", OWNER, body)
+        self.assertEqual(status, 200, receipt)
+        self.assertEqual(receipt["verification"]["outcome"], "archived")
+        self.assertTrue(receipt["history_retained"])
+        self.assertEqual(self.request(route + "/remove", OWNER, body), (200, receipt))
+        self.assertEqual(self.request(route, RUNNER)[0], 404)
+        self.assertNotIn(captain, [entry["id"] for entry in self.api("/v1/captains")["captains"]])
+        self.assertIsNone(self.api("/v1/captains/current")["captain"])
+        self.assertEqual(self.request(route, RUNNER, {"charter_revision": self.charter["revision"],
+                         "wake_count": 2, "state": "ended"}, method="PUT")[0], 404)
+        with closing(sqlite3.connect(self.database)) as db:
+            retained = db.execute("""SELECT session_ref, response_json FROM captains
+                                  JOIN request_receipts ON scope='captain-removal' AND idempotency_key=captains.id
+                                  WHERE captains.id=?""",
+                                  (captain,)).fetchone()
+        self.assertEqual(retained[0], reference)
+        self.assertEqual(json.loads(retained[1]), receipt)
+
+    def test_captain_removal_retains_unresolved_bindings_and_open_work(self):
+        for reference in ("unknown-runtime-reference",
+                          "ghapp://sessions/11111111-2222-3333-4444-555555555555"):
+            captain = self.api("/v1/captains", body={"session_ref": reference,
+                               "charter_revision": self.charter["revision"]})["id"]
+            route = f"/v1/captains/{captain}"
+            item = self.item()
+            self.api(f"/v1/items/{item['id']}/executions/{item['execution']['id']}/writer",
+                     body={"expected_version": item["execution"]["version"],
+                           "captain_id": captain, "runtime": "test", "nonce": "nonce-" + captain,
+                           "token_digest": hashlib.sha256(captain.encode()).hexdigest()})
+            row = self.api(route, method="PUT", body={"charter_revision": self.charter["revision"],
+                           "wake_count": 1, "state": "ended"})
+            status, _ = self.request(route + "/remove", OWNER, {
+                "session_ref": reference, "runtime": "copilot-app",
+                "session_id": reference.rsplit("/", 1)[-1],
+                "expected_heartbeat_at": row["heartbeat_at"],
+                "observed_at": datetime.now(UTC).isoformat(), "outcome": "deleted",
+                "evidence": "Exact native lookup reports deleted"})
+            self.assertEqual(status, 409)
+            self.assertEqual(self.api(route)["id"], captain)
+            with closing(sqlite3.connect(self.database)) as db:
+                self.assertIsNone(db.execute("SELECT ended_at FROM writers WHERE captain_id=?",
+                                            (captain,)).fetchone()[0])
+
+    def test_removal_receipts_cover_native_outcomes_and_preserve_historical_ownership(self):
+        identity = "11111111-2222-3333-4444-555555555555"
+        for outcome, runtime, prefix in (("archived", "copilot-app", "ghapp://sessions/"),
+                                         ("deleted", "codex", "codex://threads/"),
+                                         ("not_found", "copilot-app", "ghapp://sessions/")):
+            reference = prefix + identity
+            captain = self.api("/v1/captains", body={"session_ref": reference,
+                               "charter_revision": self.charter["revision"]})["id"]
+            route = f"/v1/captains/{captain}"
+            item = self.item()
+            self.api(f"/v1/items/{item['id']}/executions/{item['execution']['id']}/writer",
+                     body={"expected_version": item["execution"]["version"],
+                           "captain_id": captain, "runtime": runtime, "nonce": "nonce-" + captain,
+                           "token_digest": hashlib.sha256(captain.encode()).hexdigest()})
+            row = self.api(route, method="PUT", body={"charter_revision": self.charter["revision"],
+                           "wake_count": 1, "state": "ended"})
+            with closing(sqlite3.connect(self.database)) as db, db:
+                db.execute("UPDATE writers SET ended_at=?,end_reason='completed' WHERE captain_id=?",
+                           (datetime.now(UTC).isoformat(), captain))
+                before = db.execute("SELECT * FROM writers WHERE captain_id=?", (captain,)).fetchall()
+                execution = db.execute("SELECT * FROM executions WHERE id=?",
+                                       (item["execution"]["id"],)).fetchone()
+            body = {"session_ref": reference, "runtime": runtime, "session_id": identity,
+                    "expected_heartbeat_at": row["heartbeat_at"],
+                    "observed_at": datetime.now(UTC).isoformat(), "outcome": outcome,
+                    "evidence": "Authoritative exact native lookup result: " + outcome}
+            status, receipt = self.request(route + "/remove", OWNER, body)
+            self.assertEqual(status, 200, receipt)
+            with closing(sqlite3.connect(self.database)) as db:
+                self.assertEqual(db.execute("SELECT * FROM writers WHERE captain_id=?", (captain,)).fetchall(),
+                                 before)
+                self.assertEqual(db.execute("SELECT * FROM executions WHERE id=?",
+                                            (item["execution"]["id"],)).fetchone(), execution)
+                self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
     def test_wake_reads_captain_once_and_reuses_successful_readiness_probes(self):
         captain = shift.start(self.api, self.charter, "cached-captain")["captain"]["id"]
         api = mock.Mock(wraps=self.api)

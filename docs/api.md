@@ -50,6 +50,50 @@ This is a routing snapshot, not an exclusive Captain lease or a native link veri
 must freshly inspect the exact `session_ref` in its native provider, obtain its conversation URL
 there, and re-read this snapshot before forwarding. No URL is synthesized by the API.
 
+## Removing obsolete Captain registrations
+
+`POST /captains/{id}/remove` requires the **owner bearer token**, including on a
+tokenless local board, and same-origin browser requests. Runners and writers cannot
+remove registrations. This removes a registration from Captain list/routing/Scribe,
+not its native chat, writers, work or historical ownership. The original row remains
+as an audit tombstone; ordinary detail/heartbeat requests then return 404.
+
+The service operator must first inspect the exact chat in its matching native runtime.
+Retain live and idle chats and unresolved identities. A stale heartbeat, an Ended
+registration, partial inventory absence, authentication errors and unknown lookup
+results are **not** proof that a chat is non-live. Only an authoritative exact-identity
+lookup reporting archived, deleted or not found permits removal. The API accepts
+the owner's attestation; it does not call or authenticate native runtime tools.
+
+After verification, end the registration using the existing heartbeat control if
+necessary, then read its current `session_ref` and `heartbeat_at`. Submit:
+
+```json
+{
+  "session_ref": "ghapp://sessions/11111111-2222-3333-4444-555555555555",
+  "runtime": "copilot-app",
+  "session_id": "11111111-2222-3333-4444-555555555555",
+  "expected_heartbeat_at": "2026-11-30T20:00:00.000000+00:00",
+  "observed_at": "2026-11-30T20:01:00Z",
+  "outcome": "archived",
+  "evidence": "Exact native lookup source and its authoritative non-live result"
+}
+```
+
+`outcome` accepts only `archived`, `deleted` or `not_found`; the observation must
+be no more than five minutes old and not in the future. The stored reference must
+resolve to the supplied runtime/identity; unsupported or ambiguous bindings are
+retained for operator resolution, never guessed. The registration must be ended,
+its heartbeat unchanged, and it must own no open writers or launch intents (409).
+Resolve live work via normal ownership controls, never revoke it just to clean up
+the list. Removal and these checks are atomic.
+
+The response is the persisted receipt: `captain_id`, `removed_at`, `removed_by`
+(`owner`), `verification` and `history_retained: true`. Repeating the operation
+returns the original receipt without changing its evidence. Keep these receipts
+separate from source merge and runtime-adoption evidence. The operation uses existing
+durable receipt storage; no schema conversion, live SQL or store reset is needed.
+
 ## Captain compaction telemetry
 
 `PUT /captains/{id}` accepts optional `compaction_count`: the native session's cumulative
