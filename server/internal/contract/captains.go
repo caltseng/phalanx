@@ -61,10 +61,10 @@ func (v *validator) pickup(value any, prefix []any) Pickup {
 		} else {
 			start := len(v.issues)
 			for _, key := range ObjectKeys(input) {
-				v.text(key, location(location(at, key), "[key]"), false, 0, 0, IdentifierPattern)
+				v.text(key, location(location(at, key), "[key]"), false, 0, 0, identifier)
 				var text *string
 				if entries[key] != nil {
-					value := v.text(entries[key], location(at, key), true, 1, 16000, "")
+					value := v.text(entries[key], location(at, key), true, 1, 16000, nil)
 					text = &value
 				}
 				result.Repositories[key] = text
@@ -88,13 +88,13 @@ func ValidateCaptainRegistration(value any, keys []string) (CaptainRegistration,
 	v := validator{}
 	result := CaptainRegistration{Pickup: Pickup{Repositories: map[string]*string{}}}
 	if value, exists := v.required(body, "session_ref", prefix); exists {
-		result.SessionRef = v.text(value, location(prefix, "session_ref"), true, 1, 16000, "")
+		result.SessionRef = v.text(value, location(prefix, "session_ref"), true, 1, 16000, nil)
 	}
 	if value, exists := v.required(body, "charter_revision", prefix); exists {
-		result.CharterRevision = v.text(value, location(prefix, "charter_revision"), true, 1, 200, "")
+		result.CharterRevision = v.text(value, location(prefix, "charter_revision"), true, 1, 200, nil)
 	}
 	if value, exists := body["parent_id"]; exists && value != nil {
-		text := v.text(value, location(prefix, "parent_id"), false, 0, 0, IdentifierPattern)
+		text := v.text(value, location(prefix, "parent_id"), false, 0, 0, identifier)
 		result.ParentID = &text
 	}
 	if value, exists := body["pickup"]; exists {
@@ -112,13 +112,13 @@ func (v *validator) nativeSession(value any, at []any) NativeSession {
 	}
 	result := NativeSession{}
 	if value, exists := v.required(body, "id", at); exists {
-		result.ID = v.text(value, location(at, "id"), true, 1, 200, "")
+		result.ID = v.text(value, location(at, "id"), true, 1, 200, nil)
 	}
 	if value, exists := v.required(body, "name", at); exists {
-		result.Name = v.text(value, location(at, "name"), true, 1, 200, "")
+		result.Name = v.text(value, location(at, "name"), true, 1, 200, nil)
 	}
 	if value, exists := body["writer_nonce"]; exists && value != nil {
-		text := v.text(value, location(at, "writer_nonce"), true, 1, 200, "")
+		text := v.text(value, location(at, "writer_nonce"), true, 1, 200, nil)
 		result.WriterNonce = &text
 	}
 	if value, exists := body["availability"]; exists && value != nil {
@@ -126,7 +126,7 @@ func (v *validator) nativeSession(value any, at []any) NativeSession {
 		result.Availability = &text
 	}
 	if value, exists := body["runtime"]; exists && value != nil {
-		text := v.text(value, location(at, "runtime"), true, 1, 200, "")
+		text := v.text(value, location(at, "runtime"), true, 1, 200, nil)
 		result.Runtime = &text
 	}
 	v.extras(ObjectKeys(value), []string{"id", "name", "writer_nonce", "availability", "runtime"}, at)
@@ -142,7 +142,7 @@ func ValidateCaptainHeartbeat(value any, keys []string) (CaptainHeartbeat, []Iss
 	v := validator{}
 	result := CaptainHeartbeat{Focus: []string{}, Sessions: []NativeSession{}}
 	if value, exists := v.required(body, "charter_revision", prefix); exists {
-		result.CharterRevision = v.text(value, location(prefix, "charter_revision"), true, 1, 200, "")
+		result.CharterRevision = v.text(value, location(prefix, "charter_revision"), true, 1, 200, nil)
 	}
 	if value, exists := v.required(body, "wake_count", prefix); exists {
 		result.WakeCount = v.strictInteger(value, location(prefix, "wake_count"), 0)
@@ -167,7 +167,7 @@ func ValidateCaptainHeartbeat(value any, keys []string) (CaptainHeartbeat, []Iss
 		} else {
 			start := len(v.issues)
 			for index, entry := range values {
-				result.Focus = append(result.Focus, v.text(entry, location(at, index), false, 0, 0, IdentifierPattern))
+				result.Focus = append(result.Focus, v.text(entry, location(at, index), false, 0, 0, identifier))
 			}
 			if len(v.issues) == start && len(values) > 100 {
 				v.tooLong(at, 100, len(values))
@@ -206,13 +206,13 @@ func ValidateCaptainAction(value any, keys []string) (CaptainAction, []Issue) {
 	}
 	v, result := validator{}, CaptainAction{}
 	if value, exists := v.required(body, "captain_id", prefix); exists {
-		result.CaptainID = v.text(value, location(prefix, "captain_id"), false, 0, 0, IdentifierPattern)
+		result.CaptainID = v.text(value, location(prefix, "captain_id"), false, 0, 0, identifier)
 	}
 	if value, exists := v.required(body, "action", prefix); exists {
-		result.Action = v.text(value, location(prefix, "action"), true, 1, 200, "")
+		result.Action = v.text(value, location(prefix, "action"), true, 1, 200, nil)
 	}
 	if value, exists := v.required(body, "reason", prefix); exists {
-		result.Reason = v.text(value, location(prefix, "reason"), true, 1, 16000, "")
+		result.Reason = v.text(value, location(prefix, "reason"), true, 1, 16000, nil)
 	}
 	v.extras(keys, []string{"captain_id", "action", "reason"}, prefix)
 	return result, v.issues

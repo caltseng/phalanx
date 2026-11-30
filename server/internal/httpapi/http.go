@@ -53,7 +53,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		q.validatePath()
 		if !route.body && len(q.pathIssues) > 0 && route.operation != opOperatorGroup && route.operation != opOperatorTimeline {
-			writeJSON(w, 422, map[string]any{"detail": q.pathIssues})
+			writeValidationError(w, q.pathIssues)
+			return
+		}
+		if !q.prepareOperation(w, r) {
 			return
 		}
 	}
@@ -107,9 +110,9 @@ func (h *Handler) readBody(w http.ResponseWriter, r *http.Request, q *requestSta
 				(strings.HasPrefix(contentType, "application/") && strings.HasSuffix(contentType, "+json")) {
 				q.input, q.keys, err = contract.Decode(data)
 				if err != nil {
-					writeJSON(w, 422, map[string]any{"detail": []contract.Issue{
+					writeValidationError(w, []contract.Issue{
 						{Loc: []any{"body"}, Msg: "Invalid JSON body"},
-					}})
+					})
 					return false
 				}
 			} else {
@@ -166,6 +169,24 @@ func requestKey(r *http.Request) (*string, []contract.Issue) {
 		return &value, contract.ValidateKey(value)
 	}
 	return nil, nil
+}
+
+func (q *requestState) prepareOperation(w http.ResponseWriter, r *http.Request) bool {
+	switch q.route.operation {
+	case opCaptainRegister, opCaptainAction, opWriterResult, opWriterStop,
+		opReply, opSteer, opRerun, opSetTitle, opRetryFinalization, opCancel, opCloseFailure, opIntake:
+		var issues []contract.Issue
+		q.key, issues = requestKey(r)
+		q.pathIssues = append(q.pathIssues, issues...)
+		if q.key == nil && (q.route.operation == opReply || q.route.operation == opSetTitle) {
+			q.pathIssues = append(q.pathIssues, contract.Issue{Loc: []any{"header", "Idempotency-Key"}, Msg: "Field required"})
+		}
+	}
+	if q.route.body && !q.bodyPresent && q.route.operation != opReconcilerHeartbeat {
+		writeValidationError(w, append(q.pathIssues, missingBody()...))
+		return false
+	}
+	return true
 }
 
 func (h *Handler) authenticate(ctx context.Context, r *http.Request, itemID, executionID string) (string, string, error) {
@@ -233,6 +254,10 @@ func headerText(value string) string {
 
 func missingBody() []contract.Issue {
 	return []contract.Issue{{Loc: []any{"body"}, Msg: "Field required"}}
+}
+
+func writeValidationError(w http.ResponseWriter, issues []contract.Issue) {
+	writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"detail": issues})
 }
 
 func (h *Handler) failure(w http.ResponseWriter, err error) {

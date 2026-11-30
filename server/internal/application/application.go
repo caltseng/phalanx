@@ -159,10 +159,7 @@ func (a *App) Intake(ctx context.Context, request contract.Intake, key *string) 
 }
 
 func (a *App) intake(tx *sqlite.Tx, request contract.Intake, key *string) (any, error) {
-	material, err := request.Material()
-	if err != nil {
-		return nil, err
-	}
+	material := request.Material()
 	current, err := contract.Canonical(material)
 	if err != nil {
 		return nil, err
@@ -212,10 +209,7 @@ func (a *App) create(tx *sqlite.Tx, request contract.Intake) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	body, err := request.Material()
-	if err != nil {
-		return nil, err
-	}
+	body := request.Material()
 	delete(body, "dependencies")
 	if request.Label == nil {
 		delete(body, "label")
