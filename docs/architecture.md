@@ -246,6 +246,9 @@ merge or auto-merge activation.
 Publication can finish first with auto-merge off and the same writer waiting in delivery.
 This prompt boundary adds no engine approval predicate, review agent or lifecycle stage.
 Self-review and previous-head/content-only approval cannot satisfy independent final review.
+GitHub's formal approval-count zero is not a charter waiver. Existing writer evidence
+channels retain reviewer/verdict/scope/SHA but do not authenticate a NON-AUTHOR issuer;
+missing/stale independent evidence remains a pre-merge instruction obligation.
 The reconciler's observations do not certify that review. Trusted local-check failures
 are flags, not another Phalanx delivery gate. Required ready checks come from trusted
 policy; missing policy is not success. A verified merge into the target by anyone

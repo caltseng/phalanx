@@ -45,6 +45,17 @@ the GitHub observation interface; trusted reconciler checks use
 
 Follow [Merge decision](../phalanx/prompts/worker.md#merge-decision-publication-and-delivery).
 
+The existing evidence channels are writer `review_notes`, scoped `work progress` notes,
+own-item context and result artifacts; none authenticates an independent reviewer.
+The `self_review` result checks `reviewed_candidate` against the candidate SHA but does
+not represent independent approval. Reconciler GitHub observations report actionable
+feedback and configured checks, not a charter approval receipt. Consequently missing
+or stale independent approval is a writer pre-merge obligation, not a new server
+delivery predicate. Required GitHub formal reviews and charter-required independent
+approval are separate; a zero formal approval count does not waive the latter.
+The server still records verified target merges, including a merge that violated
+a prior instruction. Do not interpret that receipt as review approval.
+
 ## Bounded performance work
 
 The [optimization and decisions policy](../phalanx/prompts/worker.md#bounded-optimization-and-decisions)

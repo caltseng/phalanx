@@ -20,6 +20,21 @@ def result(state, evidence=Evidence(), outcome=Outcome.SUCCEEDED, **kwargs):
 
 
 class TransitionTests(unittest.TestCase):
+    def test_self_review_checks_exact_candidate_but_observed_merge_is_not_review_approval(self):
+        state = result(start(Target.MERGED), Evidence(candidate=REV.head))
+        for reviewed in (None, "previous-head"):
+            with self.subTest(reviewed=reviewed), self.assertRaises(ValueError):
+                result(state, Evidence(reviewed_candidate=reviewed))
+        publication = result(state, Evidence(reviewed_candidate=REV.head))
+        self.assertEqual(publication.stage, Stage.PUBLICATION)
+        delivery = result(publication, Evidence(published_pr=READY.url))
+        observed = decide(delivery, Event.PR_OBSERVED, evidence=Evidence(pr=READY, pr_ready=True))
+        self.assertEqual(observed.status, Status.WAITING_FOR_EXTERNAL)
+        merged = replace(READY, closed=True, merge_commit="actual-merge")
+        completed = decide(observed, Event.PR_OBSERVED, evidence=Evidence(pr=merged))
+        self.assertEqual(completed.final_output, merged)
+        self.assertEqual(completed.status, Status.COMPLETED)
+
     def test_delivery_owner_question_retains_scope_and_cannot_turn_a_miss_into_success(self):
         state = result(start(Target.MERGED), Evidence(candidate=REV.head))
         state = result(state, Evidence(reviewed_candidate=REV.head))

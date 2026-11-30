@@ -250,6 +250,16 @@ limits through Scribe or the owner dispatch settings API. See [dispatch settings
 and [writer capacity operations](writer-operations.md). Capacity exhaustion is a normal wait,
 not authority to raise limits, stop writers or infer Building from spare Total.
 
+For charter-required independent final-head review, `shift launch` accepts
+`--independent-final-head-review --charter-revision <validated SHA-256>`. It refuses a
+missing or changed revision before preparing/registering the writer, and returns
+`writer_authority` with the charter revision, repository and required review constraint
+in both JSON and kickoff. The Captain projects applicable requirements from current
+validated authority; the client does not semantically parse free-form historical notes.
+It copies neither full notes nor `allowed_actions`. Omission is `unspecified`, not
+an approval or waiver. See the [writer authority contract](../phalanx/prompts/worker.md#current-writer-review-authority)
+and [Captain launch procedure](../phalanx/prompts/captain.md#every-wake).
+
 ### Captain shifts and handoff
 
 The [Captain prompt](../phalanx/prompts/captain.md) owns lifetime, wakes, outage recovery,

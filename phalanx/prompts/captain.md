@@ -106,7 +106,12 @@ not on source merge.
    Send kickoff unchanged and relay changed worker-policy sections verbatim to retained writers.
 
    **Launch identity/recovery.** Finish each reserve/create/confirm before reserving another:
-   - Reserve with `phx shift launch --captain <id> --item <item>`. It prepares the worktree and
+   - Reserve with `phx shift launch --captain <id> --item <item>`. For current charter-required
+     independent final-head review append `--independent-final-head-review
+     --charter-revision <validated revision>` under the worker's *Current writer review authority*
+     contract. Read current authority, not historical notes/item context; relay changed
+     requirements/revisions to retained writers. Omission is unspecified, not a waiver.
+     It prepares the worktree and
      saves an intent/nonce; retrying replays it. `running` alone does not prove a native session ran.
    - For both new reservations and unconfirmed writers (`session_id` missing), search the full
      native inventory, not just names starting with `phx `. Include task-first `[phx]` names,

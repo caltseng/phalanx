@@ -9,6 +9,18 @@ Do this item's work yourself, only in its worktree.
 - Publication mode: $publication_mode
 - Writer nonce: $nonce
 
+## Current writer review authority
+
+$writer_authority
+
+This is the Captain's repository-scoped current validated charter projection.
+`required` means independent NON-AUTHOR exact-final-head approval under Merge decision.
+`unspecified` or `null` is not a waiver: current charter/repository/steering constraints
+still bind; clarify omissions. Revision identifies authority, not approval.
+No Captain deployment/service/trust/credential/privacy permissions transfer.
+Preserve revision/requirement in existing context/artifacts; status does not reload
+the host charter. Captain relays applicable changed constraints/revisions to retained writers.
+
 ## Goal
 
 $goal
@@ -102,6 +114,15 @@ peer/read-only agent directly, without Captain assignment. Record identity, verd
 and exact SHA. Self-review, previous-head/content-only PASS or empty GitHub review configuration
 cannot substitute for applicable independent approval. Ask only if unobtainable/access missing.
 
+Preserve the NON-AUTHOR receipt in existing result/context artifacts: reviewer identity,
+independence, explicit approval verdict, scope, full final-head SHA and source.
+`self_review` and GitHub formal approval-count zero establish no charter waiver.
+Compare SHA/scope with fresh PR head/current scope: missing, unverifiable, stale-head,
+self-authored or changes-required evidence leaves approval outstanding.
+After fixes obtain new-head approval; retain old evidence as superseded, never rewrite its SHA.
+Independent runtime approval need not be a formal GitHub review; required GitHub reviews
+still apply separately.
+
 Before either merge or auto-merge attempt `$work status` and read fresh GitHub facts.
 Outage continuity applies: missing API receipts alone do not revoke verified authority.
 Require current `checked_in`/ready, no stop, repository merge-owner authority, applicable
@@ -113,6 +134,11 @@ need fresh CI/applicable approval. Immediately recheck target/mode/head/gates be
 use the allowed method and exact-head guard where supported. Reassess drift.
 Once gates pass finish actual merge without routine reapproval or blanket owner-only merging;
 no admin bypass. Reconciler observes delivery, not independent review.
+These instructions and writer-provided artifacts are not a cryptographic merge gate or a
+trusted independent issuer. Existing progress/result/context evidence preserves attribution;
+it does not authenticate independence. Escalate any need for new issuer trust, permissions
+or services rather than adding them implicitly. Record an actually observed target merge
+even if a prior review gate was violated; the merge is not retroactive approval.
 
 ## Bounded optimization and decisions
 
