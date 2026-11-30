@@ -5,6 +5,19 @@
   const frame = document.querySelector("#app");
   const preview = new URLSearchParams(location.search).get("preview");
   const assert = (value, message) => { if (!value) throw new Error(message); };
+  function assertDockedActions(doc) {
+    const header = doc.querySelector(".bar").getBoundingClientRect();
+    const rows = new Map();
+    for (const tool of doc.querySelectorAll(".actions .tool-button")) {
+      const box = tool.getBoundingClientRect();
+      assert(box.left >= header.left && box.right <= header.right + 1,
+        "Every header action stays within the header");
+      const top = Math.round(box.top);
+      rows.set(top, Math.max(rows.get(top) || 0, box.right));
+    }
+    assert(rows.size && [...rows.values()].every(right => Math.abs(right - header.right) < 1),
+      "Actual header buttons dock to the right edge on every wrapped row");
+  }
   const until = async predicate => {
     const deadline = Date.now() + 5000;
     while (!predicate()) {
@@ -155,6 +168,7 @@
     doc.close();
     await until(() => doc.querySelector(".board-navigation"));
     await new Promise(resolve => win.requestAnimationFrame(resolve));
+    assertDockedActions(doc);
     const sectionName = path.startsWith("/operator/queue") ? "sec-queued"
       : path.startsWith("/operator/history") ? "sec-closed"
         : /^\/operator\/(items|executions)\//.test(path) ? "sec-detail" : null;
@@ -551,6 +565,11 @@
     assert(captainRows.textContent.includes("compactions unavailable") && captainRows.textContent.includes("compactions 0") &&
       !captainRows.textContent.includes("opaque-hash"), "HTTP adapter preserves known, zero and unknown native counters");
     const heights = [];
+    for (const width of [280, 480, 760, 761, 900]) {
+      frame.style.width = width + "px";
+      await new Promise(resolve => app.win.requestAnimationFrame(resolve));
+      assertDockedActions(app.doc);
+    }
     for (const [width, maxHeight] of [[1280, 100], [600, 200], [390, 210], [320, 210]]) {
       frame.style.width = width + "px";
       await new Promise(resolve => app.win.requestAnimationFrame(resolve));
@@ -584,9 +603,7 @@
           (control.getAttribute("aria-label") || control.textContent.trim());
       }), "Toolbar and navigation have named accessible pointer targets");
       const actions = app.doc.querySelector(".actions");
-      assert(Math.abs(actions.getBoundingClientRect().right -
-        app.doc.querySelector(".bar").getBoundingClientRect().right) < 1,
-      "Controls are docked to the right edge at " + width + "px");
+      assertDockedActions(app.doc);
       const tools = [...actions.querySelectorAll(".tool-button")];
       const size = width <= 760 || app.win.matchMedia("(pointer: coarse)").matches ? 44 : 36;
       assert(tools.every(tool => tool.getBoundingClientRect().height === size),
@@ -602,6 +619,7 @@
       assert(toggles.every(trigger => app.doc.getElementById(trigger.getAttribute("aria-controls")).hidden),
         "Default controls do not reserve space for collapsed panels");
       app.doc.querySelector('[data-action="filters"]').click();
+      assertDockedActions(app.doc);
       const filters = app.doc.querySelector(".board-filters");
       assert([...filters.querySelectorAll("summary, button, a")].every(control =>
         control.getBoundingClientRect().height >= 44), "Filter touch targets stay at least 44px");
@@ -613,6 +631,7 @@
       app.doc.querySelector('[data-action="filters"]').click();
       const searchToggle = app.doc.querySelector('[data-action="search"]');
       searchToggle.click();
+      assertDockedActions(app.doc);
       assert(app.doc.querySelector('.board-search input').getBoundingClientRect().height >= 44 &&
         app.doc.documentElement.scrollWidth <= width, "Expanded search fits and retains its touch target");
       searchToggle.click();
