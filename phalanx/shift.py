@@ -25,6 +25,7 @@ from .work_cli import CREDENTIAL
 from .git import run_git
 from .json_utils import print_json, write_json as _write_credential
 from .intake_models import Intake
+from .pr_models import github_repository
 from .workspaces import WorkspaceError, WorkspaceManager, git, status as workspace_status
 from .display_text import reason_text, short_title
 from .session_links import session_reference
@@ -511,6 +512,48 @@ def archive_result(api, session_id, outcome, reason, reported_by):
         "session_id": session_id, "outcome": outcome, "reason": reason, "reported_by": reported_by})
 
 
+def _completed_archive_revision(api, item, current, session_id, base, remote):
+    """Bind branch flexibility to the current completed writer and its delivered observation."""
+    execution = item["execution"]
+    state = execution["state"]
+    output = state.get("final_output") or {}
+    writers = current["writers"]
+    if (current["active"] or len(writers) != 1
+            or writers[0]["item_id"] != item["id"]
+            or writers[0]["execution_id"] != execution["id"] or not writers[0]["ended_at"]
+            or state["status"] != "completed" or state["stage"] != "delivery"
+            or state["target"] != "checked_in" or state.get("publication_mode") != "ready"
+            or not output.get("merge_commit") or output.get("draft") is not False
+            or not state.get("primary_pr") or output.get("url") != state["primary_pr"]):
+        raise WorkspaceError("Cannot bind archive check to the current completed merged writer")
+    repository = github_repository(remote)
+    if not repository or not re.fullmatch(
+            rf"https://github\.com/{re.escape(repository)}/pull/[1-9][0-9]*", output["url"], re.IGNORECASE):
+        raise WorkspaceError("Delivered primary PR does not match the registered remote")
+    latest = api(f"/v1/operator/items/{_q(item['id'])}")["item"]
+    writer = latest.get("writer") or {}
+    if (latest["id"] != execution["id"] or latest["item_id"] != item["id"]
+            or latest["repository_id"] != item["repository_id"]
+            or writer.get("id") != writers[0]["id"]
+            or writer.get("session_id") != session_id or writer.get("state") != "ended"
+            or writer.get("ended_at") != writers[0]["ended_at"]):
+        raise WorkspaceError("Completed archive writer/session binding changed")
+    observations = [event["details"]["pr"] for event in api(
+        f"/v1/items/{_q(item['id'])}/executions/{_q(execution['id'])}/timeline")
+        if event["event"] == "github_observation" and event["details"].get("pr")
+        and event["details"]["pr"].get("url") == output["url"]]
+    revision = output.get("revision") or {}
+    pr = observations[-1] if observations else {}
+    if (not revision.get("head") or state.get("candidate") != revision["head"]
+            or pr.get("head_sha") != revision["head"] or pr.get("base_sha") != revision.get("base")
+            or pr.get("merged") is not True or pr.get("state") != "closed"
+            or pr.get("merge_commit") != output["merge_commit"]
+            or pr.get("base_ref") != base
+            or not pr.get("head_ref")):
+        raise WorkspaceError("Cannot verify the completed primary PR branch and delivered head")
+    return pr["head_ref"], revision["head"]
+
+
 def archive_check(api, config, charter, session_id, reported_by, *, item_id=None, worktree=None,
                   no_worktree=False):
     """Check preservation only; the creator uses its runtime's tools to actually archive."""
@@ -520,6 +563,7 @@ def archive_check(api, config, charter, session_id, reported_by, *, item_id=None
         return {"can_archive": False, **record}
     if current["active"]:
         return {"can_archive": False, "reason": "The writer, Captain handoff or creator cleanup has not ended"}
+    completed = None
     try:
         if current["writers"] and (not item_id or any(
                 writer["item_id"] != item_id for writer in current["writers"])):
@@ -530,10 +574,18 @@ def archive_check(api, config, charter, session_id, reported_by, *, item_id=None
             if repository not in charter["repositories"]:
                 raise WorkspaceError(f"Repository {repository} is outside the charter")
             mapping = config["repositories"][repository]
+            _repositories.cache_clear()
             remote = _repository_remote(api, repository)
             if remote is None:
                 raise WorkspaceError(f"Repository {repository} is not registered")
-            workspace = WorkspaceManager(mapping["checkout"], remote, config["worktrees"]).inspect(item_id)
+            manager = WorkspaceManager(mapping["checkout"], remote, config["worktrees"])
+            state = item["execution"]["state"]
+            if state["status"] == "completed" and state["stage"] == "delivery" and state["target"] == "checked_in":
+                base = item.get("target_branch") or mapping["base_branch"]
+                completed = _completed_archive_revision(api, item, current, session_id, base, remote)
+                workspace = manager.inspect_completed(item_id, branch=completed[0], head=completed[1])
+            else:
+                workspace = manager.inspect(item_id)
             worktree = workspace.path
         elif not worktree and not no_worktree:
             raise WorkspaceError("Identify the session's worktree, or explicitly pass --no-worktree")
@@ -562,6 +614,18 @@ def archive_check(api, config, charter, session_id, reported_by, *, item_id=None
             unpushed = git(path, "--no-replace-objects", "rev-list", "HEAD", "--not", ref).strip()
             if unpushed:
                 raise WorkspaceError(f"Worktree has commits not pushed to origin/{branch}: {path}")
+            if completed is not None:
+                fresh = api("/v1/session-archives?" + urlencode({"session_id": session_id}))
+                fresh_item = api(f"/v1/items/{_q(item_id)}")
+                _repositories.cache_clear()
+                if (fresh["record"] and fresh["record"]["outcome"] in ("archived", "refused")
+                        or fresh_item["execution"] != item["execution"]
+                        or fresh["writers"] != current["writers"]
+                        or _repository_remote(api, repository) != remote
+                        or _completed_archive_revision(api, fresh_item, fresh, session_id, base, remote) != completed):
+                    raise WorkspaceError("Completed archive binding changed during preservation checks")
+                if manager.inspect_completed(item_id, branch=completed[0], head=completed[1]).dirty:
+                    raise WorkspaceError("Worktree changed during completed preservation checks")
     except WorkspaceError as error:
         record = archive_result(api, session_id, "blocked", str(error), reported_by)
         return {"can_archive": False, **record}

@@ -180,6 +180,28 @@ class WorkspaceTests(unittest.TestCase):
         with self.assertRaisesRegex(WorkspaceError, "registration conflicts"):
             self.prepare()
 
+    def test_completed_inspection_still_requires_exact_head_owner_and_registration(self):
+        workspace = self.prepare()
+        branch = "topic/completed"
+        git(workspace.path, "branch", "-m", branch)
+        def inspect():
+            return self.manager.inspect_completed("item", branch=branch, head=workspace.head)
+
+        self.assertEqual(inspect().head, workspace.head)
+        with self.assertRaisesRegex(WorkspaceError, "delivered head"):
+            self.manager.inspect_completed("item", branch=branch, head="0" * 40)
+        with self.assertRaisesRegex(WorkspaceError, "identity changed"):
+            self.manager._snapshot(workspace.path, branch, self.directory)
+        refs = git(self.checkout, "for-each-ref", "--format=%(refname)", "refs/phalanx/workspaces")
+        git(self.checkout, "update-ref", "-d", refs)
+        with self.assertRaisesRegex(WorkspaceError, "ownership"):
+            inspect()
+        git(self.checkout, "update-ref", refs, workspace.head)
+        elsewhere = self.directory / "completed-elsewhere"
+        git(self.checkout, "worktree", "move", str(workspace.path), str(elsewhere))
+        with self.assertRaisesRegex(WorkspaceError, "registration conflicts"):
+            inspect()
+
     def test_reattaches_reserved_branch_without_resetting_tip(self):
         workspace = self.prepare()
         git(workspace.path, "commit", "--allow-empty", "-m", "checkpoint")

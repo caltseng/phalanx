@@ -449,7 +449,13 @@ stale and trust-blocked sessions are not finished. `shift status` includes each 
 
 Immediately before the runtime archive call, the creator runs `shift archive-check` with the
 writer's `--item`. The check inspects the verified item worktree, fetches its origin branch and
-requires every local commit to be on that remote branch. If origin confirms the branch is absent,
+requires every local commit to be on that remote branch. For a completed merged ready execution,
+the exact current ended writer/session and delivered primary PR observation bind the branch and
+HEAD, including a registered non-default branch. The deterministic item path, ownership ref,
+approved origin, Git common directory, registration and backlink remain mandatory; live preparation
+and replacement still require the deterministic branch. A newer writer or execution, changed
+delivery binding or mismatched HEAD blocks this completed check.
+If origin confirms the branch is absent,
 it instead freshly fetches the item's target branch (or configured base branch) and requires every
 local commit to be on that origin base. Report-only writers need not push a branch. Tracked or
 staged changes, untracked non-ignored files, hidden index changes, in-progress Git operations and
