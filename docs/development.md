@@ -78,6 +78,13 @@ so urllib and unchanged CLI subprocesses exercise HTTP, authentication and backg
 tasks. Fixtures create synthetic stores with retained offline schema helpers; Go never
 initializes a missing store. Every start owns a separate process group and stops/drains
 that exact process before cleanup. Restart tests reuse the same evolved database.
+`SharedServerFixture` keeps one Go process per class and restores a pristine SQLite
+snapshot in place before each test, including schema changes. Keeping the same file
+preserves the server's pooled connections. Tests that exercise process restart or
+different startup settings still restart explicitly; standalone lifecycle fixtures
+use `ServerFixture`. Shared class cleanup drains every owned process before removing
+its database. Git workspace tests copy an immutable class-scoped repository into each
+test's temporary directory rather than initializing and committing it repeatedly.
 Shared Git and HTTP fixtures live in `tests/test_bootstrap.py`. Register temporary
 directories with `self.enterContext(TemporaryDirectory())` before starting a server
 so fixture cleanup stops the server before deleting its database.

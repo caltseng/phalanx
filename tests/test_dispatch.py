@@ -1,21 +1,16 @@
 """Direct dispatch settings and visible intake."""
 
-from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from phalanx.store import connect, initialize, write_transaction
-from test_bootstrap import OWNER, RUNNER, ServerFixture
+from test_bootstrap import OWNER, RUNNER, SharedServerFixture
 
 
-class DispatchTest(ServerFixture, unittest.TestCase):
+class DispatchTest(SharedServerFixture, unittest.TestCase):
     def setUp(self):
-        directory = self.enterContext(TemporaryDirectory())
-        self.path = Path(directory) / "queue.sqlite3"
-        initialize(self.path)
-        self.server = self.start_server(self.path)
+        super().setUp()
         self.request("/v1/repositories", OWNER, {"id": "repo", "remote": "https://github.com/e/r.git"})
 
     def test_settings_method_not_allowed_lists_read_and_write(self):

@@ -1,6 +1,7 @@
 import concurrent.futures
 import os
 from pathlib import Path
+from shutil import copytree
 import subprocess
 import sys
 import tempfile
@@ -14,24 +15,32 @@ from test_bootstrap import git
 
 
 class WorkspaceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temp = tempfile.TemporaryDirectory(prefix="phalanx test ")
+        cls.addClassCleanup(temp.cleanup)
+        directory = Path(temp.name).resolve()
+        cls.seed = directory / "checkout"
+        cls.seed.mkdir()
+        git(cls.seed, "init", "--initial-branch=main")
+        git(cls.seed, "config", "user.name", "Phalanx tests")
+        git(cls.seed, "config", "user.email", "tests@example.invalid")
+        git(cls.seed, "config", "core.hooksPath", str(directory / "no-hooks"))
+        git(cls.seed, "config", "commit.gpgSign", "false")
+        git(cls.seed, "remote", "add", "origin", "https://github.com/Owner/Repo.git")
+        (cls.seed / "source").write_text("original\n")
+        (cls.seed / ".gitignore").write_text("ignored/\n")
+        git(cls.seed, "add", ".")
+        git(cls.seed, "commit", "-m", "base")
+        cls.base = git(cls.seed, "rev-parse", "HEAD")
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="phalanx test ")
         self.addCleanup(temp.cleanup)
         self.directory = Path(temp.name).resolve()
         self.checkout = self.directory / "checkout"
         self.root = self.directory / "workspaces"
-        self.checkout.mkdir()
-        git(self.checkout, "init", "--initial-branch=main")
-        git(self.checkout, "config", "user.name", "Phalanx tests")
-        git(self.checkout, "config", "user.email", "tests@example.invalid")
-        git(self.checkout, "config", "core.hooksPath", str(self.directory / "no-hooks"))
-        git(self.checkout, "config", "commit.gpgSign", "false")
-        git(self.checkout, "remote", "add", "origin", "https://github.com/Owner/Repo.git")
-        (self.checkout / "source").write_text("original\n")
-        (self.checkout / ".gitignore").write_text("ignored/\n")
-        git(self.checkout, "add", ".")
-        git(self.checkout, "commit", "-m", "base")
-        self.base = git(self.checkout, "rev-parse", "HEAD")
+        copytree(self.seed, self.checkout)
         self.manager = WorkspaceManager(self.checkout, "git@github.com:owner/repo", self.root)
 
     def prepare(self, item="item"):

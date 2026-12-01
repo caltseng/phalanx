@@ -2,8 +2,6 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 import json
 import os
-from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 from urllib.request import Request, urlopen
@@ -14,15 +12,12 @@ from phalanx.issue_scout_client import scout
 from phalanx.pr_models import github_issue_key
 from phalanx.store import connect, write_transaction
 
-from test_bootstrap import OWNER, RUNNER, ServerFixture
+from test_bootstrap import OWNER, RUNNER, SharedServerFixture
 
 
-class IssueScoutTest(ServerFixture, unittest.TestCase):
+class IssueScoutTest(SharedServerFixture, unittest.TestCase):
     def setUp(self):
-        temporary = TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.path = Path(temporary.name) / "queue.sqlite3"
-        self.server = self.start_server(self.path)
+        super().setUp()
         self.request("/v1/repositories", OWNER, {"id": "example", "remote": "https://github.com/example/project.git"})
         self.captain = self.register_captain("captain")
         self.configure()

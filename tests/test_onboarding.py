@@ -8,15 +8,15 @@ from unittest.mock import patch
 from phalanx.api_client import APIClient, APIError, NoRedirect
 from phalanx.github import CommitChecks, GitHubClient
 from phalanx.onboarding import discover_ready_checks, onboard
-from test_bootstrap import OWNER, RUNNER, ServerFixture, git
+from test_bootstrap import OWNER, RUNNER, SharedServerFixture, git
 
 
-class OnboardingTests(ServerFixture, unittest.TestCase):
+class OnboardingTests(SharedServerFixture, unittest.TestCase):
     def setUp(self):
+        super().setUp()
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.directory = Path(temporary.name).resolve()
-        self.start_server(self.directory / "server.sqlite3")
         self.remote = self.directory / "remote.git"
         source = self.directory / "source"
         git(self.directory, "init", "--bare", "--initial-branch=trunk", str(self.remote))

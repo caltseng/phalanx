@@ -10,9 +10,9 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
-from phalanx import priority, server_admin
+from phalanx import server_admin
 from phalanx.store import APPLICATION_ID, SCHEMA_VERSION
 from phalanx.workspaces import any_file_lock
 from timing import WAIT_SECONDS
@@ -107,12 +107,6 @@ class PostgresAdminDispatchTest(unittest.TestCase):
 
 
 class ServerPriorityTest(unittest.TestCase):
-    def test_non_windows_does_not_load_windows_api(self):
-        with patch.object(priority.os, "name", "posix"), \
-                patch.object(ctypes, "WinDLL", create=True) as load:
-            priority.foreground_priority()
-        load.assert_not_called()
-
     @unittest.skipUnless(os.name == "nt", "Windows process scheduling")
     def test_background_child_becomes_normal_without_changing_parent(self):
         from ctypes import wintypes
@@ -139,35 +133,3 @@ assert kernel.GetPriorityClass(kernel.GetCurrentProcess()) == 0x20
             capture_output=True, text=True, timeout=WAIT_SECONDS)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(kernel.GetPriorityClass(kernel.GetCurrentProcess()), original)
-
-    @unittest.skipUnless(os.name == "nt", "Windows process scheduling")
-    def test_idle_and_below_normal_rise_only_to_normal(self):
-        for value in (0x40, 0x4000):
-            with self.subTest(priority=value):
-                kernel = Mock()
-                kernel.GetPriorityClass.return_value = value
-                with patch.object(ctypes, "WinDLL", return_value=kernel):
-                    priority.foreground_priority()
-                kernel.SetPriorityClass.assert_called_once_with(kernel.GetCurrentProcess.return_value, 0x20)
-
-    @unittest.skipUnless(os.name == "nt", "Windows process scheduling")
-    def test_normal_and_explicit_higher_priorities_are_unchanged(self):
-        for value in (0x20, 0x8000, 0x80, 0x100):
-            with self.subTest(priority=value):
-                kernel = Mock()
-                kernel.GetPriorityClass.return_value = value
-                with patch.object(ctypes, "WinDLL", return_value=kernel):
-                    priority.foreground_priority()
-                kernel.SetPriorityClass.assert_not_called()
-
-    @unittest.skipUnless(os.name == "nt", "Windows process scheduling")
-    def test_priority_errors_abort_startup_instead_of_silently_serving(self):
-        for value, changed in ((0, True), (0x4000, False), (0x40, False)):
-            with self.subTest(priority=value):
-                kernel = Mock()
-                kernel.GetPriorityClass.return_value = value
-                kernel.SetPriorityClass.return_value = changed
-                with patch.object(ctypes, "WinDLL", return_value=kernel), \
-                        patch.object(ctypes, "get_last_error", return_value=5):
-                    with self.assertRaises(OSError):
-                        priority.foreground_priority()

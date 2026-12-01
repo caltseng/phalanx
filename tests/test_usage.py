@@ -4,24 +4,19 @@ from datetime import UTC, datetime
 from contextlib import redirect_stdout
 from io import StringIO
 import json
-from pathlib import Path
 from secrets import token_urlsafe
-from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
 from phalanx import shift, work_cli
 from phalanx.store import connect
 
-from test_bootstrap import OWNER, RUNNER, ServerFixture, digest
+from test_bootstrap import OWNER, RUNNER, SharedServerFixture, digest
 
 
-class UsageTest(ServerFixture, unittest.TestCase):
+class UsageTest(SharedServerFixture, unittest.TestCase):
     def setUp(self):
-        temporary = TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.path = Path(temporary.name) / "usage.sqlite3"
-        self.start_server(self.path)
+        super().setUp()
         self.ok("/v1/repositories", OWNER, {"id": "repo", "remote": "https://github.com/e/r.git"})
         self.captain = self.ok("/v1/captains", RUNNER, {
             "session_ref": "native-captain", "charter_revision": "c1",
