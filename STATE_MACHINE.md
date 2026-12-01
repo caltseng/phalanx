@@ -48,7 +48,7 @@ flowchart TD
 | --- | --- | --- |
 | `development` | Scoped changes committed as a recoverable full candidate SHA. Repository checks and instructions apply. | `self_review`. Reconcile existing branches/PRs before repeating writes. |
 | `self_review` | Review the exact candidate against the request, correctness and repository rules; record notes and reviewed candidate. | `publication` on success; `development` with findings for changes. Bounded repeated findings ask for input. |
-| `publication` | Writer pushes the deterministic item branch and opens or reuses one PR with the explicit target base. Honor publication mode and current target. Report its URL; it must belong to the registered repo and not be a PR merged by an earlier execution. | `delivery`, waiting for trusted reconciler observations. No `changes_required` here: fix the same PR during delivery. |
+| `publication` | Writer pushes the prepared branch and opens or reuses one PR with the explicit target base. Honor publication mode and current target. Report its URL; it must belong to the registered repo and not be a PR merged by an earlier execution. | `delivery`, waiting for trusted reconciler observations. No `changes_required` here: fix the same PR during delivery. |
 | `delivery` | Trusted timestamped GitHub observation of the recorded primary PR and exact head. GitHub wins over cached facts. | Verified requested target completes. Failed/pending checks, feedback, conflict, changed head or wrong base remain visible waits/flags for the writer. Closed without merge asks for input; a reply queues delivery. |
 | `report_drafting` | Submit recoverable Markdown; server stores a content-addressed draft. | `report_review`. |
 | `report_review` | Check exact draft against the request, evidence and links; submit its revision. | `report_storage` on success; `report_drafting` with findings otherwise. |
@@ -75,7 +75,8 @@ cannot invalidate an actual verified merge.
 
 With `publication_mode: "draft"`, the writer opens a draft or converts the reused PR to draft
 and disables auto-merge. It never promotes or merges. Delivery completes only when the
-reconciler verifies the primary PR open, unmerged, draft, on the deterministic item branch,
+reconciler verifies the primary PR open, unmerged, draft, on the item branch or a registered
+non-default primary bound to its applicable candidate/handoff head,
 at the self-reviewed candidate and target base. It records `draft_published`, with no
 `ready_revision`, and satisfies no ready/check-in prerequisite. A changed head queues
 `self_review` for the observed candidate; a wrong base or ready PR keeps waiting.
@@ -91,6 +92,13 @@ dependents when observed. Older observations cannot overwrite newer facts except
 Trusted local checks are reconciler flags, not a Phalanx gate (D3). Writers follow repository
 checks; GitHub reviews, checks and rulesets gate merging. Optional post-merge deployment
 observations are flags, not stages or delivery gates.
+
+The deterministic item branch constrains pre-publication discovery, not the name of an
+already registered primary PR. Non-default observations require delivery stage, that
+execution's primary URL in the registered repository, and the handoff head (candidate
+if absent). Completed ready outputs also accept the existing proven descendant merge.
+Other PRs and mismatched heads conflict; wrong bases never deliver. See the
+[observation contract](docs/direct-sessions.md#github-reconciliation).
 
 ### Closed execution history
 

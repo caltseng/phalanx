@@ -16,6 +16,7 @@ from unittest import mock
 from phalanx import shift, workspaces
 from phalanx.api_client import APIClient
 from phalanx.store import initialize, write_transaction
+from phalanx.transitions import item_branch
 from phalanx.work_cli import credential
 
 from cli_runner import run_cli
@@ -242,6 +243,19 @@ class CharterTest(unittest.TestCase):
                 self.assertNotIn("enable GitHub auto-merge with any method", prompt)
                 self.assertNotIn("enable GitHub auto-merge only for `checked_in`", delivery)
 
+    def test_kickoff_preserves_prepared_branch_and_explicit_primary_identity(self):
+        for mode in ("ready", "draft"):
+            item = {"id": "item", "repository_id": "repo", "goal": "Deliver",
+                    "execution": {"id": "execution", "state": {
+                        "target": "checked_in", "publication_mode": mode}}}
+            prompt = shift.kickoff(item, "worktree", "nonce", "phx work", "release")
+            self.assertIn(f"- Prepared branch: `{item_branch('item')}`", prompt)
+            text = " ".join(prompt.split())
+            for requirement in ("prefix rules for NEW branches", "ask before publication",
+                                "registered URL and candidate/handoff SHA, not prefix",
+                                "register its actual URL normally", "falsify GitHub refs"):
+                self.assertIn(requirement, text)
+
     def test_merge_decision_defines_review_sources_and_visible_wait_without_inventing_a_gate(self):
         item = {"id": "item", "repository_id": "repo", "goal": "Deliver",
                 "execution": {"id": "execution", "state": {
@@ -325,7 +339,7 @@ class CharterTest(unittest.TestCase):
         self.assertIn("*PR title convention*", shift.prompt("captain"))
         self.assertEqual(sum(path.read_text(encoding="utf-8").count("## PR title convention")
                              for path in prompts.glob("*.md")), 1)
-        self.assertLessEqual(len((prompts / "worker.md").read_text(encoding="utf-8").split()), 1600)
+        self.assertLessEqual(len((prompts / "worker.md").read_text(encoding="utf-8").split()), 1650)
         self.assertLessEqual(sum(len((prompts / f"{name}.md").read_text(encoding="utf-8").split())
                                  for name in ("captain", "forwarding", "keeper", "wake")), 3150)
         paths = [root / "AGENTS.md", root / "SPEC.md"]

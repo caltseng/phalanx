@@ -98,9 +98,6 @@ func (a *App) recordObservation(tx *sqlite.Tx, itemID, executionID string, reque
 		if name == nil {
 			return nil, &Conflict{"GitHub observations require a registered github.com remote"}
 		}
-		if request.PR.HeadRef != itemBranch(itemID) {
-			return nil, &Conflict{"The PR head branch must be the item branch"}
-		}
 		url = "https://github.com/" + *name + "/pull/" + string(request.PR.Number)
 		if output != nil && !strings.EqualFold(output.URL, url) {
 			return nil, &Conflict{"Observation must describe the delivered PR"}
@@ -110,6 +107,25 @@ func (a *App) recordObservation(tx *sqlite.Tx, itemID, executionID string, reque
 		}
 		if present(state.PrimaryPR) {
 			url = *state.PrimaryPR
+		}
+		if request.PR.HeadRef != itemBranch(itemID) {
+			if state.Stage != Delivery || !present(state.PrimaryPR) {
+				return nil, &Conflict{"The PR head branch must be the item branch before primary PR registration"}
+			}
+			expected := state.Candidate
+			handoff, err := tx.Handoff(executionID)
+			if err != nil {
+				return nil, err
+			}
+			if present(handoff) {
+				expected = handoff
+			}
+			// Completed ready PRs retain the existing verified-descendant merge path.
+			descendant := completedReady && request.PR.Merged && output != nil &&
+				sameText(request.PR.MergedHeadAncestor, &output.Revision.Head)
+			if !present(expected) || request.PR.HeadSHA != *expected && !descendant {
+				return nil, &Conflict{"A non-item branch requires the primary PR's current candidate or publication handoff head"}
+			}
 		}
 		head = request.PR.HeadSHA
 		if present(body.TargetBranch) {
@@ -152,7 +168,7 @@ func (a *App) advanceObservation(tx *sqlite.Tx, itemID string, row sqlite.Execut
 	pull := body.PR
 	if state.Stage != Delivery || !sameText(state.PrimaryPR, &url) ||
 		state.Stopping != nil && !(pull.Merged && pull.BaseRef == targetBase) ||
-		state.PendingOutput != nil || pull.Merged && pull.MergeCommit == nil {
+		state.PendingOutput != nil || pull.Merged && (pull.State != "closed" || !present(pull.MergeCommit)) {
 		return nil
 	}
 	var mergedAt *string

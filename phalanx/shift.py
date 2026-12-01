@@ -28,6 +28,7 @@ from .intake_models import Intake
 from .workspaces import WorkspaceError, WorkspaceManager, git, status as workspace_status
 from .display_text import reason_text, short_title
 from .session_links import session_reference
+from .transitions import item_branch
 
 CHARTER_LISTS = ("repositories", "allowed_actions", "escalate", "stop_when")
 # Elapsed-time rotation. Actual degradation remains an independent reason to hand off.
@@ -374,7 +375,7 @@ def kickoff(item, worktree, nonce, work_command, base, checks_environment=None, 
     return template.substitute(
         item_id=item["id"], execution_id=item["execution"]["id"], repository=item["repository_id"],
         target=item["execution"]["state"]["target"], goal=item["goal"], worktree=worktree, nonce=nonce, work=work_command,
-        base=base, publication=publication, publication_mode=mode,
+        base=base, branch=item_branch(item["id"]), publication=publication, publication_mode=mode,
         checks_environment=(f"`{checks_environment}`" if checks_environment is not None
                             else "Not configured. Do not guess an interpreter or command prefix."),
         criteria="\n".join(f"- {entry}" for entry in criteria) or "- None beyond the goal",

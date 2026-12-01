@@ -332,7 +332,7 @@ class ClosedReadyReconcilerTest(ServerFixture, unittest.TestCase):
                 rows = api.call("/v1/operator/executions?kind=closed&outcome=ready_for_check_in")["items"]
                 self.assertEqual(len(rows), 1)
                 self.assertEqual(rows[0]["output"], {"kind": "pr", "url": primary})
-                merged = replace(pull_request(merged_head, item_branch(item["id"]), state="closed"),
+                merged = replace(pull_request(merged_head, "topic/registered-ready", state="closed"),
                                  merged=True, merge_commit_sha=BASE,
                                  merged_at="2026-11-24T06:33:57Z")
                 github = FakeGitHub([merged], parents=(BASE, merged_head))
@@ -349,6 +349,50 @@ class ClosedReadyReconcilerTest(ServerFixture, unittest.TestCase):
                 self.assertEqual(row["delivery"]["merge_commit"], BASE)
                 output = api.call(f"/v1/items/{item['id']}")["execution"]["state"]["final_output"]
                 self.assertEqual(output["revision"]["head"], merged_head)
+
+    def test_registered_primary_nondefault_head_replaces_historical_observation(self):
+        api = APIClient(self.url, RUNNER)
+        self.assertEqual(self.request("/v1/repositories", OWNER, {
+            "id": "repo", "remote": "https://github.com/example/repo"})[0], 200)
+        status, item = self.request("/v1/items", OWNER, {
+            "repository_id": "repo", "goal": "Follow-up", "target": "checked_in", "target_branch": "main"})
+        self.assertEqual(status, 201, item)
+        route = f"/v1/items/{item['id']}/executions/{item['execution']['id']}"
+        old = pull_request(OTHER, item_branch(item["id"]), state="closed")
+        api.call(route + "/github-observation", {
+            "observed_at": datetime.now(UTC).isoformat(), "target_base": "main",
+            "pr": {"number": 7, "state": "closed", "merged": True, "draft": False,
+                   "head_ref": old.head_ref, "head_sha": OTHER, "base_ref": "main",
+                   "base_sha": BASE, "merge_commit": BASE}})
+        primary = "https://github.com/example/repo/pull/8"
+        assignment = claim_stage(self, item["id"], "w" * 32)
+        version, attempt = assignment["execution"]["version"], assignment["attempt_id"]
+        for stage, evidence in (("development", {"candidate": HEAD}),
+                                ("self_review", {"reviewed_candidate": HEAD}),
+                                ("publication", {"pr_url": primary})):
+            code, binding = self.request(route + "/result", "w" * 32, {
+                "expected_version": version, "attempt_id": attempt, "stage": stage,
+                "outcome": "succeeded", **evidence})
+            self.assertEqual(code, 200, binding)
+            version, attempt = binding["version"], binding["writer"]["attempt_id"]
+        current = replace(pull_request(HEAD, "codex/registered-primary", state="closed"),
+                          number=8, merged=True, merge_commit_sha=BASE,
+                          merged_at="2026-11-24T06:33:57Z")
+        github = FakeGitHub([old, current], listed=[old], parents=(OTHER, HEAD))
+        config = {"reconciler_id": "local", "repositories": {"repo": {"base_branch": "main"}}}
+        reconciler = Reconciler(config, self.root / "state", api, github_token="token",
+                               github_client=lambda *args, **kwargs: github)
+        with patch.object(github, "get_pull_request", wraps=github.get_pull_request) as reads:
+            self.assertEqual(reconciler.run_pass(), {"observed": 1, "checked": 0, "errors": []})
+        reads.assert_called_once_with(8)
+        done = api.call(f"/v1/items/{item['id']}")["execution"]["state"]
+        self.assertEqual(done["status"], "completed")
+        self.assertEqual((done["final_output"]["url"], done["final_output"]["revision"]["head"]),
+                         (primary, HEAD))
+        with connect(self.path, mode="ro") as db:
+            urls = {row[0] for row in db.execute(
+                "SELECT pr_url FROM github_observations WHERE execution_id=?", (item["execution"]["id"],))}
+        self.assertEqual(urls, {"https://github.com/example/repo/pull/7", primary})
 
 
 class ReconcilerPassTest(unittest.TestCase):
