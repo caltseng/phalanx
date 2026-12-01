@@ -15,7 +15,7 @@
   const DISPLAY_LABEL = { checked_in: "Merged", queue_backlogged: "Queue backlogged",
     captain_idle_with_work: "Dispatch overdue" };
   const absolute = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
-  const { h, svg, safeUrl, readSignal, scoutTiming } = window.PhalanxOperatorHelpers;
+  const { h, svg, safeUrl, readSignal } = window.PhalanxOperatorHelpers;
   const BRAND_ASSET = new URL("phalanx-brand.svg", document.currentScript.src).href;
 
   function brand() {
@@ -223,7 +223,8 @@
     const state = {
       open: slot(), closed: slot(), flags: slot(), captains: slot(), overview: { ...slot(), data: null },
       route: { ...slot(), data: null },
-      expanded: null, expandedAt: 0, endedOpen: false, details: new Map(), flagGroups: new Set(), seen: new Map(), changed: new Map()
+      expanded: null, expandedAt: 0, endedOpen: false, scoutOpen: false,
+      details: new Map(), flagGroups: new Set(), seen: new Map(), changed: new Map()
     };
     const filterStatus = options.filters?.status;
     const closedStatus = ["completed", "failed", "cancelled"].includes(filterStatus);
@@ -1007,6 +1008,8 @@
       if (disposed) return;
       const endedGroup = body.querySelector(".ended-captains");
       if (endedGroup) state.endedOpen = endedGroup.open;
+      const scoutGroup = body.querySelector(".scout-details");
+      if (scoutGroup) state.scoutOpen = scoutGroup.open;
       const now = Date.now();
       for (const [id, at] of state.changed) if (now - at >= CHANGED_MS) state.changed.delete(id);
       const focused = root.contains(document.activeElement) ? document.activeElement.dataset?.focus : null;
@@ -1074,28 +1077,34 @@
       if (page === "home" && scout) {
         const pass = scout.last_pass;
         const content = h("div", {},
-          h("p", { "data-scout-timing": "", text: scoutTiming(scout, now) }),
           h("ul", { class: "plain" }, [
             ["Imported into work", scout.counts.imported],
             ["Needs owner approval", scout.counts.needs_owner],
             ["Approved, awaiting recheck (not queued)", scout.counts.approved],
             ["Skipped issues", scout.counts.skipped]
           ].map(([name, count]) => h("li", {}, h("strong", { text: name + ": " }), String(count || 0)))));
-        if (scout.state === "failed" && pass?.failure_kind && !pass.completed_at) {
-          content.append(h("p", { text: "Failure: " + pass.failure_kind +
-            (pass.failure_status ? " (HTTP " + pass.failure_status + ")" : "") +
-            ". " + scout.resume_trigger }));
-        }
-        if (pass?.completed_at) content.append(h("p", {}, "Last scan completed ", ago(pass.completed_at, now), "."));
         if (pass && !pass.completed_at) {
-          content.append(h("details", {}, h("summary", { text: "Technical scan details" }),
-            h("p", { text: "Durable cursor: repository " + pass.repository_index + " (zero-based), page " + pass.page })));
+          content.append(h("p", { text: "Durable cursor: repository " + pass.repository_index +
+            " (zero-based), page " + pass.page }));
         }
         const statusLabel = { running: "In progress", failed: "Interrupted", due: "Due",
           configured: "Scheduled", disabled: "Disabled" }[scout.state] || label(scout.state);
-        sections.push(section("issue-scout", "GitHub issue scouting", statusLabel,
-          scout.state === "failed" ? "attn" : "",
-          content));
+        const heading = h("h2", { id: "h-issue-scout" },
+          h("span", { text: "GitHub issue scouting" }),
+          h("span", { class: "count" + (scout.state === "failed" ? " t-attn" : ""), text: statusLabel }),
+          scout.counts.needs_owner ? h("span", { class: "count t-attn",
+            text: scout.counts.needs_owner + " need owner approval" }) : null,
+          h("span", { class: "scout-disclosure", text: "Details" }));
+        const summary = h("section", { class: "sec sec-issue-scout", "aria-labelledby": "h-issue-scout" },
+          h("details", { class: "scout-details", open: state.scoutOpen },
+            h("summary", { "data-focus": "issue-scout" }, heading), content));
+        if (scout.state === "failed") {
+          summary.append(h("p", { class: "warn", text:
+            (pass?.failure_kind && !pass.completed_at ? "Failure: " + pass.failure_kind +
+              (pass.failure_status ? " (HTTP " + pass.failure_status + ")" : "") + ". " : "") +
+            (scout.resume_trigger || "Recovery is required before scouting can continue.") }));
+        }
+        sections.push(summary);
       }
       if (page === "home" && enabled.flags) {
         sections.push(section("flags", "Flags", otherFlags.length,
@@ -1332,8 +1341,6 @@
     function tick() {
       if (document.hidden) return;
       const now = Date.now();
-      const scoutStatus = body.querySelector("[data-scout-timing]");
-      if (scoutStatus) scoutStatus.textContent = scoutTiming(state.overview.scout, now);
       for (const node of body.querySelectorAll("time[datetime]")) {
         const time = epoch(node.dateTime);
         const text = span(now - time) + " ago";

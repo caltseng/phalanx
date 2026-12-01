@@ -101,6 +101,13 @@ Browser fixtures verify 3:1 icon contrast on actual background/row/raised/hover 
 
 ## Pages
 
+Home issue scouting uses an initially collapsed native disclosure: the heading, current
+scan status and nonzero owner-approval count remain visible on a compact, wrapping row.
+Failures and their recovery path stay outside the disclosure; approval actions remain
+in Needs you. Details retain all labeled counters (approved-awaiting-recheck is not
+queued/imported) and an unfinished scan's cursor. Neither view shows scouting timestamps
+or relative ages. Live refreshes preserve the disclosure's open state and keyboard focus.
+
 | Route | Current page |
 | --- | --- |
 | `/operator/` | Home |

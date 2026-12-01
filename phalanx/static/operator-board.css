@@ -204,6 +204,14 @@ body { margin: 0; }
 .sec-needs .rows.items { border-color: color-mix(in srgb, var(--attn) 35%, var(--line)); }
 .empty { margin: 0; padding: .4rem .75rem; color: var(--faint); border: 1px dashed var(--line); border-radius: 8px; }
 .warn { margin: .25rem .25rem 0; color: var(--wait); }
+.scout-details > summary { cursor: pointer; color: var(--muted); }
+.scout-details > summary > h2 {
+  display: inline-flex; flex-wrap: wrap; max-width: calc(100% - 1.5rem);
+  margin: 0; vertical-align: middle;
+}
+.scout-disclosure { font-weight: 400; letter-spacing: 0; text-transform: none; }
+.scout-details .plain { margin: .5rem 0; }
+.scout-details p { margin: .5rem .25rem; overflow-wrap: anywhere; }
 
 /* Rows: one line each, aligned columns. */
 .rows {

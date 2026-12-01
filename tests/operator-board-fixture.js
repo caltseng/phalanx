@@ -153,6 +153,7 @@
   let overviewReady = false;
   const scoutDecisions = [];
   let scoutState = "failed";
+  let scoutCompleted = false;
   let scoutNeeds = [1, 2].map(number => ({
     repository_id: "example", number, url: "https://github.com/example/project/issues/" + number,
     author_login: "<img src=x>", reason: "Other author requires owner approval.",
@@ -168,8 +169,10 @@
     return snapshot("overview", {
       sections: { needs_you: 10, running: 200, queued: 9390, blocked: 0, waiting_on_checks: 400 },
       issue_scout: { state: scoutState, settings: { enabled: true, cadence_minutes: 60, due_at: hourAgo },
-        counts: { imported: 3, needs_owner: scoutNeeds.length, approved: scoutDecisions.filter(row => row[1] === "approved").length },
-        last_pass: { failure_kind: "github", repository_index: 0, page: 2 },
+        counts: { imported: 3, needs_owner: scoutNeeds.length,
+          approved: scoutDecisions.filter(row => row[1] === "approved").length, skipped: 14 },
+        last_pass: { failure_kind: "github", failure_status: 403, repository_index: 0, page: 2,
+          completed_at: scoutCompleted ? hourAgo : null, retry_at: now },
         resume_trigger: "Restore GitHub access; next Captain wake resumes." },
       issue_scout_needs_owner: scoutNeeds
     });
@@ -373,18 +376,47 @@
       "Invalid timing is explicit, never a fabricated due time");
     assert(scoutTiming({ ...scheduled, last_pass: { completed_at: past } }, clock).startsWith("Next scan due at"),
       "Completed history uses the next configured due time");
-    assert(section("issue-scout").textContent.includes("Failure: github") &&
-      section("issue-scout").querySelector("details").textContent.includes("page 2") &&
-      !section("issue-scout").querySelector("details").open &&
-      section("issue-scout").querySelector("ul").textContent.includes("Imported into work: 3"),
-    "Scouting separates progress and labeled counts from collapsed technical cursor details");
+    const scoutDetails = () => section("issue-scout").querySelector("details");
+    const scoutSummary = () => scoutDetails().querySelector("summary");
+    const noScoutTimes = () => !section("issue-scout").querySelector("time, [data-scout-timing]") &&
+      !/ago|due since|Last scan|2026-|retry no earlier/i.test(section("issue-scout").textContent);
+    assert(!scoutDetails().open && !scoutDetails().querySelector("ul").checkVisibility() &&
+      scoutSummary().textContent.includes("Interrupted") &&
+      scoutSummary().textContent.includes("2 need owner approval") &&
+      section("issue-scout").querySelector(".warn").checkVisibility() &&
+      section("issue-scout").querySelector(".warn").textContent.includes("Failure: github (HTTP 403)") &&
+      section("issue-scout").querySelector(".warn").textContent.includes("Restore GitHub access"),
+    "Scouting collapses routine counters while keeping status, approval needs and recovery visible");
+    scoutSummary().focus();
+    assert(document.activeElement === scoutSummary(), "Native scouting disclosure is keyboard focusable");
+    scoutSummary().click();
+    assert(scoutDetails().open && scoutDetails().querySelector("ul").checkVisibility() &&
+      scoutDetails().textContent.includes("page 2") &&
+      scoutDetails().textContent.includes("Imported into work: 3") &&
+      scoutDetails().textContent.includes("Skipped issues: 14") && noScoutTimes(),
+    "Expanded scouting retains accurate counts and cursor without timestamps or ages");
     scoutState = "running";
     refresh();
     await tick();
-    assert(section("issue-scout").querySelector("[data-scout-timing]").textContent.startsWith("Scan in progress.") &&
-      !section("issue-scout").textContent.includes(hourAgo) &&
+    assert(scoutSummary().textContent.includes("In progress") && scoutDetails().open &&
+      document.activeElement === scoutSummary() && noScoutTimes() &&
       !section("issue-scout").textContent.includes("Failure:"),
-    "Running scan suppresses stale due timestamp and historical failure");
+    "Live updates retain open disclosure and focus while removing historical failure");
+    scoutSummary().click();
+    for (const [state, expected] of [["configured", "Scheduled"], ["due", "Due"], ["disabled", "Disabled"]]) {
+      scoutState = state;
+      scoutCompleted = true;
+      refresh();
+      await tick();
+      assert(!scoutDetails().open && scoutSummary().textContent.includes(expected) && noScoutTimes() &&
+        !section("issue-scout").textContent.includes("Durable cursor"),
+      state + " scouting stays compact and timestamp-free, including completed scan history");
+      scoutSummary().click();
+      assert(scoutDetails().open && noScoutTimes(), state + " expanded scouting has no timestamps");
+      scoutSummary().click();
+    }
+    scoutState = "running";
+    scoutCompleted = false;
     result.dataset.scout = "passed";
     assert(!section("needs").querySelector("img") &&
       section("needs").textContent.includes("<img src=x>"), "Scouted author is untrusted text");
@@ -399,6 +431,17 @@
       scoutDecisions.every(row => row[2].length === 64), "Needs you sends explicit revision-bound owner decisions");
     assert(!scoutButton("Approve intake") && !scoutButton("Decline"),
       "Resolved scouting decisions leave Needs you without fabricating a queued work row");
+    assert(!scoutSummary().textContent.includes("owner approval") && !scoutDetails().open,
+      "Zero approval needs stay out of the default summary after owner decisions");
+    scoutSummary().click();
+    assert(scoutDetails().textContent.includes("Approved, awaiting recheck (not queued): 1") &&
+      scoutDetails().textContent.includes("Imported into work: 3") &&
+      scoutDetails().querySelector("ul").scrollWidth <= scoutDetails().clientWidth,
+    "Expanded approval count is not imported work and fits the available width");
+    scoutSummary().click();
+    result.dataset.scoutLayout = JSON.stringify({ width: innerWidth,
+      height: section("issue-scout").getBoundingClientRect().height,
+      overflow: section("issue-scout").scrollWidth > section("issue-scout").clientWidth });
     const activeAge = item("run").closest("li").querySelector(".age");
     const queuedAge = item("queue").closest("li").querySelector(".age");
     assert(activeAge.textContent.startsWith("active ") &&
