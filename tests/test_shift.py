@@ -498,7 +498,7 @@ class CharterTest(unittest.TestCase):
             if route.startswith("/v1/session-archives?"):
                 return {"record": None, "active": False, "writers": []}
             if route == "/v1/items/item":
-                return {"repository_id": "new"}
+                return {"repository_id": "new", "execution": {"state": {"status": "queued"}}}
             if route == "/v1/session-archives":
                 return body
             self.fail(f"Unexpected route {route}")
@@ -1855,6 +1855,179 @@ class ShiftArchiveTest(ShiftFixture, unittest.TestCase):
 
     def check_archive(self, item):
         return shift.archive_check(self.api, self.config, self.charter, "worker", "creator", item_id=item)
+
+    def completed_nondefault_writer(self):
+        checkout = Path(self.config["repositories"]["repo"]["checkout"])
+        remote = "https://github.com/example/archive.git"
+        local = git(checkout, "remote", "get-url", "origin")
+        git(checkout, "config", f"url.{local}.insteadOf", remote)
+        git(checkout, "remote", "set-url", "origin", remote)
+        self.assertEqual(self.request("/v1/repositories", OWNER, {"id": "github", "remote": remote})[0], 200)
+        self.config["repositories"]["github"] = self.config["repositories"]["repo"]
+        self.charter["repositories"].append("github")
+        captain = shift.start(self.api, self.charter, "creator")["captain"]["id"]
+        item = self.item(repository="github", target="checked_in", target_branch="main")
+        launched = shift.launch(self.api, self.config, self.charter, captain, item["id"])
+        route = f"/v1/items/{item['id']}/executions/{launched['execution_id']}"
+        self.api(route + "/writer", method="PATCH", body={
+            "captain_id": captain, "writer_id": launched["writer"]["id"], "session_id": "worker"})
+        worktree = Path(launched["worktree"])
+        branch = "topic/registered-delivery"
+        git(worktree, "branch", "-m", branch)
+        (worktree / "delivered.txt").write_text("Delivered change\n", encoding="utf-8")
+        git(worktree, "add", "delivered.txt")
+        git(worktree, "commit", "-qm", "Delivered change")
+        head = git(worktree, "rev-parse", "HEAD")
+        git(worktree, "push", "-q", "origin", "HEAD")
+        base_url, token = credential(worktree)
+        writer_api = APIClient(base_url, token).call
+        binding = writer_api("/v1/writer")
+        for fields in ({"candidate": head}, {"reviewed_candidate": head},
+                       {"pr_url": "https://github.com/example/archive/pull/7"}):
+            binding = writer_api(route + "/result", body={
+                "attempt_id": binding["writer"]["attempt_id"], "stage": binding["state"]["stage"],
+                "expected_version": binding["version"], "outcome": "succeeded", **fields})
+        base = git(checkout, "rev-parse", "HEAD")
+        git(checkout, "merge", "--ff-only", branch)
+        git(checkout, "push", "-q", "origin", "main")
+        self.api(route + "/github-observation", body={
+            "observed_at": datetime.now(UTC).isoformat(), "target_base": "main",
+            "pr": {"number": 7, "state": "closed", "merged": True, "draft": False,
+                   "head_ref": branch, "head_sha": head, "base_ref": "main", "base_sha": base,
+                   "merge_commit": head}})
+        closed = self.api(f"/v1/items/{item['id']}")
+        self.assertEqual(closed["execution"]["state"]["status"], "completed")
+        return item["id"], worktree, head
+
+    def test_completed_registered_nondefault_archive_uses_delivered_identity(self):
+        item, worktree, head = self.completed_nondefault_writer()
+        mapping = self.config["repositories"]["github"]
+        manager = workspaces.WorkspaceManager(mapping["checkout"], "https://github.com/example/archive.git",
+                                               self.config["worktrees"])
+        # Reproduce the original rejection; preparation and recovery must retain it.
+        with self.assertRaisesRegex(workspaces.WorkspaceError, "registration conflicts"):
+            manager.inspect(item)
+        with self.assertRaisesRegex(workspaces.WorkspaceError, "registration conflicts"):
+            manager.prepare_from_origin(item, branch="main")
+        checked = self.check_archive(item)
+        self.assertTrue(checked["can_archive"], checked)
+        self.assertEqual(git(worktree, "rev-parse", "HEAD"), head)
+        self.assertEqual(git(worktree, "branch", "--show-current"), "topic/registered-delivery")
+        self.assertIsNone(self.api("/v1/session-archives?session_id=worker")["record"])
+
+    def test_completed_archive_requires_current_ended_writer_and_delivery(self):
+        item, _, _ = self.completed_nondefault_writer()
+        route = f"/v1/items/{item}"
+        cases = (
+            ("active", "/v1/session-archives?", lambda value: value.update(active=True)),
+            ("unbound session", "/v1/session-archives?", lambda value: value.update(writers=[])),
+            ("stale execution", "/v1/session-archives?",
+             lambda value: value["writers"][0].update(execution_id="old")),
+            ("unended", "/v1/session-archives?", lambda value: value["writers"][0].update(ended_at=None)),
+            ("newer writer", "/v1/operator/items/",
+             lambda value: value["item"]["writer"].update(id="replacement")),
+            ("wrong session", "/v1/operator/items/",
+             lambda value: value["item"]["writer"].update(session_id="unrelated")),
+            ("live writer", "/v1/operator/items/",
+             lambda value: value["item"]["writer"].update(state="active", ended_at=None)),
+            ("wrong primary", route,
+             lambda value: value["execution"]["state"].update(primary_pr="https://github.com/example/archive/pull/8")),
+            ("wrong repository PR", route,
+             lambda value: value["execution"]["state"].update(
+                 primary_pr="https://github.com/example/other/pull/7",
+                 final_output={**value["execution"]["state"]["final_output"],
+                               "url": "https://github.com/example/other/pull/7"})),
+            ("wrong output head", route,
+             lambda value: value["execution"]["state"]["final_output"]["revision"].update(head="a" * 40)),
+            ("wrong observed PR", "/timeline",
+             lambda value: [event["details"]["pr"].update(url="https://github.com/example/archive/pull/8")
+                            for event in value if event["event"] == "github_observation"]),
+            ("wrong observed branch", "/timeline",
+             lambda value: [event["details"]["pr"].update(head_ref="topic/unrelated")
+                            for event in value if event["event"] == "github_observation"]),
+            ("wrong observed head", "/timeline",
+             lambda value: [event["details"]["pr"].update(head_sha="b" * 40)
+                            for event in value if event["event"] == "github_observation"]),
+        )
+        for name, match, mutate in cases:
+            with self.subTest(case=name):
+                def altered_api(path, **kwargs):
+                    value = self.api(path, **kwargs)
+                    if (path == match or match in ("/timeline",) and path.endswith(match)
+                            or match.endswith(("?", "/")) and path.startswith(match)):
+                        mutate(value)
+                    return value
+
+                checked = shift.archive_check(altered_api, self.config, self.charter,
+                                              "worker", "creator", item_id=item)
+                self.assertFalse(checked["can_archive"], checked)
+        self.assertTrue(self.check_archive(item)["can_archive"])
+
+    def test_completed_archive_rechecks_binding_after_preservation(self):
+        item, _, _ = self.completed_nondefault_writer()
+        reads = 0
+
+        def replaced_api(path, **kwargs):
+            nonlocal reads
+            value = self.api(path, **kwargs)
+            if path.startswith("/v1/session-archives?"):
+                reads += 1
+                if reads == 2:
+                    value["active"] = True
+            return value
+
+        checked = shift.archive_check(replaced_api, self.config, self.charter,
+                                      "worker", "creator", item_id=item)
+        self.assertFalse(checked["can_archive"], checked)
+        self.assertEqual(reads, 2)
+
+    def test_completed_archive_blocks_dirty_unpushed_and_different_pushed_heads(self):
+        item, worktree, _ = self.completed_nondefault_writer()
+        (worktree / "notes.txt").write_text("Keep local notes\n", encoding="utf-8")
+        checked = self.check_archive(item)
+        self.assertFalse(checked["can_archive"], checked)
+        self.assertIn("local changes", checked["reason"])
+        git(worktree, "add", "notes.txt")
+        git(worktree, "commit", "-qm", "Unpublished follow-up")
+        self.assertFalse(self.check_archive(item)["can_archive"])
+        git(worktree, "push", "-q", "origin", "HEAD")
+        checked = self.check_archive(item)
+        self.assertFalse(checked["can_archive"], checked)
+        self.assertIn("delivered head", checked["reason"])
+        self.assertEqual((worktree / "notes.txt").read_text(encoding="utf-8"), "Keep local notes\n")
+
+    def test_completed_archive_retains_remote_registration_and_backlink_guards(self):
+        item, worktree, _ = self.completed_nondefault_writer()
+        checkout = Path(self.config["repositories"]["github"]["checkout"])
+        git_dir = Path(git(worktree, "rev-parse", "--absolute-git-dir"))
+        backlink = git_dir / "gitdir"
+        original = backlink.read_bytes()
+        backlink.write_text(str(checkout / ".git") + "\n", encoding="utf-8")
+        self.assertFalse(self.check_archive(item)["can_archive"])
+        backlink.write_bytes(original)
+        git(checkout, "remote", "set-url", "origin", "https://github.com/example/wrong.git")
+        checked = self.check_archive(item)
+        self.assertFalse(checked["can_archive"], checked)
+        self.assertIn("registered remote", checked["reason"])
+        git(checkout, "remote", "set-url", "origin", "https://github.com/example/archive.git")
+        git(checkout, "config", "extensions.worktreeConfig", "true")
+        git(worktree, "config", "--worktree", "remote.origin.url", "https://github.com/example/wrong.git")
+        checked = self.check_archive(item)
+        self.assertFalse(checked["can_archive"], checked)
+        self.assertRegex(checked["reason"], "registered remote|single nonempty origin URL")
+
+    def test_completed_archive_fetches_remote_preservation_without_stale_refs(self):
+        item, worktree, head = self.completed_nondefault_writer()
+        branch = git(worktree, "branch", "--show-current")
+        git(worktree, "push", "-q", "origin", "--delete", branch)
+        checked = self.check_archive(item)
+        self.assertTrue(checked["can_archive"], checked)
+        base = git(worktree, "rev-parse", "HEAD~1")
+        git(worktree, "push", "-q", "origin", f"{base}:refs/heads/{branch}")
+        checked = self.check_archive(item)
+        self.assertFalse(checked["can_archive"], checked)
+        self.assertIn("not pushed", checked["reason"])
+        self.assertEqual(git(worktree, "rev-parse", "HEAD"), head)
 
     def test_ended_writer_is_discovered_after_item_closes_and_archived_by_creator(self):
         captain, item, _ = self.ended_writer()

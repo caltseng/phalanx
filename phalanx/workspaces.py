@@ -217,15 +217,32 @@ class WorkspaceManager:
 
     def inspect(self, item_id: str) -> Workspace:
         """Verify an existing workspace without creating or repairing it."""
+        return self._inspect(item_id)
+
+    def inspect_completed(self, item_id: str, *, branch: str, head: str) -> Workspace:
+        """Inspect only the exact branch/head bound to a completed delivery by the caller."""
+        git(self.checkout, "check-ref-format", f"refs/heads/{branch}")
+        return self._inspect(item_id, completed=(branch, head))
+
+    def _inspect(self, item_id: str, *, completed: tuple[str, str] | None = None) -> Workspace:
         common = self._verify_checkout()
         with _file_lock(common / "phalanx-workspaces.lock"):
             path, branch, owner_ref = self._location(common, item_id)
+            if completed is not None:
+                branch = completed[0]
             if not self._registered(path, branch):
                 raise WorkspaceError("The item worktree is absent")
             owners = git(self.checkout, "for-each-ref", "--format=%(refname)", owner_ref)
             if owner_ref not in owners.splitlines():
                 raise WorkspaceError("Cannot verify workspace ownership")
-            return self._snapshot(path, branch, common)
+            snapshot = self._snapshot(path, branch, common)
+            if completed is not None and snapshot.head != completed[1]:
+                raise WorkspaceError("Workspace HEAD does not match the completed delivered head")
+            if completed is not None:
+                origin = git(path, "config", "--get-all", "remote.origin.url").rstrip("\n")
+                if _remote_identity(origin, path) != self.expected_remote:
+                    raise WorkspaceError("Completed workspace origin does not match the registered remote")
+            return snapshot
 
     def resolve_origin_base(self, branch: str) -> str:
         """Pin the configured origin tracking branch before preparing development."""
