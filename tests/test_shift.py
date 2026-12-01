@@ -566,6 +566,7 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
 
     def test_captain_removal_retains_unresolved_bindings_and_open_work(self):
         for reference in ("unknown-runtime-reference",
+                          "11111111-2222-3333-4444-555555555555",
                           "ghapp://sessions/11111111-2222-3333-4444-555555555555"):
             captain = self.api("/v1/captains", body={"session_ref": reference,
                                "charter_revision": self.charter["revision"]})["id"]
@@ -589,9 +590,90 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
                 self.assertIsNone(db.execute("SELECT ended_at FROM writers WHERE captain_id=?",
                                             (captain,)).fetchone()[0])
 
+    def test_owner_resolves_legacy_bare_identity_without_rewriting_registration(self):
+        reference = "abcdef01-2222-3333-4444-555555555555"
+        captain = self.api("/v1/captains", body={"session_ref": reference,
+                           "charter_revision": self.charter["revision"]})["id"]
+        route = f"/v1/captains/{captain}"
+
+        def proof(**changes):
+            return {"session_ref": reference, "runtime": "copilot-app", "session_id": reference,
+                    "expected_heartbeat_at": self.api(route)["heartbeat_at"],
+                    "observed_at": datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+                    "outcome": "archived",
+                    "evidence": f"Native get_session returned {reference}, runtime copilot-app, archived",
+                    **changes}
+
+        self.assertEqual(self.request(route + "/remove", OWNER, proof())[0], 409)
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE captains SET heartbeat_at=? WHERE id=?",
+                       ((datetime.now(UTC) - timedelta(days=1)).isoformat(), captain))
+        self.assertEqual(self.request(route + "/remove", OWNER, proof())[0], 409)
+        self.api(route, method="PUT", body={"charter_revision": self.charter["revision"],
+                 "wake_count": 7, "state": "ended", "handoff_note": "Keep the handoff evidence"})
+        for changes, expected in (
+                ({"runtime": "unknown-runtime"}, 409), ({"runtime": ""}, 422),
+                ({"session_id": reference.upper()}, 409), ({"session_id": "different"}, 409),
+                ({"session_id": "ghapp://sessions/" + reference}, 409),
+                ({"session_ref": "ghapp://sessions/" + reference}, 409),
+                ({"expected_heartbeat_at": "old"}, 409), ({"outcome": "not_found"}, 409),
+                ({"observed_at": (datetime.now(UTC) - timedelta(minutes=6)).isoformat()}, 409),
+                ({"observed_at": (datetime.now(UTC) + timedelta(minutes=1)).isoformat()}, 409),
+                ({"outcome": "idle"}, 422), ({"outcome": "present"}, 422),
+                ({"outcome": "unknown"}, 422), ({"outcome": "unavailable"}, 422),
+                ({"evidence": " "}, 422)):
+            with self.subTest(changes=changes):
+                self.assertEqual(self.request(route + "/remove", OWNER, proof(**changes))[0], expected)
+        body = proof()
+        for token in (None, RUNNER):
+            self.assertIn(self.request(route + "/remove", token, body)[0], (401, 403))
+        self.assertEqual(self.request(route + "/remove", OWNER, body,
+                         headers={"Origin": "https://untrusted.example"})[0], 403)
+        with closing(sqlite3.connect(self.database)) as db:
+            before = db.execute("SELECT * FROM captains WHERE id=?", (captain,)).fetchone()
+        status, receipt = self.request(route + "/remove", OWNER, body)
+        self.assertEqual(status, 200, receipt)
+        self.assertEqual(receipt["verification"], body)
+        self.assertTrue(receipt["history_retained"])
+        self.assertEqual(self.request(route + "/remove", OWNER, body), (200, receipt))
+        changed = {**body, "runtime": "codex", "evidence": "Changed replay must not replace proof",
+                   "observed_at": (datetime.now(UTC) - timedelta(days=1)).isoformat()}
+        self.assertEqual(self.request(route + "/remove", OWNER, changed), (200, receipt))
+        for token in (None, RUNNER):
+            self.assertIn(self.request(route + "/remove", token, body)[0], (401, 403))
+        self.assertEqual(self.request(route, RUNNER)[0], 404)
+        self.assertNotIn(captain, [entry["id"] for entry in self.api("/v1/captains")["captains"]])
+        with closing(sqlite3.connect(self.database)) as db, db:
+            self.assertEqual(db.execute("SELECT * FROM captains WHERE id=?", (captain,)).fetchone(), before)
+            saved = db.execute("""SELECT request_digest,response_json FROM request_receipts
+                               WHERE scope='captain-removal' AND idempotency_key=?""", (captain,)).fetchone()
+            self.assertEqual(saved[0], hashlib.sha256(
+                json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest())
+            self.assertEqual(json.loads(saved[1]), receipt)
+
+    def test_legacy_resolution_does_not_accept_unknown_or_malformed_references(self):
+        for reference in ("unknown-runtime-reference", "ghapp://sessions/not-a-uuid",
+                          "codex://threads/not-a-uuid", "11111111-2222-3333-4444-55555555555",
+                          "other://sessions/11111111-2222-3333-4444-555555555555"):
+            captain = self.api("/v1/captains", body={"session_ref": reference,
+                               "charter_revision": self.charter["revision"]})["id"]
+            route = f"/v1/captains/{captain}"
+            row = self.api(route, method="PUT", body={"charter_revision": self.charter["revision"],
+                           "wake_count": 1, "state": "ended"})
+            runtime = "codex" if reference.startswith("codex:") else "copilot-app"
+            body = {"session_ref": reference, "runtime": runtime, "session_id": reference,
+                    "expected_heartbeat_at": row["heartbeat_at"],
+                    "observed_at": datetime.now(UTC).isoformat(), "outcome": "archived",
+                    "evidence": "Unsupported identity must remain unresolved"}
+            with self.subTest(reference=reference):
+                self.assertEqual(self.request(route + "/remove", OWNER, body)[0], 409)
+                self.assertEqual(self.api(route)["session_ref"], reference)
+
     def test_removal_receipts_cover_native_outcomes_and_preserve_historical_ownership(self):
         identity = "11111111-2222-3333-4444-555555555555"
-        for outcome, runtime, prefix in (("archived", "copilot-app", "ghapp://sessions/"),
+        for outcome, runtime, prefix in (("archived", "copilot-app", ""),
+                                         ("deleted", "codex", ""),
+                                         ("archived", "copilot-app", "ghapp://sessions/"),
                                          ("deleted", "codex", "codex://threads/"),
                                          ("not_found", "copilot-app", "ghapp://sessions/")):
             reference = prefix + identity
@@ -636,7 +718,7 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         child_session = "11111111-2222-3333-4444-555555555552"
         parent = self.api("/v1/captains", body={"session_ref": "ghapp://sessions/" + parent_session,
                           "charter_revision": self.charter["revision"]})["id"]
-        child = self.api("/v1/captains", body={"session_ref": "ghapp://sessions/" + child_session,
+        child = self.api("/v1/captains", body={"session_ref": child_session,
                          "charter_revision": self.charter["revision"], "parent_id": parent})["id"]
         for captain in (parent, child):
             row = self.api(f"/v1/captains/{captain}", method="PUT",

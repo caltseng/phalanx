@@ -37,6 +37,10 @@ Owner-authorized removal of obsolete Captain registrations retains historical ro
 with an immutable removal receipt while excluding them from the registry and Scribe.
 It requires an ended registration, no open writers/intents, an unchanged heartbeat,
 and fresh exact-identity non-live evidence from the matching native runtime.
+For legacy bare UUID references, the existing owner attestation must positively
+identify the exact raw ID and a supported runtime in an archived/deleted native
+record; not-found alone cannot resolve a runtime. Resolution is receipt-only and
+never rewrites the original reference or other registration metadata.
 Stale, idle and unknown are not deleted. It never deletes native chats or cascades
 to work; see the [removal contract](docs/api.md#removing-obsolete-captain-registrations).
 

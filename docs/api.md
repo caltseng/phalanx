@@ -97,6 +97,18 @@ its heartbeat unchanged, and it must own no open writers or launch intents (409)
 Resolve live work via normal ownership controls, never revoke it just to clean up
 the list. Removal and these checks are atomic.
 
+For a legacy reference containing only a bare UUID, the same owner attestation can
+resolve its runtime **for this removal only**. The native lookup must positively
+return an archived or deleted record identifying that exact raw UUID and the
+supplied runtime (`copilot-app` or `codex`, the supported native identity formats).
+Submit the unchanged bare UUID in both `session_ref` and `session_id`, and name
+the native lookup source, returned identity/runtime and archived/deleted result
+in `evidence`. A bare-ID `not_found` result cannot establish runtime ownership
+and is refused, as are unknown runtimes, malformed references and mismatched IDs.
+Do not infer runtime from inventory absence, manufacture a URL or rewrite the
+registration. The original reference, heartbeat, charter and history stay intact;
+the immutable removal receipt retains the owner's resolution evidence.
+
 The response is the persisted receipt: `captain_id`, `removed_at`, `removed_by`
 (`owner`), `verification` and `history_retained: true`. Repeating the operation
 returns the original receipt without changing its evidence. Keep these receipts
