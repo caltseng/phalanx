@@ -1344,6 +1344,76 @@ class WriterTest(ServerFixture, unittest.TestCase):
         self.assertEqual((done["state"]["status"], done["state"]["final_output"]["url"]),
                          ("completed", "https://github.com/e/r/pull/8"))
 
+    def test_registered_nondefault_primary_delivers_rerun_without_reusing_history(self):
+        binding, token = self.publish("checked_in", target_branch="main")
+        self.submit(token, binding, pr_url=PR_URL)
+        first = self.observe(binding, state="closed", merged=True, merge_commit=MERGE)
+        rerun = self.ok(f"/v1/items/{binding['item_id']}/executions/{binding['id']}/rerun", OWNER,
+                        {"expected_version": first["version"], "target": "checked_in"})
+        second, token, _ = self.register(binding["item_id"], rerun["id"])
+        second = self.submit(token, second, candidate=OTHER)
+        second = self.submit(token, second, reviewed_candidate=OTHER)
+        historical = self.observe(second, state="closed", merged=True, merge_commit=MERGE)
+        current_url = "https://github.com/e/r/pull/8"
+        second = self.submit(token, second, pr_url=current_url)
+        branch = "topic/follow-up"
+        self.observe(second, state="closed", merged=True, merge_commit=MERGE, code=409)
+        self.observe(second, number=8, head_ref=branch, head_sha=HEAD, code=409)
+        done = self.observe(second, number=8, head_ref=branch, head_sha=OTHER,
+                            state="closed", merged=True, merge_commit=OTHER)
+        self.assertEqual((done["state"]["status"], done["state"]["final_output"]["url"]),
+                         ("completed", current_url))
+        self.assertEqual(done["state"]["final_output"]["revision"]["head"], OTHER)
+        self.assertEqual(historical["state"]["primary_pr"], None)
+        self.ok("/v1/writer", token, code=401)
+        with connect(self.path, mode="ro") as db:
+            original = json.loads(db.execute("SELECT state_json FROM executions WHERE id=?",
+                                            (binding["id"],)).fetchone()[0])
+            self.assertEqual(original["final_output"], first["state"]["final_output"])
+            writer = db.execute("SELECT ended_at,building FROM writers WHERE id=?",
+                                (second["writer"]["id"],)).fetchone()
+            self.assertIsNotNone(writer["ended_at"])
+            self.assertFalse(writer["building"])
+            self.assertEqual(db.execute(
+                "SELECT count(*) FROM attempts WHERE execution_id=? AND ended_at IS NULL",
+                (second["id"],)).fetchone()[0], 0)
+            self.assertGreater(db.execute(
+                "SELECT count(*) FROM github_observations WHERE execution_id=? AND pr_url=?",
+                (second["id"], PR_URL)).fetchone()[0], 0)
+
+    def test_nondefault_primary_requires_registration_and_current_handoff_head(self):
+        binding, token = self.publish("checked_in")
+        branch = "codex/topic"
+        self.observe(binding, head_ref=branch, code=409)
+        self.ok(f"/v1/items/{binding['item_id']}/executions/{binding['id']}/result", token, {
+            "attempt_id": binding["writer"]["attempt_id"], "stage": "publication",
+            "expected_version": binding["version"], "outcome": "succeeded",
+            "pr_url": "https://github.com/other/repo/pull/7"}, 409)
+        binding = self.submit(token, binding, pr_url=PR_URL)
+        self.observe(binding, number=8, head_ref=branch, code=409)
+        self.observe(binding, head_ref=branch, head_sha=OTHER, code=409)
+        self.capacity(token, "building")
+        self.capacity(token, "delivering", head=OTHER)
+        self.observe(binding, head_ref=branch, state="closed", merged=True, merge_commit=MERGE, code=409)
+        done = self.observe(binding, head_ref=branch, head_sha=OTHER, state="closed",
+                            merged=True, merge_commit=MERGE)
+        self.assertEqual(done["state"]["status"], "completed")
+
+    def test_nondefault_primary_preserves_target_and_merge_evidence_guards(self):
+        for fields, code in (
+                ({"state": "closed", "merged": True}, 200),
+                ({"state": "open", "merged": True, "merge_commit": MERGE}, 200),
+                ({"state": "closed", "merged": False, "merge_commit": MERGE}, 200),
+                ({"state": "closed", "merged": True, "merge_commit": MERGE, "draft": True}, 409),
+                ({"state": "closed", "merged": True, "merge_commit": MERGE, "base_ref": "other"}, 200)):
+            with self.subTest(fields=fields):
+                binding, token = self.publish("checked_in", target_branch="main")
+                self.submit(token, binding, pr_url=PR_URL)
+                state = self.observe(binding, head_ref="topic/actual-head", code=code, **fields)["state"]
+                self.assertNotEqual(state["status"], "completed")
+                self.assertIsNone(state["final_output"])
+                self.assertIsNone(self.ok("/v1/writer", token)["writer"]["ended_at"])
+
     def test_deployment_observations_refresh_flags_without_reopening_delivery(self):
         binding, token = self.publish("checked_in", target_branch="main")
         self.submit(token, binding, pr_url=PR_URL)

@@ -7,6 +7,7 @@ Do this item's work yourself, only in its worktree.
 - Item: $item_id, execution $execution_id
 - Target: $target, merging into `$base`
 - Publication mode: $publication_mode
+- Prepared branch: `$branch`
 - Writer nonce: $nonce
 
 ## Current writer review authority
@@ -41,6 +42,11 @@ After compaction, recover the current own-item `context_links` with `$work statu
 do not request broader/private history or revive an ended writer's credentials.
 
 ## Work loop
+
+Keep the prepared branch: prefix rules for NEW branches do not require replacing it.
+If repository rules forbid it, ask before publication. An existing non-default primary
+is observed by registered URL and candidate/handoff SHA, not prefix; register its
+actual URL normally. Never substitute historical merged PRs or falsify GitHub refs.
 
 Run commands from the worktree. `$work` uses the scoped credential in its Git directory;
 never print, copy or commit that file.

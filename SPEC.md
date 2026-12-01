@@ -100,7 +100,8 @@ absent refs or refresh a reconciler observation; unrelated items continue throug
   heads and wrong-base merges do not advance it.
 - `publication_mode: "draft"` (default `"ready"`) applies to either PR target.
   Delivery verifies the primary PR open, draft, unmerged, at the
-  reviewed head/item branch/target base. It records `draft_published`, satisfies no
+  reviewed head/validated primary branch/target base (see the
+  [branch identity contract](docs/direct-sessions.md#github-reconciliation)). It records `draft_published`, satisfies no
   ready/check-in dependency and ends the writer. A changed head queues self-review.
 - Every closed execution records exactly one verified PR or stored Markdown report.
   Failure/cancellation without the requested output records a disposition report with

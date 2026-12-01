@@ -64,7 +64,7 @@ for transitions and final-output guards.
 ### PR publication and delivery
 
 Stages are `development -> self_review -> publication -> delivery`. The writer commits and
-reviews the exact candidate, pushes the deterministic item branch (`phalanx/<sha256 of item ID>`)
+reviews the exact candidate, pushes the prepared item branch (`phalanx/<sha256 of item ID>`)
 and opens/reuses one PR at the explicit target base. Publication supplies its primary URL;
 a PR merged by an earlier execution cannot be reused. Every created description ends with
 `Spearheaded by [Phalanx](https://github.com/caltseng/phalanx)`.
@@ -84,6 +84,14 @@ An open ready PR under draft mode raises `draft_required`; changed heads queue s
 The reconciler reads git/GitHub and posts timestamped idempotent observations, without
 launching/stopping native sessions, making GitHub writes or opening queue storage.
 Incomplete reads post no false snapshot and back off independently by repository.
+
+Before publication, discovery and branch-only observations require the deterministic item
+branch. After publication, the registered repository and execution's primary URL identify
+the PR. A non-default head additionally must match the current publication handoff SHA,
+or the candidate when no handoff exists. A completed ready PR retains the existing proven
+descendant-merge path. No prefix alone grants an exception; target and merge predicates
+still apply. See the worker's [branch contract](../phalanx/prompts/worker.md#work-loop)
+for prepared branches and repository instructions.
 
 | Observed fact | Server behavior |
 | --- | --- |
