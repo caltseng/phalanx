@@ -24,6 +24,7 @@ from .api_client import APIClient, quote_segment as _q
 from .work_cli import CREDENTIAL
 from .git import run_git
 from .json_utils import print_json, write_json as _write_credential
+from .intake_models import Intake
 from .workspaces import WorkspaceError, WorkspaceManager, git, status as workspace_status
 from .display_text import reason_text, short_title
 from .session_links import session_reference
@@ -88,7 +89,7 @@ def load_charter(config):
         charter = tomllib.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
         raise ShiftError(f"The charter {path} is not valid TOML: {error}") from None
-    unknown = set(charter) - {"goal", "notes", "shift", *CHARTER_LISTS}
+    unknown = set(charter) - {"goal", "notes", "shift", "intake_delegations", *CHARTER_LISTS}
     if unknown:
         raise ShiftError(f"Unknown charter settings: {', '.join(sorted(unknown))}")
     for key in ("goal", "notes"):
@@ -103,9 +104,86 @@ def load_charter(config):
     if not isinstance(shift, dict) or set(shift) - set(SHIFT_DEFAULTS) or not all(
             type(value) is int and value > 0 for value in shift.values()):
         raise ShiftError("Charter [shift] takes a positive integer max_hours")
+    delegations = charter.get("intake_delegations", [])
+    if not isinstance(delegations, list):
+        raise ShiftError("Charter intake_delegations must be an array of tables")
+    sources = set()
+    for delegation in delegations:
+        fields = {"session_ref", "scope", "repositories", "targets", "publication_modes", "target_branches"}
+        if not isinstance(delegation, dict) or set(delegation) != fields:
+            raise ShiftError("Each intake delegation needs exactly " + ", ".join(sorted(fields)))
+        for field in ("session_ref", "scope"):
+            if not isinstance(delegation[field], str) or not delegation[field].strip():
+                raise ShiftError(f"Intake delegation {field} must be non-empty text")
+        for field in fields - {"session_ref", "scope"}:
+            values = delegation[field]
+            if not isinstance(values, list) or not values or not all(
+                    isinstance(value, str) and value.strip() for value in values):
+                raise ShiftError(f"Intake delegation {field} must be a non-empty list of text")
+        if not set(delegation["repositories"]) <= set(charter["repositories"]):
+            raise ShiftError("Intake delegation repositories must be inside the charter")
+        if not set(delegation["targets"]) <= {"report", "ready_for_check_in", "checked_in"}:
+            raise ShiftError("Intake delegation has an invalid target")
+        if not set(delegation["publication_modes"]) <= {"ready", "draft"}:
+            raise ShiftError("Intake delegation has an invalid publication mode")
+        source = session_reference(delegation["session_ref"], config["runtime"])
+        if source in sources:
+            raise ShiftError("Intake delegation session_ref must be unique")
+        sources.add(source)
+        delegation["session_ref"] = source
     return {**charter, "shift": {**SHIFT_DEFAULTS, **shift},
             "revision": hashlib.sha256(data).hexdigest(),
             "path": str(path)}
+
+
+def delegated_intake(api, owner_api, config, charter, captain_id, source, request_id, payload,
+                     *, existing_item=None):
+    """Apply owner charter scope to a runtime-verified relay, not to claimed user provenance."""
+    source = session_reference(source, config["runtime"])
+    delegation = next((entry for entry in charter.get("intake_delegations", [])
+                       if entry["session_ref"] == source), None)
+    if delegation is None:
+        raise ShiftError("No owner intake delegation for this native source; owner must establish its scope")
+    if not request_id.strip():
+        raise ShiftError("A stable source request ID is required")
+    body = Intake.model_validate(payload).model_dump(mode="json")
+    repository = body["repository_id"]
+    mapping = config["repositories"].get(repository, {})
+    branch = body["target_branch"] or mapping.get("base_branch")
+    if (repository not in charter["repositories"] or repository not in delegation["repositories"]
+            or body["target"] not in delegation["targets"]
+            or body["publication_mode"] not in delegation["publication_modes"]
+            or branch not in delegation["target_branches"]):
+        raise ShiftError("Dispatch is outside the owner intake delegation's repository/target/mode/branch scope")
+    current = api("/v1/captains/current")
+    captain = current.get("captain")
+    if not captain or captain["id"] != captain_id:
+        raise ShiftError("Delegated intake requires the unique current live Captain; resolve shift current")
+    owner_api("/v1/owner/status")
+    key = "delegated-intake-" + hashlib.sha256(f"{source}\0{request_id}".encode()).hexdigest()
+    if existing_item:
+        item = owner_api(f"/v1/items/{_q(existing_item)}")
+        state = item["execution"]["state"]
+        if (item["repository_id"] != repository or item["goal"] != body["goal"]
+                or item["acceptance_criteria"] != body["acceptance_criteria"]
+                or state["target"] != body["target"]
+                or state["publication_mode"] != body["publication_mode"]
+                or (item["target_branch"] or mapping.get("base_branch")) != branch):
+            raise ShiftError("Existing item does not match the delegated work; reconcile rather than duplicate")
+    else:
+        body["target_branch"] = branch
+        body["context_links"].append(
+            f"Delegated intake: source {source}; request {request_id}. "
+            "Authority is the owner's charter delegation, not per-task original-user proof.")
+        item = owner_api("/v1/items", body=body, key=key)
+    # Intake retries replay the original response; report current execution, never a stale running claim.
+    item = owner_api(f"/v1/items/{_q(item['id'])}")
+    execution = item["execution"]
+    return {"item_id": item["id"], "execution_id": execution["id"],
+            "status": execution["state"]["status"], "stage": execution["state"]["stage"],
+            "source_session_ref": source, "request_id": request_id,
+            "authority_basis": "owner_charter_delegation", "charter_revision": charter["revision"],
+            "receipt_key": None if existing_item else key, "reused_existing_item": bool(existing_item)}
 
 
 def shift_bounds(captain, charter, now=None):
@@ -530,8 +608,8 @@ def add_shift_command(commands):
     shift.add_argument("--home", help="existing muster directory (otherwise PHALANX_HOME or user locator)")
     actions = shift.add_subparsers(dest="shift_command", required=True)
     show = actions.add_parser("prompt", parents=[shared],
-                              help="print Captain, keeper, worker or retained-chat forwarding instructions")
-    show.add_argument("name", choices=["captain", "keeper", "worker", "forwarding"])
+                              help="print Captain, keeper, worker, intake or retained-chat forwarding instructions")
+    show.add_argument("name", choices=["captain", "keeper", "worker", "intake", "forwarding"])
     actions.add_parser("charter", parents=[shared], help="validate the charter and show its revision")
     wake_up = actions.add_parser("wake", parents=[shared],
                                  help="heartbeat and print a briefing, with canonical reinforcement when due")
@@ -566,6 +644,13 @@ def add_shift_command(commands):
     show_status.add_argument("--captain", help="also read this Captain, including ended-writer cleanup")
     actions.add_parser("current", parents=[shared],
                        help="resolve the unique live active Captain and native session binding")
+    intake = actions.add_parser("intake", parents=[shared],
+                                help="admit runtime-verified owner-delegated work (also needs owner token)")
+    intake.add_argument("--captain", required=True)
+    intake.add_argument("--source-session", required=True, help="actual runtime sender, not a quoted identity")
+    intake.add_argument("--request-id", required=True, help="stable identity retained across identical retries")
+    intake.add_argument("--file", type=Path, required=True, help="ordinary intake payload JSON")
+    intake.add_argument("--existing-item", help="reuse verified matching previously admitted work; never rerun it")
     act = actions.add_parser("action", parents=[shared], help="record an action on the item's timeline")
     act.add_argument("--captain", required=True)
     act.add_argument("--item", required=True)
@@ -675,6 +760,16 @@ def run_shift(args):
     charter = load_charter(config)
     if args.shift_command == "charter":
         result = charter
+    elif args.shift_command == "intake":
+        runner_token = os.environ.get("PHALANX_RUNNER_TOKEN")
+        owner_token = os.environ.get("PHALANX_OWNER_TOKEN")
+        if not runner_token or not owner_token:
+            raise ShiftError("Delegated intake needs configured runner and owner credentials; never borrow a writer token")
+        result = delegated_intake(
+            APIClient(config["base_url"], runner_token).call,
+            APIClient(config["base_url"], owner_token).call, config, charter,
+            args.captain, args.source_session, args.request_id,
+            json.loads(args.file.read_text(encoding="utf-8-sig")), existing_item=args.existing_item)
     else:
         token = os.environ.get("PHALANX_RUNNER_TOKEN")
         if not token:

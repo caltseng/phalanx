@@ -250,6 +250,79 @@ It does not replace an existing path or install packages. Keep that link out of 
 repository/local ignore rules should exclude it. Package resolution then uses the shared
 dependencies while builds/tests still operate on the writer's worktree.
 
+### Delegated coordinating-session intake
+
+The canonical policy is [`shift prompt intake`](../phalanx/prompts/intake.md).
+This is a local Captain client workflow over the existing authenticated intake API,
+not another server role or a runtime provenance verifier. The CLI checks structured scope;
+the Captain verifies runtime sender identity and the semantic goal/scope before invoking it.
+Owner bearer authentication alone supplies neither check.
+
+An authorized operator may record a narrow standing delegation in the existing external
+charter, preserving its goal, actions, stops, repositories and review requirements:
+
+```toml
+[[intake_delegations]]
+session_ref = "<exact provider-scoped native coordinator reference>"
+scope = "Queue requested implementation work; no service, trust or credential changes"
+repositories = ["phalanx-pilot-py"]
+targets = ["checked_in"]
+publication_modes = ["ready"]
+target_branches = ["main"]
+```
+
+All six fields are required; lists are nonempty, repositories must be inside the charter,
+and each canonical session reference must be unique. For a known configured runtime, bare
+native UUIDs use the same canonicalization as Captain registration. There are no wildcard
+sources or implicit peer trust. Omission disables delegated intake. Revoke by removing the
+entry; the next invocation reloads it. This does not cancel already-admitted work.
+
+The current Captain saves an ordinary `/v1/items` payload to a private JSON file and runs:
+
+```text
+phx shift intake --captain CAPTAIN --source-session SOURCE --request-id REQUEST --file payload.json
+```
+
+Use the configured environment with owner **and** runner credentials. A missing target
+retains the ordinary `checked_in` default; omitted branch is checked against the repository
+mapping's base and pinned in new intake. Target, publication mode and branch remain subject
+to the exact delegation.
+`scope` is owner-written operating authority, not a string the CLI can semantically prove.
+CLI source/captain arguments are operator assertions, never authenticated native identities.
+
+The receipt key hashes source plus stable request identity, independent of Captain rotation
+or charter revision. The normal server receipt binds the entire validated payload and
+delegated-source context; changed content with that identity conflicts rather than duplicating
+work. Do not edit the payload, omit fields or choose a new request ID on a retry. The returned
+`charter_revision` is the current scope evaluation, not a claim about a historical approval.
+After intake/replay, a fresh item read returns the current execution's stage/status.
+If that read fails after intake, acceptance is unknown: retry identically.
+
+For already-admitted work from another path, use `--existing-item ITEM` with its exact
+goal, acceptance criteria, current target/mode and effective branch. This is read-only
+reconciliation, not a new server receipt or an execution rerun; it ignores intake-only
+context/priority/label/dependency changes and must not be used to apply those changes.
+The receipt explicitly says `reused_existing_item: true` and has no new receipt key.
+It preserves the existing writer, attempt, capacity and execution, including terminal work.
+
+**Reviewed live adoption:** the service operator pins the merged reviewed CLI/prompt revision,
+preserves the prior package and uses the existing client installation mechanism. No Go server,
+schema, API/reconciler restart, credentials, schedules or writer environment change is required.
+Privately retain the old charter bytes; establish only the owner-authorized named-session
+scope, run `shift charter`, and record its new hash. Reload Captain/forwarding/intake prompts
+through supported native messaging, obtaining exact revision/section readback rather than
+assuming a sent message refreshed instructions. See the
+[policy adoption boundary](deployment.md#coordination-policy-adoption-boundary).
+
+Use a genuine authorized handoff, reusing a matching live item when one already exists.
+Obtain its durable receipt, repeat unchanged and verify the same item/execution and unchanged
+writer/attempt/capacity. Exercise an unconfigured sender and a genuinely out-of-scope
+repository/target/branch: each must fail before intake. Verify ordinary authenticated discovery
+still picks up eligible work, while existing writers continue uninterrupted. Keep message
+admission, API receipts, instruction readback and installed-source evidence separate.
+On failure preserve the affected request with its concrete blocker; restore the prior client
+and charter only through their owner. Source merge alone never establishes activation.
+
 ### Charter
 
 The charter is the Captain's standing authority. It is a TOML file on the runner host, outside every checkout, worktree and Git repository, so workers can't edit it:

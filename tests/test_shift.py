@@ -29,6 +29,16 @@ escalate = ["anything outside the goal"]
 stop_when = ["the owner ends the run"]
 """
 
+DELEGATION = """
+[[intake_delegations]]
+session_ref = "coordinator-session"
+scope = "Queue requested implementation work; no service, trust or credential changes"
+repositories = ["repo"]
+targets = ["checked_in", "report"]
+publication_modes = ["ready"]
+target_branches = ["main"]
+"""
+
 
 class CharterTest(unittest.TestCase):
     def setUp(self):
@@ -67,6 +77,38 @@ class CharterTest(unittest.TestCase):
                         shift.ShiftError,
                         r"Charter \[shift\] takes a positive integer max_hours"):
                     self.charter(CHARTER + f"[shift]\n{field} = {value}\n")
+
+    def test_intake_delegation_is_explicit_scoped_and_revisioned(self):
+        delegated = self.charter(CHARTER + DELEGATION)
+        self.assertNotEqual(delegated["revision"], self.charter(CHARTER)["revision"])
+        for text in (
+            DELEGATION.replace('["repo"]', '["other"]'),
+            DELEGATION.replace('["checked_in", "report"]', '["anything"]'),
+            DELEGATION.replace('["ready"]', '["anything"]'),
+            DELEGATION.replace('["main"]', '[]'),
+            DELEGATION.replace('session_ref = "coordinator-session"', 'session_ref = ""'),
+            DELEGATION.replace('scope = "Queue requested implementation work; no service, trust or credential changes"\n', ''),
+            DELEGATION + 'trusted = true\n',
+            DELEGATION + DELEGATION,
+        ):
+            with self.subTest(text=text), self.assertRaises(shift.ShiftError):
+                self.charter(CHARTER + text)
+        source = "11111111-2222-3333-4444-555555555555"
+        self.config["runtime"] = "copilot-app"
+        bare = DELEGATION.replace("coordinator-session", source)
+        qualified = DELEGATION.replace("coordinator-session", f"ghapp://sessions/{source}")
+        with self.assertRaisesRegex(shift.ShiftError, "unique"):
+            self.charter(CHARTER + bare + qualified)
+
+    def test_delegated_policy_separates_owner_authority_from_message_provenance(self):
+        for name in ("captain", "forwarding"):
+            self.assertIn("phx shift prompt intake", shift.prompt(name))
+        policy = " ".join(shift.prompt("intake").split())
+        for required in ("not proof of a particular human message", "runtime-owned delivery metadata",
+                         "not a new owner grant", "Do not require per-task original-user proof",
+                         "never writer credentials", "Changed payload under that identity conflicts",
+                         "--existing-item", "do not bounce CLI intake back"):
+            self.assertIn(required, policy)
 
     def test_review_projection_refuses_missing_or_stale_charter_revision_before_reserving(self):
         charter = self.charter(CHARTER)
@@ -512,6 +554,93 @@ class ShiftFixture(ServerFixture):
 
 
 class ShiftTest(ShiftFixture, unittest.TestCase):
+    def test_delegated_handoff_queues_once_replays_and_reports_live_state(self):
+        Path(self.config["charter"]).write_text(CHARTER + DELEGATION, encoding="utf-8")
+        charter = shift.load_charter(self.config)
+        captain = shift.start(self.api, charter, "captain", config=self.config)["captain"]["id"]
+        owner = APIClient(self.url, OWNER).call
+        payload = {"repository_id": "repo", "goal": "Implement the authorized player",
+                   "acceptance_criteria": ["Keep direct playback"]}
+        first = shift.delegated_intake(self.api, owner, self.config, charter, captain,
+                                       "coordinator-session", "player-request", payload)
+        self.assertEqual((first["status"], first["stage"]), ("queued", "development"))
+        replay = shift.delegated_intake(self.api, owner, self.config, charter, captain,
+                                        "coordinator-session", "player-request", payload)
+        self.assertEqual(first, replay)
+        self.assertIn(first["item_id"], shift.status(self.api, charter, captain)["pickup_candidates"])
+        with self.assertRaisesRegex(ValueError, "409"):
+            shift.delegated_intake(self.api, owner, self.config, charter, captain,
+                                   "coordinator-session", "player-request", dict(payload, goal="Different work"))
+        launch = shift.launch(self.api, self.config, charter, captain, first["item_id"])
+        before = owner(f"/v1/items/{first['item_id']}")
+        self.assertEqual(before["target_branch"], "main")
+        running = shift.delegated_intake(self.api, owner, self.config, charter, captain,
+                                         "coordinator-session", "player-request", payload)
+        self.assertEqual((running["item_id"], running["execution_id"]),
+                         (first["item_id"], first["execution_id"]))
+        self.assertEqual(running["status"], "running")
+        for request in ("legacy-request", "legacy-request"):
+            reused = shift.delegated_intake(self.api, owner, self.config, charter, captain,
+                                            "coordinator-session", request, payload, existing_item=first["item_id"])
+            self.assertTrue(reused["reused_existing_item"])
+            self.assertEqual(reused["item_id"], first["item_id"])
+        self.assertEqual(owner(f"/v1/items/{first['item_id']}"), before)
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM work_items").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM writers").fetchone()[0], 1)
+        self.assertIsNotNone(launch["writer"]["id"])
+
+    def test_delegated_handoff_denies_unconfigured_sources_scope_and_noncurrent_captain(self):
+        Path(self.config["charter"]).write_text(CHARTER + DELEGATION, encoding="utf-8")
+        charter = shift.load_charter(self.config)
+        captain = shift.start(self.api, charter, "captain", config=self.config)["captain"]["id"]
+        owner = mock.Mock(wraps=APIClient(self.url, OWNER).call)
+        payload = {"repository_id": "repo", "goal": "Implement player"}
+        cases = [
+            (self.charter, captain, "coordinator-session", payload),
+            (charter, captain, "arbitrary-peer", payload),
+            (charter, captain, "coordinator-session", dict(payload, repository_id="other")),
+            (charter, captain, "coordinator-session", dict(payload, target="ready_for_check_in")),
+            (charter, captain, "coordinator-session", dict(payload, publication_mode="draft")),
+            (charter, captain, "coordinator-session", dict(payload, target_branch="release")),
+            (charter, "not-current", "coordinator-session", payload),
+        ]
+        for policy, actor, source, body in cases:
+            with self.subTest(source=source, payload=body, actor=actor), self.assertRaises(shift.ShiftError):
+                shift.delegated_intake(self.api, owner, self.config, policy, actor, source, "request", body)
+        owner.assert_not_called()
+        item = self.item()
+        with self.assertRaisesRegex(shift.ShiftError, "does not match"):
+            shift.delegated_intake(self.api, owner, self.config, charter, captain,
+                                   "coordinator-session", "request", payload, existing_item=item["id"])
+        with self.assertRaisesRegex(ValueError, "403"):
+            shift.delegated_intake(self.api, self.api, self.config, charter, captain,
+                                   "coordinator-session", "request", payload)
+
+    def test_delegated_intake_cli_uses_existing_owner_endpoint_and_validates_before_writes(self):
+        Path(self.config["charter"]).write_text(CHARTER + DELEGATION, encoding="utf-8")
+        charter = shift.load_charter(self.config)
+        captain = shift.start(self.api, charter, "captain", config=self.config)["captain"]["id"]
+        root = Path(self.config["charter"]).parent
+        config = root / "shift.json"
+        config.write_text(json.dumps(self.config), encoding="utf-8")
+        payload = root / "request.json"
+        payload.write_text(json.dumps({"repository_id": "repo", "goal": "Implement player"}), encoding="utf-8")
+        command = ["shift", "--config", str(config), "intake", "--captain", captain,
+                   "--source-session", "coordinator-session", "--request-id", "stable-request",
+                   "--file", str(payload)]
+        for _ in range(2):
+            result = run_cli(command, env={"PHALANX_RUNNER_TOKEN": RUNNER, "PHALANX_OWNER_TOKEN": OWNER})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            receipt = json.loads(result.stdout)
+            self.assertEqual(receipt["status"], "queued")
+        payload.write_text(json.dumps({"repository_id": "other", "goal": "Outside scope"}), encoding="utf-8")
+        result = run_cli(command, env={"PHALANX_RUNNER_TOKEN": RUNNER, "PHALANX_OWNER_TOKEN": OWNER})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("outside", result.stderr)
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM work_items").fetchone()[0], 1)
+
     def test_owner_removes_only_verified_non_live_captain_registration(self):
         reference = "ghapp://sessions/11111111-2222-3333-4444-555555555555"
         row = self.api("/v1/captains", body={"session_ref": reference,

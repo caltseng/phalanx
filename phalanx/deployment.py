@@ -60,6 +60,8 @@ def initialize(home=None, *, api_url=None, port=8000):
         '# Notes may order or constrain work; they are not an intake allow-list.\n'
         '# PR intake defaults to checked_in (merged on the owner\'s behalf).\n'
         '# Preserve explicit ready_for_check_in/report targets and draft ceilings.\n'
+        '# Delegated peer intake is off until the owner records named-session scope.\n'
+        '# Configure intake_delegations per docs/direct-path.md; load shift prompt intake.\n'
         'goal = "SET_GOAL"\nrepositories = []\n'
         'notes = """\n'
         'Core Captain responsibility: progress and outcome accountability.\n'

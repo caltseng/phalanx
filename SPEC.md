@@ -133,6 +133,16 @@ absent refs or refresh a reconciler observation; unrelated items continue throug
 
 ### Intake receipt fingerprints
 
+An optional external charter `intake_delegations` table array records owner standing
+authority for named native coordinator sessions, constrained by repository, target,
+publication mode, branch and written scope. The current Captain's `shift intake` client
+checks structured scope and uses ordinary owner-authenticated `/v1/items` intake with a
+stable source/request idempotency key. Runtime identity and semantic scope are Captain
+checks, not properties authenticated by command arguments or bearer possession.
+See [the workflow and adoption contract](docs/direct-path.md#delegated-coordinating-session-intake)
+and [canonical intake policy](phalanx/prompts/intake.md). No server role, schema or App
+provenance restriction changes; existing-item reconciliation never starts a second execution.
+
 Owner intake rejects the retired `runner_affinity` field and other unknown public fields.
 Only internal `intake` receipt hash material retains `"runner_affinity": null` alongside
 the complete validated current request. New receipts remain replayable by the previous
