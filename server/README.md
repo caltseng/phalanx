@@ -112,6 +112,8 @@ Follow [repository instructions](../AGENTS.md) and
 Use the repository's prepared checks environment, not another checkout or a
 replacement toolchain. Go and dependencies are pinned in [go.mod](go.mod) and
 [go.sum](go.sum); `GOTOOLCHAIN=local` prevents implicit compiler replacement.
+`golang.org/x/sys` is replaced by a [patched copy](third_party/README.md) that fixes
+a Windows argument-lifetime crash; its tests check it against the upstream release.
 From `server`, append the appropriate commands to that environment:
 
 ```text
