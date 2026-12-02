@@ -97,12 +97,12 @@ Connections with uncertain COMMIT/rollback/unlock are discarded.
 The admin command does not start HTTP or replace canonical Python SQLite
 administration. Python offline admin explicitly selects the backend and verifies
 the selected native admin executable's SHA-256 and pinned build identity.
-See the [disposable import/recovery procedure](../docs/postgresql-conversion.md#pg-04-offline-administration-and-executable-rehearsal).
-The [PG-05 disposable container workflow](containers/README.md) provides pinned
+See the [import/recovery procedure](../docs/recovery.md#local-postgresql-offline-recovery).
+The [disposable container workflow](containers/README.md) provides pinned
 non-root read-only Linux/amd64 images, explicit migration, isolated Compose and
 PowerShell/POSIX clean-start instructions. Container-only SIGTERM admission/drain
 and PostgreSQL deadlines are documented there; the default local lifecycle is
-unchanged. The [PG-07 local pilot](../docs/pilots/postgresql-local.md) records
+unchanged. The [local PostgreSQL pilot](../docs/pilots/postgresql-local.md) records
 integrated acceptance and the untested hosting boundary.
 No supervisor, runner, live store or service is changed by selecting
 PostgreSQL in a disposable test process.
@@ -150,8 +150,8 @@ reference package-scoped compiled patterns with their original public spelling.
 
 Application/HTTP code uses only the typed storage contract, never SQL or driver
 errors. SQLite retains its existing schema, ownership, admission and connection
-behavior. PostgreSQL runtime/query acceptance and remaining support work follow
-[the conversion plan](../docs/postgresql-conversion.md).
+behavior. PostgreSQL invariants are in its
+[schema and runtime contract](internal/postgres/README.md).
 
 Keep provider calls and native-session work outside database transactions.
 Preserve authorization, receipt bytes, unknown-commit reporting and ownership

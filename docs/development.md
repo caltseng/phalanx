@@ -57,7 +57,7 @@ barriers. A loopback PostgreSQL wire proxy drops an actual receipt transaction's
 COMMIT acknowledgement; the request must report unknown and reconcile with its
 original key. PostgreSQL itself is restarted on the same evolved database.
 Finalization/refresh progress is observed through SQL with no incoming HTTP traffic.
-PG-07 extends this set with unchanged CLI/Captain/scoped-work/reconciler flows,
+Local acceptance extends this set with unchanged CLI/Captain/scoped-work/reconciler flows,
 source/tool identities and persistent import/backup manifests. The
 [acceptance matrix](pilots/postgresql-local.md) distinguishes local Windows,
 Linux-container CI and deferred hosting. Missing required tools/tests never pass.

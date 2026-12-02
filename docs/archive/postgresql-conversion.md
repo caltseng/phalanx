@@ -1,7 +1,13 @@
 # Native Go PostgreSQL conversion: executable plan
 
-**Status: local conversion implemented and integrated acceptance recorded in
-[the PG-07 pilot](pilots/postgresql-local.md).** SQLite remains the default;
+**Archived 2026-12-02: the plan is finished.** Current operation is in
+[configuration](../configuration.md#local-storage-modes) and
+[recovery](../recovery.md#local-postgresql-offline-recovery); the decision is
+row 99 in [decisions](../decisions.md). Commands and links below record the
+planning and delivery revisions, not current instructions.
+
+**Status at archive: local conversion implemented and integrated acceptance recorded in
+[the PG-07 pilot](../pilots/postgresql-local.md).** SQLite remains the default;
 PostgreSQL 17 is an additional explicit local mode. PG-01 through PG-06 are
 merged prerequisites; PG-07 supplies the reproducible acceptance matrix and
 sanitized delivery/evidence mapping. Its completion still means verified merge
@@ -32,14 +38,14 @@ locations. SQLite and PostgreSQL keep their physical transaction engines.
 
 | Current source | Conversion impact |
 | --- | --- |
-| [`main.go`](../server/cmd/phalanx-server/main.go), [`server/README.md`](../server/README.md) | Go opens an existing SQLite file, holds a database-adjacent OS instance lock, requires a loopback host and explicit port, starts reconciliation and background loops, and drains without a deadline. Neither PostgreSQL nor a Cloud Run listener exists yet. |
-| [`sqlite/store.go`](../server/internal/sqlite/store.go), [`gate.go`](../server/internal/sqlite/gate.go) | Read/write SQL pools, DELETE/EXTRA/FK, four-second admission, two-second busy bound, `BEGIN IMMEDIATE`, consistent read snapshots and explicit unknown commit. Idle handles are bounded, active connections are not. |
-| [`application.go`](../server/internal/application/application.go), [`http.go`](../server/internal/httpapi/http.go) | Application and transport import concrete SQLite types/errors; transaction callbacks use `*sqlite.Tx`. Authentication, JSON validation and historical request digests must not become backend-dependent. HTTP-dispatched operations survive caller disconnect. |
-| [`schema.py`](../phalanx/schema.py), [`testdb/schema.sql`](../server/internal/testdb/schema.sql) | Python owns canonical SQLite initialization; Go tests have a checked DDL copy. Generated JSON columns, constraints, partial indexes, triggers and projection tables are behavior, not just table names. |
-| [`sqlstore/writers.go`](../server/internal/sqlstore/writers.go), [`results.go`](../server/internal/application/results.go), [`lifecycle.go`](../server/internal/application/lifecycle.go) | Capacity, one writer/attempt, expected versions, receipts and finalization depend on serialized writes. Finalization commits intent first, then uses a savepoint and durable retry; a replay retains the original response bytes even after completion. |
-| [`background.go`](../server/internal/application/background.go), [`refresh.go`](../server/internal/application/refresh.go) | Existing loops process finalization and dependency refresh/audit, with batches of 32. Due jobs/cursors are durable. They must progress without incoming HTTP traffic. |
-| [`sqlstore/operator.go`](../server/internal/sqlstore/operator.go), [`captains.go`](../server/internal/sqlstore/captains.go), [`flags.go`](../server/internal/sqlstore/flags.go), [`scout.go`](../server/internal/sqlstore/scout.go) | Shared queries retain explicit dialect fragments for JSON functions, scalar `max`, boolean aggregation, insertion-order precedence and dynamic operator filters. Replacing `?` with `$1` alone is insufficient. |
-| [`server_admin.py`](../phalanx/server_admin.py), [`store.py`](../phalanx/store.py), [`deployment.py`](../phalanx/deployment.py) | Python offline initialize/backup/restore currently operate only on SQLite. Go package selection and local supervisor ownership remain supported; clients/reconciler do not gain SQL access. |
+| [`main.go`](../../server/cmd/phalanx-server/main.go), [`server/README.md`](../../server/README.md) | Go opens an existing SQLite file, holds a database-adjacent OS instance lock, requires a loopback host and explicit port, starts reconciliation and background loops, and drains without a deadline. Neither PostgreSQL nor a Cloud Run listener exists yet. |
+| [`sqlite/store.go`](../../server/internal/sqlite/store.go), [`gate.go`](../../server/internal/sqlite/gate.go) | Read/write SQL pools, DELETE/EXTRA/FK, four-second admission, two-second busy bound, `BEGIN IMMEDIATE`, consistent read snapshots and explicit unknown commit. Idle handles are bounded, active connections are not. |
+| [`application.go`](../../server/internal/application/application.go), [`http.go`](../../server/internal/httpapi/http.go) | Application and transport import concrete SQLite types/errors; transaction callbacks use `*sqlite.Tx`. Authentication, JSON validation and historical request digests must not become backend-dependent. HTTP-dispatched operations survive caller disconnect. |
+| [`schema.py`](../../phalanx/schema.py), [`testdb/schema.sql`](../../server/internal/testdb/schema.sql) | Python owns canonical SQLite initialization; Go tests have a checked DDL copy. Generated JSON columns, constraints, partial indexes, triggers and projection tables are behavior, not just table names. |
+| [`sqlstore/writers.go`](../../server/internal/sqlstore/writers.go), [`results.go`](../../server/internal/application/results.go), [`lifecycle.go`](../../server/internal/application/lifecycle.go) | Capacity, one writer/attempt, expected versions, receipts and finalization depend on serialized writes. Finalization commits intent first, then uses a savepoint and durable retry; a replay retains the original response bytes even after completion. |
+| [`background.go`](../../server/internal/application/background.go), [`refresh.go`](../../server/internal/application/refresh.go) | Existing loops process finalization and dependency refresh/audit, with batches of 32. Due jobs/cursors are durable. They must progress without incoming HTTP traffic. |
+| [`sqlstore/operator.go`](../../server/internal/sqlstore/operator.go), [`captains.go`](../../server/internal/sqlstore/captains.go), [`flags.go`](../../server/internal/sqlstore/flags.go), [`scout.go`](../../server/internal/sqlstore/scout.go) | Shared queries retain explicit dialect fragments for JSON functions, scalar `max`, boolean aggregation, insertion-order precedence and dynamic operator filters. Replacing `?` with `$1` alone is insufficient. |
+| [`server_admin.py`](../../phalanx/server_admin.py), [`store.py`](../../phalanx/store.py), [`deployment.py`](../../phalanx/deployment.py) | Python offline initialize/backup/restore currently operate only on SQLite. Go package selection and local supervisor ownership remain supported; clients/reconciler do not gain SQL access. |
 
 The Go application remains the sole production state machine. Python remains
 CLI/Captain/writer/reconciler, request-model/lifecycle vocabulary and explicit
@@ -274,7 +280,7 @@ and explicit disposable-volume cleanup. Existing Windows/macOS/Linux CLI and
 SQLite paths remain supported.
 
 Python clients, Captains, writers and reconciler continue HTTP-only operation.
-The [PG-05 workflow](../server/containers/README.md) implements the opt-in
+The [PG-05 workflow](../../server/containers/README.md) implements the opt-in
 listener/deadlines, pinned read-only scratch image, explicit Compose migrator
 and private disposable PowerShell/POSIX harness. Its required Ubuntu container
 job retains real termination/idle/replacement measurements; local emulation is
@@ -350,7 +356,7 @@ not publication or ready state. PG-04/05/06 may execute in parallel after PG-03
 merges; their PG-07 join is unchanged. This supersedes the original PG-01 ->
 PG-02 -> PG-03 sequence without recreating already-admitted work.
 
-The [schema/admin mapping and command reference](../server/internal/postgres/README.md)
+The [schema/admin mapping and command reference](../../server/internal/postgres/README.md)
 records PG-02's physical migration 1, all schema26 field/object/order mappings,
 lossless byte storage, advisory-lock key/order and least-privilege roles.
 PG-03 appends migration 2 for lossless ASCII search, implements all typed queries
@@ -411,7 +417,7 @@ byte replay. Confirm original-key reconciliation and no resurrection of ended
 writers. Record exact test IDs, counts, versions, seed/fault points and outcomes.
 Use bounded waits and clean up only harness-owned processes/data.
 
-PG-07's [persisted matrix](pilots/postgresql-local.md) records the integrated
+PG-07's [persisted matrix](../pilots/postgresql-local.md) records the integrated
 revision, executed commands and actual environments. Its acceptance contract follows:
 PG-07 runs the integrated merged revision and records commands, versions,
 image/source SHA, manifest/digests, connection maxima, shutdown timing,

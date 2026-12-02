@@ -13,22 +13,21 @@ numbered slots, runner-only PR executors and client SQLite journals are retired.
 Historical decisions and pilot
 results referring to them are not instructions for a second execution path.
 
-The [PostgreSQL conversion plan](postgresql-conversion.md) and its
-[dependency-linked intake manifest](postgresql-work-items.json) define the
-implemented storage boundary: default local SQLite alongside explicit local
-PostgreSQL 17. PG-01 extracted typed storage; PG-02 supplied the standalone
-[PostgreSQL schema/admin](../server/internal/postgres/README.md).
-PG-03 added typed PostgreSQL queries, explicit Go runtime selection
-and a bounded, database-serialized transaction engine.
-PG-04 adds verified Python-to-native offline administration, atomic schema26
-import receipts/manifests and checked current-data backup/restore with runtime
-fencing of incomplete restores. These are server-host tools, not runner SQL access.
-PG-05 adds the opt-in PostgreSQL-only container listener, bounded service-owned
-shutdown and [disposable read-only container workflow](../server/containers/README.md).
-[PG-07 evidence](pilots/postgresql-local.md) covers integrated clients,
+**Storage.** The Go server stores state in local SQLite by default or, when
+explicitly selected, a dedicated PostgreSQL 17 database
+([schema and runtime contract](../server/internal/postgres/README.md)). Both
+backends share one typed storage boundary and Go state machine; PostgreSQL adds
+typed queries, a bounded database-serialized transaction engine and an opt-in
+container listener with bounded shutdown
+([container workflow](../server/containers/README.md)). Python offline admin
+delegates PostgreSQL initialize, SQLite import and backup/restore to a verified
+native binary on the server host, never to runners
+([recovery](recovery.md#local-postgresql-offline-recovery)). The
+[local acceptance record](pilots/postgresql-local.md) covers integrated clients,
 two-process concurrency, import and current-state recovery. SQLite ownership
-and supervisor behavior remain intact. Cloud compatibility has only local
+and supervisor behavior are unchanged. Cloud compatibility has only local
 evidence; hosting and installation cutover require separate authority.
+The finished conversion plan is [archived](archive/README.md).
 
 The [native Go server](../server/README.md) implements the public
 HTTP/application/schema26 SQLite families with native Go regression vectors.
