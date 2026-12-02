@@ -387,6 +387,9 @@ class OperatorTest(SharedServerFixture, unittest.TestCase):
         blocked = self.page(route)
         self.assertEqual(blocked["item"]["status"], "queued")
         self.assertEqual(blocked["item"]["blocked_prerequisite_count"], 1)
+        self.assertEqual(blocked["item"]["blocked_by"], [upstream])
+        listed = [row for row in self.page(f"{BOARD}?kind=open&limit=100")["items"] if row["id"] == execution["id"]]
+        self.assertEqual([row["blocked_by"] for row in listed], [[upstream]])
         self.assertIn(f"Waiting on dependency {upstream}", blocked["item"]["wait_reason"])
         self.assertEqual(blocked["prerequisites"], [{
             "item_id": upstream, "title": "Work 1", "milestone": "report",
@@ -398,6 +401,7 @@ class OperatorTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual(code, 200, changed)
         ready = self.page(route)
         self.assertEqual(ready["item"]["blocked_prerequisite_count"], 0)
+        self.assertEqual(ready["item"]["blocked_by"], [])
         self.assertEqual(ready["item"]["wait_reason"], "No live active Captain with pickup authority")
         self.assertIsNone(ready["item"]["next_action"])
         self.assertEqual(ready["prerequisites"], [])
