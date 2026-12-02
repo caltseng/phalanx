@@ -10,7 +10,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from phalanx import server_admin
 from phalanx.store import APPLICATION_ID, SCHEMA_VERSION
