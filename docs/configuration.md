@@ -18,10 +18,8 @@ packages fail explicitly; there is no fallback or PATH search. `--go-binary`
 overrides the saved path without rewriting configuration.
 This option applies only to `server`; the reconciler remains Python.
 
-Server config accepts only `host`, `port` and optional `go_binary`; engine selection
-and `--engine` have been removed. Before upgrading tooling, the service owner removes
-obsolete `server.engine` fields and `--engine` arguments explicitly, preserving the
-verified package path. The service owner follows the [release procedure](go-server-release.md)
+Server config accepts only `host`, `port` and optional `go_binary`.
+The service owner follows the [release procedure](go-server-release.md)
 for explicit package selection, upgrades and current-data rollback; upgrading
 does not edit its command/task.
 

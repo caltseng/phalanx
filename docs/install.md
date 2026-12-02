@@ -31,7 +31,7 @@ under running workers. [Resume an existing install](resume.md) uses the recorded
 Use a verified [Go server package](go-server-release.md) with the Python
 CLI/Captain/writer/reconciler and offline admin. Install Python tooling below and extract the reviewed
 Go package with its unchanged `assets` beside the binary. Record both revisions/digests.
-Repository defaults do not prove an existing installation runs that engine.
+Repository defaults do not prove an existing installation runs that package/revision.
 
 Use CPython 3.14 for deployment and pilot runs. Phalanx supports CPython 3.12 and later.
 The CLI, native sessions and reconciler run on Windows, macOS and Linux; CI tests all three.
@@ -90,8 +90,9 @@ is offline new-store administration: it requires an absolute `PHALANX_DB`, creat
 schema26 under the shared service lock and refuses every existing file. Go requires
 that existing supported database and never creates, migrates or restores one.
 For managed setup use [deployment templates and foreground entrypoints](deployment.md#new-installation)
-with an absolute `server.go_binary`; the default engine is Go and explicit saved/CLI
-engines are preserved. Use one authoritative server per database and local storage.
+with an absolute `server.go_binary`. An explicit `--go-binary` overrides that saved
+path without rewriting configuration; missing packages fail visibly.
+Use one authoritative server per database and local storage.
 Arrange HTTPS before exposing the API beyond loopback. See [Configuration](configuration.md)
 for settings, including local-only `PHALANX_LOCAL_BOARD`. Direct writers have no timed lease expiry.
 
