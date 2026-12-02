@@ -136,7 +136,7 @@ allocation and authorization. The [outage protocol](writer-operations.md#control
 defers bookkeeping through existing fenced results and GitHub observations; it adds no local
 queue, offline transitions or admission bypass.
 
-### SQLite contention and request threads
+## Typed storage boundary
 
 Application and HTTP code depend on `internal/storage`, not SQLite or
 `database/sql`. `Store.Read`/`Write` invoke a typed `Tx` callback once; the
@@ -152,6 +152,8 @@ reach SQLite, which alone constructs parameterized matching SQL, including
 literal text and PR-number search. Records and receipt response bytes cross
 unchanged. This is an extraction, not a PostgreSQL implementation or backend
 selection setting; startup still opens only the existing SQLite store.
+
+### SQLite contention and request threads
 
 Go's `internal/sqlite` owns read-only/read-write pools (eight/one idle connections,
 unlimited active connections), transaction leases, DELETE/EXTRA/FK and alternating
