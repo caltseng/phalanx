@@ -49,7 +49,8 @@ mappings, should be absolute.
 `PHALANX_GITHUB_TOKEN`, optionally `PHALANX_OWNER_TOKEN`, `PHALANX_DB`,
 `PHALANX_API_URL`, `PHALANX_HOME` and `PHALANX_SHIFT_CONFIG`, plus server/admin-only
 PostgreSQL settings (`PHALANX_STORAGE`, `PHALANX_POSTGRES_DSN`,
-`PHALANX_PG_MAX_CONNECTIONS`, `PHALANX_PG_BIN`) that direct clients do not export.
+`PHALANX_PG_MAX_CONNECTIONS`, `PHALANX_PG_BIN`) that direct clients do not export
+and `deploy cli`/reconciler children do not receive (except non-secret `PHALANX_STORAGE`).
 Blank lines and whole-line `#` comments are allowed; matching outer single/double
 quotes are removed, without escapes, interpolation, inline comments or shell execution.
 Duplicate/unknown keys and empty values fail. Protect this file with your OS's private-file

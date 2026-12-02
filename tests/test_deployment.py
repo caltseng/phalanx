@@ -292,6 +292,14 @@ class DeploymentTest(unittest.TestCase):
         with patch.object(deployment.subprocess, "call", return_value=0) as call:
             deployment.run_service(path, config, env, "reconciler")
             self.assertNotIn("PHALANX_POSTGRES_DSN", call.call_args.kwargs["env"])
+        with patch.object(deployment.subprocess, "call", return_value=0) as call:
+            deployment.run_deploy(Namespace(
+                deploy_command="cli", config=path, home=None, arguments=["--", "shift", "status"]))
+            client = call.call_args.kwargs["env"]
+            self.assertFalse(any(POSTGRES_DSN in value for value in client.values()))
+            self.assertFalse({"PHALANX_POSTGRES_DSN", "PHALANX_PG_MAX_CONNECTIONS",
+                              "PHALANX_PG_BIN"} & set(client))
+            self.assertEqual(client["PHALANX_STORAGE"], "postgres")
         with patch.object(deployment.subprocess, "call") as call, \
                 redirect_stdout(io.StringIO()) as output:
             self.assertEqual(deployment.run_deploy(

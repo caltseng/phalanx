@@ -10,7 +10,7 @@ import sys
 
 from .api_client import validate_api_url
 from .json_utils import print_json, unique_object, write_json
-from .muster import read_environment, resolve_home
+from .muster import SERVER_ONLY_SETTINGS, read_environment, resolve_home
 from .shift import SHIFT_DEFAULTS
 
 DEFAULT_HOME = ".phalanx_muster"
@@ -167,6 +167,12 @@ def server_backend(config_path, env):
     return storage, lock, str(lock)
 
 
+def client_environment(env):
+    # PHALANX_STORAGE stays so SQLite-only admin commands refuse a PostgreSQL deployment.
+    return {key: value for key, value in env.items()
+            if key == "PHALANX_STORAGE" or key not in SERVER_ONLY_SETTINGS}
+
+
 def run_service(config_path, config, env, service, *, initialize_database=False, once=False,
                 go_binary=None):
     if go_binary is not None and service != "server":
@@ -176,8 +182,7 @@ def run_service(config_path, config, env, service, *, initialize_database=False,
                    "--config", config["reconciler_config"], "--state", config["reconciler_state"]]
         if once:
             command.append("--once")
-        return subprocess.call(command, env={
-            key: value for key, value in env.items() if key != "PHALANX_POSTGRES_DSN"})
+        return subprocess.call(command, env=client_environment(env))
     if go_binary is None:
         go_binary = config["server"].get("go_binary")
     storage, lock, _ = server_backend(config_path, env)
@@ -279,7 +284,8 @@ def run_deploy(args):
         arguments = args.arguments
         if arguments[:1] == ["--"]:
             arguments = arguments[1:]
-        return subprocess.call([sys.executable, "-P", "-m", "phalanx", *arguments], env=env)
+        return subprocess.call([sys.executable, "-P", "-m", "phalanx", *arguments],
+                               env=client_environment(env))
     if args.initialize_database and args.service != "server":
         raise ValueError("--initialize-database applies only to the server")
     if args.once and args.service != "reconciler":
