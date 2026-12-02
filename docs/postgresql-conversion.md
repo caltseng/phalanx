@@ -14,8 +14,7 @@ history, not instructions to recreate admitted work. The baseline descriptions
 refer to the planning revision; operating guidance is in the linked current guides.
 
 The owner's selected direction is **Cloud Run + PostgreSQL, with local
-development preserved**. The originating coordinator is chat
-`27d5dcea-8e6e-45ca-aba4-3c1928593113`. Return the persisted plan and manifest there
+development preserved**. Return the persisted plan and manifest to the originating coordinator
 for ordinary owner-authenticated intake, then execute eligible work through the
 Captain without repeated routine approval. This plan is not a new credential,
 intake delegation, deployment permission, or independent-review receipt.
@@ -422,9 +421,8 @@ supported local operation only after this acceptance passes.
 
 **Excluded throughout:** hosting/provisioning, cloud resources, billing changes,
 DNS/exposure, credentials/IAM, production data access/copy/migration, live
-service changes and runner cutover. Future context only: project
-`phalanx-515512`, East US, approximate $50/month, `main-branch.com`.
-These are not configuration defaults or authorization.
+service changes and runner cutover. Operator-specific hosting details remain
+outside this public plan and are not configuration defaults or authorization.
 
 **Evidence ceiling:** local PostgreSQL/container tests establish cloud-compatible
 software behavior, not a deployed Cloud Run/Cloud SQL result, IAM/network/TLS
