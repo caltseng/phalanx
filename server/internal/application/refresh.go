@@ -2,12 +2,11 @@ package application
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"time"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
-	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 const refreshBatchSize = 32
@@ -32,7 +31,7 @@ func milestoneEvidence(state State) any {
 	return nil
 }
 
-func refreshWait(tx *sqlite.Tx, itemID, executionID string, nowMS int64) error {
+func refreshWait(tx storage.Tx, itemID, executionID string, nowMS int64) error {
 	unmet, err := unmetDependencies(tx, itemID)
 	if err != nil {
 		return err
@@ -49,11 +48,11 @@ func refreshWait(tx *sqlite.Tx, itemID, executionID string, nowMS int64) error {
 	return tx.UpdateDependencyWait(executionID, wait, nowMS)
 }
 
-func refreshItems(tx *sqlite.Tx, items []string, nowMS int64) (*string, error) {
+func refreshItems(tx storage.Tx, items []string, nowMS int64) (*string, error) {
 	limit := min(len(items), refreshBatchSize)
 	for _, itemID := range items[:limit] {
 		executionID, err := tx.QueuedExecution(itemID)
-		if err == sql.ErrNoRows {
+		if err == storage.ErrNotFound {
 			continue
 		}
 		if err != nil {
@@ -69,7 +68,7 @@ func refreshItems(tx *sqlite.Tx, items []string, nowMS int64) (*string, error) {
 	return nil, nil
 }
 
-func refreshDependents(tx *sqlite.Tx, upstreamID, cursor string, now time.Time) error {
+func refreshDependents(tx storage.Tx, upstreamID, cursor string, now time.Time) error {
 	items, err := tx.DependentItems(upstreamID, cursor, refreshBatchSize+1)
 	if err != nil {
 		return err
@@ -81,7 +80,7 @@ func refreshDependents(tx *sqlite.Tx, upstreamID, cursor string, now time.Time) 
 	return tx.ScheduleDependencyRefresh(upstreamID, next, now.UnixNano())
 }
 
-func auditBatch(tx *sqlite.Tx, nowMS int64) error {
+func auditBatch(tx storage.Tx, nowMS int64) error {
 	cursor, err := tx.DependencyAuditCursor()
 	if err != nil || cursor == nil {
 		return err
@@ -98,7 +97,7 @@ func auditBatch(tx *sqlite.Tx, nowMS int64) error {
 }
 
 func (a *App) StartReconciliation(ctx context.Context) error {
-	return a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+	return a.Store.Write(ctx, func(tx storage.Tx) error {
 		if err := tx.StartDependencyAudit(); err != nil {
 			return err
 		}
@@ -108,7 +107,7 @@ func (a *App) StartReconciliation(ctx context.Context) error {
 
 func (a *App) ProcessRefresh(ctx context.Context) (bool, error) {
 	var jobs, audit bool
-	err := a.Store.Read(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Read(ctx, func(tx storage.Tx) error {
 		var err error
 		jobs, audit, err = tx.HasDependencyJobs()
 		return err
@@ -117,7 +116,7 @@ func (a *App) ProcessRefresh(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	if jobs {
-		err = a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+		err = a.Store.Write(ctx, func(tx storage.Tx) error {
 			upstreamID, cursor, err := tx.FirstDependencyJob()
 			if err != nil || upstreamID == "" {
 				return err
@@ -129,7 +128,7 @@ func (a *App) ProcessRefresh(ctx context.Context) (bool, error) {
 		}
 	}
 	if audit {
-		err = a.Store.Write(ctx, func(tx *sqlite.Tx) error { return auditBatch(tx, a.Clock().UnixMilli()) })
+		err = a.Store.Write(ctx, func(tx storage.Tx) error { return auditBatch(tx, a.Clock().UnixMilli()) })
 		if err != nil {
 			return false, err
 		}

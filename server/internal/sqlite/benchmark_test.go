@@ -31,9 +31,9 @@ func BenchmarkStore(b *testing.B) {
 		run  func() error
 	}{
 		{"Health", func() error { return store.Health(ctx) }},
-		{"Read", func() error { return store.Read(ctx, read) }},
+		{"Read", func() error { return store.readTransaction(ctx, read) }},
 		{"Write", func() error {
-			return store.Write(ctx, func(tx *Tx) error {
+			return store.writeTransaction(ctx, func(tx *Tx) error {
 				_, err := tx.conn.ExecContext(tx.ctx, "UPDATE dispatch_settings SET paused = paused")
 				return err
 			})
@@ -52,7 +52,7 @@ func BenchmarkStore(b *testing.B) {
 		b.ReportAllocs()
 		b.RunParallel(func(pb *testing.PB) {
 			for pb.Next() {
-				if err := store.Read(ctx, read); err != nil {
+				if err := store.readTransaction(ctx, read); err != nil {
 					b.Error(err)
 					return
 				}

@@ -4,12 +4,12 @@ import (
 	"context"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
-	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 func (a *App) DispatchSettings(ctx context.Context) (any, error) {
 	var result any
-	err := a.Store.Read(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Read(ctx, func(tx storage.Tx) error {
 		settings, err := tx.DispatchSettings()
 		if err != nil {
 			return err
@@ -22,7 +22,7 @@ func (a *App) DispatchSettings(ctx context.Context) (any, error) {
 
 func (a *App) SetDispatch(ctx context.Context, request contract.DispatchUpdate) (any, error) {
 	var result any
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		current, err := tx.DispatchSettings()
 		if err != nil {
 			return err

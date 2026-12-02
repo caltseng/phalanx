@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/caltseng/phalanx/server/internal/storage"
 	"github.com/caltseng/phalanx/server/internal/testdb"
 	driver "modernc.org/sqlite"
 )
@@ -35,6 +36,82 @@ func fixture(t *testing.T) *Store {
 		}
 	})
 	return store
+}
+
+func TestTypedTransactionsExposeStorageErrorsAndSavepointRecovery(t *testing.T) {
+	var store storage.Store = fixture(t)
+	ctx := context.Background()
+	if err := store.Write(ctx, func(tx storage.Tx) error {
+		if _, err := tx.Item("missing"); err != storage.ErrNotFound {
+			t.Fatal("record absence did not cross the typed boundary", err)
+		}
+		err := tx.FinalizationSavepoint(func() error {
+			if err := tx.Register("rolled-back", "https://example.test/rolled-back", "stamp"); err != nil {
+				return err
+			}
+			return tx.InsertItem(storage.Item{ID: "invalid", RepositoryID: "absent", Request: "{}", CreatedAt: "stamp"})
+		})
+		var failure *storage.FinalizationFailure
+		if !errors.As(err, &failure) {
+			t.Fatal("savepoint failure lost its recoverable classification", err)
+		}
+		if name, ok := storage.FailureName(failure.Cause); !ok || name != "SQLITE_CONSTRAINT_FOREIGNKEY" {
+			t.Fatal("persisted diagnostic changed", name, ok)
+		}
+		var raw *driver.Error
+		if errors.As(err, &raw) {
+			t.Fatal("driver error escaped storage", err)
+		}
+		if _, err := tx.Repository("rolled-back"); err != storage.ErrNotFound {
+			t.Fatal("savepoint did not roll back its earlier write", err)
+		}
+		return tx.Register("retained", "https://example.test/retained", "stamp")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Read(ctx, func(tx storage.Tx) error {
+		row, err := tx.Repository("retained")
+		if row.ID != "retained" {
+			t.Fatal("savepoint recovery did not commit", row)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTypedUnknownCommitRetainsRawReceiptWithoutCallbackReplay(t *testing.T) {
+	store := fixture(t)
+	ctx := context.Background()
+	acknowledgement := errors.New("commit acknowledgement lost")
+	store.commit = func(ctx context.Context, conn *sql.Conn) error {
+		if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+			return err
+		}
+		return acknowledgement
+	}
+	const response = " { \"large\": 9007199254740993, \"text\": \"\\u0000\" }\n"
+	calls := 0
+	err := store.Write(ctx, func(tx storage.Tx) error {
+		calls++
+		return tx.SaveReceipt("typed", "original-key", "digest", response)
+	})
+	var unknown *storage.UnknownCommit
+	if !errors.As(err, &unknown) || !errors.Is(err, acknowledgement) || calls != 1 {
+		t.Fatal("uncertain commit was retried or misclassified", err, calls)
+	}
+	if unknown.Error() != "SQLite commit outcome unknown: "+acknowledgement.Error() {
+		t.Fatal("unknown-commit diagnostic changed", unknown)
+	}
+	if err := store.Read(ctx, func(tx storage.Tx) error {
+		receipt, err := tx.Receipt("typed", "original-key")
+		if receipt.Response != response || receipt.Digest != "digest" {
+			t.Fatal("receipt bytes changed during reconciliation", receipt)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestIdentityMissingAndJournalRefusal(t *testing.T) {
@@ -86,22 +163,22 @@ func TestEveryConnectionPragmasForeignKeysAndRollback(t *testing.T) {
 		}
 		var err error
 		if write {
-			err = store.Write(context.Background(), perform)
+			err = store.writeTransaction(context.Background(), perform)
 		} else {
-			err = store.Read(context.Background(), perform)
+			err = store.readTransaction(context.Background(), perform)
 		}
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := store.Write(context.Background(), func(tx *Tx) error {
+	if err := store.writeTransaction(context.Background(), func(tx *Tx) error {
 		_, err := tx.conn.ExecContext(tx.ctx, "INSERT INTO child VALUES (99)")
 		return err
 	}); err == nil || IsBusy(err) {
 		t.Fatal("FK failure not permanent", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	if err := store.Write(ctx, func(tx *Tx) error {
+	if err := store.writeTransaction(ctx, func(tx *Tx) error {
 		if _, err := tx.conn.ExecContext(ctx, "INSERT INTO parent VALUES (1)"); err != nil {
 			return err
 		}
@@ -110,7 +187,7 @@ func TestEveryConnectionPragmasForeignKeysAndRollback(t *testing.T) {
 	}); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	if err := store.Read(context.Background(), func(tx *Tx) error {
+	if err := store.readTransaction(context.Background(), func(tx *Tx) error {
 		var count int
 		if err := tx.conn.QueryRowContext(tx.ctx, "SELECT count(*) FROM parent").Scan(&count); err != nil {
 			return err
@@ -202,10 +279,10 @@ func TestPooledTransactionsCleanUpFailuresAndPanics(t *testing.T) {
 		for _, failure := range []string{"error", "cancel", "panic", "rollback"} {
 			t.Run(fmt.Sprintf("write=%t/%s", write, failure), func(t *testing.T) {
 				store := fixture(t)
-				run := store.Read
+				run := store.readTransaction
 				pool := store.read
 				if write {
-					run, pool = store.Write, store.write
+					run, pool = store.writeTransaction, store.write
 				}
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
@@ -299,7 +376,7 @@ func TestFailedBeginDiscardsConnection(t *testing.T) {
 			if stats := pool.Stats(); stats.OpenConnections != 0 {
 				t.Fatal("failed BEGIN retained an uncertain transaction", stats)
 			}
-			if err := store.Write(context.Background(), func(tx *Tx) error {
+			if err := store.writeTransaction(context.Background(), func(tx *Tx) error {
 				_, err := tx.conn.ExecContext(tx.ctx, "INSERT INTO parent VALUES (1)")
 				return err
 			}); err != nil {
@@ -320,14 +397,14 @@ func TestBusyBeginBoundAndCommitRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	err = store.Write(context.Background(), func(*Tx) error { t.Fatal("entered blocked BEGIN"); return nil })
+	err = store.writeTransaction(context.Background(), func(*Tx) error { t.Fatal("entered blocked BEGIN"); return nil })
 	if !IsBusy(err) || time.Since(start) > 3*time.Second {
 		t.Fatal("wrong busy classification/bound", err, time.Since(start))
 	}
 	if _, err := blocker.ExecContext(context.Background(), "ROLLBACK; BEGIN; SELECT * FROM parent"); err != nil {
 		t.Fatal(err)
 	}
-	err = store.Write(context.Background(), func(tx *Tx) error {
+	err = store.writeTransaction(context.Background(), func(tx *Tx) error {
 		_, err := tx.conn.ExecContext(tx.ctx, "INSERT INTO parent VALUES (1)")
 		return err
 	})
@@ -337,7 +414,7 @@ func TestBusyBeginBoundAndCommitRollback(t *testing.T) {
 	if _, err := blocker.ExecContext(context.Background(), "ROLLBACK"); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Write(context.Background(), func(tx *Tx) error {
+	if err := store.writeTransaction(context.Background(), func(tx *Tx) error {
 		var count int
 		err := tx.conn.QueryRowContext(tx.ctx, "SELECT count(*) FROM parent").Scan(&count)
 		if count != 0 {
@@ -355,7 +432,7 @@ func TestOwnReadSnapshotCannotRollBackConcurrentWrite(t *testing.T) {
 	started := make(chan struct{})
 	readDone := make(chan error, 1)
 	go func() {
-		readDone <- store.Read(ctx, func(tx *Tx) error {
+		readDone <- store.readTransaction(ctx, func(tx *Tx) error {
 			var before, after int
 			if err := tx.conn.QueryRowContext(ctx, "SELECT count(*) FROM parent").Scan(&before); err != nil {
 				return err
@@ -372,7 +449,7 @@ func TestOwnReadSnapshotCannotRollBackConcurrentWrite(t *testing.T) {
 		})
 	}()
 	<-started
-	err := store.Write(ctx, func(tx *Tx) error {
+	err := store.writeTransaction(ctx, func(tx *Tx) error {
 		_, err := tx.conn.ExecContext(ctx, "INSERT INTO parent VALUES (1)")
 		return err
 	})
@@ -382,7 +459,7 @@ func TestOwnReadSnapshotCannotRollBackConcurrentWrite(t *testing.T) {
 	if err := <-readDone; err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Read(ctx, func(tx *Tx) error {
+	if err := store.readTransaction(ctx, func(tx *Tx) error {
 		var count int
 		if err := tx.conn.QueryRowContext(ctx, "SELECT count(*) FROM parent").Scan(&count); err != nil {
 			return err
@@ -404,15 +481,15 @@ func TestUnknownCommitReconcilesReceiptWithoutReplay(t *testing.T) {
 		}
 		return errors.New("injected lost commit acknowledgement")
 	}
-	err := store.Write(context.Background(), func(tx *Tx) error {
+	err := store.writeTransaction(context.Background(), func(tx *Tx) error {
 		return tx.SaveReceipt("intake", "key", "digest", `{"accepted":true}`)
 	})
-	var unknown *UnknownCommit
+	var unknown *storage.UnknownCommit
 	if !errors.As(err, &unknown) || IsBusy(err) {
 		t.Fatal("commit uncertainty mislabeled", err)
 	}
 	store.commit = nil
-	if err := store.Read(context.Background(), func(tx *Tx) error {
+	if err := store.readTransaction(context.Background(), func(tx *Tx) error {
 		receipt, err := tx.Receipt("intake", "key")
 		if err == nil && receipt.Response != `{"accepted":true}` {
 			t.Fatal("lost committed receipt")
@@ -425,7 +502,7 @@ func TestUnknownCommitReconcilesReceiptWithoutReplay(t *testing.T) {
 
 func TestDriverOnlineBackupPreservesIdentityTypedRowsAndDDL(t *testing.T) {
 	store := fixture(t)
-	if err := store.Write(context.Background(), func(tx *Tx) error {
+	if err := store.writeTransaction(context.Background(), func(tx *Tx) error {
 		_, err := tx.conn.ExecContext(tx.ctx, `CREATE TABLE retained(value BLOB, number INTEGER, text TEXT);
 			CREATE INDEX retained_index ON retained(number);
 			INSERT INTO retained VALUES (x'00ff', 9007199254740993, '雪');`)
@@ -469,7 +546,7 @@ func TestDriverOnlineBackupPreservesIdentityTypedRowsAndDDL(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if err := copy.Read(context.Background(), func(tx *Tx) error {
+	if err := copy.readTransaction(context.Background(), func(tx *Tx) error {
 		var blob []byte
 		var number int64
 		var text, integrity, ddl string
@@ -519,13 +596,13 @@ func TestExistingUnicodeURIPathKeepsTheSameDatabase(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if err := moved.Write(context.Background(), func(tx *Tx) error {
+	if err := moved.writeTransaction(context.Background(), func(tx *Tx) error {
 		_, err := tx.conn.ExecContext(tx.ctx, "INSERT INTO parent VALUES (7)")
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := moved.Read(context.Background(), func(tx *Tx) error {
+	if err := moved.readTransaction(context.Background(), func(tx *Tx) error {
 		var value int
 		err := tx.conn.QueryRowContext(tx.ctx, "SELECT id FROM parent").Scan(&value)
 		if value != 7 {

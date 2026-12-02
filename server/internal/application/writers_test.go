@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
-	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 	driverSQLite "modernc.org/sqlite"
 )
 
@@ -119,7 +119,7 @@ func TestCaptainLivenessBoundariesAgreeAcrossViews(t *testing.T) {
 					t.Fatal(err)
 				}
 				wantLive := offset < 0
-				if err := app.Store.Read(context.Background(), func(tx *sqlite.Tx) error {
+				if err := app.Store.Read(context.Background(), func(tx storage.Tx) error {
 					current, err := pickupSnapshot(tx, now)
 					if err != nil {
 						return err
@@ -352,10 +352,10 @@ func TestWriterRegistrationRefusesNullStoredDefaultsWithoutEffects(t *testing.T)
 	}
 }
 
-func decodeBinding(t *testing.T, raw any) (sqlite.Execution, string, *string) {
+func decodeBinding(t *testing.T, raw any) (storage.Execution, string, *string) {
 	t.Helper()
 	var result struct {
-		sqlite.Execution
+		storage.Execution
 		Writer struct {
 			ID        string  `json:"id"`
 			AttemptID *string `json:"attempt_id"`
@@ -478,7 +478,7 @@ func TestStoppedReplacementTransfersExactBuildingAllocation(t *testing.T) {
 	if newID == oldID || newAttempt == nil || *newAttempt == *oldAttempt || execution.Version != 4 {
 		t.Fatal("replacement did not fence/retry/claim under the new writer", string(responseJSON(t, replaced)))
 	}
-	if err := app.Store.Read(context.Background(), func(tx *sqlite.Tx) error {
+	if err := app.Store.Read(context.Background(), func(tx storage.Tx) error {
 		old, err := tx.WriterRecord(oldID)
 		if err != nil {
 			return err

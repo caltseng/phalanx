@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
-	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 type usageSession struct {
@@ -22,7 +22,7 @@ type usageSession struct {
 	AcquisitionError *contract.UsageSnapshot `json:"acquisition_error"`
 }
 
-func projectedUsage(row sqlite.UsageProjectionRow) (usageSession, error) {
+func projectedUsage(row storage.UsageProjectionRow) (usageSession, error) {
 	snapshot, err := usageJSON(row.SnapshotJSON)
 	if err != nil {
 		return usageSession{}, err
@@ -102,7 +102,7 @@ func usageSubtotal(sessions []usageSession) (map[string]any, error) {
 		"bound_sessions": len(sessions), "status": status}, nil
 }
 
-func usageProjection(tx *sqlite.Tx, itemID, executionID string) (map[string]any, error) {
+func usageProjection(tx storage.Tx, itemID, executionID string) (map[string]any, error) {
 	rows, err := tx.UsageProjection(itemID)
 	if err != nil {
 		return nil, err

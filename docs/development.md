@@ -80,11 +80,23 @@ visual/layout recertification is inferred from HTTP tests.
 The supported HTTP default lives in `server`: `internal/httpapi` owns route/auth/
 transport projection, `internal/contract` validates presence/defaults and canonical
 receipt bytes, `internal/application` owns atomic domain operations and durable
-finalization/refresh jobs, and `internal/sqlite` owns admission/connections/transactions.
+finalization/refresh jobs, `internal/storage` defines typed records, transaction
+callbacks/operations and storage errors, and `internal/sqlite` implements that
+contract with schema26 SQL, admission/connections/transactions and driver-error
+translation. Application/HTTP code must not import SQLite or `database/sql`;
+tests may use SQLite to construct disposable fixtures. Keep dialect-specific
+operator matching in storage behind `storage.OperatorFilter`; validation,
+cursor scoping and lifecycle decisions stay in the application. SQLite remains
+the only runtime backend; this boundary does not enable PostgreSQL.
 Reuse their existing helpers; do not put network/provider/native-session work inside
 transactions or reimplement domain rules in clients. Accepted operations outlive HTTP
 disconnect; explicit interruption rolls back and unknown commit outcomes require
 receipt reconciliation. The shared OS lock covers HTTP and background-work drain.
+Transaction callbacks are never automatically replayed. A `storage.ErrNotFound`
+is record absence, `storage.Failure` retains backend diagnostics and contention
+classification, and `storage.UnknownCommit` requires reconciliation. Successful
+savepoint rollback returns `storage.FinalizationFailure`, allowing the existing
+application finalization retry decision to persist in the enclosing transaction.
 Writer admission is FIFO, with the existing reader batch between writers and
 unchanged four-second admission bound. Cancelling the last waiting writer releases
 queued readers without inventing a completed write or retaining phantom admission.

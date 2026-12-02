@@ -1,15 +1,15 @@
 package sqlite
 
-import "database/sql"
+import (
+	"database/sql"
 
-type UsageRecord struct {
-	Sequence                  int64
-	ObservedAt                string
-	SnapshotJSON, FailureJSON *string
-}
+	"github.com/caltseng/phalanx/server/internal/storage"
+)
 
-func (tx *Tx) UsageRecord(writerID string) (*UsageRecord, error) {
-	var row UsageRecord
+func (tx *Tx) UsageRecord(writerID string) (value0 *storage.UsageRecord, storageErr error) {
+	defer translateError(&storageErr)
+
+	var row storage.UsageRecord
 	err := tx.conn.QueryRowContext(tx.ctx,
 		"SELECT sequence,observed_at,snapshot_json,failure_json FROM writer_usage WHERE writer_id=?", writerID).
 		Scan(&row.Sequence, &row.ObservedAt, &row.SnapshotJSON, &row.FailureJSON)
@@ -19,7 +19,9 @@ func (tx *Tx) UsageRecord(writerID string) (*UsageRecord, error) {
 	return &row, err
 }
 
-func (tx *Tx) SaveUsage(writerID string, sequence int64, observedAt string, snapshot, failure *string) error {
+func (tx *Tx) SaveUsage(writerID string, sequence int64, observedAt string, snapshot, failure *string) (storageErr error) {
+	defer translateError(&storageErr)
+
 	_, err := tx.conn.ExecContext(tx.ctx, `INSERT INTO writer_usage VALUES (?,?,?,?,?)
 		ON CONFLICT(writer_id) DO UPDATE SET sequence=excluded.sequence,observed_at=excluded.observed_at,
 		snapshot_json=excluded.snapshot_json,failure_json=excluded.failure_json`,
@@ -27,14 +29,9 @@ func (tx *Tx) SaveUsage(writerID string, sequence int64, observedAt string, snap
 	return err
 }
 
-type UsageProjectionRow struct {
-	WriterID, ExecutionID, Runtime string
-	SessionID, EndedAt             *string
-	SnapshotJSON, FailureJSON      *string
-	Bindings                       int64
-}
+func (tx *Tx) UsageProjection(itemID string) (value0 []storage.UsageProjectionRow, storageErr error) {
+	defer translateError(&storageErr)
 
-func (tx *Tx) UsageProjection(itemID string) ([]UsageProjectionRow, error) {
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT writer.id,writer.execution_id,writer.runtime,writer.session_id,
 		writer.ended_at,usage.snapshot_json,usage.failure_json,
 		(SELECT count(*) FROM writers AS other WHERE other.session_id=writer.session_id)
@@ -44,9 +41,9 @@ func (tx *Tx) UsageProjection(itemID string) ([]UsageProjectionRow, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	result := []UsageProjectionRow{}
+	result := []storage.UsageProjectionRow{}
 	for rows.Next() {
-		var row UsageProjectionRow
+		var row storage.UsageProjectionRow
 		if err := rows.Scan(&row.WriterID, &row.ExecutionID, &row.Runtime, &row.SessionID, &row.EndedAt,
 			&row.SnapshotJSON, &row.FailureJSON, &row.Bindings); err != nil {
 			return nil, err

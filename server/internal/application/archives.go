@@ -5,16 +5,16 @@ import (
 	"strings"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
-	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 type ArchiveStatusView struct {
-	Record  *sqlite.Archive        `json:"record"`
-	Writers []sqlite.ArchiveWriter `json:"writers"`
-	Active  bool                   `json:"active"`
+	Record  *storage.Archive        `json:"record"`
+	Writers []storage.ArchiveWriter `json:"writers"`
+	Active  bool                    `json:"active"`
 }
 
-func archiveStatus(tx *sqlite.Tx, sessionID string) (ArchiveStatusView, error) {
+func archiveStatus(tx storage.Tx, sessionID string) (ArchiveStatusView, error) {
 	var result ArchiveStatusView
 	record, err := tx.Archive(sessionID)
 	if err != nil {
@@ -33,7 +33,7 @@ func archiveStatus(tx *sqlite.Tx, sessionID string) (ArchiveStatusView, error) {
 		return result, err
 	}
 	ids := []string{}
-	matching := []sqlite.Captain{}
+	matching := []storage.Captain{}
 	for _, captain := range captains {
 		if sessionIdentity(captain.SessionRef) != sessionID {
 			continue
@@ -58,7 +58,7 @@ func archiveStatus(tx *sqlite.Tx, sessionID string) (ArchiveStatusView, error) {
 
 func (a *App) ArchiveStatus(ctx context.Context, sessionID string) (any, error) {
 	var result any
-	err := a.Store.Read(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Read(ctx, func(tx storage.Tx) error {
 		status, err := archiveStatus(tx, sessionID)
 		if err != nil {
 			return err
@@ -71,7 +71,7 @@ func (a *App) ArchiveStatus(ctx context.Context, sessionID string) (any, error) 
 
 func (a *App) RecordArchive(ctx context.Context, request contract.SessionArchive) (any, error) {
 	var result any
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		status, err := archiveStatus(tx, request.SessionID)
 		if err != nil {
 			return err

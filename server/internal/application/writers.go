@@ -2,7 +2,6 @@ package application
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"strconv"
@@ -10,17 +9,17 @@ import (
 	"time"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
-	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 func needsBuilding(stage Stage) bool { return stage != Publication && stage != Delivery }
 
 type admissionContext struct {
-	Capacity sqlite.DispatchSettings
+	Capacity storage.DispatchSettings
 	Rework   *string
 }
 
-func admissionSnapshot(tx *sqlite.Tx, capacity *sqlite.DispatchSettings, now time.Time) (admissionContext, error) {
+func admissionSnapshot(tx storage.Tx, capacity *storage.DispatchSettings, now time.Time) (admissionContext, error) {
 	if capacity == nil {
 		settings, err := tx.DispatchSettings()
 		if err != nil {
@@ -32,15 +31,15 @@ func admissionSnapshot(tx *sqlite.Tx, capacity *sqlite.DispatchSettings, now tim
 	return admissionContext{*capacity, rework}, err
 }
 
-func writerRecord(tx *sqlite.Tx, id string) (sqlite.WriterRecord, error) {
+func writerRecord(tx storage.Tx, id string) (storage.WriterRecord, error) {
 	writer, err := tx.WriterRecord(id)
-	if err == sql.ErrNoRows {
+	if err == storage.ErrNotFound {
 		return writer, &Missing{"Writer not found"}
 	}
 	return writer, err
 }
 
-func buildingReason(capacity sqlite.DispatchSettings, first *string, writerID string) *string {
+func buildingReason(capacity storage.DispatchSettings, first *string, writerID string) *string {
 	reason := ""
 	if capacity.Paused {
 		reason = "Dispatch is paused"
@@ -55,7 +54,7 @@ func buildingReason(capacity sqlite.DispatchSettings, first *string, writerID st
 	return &reason
 }
 
-func admissionReason(capacity sqlite.DispatchSettings, rework *string, stage Stage) *string {
+func admissionReason(capacity storage.DispatchSettings, rework *string, stage Stage) *string {
 	var reason string
 	if capacity.Paused {
 		reason = "Dispatch is paused"
@@ -96,15 +95,15 @@ type writerView struct {
 }
 
 type writerBinding struct {
-	sqlite.Execution
-	ItemID       string              `json:"item_id"`
-	ContextLinks any                 `json:"context_links"`
-	LastReply    *sqlite.Reply       `json:"last_reply"`
-	Usage        *sqlite.LatestUsage `json:"usage"`
-	Writer       writerView          `json:"writer"`
+	storage.Execution
+	ItemID       string               `json:"item_id"`
+	ContextLinks any                  `json:"context_links"`
+	LastReply    *storage.Reply       `json:"last_reply"`
+	Usage        *storage.LatestUsage `json:"usage"`
+	Writer       writerView           `json:"writer"`
 }
 
-func (a *App) bindingWithContext(tx *sqlite.Tx, writer sqlite.WriterRecord, current *admissionContext) (writerBinding, error) {
+func (a *App) bindingWithContext(tx storage.Tx, writer storage.WriterRecord, current *admissionContext) (writerBinding, error) {
 	execution, err := tx.Execution(writer.ItemID, writer.ExecutionID)
 	if err != nil {
 		return writerBinding{}, err
@@ -163,7 +162,7 @@ func (a *App) bindingWithContext(tx *sqlite.Tx, writer sqlite.WriterRecord, curr
 	}, nil
 }
 
-func (a *App) acquireBuilding(tx *sqlite.Tx, writer sqlite.WriterRecord, capacity *sqlite.DispatchSettings) (bool, *admissionContext, error) {
+func (a *App) acquireBuilding(tx storage.Tx, writer storage.WriterRecord, capacity *storage.DispatchSettings) (bool, *admissionContext, error) {
 	if writer.Building {
 		return true, nil, nil
 	}
@@ -185,7 +184,7 @@ func (a *App) acquireBuilding(tx *sqlite.Tx, writer sqlite.WriterRecord, capacit
 	return true, nil, nil
 }
 
-func (a *App) claimNext(tx *sqlite.Tx, writer sqlite.WriterRecord, continuedFrom *string, capacity *sqlite.DispatchSettings) (*admissionContext, error) {
+func (a *App) claimNext(tx storage.Tx, writer storage.WriterRecord, continuedFrom *string, capacity *storage.DispatchSettings) (*admissionContext, error) {
 	var current *admissionContext
 	row, err := tx.Execution(writer.ItemID, writer.ExecutionID)
 	if err != nil {
@@ -237,9 +236,9 @@ func (a *App) claimNext(tx *sqlite.Tx, writer sqlite.WriterRecord, continuedFrom
 	return current, tx.SetWriterAttempt(writer.ID, attemptID)
 }
 
-func requireActingCaptain(tx *sqlite.Tx, captainID, message string) (sqlite.Captain, error) {
+func requireActingCaptain(tx storage.Tx, captainID, message string) (storage.Captain, error) {
 	captain, err := tx.Captain(captainID)
-	if err == sql.ErrNoRows {
+	if err == storage.ErrNotFound {
 		return captain, &Missing{"Captain not found"}
 	}
 	if err != nil {
@@ -251,7 +250,7 @@ func requireActingCaptain(tx *sqlite.Tx, captainID, message string) (sqlite.Capt
 	return captain, nil
 }
 
-func (a *App) confirmStopped(tx *sqlite.Tx, row sqlite.Execution, state State, attemptID *string, details map[string]any) error {
+func (a *App) confirmStopped(tx storage.Tx, row storage.Execution, state State, attemptID *string, details map[string]any) error {
 	if state.Stopping == nil || (*state.Stopping != Cancelled && *state.Stopping != Failed) {
 		return &Conflict{"No stop request is awaiting worker confirmation"}
 	}
@@ -278,7 +277,7 @@ func (a *App) confirmStopped(tx *sqlite.Tx, row sqlite.Execution, state State, a
 	return err
 }
 
-func (a *App) releaseWriter(tx *sqlite.Tx, writer sqlite.WriterRecord, reason string) error {
+func (a *App) releaseWriter(tx storage.Tx, writer storage.WriterRecord, reason string) error {
 	row, err := tx.Execution(writer.ItemID, writer.ExecutionID)
 	if err != nil {
 		return err
@@ -313,7 +312,7 @@ func (a *App) releaseWriter(tx *sqlite.Tx, writer sqlite.WriterRecord, reason st
 
 func (a *App) RegisterWriter(ctx context.Context, itemID, executionID string, request contract.WriterRegistration) (any, error) {
 	var result any
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		old, err := tx.WriterByNonce(request.Nonce)
 		if err != nil {
 			return err
@@ -399,7 +398,7 @@ func (a *App) RegisterWriter(ctx context.Context, itemID, executionID string, re
 		if err != nil {
 			return err
 		}
-		writer := sqlite.WriterRecord{ID: id, ExecutionID: executionID, ItemID: itemID, CaptainID: request.CaptainID,
+		writer := storage.WriterRecord{ID: id, ExecutionID: executionID, ItemID: itemID, CaptainID: request.CaptainID,
 			Runtime: request.Runtime, Nonce: request.Nonce, TokenDigest: request.TokenDigest, ReplacedID: request.Replaces,
 			CreatedAt: timestamp(a.Clock()), Building: needsBuilding(state.Stage)}
 		if current != nil {
@@ -429,7 +428,7 @@ func (a *App) RegisterWriter(ctx context.Context, itemID, executionID string, re
 
 func (a *App) WriterCapacity(ctx context.Context, writerID string, request contract.WriterCapacity) (any, error) {
 	var result any
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		writer, err := writerRecord(tx, writerID)
 		if err != nil {
 			return err
@@ -495,7 +494,7 @@ func (a *App) WriterCapacity(ctx context.Context, writerID string, request contr
 
 func (a *App) WriterNext(ctx context.Context, writerID string) (any, error) {
 	var result any
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		writer, err := writerRecord(tx, writerID)
 		if err != nil {
 			return err
@@ -529,7 +528,7 @@ func (a *App) WriterNext(ctx context.Context, writerID string) (any, error) {
 
 func (a *App) WriterProgress(ctx context.Context, writerID string, request contract.WriterProgress) (any, error) {
 	var result any
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		if err := tx.Progress(writerID, timestamp(a.Clock()), request.Note); err != nil {
 			return err
 		}
@@ -543,7 +542,7 @@ func (a *App) WriterProgress(ctx context.Context, writerID string, request contr
 	return result, err
 }
 
-func boundWriter(tx *sqlite.Tx, itemID, executionID, writerID string) (sqlite.WriterRecord, error) {
+func boundWriter(tx storage.Tx, itemID, executionID, writerID string) (storage.WriterRecord, error) {
 	writer, err := writerRecord(tx, writerID)
 	if err != nil {
 		return writer, err
@@ -554,7 +553,7 @@ func boundWriter(tx *sqlite.Tx, itemID, executionID, writerID string) (sqlite.Wr
 	return writer, nil
 }
 
-func (a *App) authorizeWriter(tx *sqlite.Tx, writer sqlite.WriterRecord, captainID string) (string, error) {
+func (a *App) authorizeWriter(tx storage.Tx, writer storage.WriterRecord, captainID string) (string, error) {
 	if _, err := requireActingCaptain(tx, captainID, "An ended Captain cannot act on writers"); err != nil {
 		return "", err
 	}
@@ -562,7 +561,7 @@ func (a *App) authorizeWriter(tx *sqlite.Tx, writer sqlite.WriterRecord, captain
 		return writer.CaptainID, nil
 	}
 	owner, err := tx.Captain(writer.CaptainID)
-	if err == sql.ErrNoRows {
+	if err == storage.ErrNotFound {
 		return "", &Missing{"Captain not found"}
 	}
 	if err != nil {
@@ -582,7 +581,7 @@ func (a *App) authorizeWriter(tx *sqlite.Tx, writer sqlite.WriterRecord, captain
 
 func (a *App) UpdateWriter(ctx context.Context, itemID, executionID string, request contract.WriterUpdate) (any, error) {
 	var result any
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		writer, err := boundWriter(tx, itemID, executionID, request.WriterID)
 		if err != nil {
 			return err
@@ -626,7 +625,7 @@ func (a *App) UpdateWriter(ctx context.Context, itemID, executionID string, requ
 
 func (a *App) WithdrawWriter(ctx context.Context, itemID, executionID string, request contract.WriterWithdrawal) (any, error) {
 	var result any
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		writer, err := boundWriter(tx, itemID, executionID, request.WriterID)
 		if err != nil {
 			return err

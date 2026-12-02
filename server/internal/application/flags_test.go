@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
-	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 func TestFlagDerivationsRespectPerFamilyBoundWithoutLifecycleEffects(t *testing.T) {
@@ -112,9 +112,9 @@ func TestPickupKeepsEmptyPersistedDependencyWaitAsBlocker(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	ready, empty := now.UnixMilli()-1, "[]"
-	row := sqlite.QueueProjection{ID: "execution", ItemID: "item", RepositoryID: "fixture", Stage: "development",
+	row := storage.QueueProjection{ID: "execution", ItemID: "item", RepositoryID: "fixture", Stage: "development",
 		StateJSON: state, ReadySince: &ready, DependencyWait: &empty}
-	current := pickupContext{admissionContext: admissionContext{Capacity: sqlite.DispatchSettings{MaxWriters: 2, MaxBuildingWriters: 1}},
+	current := pickupContext{admissionContext: admissionContext{Capacity: storage.DispatchSettings{MaxWriters: 2, MaxBuildingWriters: 1}},
 		Captains:  []pickupCaptain{{ID: "captain", Repositories: map[string]*string{"fixture": nil}}},
 		Admission: map[Stage]*string{Development: nil}, Holds: map[string]string{}}
 	decision, err := pickupDecision(row, now, current)
@@ -143,12 +143,12 @@ func TestPickupKeepsEmptyPersistedDependencyWaitAsBlocker(t *testing.T) {
 }
 
 func TestTypedCaptainScopeRejectsInvalidReadiness(t *testing.T) {
-	scope, err := captainScope(sqlite.Captain{PickupJSON: `{"repositories":{"ready":null,"blocked":"checkout missing"}}`})
+	scope, err := captainScope(storage.Captain{PickupJSON: `{"repositories":{"ready":null,"blocked":"checkout missing"}}`})
 	if err != nil || len(scope) != 2 || scope["ready"] != nil || textValue(scope["blocked"]) != "checkout missing" {
 		t.Fatal("typed pickup lost repository readiness", scope, err)
 	}
 	for _, raw := range []string{`null`, `{}`, `{"repositories":null}`, `{"repositories":{"repo":true}}`} {
-		if _, err := captainScope(sqlite.Captain{PickupJSON: raw}); err == nil {
+		if _, err := captainScope(storage.Captain{PickupJSON: raw}); err == nil {
 			t.Fatal("invalid stored readiness was accepted", raw)
 		}
 	}
@@ -160,15 +160,15 @@ func TestSessionFlagsMergeTypedReportsWithEarliestFirstSeen(t *testing.T) {
 	first := timestamp(now.Add(-time.Hour))
 	later := timestamp(now.Add(-time.Minute))
 	current := pickupContext{
-		AllCaptains: []sqlite.Captain{
+		AllCaptains: []storage.Captain{
 			{ID: "older", SessionsJSON: `[{"id":"orphan","name":"old name","first_seen":"` + first + `","writer_nonce":"nonce","availability":"present"}]`},
 			{ID: "newer", SessionsJSON: `[{"id":"orphan","name":"new name","first_seen":"` + later + `"}]`},
 		},
-		Live: map[string]sqlite.Captain{"older": {}, "newer": {}},
+		Live: map[string]storage.Captain{"older": {}, "newer": {}},
 	}
-	if err := app.Store.Read(context.Background(), func(tx *sqlite.Tx) error {
+	if err := app.Store.Read(context.Background(), func(tx storage.Tx) error {
 		registered := "registered"
-		flags, err := sessionFlags(tx, []sqlite.FlagWriter{{Nonce: "nonce", ItemID: "item", ExecutionID: "execution", SessionID: &registered}},
+		flags, err := sessionFlags(tx, []storage.FlagWriter{{Nonce: "nonce", ItemID: "item", ExecutionID: "execution", SessionID: &registered}},
 			now, current, true)
 		if err != nil {
 			return err

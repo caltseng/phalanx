@@ -2,7 +2,6 @@ package application
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,7 +9,7 @@ import (
 	"strconv"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
-	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 func readState(data json.RawMessage) (State, error) {
@@ -82,9 +81,9 @@ func validateStoredState(state State) error {
 	return nil
 }
 
-func checkCurrent(tx *sqlite.Tx, itemID, executionID string, version json.Number) (sqlite.Execution, State, error) {
+func checkCurrent(tx storage.Tx, itemID, executionID string, version json.Number) (storage.Execution, State, error) {
 	row, err := tx.CurrentExecution(itemID)
-	if err == sql.ErrNoRows {
+	if err == storage.ErrNotFound {
 		return row, State{}, &Missing{"Work item not found"}
 	}
 	if err != nil {
@@ -97,50 +96,50 @@ func checkCurrent(tx *sqlite.Tx, itemID, executionID string, version json.Number
 	return row, state, err
 }
 
-func (a *App) apply(tx *sqlite.Tx, itemID string, row sqlite.Execution, state State, event Event,
-	details any, options DecisionOptions, attemptID *string, retryAt *int64) (sqlite.Execution, error) {
+func (a *App) apply(tx storage.Tx, itemID string, row storage.Execution, state State, event Event,
+	details any, options DecisionOptions, attemptID *string, retryAt *int64) (storage.Execution, error) {
 	next, err := Decide(state, event, options)
 	if err != nil {
-		return sqlite.Execution{}, err
+		return storage.Execution{}, err
 	}
 	if event == Result {
 		resultDetails, ok := details.(map[string]any)
 		if !ok {
-			return sqlite.Execution{}, errors.New("Result history details are not an object")
+			return storage.Execution{}, errors.New("Result history details are not an object")
 		}
 		if state.Stage == SelfReview && next.Stage == Development && present(next.Findings) {
 			question, err := stalledRework(tx, row.ID, next)
 			if err != nil {
-				return sqlite.Execution{}, err
+				return storage.Execution{}, err
 			}
 			if question != nil {
 				resultDetails["outcome"], resultDetails["question"] = NeedsInput, question
 				prompt, ok := question["prompt"].(string)
 				if !ok {
-					return sqlite.Execution{}, errors.New("Recovery question has no text prompt")
+					return storage.Execution{}, errors.New("Recovery question has no text prompt")
 				}
 				next, err = Decide(state, Result, DecisionOptions{Outcome: NeedsInput, Wait: &Wait{prompt, "owner reply"}})
 				if err != nil {
-					return sqlite.Execution{}, err
+					return storage.Execution{}, err
 				}
 			}
 		}
 		hasQuestion := resultDetails["question"] != nil
 		if next.Status == WaitingForInput {
 			if !hasQuestion && options.Outcome == NeedsInput {
-				return sqlite.Execution{}, &Conflict{"A structured question and handoff are required for an input wait"}
+				return storage.Execution{}, &Conflict{"A structured question and handoff are required for an input wait"}
 			}
 		} else if hasQuestion {
-			return sqlite.Execution{}, &Conflict{"This result does not open an input wait"}
+			return storage.Execution{}, &Conflict{"This result does not open an input wait"}
 		}
 	}
 	stateJSON, err := contract.Canonical(next)
 	if err != nil {
-		return sqlite.Execution{}, err
+		return storage.Execution{}, err
 	}
 	detailsJSON, err := contract.Canonical(details)
 	if err != nil {
-		return sqlite.Execution{}, err
+		return storage.Execution{}, err
 	}
 	now := a.Clock()
 	var readySince *int64
@@ -159,39 +158,39 @@ func (a *App) apply(tx *sqlite.Tx, itemID string, row sqlite.Execution, state St
 		retryCount++
 	}
 	if err := tx.UpdateExecution(row.ID, row.Version, stateJSON, timestamp(now), readySince, retryAt, retryCount); err != nil {
-		return sqlite.Execution{}, err
+		return storage.Execution{}, err
 	}
 	if err := tx.RecordHistory(row.ID, row.Version+1, attemptID, string(event), detailsJSON, stateJSON, timestamp(now)); err != nil {
-		return sqlite.Execution{}, err
+		return storage.Execution{}, err
 	}
 	if state.PendingOutput == nil && next.PendingOutput != nil {
 		if err := tx.EnqueueFinalization(row.ID, row.Version+1); err != nil {
-			return sqlite.Execution{}, err
+			return storage.Execution{}, err
 		}
 	}
 	if attemptID != nil && event != Claim {
 		if err := tx.EndAttempt(*attemptID, timestamp(now)); err != nil {
-			return sqlite.Execution{}, err
+			return storage.Execution{}, err
 		}
 	}
 	if next.Status == Queued {
 		if err := refreshWait(tx, itemID, row.ID, now.UnixMilli()); err != nil {
-			return sqlite.Execution{}, err
+			return storage.Execution{}, err
 		}
 	}
 	changed, err := evidenceChanged(state, next)
 	if err != nil {
-		return sqlite.Execution{}, err
+		return storage.Execution{}, err
 	}
 	if changed {
 		if err := refreshDependents(tx, itemID, "", now); err != nil {
-			return sqlite.Execution{}, err
+			return storage.Execution{}, err
 		}
 	}
 	return tx.Execution(itemID, row.ID)
 }
 
-func replay(tx *sqlite.Tx, scope string, key *string, payload any, perform func() (any, error)) (any, error) {
+func replay(tx storage.Tx, scope string, key *string, payload any, perform func() (any, error)) (any, error) {
 	if key == nil {
 		return perform()
 	}
@@ -206,7 +205,7 @@ func replay(tx *sqlite.Tx, scope string, key *string, payload any, perform func(
 		}
 		return storedResponse(receipt.Response)
 	}
-	if err != sql.ErrNoRows {
+	if err != storage.ErrNotFound {
 		return nil, err
 	}
 	result, err := perform()
@@ -226,7 +225,7 @@ func replay(tx *sqlite.Tx, scope string, key *string, payload any, perform func(
 func (a *App) RequestStop(ctx context.Context, itemID, executionID string, request contract.Cancellation,
 	event Event, key *string) (any, error) {
 	var result any
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		var err error
 		scope := "cancel"
 		if event == CloseFailure {
@@ -270,7 +269,7 @@ func (a *App) RequestStop(ctx context.Context, itemID, executionID string, reque
 
 func (a *App) RetryFinalization(ctx context.Context, itemID, executionID string, request contract.Versioned, key *string) (any, error) {
 	var result any
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		var err error
 		result, err = replay(tx, "retry-finalization:"+itemID+":"+executionID, key, request, func() (any, error) {
 			row, state, err := checkCurrent(tx, itemID, executionID, request.ExpectedVersion)
@@ -300,14 +299,14 @@ func (a *App) RetryFinalization(ctx context.Context, itemID, executionID string,
 }
 
 func (a *App) finishResponse(ctx context.Context, result any) (any, error) {
-	var execution sqlite.Execution
+	var execution storage.Execution
 	switch value := result.(type) {
 	case EncodedResponse:
 		if value.execution == nil {
 			return result, nil
 		}
 		execution = *value.execution
-	case sqlite.Execution:
+	case storage.Execution:
 		execution = value
 	case writerBinding:
 		execution = value.Execution
@@ -326,8 +325,8 @@ func (a *App) finishResponse(ctx context.Context, result any) (any, error) {
 	}
 	finished, err := a.FinalizeAttempt(ctx, execution.ID)
 	if err != nil {
-		var unknown *sqlite.UnknownCommit
-		if sqlite.IsBusy(err) || sqlite.IsDriverError(err) || errors.As(err, &unknown) {
+		var unknown *storage.UnknownCommit
+		if storage.IsBusy(err) || storage.IsFailure(err) || errors.As(err, &unknown) {
 			slog.Error("Finalization could not access the store; return committed pending intent and reconcile current state",
 				"execution_id", execution.ID, "error", err)
 			// Phase one is already committed. This is its explicit pending
@@ -342,11 +341,11 @@ func (a *App) finishResponse(ctx context.Context, result any) (any, error) {
 	return finished, nil
 }
 
-func (a *App) FinalizeAttempt(ctx context.Context, executionID string) (*sqlite.Execution, error) {
-	var result *sqlite.Execution
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+func (a *App) FinalizeAttempt(ctx context.Context, executionID string) (*storage.Execution, error) {
+	var result *storage.Execution
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		itemID, err := tx.ExecutionItem(executionID)
-		if err == sql.ErrNoRows {
+		if err == storage.ErrNotFound {
 			return nil
 		}
 		if err != nil {
@@ -361,7 +360,7 @@ func (a *App) FinalizeAttempt(ctx context.Context, executionID string) (*sqlite.
 		// lifecycle timestamp/ID injection in disposable adapters.
 		now := a.Clock().Unix()
 		job, err := tx.DueFinalization(executionID, now)
-		if err == sql.ErrNoRows {
+		if err == storage.ErrNotFound {
 			return nil
 		}
 		if err != nil {
@@ -379,11 +378,11 @@ func (a *App) FinalizeAttempt(ctx context.Context, executionID string) (*sqlite.
 			return err
 		})
 		if err != nil {
-			var failure *sqlite.FinalizationFailure
+			var failure *storage.FinalizationFailure
 			if !errors.As(err, &failure) {
 				return err
 			}
-			reason, recognized := sqlite.FailureName(failure.Cause)
+			reason, recognized := storage.FailureName(failure.Cause)
 			var missing *Missing
 			var conflict *Conflict
 			if errors.As(failure.Cause, &missing) || errors.As(failure.Cause, &conflict) {
@@ -421,7 +420,7 @@ func (a *App) FinalizeAttempt(ctx context.Context, executionID string) (*sqlite.
 
 func (a *App) ProcessFinalizations(ctx context.Context) error {
 	var due []string
-	err := a.Store.Read(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Read(ctx, func(tx storage.Tx) error {
 		var err error
 		due, err = tx.DueFinalizations(a.Clock().Unix(), 32)
 		return err
@@ -438,42 +437,42 @@ func (a *App) ProcessFinalizations(ctx context.Context) error {
 	return errors.Join(failures...)
 }
 
-func (a *App) finish(tx *sqlite.Tx, itemID string, row sqlite.Execution, state State, job sqlite.FinalizationJob) (sqlite.Execution, error) {
+func (a *App) finish(tx storage.Tx, itemID string, row storage.Execution, state State, job storage.FinalizationJob) (storage.Execution, error) {
 	var markdown string
 	var revision *string
 	if state.PendingOutput == nil {
-		return sqlite.Execution{}, &Conflict{"Only finalization may resume this execution"}
+		return storage.Execution{}, &Conflict{"Only finalization may resume this execution"}
 	}
 	if *state.PendingOutput == Completed {
 		revision = state.ReportDraft
 		if revision == nil {
-			return sqlite.Execution{}, &Missing{"Report draft not found"}
+			return storage.Execution{}, &Missing{"Report draft not found"}
 		}
 		var err error
 		markdown, err = tx.Draft(row.ID, *revision)
-		if err == sql.ErrNoRows {
-			return sqlite.Execution{}, &Missing{"Report draft not found"}
+		if err == storage.ErrNotFound {
+			return storage.Execution{}, &Missing{"Report draft not found"}
 		}
 		if err != nil {
-			return sqlite.Execution{}, err
+			return storage.Execution{}, err
 		}
 		if contract.Digest(markdown) != *revision {
-			return sqlite.Execution{}, &Conflict{"Reviewed report draft does not match its revision"}
+			return storage.Execution{}, &Conflict{"Reviewed report draft does not match its revision"}
 		}
 	} else {
 		detailsJSON, err := tx.HistoryDetails(row.ID, job.IntentVersion)
 		if err != nil {
-			return sqlite.Execution{}, err
+			return storage.Execution{}, err
 		}
 		var details struct {
 			Reason string `json:"reason"`
 		}
 		if err := json.Unmarshal([]byte(detailsJSON), &details); err != nil {
-			return sqlite.Execution{}, err
+			return storage.Execution{}, err
 		}
 		attempted, err := tx.AttemptCounts(row.ID)
 		if err != nil {
-			return sqlite.Execution{}, err
+			return storage.Execution{}, err
 		}
 		title := "Failure"
 		if *state.PendingOutput == Cancelled {
@@ -492,32 +491,32 @@ func (a *App) finish(tx *sqlite.Tx, itemID string, row sqlite.Execution, state S
 			title, state.Stage, details.Reason, attempted, recorded(state.PrimaryPR), recorded(state.Candidate), recorded(state.ReportDraft))
 	}
 	existing, err := tx.Report(row.ID)
-	if err == sql.ErrNoRows {
+	if err == storage.ErrNotFound {
 		if err := tx.InsertReport(row.ID, markdown); err != nil {
-			return sqlite.Execution{}, err
+			return storage.Execution{}, err
 		}
 	} else if err != nil {
-		return sqlite.Execution{}, err
+		return storage.Execution{}, err
 	} else if existing != markdown {
-		return sqlite.Execution{}, &Conflict{"Existing report differs from the intended final Markdown"}
+		return storage.Execution{}, &Conflict{"Existing report differs from the intended final Markdown"}
 	}
 	output := &StoredReport{Reference: "/v1/items/" + itemID + "/executions/" + row.ID + "/report", DraftRevision: revision}
 	updated, err := a.apply(tx, itemID, row, state, Finalize, map[string]any{"report": output.Reference},
 		DecisionOptions{Evidence: Evidence{StoredReport: output}}, nil, nil)
 	if err != nil {
-		return sqlite.Execution{}, err
+		return storage.Execution{}, err
 	}
 	next, err := readState(updated.State)
 	if err != nil {
-		return sqlite.Execution{}, err
+		return storage.Execution{}, err
 	}
 	if Terminal(next.Status) {
 		if err := tx.EndWriters(row.ID, string(next.Status), timestamp(a.Clock())); err != nil {
-			return sqlite.Execution{}, err
+			return storage.Execution{}, err
 		}
 	}
 	if err := tx.DeleteFinalization(row.ID); err != nil {
-		return sqlite.Execution{}, err
+		return storage.Execution{}, err
 	}
 	return updated, nil
 }

@@ -2,19 +2,17 @@ package application
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
-	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 type ConditionalRead struct {
@@ -32,7 +30,7 @@ type operatorContext struct {
 	Sessions map[sessionKey]string
 }
 
-func operatorSnapshot(tx *sqlite.Tx, now time.Time) (operatorContext, error) {
+func operatorSnapshot(tx storage.Tx, now time.Time) (operatorContext, error) {
 	var result operatorContext
 	var err error
 	result.Pickup, err = pickupSnapshot(tx, now)
@@ -57,10 +55,10 @@ func automaticISO(value time.Time) string {
 	return value.Format(layout + "-07:00")
 }
 
-func operatorWait(row sqlite.OperatorRow, state State, now time.Time, current operatorContext) (*Wait, *string, *PickupDecision, error) {
+func operatorWait(row storage.OperatorRow, state State, now time.Time, current operatorContext) (*Wait, *string, *PickupDecision, error) {
 	since := row.WaitSince
 	if row.Status == "queued" && (row.WriterID == nil || row.WriterEndedAt != nil) {
-		decision, err := pickupDecisionForState(sqlite.QueueProjection{ID: row.ID, ItemID: row.ItemID, RepositoryID: row.RepositoryID,
+		decision, err := pickupDecisionForState(storage.QueueProjection{ID: row.ID, ItemID: row.ItemID, RepositoryID: row.RepositoryID,
 			Stage: row.Stage, ReadySince: row.ReadySince, RetryAt: row.RetryAt,
 			DependencyWait: row.DependencyWait}, state, now, current.Pickup)
 		if err != nil {
@@ -132,7 +130,7 @@ func textValue(value *string) string {
 	return *value
 }
 
-func operatorPull(row sqlite.OperatorRow) *operatorPR {
+func operatorPull(row storage.OperatorRow) *operatorPR {
 	if row.PRURL == nil {
 		return nil
 	}
@@ -148,7 +146,7 @@ func operatorPull(row sqlite.OperatorRow) *operatorPR {
 	return &operatorPR{row.PRURL, row.PRNumber, state, row.PRDraft, row.PRHeadSHA, ci, row.PRAdditions, row.PRDeletions}
 }
 
-func operatorSummary(row sqlite.OperatorRow, now time.Time, current operatorContext) (OperatorSummary, error) {
+func operatorSummary(row storage.OperatorRow, now time.Time, current operatorContext) (OperatorSummary, error) {
 	state, mode, err := decodeStoredState([]byte(row.StateJSON), true)
 	if err != nil {
 		return OperatorSummary{}, err
@@ -290,7 +288,7 @@ func operatorSummary(row sqlite.OperatorRow, now time.Time, current operatorCont
 	}, nil
 }
 
-func operatorValidator(tx *sqlite.Tx, now time.Time, current operatorContext, request ConditionalRead, scouting map[string]any) (string, bool, error) {
+func operatorValidator(tx storage.Tx, now time.Time, current operatorContext, request ConditionalRead, scouting map[string]any) (string, bool, error) {
 	token, err := tx.OperatorChangeToken()
 	if err != nil {
 		return "", false, err
@@ -332,12 +330,12 @@ func operatorValidator(tx *sqlite.Tx, now time.Time, current operatorContext, re
 	return tag, false, nil
 }
 
-func operatorFilters(request contract.OperatorQuery) (map[string]string, string, []any, error) {
+func operatorFilters(request contract.OperatorQuery) (map[string]string, storage.OperatorFilter, error) {
 	if request.Kind == "open" && (request.Outcome != nil || request.ClosedAfter != nil) {
-		return nil, "", nil, &BadRequest{"outcome and closed_after apply only to closed executions"}
+		return nil, storage.OperatorFilter{}, &BadRequest{"outcome and closed_after apply only to closed executions"}
 	}
 	if request.Status != nil && Terminal(Status(*request.Status)) != (request.Kind == "closed") {
-		return nil, "", nil, &BadRequest{"Status " + *request.Status + " is not a " + request.Kind + " status"}
+		return nil, storage.OperatorFilter{}, &BadRequest{"Status " + *request.Status + " is not a " + request.Kind + " status"}
 	}
 	filters := map[string]string{}
 	names := []string{"repository", "label", "status", "stage", "outcome", "q"}
@@ -347,44 +345,21 @@ func operatorFilters(request contract.OperatorQuery) (map[string]string, string,
 			filters[names[index]] = *value
 		}
 	}
+	var closedAfter *string
 	if request.ClosedAfter != nil {
-		filters["closed_after"] = timestamp(request.ClosedAfter.UTC())
+		value := timestamp(request.ClosedAfter.UTC())
+		closedAfter = &value
+		filters["closed_after"] = value
 	}
-	where, parameters := "", []any{}
-	for _, entry := range [][2]string{{"repository", "item.repository_id"}, {"label", "item.label"},
-		{"status", "execution.status"}, {"stage", "execution.stage"}, {"outcome", "execution.outcome"}} {
-		if value, exists := filters[entry[0]]; exists {
-			where += " AND " + entry[1] + "=?"
-			parameters = append(parameters, value)
-		}
-	}
-	if value, exists := filters["closed_after"]; exists {
-		where += " AND execution.updated_at>?"
-		parameters = append(parameters, value)
-	}
-	if query, exists := filters["q"]; exists {
-		number := any(nil)
-		digits := strings.TrimPrefix(query, "#")
-		if len(digits) > 0 && len(digits) <= 18 {
-			valid := true
-			for _, digit := range digits {
-				valid = valid && digit >= '0' && digit <= '9'
-			}
-			if valid {
-				value, err := strconv.ParseInt(digits, 10, 64)
-				if err == nil {
-					number = value
-				}
-			}
-		}
-		where += ` AND(instr(lower(json_extract(item.request_json,'$.goal')),lower(?))>0
-			OR instr(lower(title.title),lower(?))>0 OR execution.item_id=? OR execution.id=? OR pr.url=? OR pr.number=?)`
-		parameters = append(parameters, query, query, query, query, query, number)
-	}
-	return filters, where, parameters, nil
+
+	return filters, storage.OperatorFilter{
+		Repository: request.Repository, Label: request.Label, Status: request.Status,
+		Stage: request.Stage, Outcome: request.Outcome, Query: request.Query,
+		ClosedAfter: closedAfter,
+	}, nil
 }
 
-func openOperatorKey(row sqlite.OperatorRow) []any {
+func openOperatorKey(row storage.OperatorRow) []any {
 	rank := int64(1)
 	if row.Status == "waiting_for_input" {
 		rank = 0
@@ -392,12 +367,12 @@ func openOperatorKey(row sqlite.OperatorRow) []any {
 	return []any{rank, row.CreatedAt, row.ID}
 }
 
-func closedOperatorKey(row sqlite.OperatorRow) []any { return []any{row.UpdatedAt, row.ID} }
+func closedOperatorKey(row storage.OperatorRow) []any { return []any{row.UpdatedAt, row.ID} }
 
 const operatorCandidateLimit = 2000
 
-func operatorPage(tx *sqlite.Tx, request contract.OperatorQuery, after []any, filters map[string]string,
-	where string, parameters []any) ([]sqlite.OperatorRow, []any, error) {
+func operatorPage(tx storage.Tx, request contract.OperatorQuery, after []any, filters map[string]string,
+	filter storage.OperatorFilter) ([]storage.OperatorRow, []any, error) {
 	page, key := tx.OperatorOpenPage, openOperatorKey
 	if request.Kind != "open" {
 		page, key = tx.OperatorClosedPage, closedOperatorKey
@@ -421,7 +396,7 @@ func operatorPage(tx *sqlite.Tx, request contract.OperatorQuery, after []any, fi
 		}
 		last, fullWindow = keys[len(keys)-1], len(keys) == operatorCandidateLimit
 	}
-	rows, err := page(after, last, request.Limit+1, where, parameters)
+	rows, err := page(after, last, request.Limit+1, filter)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -436,7 +411,7 @@ func operatorPage(tx *sqlite.Tx, request contract.OperatorQuery, after []any, fi
 
 func (a *App) OperatorList(ctx context.Context, request contract.OperatorQuery, condition ConditionalRead) (OperatorResponse, error) {
 	var response OperatorResponse
-	filters, where, parameters, err := operatorFilters(request)
+	filters, filter, err := operatorFilters(request)
 	if err != nil {
 		return response, err
 	}
@@ -456,7 +431,7 @@ func (a *App) OperatorList(ctx context.Context, request contract.OperatorQuery, 
 	if err != nil {
 		return response, &BadRequest{"Invalid cursor"}
 	}
-	err = a.Store.Read(ctx, func(tx *sqlite.Tx) error {
+	err = a.Store.Read(ctx, func(tx storage.Tx) error {
 		now := a.Clock().UTC()
 		current, err := operatorSnapshot(tx, now)
 		if err != nil {
@@ -466,7 +441,7 @@ func (a *App) OperatorList(ctx context.Context, request contract.OperatorQuery, 
 		if err != nil || response.NotModified {
 			return err
 		}
-		rows, next, err := operatorPage(tx, request, after, filters, where, parameters)
+		rows, next, err := operatorPage(tx, request, after, filters, filter)
 		if err != nil {
 			return err
 		}
@@ -492,7 +467,7 @@ func (a *App) OperatorList(ctx context.Context, request contract.OperatorQuery, 
 	return response, err
 }
 
-func operatorBrief(tx *sqlite.Tx, itemID string) (*OperatorBrief, error) {
+func operatorBrief(tx storage.Tx, itemID string) (*OperatorBrief, error) {
 	criteria, links, err := tx.OperatorBrief(itemID)
 	if err != nil {
 		return nil, err
@@ -516,8 +491,8 @@ func operatorBrief(tx *sqlite.Tx, itemID string) (*OperatorBrief, error) {
 
 func (a *App) OperatorItem(ctx context.Context, itemID string, condition ConditionalRead) (OperatorResponse, error) {
 	var response OperatorResponse
-	err := a.Store.Read(ctx, func(tx *sqlite.Tx) error {
-		if _, err := tx.Item(itemID); err == sql.ErrNoRows {
+	err := a.Store.Read(ctx, func(tx storage.Tx) error {
+		if _, err := tx.Item(itemID); err == storage.ErrNotFound {
 			return &Missing{"Item not found"}
 		} else if err != nil {
 			return err
@@ -556,7 +531,7 @@ func outcomeCounts() map[string]int64 {
 
 func (a *App) OperatorOverview(ctx context.Context, condition ConditionalRead) (OperatorResponse, error) {
 	var response OperatorResponse
-	err := a.Store.Read(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Read(ctx, func(tx storage.Tx) error {
 		now := a.Clock().UTC()
 		current, err := operatorSnapshot(tx, now)
 		if err != nil {
@@ -650,7 +625,7 @@ func (a *App) OperatorGroup(ctx context.Context, label string, request contract.
 	if err != nil {
 		return response, &BadRequest{"Invalid cursor"}
 	}
-	err = a.Store.Read(ctx, func(tx *sqlite.Tx) error {
+	err = a.Store.Read(ctx, func(tx storage.Tx) error {
 		exists, err := tx.OperatorGroupExists(label)
 		if err != nil {
 			return err
@@ -712,7 +687,7 @@ func (a *App) OperatorGroup(ctx context.Context, label string, request contract.
 			if row.PRURL != nil && (row.PRAdditions == nil || row.PRDeletions == nil) {
 				unknown++
 			}
-			for field, value := range []*sqlite.Number{row.PRAdditions, row.PRDeletions} {
+			for field, value := range []*storage.Number{row.PRAdditions, row.PRDeletions} {
 				if value != nil {
 					sizes[field] = append(sizes[field], json.Number(*value))
 				}
@@ -813,7 +788,7 @@ func resultReason(details map[string]any) (*string, error) {
 	return &result, nil
 }
 
-func operatorTimelineEvent(row sqlite.OperatorEvent) (map[string]any, error) {
+func operatorTimelineEvent(row storage.OperatorEvent) (map[string]any, error) {
 	var details map[string]any
 	if present(row.Details) {
 		value, _, err := contract.Decode([]byte(*row.Details))
@@ -846,9 +821,9 @@ func (a *App) OperatorTimeline(ctx context.Context, executionID string, request 
 		return nil, &BadRequest{"Invalid cursor"}
 	}
 	var result any
-	err = a.Store.Read(ctx, func(tx *sqlite.Tx) error {
+	err = a.Store.Read(ctx, func(tx storage.Tx) error {
 		execution, err := tx.OperatorExecution(executionID)
-		if err == sql.ErrNoRows {
+		if err == storage.ErrNotFound {
 			return &Missing{"Execution not found"}
 		}
 		if err != nil {
@@ -933,7 +908,7 @@ func (a *App) OperatorTimeline(ctx context.Context, executionID string, request 
 func (a *App) MusterStatus(ctx context.Context, home *string) (any, error) {
 	var result any
 	now := a.Clock().UTC()
-	err := a.Store.Read(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Read(ctx, func(tx storage.Tx) error {
 		_, live, err := liveSnapshot(tx, now)
 		if err != nil {
 			return err

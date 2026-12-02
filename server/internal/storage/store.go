@@ -1,0 +1,186 @@
+// Package storage defines the backend-neutral typed persistence contract.
+package storage
+
+import (
+	"context"
+)
+
+type Store interface {
+	// Callbacks run exactly once within one consistent snapshot or atomic write.
+	// A callback error aborts the transaction. Success is returned only after
+	// commit; an uncertain write commit returns *UnknownCommit, never a retry.
+	// Implementations retain admission and physical ownership through cleanup,
+	// roll back on errors/panics and preserve caller cancellation.
+	Read(context.Context, func(Tx) error) error
+	Write(context.Context, func(Tx) error) error
+	Health(context.Context) error
+}
+
+// Tx is valid only during its Store callback. It exposes records and atomic
+// persistence operations, never SQL or lifecycle decisions.
+type Tx interface {
+	Archive(sessionID string) (*Archive, error)
+	ArchiveWriters(sessionID string) ([]ArchiveWriter, error)
+	RecordArchive(sessionID, outcome, reason, reportedBy, now string) error
+	Captain(id string) (Captain, error)
+	Captains(limit int) ([]Captain, error)
+	AllCaptains() ([]Captain, error)
+	InsertCaptain(id, reference, revision, pickup, now string, parentID *string) error
+	CaptainPickup(id, pickup string) error
+	CaptainHeartbeat(id, revision, state, focus, sessions, now string, wake int64, handoff, ending *string, compaction *int64) error
+	CaptainReinforcement(id string, interval int64) error
+	CaptainHasOpenWriters(id string) (bool, error)
+	InsertCaptainAction(id, executionID, captainID string, version int64, action, reason, now string) error
+	CaptainDetailsBatch(captainIDs []string) (map[string]CaptainDetails, error)
+	CaptainInventories() ([]CaptainInventory, error)
+	Dependencies(itemID string) ([]Dependency, error)
+	UpdateDependencyWait(executionID string, wait *string, nowMS int64) error
+	DependencyWaitPresent(executionID string) (bool, error)
+	DependentItems(upstreamID, cursor string, limit int) ([]string, error)
+	QueuedExecution(itemID string) (string, error)
+	ScheduleDependencyRefresh(upstreamID string, cursor *string, nowNS int64) error
+	StartDependencyAudit() error
+	DependencyAuditCursor() (*string, error)
+	DependencyAuditItems(cursor string, limit int) ([]string, error)
+	SetDependencyAuditCursor(cursor *string) error
+	HasDependencyJobs() (bool, bool, error)
+	FirstDependencyJob() (string, string, error)
+	StoredFlags(executionID string) ([]FlagRecord, error)
+	RaiseFlag(row FlagRecord) (FlagRecord, error)
+	ClearFlag(kind, itemID, executionID, captainID string) (bool, error)
+	FlagWriters(executionID string) ([]FlagWriter, error)
+	OverdueQueue(cutoffMS int64) ([]QueueProjection, error)
+	ActiveCaptainHolds(cutoff string) ([]CaptainHold, error)
+	OldestOpenWork() (*string, error)
+	RegisteredSessionReferences() ([]string, error)
+	AllArchivedSessions() (map[string]bool, error)
+	UnresolvedArchives(limit int) ([]UnresolvedArchive, error)
+	ActiveOverdue(cutoff, executionID string, limit int) ([]ActiveWorkProjection, error)
+	ObservationProjections(executionID string) ([]ObservationProjection, error)
+	ReconcilerHeartbeats() ([]ReconcilerHeartbeat, error)
+	Execution(itemID, executionID string) (Execution, error)
+	Executions(itemID string) ([]Execution, error)
+	Title(itemID string) (DisplayTitle, error)
+	InsertTitle(itemID string, revision int64, title *string, now string) error
+	Draft(executionID, revision string) (string, error)
+	Timeline(executionID string) ([]TimelineEvent, error)
+	Inbox(limit int, afterTime, afterID string) ([]InboxEntry, error)
+	UpdateExecution(id string, version int64, state, now string, readySince, retryAt *int64, retryCount int64) error
+	RecordHistory(id string, version int64, attemptID *string, event, details, state, now string) error
+	HistoryDetails(id string, version int64) (string, error)
+	HasOutstandingWork(executionID string) (bool, error)
+	EndWriters(executionID, status, now string) error
+	EnqueueFinalization(executionID string, version int64) error
+	DueFinalization(executionID string, now int64) (FinalizationJob, error)
+	DueFinalizations(now int64, limit int) ([]string, error)
+	ExecutionItem(executionID string) (string, error)
+	RecordFinalizationFailure(executionID string, failures int64, due *int64) error
+	RetryFinalization(executionID string) (bool, error)
+	DeleteFinalization(executionID string) error
+	Report(executionID string) (string, error)
+	ExecutionStatus(executionID string) (string, error)
+	InsertReport(executionID, markdown string) error
+	AttemptCounts(executionID string) (string, error)
+	FinalizationSavepoint(perform func() error) error
+	OperatorOpenPage(after, through []any, size int, filter OperatorFilter) ([]OperatorRow, error)
+	OperatorOpenCandidates(after []any, size int) ([][]any, error)
+	OperatorClosedPage(after, through []any, size int, filter OperatorFilter) ([]OperatorRow, error)
+	OperatorClosedCandidates(after []any, floor *string, size int) ([][]any, error)
+	OperatorCurrentItem(itemID string) (OperatorRow, error)
+	OperatorExecution(executionID string) (OperatorRow, error)
+	OperatorGroupExists(label string) (bool, error)
+	OperatorGroup(label string, after []any, limit int) ([]OperatorRow, error)
+	OperatorBrief(itemID string) (*string, *string, error)
+	OperatorDeadlines(nowMS int64, launchCutoff, closedCutoff string) ([]any, error)
+	OperatorChangeToken() (string, error)
+	OperatorOpenCounts() ([]OperatorOpenCount, error)
+	OperatorClosedCounts(cutoff string) (map[string]int64, error)
+	OperatorOldestQueue(nowMS int64) (*int64, error)
+	OperatorRelatives(executionID string) (*string, *string, error)
+	OperatorPrerequisites(executionID string) ([]OperatorPrerequisite, error)
+	OperatorQuestion(executionID string, version int64) (*string, error)
+	OperatorEvents(executionID string, after []any, limit int) ([]OperatorEvent, error)
+	MusterWriters() ([]map[string]any, error)
+	LatestObservationTime(executionID string) (*string, error)
+	RecordObservation(executionID, url, head, digest string, version int64, stamp, payload string) (bool, error)
+	HasObservedHead(executionID, head string) (bool, error)
+	HasLocalChecks(executionID, head string) (bool, error)
+	RecordLocalChecks(executionID, head string, version int64, stamp, failures string) (bool, error)
+	WriterReworkOutstanding(executionID string) (bool, error)
+	ReconcilerHeartbeat(runnerID, now string) error
+	RetireReconciler(runnerID string) (bool, error)
+	DeploymentRetirements(repositoryID string, name *string) ([]DeploymentRetirement, error)
+	Repository(id string) (Repository, error)
+	Register(id, remote, now string) error
+	Repositories() ([]Repository, error)
+	Receipt(scope, key string) (Receipt, error)
+	SaveReceipt(scope, key, digest, response string) error
+	Item(id string) (Item, error)
+	InsertItem(item Item) error
+	CurrentExecution(id string) (Execution, error)
+	InsertExecution(id, itemID, state, now, repository string, priority int, readySince int64, previousID *string) error
+	Links(itemID string) ([]Link, error)
+	InsertLink(itemID string, link Link) error
+	Cycle(upstream, itemID string) (bool, error)
+	LatestReply(executionID string) (*Reply, error)
+	Writer(tokenDigest string) (Writer, error)
+	InsertDraft(executionID, revision, markdown string) error
+	DraftExists(executionID, revision string) (bool, error)
+	PreviousMergedPR(itemID, executionID, url string) (bool, error)
+	ReworkCounts(executionID, findings string) (int64, int64, error)
+	ScoutConfiguration() (ScoutConfiguration, error)
+	LatestScoutPass() (*ScoutPass, error)
+	OpenScoutPass() (*ScoutPass, error)
+	ScoutPass(id string) (*ScoutPass, error)
+	ConfigureScout(enabled bool, cadence int64, author string, authorID int64, repositories, now string, preservePass bool) error
+	ScoutSourceCounts(repositories string) (map[string]int64, error)
+	InsertScoutPass(id string, revision int64, now string) error
+	ExpiredScoutPage(id string) error
+	ClaimScoutPage(id, claimID, captainID, lease string) error
+	ScoutSource(repositoryID string, number int64) (*ScoutSource, error)
+	ScoutIntakeItem(key, repositoryID string) (*string, error)
+	HistoricalIssueItems(repositoryID, url string) ([]HistoricalIssueItem, error)
+	RecordScoutSource(source ScoutSource) error
+	CompleteScoutPage(id string, repositoryIndex, page int64, counts, state string, completedAt *string) error
+	ScoutApprovalDuringPass(startedAt string) (bool, error)
+	ScoutDueAt(due string) error
+	ScoutFailure(id, kind string, status *int64, retry string) error
+	ScoutDecision(repositoryID string, number int64, fingerprint, decision, now string) error
+	ScoutNeedsOwner(repositories string, limit int) ([]map[string]any, error)
+	ReplaceLinks(itemID string, links []Link) error
+	SteerItem(itemID, request string, executionID string, version int64, state, now string, priority int) error
+	UsageRecord(writerID string) (*UsageRecord, error)
+	SaveUsage(writerID string, sequence int64, observedAt string, snapshot, failure *string) error
+	UsageProjection(itemID string) ([]UsageProjectionRow, error)
+	WriterRecord(id string) (WriterRecord, error)
+	WriterByNonce(nonce string) (*WriterRecord, error)
+	OpenWriterRecord(executionID string) (*WriterRecord, error)
+	InsertWriter(w WriterRecord) error
+	RequestBuilding(writerID, now string) error
+	GrantBuilding(writerID string) error
+	RelinquishBuilding(writerID string) error
+	SetHandoff(executionID string, head *string) error
+	Handoff(executionID string) (*string, error)
+	SetWriterAttempt(writerID string, attemptID *string) error
+	InsertAttempt(id, executionID, stage, now string) error
+	EndAttempt(id, now string) error
+	OpenAttempt(executionID string) (*string, error)
+	AttemptActive(id string) (bool, error)
+	CurrentAttemptStage(writerID, executionID, attemptID string) (string, error)
+	AttemptStage(id string) (string, error)
+	Progress(writerID, now string, note *string) error
+	EndWriter(writerID, now, reason string) error
+	HistoryEventDetails(executionID string, version int64, event string) (*string, error)
+	LatestUsage(writerID string) (*LatestUsage, error)
+	DispatchSettings() (DispatchSettings, error)
+	FirstRework(nowMS int64) (*string, error)
+	ActiveWriters() ([]WriterRecord, error)
+	ConfirmWriter(writerID, owner, state, now string, sessionID, sessionURL *string, confirming, abandon, stateReported bool) error
+	UpdateDispatch(paused *bool, maxWriters, maxBuilding *int64) error
+}
+
+// OperatorFilter contains validated, optional values; the backend owns all
+// matching expressions and parameter binding, including literal text/PR search.
+type OperatorFilter struct {
+	Repository, Label, Status, Stage, Outcome, ClosedAfter, Query *string
+}
