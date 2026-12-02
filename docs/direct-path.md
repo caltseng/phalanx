@@ -454,7 +454,16 @@ the exact current ended writer/session and delivered primary PR observation bind
 HEAD, including a registered non-default branch. The deterministic item path, ownership ref,
 approved origin, Git common directory, registration and backlink remain mandatory; live preparation
 and replacement still require the deterministic branch. A newer writer or execution, changed
-delivery binding or mismatched HEAD blocks this completed check.
+delivery binding or mismatched HEAD blocks this completed check, with one narrow alternative:
+the current completed `checked_in`/ready execution's verified actual merge commit may establish
+whole-tree equality for a later HEAD on that same registered branch. Git's immutable complete
+tree IDs must match with replacement objects disabled, the exact merge must remain on the
+freshly fetched registered origin target, and every local commit must still be pushed.
+Matching patches, filenames, ancestry alone or an arbitrary current-main tree do not qualify.
+Missing merge objects/evidence fail closed; this does not rewrite the delivered PR head,
+candidate, merge identity or receipts, and does not apply to active, draft or ready-only work.
+The client rechecks the current execution, ended writer/session, archive record, registered
+remote, exact HEAD and all local/remote preservation checks before returning success.
 If origin confirms the branch is absent,
 it instead freshly fetches the item's target branch (or configured base branch) and requires every
 local commit to be on that origin base. Report-only writers need not push a branch. Tracked or
@@ -462,7 +471,7 @@ staged changes, untracked non-ignored files, hidden index changes, in-progress G
 unavailable Git evidence all prevent archival. Gitignored build output does not block archival.
 Rebase activity is identified by `rebase-merge` or `rebase-apply` state directories, not
 `REBASE_HEAD` alone: Git can retain that file after a successful rebase. The check leaves
-all Git state untouched.
+the worktree contents and local branch/ownership refs untouched (remote-tracking refs are fetched).
 Nothing is discarded or reset. For a helper or Captain
 with a Git worktree use `--worktree`; use `--no-worktree` only after runtime inspection confirms
 there is no Git worktree or persistent work that archival would remove. `can_archive: true` is

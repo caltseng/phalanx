@@ -534,6 +534,10 @@ def _completed_archive_revision(api, item, current, session_id, base, remote):
     writer = latest.get("writer") or {}
     if (latest["id"] != execution["id"] or latest["item_id"] != item["id"]
             or latest["repository_id"] != item["repository_id"]
+            or latest["version"] != execution["version"]
+            or any(latest.get(key) != state.get(key) for key in ("stage", "status", "target", "publication_mode"))
+            or latest.get("primary_pr_url") != state.get("primary_pr")
+            or latest.get("target_branch") != item.get("target_branch")
             or writer.get("id") != writers[0]["id"]
             or writer.get("session_id") != session_id or writer.get("state") != "ended"
             or writer.get("ended_at") != writers[0]["ended_at"]):
@@ -551,7 +555,49 @@ def _completed_archive_revision(api, item, current, session_id, base, remote):
             or pr.get("base_ref") != base
             or not pr.get("head_ref")):
         raise WorkspaceError("Cannot verify the completed primary PR branch and delivered head")
-    return pr["head_ref"], revision["head"]
+    return pr["head_ref"], revision["head"], output["merge_commit"]
+
+
+def _archive_local_revision(path):
+    if workspace_status(path):
+        raise WorkspaceError(f"Worktree has local changes or untracked files: {path}")
+    entries = git(path, "ls-files", "-v", "-z")
+    if any(not entry.startswith("H ") for entry in entries.split("\0") if entry):
+        raise WorkspaceError(f"Index entries can hide local changes: {path}")
+    git_dir = Path(git(path, "rev-parse", "--absolute-git-dir").strip())
+    # Git can retain REBASE_HEAD after a successful rebase; its state directories are authoritative.
+    if any((git_dir / name).exists() for name in (
+            "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD",
+            "rebase-merge", "rebase-apply", "sequencer", "BISECT_START")):
+        raise WorkspaceError(f"Worktree has an in-progress Git operation: {path}")
+    branch = git(path, "symbolic-ref", "--short", "HEAD").strip()
+    git(path, "check-ref-format", f"refs/heads/{branch}")
+    head = git(path, "--no-replace-objects", "rev-parse", "--verify", "HEAD^{commit}").strip()
+    return branch, head
+
+
+def _archive_preservation(path, fallback_branch, *, merge_commit=None, target_branch=None):
+    revision = _archive_local_revision(path)
+    branch = revision[0]
+    if not git(path, "ls-remote", "--heads", "origin", f"refs/heads/{branch}").strip():
+        if not fallback_branch:
+            raise WorkspaceError(f"Origin branch {branch} is absent; use --item to identify its base")
+        branch = fallback_branch
+        git(path, "check-ref-format", f"refs/heads/{branch}")
+    ref = f"refs/remotes/origin/{branch}"
+    git(path, "fetch", "--quiet", "origin", f"+refs/heads/{branch}:{ref}")
+    unpushed = git(path, "--no-replace-objects", "rev-list", "HEAD", "--not", ref).strip()
+    if unpushed:
+        raise WorkspaceError(f"Worktree has commits not pushed to origin/{branch}: {path}")
+    if merge_commit is not None:
+        git(path, "check-ref-format", f"refs/heads/{target_branch}")
+        target = f"refs/remotes/origin/{target_branch}"
+        if target != ref:
+            git(path, "fetch", "--quiet", "origin", f"+refs/heads/{target_branch}:{target}")
+        if git(path, "--no-replace-objects", "rev-list", merge_commit, "--not", target).strip():
+            raise WorkspaceError("Completed merge is not preserved on the registered origin target")
+    if _archive_local_revision(path) != revision:
+        raise WorkspaceError("Worktree changed during archive preservation checks")
 
 
 def archive_check(api, config, charter, session_id, reported_by, *, item_id=None, worktree=None,
@@ -583,7 +629,8 @@ def archive_check(api, config, charter, session_id, reported_by, *, item_id=None
             if state["status"] == "completed" and state["stage"] == "delivery" and state["target"] == "checked_in":
                 base = item.get("target_branch") or mapping["base_branch"]
                 completed = _completed_archive_revision(api, item, current, session_id, base, remote)
-                workspace = manager.inspect_completed(item_id, branch=completed[0], head=completed[1])
+                workspace = manager.inspect_completed(
+                    item_id, branch=completed[0], head=completed[1], merge_commit=completed[2])
             else:
                 workspace = manager.inspect(item_id)
             worktree = workspace.path
@@ -591,40 +638,23 @@ def archive_check(api, config, charter, session_id, reported_by, *, item_id=None
             raise WorkspaceError("Identify the session's worktree, or explicitly pass --no-worktree")
         if worktree:
             path = Path(worktree)
-            if workspace_status(path):
-                raise WorkspaceError(f"Worktree has local changes or untracked files: {path}")
-            entries = git(path, "ls-files", "-v", "-z")
-            if any(not entry.startswith("H ") for entry in entries.split("\0") if entry):
-                raise WorkspaceError(f"Index entries can hide local changes: {path}")
-            git_dir = Path(git(path, "rev-parse", "--absolute-git-dir").strip())
-            # Git can retain REBASE_HEAD after a successful rebase; its state directories are authoritative.
-            if any((git_dir / name).exists() for name in (
-                    "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD",
-                    "rebase-merge", "rebase-apply", "sequencer", "BISECT_START")):
-                raise WorkspaceError(f"Worktree has an in-progress Git operation: {path}")
-            branch = git(path, "symbolic-ref", "--short", "HEAD").strip()
-            git(path, "check-ref-format", f"refs/heads/{branch}")
-            if not git(path, "ls-remote", "--heads", "origin", f"refs/heads/{branch}").strip():
-                if not item_id:
-                    raise WorkspaceError(f"Origin branch {branch} is absent; use --item to identify its base")
-                branch = item.get("target_branch") or mapping["base_branch"]
-                git(path, "check-ref-format", f"refs/heads/{branch}")
-            ref = f"refs/remotes/origin/{branch}"
-            git(path, "fetch", "--quiet", "origin", f"+refs/heads/{branch}:{ref}")
-            unpushed = git(path, "--no-replace-objects", "rev-list", "HEAD", "--not", ref).strip()
-            if unpushed:
-                raise WorkspaceError(f"Worktree has commits not pushed to origin/{branch}: {path}")
+            fallback = (item.get("target_branch") or mapping["base_branch"]) if item_id else None
+            merge = completed[2] if completed is not None and workspace.head != completed[1] else None
+            _archive_preservation(path, fallback, merge_commit=merge,
+                                  target_branch=base if completed is not None else None)
             if completed is not None:
                 fresh = api("/v1/session-archives?" + urlencode({"session_id": session_id}))
                 fresh_item = api(f"/v1/items/{_q(item_id)}")
                 _repositories.cache_clear()
-                if (fresh["record"] and fresh["record"]["outcome"] in ("archived", "refused")
+                if (fresh["record"] != record
                         or fresh_item["execution"] != item["execution"]
                         or fresh["writers"] != current["writers"]
                         or _repository_remote(api, repository) != remote
                         or _completed_archive_revision(api, fresh_item, fresh, session_id, base, remote) != completed):
                     raise WorkspaceError("Completed archive binding changed during preservation checks")
-                if manager.inspect_completed(item_id, branch=completed[0], head=completed[1]).dirty:
+                _archive_preservation(path, fallback, merge_commit=merge, target_branch=base)
+                if manager.inspect_completed(
+                        item_id, branch=completed[0], head=completed[1], merge_commit=completed[2]) != workspace:
                     raise WorkspaceError("Worktree changed during completed preservation checks")
     except WorkspaceError as error:
         record = archive_result(api, session_id, "blocked", str(error), reported_by)
