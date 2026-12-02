@@ -354,6 +354,8 @@ class CharterTest(unittest.TestCase):
         for clause in ("test-set identity", "remaining numeric miss", "no redundant approval",
                        "current owner", "historical instructions", "service/control upgrades",
                        "Needs-you", "resume trigger",
+                       "Offer concrete options and a proposed `--default`",
+                       "Environment/tooling blockers are the Captain's to resolve",
                        "Omit `--attempt` during attempt-free delivery external waits",
                        "Aspirational timing/percentage misses are not failed safety/SLO/resource contracts"):
             self.assertIn(clause, text)
@@ -1263,6 +1265,9 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
                 "Resolve routine decisions/cleared prerequisites",
                 "server admission is authoritative",
                 "Healthy waits need no per-wake commits or arbitrary SLA",
+                "Resolve environment/tooling/routing blockers yourself",
+                "`waiting_since` over 24 hours needs a resolving `shift action` or one owner "
+                "notification per question version with a proposed default",
                 "concrete reason, responsible actor and resume trigger",
                 "charter revision; stage evidence",
                 "Instructions apply when read", "## Resource hygiene and stale previews",
