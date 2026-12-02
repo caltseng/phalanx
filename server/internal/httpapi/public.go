@@ -32,7 +32,7 @@ func (h *Handler) serveOperatorShell(w http.ResponseWriter, r *http.Request, q *
 		issues = contract.ValidateBoardIdentifier(q.route.executionID, "execution_id")
 	}
 	if len(issues) > 0 {
-		writeJSON(w, 422, map[string]any{"detail": issues})
+		writeValidationError(w, issues)
 		return
 	}
 	h.serveAsset(w, r, true)

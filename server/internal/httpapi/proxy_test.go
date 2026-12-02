@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestProxySchemeRetainsUvicornPeerTrustAndHeaderSemantics(t *testing.T) {
+func TestProxySchemePeerTrustAndHeaderSemantics(t *testing.T) {
 	for _, test := range []struct {
 		name, trust, peer string
 		proto             []string

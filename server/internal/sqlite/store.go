@@ -284,7 +284,7 @@ func (s *Store) readTransaction(ctx context.Context, perform func(*Tx) error) (r
 	return err
 }
 
-// Health deliberately mirrors Python's un-gated read-only PRAGMA probe.
+// Health is a deliberately un-gated read-only PRAGMA probe.
 func (s *Store) Health(ctx context.Context) (result error) {
 	defer func() { result = storageError(result) }()
 	conn, close, err := s.connection(ctx, "ro")

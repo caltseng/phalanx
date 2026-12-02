@@ -67,10 +67,8 @@ HTTP framing, connection handling and header limits use Go's `net/http` defaults
 with a 10-second request-header timeout and a 5-second keep-alive idle timeout.
 Routes match their documented paths exactly; alternate trailing-slash paths
 return 404 rather than redirecting. Request bodies are decoded as JSON without
-echoing non-JSON input, and header values are not transcoded to Latin-1.
-Application responses use native typed values and are encoded once. Keyed
-mutations store those encoded bytes and replay them verbatim, including receipts
-created by earlier versions; request-digest canonicalization remains unchanged.
+echoing non-JSON input. Application responses use native typed values and are
+encoded once. Keyed mutations store those encoded bytes and replay them verbatim.
 
 ## Local PostgreSQL
 
@@ -149,8 +147,7 @@ bodies, preserving path/header/body issue ordering. Contract text validators
 reference package-scoped compiled patterns with their original public spelling.
 
 Application/HTTP code uses only the typed storage contract, never SQL or driver
-errors. SQLite retains its existing schema, ownership, admission and connection
-behavior. PostgreSQL invariants are in its
+errors. PostgreSQL invariants are in its
 [schema and runtime contract](internal/postgres/README.md).
 
 Keep provider calls and native-session work outside database transactions.

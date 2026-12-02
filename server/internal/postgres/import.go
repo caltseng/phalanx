@@ -17,11 +17,11 @@ import (
 	"time"
 
 	"github.com/caltseng/phalanx/server/internal/instancelock"
-	_ "modernc.org/sqlite"
+	"github.com/caltseng/phalanx/server/internal/sqlite"
 )
 
 // Exact sqlite_schema identity, including indexes, checks and triggers. The
-// canonical Python initializer and Go fixture are checked against this digest.
+// Go SQLite fixture is checked against this digest.
 const sourceSchema26 = "0dcb83756493575e32e7c2daa6aa08bdcf3ec05373a8bb488b07578a1a27e507"
 
 var logicalTables = strings.Fields(`attempts captain_actions captains dependency_audit
@@ -335,18 +335,18 @@ func importSQLite(ctx context.Context, db *sql.DB, source, revision string, afte
 		sourcePath = "/" + sourcePath
 	}
 	uri := url.URL{Scheme: "file", Path: sourcePath, RawQuery: "mode=ro"}
-	sqlite, err := sql.Open("sqlite", uri.String())
+	sourceDB, err := sql.Open("sqlite", uri.String())
 	if err != nil {
 		return result, errors.New("cannot open SQLite source read-only")
 	}
-	defer sqlite.Close()
-	sqlite.SetMaxOpenConns(1)
-	src, err := sqlite.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	defer sourceDB.Close()
+	sourceDB.SetMaxOpenConns(1)
+	src, err := sourceDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return result, errors.New("cannot begin consistent SQLite source snapshot")
 	}
 	defer src.Rollback()
-	for pragma, expected := range map[string]int{"application_id": 0x50484c58, "user_version": 26} {
+	for pragma, expected := range map[string]int{"application_id": sqlite.ApplicationID, "user_version": sqlite.SchemaVersion} {
 		var actual int
 		if err := src.QueryRowContext(ctx, "PRAGMA "+pragma).Scan(&actual); err != nil || actual != expected {
 			return result, errors.New("import requires a Phalanx schema26 SQLite source")

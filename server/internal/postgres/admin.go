@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/caltseng/phalanx/server/internal/sqlite"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -195,7 +196,7 @@ func checkServer(ctx context.Context, tx queryer) error {
 }
 
 func inspect(ctx context.Context, tx queryer, set []migration) (Version, error) {
-	result := Version{Backend: "postgres", SQLite: 26}
+	result := Version{Backend: "postgres", SQLite: sqlite.SchemaVersion}
 	// One round trip reads the recovery fence beside the ledger; a missing
 	// ledger fails with undefined_table and an empty one is refused below.
 	rows, err := tx.QueryContext(ctx, `SELECT to_regclass('public.phalanx_restore_fence') IS NOT NULL, version, name, checksum

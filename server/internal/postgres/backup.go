@@ -66,6 +66,8 @@ func sequenceHeads(ctx context.Context, tx *sql.Tx) (map[string]SequenceHead, er
 	return result, nil
 }
 
+var postgres17Version = regexp.MustCompile(`\(PostgreSQL\) 17\.[0-9]+`)
+
 func checkedTool(ctx context.Context, directory, name string) (string, error) {
 	if !filepath.IsAbs(directory) {
 		return "", errors.New("select an absolute reviewed PHALANX_PG_BIN directory")
@@ -75,7 +77,7 @@ func checkedTool(ctx context.Context, directory, name string) (string, error) {
 	}
 	path := filepath.Join(directory, name)
 	output, err := osexec.CommandContext(ctx, path, "--version").Output()
-	if err != nil || !regexp.MustCompile(`\(PostgreSQL\) 17\.[0-9]+`).Match(output) {
+	if err != nil || !postgres17Version.Match(output) {
 		return "", errors.New("compatible PostgreSQL 17 pg_dump/pg_restore tooling is required")
 	}
 	return path, nil

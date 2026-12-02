@@ -17,7 +17,7 @@ func resolveHome(path string) (string, error) {
 		if err == nil {
 			return appendHomeSuffix(resolved, suffix), nil
 		}
-		// Python's non-strict Windows resolution also follows dangling
+		// Non-strict Windows resolution also follows dangling
 		// reparse points, retaining the target's literal casing/DOS aliases
 		// rather than canonicalizing its existing ancestors a second time.
 		linked := false

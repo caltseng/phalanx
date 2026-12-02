@@ -10,7 +10,7 @@ import (
 
 type proxySchemeKey struct{}
 
-// ProxyHeaders matches Uvicorn's explicitly configured peer trust, not forwarded
+// ProxyHeaders trusts only explicitly configured peers, not forwarded
 // client/host claims. Forwarding headers remain visible to the local-board refusal.
 func ProxyHeaders(next http.Handler, trustedHosts string) http.Handler {
 	hosts := strings.Split(trustedHosts, ",")
@@ -33,7 +33,7 @@ func ProxyHeaders(next http.Handler, trustedHosts string) http.Handler {
 		}
 		values := r.Header.Values("X-Forwarded-Proto")
 		if trusted && len(values) > 0 {
-			// Uvicorn uses the last occurrence, strips whitespace, and accepts
+			// Use the last occurrence, strip whitespace, and accept
 			// only these exact lower-case values (including ws/wss on HTTP).
 			value := strings.TrimSpace(values[len(values)-1])
 			switch value {

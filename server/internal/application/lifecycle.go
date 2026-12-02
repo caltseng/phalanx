@@ -356,7 +356,7 @@ func (a *App) FinalizeAttempt(ctx context.Context, executionID string) (*storage
 			return err
 		}
 		result = &row
-		// Python's existing job due times use wall time, independently of
+		// Job due times use wall time, independently of
 		// lifecycle timestamp/ID injection in disposable adapters.
 		now := a.Clock().Unix()
 		job, err := tx.DueFinalization(executionID, now)
