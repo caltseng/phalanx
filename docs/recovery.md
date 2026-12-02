@@ -113,3 +113,33 @@ Restart with the recorded service entrypoint/supervisor and restored path. Do no
 a second API process alongside a deployment-managed server. Python HTTP is removed
 from current packages; rollback uses a verified previous Go package. See
 [deployment and recovery boundaries](architecture.md#deployment-and-recovery-boundaries).
+
+## PostgreSQL offline recovery (conversion preview)
+
+Use the [PG-04 offline procedure](postgresql-conversion.md#pg-04-offline-administration-and-executable-rehearsal)
+with an explicitly selected, SHA-256-verified native admin binary, PostgreSQL 17
+tools and privately configured `PHALANX_POSTGRES_DSN`; unset `PHALANX_DB`.
+SQLite is still the default when `PHALANX_STORAGE` is unset. Conflicting
+backend configuration, missing tooling and incompatible backup ledgers fail
+without fallback. These commands do not change runners or service configuration.
+
+Stop all processes using the selected PostgreSQL database before offline backup
+or restore. Backup writes a **new private directory**, containing `database.dump`
+and a sanitized version/checksum/logical-digest manifest. Restore accepts only a
+trusted matching artifact into a **new empty dedicated database**; adjacent
+checksums detect corruption, not provenance or permission to execute an
+untrusted PostgreSQL archive. Keep independent backup provenance/hash evidence.
+Do not initialize the destination before restore.
+
+Failed or interrupted restore leaves a durable `public.phalanx_restore_fence`.
+The Go runtime refuses a fenced database, even if its migration ledger exists.
+Never delete that fence to recover: correct the reported cause and restore into
+another new disposable destination. A tool failure or logical mismatch is not
+a verified restore. Inspect unknown COMMIT outcomes offline with the same binary.
+Verify health, authenticated state, exact receipts and the post-backup/restart
+boundary before any separately authorized service adoption.
+
+Reopening the original SQLite file recovers **only its original state**. It
+cannot roll back later PostgreSQL writes. Use the current-data PostgreSQL backup
+and verified restore for those writes; no reverse migration or production
+cutover is implemented or authorized here.

@@ -74,7 +74,7 @@ created by earlier versions; request-digest canonicalization remains unchanged.
 ## PostgreSQL conversion preview
 
 The separate `cmd/phalanx-postgres` command implements explicit PostgreSQL 17
-`initialize`, `migrate` and `version` operations with pinned pgx/database-sql,
+`initialize`, `migrate`, `version`, `import-sqlite`, `backup` and `restore` operations with pinned pgx/database-sql,
 checksummed migrations, lossless byte storage and transactional advisory locking.
 See its [schema/admin reference](internal/postgres/README.md) for private DSN
 selection, nonempty/partial refusal, least-privilege roles, the exhaustive
@@ -92,8 +92,10 @@ is rechecked inside every transaction under a pre-BEGIN shared session lock.
 Connections with uncertain COMMIT/rollback/unlock are discarded.
 
 The admin command does not start HTTP or replace canonical Python SQLite
-administration. Verified package/Python admin dispatch waits for PG-04;
-container/listener work is PG-05 and integrated supported-operation acceptance
+administration. Python offline admin explicitly selects the backend and verifies
+the selected native admin executable's SHA-256 and pinned build identity.
+See the [disposable import/recovery procedure](../docs/postgresql-conversion.md#pg-04-offline-administration-and-executable-rehearsal).
+Container/listener work is PG-05 and integrated supported-operation acceptance
 is PG-07. No supervisor, runner, live store or service is changed by selecting
 this preview in a disposable test process.
 

@@ -4,15 +4,18 @@ PG-02 owns the physical PostgreSQL 17 schema and explicit administration.
 PG-03 adds the complete typed query adapter and explicit Go HTTP selection.
 SQLite remains the default supported local backend; PostgreSQL is a
 **conversion preview pending PG-07**, not deployed support.
-Python verified-executable dispatch/import/backup belongs to PG-04, packaged local
+PG-04 adds Python verified-executable dispatch, atomic schema26 import and checked
+backup/restore; see the [offline procedure](../../../docs/postgresql-conversion.md#pg-04-offline-administration-and-executable-rehearsal).
+Packaged local
 containers to PG-05, and integrated supported-operation acceptance to PG-07.
 This directory is not a second application state machine.
 
 ## Explicit native command
 
 Build `go -C server build -o <private-output> ./cmd/phalanx-postgres`.
-Run that exact reviewed binary with one argument: `initialize`, `migrate` or
-`version`. All require an explicit `PHALANX_POSTGRES_DSN` URL. For example, on
+Run that exact reviewed binary with `initialize`, `migrate`, `version`,
+`import-sqlite SOURCE`, `backup NEW_DIRECTORY` or `restore BACKUP_DIRECTORY`.
+All require an explicit `PHALANX_POSTGRES_DSN` URL. For example, on
 an **already prepared, disposable local PostgreSQL 17 database**, set the URL
 privately to `postgres://<user>:<password>@127.0.0.1:<port>/<database>?sslmode=disable`.
 Do not put credentials in command arguments, screenshots, tracked files or logs.
@@ -31,7 +34,8 @@ JSON reports backend, physical migration version, logical SQLite schema26 and
 compatibility, never server/user/database identity.
 
 Each invocation caps itself at **two physical connections**, with a four-second
-connection timeout, a thirty-second total operation deadline and two-second
+connection timeout, a thirty-second schema-operation deadline (thirty minutes
+for explicit import/backup/restore) and two-second
 DDL lock timeout. `initialize` requires a dedicated empty UTF-8 PostgreSQL 17
 database: foreign objects in any non-system schema, user types/functions/
 extensions, an existing `phalanx` schema, and repeat initialization are refused.
@@ -105,6 +109,7 @@ owner, grant:
 GRANT USAGE ON SCHEMA phalanx TO runtime_role;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA phalanx TO runtime_role;
 REVOKE INSERT, UPDATE, DELETE ON phalanx.schema_migrations FROM runtime_role;
+REVOKE INSERT, UPDATE, DELETE ON phalanx.import_receipt FROM runtime_role;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA phalanx TO runtime_role;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA phalanx TO runtime_role;
 ```
@@ -252,6 +257,9 @@ peer-safe dependency startup/half-batch recovery. Migration 2 appends the
 lossless ASCII-only `ascii_lower(bytea)` helper used by literal search and URL
 matching; migration 1 remains unchanged. Apply migration 2 explicitly with the
 native admin tool before opening a PG-02 database with this runtime.
+PG-04 appends migration 3 for the completed import receipt and runtime recovery
+fence check. Explicitly apply the full current ledger with `migrate` before
+opening an older preview database; startup never upgrades it.
 
 `tests/test_postgres_http.py` uses two independent **actual Go server processes**
 and unchanged Python HTTP clients on one disposable database. It covers

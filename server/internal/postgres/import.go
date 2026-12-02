@@ -1,0 +1,555 @@
+package postgres
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"hash"
+	"net/url"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/caltseng/phalanx/server/internal/instancelock"
+	_ "modernc.org/sqlite"
+)
+
+// Exact sqlite_schema identity, including indexes, checks and triggers. The
+// canonical Python initializer and Go fixture are checked against this digest.
+const sourceSchema26 = "0dcb83756493575e32e7c2daa6aa08bdcf3ec05373a8bb488b07578a1a27e507"
+
+var logicalTables = strings.Fields(`attempts captain_actions captains dependency_audit
+	dependency_refresh_jobs dispatch_settings executions flags github_observations
+	issue_scout_decisions issue_scout_passes issue_scout_settings issue_sources item_titles
+	local_check_results operator_change operator_pr operator_progress reconciler_heartbeats
+	report_drafts report_finalizations reports repositories request_receipts session_archives
+	transition_history work_dependencies work_items writer_usage writers`)
+
+type TableDigest struct {
+	Rows   int64  `json:"rows"`
+	SHA256 string `json:"sha256"`
+}
+
+type Manifest struct {
+	Format            string                 `json:"format"`
+	Verified          bool                   `json:"verified"`
+	SourceSchema      string                 `json:"source_schema"`
+	SourceFingerprint string                 `json:"source_fingerprint"`
+	ToolRevision      string                 `json:"tool_revision"`
+	Migrations        map[string]string      `json:"migrations"`
+	Tables            map[string]TableDigest `json:"tables"`
+	TargetTables      map[string]TableDigest `json:"target_tables"`
+	Discrepancies     []string               `json:"discrepancies"`
+}
+
+type sourceColumn struct {
+	name   string
+	kind   string
+	hidden int
+}
+
+type sourceTable struct {
+	name    string
+	columns []sourceColumn
+	rowid   bool
+}
+
+func quoted(name string) string { return `"` + strings.ReplaceAll(name, `"`, `""`) + `"` }
+
+func hashField(h hash.Hash, body []byte) {
+	var size [8]byte
+	binary.BigEndian.PutUint64(size[:], uint64(len(body)))
+	h.Write(size[:])
+	h.Write(body)
+}
+
+func schemaIdentity(ctx context.Context, tx *sql.Tx) (string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT type,name,tbl_name,sql FROM sqlite_schema
+		WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name`)
+	if err != nil {
+		return "", errors.New("cannot inspect SQLite schema")
+	}
+	defer rows.Close()
+	h := sha256.New()
+	for rows.Next() {
+		var kind, name, table, ddl string
+		if err := rows.Scan(&kind, &name, &table, &ddl); err != nil {
+			return "", errors.New("cannot decode SQLite schema")
+		}
+		for _, value := range []string{kind, name, table, ddl} {
+			hashField(h, []byte(value))
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil)), rows.Err()
+}
+
+func sourceInventory(ctx context.Context, tx *sql.Tx) ([]sourceTable, error) {
+	var result []sourceTable
+	for _, name := range logicalTables {
+		var ddl string
+		if err := tx.QueryRowContext(ctx, "SELECT sql FROM sqlite_schema WHERE type='table' AND name=?", name).Scan(&ddl); err != nil {
+			return nil, errors.New("schema26 source table missing")
+		}
+		table := sourceTable{name: name, rowid: !strings.Contains(ddl, "WITHOUT ROWID")}
+		rows, err := tx.QueryContext(ctx, "PRAGMA table_xinfo("+quoted(name)+")")
+		if err != nil {
+			return nil, errors.New("cannot inspect source columns")
+		}
+		for rows.Next() {
+			var cid, notnull, pk int
+			var defaultValue any
+			var col sourceColumn
+			if err := rows.Scan(&cid, &col.name, &col.kind, &notnull, &defaultValue, &pk, &col.hidden); err != nil {
+				rows.Close()
+				return nil, errors.New("cannot decode source columns")
+			}
+			table.columns = append(table.columns, col)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, errors.New("cannot read source columns")
+		}
+		result = append(result, table)
+	}
+	return result, nil
+}
+
+func tableQuery(table sourceTable, postgres bool) string {
+	var columns, order []string
+	if table.rowid {
+		identity := "rowid"
+		if postgres {
+			identity = "insertion_order"
+		}
+		columns = append(columns, identity)
+		order = append(order, identity)
+	}
+	for _, column := range table.columns {
+		columns = append(columns, quoted(column.name))
+		if !table.rowid {
+			order = append(order, quoted(column.name))
+		}
+	}
+	prefix := ""
+	if postgres {
+		prefix = "phalanx."
+	}
+	return "SELECT " + strings.Join(columns, ",") + " FROM " + prefix + quoted(table.name) + " ORDER BY " + strings.Join(order, ",")
+}
+
+func canonicalValue(value any, numeric bool) (any, error) {
+	if value == nil {
+		return nil, nil
+	}
+	if numeric {
+		if number, ok := value.(int64); ok {
+			return number, nil
+		}
+		return nil, errors.New("schema26 integer column contains a non-integer")
+	}
+	switch value := value.(type) {
+	case string:
+		return []byte(value), nil
+	case []byte:
+		return value, nil
+	case int64:
+		return []byte(strconv.FormatInt(value, 10)), nil
+	case float64:
+		return []byte(strconv.FormatFloat(value, 'g', -1, 64)), nil
+	case bool:
+		return []byte(strconv.FormatBool(value)), nil
+	case time.Time:
+		return []byte(value.UTC().Format(time.RFC3339Nano)), nil
+	default:
+		return nil, errors.New("unsupported schema26 storage class")
+	}
+}
+
+func scanLogical(ctx context.Context, tx *sql.Tx, table sourceTable, pg bool, visit func([]any) error) (TableDigest, error) {
+	result := TableDigest{}
+	rows, err := tx.QueryContext(ctx, tableQuery(table, pg))
+	if err != nil {
+		return result, fmt.Errorf("cannot read logical table %s", table.name)
+	}
+	defer rows.Close()
+	h := sha256.New()
+	for rows.Next() {
+		count := len(table.columns)
+		if table.rowid {
+			count++
+		}
+		values, pointers := make([]any, count), make([]any, count)
+		for i := range values {
+			pointers[i] = &values[i]
+		}
+		if err := rows.Scan(pointers...); err != nil {
+			return result, fmt.Errorf("cannot decode logical table %s", table.name)
+		}
+		for i := range values {
+			numeric := table.rowid && i == 0
+			col := i
+			if table.rowid {
+				col--
+			}
+			if col >= 0 {
+				numeric = table.columns[col].kind == "INTEGER"
+			}
+			value, err := canonicalValue(values[i], numeric)
+			if err != nil {
+				return result, fmt.Errorf("%s: %w", table.name, err)
+			}
+			if table.name == "operator_pr" && col >= 0 {
+				value = projectionValue(table.columns[col].name, value)
+			}
+			values[i] = value
+			switch value := value.(type) {
+			case nil:
+				h.Write([]byte{0})
+			case int64:
+				h.Write([]byte{1})
+				hashField(h, []byte(strconv.FormatInt(value, 10)))
+			case []byte:
+				h.Write([]byte{2})
+				hashField(h, value)
+			}
+		}
+		if visit != nil {
+			if err := visit(values); err != nil {
+				return result, err
+			}
+		}
+		result.Rows++
+	}
+	if err := rows.Err(); err != nil {
+		return result, fmt.Errorf("cannot finish logical table %s", table.name)
+	}
+	result.SHA256 = hex.EncodeToString(h.Sum(nil))
+	return result, nil
+}
+
+func projectionValue(column string, value any) any {
+	body, ok := value.([]byte)
+	if !ok {
+		return value
+	}
+	switch column {
+	case "draft", "merged":
+		switch string(body) {
+		case "true":
+			return []byte("1")
+		case "false":
+			return []byte("0")
+		}
+	case "number", "additions", "deletions", "duplicate_count":
+		if number, err := strconv.ParseInt(string(body), 10, 64); err == nil {
+			return []byte(strconv.FormatInt(number, 10))
+		}
+		if number, err := strconv.ParseFloat(string(body), 64); err == nil || errors.Is(err, strconv.ErrRange) {
+			return []byte(strconv.FormatFloat(number, 'g', -1, 64))
+		}
+	}
+	return value
+}
+
+func verifyProjections(ctx context.Context, tx *sql.Tx, tables []sourceTable) error {
+	var invalid bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM phalanx.executions e
+		LEFT JOIN phalanx.operator_progress p ON e.id=p.execution_id
+		WHERE p.execution_id IS NULL OR p.revision_round<1)`).Scan(&invalid); err != nil {
+		return Diagnostic("validate imported progress coverage", err)
+	}
+	if invalid {
+		return errors.New("source progress projection is incomplete or invalid")
+	}
+	var projection sourceTable
+	for _, table := range tables {
+		if table.name == "operator_pr" {
+			projection = table
+			projection.rowid = false
+		}
+	}
+	original, err := scanLogical(ctx, tx, projection, true, nil)
+	if err != nil {
+		return err
+	}
+	// Rebuild using the real production projection trigger, compare its full
+	// logical contents, then retain the source's exact historical rowids.
+	if _, err := tx.ExecContext(ctx, `SAVEPOINT verify_projection;
+		DELETE FROM phalanx.operator_pr;
+		ALTER TABLE phalanx.github_observations ENABLE TRIGGER operator_pr_update;
+		UPDATE phalanx.github_observations SET last_observed_at=last_observed_at`); err != nil {
+		return Diagnostic("rebuild imported PR projection", err)
+	}
+	rebuilt, err := scanLogical(ctx, tx, projection, true, nil)
+	if err != nil {
+		return err
+	}
+	if original != rebuilt {
+		return errors.New("source PR projection differs from authoritative observations")
+	}
+	if _, err := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT verify_projection; RELEASE SAVEPOINT verify_projection"); err != nil {
+		return Diagnostic("retain verified historical projection order", err)
+	}
+	return nil
+}
+
+func noPeerSessions(ctx context.Context, tx *sql.Tx) error {
+	var peers int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity
+		WHERE datname=current_database() AND pid<>pg_backend_pid()`).Scan(&peers); err != nil {
+		return Diagnostic("inspect offline target exclusion", err)
+	}
+	if peers != 0 {
+		return errors.New("offline administration refused: target has other connections; stop all target services first")
+	}
+	return nil
+}
+
+// ImportSQLite creates the complete target and its receipt in ONE transaction.
+// The source lock and read snapshot remain held through target verification/commit.
+func ImportSQLite(ctx context.Context, db *sql.DB, source, revision string) (Manifest, error) {
+	return importSQLite(ctx, db, source, revision, nil)
+}
+
+func importSQLite(ctx context.Context, db *sql.DB, source, revision string, afterTable func(string) error) (Manifest, error) {
+	result := Manifest{Format: "phalanx-sqlite26-import-v1", ToolRevision: revision,
+		Tables: map[string]TableDigest{}, TargetTables: map[string]TableDigest{},
+		Migrations: map[string]string{}, Discrepancies: []string{}}
+	if !filepath.IsAbs(source) {
+		return result, errors.New("import requires an absolute existing SQLite source")
+	}
+	owner, err := instancelock.Acquire(source)
+	if err != nil {
+		return result, errors.New("cannot acquire sole SQLite source service ownership")
+	}
+	defer owner.Close()
+	sourcePath := filepath.ToSlash(source)
+	if len(sourcePath) > 1 && sourcePath[1] == ':' {
+		sourcePath = "/" + sourcePath
+	}
+	uri := url.URL{Scheme: "file", Path: sourcePath, RawQuery: "mode=ro"}
+	sqlite, err := sql.Open("sqlite", uri.String())
+	if err != nil {
+		return result, errors.New("cannot open SQLite source read-only")
+	}
+	defer sqlite.Close()
+	sqlite.SetMaxOpenConns(1)
+	src, err := sqlite.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return result, errors.New("cannot begin consistent SQLite source snapshot")
+	}
+	defer src.Rollback()
+	for pragma, expected := range map[string]int{"application_id": 0x50484c58, "user_version": 26} {
+		var actual int
+		if err := src.QueryRowContext(ctx, "PRAGMA "+pragma).Scan(&actual); err != nil || actual != expected {
+			return result, errors.New("import requires a Phalanx schema26 SQLite source")
+		}
+	}
+	var integrity string
+	if err := src.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&integrity); err != nil || integrity != "ok" {
+		return result, errors.New("SQLite source integrity check failed")
+	}
+	fks, err := src.QueryContext(ctx, "PRAGMA foreign_key_check")
+	if err != nil {
+		return result, errors.New("cannot validate SQLite foreign keys")
+	}
+	invalid := fks.Next()
+	err = fks.Err()
+	fks.Close()
+	if invalid || err != nil {
+		return result, errors.New("SQLite source foreign key check failed")
+	}
+	result.SourceSchema, err = schemaIdentity(ctx, src)
+	if err != nil || result.SourceSchema != sourceSchema26 {
+		return result, errors.New("SQLite schema26 DDL identity mismatch; no compatible import mapping")
+	}
+	tables, err := sourceInventory(ctx, src)
+	if err != nil {
+		return result, err
+	}
+	fingerprint := sha256.New()
+	hashField(fingerprint, []byte(result.SourceSchema))
+	for _, table := range tables {
+		digest, err := scanLogical(ctx, src, table, false, nil)
+		if err != nil {
+			return result, err
+		}
+		result.Tables[table.name] = digest
+		hashField(fingerprint, []byte(table.name))
+		hashField(fingerprint, []byte(fmt.Sprintf("%d:%s", digest.Rows, digest.SHA256)))
+	}
+	result.SourceFingerprint = hex.EncodeToString(fingerprint.Sum(nil))
+	target, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return result, Diagnostic("begin PostgreSQL import", err)
+	}
+	defer target.Rollback()
+	if err := lock(ctx, target, true); err != nil {
+		return result, err
+	}
+	if err := noPeerSessions(ctx, target); err != nil {
+		return result, err
+	}
+	var receiptExists bool
+	if err := target.QueryRowContext(ctx, "SELECT to_regclass('phalanx.import_receipt') IS NOT NULL").Scan(&receiptExists); err != nil {
+		return result, Diagnostic("inspect import receipt", err)
+	}
+	if receiptExists {
+		if _, err := administer(ctx, target, "version"); err != nil {
+			return result, err
+		}
+		var previous string
+		var raw []byte
+		err := target.QueryRowContext(ctx, "SELECT source_fingerprint,manifest FROM phalanx.import_receipt WHERE id=1").Scan(&previous, &raw)
+		if err == nil && previous == result.SourceFingerprint {
+			if err := json.Unmarshal(raw, &result); err != nil {
+				return result, errors.New("stored import receipt is invalid")
+			}
+			return result, nil
+		}
+		return result, errors.New("import refused: nonempty target or changed source; use a new empty database")
+	}
+	if _, err := administer(ctx, target, "initialize"); err != nil {
+		return result, err
+	}
+	set, _ := migrationSet()
+	for _, migration := range set {
+		result.Migrations[migration.name] = migration.checksum
+	}
+	// Defer FKs, but keep CHECK/unique/outcome/bucket triggers active. Suppress
+	// only derived side effects; historical progress/counters are source data.
+	var constraints [][2]string
+	rows, err := target.QueryContext(ctx, `SELECT c.relname,k.conname FROM pg_constraint k
+		JOIN pg_class c ON c.oid=k.conrelid JOIN pg_namespace n ON n.oid=c.relnamespace
+		WHERE n.nspname='phalanx' AND k.contype='f'`)
+	if err != nil {
+		return result, Diagnostic("inspect import foreign keys", err)
+	}
+	for rows.Next() {
+		var pair [2]string
+		if err := rows.Scan(&pair[0], &pair[1]); err != nil {
+			rows.Close()
+			return result, Diagnostic("decode import foreign keys", err)
+		}
+		constraints = append(constraints, pair)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return result, Diagnostic("read import foreign keys", err)
+	}
+	for _, pair := range constraints {
+		if _, err := target.ExecContext(ctx, "ALTER TABLE phalanx."+quoted(pair[0])+" ALTER CONSTRAINT "+quoted(pair[1])+" DEFERRABLE INITIALLY DEFERRED"); err != nil {
+			return result, Diagnostic("defer import foreign keys", err)
+		}
+	}
+	for _, table := range tables {
+		if _, err := target.ExecContext(ctx, "ALTER TABLE phalanx."+quoted(table.name)+" DISABLE TRIGGER USER"); err != nil {
+			return result, Diagnostic("suspend import projection triggers", err)
+		}
+	}
+	// Re-enable all invariant triggers before inserting unrestricted data.
+	for _, item := range [][2]string{{"repositories", "repositories_remote_unique"}, {"github_observations", "github_observations_key_unique"}, {"executions", "execution_outcome"}} {
+		if _, err := target.ExecContext(ctx, "ALTER TABLE phalanx."+quoted(item[0])+" ENABLE TRIGGER "+quoted(item[1])); err != nil {
+			return result, Diagnostic("enable import invariant trigger", err)
+		}
+	}
+	for _, table := range tables {
+		if _, err := target.ExecContext(ctx, "DELETE FROM phalanx."+quoted(table.name)); err != nil {
+			return result, Diagnostic("remove new target seed", err)
+		}
+		var columns, placeholders []string
+		if table.rowid {
+			columns = append(columns, "insertion_order")
+		}
+		for _, column := range table.columns {
+			if column.hidden == 0 && !(table.name == "executions" && column.name == "outcome") {
+				columns = append(columns, quoted(column.name))
+			}
+		}
+		for i := range columns {
+			placeholders = append(placeholders, fmt.Sprintf("$%d", i+1))
+		}
+		insert := "INSERT INTO phalanx." + quoted(table.name) + "(" + strings.Join(columns, ",") + ") VALUES (" + strings.Join(placeholders, ",") + ")"
+		_, err := scanLogical(ctx, src, table, false, func(values []any) error {
+			var args []any
+			offset := 0
+			if table.rowid {
+				args = append(args, values[0])
+				offset = 1
+			}
+			for i, column := range table.columns {
+				if column.hidden == 0 && !(table.name == "executions" && column.name == "outcome") {
+					args = append(args, values[i+offset])
+				}
+			}
+			_, err := target.ExecContext(ctx, insert, args...)
+			return Diagnostic("import table "+table.name, err)
+		})
+		if err != nil {
+			return result, err
+		}
+		if afterTable != nil {
+			if err := afterTable(table.name); err != nil {
+				return result, err
+			}
+		}
+	}
+	if _, err := target.ExecContext(ctx, "SET CONSTRAINTS ALL IMMEDIATE"); err != nil {
+		return result, Diagnostic("validate imported foreign keys", err)
+	}
+	if err := verifyProjections(ctx, target, tables); err != nil {
+		return result, err
+	}
+	for _, pair := range constraints {
+		if _, err := target.ExecContext(ctx, "ALTER TABLE phalanx."+quoted(pair[0])+" ALTER CONSTRAINT "+quoted(pair[1])+" NOT DEFERRABLE"); err != nil {
+			return result, Diagnostic("restore foreign key contract", err)
+		}
+	}
+	for _, table := range tables {
+		if _, err := target.ExecContext(ctx, "ALTER TABLE phalanx."+quoted(table.name)+" ENABLE TRIGGER USER"); err != nil {
+			return result, Diagnostic("restore import triggers", err)
+		}
+		if table.rowid {
+			// Identity sequences are transactional DDL here: failed imports leave
+			// neither schema nor sequence state behind.
+			var next int64
+			if err := target.QueryRowContext(ctx, "SELECT greatest(coalesce(max(insertion_order),0),0)+1 FROM phalanx."+quoted(table.name)).Scan(&next); err != nil {
+				return result, Diagnostic("inspect imported order", err)
+			}
+			if _, err := target.ExecContext(ctx, "ALTER TABLE phalanx."+quoted(table.name)+" ALTER COLUMN insertion_order RESTART WITH "+strconv.FormatInt(next, 10)); err != nil {
+				return result, Diagnostic("advance imported sequence", err)
+			}
+		}
+		digest, err := scanLogical(ctx, target, table, true, nil)
+		if err != nil {
+			return result, err
+		}
+		result.TargetTables[table.name] = digest
+		if digest != result.Tables[table.name] {
+			result.Discrepancies = append(result.Discrepancies, table.name)
+		}
+	}
+	if len(result.Discrepancies) != 0 {
+		return result, errors.New("import verification failed: logical table digests differ; transaction rolled back")
+	}
+	result.Verified = true
+	raw, err := json.Marshal(result)
+	if err != nil {
+		return result, errors.New("cannot encode sanitized import manifest")
+	}
+	if _, err := target.ExecContext(ctx, "INSERT INTO phalanx.import_receipt VALUES (1,$1,$2)", result.SourceFingerprint, raw); err != nil {
+		return result, Diagnostic("record exact-source import receipt", err)
+	}
+	if err := target.Commit(); err != nil {
+		return result, errors.New("import COMMIT outcome unknown; retry exact unchanged source to reconcile its receipt")
+	}
+	return result, nil
+}
