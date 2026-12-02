@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -70,13 +71,17 @@ func fixture(t *testing.T) (*sql.DB, string) {
 		}
 		t.Skip("real PostgreSQL fixture requires explicit PHALANX_TEST_POSTGRES_DSN")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	control, err := OpenAdmin(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { control.Close() })
+	var fsync string
+	if err := control.QueryRowContext(ctx, "SHOW fsync").Scan(&fsync); err != nil || fsync != "on" {
+		t.Fatal("PostgreSQL acceptance requires production fsync", Diagnostic("inspect durability", err))
+	}
 	name := fmt.Sprintf("phalanx_pg02_test_%d", time.Now().UnixNano())
 	if _, err := control.ExecContext(ctx, `CREATE DATABASE "`+name+`" TEMPLATE template0 ENCODING 'UTF8'`); err != nil {
 		t.Fatal(Diagnostic("create disposable test database", err))
@@ -282,6 +287,22 @@ func TestPostgresConnectionLossRollsBackMigration(t *testing.T) {
 	if err := tx.Commit(); err == nil {
 		t.Fatal("interrupted migration reported commit success")
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for {
+		var gone bool
+		if err := db.QueryRowContext(ctx, "SELECT NOT EXISTS(SELECT FROM pg_stat_activity WHERE pid=$1)", pid).Scan(&gone); err != nil {
+			t.Fatal(Diagnostic("wait for interrupted backend cleanup", err))
+		}
+		if gone {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("interrupted backend did not finish cleanup")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
 	// A new administrator must find an entirely empty, initializable database.
 	initialize(t, db)
 }
@@ -353,6 +374,7 @@ func TestPostgresLosslessAndProjections(t *testing.T) {
 		{`{"unrelated\u0000":"x","label":"value\u0000"}`, "label", "value\x00"},
 		{`{"label":"first","label":"second"}`, "label", "first"},
 		{`{"ignored":[{"value":"[},\""}],"label":[1,null,{"a":"b"}]}`, "label", `[1,null,{"a":"b"}]`},
+		{`{"label": { "a" : 1, "b" : "\u0061", "space" : " x " }}`, "label", `{"a":1,"b":"\u0061","space":" x "}`},
 		{`{"label":null}`, "label", ""},
 		{`{}`, "label", ""},
 		{`{"label":"\\u0000"}`, "label", `\u0000`},
@@ -368,6 +390,12 @@ func TestPostgresLosslessAndProjections(t *testing.T) {
 	}
 	exec(t, db, `UPDATE phalanx.executions SET state_json=$1, updated_at=$2 WHERE id=$3`,
 		[]byte(`{"stage":"publication","status":"running","wait":{"reason":"x\u0000😀"},"final_output":null}`), []byte("later"), []byte("e"))
+	exec(t, db, `UPDATE phalanx.executions SET state_json=$1, updated_at=$2 WHERE id=$3`,
+		[]byte(`{"stage":"publication","status":"running","wait": { "reason" : "x\u0000😀" },"final_output":null}`), []byte("whitespace-only"), []byte("e"))
+	var unchangedWait []byte
+	if err := db.QueryRow("SELECT wait_since FROM phalanx.operator_progress").Scan(&unchangedWait); err != nil || string(unchangedWait) != "later" {
+		t.Fatal("JSON whitespace advanced wait progress", Diagnostic("read progress", err))
+	}
 	exec(t, db, `UPDATE phalanx.executions SET state_json=$1, updated_at=$2 WHERE id=$3`,
 		[]byte(`{"stage":"development","status":"queued","wait":null,"final_output":null}`), []byte("last"), []byte("e"))
 	var rounds, ready int64
@@ -445,32 +473,32 @@ func TestPostgresConstraints(t *testing.T) {
 		if (id == "a") != (err == nil) {
 			t.Fatalf("one open attempt: %v", err)
 		}
-		exec(t, db, `INSERT INTO phalanx.captains(id,session_ref,charter_revision,state,created_at,heartbeat_at)
+	}
+	exec(t, db, `INSERT INTO phalanx.captains(id,session_ref,charter_revision,state,created_at,heartbeat_at)
 			VALUES ($1,$1,$1,$2,$3,$3)`, []byte("c"), []byte("active"), []byte("same"))
-		for _, id := range []string{"w1", "w2"} {
-			_, err := db.Exec(`INSERT INTO phalanx.writers(id,execution_id,item_id,captain_id,runtime,nonce,token_digest,state,created_at)
+	for _, id := range []string{"w1", "w2"} {
+		_, err := db.Exec(`INSERT INTO phalanx.writers(id,execution_id,item_id,captain_id,runtime,nonce,token_digest,state,created_at)
 				VALUES ($1,$2,$3,$4,$5,$1,$1,$6,$7)`, []byte(id), []byte("e"), []byte("i"), []byte("c"),
-				[]byte("test"), []byte("launching"), []byte("same"))
-			if (id == "w1") != (err == nil) {
-				t.Fatalf("one open writer: %v", Diagnostic("insert", err))
-			}
+			[]byte("test"), []byte("launching"), []byte("same"))
+		if (id == "w1") != (err == nil) {
+			t.Fatalf("one open writer: %v", Diagnostic("insert", err))
 		}
-		for _, id := range []string{"s1", "s2"} {
-			_, err := db.Exec(`INSERT INTO phalanx.issue_scout_passes(id,revision,state,repository_index,page,started_at)
+	}
+	for _, id := range []string{"s1", "s2"} {
+		_, err := db.Exec(`INSERT INTO phalanx.issue_scout_passes(id,revision,state,repository_index,page,started_at)
 				VALUES ($1,1,$2,0,1,$3)`, []byte(id), []byte("running"), []byte("same"))
-			if (id == "s1") != (err == nil) {
-				t.Fatalf("one active scout: %v", Diagnostic("insert", err))
-			}
+		if (id == "s1") != (err == nil) {
+			t.Fatalf("one active scout: %v", Diagnostic("insert", err))
 		}
-		for _, value := range []string{"", " ", "\x00not-visible-to-sqlite-length", "nul\x00inside", "😀"} {
-			_, source := testdb.New(t)
-			var want, got bool
-			if err := source.QueryRow("SELECT length(trim(?)) > 0", value).Scan(&want); err != nil {
-				t.Fatal(err)
-			}
-			if err := db.QueryRow("SELECT phalanx.nonblank($1)", []byte(value)).Scan(&got); err != nil || want != got {
-				t.Fatalf("source nonblank check differs: %v/%v %v", want, got, err)
-			}
+	}
+	for _, value := range []string{"", " ", "\x00not-visible-to-sqlite-length", "nul\x00inside", "😀"} {
+		_, source := testdb.New(t)
+		var want, got bool
+		if err := source.QueryRow("SELECT length(trim(?)) > 0", value).Scan(&want); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.QueryRow("SELECT phalanx.nonblank($1)", []byte(value)).Scan(&got); err != nil || want != got {
+			t.Fatalf("source nonblank check differs: %v/%v %v", want, got, err)
 		}
 	}
 }
@@ -492,6 +520,114 @@ func TestPostgresObservationProjection(t *testing.T) {
 	exec(t, db, "UPDATE phalanx.github_observations SET last_observed_at=$1 WHERE pr_url=$2", []byte("z"), []byte("b"))
 	if err := db.QueryRow("SELECT url FROM phalanx.operator_pr").Scan(&got); err != nil || string(got) != "b" {
 		t.Fatalf("projection update lost: %q %v", got, err)
+	}
+}
+
+func TestPostgresLargeIndexedStringsAndCollisions(t *testing.T) {
+	db, _ := fixture(t)
+	initialize(t, db)
+	// Deliberately force digest collisions before inserting any indexed values.
+	exec(t, db, `CREATE OR REPLACE FUNCTION phalanx.uniqueness_digest(bytea) RETURNS bytea
+		LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE RETURN decode(repeat('00',32),'hex')`)
+	seedExecution(t, db)
+	random := make([]byte, 8000)
+	if _, err := rand.Read(random); err != nil {
+		t.Fatal(err)
+	}
+	large := hex.EncodeToString(random)
+	other := "z" + large[1:]
+	for _, entry := range []struct{ id, remote string }{{"long1", large}, {"long2", other}} {
+		exec(t, db, `INSERT INTO phalanx.repositories(id,remote,created_at) VALUES ($1,$2,$3)`,
+			[]byte(entry.id), []byte(entry.remote), []byte("same"))
+	}
+	var actual []byte
+	if err := db.QueryRow("SELECT remote FROM phalanx.repositories WHERE id=$1", []byte("long1")).Scan(&actual); err != nil || string(actual) != large {
+		t.Fatal("large remote was truncated or rejected", Diagnostic("read", err))
+	}
+	isState := func(err error, states ...string) bool {
+		var pgerr *pgconn.PgError
+		if !errors.As(err, &pgerr) {
+			return false
+		}
+		for _, state := range states {
+			if pgerr.Code == state {
+				return true
+			}
+		}
+		return false
+	}
+	if _, err := db.Exec(`INSERT INTO phalanx.repositories(id,remote,created_at) VALUES ($1,$2,$3)`,
+		[]byte("duplicate"), []byte(large), []byte("same")); !isState(err, "23505") {
+		t.Fatal("duplicate long remote accepted", Diagnostic("insert", err))
+	}
+	if _, err := db.Exec(`UPDATE phalanx.repositories SET remote=$1 WHERE id=$2`,
+		[]byte(large), []byte("long2")); !isState(err, "23505") {
+		t.Fatal("duplicate long remote update accepted", Diagnostic("update", err))
+	}
+	longURL := "https://github.com/" + large + "/repo/pull/1"
+	insertObservation := `INSERT INTO phalanx.github_observations
+		(execution_id,pr_url,head_sha,digest,version,observed_at,last_observed_at,observation_json)
+		VALUES ($1,$2,$3,$4,1,$5,$5,$6)`
+	for _, digest := range []string{"d1", "d2"} {
+		exec(t, db, insertObservation, []byte("e"), []byte(longURL), []byte("head"), []byte(digest), []byte("same"),
+			[]byte(`{"pr":{"url":"`+longURL+`"}}`))
+	}
+	if _, err := db.Exec(insertObservation, []byte("e"), []byte(longURL), []byte("head"), []byte("d1"), []byte("same"),
+		[]byte(`{}`)); !isState(err, "23505") {
+		t.Fatal("duplicate long observation key accepted", Diagnostic("insert", err))
+	}
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for _, id := range []string{"race1", "race2"} {
+		go func(id string) {
+			<-start
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			_, err := db.ExecContext(ctx, `INSERT INTO phalanx.repositories(id,remote,created_at) VALUES ($1,$2,$3)`,
+				[]byte(id), []byte("race"+large), []byte("same"))
+			results <- err
+		}(id)
+	}
+	close(start)
+	success, conflict := 0, 0
+	for range 2 {
+		err := <-results
+		if err == nil {
+			success++
+		} else if isState(err, "23505") {
+			conflict++
+		} else {
+			t.Fatal(Diagnostic("race uniqueness", err))
+		}
+	}
+	if success != 1 || conflict != 1 {
+		t.Fatalf("uniqueness race produced successes=%d conflicts=%d", success, conflict)
+	}
+	first, err := db.BeginTx(context.Background(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Rollback()
+	stale, err := db.BeginTx(context.Background(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stale.Rollback()
+	for _, tx := range []*sql.Tx{first, stale} {
+		if _, err := tx.Exec("SELECT count(*) FROM phalanx.repositories"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := first.Exec(`INSERT INTO phalanx.repositories(id,remote,created_at) VALUES ($1,$2,$3)`,
+		[]byte("rr1"), []byte("repeatable"+large), []byte("same")); err != nil {
+		t.Fatal(Diagnostic("first repeatable-read writer", err))
+	}
+	if err := first.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stale.Exec(`INSERT INTO phalanx.repositories(id,remote,created_at) VALUES ($1,$2,$3)`,
+		[]byte("rr2"), []byte("repeatable"+large), []byte("same")); !isState(err, "40001", "23505") {
+		t.Fatal("stale snapshot bypassed exact uniqueness", Diagnostic("stale write", err))
 	}
 }
 

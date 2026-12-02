@@ -111,7 +111,8 @@ No role/credential provisioning command is included.
 [`001_schema26.sql`](migrations/001_schema26.sql) is the field-by-field map:
 **every named source column exists under the identical table/column name and
 logical order**. `TestPostgresSchemaInventory` compares all 30 source tables,
-all named/hidden generated columns in ordinal order, and all explicit indexes
+all named/hidden generated columns/types in ordinal order, rowid identities,
+FK/CHECK counts, and all explicit indexes
 against the canonical Go SQLite fixture; that fixture is checked against Python
 canonical initialization by the existing suite.
 
@@ -123,6 +124,23 @@ Go queries must bind/scan `[]byte` and convert UTF-8 bytes to/from Go strings,
 not cast unrestricted bytea through PostgreSQL text. Bytea lexicographic
 comparison preserves UTF-8/BINARY identifier/timestamp ordering. Search/filter
 semantics require the PG-03 typed adapter, not PostgreSQL locale defaults.
+
+PostgreSQL B-tree entries cannot hold arbitrary incompressible 16,000-character
+remotes or unbounded validated PR URLs. Therefore repository-remote uniqueness
+and the observation composite logical key use **bounded digest indexes plus
+exact byte comparisons**, not full-value B-trees or UNIQUE(hash).
+`uniqueness_buckets` is additional physical index-support metadata, not domain
+state or an import source table. BEFORE triggers write/toggle a bucket row
+before comparing complete original values. Equal hashes serialize; distinct
+values with a hash collision remain allowed. The bucket-row write also fences
+stale REPEATABLE READ snapshots with serialization failure rather than admitting
+duplicates. Deletes participate; empty buckets may remain as harmless metadata.
+These triggers return SQLSTATE 23505 on exact duplicates. PG-03 must translate
+the corresponding SQLite upsert operations under its serialized mutation
+transaction instead of targeting a nonexistent full-value B-tree ON CONFLICT
+key. Import keeps these triggers enabled or rebuilds/validates their buckets
+transactionally before admitting writes. No source FK references either
+replaced logical unique key.
 
 Every declared SQLite INTEGER maps to **bigint**, including milliseconds,
 nanosecond scheduling, counters, revisions, issue numbers and Boolean 0/1
@@ -170,7 +188,10 @@ PostgreSQL path functions reject escaped NUL even for json results. The small
 validated-token navigator `json_raw` locates object members without that
 de-escaping; `json_string_bytes` decodes JSON escapes/surrogate pairs directly
 to UTF-8 bytea, including zero bytes. Duplicate object members use the first
-match, matching SQLite projections. It does not redefine or rewrite payload
+match, matching SQLite projections. Object/array projections compact only
+structural whitespace, matching SQLite without changing string escapes or
+numeric spelling; whitespace-only state updates do not advance wait progress.
+It does not redefine or rewrite payload
 bytes/canonical request digests. Literal `\\u0000` remains distinct from NUL.
 Only fixed object paths used by schema projections are supported; this is not
 a general query language or an application JSON implementation.
@@ -185,8 +206,10 @@ Source trigger effects stay inside their mutation transaction:
 | Thirty `operator_change_<table>_<event>` triggers | Same ten source tables/events, row-level invalidation; rolled-back mutations cannot persist a token. |
 | `operator_change_item_titles` | AFTER INSERT invalidation; no UPDATE/DELETE behavior added. |
 
-All source explicit indexes/partial predicates, inline unique constraints/FKs/
-checks and four seeds are in migration 1. Operator tokens remain opaque uppercase
+All source explicit indexes/partial predicates, logical unique keys/FKs/checks
+and four seeds are in migration 1; the two unbounded unique keys use the exact
+collision-safe implementation above. Nonblank checks retain SQLite's existing
+length-before-first-NUL behavior without altering any stored bytes. Operator tokens remain opaque uppercase
 hex UUID values, with no crypto extension or superuser requirement. Receipt,
 title and removal immutability remains enforced by application operations as in
 SQLite; do not invent destructive maintenance SQL.
@@ -203,8 +226,11 @@ nor schema administrator needs those cluster-level test permissions.
 Set `PHALANX_REQUIRE_POSTGRES_TESTS=1` to fail rather than skip without the DSN,
 then run `go -C server test -count=1 -v ./internal/postgres ./cmd/phalanx-postgres`
 through the prepared repository checks environment. Tests cover the complete
-column/index inventory, foreign/partial/repeat refusal, unknown version/checksum
+column/type/order/index/FK/check inventory, foreign/partial/repeat refusal, unknown version/checksum
 drift, concurrent migrator refusal, transactional DDL rollback, NUL/Unicode/
 numeric spelling/null/absent/exact receipts, equal timestamps, projection/
-progress invalidation, constraints and nonsuperuser admin/runtime separation.
+progress invalidation, constraints, large incompressible indexed strings,
+forced hash collisions/concurrent/stale-snapshot uniqueness and nonsuperuser
+admin/runtime separation. Backend termination verifies server-side rollback
+and waits for the terminated session's cleanup before retrying initialization.
 This is not the PG-06 multi-process HTTP/fault suite or PG-07 adoption evidence.
