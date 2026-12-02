@@ -168,9 +168,12 @@ UTF-8 bytes, preserve the original request digest and response, and keep histori
 canonicalization in `internal/contract`. JSON documents may be stored as raw text
 with validation; JSON query projections must not redefine canonical bytes.
 PostgreSQL text/JSONB cannot represent every SQLite/user string (notably decoded
-U+0000). Use lossless byte storage/codec for unrestricted payload/string fields
-where necessary and decode projections in Go instead of rejecting previously
-accepted input or stripping characters. Add fixtures for escaped NUL, Unicode,
+U+0000). The HTTP boundary now rejects decoded U+0000 in JSON keys and values
+with 422 for both backends; a literal `\\u0000` remains valid. Migration 4 stores
+JSON as exact text and uses native JSON projections instead of a byte parser.
+Non-JSON byte fields and historical receipt bytes remain unchanged; migration
+must fail transactionally rather than strip incompatible existing values.
+Add fixtures for NUL rejection, literal escapes, Unicode,
 large numbers, empty/null/absent values, equal timestamps and receipt whitespace.
 The schema/query item must inventory type/collation/JSON/trigger differences
 explicitly and prove they preserve observable behavior.

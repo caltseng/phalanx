@@ -75,7 +75,7 @@ func (tx *Tx) InsertExecution(id, itemID, state, now, repository string, priorit
 	if previousID != nil {
 		event = "rerun"
 	}
-	_, err = tx.conn.ExecContext(tx.ctx, `INSERT INTO transition_history (execution_id,version,attempt_id,event,details_json,state_json,created_at) VALUES (?, 1, NULL, ?, `+tx.text("{}")+`, ?, ?)`, id, event, state, now)
+	_, err = tx.conn.ExecContext(tx.ctx, `INSERT INTO transition_history (execution_id,version,attempt_id,event,details_json,state_json,created_at) VALUES (?, 1, NULL, ?, '{}', ?, ?)`, id, event, state, now)
 	return err
 }
 

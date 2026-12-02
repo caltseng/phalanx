@@ -39,6 +39,14 @@ WRITE_LOCK = 0x50484C5800000002
 
 
 class PostgresHTTPTest(WriterFixture, PostgresFixture, unittest.TestCase):
+    def test_decoded_nul_is_rejected_without_writing(self):
+        for field in ({"goal": "before\u0000after"}, {"extra": [{"key\u0000": "value"}]}):
+            payload = {"repository_id": "repo", "goal": "Valid", **field}
+            status, response = self.wire(0, "/v1/items", payload, key="nul")
+            self.assertEqual(status, 422, response)
+            self.assertIn(b"U+0000", response)
+        self.assertEqual(self.sql("SELECT count(*) FROM phalanx.work_items"), "0")
+
     def setUp(self):
         super().setUp()
         self.evidence = {}
@@ -223,7 +231,7 @@ class PostgresHTTPTest(WriterFixture, PostgresFixture, unittest.TestCase):
         self.assertIn("commit outcome unknown",
                       (self.root / "process-0.log").read_text(encoding="utf-8").lower())
         self.assertEqual(self.sql("SELECT count(*) FROM phalanx.work_items"), "1")
-        stored = self.sql("SELECT encode(response_json,'hex') FROM phalanx.request_receipts "
+        stored = self.sql("SELECT encode(convert_to(response_json,'UTF8'),'hex') FROM phalanx.request_receipts "
                           "WHERE idempotency_key=phalanx.bytes('lost-commit-ack')")
         # A second transaction is frozen at the actual COMMIT tag, before
         # PostgreSQL acknowledges it or the Go process can send any HTTP response.
@@ -279,7 +287,7 @@ class PostgresHTTPTest(WriterFixture, PostgresFixture, unittest.TestCase):
             self.assertTrue(all(code in {201, 500, 503} for code, _ in responses), responses)
             self.assertEqual(self.sql("SELECT count(*) FROM phalanx.work_items"), "1")
             self.assertEqual(self.sql("SELECT count(*) FROM phalanx.transition_history"), "1")
-            self.assertEqual(self.sql("SELECT encode(response_json,'hex') FROM phalanx.request_receipts "
+            self.assertEqual(self.sql("SELECT encode(convert_to(response_json,'UTF8'),'hex') FROM phalanx.request_receipts "
                 "WHERE idempotency_key=phalanx.bytes('database-restart')"), accepted[1].hex())
             return responses
 
@@ -346,7 +354,7 @@ class PostgresHTTPTest(WriterFixture, PostgresFixture, unittest.TestCase):
         binding = self.clients[0].call(self.route(item) + "/writer", self.registration(item, token))
         dependents = [self.item(f"Dependent {i}", dependencies=[
             {"upstream_id": item["id"], "milestone": "report"}]) for i in range(67)]
-        markdown = "# Recovery\u0000🚀\n"
+        markdown = "# Recovery 🚀\n"
         binding = self.submit(token, binding, report_markdown=markdown)
         binding = self.submit(token, binding, report_revision=digest(markdown))
         intent_key = 0x504708
@@ -377,7 +385,7 @@ class PostgresHTTPTest(WriterFixture, PostgresFixture, unittest.TestCase):
         self.start_pair()
         failures = self.until(lambda: self.sql("SELECT failures FROM phalanx.report_finalizations"),
                               lambda value: int(value) > 0, "Idle savepoint failure did not persist backoff")
-        receipt = self.sql("SELECT encode(response_json,'hex') FROM phalanx.request_receipts "
+        receipt = self.sql("SELECT encode(convert_to(response_json,'UTF8'),'hex') FROM phalanx.request_receipts "
                            "WHERE idempotency_key=phalanx.bytes('durable-intent')")
         self.kill_pair()
         persisted = self.sql("SELECT failures FROM phalanx.report_finalizations")
@@ -449,7 +457,7 @@ class PostgresHTTPTest(WriterFixture, PostgresFixture, unittest.TestCase):
         for repetition in range(20):
             with self.subTest(seed="pg06-fixed-order-v1", repetition=repetition):
                 self.restart_quiescent_pair()
-                payload = {"repository_id": "repo", "goal": f"Race {repetition}\u0000🚀",
+                payload = {"repository_id": "repo", "goal": f"Race {repetition} 🚀",
                            "target": "report"}
                 key = f"pg06-intake-{repetition}"
                 receipts = self.race("/v1/items", [payload, payload], key=key, controlled=True)
@@ -487,7 +495,7 @@ class PostgresHTTPTest(WriterFixture, PostgresFixture, unittest.TestCase):
                     (i, self.route(row) + "/writer", self.registration(row, token_urlsafe(32)),
                      {"token": RUNNER}) for i, row in enumerate(spare)])
                 self.assertEqual([code for code, _ in capacity], [409, 409])
-                markdown = f"# Race {repetition}\u0000🚀\n"
+                markdown = f"# Race {repetition} 🚀\n"
                 for evidence in ({"report_markdown": markdown}, {"report_revision": digest(markdown)},
                                  {"report_revision": digest(markdown)}):
                     result = {"attempt_id": binding["writer"]["attempt_id"],
@@ -496,7 +504,7 @@ class PostgresHTTPTest(WriterFixture, PostgresFixture, unittest.TestCase):
                     result_key = f"pg06-result-{repetition}-{binding['state']['stage']}"
                     results = self.race(route + "/result", [result, result],
                                         token=token, key=result_key, controlled=True)
-                    stored = self.sql("SELECT encode(response_json,'hex') FROM phalanx.request_receipts "
+                    stored = self.sql("SELECT encode(convert_to(response_json,'UTF8'),'hex') FROM phalanx.request_receipts "
                                       f"WHERE idempotency_key=phalanx.bytes('{result_key}')")
                     if result["stage"] == "report_storage":
                         self.assertEqual([code for code, _ in results], [200, 200], results)
@@ -533,7 +541,7 @@ class PostgresHTTPTest(WriterFixture, PostgresFixture, unittest.TestCase):
                 "reason": "Synthetic unlaunched race winner cleanup"})
 
     def test_owner_reply_steering_stop_and_historical_receipt_bytes(self):
-        payload = {"repository_id": "repo", "goal": "Historical\u0000🚀", "target": "report"}
+        payload = {"repository_id": "repo", "goal": "Historical 🚀", "target": "report"}
         code, raw = self.wire(0, "/v1/items", payload, key="historical")
         self.assertEqual(code, 201)
         item = json.loads(raw)
@@ -541,7 +549,7 @@ class PostgresHTTPTest(WriterFixture, PostgresFixture, unittest.TestCase):
                       .replace('"version": 1,', '"version": 1e0,') + "\n").encode()
         self.assertIn(b"1e0", historical)
         self.sql("UPDATE phalanx.request_receipts SET response_json="
-                 f"decode('{historical.hex()}','hex') WHERE idempotency_key=phalanx.bytes('historical')")
+                 f"convert_from(decode('{historical.hex()}','hex'),'UTF8') WHERE idempotency_key=phalanx.bytes('historical')")
         self.assertEqual(self.wire(1, "/v1/items", payload, key="historical"), (201, historical))
         route = self.route(item)
         steering = self.race_calls([
@@ -752,7 +760,7 @@ class PostgresHTTPTest(WriterFixture, PostgresFixture, unittest.TestCase):
             simulated_merge_releases_dependency=True)
 
     def test_two_process_receipts_capacity_fences_and_restart_finalization(self):
-        payload = {"repository_id": "repo", "goal": "Receipt\u0000🚀", "target": "report"}
+        payload = {"repository_id": "repo", "goal": "Receipt 🚀", "target": "report"}
         pair = self.race("/v1/items", [payload, payload], key="same-intake")
         self.assertEqual([code for code, _ in pair], [201, 201], pair)
         self.assertEqual(pair[0][1], pair[1][1])
@@ -820,7 +828,7 @@ class PostgresHTTPTest(WriterFixture, PostgresFixture, unittest.TestCase):
             {"writer_id": extra["writer"]["id"], "captain_id": self.captain["id"],
              "reason": "synthetic unlaunched writer cleanup"})
 
-        markdown = "# Durable\u0000🚀\n"
+        markdown = "# Durable 🚀\n"
         result = {"attempt_id": binding["writer"]["attempt_id"], "stage": "report_drafting",
                   "expected_version": binding["version"], "outcome": "succeeded",
                   "report_markdown": markdown}
@@ -879,7 +887,7 @@ class PostgresHTTPTest(WriterFixture, PostgresFixture, unittest.TestCase):
         # the immutable receipt always replays the committed phase-one bytes.
         status, final_bytes = self.wire(0, route + "/result", final, token=token, key="final-intent")
         self.assertEqual(status, 200, final_bytes)
-        self.assertEqual(self.sql("SELECT encode(response_json,'hex') FROM phalanx.request_receipts "
+        self.assertEqual(self.sql("SELECT encode(convert_to(response_json,'UTF8'),'hex') FROM phalanx.request_receipts "
                                   "WHERE idempotency_key=phalanx.bytes('final-intent')"), final_bytes.hex())
         for server in self.servers:
             self.stop_server(server)
@@ -893,7 +901,7 @@ class PostgresHTTPTest(WriterFixture, PostgresFixture, unittest.TestCase):
                          route + "/report")
         self.assertEqual(self.sql("SELECT count(*) FROM phalanx.reports"), "1")
         self.assertEqual(self.sql("SELECT count(*) FROM phalanx.report_finalizations"), "0")
-        self.assertEqual(self.sql("SELECT encode(response_json,'hex') FROM phalanx.request_receipts "
+        self.assertEqual(self.sql("SELECT encode(convert_to(response_json,'UTF8'),'hex') FROM phalanx.request_receipts "
                                   "WHERE idempotency_key=phalanx.bytes('final-intent')"), final_bytes.hex())
         code, report = self.wire(1, route + "/report")
         self.assertEqual(code, 200)

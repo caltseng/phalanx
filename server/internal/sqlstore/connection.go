@@ -45,18 +45,22 @@ func (tx *Tx) json(column string, path ...string) string {
 	if tx.conn.dialect == SQLite {
 		return "json_extract(" + column + ",'$." + strings.Join(path, ".") + "')"
 	}
-	return "json_bytes(" + column + ",'" + strings.Join(path, "','") + "')"
+	return "bytes(json_compact(" + column + "::json #> '{" + strings.Join(path, ",") + "}'))"
 }
 
 func (tx *Tx) aggregateText(function, column string) string {
-	return tx.sql(function+"("+column+")", "decode("+function+"(encode("+column+",'hex') COLLATE \"C\"),'hex')")
+	return tx.sql(function+"("+column+")", "bytes("+function+"(convert_from("+column+",'UTF8') COLLATE \"C\"))")
+}
+
+func (tx *Tx) lower(column string) string {
+	return tx.sql("lower("+column+")", "bytes(lower(convert_from("+column+",'UTF8') COLLATE \"C\"))")
 }
 
 func (tx *Tx) ordinal() string { return tx.sql("rowid", "insertion_order") }
 
 func (tx *Tx) jsonStrings() string {
 	return tx.sql("SELECT value FROM json_each(?)",
-		"SELECT json_string_bytes(value) FROM json_array_elements(json_document(?::bytea))")
+		"SELECT bytes(value) FROM json_array_elements_text(?::text::json)")
 }
 
 type connection struct {
