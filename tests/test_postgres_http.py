@@ -27,7 +27,7 @@ from phalanx.api_client import APIClient
 from phalanx.reconciler import Reconciler
 from phalanx.transitions import item_branch
 from cli_runner import run_cli
-from postgres_acceptance import require_postgres17
+from postgres_acceptance import import_recovery_evidence, require_postgres17
 from postgres_faults import CommitAckProxy
 from test_bootstrap import OWNER, RUNNER, ServerFixture, digest, git
 from test_reconciler import FakeGitHub, pull_request
@@ -39,6 +39,18 @@ WRITE_LOCK = 0x50484C5800000002
 
 
 class PostgresHarnessTest(unittest.TestCase):
+    def test_import_evidence_reassembles_native_frames(self):
+        test = "TestSQLiteImportAtomicReplayAndCurrentDataBackup"
+        events = [{"Test": test, "Output": chunk} for chunk in (
+            "    import_test.go:1: PG07_IM", 'PORT_RECOVERY {"tables":{"repo',
+            'sitories":{"rows":1,"sha256":"digest"}}}\n', "--- PASS\n")]
+        self.assertEqual(import_recovery_evidence(events),
+                         {"tables": {"repositories": {"rows": 1, "sha256": "digest"}}})
+
+    def test_missing_import_evidence_fails_closed(self):
+        with self.assertRaisesRegex(RuntimeError, "manifest missing"):
+            import_recovery_evidence([{"Test": "other", "Output": "PG07_IMPORT_RECOVERY {}\n"}])
+
     def test_packaged_postgres17_versions(self):
         for version in ("postgres (PostgreSQL) 17.12",
                         "postgres (PostgreSQL) 17.12 (Ubuntu 17.12-1.pgdg24.04+1)",

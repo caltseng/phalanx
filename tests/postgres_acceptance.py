@@ -25,6 +25,16 @@ def require_postgres17(version):
         raise RuntimeError("Real PostgreSQL 17 is required")
 
 
+def import_recovery_evidence(events):
+    output = "".join(event.get("Output", "") for event in events
+                     if event.get("Test") == "TestSQLiteImportAtomicReplayAndCurrentDataBackup")
+    marker = "PG07_IMPORT_RECOVERY "
+    for line in output.splitlines():
+        if marker in line:
+            return json.loads(line.split(marker, 1)[1])
+    raise RuntimeError("Required complete synthetic import/recovery manifest missing")
+
+
 class EvidenceResult(unittest.TextTestResult):
     def startTest(self, test):
         self.started = time.monotonic()
@@ -162,22 +172,20 @@ def main():
                 evidence["admin_sha256"] = sha256(admin.read_bytes()).hexdigest()
                 run([*go, "test", "-count=1", "-json", "./internal/postgres", "./cmd/phalanx-postgres"],
                     cwd=ROOT / "server", log="native.jsonl", check=False)
-                for line in (args.output / "native.jsonl").read_text(encoding="utf-8").splitlines():
-                    if line.startswith("{"):
-                        event = json.loads(line)
-                        marker = "PG07_IMPORT_RECOVERY "
-                        if marker in event.get("Output", ""):
-                            evidence["synthetic_import_recovery"] = json.loads(
-                                event["Output"].split(marker, 1)[1])
-                        if event.get("Action") in {"pass", "fail", "skip"} and event.get("Test"):
-                            evidence["native_tests"].append({
-                                key: event[key] for key in ("Package", "Test", "Action", "Elapsed")
-                                if key in event})
+                events = [json.loads(line) for line in
+                          (args.output / "native.jsonl").read_text(encoding="utf-8").splitlines()
+                          if line.startswith("{")]
+                for event in events:
+                    if event.get("Action") in {"pass", "fail", "skip"} and event.get("Test"):
+                        evidence["native_tests"].append({
+                            key: event[key] for key in ("Package", "Test", "Action", "Elapsed")
+                            if key in event})
                 if evidence["commands"][-1]["returncode"] or not evidence["native_tests"] or any(
                         row["Action"] != "pass" for row in evidence["native_tests"]):
                     evidence["native_outcome"] = "failed"
                     raise RuntimeError("Native required suite was empty, skipped or failed")
                 evidence["native_outcome"] = "passed"
+                evidence["synthetic_import_recovery"] = import_recovery_evidence(events)
                 previous = dict(os.environ)
                 try:
                     os.environ.clear()
