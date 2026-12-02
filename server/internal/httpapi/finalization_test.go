@@ -9,6 +9,7 @@ import (
 	"github.com/caltseng/phalanx/server/internal/application"
 	"github.com/caltseng/phalanx/server/internal/contract"
 	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 	"github.com/caltseng/phalanx/server/internal/testdb"
 )
 
@@ -23,8 +24,8 @@ func pendingReport(t *testing.T, app *application.App, path string, stage applic
 		t.Fatal(err)
 	}
 	var item struct {
-		ID        string           `json:"id"`
-		Execution sqlite.Execution `json:"execution"`
+		ID        string            `json:"id"`
+		Execution storage.Execution `json:"execution"`
 	}
 	if err := json.Unmarshal(responseJSON(t, body), &item); err != nil {
 		t.Fatal(err)
@@ -68,7 +69,7 @@ func TestFinalizationSavepointBackoffAndOwnerRecovery(t *testing.T) {
 	app, path := fixtureAppDatabase(t)
 	itemID, executionID := pendingReport(t, app, path, application.ReportDrafting, "# Reviewed Unicode \u96ea\n")
 	db := testdb.Open(t, path)
-	var current *sqlite.Execution
+	var current *storage.Execution
 	var err error
 	for failure := int64(1); failure <= 5; failure++ {
 		before := time.Now().Unix()
@@ -119,7 +120,7 @@ func TestFinalizationSavepointBackoffAndOwnerRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var restored sqlite.Execution
+	var restored storage.Execution
 	if err := json.Unmarshal(responseJSON(t, result), &restored); err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +214,7 @@ func TestReportFinalizationRefreshesDependenciesWithoutAdvancingTheirVersion(t *
 		t.Fatal(err)
 	}
 	var item struct {
-		Execution sqlite.Execution `json:"execution"`
+		Execution storage.Execution `json:"execution"`
 	}
 	if err := json.Unmarshal(responseJSON(t, raw), &item); err != nil {
 		t.Fatal(err)

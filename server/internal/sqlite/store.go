@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/caltseng/phalanx/server/internal/storage"
 	"modernc.org/sqlite"
 )
 
@@ -26,11 +27,6 @@ func (e *AdmissionError) Error() string {
 	}
 	return "SQLite store busy waiting for write admission"
 }
-
-type UnknownCommit struct{ Cause error }
-
-func (e *UnknownCommit) Error() string { return "SQLite commit outcome unknown: " + e.Cause.Error() }
-func (e *UnknownCommit) Unwrap() error { return e.Cause }
 
 func IsBusy(err error) bool {
 	var admission *AdmissionError
@@ -72,6 +68,17 @@ type Tx struct {
 	ctx  context.Context
 }
 
+var _ storage.Store = (*Store)(nil)
+var _ storage.Tx = (*Tx)(nil)
+
+func (s *Store) Write(ctx context.Context, perform func(storage.Tx) error) error {
+	return storageError(s.writeTransaction(ctx, func(tx *Tx) error { return perform(tx) }))
+}
+
+func (s *Store) Read(ctx context.Context, perform func(storage.Tx) error) error {
+	return storageError(s.readTransaction(ctx, func(tx *Tx) error { return perform(tx) }))
+}
+
 func Open(path string) (*Store, error) {
 	resolved, err := filepath.Abs(path)
 	if err != nil {
@@ -97,7 +104,7 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, errors.Join(err, store.read.Close())
 	}
-	err = store.Read(context.Background(), func(tx *Tx) error {
+	err = store.readTransaction(context.Background(), func(tx *Tx) error {
 		var appID, version int
 		var journal string
 		if err := tx.conn.QueryRowContext(tx.ctx, "PRAGMA application_id").Scan(&appID); err != nil {
@@ -184,7 +191,7 @@ func begin(ctx context.Context, conn *sql.Conn, statement string) error {
 	return err
 }
 
-func (s *Store) Write(ctx context.Context, perform func(*Tx) error) (result error) {
+func (s *Store) writeTransaction(ctx context.Context, perform func(*Tx) error) (result error) {
 	release, err := s.gate.write(ctx)
 	if err != nil {
 		return err
@@ -225,13 +232,13 @@ func (s *Store) Write(ctx context.Context, perform func(*Tx) error) (result erro
 		if IsBusy(err) {
 			return err
 		}
-		return &UnknownCommit{Cause: err}
+		return &storage.UnknownCommit{Cause: err, Backend: "SQLite"}
 	}
 	committed = true
 	return nil
 }
 
-func (s *Store) Read(ctx context.Context, perform func(*Tx) error) (result error) {
+func (s *Store) readTransaction(ctx context.Context, perform func(*Tx) error) (result error) {
 	release, err := s.gate.readStart(ctx)
 	if err != nil {
 		return err
@@ -277,6 +284,7 @@ func (s *Store) Read(ctx context.Context, perform func(*Tx) error) (result error
 
 // Health deliberately mirrors Python's un-gated read-only PRAGMA probe.
 func (s *Store) Health(ctx context.Context) (result error) {
+	defer translateError(&result)
 	conn, close, err := s.connection(ctx, "ro")
 	if err != nil {
 		return err

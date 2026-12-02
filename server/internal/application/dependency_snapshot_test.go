@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 func TestDependencySnapshotOrdersLinksAndPreservesMissingExecutions(t *testing.T) {
@@ -20,7 +20,7 @@ func TestDependencySnapshotOrdersLinksAndPreservesMissingExecutions(t *testing.T
 		UPDATE work_dependencies SET milestone='report' WHERE upstream_id='up'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Read(context.Background(), func(tx *sqlite.Tx) error {
+	if err := store.Read(context.Background(), func(tx storage.Tx) error {
 		rows, err := tx.Dependencies("down")
 		if err != nil {
 			return err

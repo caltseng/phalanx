@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
-	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 func TestSharedPreamblePreservesValidationOrderAndHeaderScope(t *testing.T) {
@@ -227,7 +227,7 @@ func TestHTTPReplaysHistoricalReceiptWithNativeDecodedRequest(t *testing.T) {
 	app := fixtureApp(t)
 	const digest = "791935e974e970ab8cab68ccceda94588076f93da0e0aa34391e76c9f45e9ac8"
 	const snapshot = `{"id":"legacy","note":"\u00e9 <>&","number":1.0}`
-	if err := app.Store.Write(context.Background(), func(tx *sqlite.Tx) error {
+	if err := app.Store.Write(context.Background(), func(tx storage.Tx) error {
 		return tx.SaveReceipt("intake", "old-receipt", digest, snapshot)
 	}); err != nil {
 		t.Fatal(err)
@@ -244,7 +244,7 @@ func TestHTTPReplaysHistoricalReceiptWithNativeDecodedRequest(t *testing.T) {
 			t.Fatal(response.Code, response.Body.String())
 		}
 	}
-	if err := app.Store.Read(context.Background(), func(tx *sqlite.Tx) error {
+	if err := app.Store.Read(context.Background(), func(tx storage.Tx) error {
 		receipt, err := tx.Receipt("intake", "old-receipt")
 		if err == nil && (receipt.Digest != digest || receipt.Response != snapshot) {
 			t.Fatal("replay rewrote historical receipt", receipt)

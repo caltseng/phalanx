@@ -16,9 +16,10 @@ results referring to them are not instructions for a second execution path.
 The [PostgreSQL conversion plan](postgresql-conversion.md) and its
 [dependency-linked intake manifest](postgresql-work-items.json) define the
 owner-selected next storage direction: preserved local SQLite plus local
-PostgreSQL and eventual Cloud Run/Cloud SQL compatibility. They are unimplemented
-work definitions, not a change to the shipped storage/runtime described below,
-live-adoption evidence or permission to provision hosting.
+PostgreSQL and eventual Cloud Run/Cloud SQL compatibility. PG-01 extracts the
+typed storage boundary described below; PostgreSQL, runtime selection and hosting
+remain unimplemented work definitions, not live-adoption evidence or permission
+to provision hosting.
 
 The [native Go server](../server/README.md) implements the public
 HTTP/application/schema26 SQLite families with native Go regression vectors.
@@ -39,7 +40,8 @@ remain separate from exact-head review, required CI and installation adoption.
 | `server/internal/httpapi` | Declarative route table with typed operations, per-method role/body/origin rules and handlers; scope/browser authority, exact response/error projection, Scribe/static assets and pinned documentation |
 | `server/internal/contract` | Native JSON/presence/default/model validation, RFC3339 timestamps, loc/msg issues and historical receipt digest canonicalization |
 | `server/internal/application` | Authoritative atomic workflows, writer/capacity continuation, reconciliation, usage, scouting, pickup/flags/operator projection and existing finalization/refresh jobs |
-| `server/internal/sqlite` | Schema26 query/storage, connection-local PRAGMAs, admission, rollback and unknown-commit outcomes; no migration or new scheduler |
+| `server/internal/storage` | Backend-neutral typed records, `Store` transaction callbacks, `Tx` persistence operations, operator filter values and storage errors; no SQL, driver or domain state machine |
+| `server/internal/sqlite` | Sole storage implementation: schema26 SQL and operator matching, driver-error translation, connection-local PRAGMAs, admission, rollback and unknown-commit outcomes; no migration or new scheduler |
 | `server/internal/instancelock` | Database-adjacent sole-instance lock |
 | `server/cmd/phalanx-server`, `server/package.py`, `phalanx/deployment.py` | Versioned server-only binary/assets and explicit existing-supervisor engine selection; no live adoption or client replacement |
 | `phalanx/windows_supervisor.py`, `phalanx/windows_task.ps1` | Opt-in same-task foreground Windows Job containment, retained-native-handle exact-task stop and exclusion receipts; no uninstrumented live-tree adoption or task mutation; [operator boundary](windows-api-supervisor.md) |
@@ -135,6 +137,21 @@ defers bookkeeping through existing fenced results and GitHub observations; it a
 queue, offline transitions or admission bypass.
 
 ### SQLite contention and request threads
+
+Application and HTTP code depend on `internal/storage`, not SQLite or
+`database/sql`. `Store.Read`/`Write` invoke a typed `Tx` callback once; the
+transaction retains its snapshot/admission through cleanup. Missing records,
+storage failures, recoverable finalization savepoints and unknown commits cross
+that boundary as storage-owned errors. SQLite translates driver diagnostics at
+each operation, so application decisions never inspect driver types. Historical
+SQLite failure names and HTTP contention messages are retained.
+
+The application still owns filter validation, cursor scope/candidate windows,
+projections and all lifecycle decisions. Optional `storage.OperatorFilter` values
+reach SQLite, which alone constructs parameterized matching SQL, including
+literal text and PR-number search. Records and receipt response bytes cross
+unchanged. This is an extraction, not a PostgreSQL implementation or backend
+selection setting; startup still opens only the existing SQLite store.
 
 Go's `internal/sqlite` owns read-only/read-write pools (eight/one idle connections,
 unlimited active connections), transaction leases, DELETE/EXTRA/FK and alternating

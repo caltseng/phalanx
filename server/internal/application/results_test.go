@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
-	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 func TestObservationAndDeliveryRollbackTogetherThenReplay(t *testing.T) {
@@ -146,7 +146,7 @@ func TestWriterResultsContinueSameWriterThroughPublicationAndReply(t *testing.T)
 	if sameID != id || row.Version != 6 || publicationAttempt == nil {
 		t.Fatal("review did not continue the same writer into publication", string(responseJSON(t, published)))
 	}
-	if err := app.Store.Read(ctx, func(tx *sqlite.Tx) error {
+	if err := app.Store.Read(ctx, func(tx storage.Tx) error {
 		writer, err := tx.WriterRecord(id)
 		if err == nil && (writer.Building || writer.EndedAt != nil) {
 			t.Fatal("successful review did not return Building while retaining Total", writer.Building, writer.EndedAt)

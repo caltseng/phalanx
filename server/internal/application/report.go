@@ -2,14 +2,13 @@ package application
 
 import (
 	"context"
-	"database/sql"
 
-	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 func (a *App) Report(ctx context.Context, itemID, executionID string) (string, error) {
 	var result string
-	err := a.Store.Read(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Read(ctx, func(tx storage.Tx) error {
 		if err := requireExecution(tx, itemID, executionID); err != nil {
 			return err
 		}
@@ -21,7 +20,7 @@ func (a *App) Report(ctx context.Context, itemID, executionID string) (string, e
 			return &Missing{"Stored report not found"}
 		}
 		result, err = tx.Report(executionID)
-		if err == sql.ErrNoRows {
+		if err == storage.ErrNotFound {
 			return &Missing{"Stored report not found"}
 		}
 		return err

@@ -3,19 +3,13 @@ package sqlite
 import (
 	"encoding/json"
 	"errors"
+
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
-type InboxEntry struct {
-	ItemID       string          `json:"item_id"`
-	ExecutionID  string          `json:"execution_id"`
-	Stage        string          `json:"stage"`
-	Version      int64           `json:"version"`
-	WaitingSince string          `json:"waiting_since"`
-	Wait         json.RawMessage `json:"wait"`
-	Question     json.RawMessage `json:"question"`
-}
+func (tx *Tx) Inbox(limit int, afterTime, afterID string) (value0 []storage.InboxEntry, storageErr error) {
+	defer translateError(&storageErr)
 
-func (tx *Tx) Inbox(limit int, afterTime, afterID string) ([]InboxEntry, error) {
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT queued.item_id, queued.id, queued.stage, queued.version,
 		queued.updated_at, queued.state_json, history.details_json FROM (
 		SELECT id, item_id, stage, version, updated_at, state_json
@@ -27,9 +21,9 @@ func (tx *Tx) Inbox(limit int, afterTime, afterID string) ([]InboxEntry, error) 
 		return nil, err
 	}
 	defer rows.Close()
-	result := []InboxEntry{}
+	result := []storage.InboxEntry{}
 	for rows.Next() {
-		var entry InboxEntry
+		var entry storage.InboxEntry
 		var stateJSON, detailsJSON string
 		if err := rows.Scan(&entry.ItemID, &entry.ExecutionID, &entry.Stage, &entry.Version, &entry.WaitingSince,
 			&stateJSON, &detailsJSON); err != nil {

@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
-	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 func TestReasonTextRedactsBeforeTruncating(t *testing.T) {
@@ -78,7 +78,7 @@ func TestOperatorWaitReusesDecodedState(t *testing.T) {
 	state := Start(MergedTarget, ReadyMode)
 	stopping := Cancelled
 	state.Stopping = &stopping
-	row := sqlite.OperatorRow{Status: "queued", StateJSON: "must not decode this again"}
+	row := storage.OperatorRow{Status: "queued", StateJSON: "must not decode this again"}
 	wait, _, decision, err := operatorWait(row, state, time.Now(), operatorContext{})
 	if err != nil || wait == nil || decision == nil || decision.Code != "closing" {
 		t.Fatalf("wait=%+v decision=%+v err=%v", wait, decision, err)
@@ -87,7 +87,7 @@ func TestOperatorWaitReusesDecodedState(t *testing.T) {
 
 func TestOperatorSummaryDefersDeploymentValidationToEncoding(t *testing.T) {
 	goal, deployment := "Stored deployment", `{"unknown":999999999999999999999999999999,"ratio":1e0}`
-	row := sqlite.OperatorRow{
+	row := storage.OperatorRow{
 		StateJSON: `{"target":"checked_in","stage":"development","publication_mode":null}`,
 		Stage:     "development", Status: "queued", Goal: &goal, DeploymentJSON: &deployment,
 	}
@@ -116,7 +116,7 @@ func TestOperatorSummaryDefersDeploymentValidationToEncoding(t *testing.T) {
 
 func TestOperatorMetricsRetainSQLiteKindsAndExactSums(t *testing.T) {
 	_, db := writerStore(t, 1, 1)
-	var integer, real, absent *sqlite.Number
+	var integer, real, absent *storage.Number
 	if err := db.QueryRow("SELECT 9223372036854775807,1.0,NULL").Scan(&integer, &real, &absent); err != nil {
 		t.Fatal(err)
 	}
@@ -207,19 +207,19 @@ func TestFilteredOperatorPageContinuesAfterExactCandidateWindow(t *testing.T) {
 	// Closed pages run in reverse order, so put the match beyond their first window.
 	closedQuery := fmt.Sprintf("%032x", 5+0x10000)
 	request = contract.OperatorQuery{Kind: "closed", Limit: 1, Query: &closedQuery}
-	filters, where, parameters, err := operatorFilters(request)
+	filters, filter, err := operatorFilters(request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := app.Store.Read(context.Background(), func(tx *sqlite.Tx) error {
-		rows, next, err := operatorPage(tx, request, nil, filters, where, parameters)
+	if err := app.Store.Read(context.Background(), func(tx storage.Tx) error {
+		rows, next, err := operatorPage(tx, request, nil, filters, filter)
 		if err != nil {
 			return err
 		}
 		if len(rows) != 0 || next == nil {
 			t.Fatal("closed filtered window lost its continuation", rows, next)
 		}
-		rows, next, err = operatorPage(tx, request, next, filters, where, parameters)
+		rows, next, err = operatorPage(tx, request, next, filters, filter)
 		if err != nil {
 			return err
 		}
@@ -238,7 +238,7 @@ func TestOperatorValidatorHashesEveryInputDeterministically(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO operator_change VALUES ('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA')`); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.Store.Read(context.Background(), func(tx *sqlite.Tx) error {
+	if err := app.Store.Read(context.Background(), func(tx storage.Tx) error {
 		baseline := ""
 		for round := range 20 {
 			current := operatorContext{
@@ -314,7 +314,7 @@ func TestOperatorValidatorIgnoresTickingAgesButKeepsDeadlinesAndOpaquePickup(t *
 	}
 	condition := ConditionalRead{Path: "/v1/operator/executions"}
 	tags := []string{}
-	if err := app.Store.Read(context.Background(), func(tx *sqlite.Tx) error {
+	if err := app.Store.Read(context.Background(), func(tx storage.Tx) error {
 		for _, at := range []time.Time{now, now.Add(500 * time.Millisecond), now.Add(time.Second)} {
 			current, err := operatorSnapshot(tx, at)
 			if err != nil {
@@ -337,7 +337,7 @@ func TestOperatorValidatorIgnoresTickingAgesButKeepsDeadlinesAndOpaquePickup(t *
 		UPDATE operator_change SET token='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.Store.Read(context.Background(), func(tx *sqlite.Tx) error {
+	if err := app.Store.Read(context.Background(), func(tx storage.Tx) error {
 		current, err := operatorSnapshot(tx, now.Add(time.Second))
 		if err != nil {
 			return err

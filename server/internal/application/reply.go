@@ -5,12 +5,12 @@ import (
 	"errors"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
-	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 func (a *App) Reply(ctx context.Context, itemID, executionID string, request contract.Reply, key string) (any, error) {
 	var result any
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		var err error
 		result, err = replay(tx, "reply:"+itemID+":"+executionID, &key, request, func() (any, error) {
 			row, state, err := checkCurrent(tx, itemID, executionID, request.ExpectedVersion)

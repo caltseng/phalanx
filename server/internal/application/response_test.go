@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
-	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 func responseJSON(t *testing.T, value any) []byte {
@@ -42,7 +42,7 @@ func TestReceiptEncodesOnceAndReplaysStoredBytes(t *testing.T) {
 	key, calls := "encode-once", 0
 	var first []byte
 	for range 2 {
-		if err := store.Write(context.Background(), func(tx *sqlite.Tx) error {
+		if err := store.Write(context.Background(), func(tx storage.Tx) error {
 			value, err := replay(tx, "encode-once", &key, nil, func() (any, error) {
 				return countedResponse{&calls}, nil
 			})
@@ -84,7 +84,7 @@ func TestNativeDecodedRequestsReplayHistoricalNumericAndUnicodeDigests(t *testin
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := store.Write(context.Background(), func(tx *sqlite.Tx) error {
+			if err := store.Write(context.Background(), func(tx storage.Tx) error {
 				key := test.body
 				if err := tx.SaveReceipt("result", key, test.digest, snapshot); err != nil {
 					return err

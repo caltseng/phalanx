@@ -10,7 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
-	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 const (
@@ -52,16 +52,16 @@ func serverFlag(kind, reason, recovery, stamp string, subject contract.FlagKey, 
 		NotifyOwner: notify, Source: "server"}
 }
 
-func storedFlag(row sqlite.FlagRecord) FlagView {
+func storedFlag(row storage.FlagRecord) FlagView {
 	return FlagView{FlagKey: contract.FlagKey{Kind: row.Kind, ItemID: row.ItemID, ExecutionID: row.ExecutionID, CaptainID: row.CaptainID},
 		Reason: row.Reason, Recovery: row.Recovery, FirstSeen: row.FirstSeen, NotifyOwner: row.NotifyOwner, Source: "stored"}
 }
 
 func (a *App) RaiseFlag(ctx context.Context, request contract.Flag) (any, error) {
 	var result any
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		now := timestamp(a.Clock())
-		row, err := tx.RaiseFlag(sqlite.FlagRecord{Kind: request.Kind, ItemID: request.ItemID, ExecutionID: request.ExecutionID,
+		row, err := tx.RaiseFlag(storage.FlagRecord{Kind: request.Kind, ItemID: request.ItemID, ExecutionID: request.ExecutionID,
 			CaptainID: request.CaptainID, Reason: request.Reason, Recovery: request.Recovery, NotifyOwner: request.NotifyOwner,
 			FirstSeen: now, UpdatedAt: now})
 		if err != nil {
@@ -75,7 +75,7 @@ func (a *App) RaiseFlag(ctx context.Context, request contract.Flag) (any, error)
 
 func (a *App) ClearFlag(ctx context.Context, request contract.FlagKey) (any, error) {
 	var result any
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		cleared, err := tx.ClearFlag(request.Kind, request.ItemID, request.ExecutionID, request.CaptainID)
 		if err != nil {
 			return err
@@ -120,7 +120,7 @@ func captainStaleFlags(current pickupContext) ([]FlagView, error) {
 	return result, nil
 }
 
-func noLiveCaptainFlags(tx *sqlite.Tx, current pickupContext) ([]FlagView, error) {
+func noLiveCaptainFlags(tx storage.Tx, current pickupContext) ([]FlagView, error) {
 	oldest, err := tx.OldestOpenWork()
 	if err != nil || oldest == nil || len(current.Live) > 0 {
 		return []FlagView{}, err
@@ -129,7 +129,7 @@ func noLiveCaptainFlags(tx *sqlite.Tx, current pickupContext) ([]FlagView, error
 	if err != nil {
 		return nil, err
 	}
-	var last *sqlite.Captain
+	var last *storage.Captain
 	for index := range current.AllCaptains {
 		row := &current.AllCaptains[index]
 		if last == nil || row.HeartbeatAt > last.HeartbeatAt || row.HeartbeatAt == last.HeartbeatAt && row.ID > last.ID {
@@ -170,7 +170,7 @@ func firstRunes(value string, maximum int) string {
 	return string([]rune(value)[:maximum])
 }
 
-func idleCaptainFlags(tx *sqlite.Tx, now time.Time, current pickupContext) ([]FlagView, error) {
+func idleCaptainFlags(tx storage.Tx, now time.Time, current pickupContext) ([]FlagView, error) {
 	result := []FlagView{}
 	if len(current.Live) == 0 {
 		return result, nil
@@ -242,7 +242,7 @@ func launchWait(id, nonce, created string, now time.Time) (*Wait, error) {
 	}, nil
 }
 
-func writerFlags(rows []sqlite.FlagWriter, now time.Time, current pickupContext) ([]FlagView, error) {
+func writerFlags(rows []storage.FlagWriter, now time.Time, current pickupContext) ([]FlagView, error) {
 	result := []FlagView{}
 	for _, row := range rows[:min(len(rows), derivedLimit)] {
 		subject := contract.FlagKey{ItemID: row.ItemID, ExecutionID: row.ExecutionID, CaptainID: row.CaptainID}
@@ -301,7 +301,7 @@ func writerFlags(rows []sqlite.FlagWriter, now time.Time, current pickupContext)
 	return result, nil
 }
 
-func sessionFlags(tx *sqlite.Tx, rows []sqlite.FlagWriter, now time.Time, current pickupContext, scoped bool) ([]FlagView, error) {
+func sessionFlags(tx storage.Tx, rows []storage.FlagWriter, now time.Time, current pickupContext, scoped bool) ([]FlagView, error) {
 	type reportedSession struct {
 		observedSession
 		CaptainID string
@@ -347,7 +347,7 @@ func sessionFlags(tx *sqlite.Tx, rows []sqlite.FlagWriter, now time.Time, curren
 			successors["phx captain "+firstRunes(captain.ID, 8)] = true
 		}
 	}
-	byNonce := map[string]sqlite.FlagWriter{}
+	byNonce := map[string]storage.FlagWriter{}
 	for _, row := range rows {
 		byNonce[row.Nonce] = row
 	}
@@ -407,7 +407,7 @@ func sessionFlags(tx *sqlite.Tx, rows []sqlite.FlagWriter, now time.Time, curren
 	return result, nil
 }
 
-func archiveFlags(tx *sqlite.Tx) ([]FlagView, error) {
+func archiveFlags(tx storage.Tx) ([]FlagView, error) {
 	rows, err := tx.UnresolvedArchives(derivedLimit)
 	if err != nil {
 		return nil, err
@@ -425,7 +425,7 @@ func archiveFlags(tx *sqlite.Tx) ([]FlagView, error) {
 	return result, nil
 }
 
-func activeOverdueFlags(tx *sqlite.Tx, now time.Time, known []FlagView, executionID string) ([]FlagView, error) {
+func activeOverdueFlags(tx storage.Tx, now time.Time, known []FlagView, executionID string) ([]FlagView, error) {
 	byExecution := map[string][]FlagView{}
 	for _, flag := range known {
 		byExecution[flag.ExecutionID] = append(byExecution[flag.ExecutionID], flag)
@@ -494,7 +494,7 @@ func activeOverdueFlags(tx *sqlite.Tx, now time.Time, known []FlagView, executio
 	return result, nil
 }
 
-func scopedFlagContext(tx *sqlite.Tx, now time.Time) (pickupContext, error) {
+func scopedFlagContext(tx storage.Tx, now time.Time) (pickupContext, error) {
 	var current pickupContext
 	var err error
 	current.AllCaptains, current.Live, err = liveSnapshot(tx, now)
@@ -505,7 +505,7 @@ func scopedFlagContext(tx *sqlite.Tx, now time.Time) (pickupContext, error) {
 	return current, err
 }
 
-func executionFlags(tx *sqlite.Tx, now time.Time, executionID string, snapshot *pickupContext) ([]FlagView, error) {
+func executionFlags(tx storage.Tx, now time.Time, executionID string, snapshot *pickupContext) ([]FlagView, error) {
 	stored, err := tx.StoredFlags(executionID)
 	if err != nil {
 		return nil, err
@@ -574,7 +574,7 @@ func executionFlags(tx *sqlite.Tx, now time.Time, executionID string, snapshot *
 
 func (a *App) Flags(ctx context.Context) (any, error) {
 	var flags []FlagView
-	err := a.Store.Read(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Read(ctx, func(tx storage.Tx) error {
 		var err error
 		flags, err = executionFlags(tx, a.Clock().UTC(), "", nil)
 		return err
@@ -587,7 +587,7 @@ func (a *App) Flags(ctx context.Context) (any, error) {
 
 func (a *App) CurrentWriter(ctx context.Context, writerID string) (any, error) {
 	var result any
-	err := a.Store.Read(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Read(ctx, func(tx storage.Tx) error {
 		now := a.Clock().UTC()
 		current, err := scopedFlagContext(tx, now)
 		if err != nil {

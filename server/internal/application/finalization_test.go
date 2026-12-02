@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
-	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 func TestUnavailableFinalizerReturnsCommittedPendingIntent(t *testing.T) {
@@ -35,7 +35,7 @@ func TestUnavailableFinalizerReturnsCommittedPendingIntent(t *testing.T) {
 	if err != nil {
 		t.Fatal("committed intent was lost when phase-two store access failed", err)
 	}
-	var row sqlite.Execution
+	var row storage.Execution
 	if err := json.Unmarshal(responseJSON(t, result), &row); err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestKeyedStopFinalizesFreshIntentAndReplaysStoredSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var row sqlite.Execution
+	var row storage.Execution
 	if err := json.Unmarshal(responseJSON(t, result), &row); err != nil {
 		t.Fatal(err)
 	}
