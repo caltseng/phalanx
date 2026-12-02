@@ -428,8 +428,15 @@ def _write_new(path, value):
 
 def supervise(config_path, config, env, *, task, record, go_binary):
     native = _native()
-    if not record.is_absolute() or record.exists():
+    if not record.is_absolute():
         raise OwnershipError("Use a new absolute ownership record in an operator-private directory")
+    if record.exists():
+        raise OwnershipError(
+            "Ownership record already exists; --record is single-invocation evidence, "
+            "not a persistent service locator. Preserve the existing evidence; "
+            "the authorized operator must establish safe recovery before selecting a "
+            "new unused absolute path in an operator-private directory. "
+            "See docs/windows-api-supervisor.md#bootstrap-and-recovery-boundary")
     database = Path(env.get("PHALANX_DB", ""))
     if not database.is_absolute() or not database.is_file():
         raise OwnershipError("Supervision requires the existing absolute database")

@@ -115,6 +115,10 @@ service-account environment, restart backoff and private logs. Stop its exact ow
 before replacement; never stack watchdogs/restart loops. Inventory and retire old
 Python launchers with their owner; the current package cannot start them.
 
+Windows `--record`: single-invocation evidence, not a locator.
+Occupied fixed-path retries fail; preserve markers.
+[Operator-only recovery](windows-api-supervisor.md#bootstrap-and-recovery-boundary).
+
 ### Windows critical-service scheduling under host load
 
 Configure the API and reconciler tasks with Normal process priority (Task Scheduler priority 5), not the
