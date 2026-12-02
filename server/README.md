@@ -26,7 +26,7 @@ Invoke-RestMethod http://127.0.0.1:8000/health
 Run the health probe in a second shell while the foreground process is running.
 Replace both package paths with the verified extracted package. On macOS/Linux,
 use native paths and omit `.exe`. `--host`, `--port` and the absolute `--assets`
-path are required. The host must be loopback; remote access uses the existing
+path are required in default local mode. The host must be loopback; remote access uses the existing
 HTTPS proxy. `--version` prints credential-free build identity without starting
 the server.
 
@@ -37,6 +37,7 @@ CLI Python selections fail with migration guidance; there is no fallback.
 | Environment | Requirement |
 | --- | --- |
 | `PHALANX_STORAGE` | `sqlite` (default) or explicit `postgres`. Unknown selections fail before listening. PostgreSQL remains conversion-preview pending PG-07. |
+| `PHALANX_LISTEN_MODE`, `PORT` | `local` (default) preserves explicit loopback arguments. Explicit `container` requires PostgreSQL, refuses `--host`/`--port` and trusted-local board mode, and binds `0.0.0.0` on decimal `PORT` 1..65535 (default 8080). |
 | `PHALANX_DB` | In SQLite mode, absolute path to an existing regular database with the supported application identity, schema26 and DELETE journaling. Nonempty values conflict with PostgreSQL mode. |
 | `PHALANX_POSTGRES_DSN` | Required in PostgreSQL mode; explicit PostgreSQL 17 connection URL with user, database, host and TLS policy. Conflicts with SQLite selection; never logged or returned. |
 | `PHALANX_PG_MAX_CONNECTIONS` | PostgreSQL only: positive integer, default 8 physical connections total per process, including health and durable jobs. |
@@ -93,8 +94,12 @@ Connections with uncertain COMMIT/rollback/unlock are discarded.
 
 The admin command does not start HTTP or replace canonical Python SQLite
 administration. Verified package/Python admin dispatch waits for PG-04;
-container/listener work is PG-05 and integrated supported-operation acceptance
-is PG-07. No supervisor, runner, live store or service is changed by selecting
+the [PG-05 disposable container workflow](containers/README.md) provides pinned
+non-root read-only Linux/amd64 images, explicit migration, isolated Compose and
+PowerShell/POSIX clean-start instructions. Container-only SIGTERM admission/drain
+and PostgreSQL deadlines are documented there; the default local lifecycle is
+unchanged. Integrated supported-operation acceptance is PG-07.
+No supervisor, runner, live store or service is changed by selecting
 this preview in a disposable test process.
 
 ## Contribute

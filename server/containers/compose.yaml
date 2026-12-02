@@ -1,0 +1,66 @@
+services:
+  postgres:
+    image: postgres:17-bookworm@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7
+    platform: linux/amd64
+    environment:
+      POSTGRES_DB: phalanx
+      POSTGRES_USER: phalanx_admin
+      POSTGRES_PASSWORD: ${ADMIN_PASSWORD:?Use the explicit disposable harness env file}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    command: ["postgres", "-c", "max_connections=24"]
+    ports:
+      - "127.0.0.1:${PG_PORT:?Choose an unused loopback port}:5432"
+      - "127.0.0.1:${API_PORT:?Choose an unused loopback port}:8080"
+    volumes:
+      - data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "phalanx_admin", "-d", "phalanx"]
+      interval: 1s
+      timeout: 2s
+      retries: 60
+
+  migrator:
+    profiles: [admin]
+    platform: linux/amd64
+    build:
+      context: ../..
+      dockerfile: server/Dockerfile
+      target: migrator
+    network_mode: service:postgres
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PHALANX_STORAGE: postgres
+      PHALANX_POSTGRES_DSN: postgres://phalanx_admin:${ADMIN_PASSWORD}@127.0.0.1/phalanx?sslmode=disable
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  api:
+    profiles: [runtime]
+    platform: linux/amd64
+    build:
+      context: ../..
+      dockerfile: server/Dockerfile
+      target: api
+      args:
+        REVISION: ${SOURCE_REVISION:?Use the explicit disposable harness env file}
+    network_mode: service:postgres
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PHALANX_POSTGRES_DSN: postgres://phalanx_runtime:${RUNTIME_PASSWORD:?Generate isolated runtime credentials}@127.0.0.1/phalanx?sslmode=disable
+      PHALANX_OWNER_TOKEN: ${OWNER_TOKEN:?Generate isolated API credentials}
+      PHALANX_RUNNER_TOKEN: ${RUNNER_TOKEN:?Generate isolated API credentials}
+      PHALANX_PG_MAX_CONNECTIONS: "8"
+      PHALANX_LOCAL_BOARD: "0"
+      FORWARDED_ALLOW_IPS: ""
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    stop_grace_period: 10s
+
+volumes:
+  data:

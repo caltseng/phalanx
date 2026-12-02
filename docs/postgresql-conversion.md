@@ -1,7 +1,8 @@
 # Native Go PostgreSQL conversion: executable plan
 
 **Status: conversion preview; PG-01 storage boundary, PG-02 schema/admin and
-PG-03 native query adapter/explicit HTTP selection implemented. Integrated
+PG-03 native query adapter/explicit HTTP selection and PG-05 opt-in container
+lifecycle/disposable local workflow implemented. Integrated
 supported-operation acceptance remains PG-07; no deployment is implied.** This document and its
 [intake manifest](postgresql-work-items.json) deliver plan item
 `46c6ea6414164f1582ab1be0229aa2a0`; they do not establish PostgreSQL support,
@@ -65,7 +66,7 @@ mode. Do not silently convert, auto-detect by trying connections, dual-write,
 fall back to SQLite after a PostgreSQL failure, or place SQLite on a Cloud Run
 filesystem/network mount. Both backends run the same Go application.
 
-Configuration (storage selection is PG-03; container listen mode remains PG-05):
+Configuration (storage selection is PG-03; explicit container mode is PG-05):
 
 | Setting | Contract |
 | --- | --- |
@@ -264,6 +265,11 @@ and explicit disposable-volume cleanup. Existing Windows/macOS/Linux CLI and
 SQLite paths remain supported.
 
 Python clients, Captains, writers and reconciler continue HTTP-only operation.
+The [PG-05 workflow](../server/containers/README.md) implements the opt-in
+listener/deadlines, pinned read-only scratch image, explicit Compose migrator
+and private disposable PowerShell/POSIX harness. Its required Ubuntu container
+job retains real termination/idle/replacement measurements; local emulation is
+not Cloud Run/Cloud SQL validation and changes no existing service.
 Offline `server initialize|backup|restore` selects the backend explicitly;
 PostgreSQL backup/restore wraps compatible `pg_dump`/`pg_restore` tooling with
 exit-code checks, sanitized diagnostics and restrictive artifacts. Initialization

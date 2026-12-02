@@ -177,17 +177,44 @@ jobs:
             ${{ runner.temp }}/release-proof
           if-no-files-found: error
 
+  container-lifecycle:
+    name: Container lifecycle (Linux amd64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PHALANX_CONTAINER_STATE: ${{ runner.temp }}/phalanx-pg05
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-ci
+
+      - name: Exercise read-only PID 1, idle work, termination and replacement
+        run: python -m unittest discover -s server/containers -p 'test_*.py' -v
+
+      - name: Preserve credential-free container measurements
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: container-lifecycle
+          path: |
+            ${{ runner.temp }}/phalanx-pg05/acceptance.json
+            ${{ runner.temp }}/phalanx-pg05/native-container-tests.jsonl
+          if-no-files-found: error
+
   tests:
     name: Tests
     if: always()
-    needs: [test, envelope, go-foundation, go-runtime-safety]
+    needs: [test, envelope, go-foundation, go-runtime-safety, container-lifecycle]
     runs-on: ubuntu-latest
     steps:
       - name: Require every test shard and native safety check to pass
-        if: needs.test.result != 'success' || needs.envelope.result != 'success' || needs.go-foundation.result != 'success' || needs.go-runtime-safety.result != 'success'
+        if: needs.test.result != 'success' || needs.envelope.result != 'success' || needs.go-foundation.result != 'success' || needs.go-runtime-safety.result != 'success' || needs.container-lifecycle.result != 'success'
         run: |
           echo "::error::Test shards finished with result: ${{ needs.test.result }}"
           echo "::error::Envelope probe finished with result: ${{ needs.envelope.result }}"
           echo "::error::Go foundation finished with result: ${{ needs.go-foundation.result }}"
           echo "::error::Go runtime safety finished with result: ${{ needs.go-runtime-safety.result }}"
+          echo "::error::Container lifecycle finished with result: ${{ needs.container-lifecycle.result }}"
           exit 1
