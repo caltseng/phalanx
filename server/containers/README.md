@@ -54,8 +54,10 @@ The last smoke replays the **same authenticated intake key** and prints the
 same synthetic item ID. `/health` retains `{"status":"ok"}`. Use the private
 generated owner token for other existing bearer HTTP routes; the board does
 not gain tokenless local authority. Never copy a real installation's token.
-Ports must be unused; the harness checks both and Docker must bind them
-exclusively. A race or missing prerequisite fails visibly, never stops another
+Ports must be unused; `init` preflights both and Docker must bind them
+exclusively. On retained-volume `up`, Docker performs the bind check directly,
+so just-closed connections in TIME_WAIT are not mistaken for another listener.
+A race, occupied port or missing prerequisite fails visibly, never stops another
 listener. Use different explicit ports rather than taking over an occupied one.
 
 `init` builds the image, starts the empty database, runs the **explicit one-shot

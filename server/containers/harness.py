@@ -146,12 +146,12 @@ class Harness:
             REVOKE INSERT, UPDATE, DELETE ON phalanx.schema_migrations FROM phalanx_runtime;
             GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA phalanx TO phalanx_runtime;
             GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA phalanx TO phalanx_runtime;""")
-        self.up(check_ports=False)
+        self.up()
 
-    def up(self, *, check_ports=True):
+    def up(self):
         self.prerequisites()
-        if check_ports:
-            self.free_ports(self.settings["api_port"], self.settings["pg_port"])
+        # Docker owns the final exclusive bind. A bind-only preflight here
+        # mistakes our just-closed TCP connections in TIME_WAIT for a listener.
         self.call("up", "-d", "--wait", "postgres")
         self.call("up", "-d", "api")
         self.wait_health()

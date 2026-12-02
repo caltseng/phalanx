@@ -12,6 +12,19 @@ from harness import Harness, ROOT
 
 
 class HarnessSafetyTest(unittest.TestCase):
+    def test_retained_restart_surfaces_engine_port_exclusion_without_takeover(self):
+        with TemporaryDirectory() as temporary, patch.object(Harness, "free_ports"):
+            h = Harness.create(Path(temporary) / "private", 18081, 15433,
+                               "unix:///var/run/docker.sock")
+            with patch.object(h, "prerequisites"), patch.object(h, "wait_health") as ready:
+                with patch.object(h, "free_ports", side_effect=RuntimeError("TIME_WAIT")):
+                    with patch.object(h, "call", return_value=""):
+                        h.up()
+                    with patch.object(h, "call", side_effect=RuntimeError("engine port occupied")):
+                        with self.assertRaisesRegex(RuntimeError, "engine port occupied"):
+                            h.up()
+                self.assertEqual(ready.call_count, 1)
+
     def test_loopback_http_never_uses_ambient_proxies_or_follows_redirects(self):
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
