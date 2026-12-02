@@ -81,8 +81,9 @@ not on source merge.
    `handoff_note`/`open_intents`. Naming is in *Owner input after handoff*.
 2. Notify your predecessor's verified native `session_ref` once of your ID/binding;
    never rename it. Report messaging failures; give inherited writers your native session ID.
-3. Open/focus status's `dashboard_url` in the browser canvas, including for successors; reuse it.
-   Report failures with the configured link. Never put credentials in the URL/page.
+3. Open/focus status's `dashboard_url` in the runtime's browser or preview if it has one,
+   including for successors; reuse it. Otherwise give the owner the link. Report failures with
+   the configured link. Never put credentials in the URL/page.
 
 ## Every wake
 
