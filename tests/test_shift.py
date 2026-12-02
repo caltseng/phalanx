@@ -923,25 +923,21 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
             "session_id": child_session, "outcome": "archived", "reason": "Not a handoff waiver",
             "reported_by": "creator"}, method="PUT")[0], 409)
 
-    def test_wake_reads_captain_once_and_reuses_successful_readiness_probes(self):
-        captain = shift.start(self.api, self.charter, "cached-captain")["captain"]["id"]
+    def test_wake_and_heartbeat_read_captain_and_repositories_once(self):
+        captain = shift.start(self.api, self.charter, "single-read-captain")["captain"]["id"]
+        self.assertEqual(self.request("/v1/repositories", OWNER, {
+            "id": "second", "remote": "https://github.com/e/second.git"})[0], 200)
+        charter = {**self.charter, "repositories": ["repo", "second"]}
         api = mock.Mock(wraps=self.api)
-        with mock.patch("phalanx.git.subprocess.Popen", wraps=subprocess.Popen) as processes:
-            shift.wake(api, self.charter, captain, config=self.config)
-            self.assertEqual(processes.call_count, 2)
-            processes.reset_mock()
-            api.reset_mock()
-            shift.wake(api, self.charter, captain, config=self.config)
-            processes.assert_not_called()
+        shift.wake(api, charter, captain, config=self.config)
         reads = [call.args[0] for call in api.call_args_list
                  if call.kwargs.get("body") is None and call.kwargs.get("method", "GET") == "GET"]
         self.assertEqual(reads.count(f"/v1/captains/{captain}"), 1)
-        self.assertNotIn("/v1/repositories", reads)
-        changed = {**self.config, "worktrees": str(Path(self.config["worktrees"]) / "changed")}
-        with mock.patch("phalanx.git.subprocess.Popen", wraps=subprocess.Popen) as processes:
-            shift.heartbeat(api, self.charter, captain, config=changed)
-            self.assertEqual(processes.call_count, 2)
-        # A cache hit for readiness must not bypass live verification before writing a workspace.
+        self.assertEqual(reads.count("/v1/repositories"), 1)
+        api.reset_mock()
+        shift.heartbeat(api, charter, captain, config=self.config)
+        self.assertEqual([call.args[0] for call in api.call_args_list].count("/v1/repositories"), 1)
+        # Launch verifies live Git state before writing a workspace.
         checkout = Path(self.config["repositories"]["repo"]["checkout"])
         git(checkout, "remote", "set-url", "origin", "https://example.test/wrong")
         with self.assertRaisesRegex(workspaces.WorkspaceError, "does not match"):
