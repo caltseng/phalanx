@@ -1,8 +1,9 @@
 # Disposable local PostgreSQL/API containers
 
-This is the PG-05 **conversion-preview harness**, not an installer or deployment.
+This is the disposable **local PostgreSQL workflow**, not a live-service installer.
 It never changes an existing muster, service, supervisor, token, Docker context,
-or listener. PostgreSQL support remains pending integrated PG-07 acceptance.
+or listener. The [PG-07 pilot](../../docs/pilots/postgresql-local.md) records its
+integrated acceptance alongside native client/import/recovery evidence.
 Local emulation is **not Cloud Run or Cloud SQL validation**.
 
 ## Prerequisites and clean start

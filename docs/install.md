@@ -53,6 +53,16 @@ If the machine cannot reach PyPI, install from a local wheel directory with `pyt
 
 ## Create credentials and start the server
 
+The following installation uses the default **SQLite** mode. For an isolated
+local **PostgreSQL 17** installation, use the
+[container clean-start procedure](../server/containers/README.md): it requires
+an existing Linux-container Docker Engine and Compose, not Google tooling.
+Its state directory/volume must be new; never mount an existing muster.
+For a prepared native PostgreSQL database, select the
+[foreground configuration and verified offline admin](configuration.md#local-storage-modes)
+instead. Existing deployment templates and the client `private.env` allowlist
+remain SQLite-oriented; they do not configure PostgreSQL automatically.
+
 Generate the owner and runner tokens **once** and store them privately where your runbook says. In PowerShell:
 
 ```powershell

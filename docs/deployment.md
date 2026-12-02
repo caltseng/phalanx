@@ -5,8 +5,9 @@ entrypoints, not scheduling, trust grants or live changes.
 Keep revisions and private rollout receipts in the operator's runbook.
 See [ownership](architecture.md#deployment-and-recovery-boundaries).
 
-Use the [Go release procedure](go-server-release.md) for package verification,
-cutover and current-data rollback. Live adoption needs separate receipts.
+Use [Go package verification](go-server-release.md) and
+[local backend setup](configuration.md#local-storage-modes); these SQLite templates
+do not configure PostgreSQL or authorize hosting.
 
 ## Standing authority for compatible upgrades
 

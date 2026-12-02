@@ -36,7 +36,7 @@ its published key fingerprint; package installation does not create a system clu
 
 `python tests/postgres_acceptance.py --pg-bin <PostgreSQL-17-bin> --output <new-evidence-directory>`
 builds the production Go HTTP/admin binaries, initializes a generated-credential,
-loopback-only cluster, runs native PostgreSQL tests and two-process HTTP acceptance,
+loopback-only 24-connection cluster, runs native PostgreSQL tests and two-process HTTP acceptance,
 then stops only its own cluster and removes its temporary data. Never supply a live
 DSN or use production data. The harness selects its own unused port; PostgreSQL 17
 tools, the prepared Go toolchain and the normal client dependencies are prerequisites.
@@ -55,7 +55,10 @@ barriers. A loopback PostgreSQL wire proxy drops an actual receipt transaction's
 COMMIT acknowledgement; the request must report unknown and reconcile with its
 original key. PostgreSQL itself is restarted on the same evolved database.
 Finalization/refresh progress is observed through SQL with no incoming HTTP traffic.
-These are disposable conversion-preview checks, not PG-07 integrated adoption.
+PG-07 extends this set with unchanged CLI/Captain/scoped-work/reconciler flows,
+source/tool identities and persistent import/backup manifests. The
+[acceptance matrix](pilots/postgresql-local.md) distinguishes local Windows,
+Linux-container CI and deferred hosting. Missing required tools/tests never pass.
 
 `python tests/shard.py INDEX COUNT` discovers the full suite, sorts by test ID, and
 assigns tests round-robin using a one-based shard index. Every test, including new
@@ -116,8 +119,9 @@ contract with schema26 SQL, admission/connections/transactions and driver-error
 translation. Application/HTTP code must not import SQLite or `database/sql`;
 tests may use SQLite to construct disposable fixtures. Keep dialect-specific
 operator matching in storage behind `storage.OperatorFilter`; validation,
-cursor scoping and lifecycle decisions stay in the application. SQLite remains the default; explicit PostgreSQL 17 selection is a conversion
-preview pending PG-07, not a live-service cutover.
+cursor scoping and lifecycle decisions stay in the application. SQLite is the
+default local backend; explicit PostgreSQL 17 shares these application contracts.
+Neither tested backend selection nor a source merge changes a running service.
 Reuse their existing helpers; do not put network/provider/native-session work inside
 transactions or reimplement domain rules in clients. Accepted operations outlive HTTP
 disconnect; explicit interruption rolls back and unknown commit outcomes require

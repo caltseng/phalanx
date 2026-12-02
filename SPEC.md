@@ -28,10 +28,10 @@ Rollback uses a verified previous Go package on compatible current data;
 Python HTTP rollback is unsupported. Go opens only an existing supported store;
 `server initialize` exclusively creates a new canonical database under the shared
 service lock without starting an HTTP server or modifying an existing file.
-SQLite remains the default supported local store. Explicit Go PostgreSQL 17
-selection and all typed queries are available as a conversion preview pending
-PG-07, using one bounded pool, schema-session/write-admission locks and snapshot
-reads; see the [conversion contract](docs/postgresql-conversion.md). HTTP startup
+SQLite stays the default local store; PostgreSQL 17 is the explicit additional
+local backend validated by [PG-07 acceptance](docs/pilots/postgresql-local.md).
+It uses bounded connections, schema-session/write-admission locks and consistent
+snapshots; the [conversion contract](docs/postgresql-conversion.md) defines these invariants. HTTP startup
 never initializes/migrates PostgreSQL or falls back to another backend.
 Offline Python administration explicitly selects the backend. PostgreSQL work
 delegates to a selected SHA-256-verified pinned native admin binary, including
