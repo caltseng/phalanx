@@ -1,8 +1,10 @@
 # PostgreSQL schema administration (conversion preview)
 
-PG-02 owns the physical PostgreSQL 17 schema and explicit administration only.
-HTTP still selects SQLite; PostgreSQL HTTP/query support belongs to PG-03,
-Python verified-executable dispatch/import/backup to PG-04, packaged local
+PG-02 owns the physical PostgreSQL 17 schema and explicit administration.
+PG-03 adds the complete typed query adapter and explicit Go HTTP selection.
+SQLite remains the default supported local backend; PostgreSQL is a
+**conversion preview pending PG-07**, not deployed support.
+Python verified-executable dispatch/import/backup belongs to PG-04, packaged local
 containers to PG-05, and integrated supported-operation acceptance to PG-07.
 This directory is not a second application state machine.
 
@@ -83,7 +85,16 @@ The shared session lock blocks DDL until all runtime snapshots/cleanup finish;
 the exclusive transaction lock prevents new shared admissions. Connection loss
 releases server locks and aborts unfinished work together. No extra lock pool,
 unbounded health connection, superuser runtime or HTTP initialization is allowed.
-This contract is specified here, **not enabled in HTTP by PG-02**.
+This contract is implemented by the PG-03 runtime in `store.go`.
+
+The distinct global mutation key is **`0x50484c5800000002`**. Every mutation
+callback runs once, under READ COMMITTED after this transaction lock; it is
+never blindly retried. Pool admission and lock/deadlock/serialization contention
+use the existing retryable 503/`Retry-After: 1` contract. A lost COMMIT
+acknowledgement is explicitly unknown, not contention or success: reconcile
+the original receipt/current state. `connection.go` only numbers placeholders
+and binds bytea/0-or-1 parameters; each typed repository file contains
+PostgreSQL SQL, not a runtime SQLite-to-PostgreSQL query emulator.
 
 The **admin owner** owns the database/schema/tables/functions. It needs ordinary
 database CREATE/schema ownership, not superuser. The operator separately creates
@@ -233,4 +244,24 @@ progress invalidation, constraints, large incompressible indexed strings,
 forced hash collisions/concurrent/stale-snapshot uniqueness and nonsuperuser
 admin/runtime separation. Backend termination verifies server-side rollback
 and waits for the terminated session's cleanup before retrying initialization.
-This is not the PG-06 multi-process HTTP/fault suite or PG-07 adoption evidence.
+PG-03 also runs a populated SQLite/PostgreSQL parity audit of every `storage.Tx`
+operation; bounded physical-pool/health exhaustion and recovery; schema/write
+admission, repeatable snapshots, lost COMMIT acknowledgement and terminated
+backend reconciliation; panic cleanup; next-transaction compatibility; and
+peer-safe dependency startup/half-batch recovery. Migration 2 appends the
+lossless ASCII-only `ascii_lower(bytea)` helper used by literal search and URL
+matching; migration 1 remains unchanged. Apply migration 2 explicitly with the
+native admin tool before opening a PG-02 database with this runtime.
+
+`tests/test_postgres_http.py` uses two independent **actual Go server processes**
+and unchanged Python HTTP clients on one disposable database. It covers
+same/changed-payload receipt races, capacity/admission/replacement fences, stale
+attempts/nonces, savepoint failure and restart finalization, exact immutable
+intent receipt replay, and scout claim/page fencing. Select the reviewed server
+with `PHALANX_TEST_SERVER`, the native schema binary with
+`PHALANX_TEST_POSTGRES_ADMIN`, and compatible local psql with
+`PHALANX_TEST_PSQL`; use the same explicit test DSN/required-test flag above.
+The test creates/drops uniquely named `phalanx_pg03_http_*` databases and never
+places DSNs in command arguments. Run the module through the repository's
+prepared checks environment. PG-06 extends this into required multi-process
+CI coverage; this is not PG-07 adoption evidence.

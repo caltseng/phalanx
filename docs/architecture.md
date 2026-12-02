@@ -19,8 +19,10 @@ owner-selected next storage direction: preserved local SQLite plus local
 PostgreSQL and eventual Cloud Run/Cloud SQL compatibility. PG-01 extracts the
 typed storage boundary described below; PG-02 adds standalone
 [PostgreSQL schema/admin](../server/internal/postgres/README.md) as a conversion
-preview. PostgreSQL HTTP queries/runtime selection and hosting remain unimplemented,
-not live-adoption evidence or permission to provision hosting.
+preview. PG-03 adds all typed PostgreSQL queries, explicit Go runtime selection
+and a bounded, database-serialized transaction engine. PostgreSQL remains
+conversion-preview pending PG-07; hosting is unimplemented. This is not
+live-adoption evidence or permission to provision hosting.
 
 The [native Go server](../server/README.md) implements the public
 HTTP/application/schema26 SQLite families with native Go regression vectors.
@@ -42,8 +44,8 @@ remain separate from exact-head review, required CI and installation adoption.
 | `server/internal/contract` | Native JSON/presence/default/model validation, RFC3339 timestamps, loc/msg issues and historical receipt digest canonicalization |
 | `server/internal/application` | Authoritative atomic workflows, writer/capacity continuation, reconciliation, usage, scouting, pickup/flags/operator projection and existing finalization/refresh jobs |
 | `server/internal/storage` | Backend-neutral typed records, `Store` transaction callbacks, `Tx` persistence operations, operator filter values and storage errors; no SQL, driver or domain state machine |
-| `server/internal/sqlite` | Sole runtime storage implementation: schema26 SQL and operator matching, driver-error translation, connection-local PRAGMAs, admission, rollback and unknown-commit outcomes; no migration or new scheduler |
-| `server/internal/postgres`, `server/cmd/phalanx-postgres` | Conversion-preview schema26 logical mapping, PostgreSQL 17 migration ledger and explicit native admin; no HTTP selection, application state machine or automatic migration |
+| `server/internal/sqlite` | Default supported local storage: schema26 SQL and operator matching, driver-error translation, connection-local PRAGMAs, admission, rollback and unknown-commit outcomes; no migration or new scheduler |
+| `server/internal/postgres`, `server/cmd/phalanx-postgres` | Conversion-preview typed queries, one capped runtime pool, pre-BEGIN schema session locks, READ COMMITTED serialized mutations, read-only repeatable snapshots, PostgreSQL 17 ledger and explicit native admin; no second state machine or automatic migration |
 | `server/internal/instancelock` | Database-adjacent sole-instance lock |
 | `server/cmd/phalanx-server`, `server/package.py`, `phalanx/deployment.py` | Versioned server-only binary/assets and explicit existing-supervisor engine selection; no live adoption or client replacement |
 | `phalanx/windows_supervisor.py`, `phalanx/windows_task.ps1` | Opt-in same-task foreground Windows Job containment, retained-native-handle exact-task stop and exclusion receipts; no uninstrumented live-tree adoption or task mutation; [operator boundary](windows-api-supervisor.md) |
@@ -82,7 +84,7 @@ flowchart LR
     Reconciler["Independent reconcile process"] -->|Read PR, checks, feedback and merge facts| GH
     Reconciler -->|Read mapped checkout; serial trusted checks| Scratch["Private reconciler scratch worktree"]
     Reconciler -->|Runner bearer: observations, local-check facts, heartbeat| API
-    API["HTTP API: server-owned transitions"] --> DB[("Server SQLite: items, attempts, outputs, history")]
+    API["HTTP API: server-owned transitions"] --> DB[("Server store: SQLite default / PostgreSQL preview")]
 ```
 
 The arrows name the initiating caller, not an API push channel. Scribe polls the API;
@@ -96,7 +98,7 @@ It does not launch sessions, write GitHub, or merge PRs.
 
 | Boundary | Authoritative state / responsibility | Implementation |
 | --- | --- | --- |
-| API and database | Items, dependencies, executions, attempts, questions/replies, reports, bindings, actions, observations and flags; atomic transitions and finalization | [Go startup](../server/cmd/phalanx-server/main.go), [application](../server/internal/application), [storage](../server/internal/sqlite); Python offline [store/admin](../phalanx/server_admin.py), shared [transitions](../phalanx/transitions.py) |
+| API and database | Items, dependencies, executions, attempts, questions/replies, reports, bindings, actions, observations and flags; atomic transitions and finalization | [Go startup](../server/cmd/phalanx-server/main.go), [application](../server/internal/application), [SQLite](../server/internal/sqlite), [PostgreSQL preview](../server/internal/postgres); Python offline [store/admin](../phalanx/server_admin.py), shared [transitions](../phalanx/transitions.py) |
 | Python API clients | One authenticated, no-redirect transport with explicit full routes, HTTP status/details and uncertain-mutation diagnostics; shared CLI JSON output | [APIClient.call](../phalanx/api_client.py), [print_json](../phalanx/json_utils.py) |
 | GitHub | PR identity, actual head/base, checks, feedback, merge and deployment facts | [GitHub reader](../phalanx/github.py), [native reconciliation](../server/internal/application/reconciliation.go) |
 | Captain runtime | Native launch/discovery, charter-delegated intake, coordination, trust-block escalation, shift handoff and creator-owned cleanup | [shift client](../phalanx/shift.py), [Captain prompt](../phalanx/prompts/captain.md), [intake policy](../phalanx/prompts/intake.md), [keeper prompt](../phalanx/prompts/keeper.md) |

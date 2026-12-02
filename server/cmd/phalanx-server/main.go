@@ -22,7 +22,9 @@ import (
 	"github.com/caltseng/phalanx/server/internal/application"
 	"github.com/caltseng/phalanx/server/internal/httpapi"
 	"github.com/caltseng/phalanx/server/internal/instancelock"
+	"github.com/caltseng/phalanx/server/internal/postgres"
 	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 var revision = "unversioned"
@@ -33,6 +35,8 @@ type configuration struct {
 	home                                  *string
 	port                                  int
 	localBoard                            bool
+	storage, postgresDSN                  string
+	pgMaxConnections                      int
 }
 
 func configure(host string, port int, assets string, lookup func(string) (string, bool)) (configuration, error) {
@@ -40,6 +44,34 @@ func configure(host string, port int, assets string, lookup func(string) (string
 	config := configuration{host: host, port: port, assets: assets,
 		database: getenv("PHALANX_DB"), owner: getenv("PHALANX_OWNER_TOKEN"), runner: getenv("PHALANX_RUNNER_TOKEN"),
 		forwardedAllowIPs: "127.0.0.1"}
+	config.storage = getenv("PHALANX_STORAGE")
+	if config.storage == "" {
+		config.storage = "sqlite"
+	}
+	config.postgresDSN = getenv("PHALANX_POSTGRES_DSN")
+	config.pgMaxConnections = postgres.DefaultMaxConnections
+	switch config.storage {
+	case "sqlite":
+		if config.postgresDSN != "" || getenv("PHALANX_PG_MAX_CONNECTIONS") != "" {
+			return config, errors.New("PostgreSQL settings conflict with SQLite storage selection")
+		}
+	case "postgres":
+		if config.database != "" {
+			return config, errors.New("PHALANX_DB conflicts with PostgreSQL storage selection")
+		}
+		if config.postgresDSN == "" {
+			return config, errors.New("PostgreSQL storage requires PHALANX_POSTGRES_DSN")
+		}
+		if value, present := lookup("PHALANX_PG_MAX_CONNECTIONS"); present {
+			cap, err := strconv.Atoi(value)
+			if err != nil || cap < 1 {
+				return config, errors.New("PHALANX_PG_MAX_CONNECTIONS must be a positive integer")
+			}
+			config.pgMaxConnections = cap
+		}
+	default:
+		return config, errors.New("PHALANX_STORAGE must be sqlite or postgres")
+	}
 	if value, present := lookup("FORWARDED_ALLOW_IPS"); present {
 		config.forwardedAllowIPs = value
 	}
@@ -49,7 +81,7 @@ func configure(host string, port int, assets string, lookup func(string) (string
 	if port < 1 || port > 65535 {
 		return config, errors.New("Server port must be between 1 and 65535")
 	}
-	if !filepath.IsAbs(config.database) {
+	if config.storage == "sqlite" && !filepath.IsAbs(config.database) {
 		return config, errors.New("Server requires an explicit absolute PHALANX_DB")
 	}
 	validToken := regexp.MustCompile(`^[A-Za-z0-9_-]{32,}$`)
@@ -122,12 +154,21 @@ func main() {
 }
 
 func serve(ctx context.Context, config configuration) (result error) {
-	lock, err := instancelock.Acquire(config.database)
-	if err != nil {
-		return fmt.Errorf("Cannot acquire sole server ownership: %w", err)
+	var store interface {
+		storage.Store
+		Close() error
 	}
-	defer func() { result = errors.Join(result, lock.Close()) }()
-	store, err := sqlite.Open(config.database)
+	var err error
+	if config.storage == "postgres" {
+		store, err = postgres.Open(ctx, config.postgresDSN, config.pgMaxConnections)
+	} else {
+		lock, lockErr := instancelock.Acquire(config.database)
+		if lockErr != nil {
+			return fmt.Errorf("Cannot acquire sole server ownership: %w", lockErr)
+		}
+		defer func() { result = errors.Join(result, lock.Close()) }()
+		store, err = sqlite.Open(config.database)
+	}
 	if err != nil {
 		return err
 	}

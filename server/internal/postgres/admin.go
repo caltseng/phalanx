@@ -1,4 +1,4 @@
-// Package postgres owns explicit PostgreSQL schema administration, not HTTP selection.
+// Package postgres owns PostgreSQL storage, transactions and explicit schema administration.
 package postgres
 
 import (
@@ -24,7 +24,7 @@ import (
 // counterpart on a pinned pool connection BEFORE beginning any transaction.
 const SchemaLockKey int64 = 0x50484c5800000001
 
-const SchemaVersion = 1
+const SchemaVersion = 2
 
 //go:embed migrations/*.sql
 var migrations embed.FS
@@ -37,13 +37,16 @@ type migration struct {
 }
 
 func migrationSet() ([]migration, error) {
-	const name = "migrations/001_schema26.sql"
-	body, err := migrations.ReadFile(name)
-	if err != nil {
-		return nil, errors.New("cannot read embedded PostgreSQL migration")
+	var result []migration
+	for index, name := range []string{"migrations/001_schema26.sql", "migrations/002_query_helpers.sql"} {
+		body, err := migrations.ReadFile(name)
+		if err != nil {
+			return nil, errors.New("cannot read embedded PostgreSQL migration")
+		}
+		sum := sha256.Sum256(body)
+		result = append(result, migration{index + 1, name, string(body), hex.EncodeToString(sum[:])})
 	}
-	sum := sha256.Sum256(body)
-	return []migration{{1, name, string(body), hex.EncodeToString(sum[:])}}, nil
+	return result, nil
 }
 
 // Diagnostic deliberately omits server messages, SQL, addresses and arguments.
@@ -168,7 +171,12 @@ func lock(ctx context.Context, tx *sql.Tx, exclusive bool) error {
 	return nil
 }
 
-func checkServer(ctx context.Context, tx *sql.Tx) error {
+type queryer interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func checkServer(ctx context.Context, tx queryer) error {
 	var version int
 	if err := tx.QueryRowContext(ctx, "SHOW server_version_num").Scan(&version); err != nil {
 		return Diagnostic("inspect PostgreSQL server version", err)
@@ -186,7 +194,7 @@ func checkServer(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-func inspect(ctx context.Context, tx *sql.Tx, set []migration) (Version, error) {
+func inspect(ctx context.Context, tx queryer, set []migration) (Version, error) {
 	result := Version{Backend: "postgres", SQLite: 26}
 	var exists bool
 	if err := tx.QueryRowContext(ctx, "SELECT to_regclass('phalanx.schema_migrations') IS NOT NULL").Scan(&exists); err != nil {
