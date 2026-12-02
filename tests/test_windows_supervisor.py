@@ -411,6 +411,55 @@ class IdentityTest(unittest.TestCase):
             capture.assert_not_called()
 
 
+    def test_postgres_supervision_records_storage_and_fences_deployment_lock(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            identity = dict(self.row, pid=os.getpid())
+            original = w.Original(self.native, os.getpid(), 900, self.row["created"], identity)
+            proof = {"engine_pid": original.pid,
+                     "action_executable_hash": identity["executable_hash"],
+                     "action_arguments_hash": identity["arguments_hash"]}
+            job = Mock(handle=901, root=902, identity="owned-fixture", root_identity=self.row)
+            job.launch.return_value = 42
+            job.wait_empty.return_value = 0
+            config_path = root / "deployment.json"
+            lock = root / "deployment.json.service.lock"
+            env = {"PHALANX_STORAGE": "postgres",
+                   "PHALANX_POSTGRES_DSN": "postgres://u:private-marker@127.0.0.1/p"}
+
+            def control(operation, **arguments):
+                return {"task": proof} if operation == "inspect" else {"listeners": []}
+
+            config = {"server": {"port": 12345}}
+            with patch.object(w, "_native", return_value=self.native), \
+                    patch.object(w.Original, "capture", side_effect=[original, original]), \
+                    patch.object(w, "Job", return_value=job), \
+                    patch.object(w, "task_control", side_effect=control):
+                self.assertEqual(w.supervise(config_path, config, env, task="\\synthetic",
+                                             record=root / "record.json",
+                                             go_binary=root / "phalanx-server.exe"), 0)
+            # The supervised `deploy run server` child takes this lock; supervision only probes it.
+            self.assertTrue(lock.is_file())
+            command = job.launch.call_args.args[0]
+            self.assertEqual(command[command.index("run"):command.index("--go-binary")],
+                             ["run", "--config", str(config_path), "server"])
+            text = (root / "record.json").read_text()
+            self.assertNotIn("private-marker", text)
+            owned = json.loads(text)
+            self.assertEqual(owned["storage"], "postgres")
+            self.assertEqual(owned["database_path_hash"], w.digest(str(lock)))
+            database = root / "synthetic.sqlite3"
+            database.touch()
+            for mismatched in ({"PHALANX_DB": str(database)}, dict(env, PHALANX_DB=str(database))):
+                with self.subTest(env=sorted(mismatched)), \
+                        patch.object(w, "_native", return_value=self.native), \
+                        patch.object(w, "task_control") as task:
+                    receipt = root / f"receipt-{len(mismatched)}.json"
+                    with self.assertRaises(w.OwnershipError):
+                        w.stop(config_path, config, mismatched, task="\\synthetic",
+                               record=root / "record.json", receipt=receipt)
+                    task.assert_not_called()
+
     def test_shared_engine_parent_never_substitutes_for_the_executable_action(self):
         identity = dict(self.row, pid=os.getpid())
         original = w.Original(self.native, os.getpid(), 900, self.row["created"], identity)

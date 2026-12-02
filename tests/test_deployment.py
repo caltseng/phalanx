@@ -17,13 +17,14 @@ from unittest.mock import Mock, patch
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
-from phalanx import deployment, shift
+from phalanx import deployment, muster, shift
 from phalanx.__main__ import main
 from phalanx.muster import MusterError
 from phalanx.workspaces import try_file_lock
 from timing import WAIT_SECONDS
 
 
+POSTGRES_DSN = "postgres://phalanx:never-print-dsn@127.0.0.1:5432/phalanx"
 DEPLOYMENT_PROCESS = """
 import os
 import signal
@@ -177,20 +178,20 @@ class DeploymentTest(unittest.TestCase):
         database = Path(env["PHALANX_DB"])
         with patch.object(deployment.subprocess, "call") as call:
             with self.assertRaisesRegex(ValueError, "missing"):
-                deployment.run_service(config, env, "server")
+                deployment.run_service(home / "deployment.json", config, env, "server")
             call.assert_not_called()
             self.assertFalse(database.parent.exists())
             database.parent.mkdir()
             database.write_bytes(b"existing database identity")
             with self.assertRaisesRegex(ValueError, "only for a new"):
-                deployment.run_service(config, env, "server", initialize_database=True)
+                deployment.run_service(home / "deployment.json", config, env, "server", initialize_database=True)
             self.assertEqual(database.read_bytes(), b"existing database identity")
 
     def test_service_and_cli_delegate_arguments_environment_and_exit_code(self):
         home = self.install()
         config, env = deployment.configuration(home / "deployment.json")
         with patch.object(deployment.subprocess, "call", return_value=7) as call:
-            self.assertEqual(deployment.run_service(config, env, "reconciler", once=True), 7)
+            self.assertEqual(deployment.run_service(home / "deployment.json", config, env, "reconciler", once=True), 7)
             self.assertEqual(call.call_args.args[0], [
                 sys.executable, "-P", "-m", "phalanx", "reconcile", "--config",
                 config["reconciler_config"], "--state", config["reconciler_state"], "--once"])
@@ -218,7 +219,7 @@ class DeploymentTest(unittest.TestCase):
             return result.returncode
 
         with patch.object(deployment.subprocess, "call", side_effect=launch):
-            self.assertNotEqual(deployment.run_service(config, env, "server", go_binary=self.binary), 0)
+            self.assertNotEqual(deployment.run_service(home / "deployment.json", config, env, "server", go_binary=self.binary), 0)
         self.assertFalse(database.exists())
 
     def test_go_child_owns_the_existing_lock(self):
@@ -233,7 +234,7 @@ class DeploymentTest(unittest.TestCase):
         with patch("phalanx.file_lock.lock") as lock, \
                 patch.object(deployment.subprocess, "call", return_value=7) as call:
             self.assertEqual(deployment.run_service(
-                config, env, "server", go_binary=binary), 7)
+                home / "deployment.json", config, env, "server", go_binary=binary), 7)
             call.assert_called_once_with([
                 str(binary), "--host", "127.0.0.1", "--port", "8000",
                 "--assets", str(binary.parent / "assets")], env=env)
@@ -244,11 +245,93 @@ class DeploymentTest(unittest.TestCase):
                 {"go_binary": binary, "initialize_database": True}):
             with self.subTest(options=options), patch.object(deployment.subprocess, "call") as call:
                 with self.assertRaises(ValueError):
-                    deployment.run_service(config, env, "server", **options)
+                    deployment.run_service(home / "deployment.json", config, env, "server", **options)
                 call.assert_not_called()
         with self.assertRaisesRegex(ValueError, "only to the server"):
-            deployment.run_service(config, env, "reconciler", go_binary=binary)
+            deployment.run_service(home / "deployment.json", config, env, "reconciler", go_binary=binary)
 
+
+    def postgres_install(self):
+        home = self.install()
+        env_file = home / "private.env"
+        lines = [line for line in env_file.read_text(encoding="utf-8").splitlines()
+                 if not line.startswith("PHALANX_DB=")]
+        env_file.write_text("\n".join(lines + [
+            "PHALANX_STORAGE=postgres", "PHALANX_POSTGRES_DSN=" + POSTGRES_DSN,
+            "PHALANX_PG_MAX_CONNECTIONS=4"]) + "\n", encoding="utf-8")
+        binary = self.root / "versioned-package" / "phalanx-server.exe"
+        binary.parent.mkdir()
+        binary.write_bytes(b"synthetic executable")
+        return home, binary
+
+    def test_postgres_server_holds_deployment_lock_and_keeps_dsn_private(self):
+        home, binary = self.postgres_install()
+        path = home / "deployment.json"
+        config, env = deployment.configuration(path)
+        self.assertNotIn("PHALANX_DB", env)
+        lock = path.resolve().with_name("deployment.json.service.lock")
+
+        def launch(command, *, env):
+            with try_file_lock(lock) as competing:
+                self.assertFalse(competing)
+            self.assertNotIn(POSTGRES_DSN, " ".join(command))
+            self.assertEqual(env["PHALANX_POSTGRES_DSN"], POSTGRES_DSN)
+            return 7
+
+        with patch.object(deployment.subprocess, "call", side_effect=launch) as call:
+            self.assertEqual(deployment.run_service(path, config, env, "server", go_binary=binary), 7)
+            self.assertEqual(call.call_args.args[0], [
+                str(binary), "--host", "127.0.0.1", "--port", "8000",
+                "--assets", str(binary.parent / "assets")])
+        self.assertFalse((home / "db").exists())
+        with try_file_lock(lock) as held, patch.object(deployment.subprocess, "call") as call:
+            self.assertTrue(held)
+            with self.assertRaisesRegex(ValueError, "already serves"):
+                deployment.run_service(path, config, env, "server", go_binary=binary)
+            call.assert_not_called()
+        with patch.object(deployment.subprocess, "call", return_value=0) as call:
+            deployment.run_service(path, config, env, "reconciler")
+            self.assertNotIn("PHALANX_POSTGRES_DSN", call.call_args.kwargs["env"])
+        with patch.object(deployment.subprocess, "call") as call, \
+                redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(deployment.run_deploy(
+                Namespace(deploy_command="check", config=path, home=None)), 0)
+            call.assert_not_called()
+        self.assertNotIn(POSTGRES_DSN, output.getvalue())
+
+    def test_postgres_misconfiguration_never_launches_or_prints_dsn(self):
+        home, binary = self.postgres_install()
+        path = home / "deployment.json"
+        config, env = deployment.configuration(path)
+        sqlite = {key: value for key, value in env.items() if key != "PHALANX_STORAGE"}
+        sqlite["PHALANX_DB"] = str(self.root / "phalanx.sqlite3")
+        cases = (
+            ({**env, "PHALANX_DB": str(self.root / "phalanx.sqlite3")}, {}, "conflicts"),
+            ({key: value for key, value in env.items() if key != "PHALANX_POSTGRES_DSN"}, {},
+             "requires"),
+            ({**env, "PHALANX_STORAGE": "mysql"}, {}, "sqlite or postgres"),
+            ({**env, "PHALANX_PG_MAX_CONNECTIONS": "0"}, {}, "positive"),
+            ({**env, "PHALANX_PG_MAX_CONNECTIONS": "-1"}, {}, "positive"),
+            ({**env, "PHALANX_LISTEN_MODE": "container"}, {}, "loopback"),
+            (env, {"initialize_database": True}, "SQLite-only"),
+            (sqlite, {}, "conflict with SQLite"),
+        )
+        for case_env, options, message in cases:
+            with self.subTest(message=message), \
+                    patch.object(deployment.subprocess, "call") as call:
+                with self.assertRaisesRegex(ValueError, message) as caught:
+                    deployment.run_service(path, config, case_env, "server", go_binary=binary,
+                                           **options)
+                call.assert_not_called()
+                self.assertNotIn("never-print-dsn", str(caught.exception))
+        self.assertFalse(path.with_name("deployment.json.service.lock").exists())
+
+    def test_server_only_settings_stay_out_of_direct_client_environment(self):
+        home, _ = self.postgres_install()
+        muster.load_environment(home)
+        self.assertIn("PHALANX_OWNER_TOKEN", os.environ)
+        for key in ("PHALANX_STORAGE", "PHALANX_POSTGRES_DSN", "PHALANX_PG_MAX_CONNECTIONS"):
+            self.assertNotIn(key, os.environ)
 
     def test_server_requires_packaged_binary_without_rewriting_config(self):
         home = self.install()
@@ -262,7 +345,7 @@ class DeploymentTest(unittest.TestCase):
         before = path.read_bytes()
         with patch.object(deployment.subprocess, "call") as call:
             with self.assertRaisesRegex(ValueError, "absolute packaged"):
-                deployment.run_service(actual, env, "server")
+                deployment.run_service(path, actual, env, "server")
             call.assert_not_called()
         self.assertEqual(path.read_bytes(), before)
         self.assertEqual(database.read_bytes(), b"existing database")

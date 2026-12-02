@@ -49,11 +49,16 @@ def muster_file(home, name):
     return path
 
 
+# Deployment-managed server/admin settings; never copied into direct client processes.
+SERVER_ONLY_SETTINGS = frozenset({
+    "PHALANX_STORAGE", "PHALANX_POSTGRES_DSN", "PHALANX_PG_MAX_CONNECTIONS", "PHALANX_PG_BIN"})
+
+
 def read_environment(path):
     """Parse private settings without executing shell syntax or exposing values."""
     allowed = {"PHALANX_OWNER_TOKEN", "PHALANX_RUNNER_TOKEN", "PHALANX_GITHUB_TOKEN",
                "PHALANX_DB", "PHALANX_API_URL",
-               "PHALANX_HOME", "PHALANX_SHIFT_CONFIG"}
+               "PHALANX_HOME", "PHALANX_SHIFT_CONFIG", *SERVER_ONLY_SETTINGS}
     values = {}
     try:
         text = path.read_text(encoding="utf-8-sig")
@@ -92,7 +97,8 @@ def load_environment(home):
     """Load literal private env values, never execute a shell or print their contents."""
     values = read_environment(muster_file(home, "private.env"))
     for key, value in values.items():
-        os.environ.setdefault(key, value)
+        if key not in SERVER_ONLY_SETTINGS:
+            os.environ.setdefault(key, value)
 
 
 def direct_config(kind, home=None):

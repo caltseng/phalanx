@@ -44,7 +44,11 @@ instance. Asynchronous shells which exit before that association is captured are
 not a supported launch contract. The task engine is an association check only;
 it is never a termination target. Missing/ambiguous task instances, changed
 definitions/security, unavailable active identities and an occupied listener/shared
-lock refuse launch or stop.
+lock refuse launch or stop. The fenced lock follows the configured backend: SQLite
+uses its existing database and `<database>.service.lock`; explicit PostgreSQL uses
+`deployment.json.service.lock`, held by the supervised `deploy run` child. The record
+stores the `storage` selection and a hash of that identity, never the DSN; stop
+refuses a changed backend.
 
 The supervisor creates one **unnamed** Windows Job, with kill-on-close and no
 breakaway flags. It creates its API root suspended, assigns it before resuming
