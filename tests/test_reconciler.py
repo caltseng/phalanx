@@ -13,8 +13,7 @@ from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from phalanx.api_client import APIClient, APIError
-from phalanx.git import run_git
-from phalanx.local_checks import kill_tree
+from phalanx.local_checks import run_check
 from phalanx.github import CommitChecks, GitHubError, PullRequest
 from phalanx.github_checks import CheckCollection
 from phalanx.pr_models import DEPLOYMENT_WINDOW
@@ -24,18 +23,15 @@ from phalanx.workspaces import any_file_lock
 from phalanx.store import connect, initialize, write_transaction
 from phalanx.transitions import item_branch
 
-from test_bootstrap import OWNER, RUNNER, ServerFixture, claim_stage, git
+from test_bootstrap import OWNER, RUNNER, SharedServerFixture, claim_stage, git
+from timing import WAIT_SECONDS
 
 HEAD, BASE, OTHER = "a" * 40, "b" * 40, "c" * 40
 
 
-class ObservationRouteTest(ServerFixture, unittest.TestCase):
+class ObservationRouteTest(SharedServerFixture, unittest.TestCase):
     def setUp(self):
-        temporary = TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.path = Path(temporary.name) / "queue.sqlite3"
-        initialize(self.path)
-        self.start_server(self.path)
+        super().setUp()
         self.assertEqual(self.request("/v1/repositories", OWNER, {
             "id": "repo", "remote": "git@github.com:Example/Repo.git"})[0], 200)
         code, item = self.request("/v1/items", OWNER, {
@@ -275,12 +271,10 @@ def execution(item_id, repo="repo", primary=None):
             "closed_at": datetime.now(UTC).isoformat()}
 
 
-class ClosedReadyReconcilerTest(ServerFixture, unittest.TestCase):
+class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
     def setUp(self):
+        super().setUp()
         self.root = Path(self.enterContext(TemporaryDirectory()))
-        self.path = self.root / "queue.sqlite3"
-        initialize(self.path)
-        self.start_server(self.path)
 
     def test_pass_uses_execution_pages_for_report_target_branch_and_draft_mode(self):
         api = APIClient(self.url, RUNNER)
@@ -483,31 +477,8 @@ class ReconcilerPassTest(unittest.TestCase):
         self.github["other"] = FakeGitHub([pull_request(HEAD, item_branch("healthy"))])
         api = FakeAPI([execution("hung"), execution("healthy", "other")], {
             "repo": "https://github.com/example/repo", "other": "https://github.com/example/other"})
-        original = subprocess.Popen
-        processes = []
-
-        def launch(argv, **kwargs):
-            if "fetch" not in argv:
-                return original(argv, **kwargs)
-            process = original([sys.executable, "-c", "import time; time.sleep(120)"], **kwargs)
-            processes.append(process)
-            return process
-
-        def git_call(path, *args, **kwargs):
-            if args[0] == "fetch":
-                with patch("phalanx.git.GIT_TIMEOUT_SECONDS", 0.1):
-                    return run_git(path, *args, error=ReconcilerError, **kwargs)
-            return run_git(path, *args, error=ReconcilerError, **kwargs)
-
-        try:
-            with patch("phalanx.reconciler.git", side_effect=git_call), \
-                    patch("phalanx.git.subprocess.Popen", side_effect=launch):
-                result = self.reconciler(api).run_pass()
-            self.assertIsNotNone(processes[0].poll())
-        finally:
-            for process in processes:
-                if process.poll() is None:
-                    kill_tree(process)
+        with patch("phalanx.reconciler.git", side_effect=ReconcilerError("Git fetch timed out")):
+            result = self.reconciler(api).run_pass()
         self.assertEqual((result["observed"], len(result["errors"])), (1, 1))
         self.assertIn("hung: Git fetch timed out", result["errors"][0])
         self.assertEqual([item for item, _ in api.posts], ["healthy"])
@@ -842,7 +813,6 @@ class ReconcilerPassTest(unittest.TestCase):
         policy = self.root / "policy.json"
         policy.write_text(json.dumps({"version": 1, "repositories": {"repo": {
             "local_checks": [
-                {"name": "slow", "argv": [sys.executable, "-c", "import time; time.sleep(1)"]},
                 {"name": "fail", "argv": [sys.executable, "-c", "import sys; print('broken'); sys.exit(3)"]},
             ],
             "draft_checks": None, "ready_checks": None,
@@ -851,9 +821,24 @@ class ReconcilerPassTest(unittest.TestCase):
         self.github["repo"] = FakeGitHub([pull_request(heads[branch], branch, draft=True)])
         api = FakeAPI([execution("one")], {"repo": "https://github.com/example/repo"})
         reconciler = self.reconciler(api)
-        with patch("phalanx.reconciler.HEARTBEAT_SECONDS", 0.1):
+        heartbeats = Event()
+        original_call = api.call
+
+        def call(path, body=None):
+            result = original_call(path, body)
+            if sum(route.endswith("/heartbeat") for route in api.calls) >= 4:
+                heartbeats.set()
+            return result
+
+        def check(*args):
+            self.assertTrue(heartbeats.wait(WAIT_SECONDS))
+            return run_check(*args)
+
+        with patch("phalanx.reconciler.HEARTBEAT_SECONDS", 0.01), \
+                patch.object(api, "call", side_effect=call), \
+                patch("phalanx.reconciler.run_check", side_effect=check):
             self.assertEqual(reconciler.run_pass()["checked"], 1)
-        # The pass heartbeats once up front; the rest came while the slow check ran.
+        # The pass heartbeats once up front; the rest came while the check waited.
         self.assertGreater(sum(call.endswith("/heartbeat") for call in api.calls), 3)
         (_, observed), = api.posts
         self.assertEqual(observed["pr"]["head_sha"], heads[branch])

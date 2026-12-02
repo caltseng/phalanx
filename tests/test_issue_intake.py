@@ -3,9 +3,7 @@ from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 import os
-from pathlib import Path
 import sys
-from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
@@ -15,18 +13,15 @@ from phalanx.github import GitHubClient, GitHubError, HTTPResponse
 from phalanx.issue_intake import ingest_issue
 from phalanx.store import connect
 
-from test_bootstrap import OWNER, RUNNER, ServerFixture
+from test_bootstrap import OWNER, RUNNER, SharedServerFixture
 
 
 ISSUE_URL = "https://github.com/Example/Project/issues/42"
 
 
-class IssueIntakeTest(ServerFixture, unittest.TestCase):
+class IssueIntakeTest(SharedServerFixture, unittest.TestCase):
     def setUp(self):
-        temporary = TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.path = Path(temporary.name) / "queue.sqlite3"
-        self.server = self.start_server(self.path)
+        super().setUp()
         self.assertEqual(self.request("/v1/repositories", OWNER, {
             "id": "example", "remote": "git@github.com:Example/Project.git",
         })[0], 200)

@@ -87,7 +87,7 @@ class ServerFixture:
             self.assertLess(time.monotonic(), deadline, execution)
             time.sleep(0.05)
 
-    def start_server(self, path, **environment):
+    def start_server(self, path, *, cleanup=None, **environment):
         if any(not isinstance(value, str) for value in environment.values()):
             raise TypeError("Go HTTP fixture environment values must be strings")
         binary = Path(os.environ["PHALANX_TEST_SERVER"]).resolve(strict=True)
@@ -110,7 +110,7 @@ class ServerFixture:
                 creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
                 start_new_session=os.name != "nt",
             )
-        self.addCleanup(self.stop_server, server)
+        (cleanup or self.addCleanup)(self.stop_server, server)
         deadline = time.monotonic() + STARTUP_TIMEOUT
         while server.poll() is None and time.monotonic() < deadline:
             try:
@@ -159,7 +159,81 @@ class ServerFixture:
             return response.code, response.read().decode("utf-8")
 
 
+class SharedServerFixture(ServerFixture):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        directory = TemporaryDirectory()
+        cls.addClassCleanup(directory.cleanup)
+        cls.path = Path(directory.name) / "queue.sqlite3"
+        cls._empty_database = Path(directory.name) / "empty.sqlite3"
+        initialize(cls._empty_database)
+        cls._server_case = cls()
+        cls._server_case.start_server(cls.path)
+
+    def start_server(self, path, **environment):
+        cls = type(self)
+        server = ServerFixture.start_server(
+            cls._server_case, path, cleanup=cls.addClassCleanup, **environment)
+        cls.server, cls.url = server, cls._server_case.url
+        cls._server_environment = environment
+        self.url = cls.url
+        return server
+
+    def setUp(self):
+        super().setUp()
+        cls = type(self)
+        self.assertIsNone(cls.server.poll(), "Shared Go fixture exited between tests")
+        if cls._server_environment:
+            self.stop_server(cls.server)
+        # Backup overwrites the disposable store in place: pooled Go connections
+        # must keep the same file, and SQLite invalidates their cached schema.
+        with connect(cls._empty_database, mode="ro") as source, connect(cls.path) as target:
+            source.backup(target)
+        if cls.server.poll() is not None:
+            self.start_server(cls.path)
+
+
 class BootstrapTest(ServerFixture, unittest.TestCase):
+    def test_shared_server_resets_data_and_schema_without_restarting(self):
+        processes = []
+        writer_token = "w" * 32
+
+        class IsolationTest(SharedServerFixture, unittest.TestCase):
+            def test_1_mutate(self):
+                processes.append(self.server)
+                self.assertEqual(self.request("/v1/repositories", OWNER, {
+                    "id": "leak", "remote": "https://example.test/repo"})[0], 200)
+                status, item = self.request("/v1/items", OWNER, {
+                    "repository_id": "leak", "goal": "Writer must not survive reset"})
+                self.assertEqual(status, 201, item)
+                claim_stage(self, item["id"], writer_token)
+                self.assertEqual(self.request(
+                    "/v1/writer/attempt", writer_token, method="POST")[0], 200)
+                self.assertEqual(self.request("/v1/dispatch/settings", OWNER,
+                                              {"paused": True}, method="PUT")[0], 200)
+                with connect(self.path) as db:
+                    db.execute("ALTER TABLE work_items RENAME TO work_items_gone")
+
+            def test_2_clean(self):
+                self.assertIs(self.server, processes[0])
+                self.assertIsNone(self.server.poll())
+                self.assertEqual(self.request(
+                    "/v1/writer/attempt", writer_token, method="POST")[0], 401,
+                    "Go must not retain authenticated writer state after the SQLite restore")
+                self.assertEqual(self.get("/v1/repositories", OWNER), (200, []))
+                self.assertFalse(self.get("/v1/dispatch/settings", OWNER)[1]["paused"])
+                self.assertEqual(self.request("/v1/repositories", OWNER, {
+                    "id": "fresh", "remote": "https://example.test/repo"})[0], 200)
+                self.assertEqual(self.request("/v1/items", OWNER, {
+                    "repository_id": "fresh", "goal": "Uses restored schema"})[0], 201)
+
+        result = unittest.TestResult()
+        unittest.defaultTestLoader.loadTestsFromTestCase(IsolationTest).run(result)
+        self.assertEqual(result.testsRun, 2)
+        self.assertTrue(result.wasSuccessful(), result.errors + result.failures)
+        self.assertIsNotNone(processes[0].poll())
+
     def test_http_restart_backup_and_restore(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "live.sqlite3"

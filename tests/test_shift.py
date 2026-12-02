@@ -20,7 +20,7 @@ from phalanx.transitions import item_branch
 from phalanx.work_cli import credential
 
 from cli_runner import run_cli
-from test_bootstrap import OWNER, RUNNER, ServerFixture, git
+from test_bootstrap import OWNER, RUNNER, SharedServerFixture, git
 
 
 CHARTER = """goal = "Deliver the pilot's queued work"
@@ -555,9 +555,10 @@ class CharterTest(unittest.TestCase):
             manager.return_value.inspect.assert_called_once_with("item")
 
 
-class ShiftFixture(ServerFixture):
+class ShiftFixture(SharedServerFixture):
     @classmethod
     def setUpClass(cls):
+        super().setUpClass()
         temporary = TemporaryDirectory()
         cls.addClassCleanup(temporary.cleanup)
         cls.source = Path(temporary.name) / "source"
@@ -573,13 +574,11 @@ class ShiftFixture(ServerFixture):
         return checkout, self.source.as_uri()
 
     def setUp(self):
+        super().setUp()
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
-        database = root / "queue.sqlite3"
-        self.database = database
-        initialize(database)
-        self.start_server(database)
+        self.database = self.path
         checkout, remote = self.prepare_repository(root)
         (root / "charter").mkdir()
         charter = root / "charter" / "charter.toml"

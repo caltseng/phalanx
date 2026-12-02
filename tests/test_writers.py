@@ -2,10 +2,8 @@ from argparse import ArgumentParser, Namespace
 from datetime import UTC, datetime, timedelta
 from concurrent.futures import ThreadPoolExecutor
 import json
-from pathlib import Path
 from secrets import token_urlsafe
 import subprocess
-from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -17,7 +15,7 @@ from phalanx.store import connect, initialize, write_transaction
 from phalanx.transitions import item_branch
 
 from cli_runner import run_cli
-from test_bootstrap import OWNER, RUNNER, ServerFixture, digest, encode
+from test_bootstrap import OWNER, RUNNER, SharedServerFixture, digest, encode
 
 
 STAGES = ["report_drafting", "report_review", "report_storage"]
@@ -25,13 +23,9 @@ HEAD, OTHER, BASE, MERGE = "a" * 40, "b" * 40, "c" * 40, "d" * 40
 PR_URL = "https://github.com/e/r/pull/7"
 
 
-class WriterTest(ServerFixture, unittest.TestCase):
+class WriterTest(SharedServerFixture, unittest.TestCase):
     def setUp(self):
-        temporary = TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.path = Path(temporary.name) / "queue.sqlite3"
-        initialize(self.path)
-        self.start_server(self.path)
+        super().setUp()
         self.assertEqual(self.request("/v1/repositories", OWNER, {"id": "repo", "remote": "https://github.com/e/r.git"})[0], 200)
         self.captain = self.ok("/v1/captains", RUNNER, {
             "session_ref": "chat-1", "charter_revision": "c1",

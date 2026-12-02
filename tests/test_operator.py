@@ -1,15 +1,13 @@
 from datetime import UTC, datetime, timedelta
 import json
-from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 from urllib.request import Request, urlopen
 
 from phalanx.display_text import short_title
-from phalanx.store import APPLICATION_ID, connect, initialize, write_transaction
+from phalanx.store import APPLICATION_ID, connect, write_transaction
 from phalanx.transitions import Stage, Status, Target, item_branch
 
-from test_bootstrap import OWNER, RUNNER, ServerFixture
+from test_bootstrap import OWNER, RUNNER, SharedServerFixture
 
 
 BOARD = "/v1/operator/executions"
@@ -59,12 +57,9 @@ def transition(db, number, version, state, at=LATER, attempt=None):
     record(db, execution, version, "result", {}, data, at, attempt)
 
 
-class OperatorTest(ServerFixture, unittest.TestCase):
+class OperatorTest(SharedServerFixture, unittest.TestCase):
     def setUp(self):
-        temporary = TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.path = Path(temporary.name) / "queue.sqlite3"
-        initialize(self.path)
+        super().setUp()
         with write_transaction(self.path) as db:
             db.execute("INSERT INTO repositories VALUES ('repo', 'https://github.com/a/b', ?)", (EARLY,))
             for number in [*range(1, 12), 4999, 5000]:
@@ -83,7 +78,6 @@ class OperatorTest(ServerFixture, unittest.TestCase):
                 for number in range(1000):
                     db.execute("INSERT INTO github_observations VALUES (?, '', '', ?, 1, ?, ?, ?)",
                                (identifier(4901), str(number), EARLY, EARLY, '{"pr": null}'))
-        self.start_server(self.path)
 
     @staticmethod
     def closed(number):
@@ -425,13 +419,9 @@ def observe(db, execution, version, stage, pull, **details):
     ))
 
 
-class DashboardTest(ServerFixture, unittest.TestCase):
+class DashboardTest(SharedServerFixture, unittest.TestCase):
     def setUp(self):
-        temporary = TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.path = Path(temporary.name) / "queue.sqlite3"
-        initialize(self.path)
-        self.start_server(self.path)
+        super().setUp()
         self.assertEqual(self.request("/v1/repositories", OWNER, {
             "id": "repo", "remote": "https://github.com/a/b.git"})[0], 200)
         code, item = self.request("/v1/items", OWNER, {
