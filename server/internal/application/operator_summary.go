@@ -30,6 +30,7 @@ type OperatorSummary struct {
 	WaitReason               *string           `json:"wait_reason"`
 	Pickup                   *PickupDecision   `json:"pickup"`
 	BlockedPrerequisiteCount int64             `json:"blocked_prerequisite_count"`
+	BlockedBy                []string          `json:"blocked_by"`
 	ResumeTrigger            *string           `json:"resume_trigger"`
 	NextAction               *string           `json:"next_action"`
 	RetryAtMS                *int64            `json:"retry_at_ms"`

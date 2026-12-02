@@ -358,7 +358,7 @@ The [local-board setup](work-items.md#operator-work-board) covers the service-ow
 
 | Route | Response |
 | --- | --- |
-| `GET /v1/operator/executions?kind=open` | `items` and `next_cursor`. Input waits appear first. Each group is ordered by execution creation time, oldest first. |
+| `GET /v1/operator/executions?kind=open` | `items` and `next_cursor`. Every non-terminal execution is listed, including queued items waiting on prerequisites; `blocked_by` lists their blocking upstream item IDs (empty otherwise). Input waits appear first. Each group is ordered by execution creation time, oldest first. |
 | `GET /v1/operator/executions?kind=closed` | `items` and `next_cursor`. Closures appear newest first, including outputs from earlier executions of rerun items. |
 | `GET /v1/operator/items/{item_id}` | The current execution summary in `item`, or 404. Uses the same conditional-read contract as execution lists. |
 | `GET /v1/operator/overview` | Section counts, 24-hour outcomes, dispatch paused/on, oldest eligible queued age and `generated_at` for data age. |

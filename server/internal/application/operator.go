@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -146,6 +147,24 @@ func operatorPull(row storage.OperatorRow) *operatorPR {
 	return &operatorPR{row.PRURL, row.PRNumber, state, row.PRDraft, row.PRHeadSHA, ci, row.PRAdditions, row.PRDeletions}
 }
 
+// blockingItems lists the upstream item ids of a persisted dependency wait, in stored order.
+func blockingItems(wait *string) ([]string, error) {
+	result := []string{}
+	if wait == nil {
+		return result, nil
+	}
+	var links []unmet
+	if err := json.Unmarshal([]byte(*wait), &links); err != nil {
+		return nil, err
+	}
+	for _, link := range links {
+		if !slices.Contains(result, link.UpstreamID) {
+			result = append(result, link.UpstreamID)
+		}
+	}
+	return result, nil
+}
+
 func operatorSummary(row storage.OperatorRow, now time.Time, current operatorContext) (OperatorSummary, error) {
 	state, mode, err := decodeStoredState([]byte(row.StateJSON), true)
 	if err != nil {
@@ -270,6 +289,10 @@ func operatorSummary(row storage.OperatorRow, now time.Time, current operatorCon
 			ConfirmedAt: row.WriterConfirmedAt, AbandonedAt: row.WriterAbandonedAt, Building: boolValue(row.WriterBuilding),
 			BuildingRequestedAt: row.BuildingRequestedAt, SessionAvailability: availability}
 	}
+	blockedBy, err := blockingItems(row.DependencyWait)
+	if err != nil {
+		return OperatorSummary{}, err
+	}
 	var outcomeValue *string
 	if outcome != "" {
 		outcomeValue = &outcome
@@ -281,7 +304,7 @@ func operatorSummary(row storage.OperatorRow, now time.Time, current operatorCon
 		CreatedAt: row.CreatedAt, ActiveStartedAt: row.ActiveStartedAt, ActiveAgeSeconds: activeAge,
 		StageStartedAt: stageStarted, Stage: row.Stage, Status: row.Status, RevisionRound: row.RevisionRound,
 		LastAdvancedAt: row.LastAdvancedAt, LastProgressAt: row.UpdatedAt, WaitReason: waitReason, Pickup: decision,
-		BlockedPrerequisiteCount: row.BlockedCount, ResumeTrigger: trigger, NextAction: next,
+		BlockedPrerequisiteCount: row.BlockedCount, BlockedBy: blockedBy, ResumeTrigger: trigger, NextAction: next,
 		RetryAtMS: row.RetryAt, StageOwner: row.StageOwner, WaitSince: waitSince, WaitAgeSeconds: waitAge,
 		PrimaryPRURL: state.PrimaryPR, PR: operatorPull(row), DuplicateCount: row.DuplicateCount, ClosedAt: closed,
 		Outcome: outcomeValue, Output: output, OutputRevision: revision, Delivery: delivery, Deployment: deployment, Writer: writer,
