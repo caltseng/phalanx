@@ -7,6 +7,7 @@ import sqlite3
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -48,6 +49,17 @@ class ServerInitializationTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "sole database ownership"):
                     server_admin.initialize_database()
                 self.assertFalse(path.exists())
+
+    def test_admin_refuses_postgres_storage_and_settings(self):
+        args = SimpleNamespace(server_command="initialize")
+        for environment, message in (({"PHALANX_STORAGE": "postgres"}, "run phalanx-postgres directly"),
+                                     ({"PHALANX_POSTGRES_DSN": "postgres://x"}, "conflict"),
+                                     ({"PHALANX_PG_MAX_CONNECTIONS": "4"}, "conflict")):
+            with self.subTest(environment=environment), patch.dict(os.environ, environment), \
+                    patch.object(server_admin, "initialize_database") as initialize:
+                with self.assertRaisesRegex(ValueError, message):
+                    server_admin.run_server_command(args)
+                initialize.assert_not_called()
 
 
 class ServerPriorityTest(unittest.TestCase):

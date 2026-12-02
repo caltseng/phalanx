@@ -31,6 +31,8 @@ def initialize_database():
 def run_server_command(args) -> None:
     if os.environ.get("PHALANX_STORAGE", "sqlite") != "sqlite":
         raise ValueError("Python server admin is SQLite-only; run phalanx-postgres directly for PostgreSQL")
+    if os.environ.get("PHALANX_POSTGRES_DSN") or os.environ.get("PHALANX_PG_MAX_CONNECTIONS"):
+        raise ValueError("PostgreSQL settings conflict with SQLite administration")
     if args.server_command == "initialize":
         initialize_database()
     elif args.server_command == "backup":
