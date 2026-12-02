@@ -115,17 +115,9 @@ service-account environment, restart backoff and private logs. Stop its exact ow
 before replacement; never stack watchdogs/restart loops. Inventory and retire old
 Python launchers with their owner; the current package cannot start them.
 
-For opt-in Windows `deploy supervise`, `--record` is single-invocation evidence,
-not a persistent service locator. Fixed-path task retries fail closed once the file
-exists, including after an API crash; they are not automatic recovery. Preserve all
-old evidence without deleting or reusing the marker. Only the authorized operator,
-after proving the prior generation stopped, selects a new unused private per-run
-path for the same logical task under the
-[supervisor recovery boundary](windows-api-supervisor.md#bootstrap-and-recovery-boundary).
-Safe automatic per-run allocation and trusted current-generation discovery/stop
-authorization need a separate explicit owner design decision; neither is granted
-here. This does not resolve the native SQLite access violation or authorize task,
-service or scheduler changes.
+Windows `--record`: single-invocation evidence, not a locator.
+Occupied fixed-path retries fail; preserve markers.
+[Operator-only recovery](windows-api-supervisor.md#bootstrap-and-recovery-boundary).
 
 ### Windows critical-service scheduling under host load
 
