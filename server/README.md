@@ -68,6 +68,20 @@ Application responses use native typed values and are encoded once. Keyed
 mutations store those encoded bytes and replay them verbatim, including receipts
 created by earlier versions; request-digest canonicalization remains unchanged.
 
+## PostgreSQL administration preview
+
+The separate `cmd/phalanx-postgres` command implements explicit PostgreSQL 17
+`initialize`, `migrate` and `version` operations with pinned pgx/database-sql,
+checksummed migrations, lossless byte storage and transactional advisory locking.
+See its [schema/admin reference](internal/postgres/README.md) for private DSN
+selection, nonempty/partial refusal, least-privilege roles, the exhaustive
+schema26 mapping and disposable real-PostgreSQL tests.
+
+It does not start HTTP or replace canonical Python SQLite administration.
+PostgreSQL HTTP selection waits for PG-03; verified package/Python admin
+dispatch waits for PG-04. This preview is not supported deployment or live
+migration authority.
+
 ## Contribute
 
 Follow [repository instructions](../AGENTS.md) and
@@ -97,7 +111,8 @@ C compiler cannot provide a local race-check result.
 | `internal/contract` | Native JSON/RFC3339 validation, loc/msg issues and receipt digest canonicalization. |
 | `internal/application` | Atomic domain operations, receipts, injected clock and durable jobs. |
 | `internal/storage` | Backend-neutral typed records, `Store`/`Tx` callbacks and operations, filter parameters and storage errors. |
-| `internal/sqlite` | Sole backend: schema26 SQL/operator matching, driver-error translation, admission, connection pools and transaction outcomes. |
+| `internal/sqlite` | Sole runtime backend: schema26 SQL/operator matching, driver-error translation, admission, connection pools and transaction outcomes. |
+| `internal/postgres`, `cmd/phalanx-postgres` | PG-02 schema/admin preview only; no HTTP backend selection or domain implementation. |
 | `internal/instancelock` | Cross-platform exclusive server ownership. |
 | `internal/testdb` | Disposable test schemas and fixture connections, never production initialization. |
 | `package.py` | Deterministic server-only release packaging. |
@@ -108,7 +123,7 @@ reference package-scoped compiled patterns with their original public spelling.
 
 Application/HTTP code uses only the typed storage contract, never SQL or driver
 errors. SQLite retains its existing schema, ownership, admission and connection
-behavior. PostgreSQL and backend-selection configuration are not implemented;
+behavior. PostgreSQL HTTP queries and backend-selection configuration are not implemented;
 see [the conversion plan](../docs/postgresql-conversion.md).
 
 Keep provider calls and native-session work outside database transactions.

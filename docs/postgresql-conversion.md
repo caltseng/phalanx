@@ -1,6 +1,7 @@
 # Native Go PostgreSQL conversion: executable plan
 
-**Status: approved direction; PG-01 storage boundary extracted, PostgreSQL unimplemented.** This document and its
+**Status: conversion preview; PG-01 storage boundary and PG-02 schema/admin
+implemented, PostgreSQL HTTP selection remains disabled until PG-03.** This document and its
 [intake manifest](postgresql-work-items.json) deliver plan item
 `46c6ea6414164f1582ab1be0229aa2a0`; they do not establish PostgreSQL support,
 installation adoption, or cloud deployment. Implementation and acceptance run as
@@ -318,20 +319,38 @@ authority rather than treating this historical projection as approval.
 | Key | Concrete deliverable / completion milestone | Requires |
 | --- | --- | --- |
 | PG-01 | Backend-neutral typed transaction/storage boundary; unchanged Go+SQLite HTTP behavior and existing tests. No PostgreSQL feature enabled. | Plan item `46c6ea6414164f1582ab1be0229aa2a0` |
-| PG-02 | PostgreSQL 17 schema, lossless field/order map, migration ledger and explicit native admin initialize/migrate/version with locking/refusal tests. Runtime selection remains disabled until PG-03. | PG-01 |
-| PG-03 | Complete PostgreSQL query adapter wired to Go HTTP, bounded pools, cross-instance serialized mutations, snapshot reads, fences, receipts and restart-safe finalization/refresh/scout behavior. | PG-02 |
+| PG-02 | PostgreSQL 17 schema, lossless field/order map, migration ledger and explicit native admin initialize/migrate/version with locking/refusal tests. Runtime selection remains disabled until PG-03. | Plan item `46c6ea6414164f1582ab1be0229aa2a0` |
+| PG-03 | Complete PostgreSQL query adapter wired to Go HTTP, bounded pools, cross-instance serialized mutations, snapshot reads, fences, receipts and restart-safe finalization/refresh/scout behavior. | **Both PG-01 and PG-02 checked_in** |
 | PG-04 | Python offline-admin dispatch, safe synthetic SQLite importer/verifier and PostgreSQL backup/restore; disposable integrity/failure/rollback rehearsal. | PG-03 |
 | PG-05 | Explicit container listen/shutdown profile, packaged image and local clean-start compose/instructions, preserving local SQLite/auth behavior. | PG-03 |
 | PG-06 | Real PostgreSQL multi-process concurrency/fault/restart/HTTP-client suite in required CI; preserved SQLite and supported-client OS coverage. | PG-03 |
 | PG-07 | Integrated clean-machine/container/client/import/current-data recovery acceptance and persisted evidence on the integrated revision; fixes delivered before closure. | PG-04, PG-05, PG-06 |
 
-PG-04/05/06 may execute in parallel after PG-03 merges. This is one coherent
-conversion sequence, not one implementation PR and not a new Phalanx scheduler.
-The [JSON manifest](postgresql-work-items.json) is the authoritative intake-ready
-scope/criteria. Its ordered logical keys are local manifest references, **not**
-server-assigned item IDs.
+**Amendment 2 (owner-approved, 2026-12-02 UTC):** PG-01 and PG-02 execute in
+parallel after the completed plan. Schema/admin must not depend on unmerged
+storage-boundary code, duplicate the application state machine or select
+PostgreSQL HTTP prematurely. PG-03 joins **both actual checked_in milestones**,
+not publication or ready state. PG-04/05/06 may execute in parallel after PG-03
+merges; their PG-07 join is unchanged. This supersedes the original PG-01 ->
+PG-02 -> PG-03 sequence without recreating already-admitted work.
 
-Authenticated coordinator procedure:
+The [schema/admin mapping and command reference](../server/internal/postgres/README.md)
+records PG-02's physical migration 1, all schema26 field/object/order mappings,
+lossless byte storage, advisory-lock key/order and least-privilege roles.
+Its standalone native administration executable does not start HTTP; packaging/
+verified Python dispatch remains PG-04's responsibility.
+
+This is one coherent
+conversion sequence, not one implementation PR and not a new Phalanx scheduler.
+The [JSON manifest](postgresql-work-items.json) preserves the original intake
+bodies/keys as historical records and carries versioned amendments/current
+prerequisites. Its logical keys are local references, **not** server-assigned IDs.
+Already-admitted items use version-fenced steering/dependency amendments and
+their original receipts/identities; **never re-POST** an edited body under an
+original idempotency key or create replacement items to apply this graph.
+
+Original authenticated coordinator intake procedure (historical for already
+admitted items; do not repeat it to apply Amendment 2):
 
 1. Persist this plan/manifest revision and find existing items/receipts for
    label `postgresql-conversion`; do not create duplicate executions on retry.
@@ -345,7 +364,8 @@ Authenticated coordinator procedure:
    Do not mutate it to fit edited scope: use ordinary steering/new revision
    through the coordinator. No runner/scoped-writer intake or raw queue SQL.
 4. Return the actual logical-key-to-ID mapping and enqueue all items, even those
-   whose dependencies have not passed. PG-01 waits for this plan's merge.
+   whose dependencies have not passed. PG-01 and PG-02 wait for this plan's merge;
+   PG-03 waits for both checked_in results under Amendment 2.
    Captain pickup/reconciliation releases dependencies normally. Continue through
    PG-07 without asking the owner to reauthorize routine execution.
 

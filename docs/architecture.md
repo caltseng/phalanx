@@ -17,9 +17,10 @@ The [PostgreSQL conversion plan](postgresql-conversion.md) and its
 [dependency-linked intake manifest](postgresql-work-items.json) define the
 owner-selected next storage direction: preserved local SQLite plus local
 PostgreSQL and eventual Cloud Run/Cloud SQL compatibility. PG-01 extracts the
-typed storage boundary described below; PostgreSQL, runtime selection and hosting
-remain unimplemented work definitions, not live-adoption evidence or permission
-to provision hosting.
+typed storage boundary described below; PG-02 adds standalone
+[PostgreSQL schema/admin](../server/internal/postgres/README.md) as a conversion
+preview. PostgreSQL HTTP queries/runtime selection and hosting remain unimplemented,
+not live-adoption evidence or permission to provision hosting.
 
 The [native Go server](../server/README.md) implements the public
 HTTP/application/schema26 SQLite families with native Go regression vectors.
@@ -41,7 +42,8 @@ remain separate from exact-head review, required CI and installation adoption.
 | `server/internal/contract` | Native JSON/presence/default/model validation, RFC3339 timestamps, loc/msg issues and historical receipt digest canonicalization |
 | `server/internal/application` | Authoritative atomic workflows, writer/capacity continuation, reconciliation, usage, scouting, pickup/flags/operator projection and existing finalization/refresh jobs |
 | `server/internal/storage` | Backend-neutral typed records, `Store` transaction callbacks, `Tx` persistence operations, operator filter values and storage errors; no SQL, driver or domain state machine |
-| `server/internal/sqlite` | Sole storage implementation: schema26 SQL and operator matching, driver-error translation, connection-local PRAGMAs, admission, rollback and unknown-commit outcomes; no migration or new scheduler |
+| `server/internal/sqlite` | Sole runtime storage implementation: schema26 SQL and operator matching, driver-error translation, connection-local PRAGMAs, admission, rollback and unknown-commit outcomes; no migration or new scheduler |
+| `server/internal/postgres`, `server/cmd/phalanx-postgres` | Conversion-preview schema26 logical mapping, PostgreSQL 17 migration ledger and explicit native admin; no HTTP selection, application state machine or automatic migration |
 | `server/internal/instancelock` | Database-adjacent sole-instance lock |
 | `server/cmd/phalanx-server`, `server/package.py`, `phalanx/deployment.py` | Versioned server-only binary/assets and explicit existing-supervisor engine selection; no live adoption or client replacement |
 | `phalanx/windows_supervisor.py`, `phalanx/windows_task.ps1` | Opt-in same-task foreground Windows Job containment, retained-native-handle exact-task stop and exclusion receipts; no uninstrumented live-tree adoption or task mutation; [operator boundary](windows-api-supervisor.md) |
