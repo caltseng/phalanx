@@ -114,8 +114,8 @@ A Captain is an agent chat in any runtime that can start visible sessions. It la
 
 The Captain's commands are `python -m phalanx shift ...`. They need `PHALANX_RUNNER_TOKEN` and a shift config, passed with `--config` (before or after the action) or set in `PHALANX_SHIFT_CONFIG`. Alternatively, the [per-user muster locator](configuration.md#direct-muster-discovery-and-status) derives `shift.json`, `charter.toml`, `reconciler.json` and `private.env` from an existing muster directory (`--home`, then `PHALANX_HOME`, then `~/.phalanx/muster.json`). With that layout, `shift status`, `reconcile` and `muster status` need no explicit config paths. Discovery/status never initialize or migrate state.
 
-Within one CLI process, Captain commands cache repository registrations and successful
-checkout readiness probes; launch and archive checks still inspect current Git state.
+Each Captain command reads repository registrations once and checks checkout readiness
+against current Git state.
 
 Example explicit shift config:
 

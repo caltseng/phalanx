@@ -7,7 +7,6 @@ the charter and each item worktree's writer credential file; everything else is 
 
 from argparse import SUPPRESS, ArgumentParser
 from datetime import UTC, datetime
-from functools import lru_cache
 import hashlib
 from importlib import resources
 import json
@@ -199,31 +198,17 @@ def shift_bounds(captain, charter, now=None):
             "compaction_count": compactions, "handoff_due": due}
 
 
-@lru_cache(maxsize=32)
 def _repositories(api):
     return {entry["id"]: entry["remote"] for entry in api("/v1/repositories")}
-
-
-def _repository_remote(api, repository):
-    registered = _repositories(api)
-    if repository not in registered:
-        _repositories.cache_clear()
-        registered = _repositories(api)
-    return registered.get(repository)
-
-
-@lru_cache(maxsize=128)
-def _verify_checkout(checkout, remote, worktrees):
-    # Cache only successful readiness probes; launch and archive still verify live Git state.
-    WorkspaceManager(Path(checkout), remote, Path(worktrees)).verify_checkout()
 
 
 def pickup_scope(api, charter, config=None):
     repositories = {repository: None for repository in charter["repositories"]}
     if config is not None:
+        registered = _repositories(api)
         for repository in repositories:
             mapping = config["repositories"].get(repository)
-            remote = _repository_remote(api, repository)
+            remote = registered.get(repository)
             if not mapping:
                 repositories[repository] = f"Repository {repository} has no checkout mapping"
             elif not mapping.get("checkout") or not mapping.get("base_branch"):
@@ -234,7 +219,7 @@ def pickup_scope(api, charter, config=None):
                 repositories[repository] = "Native session_workspace is not configured"
             else:
                 try:
-                    _verify_checkout(mapping["checkout"], remote, config["worktrees"])
+                    WorkspaceManager(Path(mapping["checkout"]), remote, Path(config["worktrees"])).verify_checkout()
                 except WorkspaceError as error:
                     repositories[repository] = f"Checkout blocked: {error}"
     return {"repositories": repositories}
@@ -429,7 +414,7 @@ def launch(api, config, charter, captain_id, item_id, *, replaces=None,
     mapping = config["repositories"].get(repository)
     if not mapping:
         raise ShiftError(f"Repository {repository} has no checkout mapping")
-    remote = _repository_remote(api, repository)
+    remote = _repositories(api).get(repository)
     if remote is None:
         raise ShiftError(f"Repository {repository} is not registered")
     manager = WorkspaceManager(Path(mapping["checkout"]), remote, Path(config["worktrees"]))
@@ -609,8 +594,7 @@ def archive_check(api, config, charter, session_id, reported_by, *, item_id=None
             if repository not in charter["repositories"]:
                 raise WorkspaceError(f"Repository {repository} is outside the charter")
             mapping = config["repositories"][repository]
-            _repositories.cache_clear()
-            remote = _repository_remote(api, repository)
+            remote = _repositories(api).get(repository)
             if remote is None:
                 raise WorkspaceError(f"Repository {repository} is not registered")
             manager = WorkspaceManager(mapping["checkout"], remote, config["worktrees"])
