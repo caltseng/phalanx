@@ -6,6 +6,8 @@
 !server/cmd/**
 !server/internal/
 !server/internal/**
+!server/third_party/
+!server/third_party/**
 !phalanx/
 !phalanx/static/
 !phalanx/static/**

@@ -3,6 +3,7 @@ FROM --platform=linux/amd64 golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926
 ENV CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOTOOLCHAIN=local GOENV=off
 WORKDIR /src/server
 COPY server/go.mod server/go.sum ./
+COPY server/third_party ./third_party
 RUN go mod download && go mod verify
 COPY server/cmd ./cmd
 COPY server/internal ./internal
