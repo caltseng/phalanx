@@ -1,6 +1,7 @@
 # Native Go PostgreSQL conversion: executable plan
 
-**Status: approved direction; PG-01 storage boundary extracted, PostgreSQL unimplemented.** This document and its
+**Status: conversion preview; PG-01 storage boundary and PG-02 schema/admin
+implemented, PostgreSQL HTTP selection remains disabled until PG-03.** This document and its
 [intake manifest](postgresql-work-items.json) deliver plan item
 `46c6ea6414164f1582ab1be0229aa2a0`; they do not establish PostgreSQL support,
 installation adoption, or cloud deployment. Implementation and acceptance run as

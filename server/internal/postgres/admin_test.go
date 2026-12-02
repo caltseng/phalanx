@@ -386,6 +386,8 @@ func TestPostgresLosslessAndProjections(t *testing.T) {
 		{`{"stage":"done","status":"completed","final_output":{"reference":null}}`, "report_stored"},
 		{`{"stage":"done","status":"completed","final_output":{"merge_commit":"abc"}}`, "checked_in"},
 		{`{"stage":"done","status":"completed","final_output":{"draft":true}}`, "draft_published"},
+		{`{"stage":"done","status":"completed","final_output":{"draft":0.1e1}}`, "draft_published"},
+		{`{"stage":"done","status":"completed","final_output":{"draft":1e999999}}`, "ready_for_check_in"},
 		{`{"stage":"done","status":"completed","final_output":{}}`, "ready_for_check_in"},
 		{`{"stage":"done","status":"failed","final_output":{}}`, "failed"},
 	} {
@@ -442,6 +444,33 @@ func TestPostgresConstraints(t *testing.T) {
 			[]byte(id), []byte("e"), []byte("development"), []byte("same"))
 		if (id == "a") != (err == nil) {
 			t.Fatalf("one open attempt: %v", err)
+		}
+		exec(t, db, `INSERT INTO phalanx.captains(id,session_ref,charter_revision,state,created_at,heartbeat_at)
+			VALUES ($1,$1,$1,$2,$3,$3)`, []byte("c"), []byte("active"), []byte("same"))
+		for _, id := range []string{"w1", "w2"} {
+			_, err := db.Exec(`INSERT INTO phalanx.writers(id,execution_id,item_id,captain_id,runtime,nonce,token_digest,state,created_at)
+				VALUES ($1,$2,$3,$4,$5,$1,$1,$6,$7)`, []byte(id), []byte("e"), []byte("i"), []byte("c"),
+				[]byte("test"), []byte("launching"), []byte("same"))
+			if (id == "w1") != (err == nil) {
+				t.Fatalf("one open writer: %v", Diagnostic("insert", err))
+			}
+		}
+		for _, id := range []string{"s1", "s2"} {
+			_, err := db.Exec(`INSERT INTO phalanx.issue_scout_passes(id,revision,state,repository_index,page,started_at)
+				VALUES ($1,1,$2,0,1,$3)`, []byte(id), []byte("running"), []byte("same"))
+			if (id == "s1") != (err == nil) {
+				t.Fatalf("one active scout: %v", Diagnostic("insert", err))
+			}
+		}
+		for _, value := range []string{"", " ", "\x00not-visible-to-sqlite-length", "nul\x00inside", "😀"} {
+			_, source := testdb.New(t)
+			var want, got bool
+			if err := source.QueryRow("SELECT length(trim(?)) > 0", value).Scan(&want); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.QueryRow("SELECT phalanx.nonblank($1)", []byte(value)).Scan(&got); err != nil || want != got {
+				t.Fatalf("source nonblank check differs: %v/%v %v", want, got, err)
+			}
 		}
 	}
 }
