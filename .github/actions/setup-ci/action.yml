@@ -1,11 +1,14 @@
 name: Set up CI
-description: Prepare the pinned toolchains and build one reusable native HTTP fixture.
+description: Prepare the pinned toolchains and optionally build one reusable native HTTP fixture.
 inputs:
   python-version:
     description: Python version for this job.
     default: "3.14"
   install-client:
     description: Install Python client and admin dependencies.
+    default: "true"
+  build-server:
+    description: Build phalanx-server and export PHALANX_TEST_SERVER.
     default: "true"
 runs:
   using: composite
@@ -31,11 +34,8 @@ runs:
         cache-dependency-path: server/go.sum
 
     - name: Build the real HTTP fixture
+      if: inputs.build-server == 'true'
       shell: python
-      env:
-        GOTOOLCHAIN: local
-        GOENV: "off"
-        CGO_ENABLED: "0"
       run: |
         import os
         from pathlib import Path
