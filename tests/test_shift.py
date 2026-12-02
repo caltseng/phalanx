@@ -1647,7 +1647,7 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         self.assertIn("predecessor", handoff["session_name_identity"])
         self.assertEqual(handoff["off_shift_instructions"], shift.prompt("forwarding"))
         self.assertIn(handoff["off_shift_instructions"], handoff["kickoff"])
-        self.assertIn("`dashboard_url` in the browser canvas", handoff["kickoff"])
+        self.assertIn("`dashboard_url` in the runtime's browser or preview", handoff["kickoff"])
         successor = shift.start(self.api, self.charter, "chat-2", captain)["captain"]["id"]
         again = shift.handoff(self.api, self.charter, captain, "Item X waits on review", "phx-test shift")
         self.assertEqual([entry["id"] for entry in again["successors"]], [successor])
@@ -1713,8 +1713,11 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         forwarding = shift.prompt("forwarding")
         for name in ("captain", "keeper"):
             self.assertIn(forwarding, shift.prompt(name))
-        self.assertIn("browser canvas", shift.prompt("captain"))
-        self.assertIn("dashboard_url", shift.prompt("captain"))
+        captain_prompt = shift.prompt("captain")
+        self.assertIn("dashboard_url", captain_prompt)
+        self.assertIn("browser or preview if it has one", captain_prompt)
+        self.assertIn("Otherwise give the owner the link", captain_prompt)
+        self.assertNotIn("canvas", captain_prompt)
         for instruction in (
                 "I am no longer on shift", "phx shift current", "session_ref",
                 "Immediately before forwarding", "current source reference",
