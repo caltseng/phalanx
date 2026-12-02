@@ -513,7 +513,7 @@ def archive_result(api, session_id, outcome, reason, reported_by):
         "session_id": session_id, "outcome": outcome, "reason": reason, "reported_by": reported_by})
 
 
-def _completed_archive_revision(api, item, current, session_id, base, remote):
+def _completed_archive_revision(api, item, current, base, remote):
     """Bind branch flexibility to the current completed writer and its delivered observation."""
     execution = item["execution"]
     state = execution["state"]
@@ -531,18 +531,6 @@ def _completed_archive_revision(api, item, current, session_id, base, remote):
     if not repository or not re.fullmatch(
             rf"https://github\.com/{re.escape(repository)}/pull/[1-9][0-9]*", output["url"], re.IGNORECASE):
         raise WorkspaceError("Delivered primary PR does not match the registered remote")
-    latest = api(f"/v1/operator/items/{_q(item['id'])}")["item"]
-    writer = latest.get("writer") or {}
-    if (latest["id"] != execution["id"] or latest["item_id"] != item["id"]
-            or latest["repository_id"] != item["repository_id"]
-            or latest["version"] != execution["version"]
-            or any(latest.get(key) != state.get(key) for key in ("stage", "status", "target", "publication_mode"))
-            or latest.get("primary_pr_url") != state.get("primary_pr")
-            or latest.get("target_branch") != item.get("target_branch")
-            or writer.get("id") != writers[0]["id"]
-            or writer.get("session_id") != session_id or writer.get("state") != "ended"
-            or writer.get("ended_at") != writers[0]["ended_at"]):
-        raise WorkspaceError("Completed archive writer/session binding changed")
     observations = [event["details"]["pr"] for event in api(
         f"/v1/items/{_q(item['id'])}/executions/{_q(execution['id'])}/timeline")
         if event["event"] == "github_observation" and event["details"].get("pr")
@@ -629,7 +617,7 @@ def archive_check(api, config, charter, session_id, reported_by, *, item_id=None
             state = item["execution"]["state"]
             if state["status"] == "completed" and state["stage"] == "delivery" and state["target"] == "checked_in":
                 base = item.get("target_branch") or mapping["base_branch"]
-                completed = _completed_archive_revision(api, item, current, session_id, base, remote)
+                completed = _completed_archive_revision(api, item, current, base, remote)
                 workspace = manager.inspect_completed(
                     item_id, branch=completed[0], head=completed[1], merge_commit=completed[2])
             else:
@@ -643,20 +631,6 @@ def archive_check(api, config, charter, session_id, reported_by, *, item_id=None
             merge = completed[2] if completed is not None and workspace.head != completed[1] else None
             _archive_preservation(path, fallback, merge_commit=merge,
                                   target_branch=base if completed is not None else None)
-            if completed is not None:
-                fresh = api("/v1/session-archives?" + urlencode({"session_id": session_id}))
-                fresh_item = api(f"/v1/items/{_q(item_id)}")
-                _repositories.cache_clear()
-                if (fresh["record"] != record
-                        or fresh_item["execution"] != item["execution"]
-                        or fresh["writers"] != current["writers"]
-                        or _repository_remote(api, repository) != remote
-                        or _completed_archive_revision(api, fresh_item, fresh, session_id, base, remote) != completed):
-                    raise WorkspaceError("Completed archive binding changed during preservation checks")
-                _archive_preservation(path, fallback, merge_commit=merge, target_branch=base)
-                if manager.inspect_completed(
-                        item_id, branch=completed[0], head=completed[1], merge_commit=completed[2]) != workspace:
-                    raise WorkspaceError("Worktree changed during completed preservation checks")
     except WorkspaceError as error:
         record = archive_result(api, session_id, "blocked", str(error), reported_by)
         return {"can_archive": False, **record}

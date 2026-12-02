@@ -356,6 +356,8 @@ doesn't. The check changes only remote-tracking refs. Use `--worktree` for a hel
 Captain with a Git worktree, and `--no-worktree` only after runtime inspection confirms no
 Git worktree or persistent work. `can_archive: true` is preservation evidence, not authority:
 the creator also verifies ownership and that the session has stopped.
+Completed delivery binding, workspace identity and preservation are checked once per
+invocation, without comparing the operator projection.
 
 Record each archive call's outcome with `shift archive-result`. Refused or uncertain archives
 stay `refused`, are escalated once and keep the durable `orphan_session` flag until verified
