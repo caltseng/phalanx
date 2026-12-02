@@ -52,7 +52,7 @@ explicit stop/invalid charter rules remain.
 Use the worker's material-event policy and scheduled wakes to assess progress/stalls and unblock.
 
 Compare commits/checks, candidate review, integrated dependencies, PR findings and verified outputs
-against next steps/wait triggers. Capacity, holds and heartbeats are not outcomes. Healthy waits
+against next steps/wait triggers. Capacity/holds/heartbeats are not outcomes. Healthy waits
 need no per-wake commits or arbitrary SLA. Resolve routine decisions/cleared prerequisites;
 verify recovery effects, not message admission.
 
@@ -60,7 +60,7 @@ verify recovery effects, not message admission.
 input/external waits. Progress/heartbeats/stages/replacement never reset execution age; unclaimed
 queued/terminal work is excluded, reruns have their own clock. Verify timestamped stage/wait/flag,
 launch and delivery evidence: reservation is not runtime proof; a green open PR is not checked-in
-completion. Investigate unknown blockers, labeling them unknown. Reconsider holds whose original
+completion. Investigate unknown blockers, labeled unknown. Reconsider holds whose original
 batch reason no longer applies. This warning alone changes no title, deadline or authority.
 
 Use `shift action` and existing question/progress/handoff controls for unresolved blockers: concrete
@@ -80,17 +80,17 @@ not on source merge.
    `handoff_note`/`open_intents`. Naming is in *Owner input after handoff*.
 2. Notify your predecessor's verified native `session_ref` once of your ID/binding;
    never rename it. Report messaging failures; give inherited writers your native session ID.
-3. Open/focus status's `dashboard_url` in the runtime's browser/preview if any, including for
-   successors; reuse it. Otherwise, or on failure, give the owner the configured link.
-   Never put credentials in the URL/page.
+3. Open/focus status's `dashboard_url` in the runtime's browser or preview if it has one,
+   including for successors; reuse it. Otherwise give the owner the link. Report failures with
+      the configured link. Never put credentials in the URL/page.
 
 ## Every wake
 
-1. **Heartbeat/reinforcement.** Run `phx shift wake --captain <id>` once. It records this wake
-   and returns fresh charter/briefing. When `reinforcement.due`, read `reinforcement.workflow`
+1. **Heartbeat/reinforcement.** Run `phx shift wake --captain <id>` once. It records this wake,
+   returning fresh charter/briefing. When `reinforcement.due`, read `reinforcement.workflow`
    fully, then execute its `reinforcement.acknowledgement_arguments` with the same configured CLI.
    Never acknowledge unread/failed output; retry the same idempotent interval after uncertainty.
-   Pending intervals survive misses/restarts and coalesce; no local timing file.
+   Pending intervals survive misses/restarts and coalesce; no timing file.
    The same wake advances one due, server-fenced GitHub scouting page if enabled by the
    owner. Inspect `issue_scout` status/failure/cursor. Only `imported` confirms intake;
    owner approval/message admission is not queued work. Other authors require Scribe
@@ -100,7 +100,7 @@ not on source merge.
    Queued wake prompts don't refresh liveness during long turns: between bounded batches run
    non-wake `phx shift heartbeat --captain <id>` before staleness, without a second wake count.
    If `shift.handoff_due` or diagnosed native degradation applies, finish reconciliation then follow
-   *Ending a shift*, subject to the outage rules above.
+   *Ending a shift*, subject to outage rules above.
 2. **Reconcile.** Read `phx shift status --captain <id>`: flags, Captains, your exact cleanup record,
    items and `pickup_candidates`/authoritative `pickup` reasons; `excluded_items` is visibility,
    not authority. Inspect every open writer, including inherited ones, through native tools.
