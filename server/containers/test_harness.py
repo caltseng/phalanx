@@ -55,11 +55,20 @@ class HarnessSafetyTest(unittest.TestCase):
         with TemporaryDirectory() as temporary, patch.object(Harness, "free_ports"), patch.dict(os.environ, {
                 "PHALANX_OWNER_TOKEN": "unrelated-host-token",
                 "COMPOSE_PROJECT_NAME": "live-project",
-                "DOCKER_HOST": "ssh://remote.invalid", "PGPASSWORD": "host-password"}):
+                "DOCKER_HOST": "ssh://remote.invalid", "PGPASSWORD": "host-password",
+                "ADMIN_PASSWORD": "unrelated-admin", "RUNTIME_PASSWORD": "unrelated-runtime",
+                "OWNER_TOKEN": "unrelated-owner", "RUNNER_TOKEN": "unrelated-runner",
+                "API_PORT": "18082", "PG_PORT": "15434", "SOURCE_REVISION": "f" * 40}):
             h = Harness.create(Path(temporary) / "private", 18081, 15433,
                                "unix:///var/run/docker.sock")
             for name in ("PHALANX_OWNER_TOKEN", "COMPOSE_PROJECT_NAME", "DOCKER_HOST", "PGPASSWORD"):
                 self.assertNotIn(name, h.env)
+            for name in h.tokens:
+                self.assertNotIn(name, h.env, "Ambient interpolation overrides the explicit private env file")
+            self.assertEqual((h.tokens["API_PORT"], h.tokens["PG_PORT"]), ("18081", "15433"))
+            self.assertNotEqual(h.tokens["SOURCE_REVISION"], "f" * 40)
+            self.assertNotEqual(h.tokens["RUNTIME_PASSWORD"], "unrelated-runtime")
+            self.assertNotEqual(h.tokens["OWNER_TOKEN"], "unrelated-owner")
             self.assertNotEqual(h.tokens["OWNER_TOKEN"], "unrelated-host-token")
             self.assertNotEqual(h.tokens["OWNER_TOKEN"], h.tokens["RUNNER_TOKEN"])
             self.assertEqual(h.env["DOCKER_CONFIG"], str(h.state / "docker-config"))

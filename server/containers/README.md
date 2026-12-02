@@ -21,6 +21,9 @@ Do not print, upload, commit or reuse `compose.env`. Neither host Phalanx tokens
 nor Docker registry credentials are discovered: Docker uses a new empty config
 and an explicit local socket/pipe, not a remote/current context.
 Loopback HTTP probes/intake ignore ambient proxies and never follow redirects.
+All Compose interpolation names are removed from the inherited process
+environment, so ambient credentials, ports or revisions cannot override the
+explicit private generated env file.
 
 PowerShell, from the checkout root:
 

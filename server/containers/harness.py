@@ -34,16 +34,17 @@ class Harness:
         if not re.fullmatch(r"phalanx-pg05-[a-f0-9]{16}", self.settings["project"]):
             raise RuntimeError("Invalid harness ownership marker")
         self.docker = ["docker", "--host", self.local_host(self.settings["docker_host"])]
+        self.tokens = dict(line.split("=", 1) for line in
+                           (self.state / "compose.env").read_text().splitlines())
         self.env = {key: value for key, value in os.environ.items()
-                    if not key.startswith(("PHALANX_", "COMPOSE_", "DOCKER_", "PG"))}
+                    if key.upper() not in self.tokens
+                    and not key.upper().startswith(("PHALANX_", "COMPOSE_", "DOCKER_", "PG"))}
         self.env["DOCKER_CONFIG"] = str(self.state / "docker-config")
         self.compose = self.docker + [
             "compose", "--profile", "*", "--project-name", self.settings["project"],
             "--env-file", str(self.state / "compose.env"), "-f", str(COMPOSE)]
         self.url = "http://127.0.0.1:" + str(self.settings["api_port"])
         self.http = build_opener(ProxyHandler({}), NoRedirect())
-        self.tokens = dict(line.split("=", 1) for line in
-                           (self.state / "compose.env").read_text().splitlines())
 
     @staticmethod
     def local_host(host):
