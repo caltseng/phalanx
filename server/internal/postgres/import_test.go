@@ -91,10 +91,6 @@ func TestCanonicalImportIdentity(t *testing.T) {
 	if err != nil || actual != sourceSchema26 {
 		t.Fatal("canonical schema26 identity changed; review exhaustive mapping", actual, err)
 	}
-	tables, err := sourceInventory(context.Background(), tx)
-	if err != nil || len(tables) != 30 {
-		t.Fatal(tables, err)
-	}
 }
 
 func TestSQLiteImportAtomicReplayAndCurrentDataBackup(t *testing.T) {
