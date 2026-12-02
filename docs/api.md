@@ -4,6 +4,12 @@ The HTTP API is the only path to queue state. Owner routes use the owner bearer 
 Captain/reconciler routes use the trusted runner token, and writer routes use a scoped writer
 bearer token. All routes below are under `/v1` unless shown in full.
 
+SQLite and explicitly selected local PostgreSQL serve this same contract through
+Go; no backend selector or SQL credential is added to HTTP clients. Readiness
+still returns `{"status":"ok"}` after checking the chosen compatible store.
+Contention retains HTTP 503 with `Retry-After: 1`; unknown COMMIT requires
+original-receipt/current-state reconciliation, not blind callback replay.
+
 ## Request validation
 
 The Go server accepts standard JSON, retaining exact numeric tokens for existing

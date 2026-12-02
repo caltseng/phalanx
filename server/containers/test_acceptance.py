@@ -150,8 +150,18 @@ class ContainerAcceptance(unittest.TestCase):
         identity = json.loads(h.call("exec", "-T", "api", "/app/phalanx-server", "--version"))
         self.assertEqual((identity["os"], identity["arch"]), ("linux", "amd64"))
         self.assertEqual(identity["revision"], h.tokens["SOURCE_REVISION"])
+        self.assertEqual(h.sql("SHOW max_connections"), "24")
+        self.measurements["tools"] = {
+            "docker_server": h.run(h.docker + ["version", "--format", "{{.Server.Version}}"]),
+            "compose": h.run(h.docker + ["compose", "version", "--short"]),
+            "postgres": h.sql("SHOW server_version"),
+            "max_connections": 24,
+            "fsync": h.sql("SHOW fsync"),
+        }
         self.measurements["image"] = {"user": "65532:65532", "read_only": True, "mounts": 0,
-                                      "entrypoint_pid1": "/app/phalanx-server", **identity}
+                                      "entrypoint_pid1": "/app/phalanx-server",
+                                      "id": h.run(h.docker + ["inspect", "--format", "{{.Image}}", container]),
+                                      **identity}
 
         for headers in ({}, {"Host": "localhost:8080", "Origin": "http://localhost:8080",
                               "Forwarded": "for=127.0.0.1;proto=https",

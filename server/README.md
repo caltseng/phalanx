@@ -36,7 +36,7 @@ CLI Python selections fail with migration guidance; there is no fallback.
 
 | Environment | Requirement |
 | --- | --- |
-| `PHALANX_STORAGE` | `sqlite` (default) or explicit `postgres`. Unknown selections fail before listening. PostgreSQL remains conversion-preview pending PG-07. |
+| `PHALANX_STORAGE` | Default `sqlite` or explicitly selected local `postgres`; invalid values fail startup without probing another backend. |
 | `PHALANX_LISTEN_MODE`, `PORT` | `local` (default) preserves explicit loopback arguments. Explicit `container` requires PostgreSQL, refuses `--host`/`--port` and trusted-local board mode, and binds `0.0.0.0` on decimal `PORT` 1..65535 (default 8080). |
 | `PHALANX_DB` | In SQLite mode, absolute path to an existing regular database with the supported application identity, schema26 and DELETE journaling. Nonempty values conflict with PostgreSQL mode. |
 | `PHALANX_POSTGRES_DSN` | Required in PostgreSQL mode; explicit PostgreSQL 17 connection URL with user, database, host and TLS policy. Conflicts with SQLite selection; never logged or returned. |
@@ -72,7 +72,7 @@ Application responses use native typed values and are encoded once. Keyed
 mutations store those encoded bytes and replay them verbatim, including receipts
 created by earlier versions; request-digest canonicalization remains unchanged.
 
-## PostgreSQL conversion preview
+## Local PostgreSQL
 
 The separate `cmd/phalanx-postgres` command implements explicit PostgreSQL 17
 `initialize`, `migrate`, `version`, `import-sqlite`, `backup` and `restore` operations with pinned pgx/database-sql,
@@ -100,9 +100,10 @@ The [PG-05 disposable container workflow](containers/README.md) provides pinned
 non-root read-only Linux/amd64 images, explicit migration, isolated Compose and
 PowerShell/POSIX clean-start instructions. Container-only SIGTERM admission/drain
 and PostgreSQL deadlines are documented there; the default local lifecycle is
-unchanged. Integrated supported-operation acceptance is PG-07.
+unchanged. The [PG-07 local pilot](../docs/pilots/postgresql-local.md) records
+integrated acceptance and the untested hosting boundary.
 No supervisor, runner, live store or service is changed by selecting
-this preview in a disposable test process.
+PostgreSQL in a disposable test process.
 
 ## Contribute
 
@@ -134,7 +135,7 @@ C compiler cannot provide a local race-check result.
 | `internal/application` | Atomic domain operations, receipts, injected clock and durable jobs. |
 | `internal/storage` | Backend-neutral typed records, `Store`/`Tx` callbacks and operations, filter parameters and storage errors. |
 | `internal/sqlite` | Default supported local backend: schema26 SQL/operator matching, driver-error translation, admission, connection pools and transaction outcomes. |
-| `internal/postgres`, `cmd/phalanx-postgres` | Conversion-preview typed query adapter, bounded transaction engine and PostgreSQL 17 schema/admin. The application remains the sole state machine. |
+| `internal/postgres`, `cmd/phalanx-postgres` | PostgreSQL 17 local backend, bounded transaction engine and explicit schema/admin tooling, with domain decisions retained in the shared application. |
 | `internal/instancelock` | Cross-platform exclusive server ownership. |
 | `internal/testdb` | Disposable test schemas and fixture connections, never production initialization. |
 | `package.py` | Deterministic server-only release packaging. |

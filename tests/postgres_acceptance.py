@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import secrets
 import socket
@@ -22,6 +23,16 @@ def require_postgres17(version):
     match = re.search(r"\(PostgreSQL\)\s+([0-9]+)(?:\.[0-9]+)+\b", version)
     if match is None or int(match[1]) != 17:
         raise RuntimeError("Real PostgreSQL 17 is required")
+
+
+def import_recovery_evidence(events):
+    output = "".join(event.get("Output", "") for event in events
+                     if event.get("Test") == "TestSQLiteImportAtomicReplayAndCurrentDataBackup")
+    marker = "PG07_IMPORT_RECOVERY "
+    for line in output.splitlines():
+        if marker in line:
+            return json.loads(line.split(marker, 1)[1])
+    raise RuntimeError("Required complete synthetic import/recovery manifest missing")
 
 
 class EvidenceResult(unittest.TextTestResult):
@@ -63,7 +74,7 @@ def main():
     go = args.go_command or ["go"]
     suffix = ".exe" if os.name == "nt" else ""
     tools = {name: args.pg_bin.resolve() / (name + suffix)
-             for name in ("initdb", "pg_ctl", "postgres", "psql")}
+             for name in ("initdb", "pg_ctl", "postgres", "psql", "pg_dump", "pg_restore")}
     for tool in tools.values():
         if not tool.is_file():
             raise RuntimeError("Missing PostgreSQL prerequisite: " + tool.name)
@@ -74,6 +85,9 @@ def main():
         "dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)),
         "commands": [], "python_tests": [], "native_tests": [], "outcome": "incomplete",
         "python_outcome": "not_run", "native_outcome": "not_run",
+        "python": sys.version, "platform": platform.platform(),
+        "connection_budget": {"database": 24, "runtime_processes": 2,
+                              "per_process": 8, "admin": 2, "reserve": 6},
         "seed": "pg06-fixed-order-v1", "planned_race_repetitions": 20,
         "planned_fault_points": [
             "receipt-insert-before-commit", "real-COMMIT-tag-before-acknowledgement-and-HTTP",
@@ -113,6 +127,9 @@ def main():
     try:
         evidence["postgres"] = run([str(tools["postgres"]), "--version"])
         require_postgres17(evidence["postgres"])
+        for name in ("pg_dump", "pg_restore"):
+            evidence[name] = run([str(tools[name]), "--version"])
+            require_postgres17(evidence[name])
         evidence["go"] = run([*go, "version"])
         temporary = TemporaryDirectory(prefix="phalanx-pg06-", delete=False)
         with temporary as directory:
@@ -132,7 +149,7 @@ def main():
             # Keep fsync/full_page_writes/synchronous_commit at production defaults.
             with (data / "postgresql.conf").open("a", encoding="ascii") as config:
                 config.write(f"\nlisten_addresses = '127.0.0.1'\nport = {port}\n"
-                             "max_connections = 48\nunix_socket_directories = ''\n")
+                             "max_connections = 24\nunix_socket_directories = ''\n")
             try:
                 startup_attempted = True
                 run([str(tools["pg_ctl"]), "-D", str(data), "-l", str(root / "postgres.log"),
@@ -143,7 +160,8 @@ def main():
                     PHALANX_REQUIRE_POSTGRES_TESTS="1", PHALANX_TEST_PSQL=str(tools["psql"]),
                     PHALANX_PG_BIN=str(args.pg_bin.resolve()),
                     PHALANX_TEST_POSTGRES_DATA=str(data), PHALANX_TEST_POSTGRES_OWNER=owner,
-                    PHALANX_TEST_PG_CTL=str(tools["pg_ctl"]))
+                    PHALANX_TEST_PG_CTL=str(tools["pg_ctl"]),
+                    PHALANX_TEST_POSTGRES_EVIDENCE=str(args.output.resolve() / "import-recovery"))
                 server, admin = root / ("phalanx-server" + suffix), root / ("phalanx-postgres" + suffix)
                 for binary, package in ((server, "phalanx-server"), (admin, "phalanx-postgres")):
                     run([*go, "build", "-trimpath", "-buildvcs=false",
@@ -151,20 +169,23 @@ def main():
                          "./cmd/" + package], cwd=ROOT / "server", log=package + "-build.log")
                 env.update(PHALANX_TEST_SERVER=str(server), PHALANX_TEST_POSTGRES_ADMIN=str(admin))
                 evidence["binary_sha256"] = sha256(server.read_bytes()).hexdigest()
+                evidence["admin_sha256"] = sha256(admin.read_bytes()).hexdigest()
                 run([*go, "test", "-count=1", "-json", "./internal/postgres", "./cmd/phalanx-postgres"],
                     cwd=ROOT / "server", log="native.jsonl", check=False)
-                for line in (args.output / "native.jsonl").read_text(encoding="utf-8").splitlines():
-                    if line.startswith("{"):
-                        event = json.loads(line)
-                        if event.get("Action") in {"pass", "fail", "skip"} and event.get("Test"):
-                            evidence["native_tests"].append({
-                                key: event[key] for key in ("Package", "Test", "Action", "Elapsed")
-                                if key in event})
+                events = [json.loads(line) for line in
+                          (args.output / "native.jsonl").read_text(encoding="utf-8").splitlines()
+                          if line.startswith("{")]
+                for event in events:
+                    if event.get("Action") in {"pass", "fail", "skip"} and event.get("Test"):
+                        evidence["native_tests"].append({
+                            key: event[key] for key in ("Package", "Test", "Action", "Elapsed")
+                            if key in event})
                 if evidence["commands"][-1]["returncode"] or not evidence["native_tests"] or any(
                         row["Action"] != "pass" for row in evidence["native_tests"]):
                     evidence["native_outcome"] = "failed"
                     raise RuntimeError("Native required suite was empty, skipped or failed")
                 evidence["native_outcome"] = "passed"
+                evidence["synthetic_import_recovery"] = import_recovery_evidence(events)
                 previous = dict(os.environ)
                 try:
                     os.environ.clear()

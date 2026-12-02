@@ -1,14 +1,17 @@
 # Native Go PostgreSQL conversion: executable plan
 
-**Status: conversion preview; PG-01 storage boundary, PG-02 schema/admin,
-PG-03 native query adapter/explicit HTTP selection, PG-04 offline
-dispatch/import/current-data recovery and PG-05 opt-in container lifecycle/
-disposable local workflow implemented. Integrated
-supported-operation acceptance remains PG-07; no deployment is implied.** This document and its
-[intake manifest](postgresql-work-items.json) deliver plan item
-`46c6ea6414164f1582ab1be0229aa2a0`; they do not establish PostgreSQL support,
-installation adoption, or cloud deployment. Implementation and acceptance run as
-separate dependency-linked Phalanx items below, not in this planning PR.
+**Status: local conversion implemented and integrated acceptance recorded in
+[the PG-07 pilot](pilots/postgresql-local.md).** SQLite remains the default;
+PostgreSQL 17 is an additional explicit local mode. PG-01 through PG-06 are
+merged prerequisites; PG-07 supplies the reproducible acceptance matrix and
+sanitized delivery/evidence mapping. Its completion still means verified merge
+into `main`, not publication alone. Hosting, installation adoption and real
+client cutover remain outside this conversion.
+
+The original plan item `46c6ea6414164f1582ab1be0229aa2a0` and
+[intake manifest](postgresql-work-items.json) below are retained as design/intake
+history, not instructions to recreate admitted work. The baseline descriptions
+refer to the planning revision; operating guidance is in the linked current guides.
 
 The owner's selected direction is **Cloud Run + PostgreSQL, with local
 development preserved**. The originating coordinator is chat
@@ -62,8 +65,8 @@ Object storage is not needed for this conversion's existing text/JSON records.
 
 **Retain SQLite as a supported local backend**, defaulting to the current
 `PHALANX_DB` behavior, schema26 and existing supervisor/OS-lock semantics.
-PostgreSQL is the supported hosted backend and an additional local development
-mode. Do not silently convert, auto-detect by trying connections, dual-write,
+PostgreSQL is the intended future hosted backend and a supported local development
+mode after the recorded acceptance. Do not silently convert, auto-detect by trying connections, dual-write,
 fall back to SQLite after a PostgreSQL failure, or place SQLite on a Cloud Run
 filesystem/network mount. Both backends run the same Go application.
 
@@ -403,6 +406,8 @@ byte replay. Confirm original-key reconciliation and no resurrection of ended
 writers. Record exact test IDs, counts, versions, seed/fault points and outcomes.
 Use bounded waits and clean up only harness-owned processes/data.
 
+PG-07's [persisted matrix](pilots/postgresql-local.md) records the integrated
+revision, executed commands and actual environments. Its acceptance contract follows:
 PG-07 runs the integrated merged revision and records commands, versions,
 image/source SHA, manifest/digests, connection maxima, shutdown timing,
 test-set identity and pass/fail for every criterion. Run both a clean SQLite

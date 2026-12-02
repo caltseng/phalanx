@@ -1,13 +1,14 @@
-# PostgreSQL schema administration (conversion preview)
+# PostgreSQL schema administration
 
 PG-02 owns the physical PostgreSQL 17 schema and explicit administration.
 PG-03 adds the complete typed query adapter and explicit Go HTTP selection.
-SQLite remains the default supported local backend; PostgreSQL is a
-**conversion preview pending PG-07**, not deployed support.
+SQLite defaults remain unchanged; explicit PostgreSQL 17 local operation is
+covered by [integrated acceptance](../../../docs/pilots/postgresql-local.md),
+not by a claim of cloud deployment or service adoption.
 PG-04 adds Python verified-executable dispatch, atomic schema26 import and checked
 backup/restore; see the [offline procedure](../../../docs/postgresql-conversion.md#pg-04-offline-administration-and-executable-rehearsal).
-Packaged local
-containers to PG-05, and integrated supported-operation acceptance to PG-07.
+PG-05 supplies isolated local containers; PG-07 joins the merged implementations
+and records actual client, recovery and lifecycle measurements.
 This directory is not a second application state machine.
 
 ## Explicit native command

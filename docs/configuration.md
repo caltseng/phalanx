@@ -93,9 +93,11 @@ timeline, see the [paginated API example](api.md#read-one-items-correlated-timel
 
 | Variable | Used by | Meaning |
 | --- | --- | --- |
-| `PHALANX_STORAGE` | Go server | `sqlite` by default, or explicit `postgres`. Unknown selections fail before listening. PostgreSQL is conversion-preview pending PG-07; no automatic migration, probing or fallback. |
+| `PHALANX_STORAGE` | Go server and offline admin | Choose default `sqlite` or explicit local `postgres`; invalid selection fails closed. Startup neither creates nor converts stores. |
 | `PHALANX_POSTGRES_DSN` | Go server and native PostgreSQL admin | PostgreSQL only: explicit user/database/host/TLS URL, configured privately, never printed. PostgreSQL runtime refuses a nonempty `PHALANX_DB`; SQLite refuses PostgreSQL settings. See [the native reference](../server/internal/postgres/README.md). |
 | `PHALANX_PG_MAX_CONNECTIONS` | Go server | PostgreSQL only: positive integer, default 8 physical connections total per process including health/background jobs, four-second acquisition and two-second lock waits. |
+| `PHALANX_LISTEN_MODE`, `PORT` | Go server | Default `local` needs explicit loopback host/port. Opt-in `container` needs PostgreSQL, rejects host/port flags and local-board authority, and binds `0.0.0.0` on `PORT` (default 8080). |
+| `PHALANX_POSTGRES_ADMIN`, `PHALANX_POSTGRES_ADMIN_SHA256`, `PHALANX_PG_BIN` | Offline admin | Explicit verified native admin path/hash and PostgreSQL 17 tools directory; never client database access. |
 | `PHALANX_DB` | Server, `server initialize`/`backup`/`restore` | Explicit absolute SQLite path for supported launch/setup. Go refuses missing files, unsupported application/schema identity and non-DELETE journals; no startup migrations. New-store-only `server initialize` creates canonical schema26 offline and refuses existing files. Retained Python raw/admin path defaults are not the supported launch configuration. |
 | `PHALANX_HOME` | Direct discovery; API identity | Existing absolute muster directory, overridden by `--home` for clients. The API reports its configured home in `/v1/muster/status`; that identity must match the client's selected home. It does not choose `PHALANX_DB` or start any process. |
 | `PHALANX_SHIFT_CONFIG` | `shift` | Explicit shift JSON path when `--config` is absent. Explicit config preserves existing layouts and does not load the discovered `private.env`; an explicit `--home` selects the muster layout instead. |
@@ -106,12 +108,35 @@ timeline, see the [paginated API example](api.md#read-one-items-correlated-timel
 | `PHALANX_GITHUB_TOKEN` | Reconciler, `onboard`, `ingest-issue` | Local GitHub reads, onboarding CI discovery and issue import. Direct writers publish using their configured Git/GitHub credentials. |
 | `FORWARDED_ALLOW_IPS` | HTTP server | Trusted proxy peer IPs/networks; unset trusts only `127.0.0.1`, explicit empty trusts none, explicit `*` trusts all peers. Trusted forwarded scheme affects bearer same-origin checks and redirects, never tokenless local-board authority. Configure privately in the supervisor environment; this setting is not accepted by `private.env`'s current allowlist. |
 
-Use one server process per SQLite database on local storage. The PostgreSQL
-conversion preview permits independent Go processes on one existing compatible
-database, without a local SQLite ownership lock. Its settings belong only in the
-test/server process environment; the client `private.env` allowlist and deployed
-supervisor are unchanged. Explicit native administration remains separate from
-HTTP startup; verified Python admin dispatch is PG-04.
+### Local storage modes
+
+Run exactly one API per SQLite file, preserving its OS service lock and existing
+supervisor. Explicit PostgreSQL 17 supports multiple API processes against a
+dedicated compatible database, without a filesystem ownership lock. Its single
+Go state machine still serializes mutations through database advisory locks.
+Record the selected database and backend privately; never print connection URLs.
+The [integrated pilot](pilots/postgresql-local.md) records the tested boundaries.
+
+For a new isolated PostgreSQL installation, prefer the
+[Compose workflow](../server/containers/README.md), including separate admin and
+restricted runtime roles. Native foreground operation uses
+`PHALANX_STORAGE=postgres`, a private explicit `PHALANX_POSTGRES_DSN`, no
+`PHALANX_DB`, and the ordinary loopback host/port/assets arguments. Initialize
+only a new empty target with the
+[SHA-256-verified native admin](postgresql-conversion.md#pg-04-offline-administration-and-executable-rehearsal)
+before starting HTTP. Import and restore targets must not be initialized first.
+
+Server/admin PostgreSQL settings do not belong in client configuration:
+the `private.env` allowlist and current deployment supervisor are unchanged.
+Clients retain only HTTP URLs and their existing role/scoped bearer credentials.
+Budget overlap explicitly: two runtime pools of eight plus two admin connections
+and six reserved slots require 24 database connections. Do not treat an eight-slot
+per-process limit as a whole-installation cap.
+Container mode drains accepted operations for at most eight seconds, cancels
+remaining service-owned work and exits inside ten seconds; expiry is a visible
+failure requiring receipt reconciliation. Default local mode keeps its
+unbounded graceful drain. See [process lifecycle](../server/containers/README.md#container-lifecycle-and-evidence).
+
 The server defaults to loopback HTTP; arrange HTTPS before exposing it beyond
 loopback. Rotate tokens by replacing the environment values and restarting the server.
 

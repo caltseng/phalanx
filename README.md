@@ -46,7 +46,7 @@ run in your configured runtime on an execution host with the required checkouts.
 
 | Component | Responsibility |
 | --- | --- |
-| **Backend: HTTP API and SQLite** | Authenticated, durable storage for work state, fenced attempts, questions, history and verified outputs; only the server writes queue state. |
+| **Backend: Go HTTP API and SQLite or local PostgreSQL** | Authenticated persistence for work state, fenced attempts, history and outputs; queue mutations stay server-owned. |
 | **Scribe dashboard** | Browser work board at `/operator/`: create work, follow timelines, answer questions and inspect flags and dispatch settings. |
 | **Local Captain chat** | Native session in your agent runtime that reads the charter and runtime inventory, prepares worktrees, registers writers and coordinates recovery. |
 | **Writer sessions** | Visible, steerable native sessions that implement, check, self-review, publish and fix their primary PR through delivery. |
@@ -124,6 +124,17 @@ Open `http://127.0.0.1:8000/operator/` directly, never through a proxy or tunnel
 close the preview shell to discard its credentials. The disposable data stays in `$preview`.
 For a durable install, macOS/Linux setup, verified packages and executing agent work,
 follow [Install Phalanx](docs/install.md). Existing installations use the resume guide below.
+
+### Local PostgreSQL alternative
+
+SQLite remains the default. Explicit PostgreSQL 17 operation uses the same Go
+API, Scribe and Python HTTP clients, with no Google credentials or SDK.
+The [disposable Compose quickstart](server/containers/README.md) provides pinned
+Linux/amd64 containers, generated private credentials, an explicit migrator and
+retained-volume restart instructions for PowerShell and POSIX shells.
+See [local acceptance evidence](docs/pilots/postgresql-local.md) and
+[configuration](docs/configuration.md#local-storage-modes) before selecting it.
+This does not convert an existing muster or deploy Cloud Run/Cloud SQL.
 
 ## Resume an existing install
 

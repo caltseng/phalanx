@@ -183,6 +183,15 @@ func TestSQLiteImportAtomicReplayAndCurrentDataBackup(t *testing.T) {
 		string(receipt) != "{ \"survived\" : \"\\u0000🚀\" }" {
 		t.Fatal("post-import writes lost", err)
 	}
+	evidence, err := json.Marshal(map[string]any{
+		"import": result, "current_data_backup": saved,
+		"half_import_rolled_back": true, "original_sqlite_bytes_unchanged": true,
+		"post_import_receipt_restored": true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("PG07_IMPORT_RECOVERY %s", evidence)
 }
 
 func TestImportSourceExclusionAndValidation(t *testing.T) {
