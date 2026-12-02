@@ -63,6 +63,29 @@ environments before a live muster; never substitute another checkout's environme
 
 ## After the local release
 
+### PostgreSQL conversion before hosting
+
+The owner selected **Cloud Run + PostgreSQL, with local development preserved**.
+The [executable architecture plan](docs/postgresql-conversion.md) and
+[intake-ready definitions](docs/postgresql-work-items.json) split that conversion
+into PG-01 through PG-07: storage boundary, PostgreSQL schema/admin, native query/
+transaction adapter, disposable import/recovery, container lifecycle/local start,
+real PostgreSQL fault/concurrency CI, then integrated acceptance. PG-01 depends
+on plan item `46c6ea6414164f1582ab1be0229aa2a0` actually merging; PG-02 and PG-03
+follow serially; PG-04/05/06 may run in parallel after PG-03, and PG-07 joins them.
+Every milestone is `checked_in` on `main`, not merely a published PR.
+
+These are unimplemented work definitions. Retain the current native Go/SQLite
+service and Python HTTP clients/offline admin while executing the items through
+ordinary authenticated Phalanx intake and Captain pickup. The coordinator keeps
+the logical-key-to-real-item-ID mapping; do not require renewed routine owner
+approval after the plan milestone. Actual hosting/provisioning, cloud credentials,
+production-data migration, live service changes and runner cutover remain outside
+the conversion. PG-07 local acceptance is a prerequisite to the later PH-20
+hosting decision, not evidence that Cloud Run/Cloud SQL was deployed.
+
+### Remaining roadmap work
+
 The stage-2 exceptions below do not move hosting or multi-user work forward.
 Remaining rows preserve their acceptance, with current direct clients replacing
 retired relay/slot/journal terminology.
