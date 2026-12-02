@@ -8,7 +8,7 @@ COPY server/cmd ./cmd
 COPY server/internal ./internal
 ARG REVISION=unversioned
 RUN go build -trimpath -buildvcs=false -ldflags="-s -w -X main.revision=${REVISION}" -o /out/phalanx-server ./cmd/phalanx-server \
-    && go build -trimpath -buildvcs=false -ldflags="-s -w" -o /out/phalanx-postgres ./cmd/phalanx-postgres
+    && go build -trimpath -buildvcs=false -ldflags="-s -w -X main.revision=${REVISION}" -o /out/phalanx-postgres ./cmd/phalanx-postgres
 
 FROM scratch AS migrator
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt

@@ -20,11 +20,14 @@ PostgreSQL and eventual Cloud Run/Cloud SQL compatibility. PG-01 extracts the
 typed storage boundary described below; PG-02 adds standalone
 [PostgreSQL schema/admin](../server/internal/postgres/README.md) as a conversion
 preview. PG-03 adds all typed PostgreSQL queries, explicit Go runtime selection
-and a bounded, database-serialized transaction engine. PostgreSQL remains
-conversion-preview pending PG-07. PG-05 adds the opt-in PostgreSQL-only container
-listener, bounded service-owned shutdown and
-[disposable read-only container workflow](../server/containers/README.md).
-Local SQLite/supervisor behavior is unchanged; hosting is unimplemented. This is not
+and a bounded, database-serialized transaction engine.
+PG-04 adds verified Python-to-native offline administration, atomic schema26
+import receipts/manifests and checked current-data backup/restore with runtime
+fencing of incomplete restores. These are server-host tools, not runner SQL access.
+PG-05 adds the opt-in PostgreSQL-only container listener, bounded service-owned
+shutdown and [disposable read-only container workflow](../server/containers/README.md).
+PostgreSQL remains conversion-preview pending PG-07. Local SQLite/supervisor
+behavior is unchanged; hosting is unimplemented. This is not
 live-adoption evidence or permission to provision hosting.
 
 The [native Go server](../server/README.md) implements the public

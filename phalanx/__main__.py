@@ -37,11 +37,19 @@ def build_parser():
     server = commands.add_parser(
         "server", help="server-host-only admin; opens PHALANX_DB directly, never through the API")
     admin = server.add_subparsers(dest="server_command", required=True)
-    admin.add_parser("initialize", help="create a NEW database only; never starts an HTTP server")
+    initialize = admin.add_parser("initialize", help="create a NEW database only; never starts an HTTP server")
     backup = admin.add_parser("backup", help="snapshot PHALANX_DB to a new file")
     backup.add_argument("destination", type=Path)
     restore = admin.add_parser("restore", help="restore a snapshot to a new PHALANX_DB path")
     restore.add_argument("source", type=Path)
+    importer = admin.add_parser("import-sqlite", help="offline schema26 import into a NEW PostgreSQL database")
+    importer.add_argument("source", type=Path)
+    for action in (initialize, backup, restore, importer):
+        action.add_argument("--storage", choices=("sqlite", "postgres"),
+                            help="explicit backend; otherwise PHALANX_STORAGE or sqlite")
+        action.add_argument("--go-binary", type=Path, help="absolute reviewed native PostgreSQL admin binary")
+        action.add_argument("--go-sha256", help="independently verified SHA-256 of the selected admin binary")
+        action.add_argument("--pg-bin", type=Path, help="absolute reviewed PostgreSQL 17 tools directory")
     register = commands.add_parser("register", help="register an expected repository remote")
     register.add_argument("repository")
     register.add_argument("remote")

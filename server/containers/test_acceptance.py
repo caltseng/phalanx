@@ -124,6 +124,12 @@ class ContainerAcceptance(unittest.TestCase):
         self.assertEqual(h.sql("SELECT count(*) FROM pg_namespace WHERE nspname='phalanx'"), "0")
         h.initialize()
         h.smoke()
+        admin_identity = json.loads(h.call("run", "--rm", "migrator", "--build-info"))
+        self.assertEqual(admin_identity["revision"], h.tokens["SOURCE_REVISION"])
+        self.assertEqual(admin_identity["migration_version"],
+                         int(h.sql("SELECT max(version) FROM phalanx.schema_migrations")))
+        self.assertEqual(h.sql("SELECT has_table_privilege("
+                               "'phalanx_runtime','phalanx.import_receipt','INSERT,UPDATE,DELETE')"), "f")
         env = dict(h.env, PHALANX_TEST_POSTGRES_DSN=(
             "postgres://phalanx_admin:" + h.tokens["ADMIN_PASSWORD"] + "@127.0.0.1:"
             + str(h.settings["pg_port"]) + "/phalanx?sslmode=disable"),

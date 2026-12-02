@@ -24,7 +24,7 @@ import (
 // counterpart on a pinned pool connection BEFORE beginning any transaction.
 const SchemaLockKey int64 = 0x50484c5800000001
 
-const SchemaVersion = 2
+const SchemaVersion = 3
 
 //go:embed migrations/*.sql
 var migrations embed.FS
@@ -38,7 +38,7 @@ type migration struct {
 
 func migrationSet() ([]migration, error) {
 	var result []migration
-	for index, name := range []string{"migrations/001_schema26.sql", "migrations/002_query_helpers.sql"} {
+	for index, name := range []string{"migrations/001_schema26.sql", "migrations/002_query_helpers.sql", "migrations/003_import_receipt.sql"} {
 		body, err := migrations.ReadFile(name)
 		if err != nil {
 			return nil, errors.New("cannot read embedded PostgreSQL migration")
@@ -196,6 +196,13 @@ func checkServer(ctx context.Context, tx queryer) error {
 
 func inspect(ctx context.Context, tx queryer, set []migration) (Version, error) {
 	result := Version{Backend: "postgres", SQLite: 26}
+	var fenced bool
+	if err := tx.QueryRowContext(ctx, "SELECT to_regclass('public.phalanx_restore_fence') IS NOT NULL").Scan(&fenced); err != nil {
+		return result, Diagnostic("inspect PostgreSQL recovery fence", err)
+	}
+	if fenced {
+		return result, errors.New("PostgreSQL restore is incomplete or unverified; runtime fenced; restore again into a new empty database")
+	}
 	var exists bool
 	if err := tx.QueryRowContext(ctx, "SELECT to_regclass('phalanx.schema_migrations') IS NOT NULL").Scan(&exists); err != nil {
 		return result, Diagnostic("inspect PostgreSQL migration ledger", err)
@@ -240,10 +247,6 @@ func Admin(ctx context.Context, db *sql.DB, command string) (result Version, ret
 	if command != "initialize" && command != "migrate" && command != "version" {
 		return result, errors.New("expected initialize, migrate or version")
 	}
-	set, err := migrationSet()
-	if err != nil {
-		return result, err
-	}
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return result, Diagnostic("begin PostgreSQL administration", err)
@@ -253,6 +256,21 @@ func Admin(ctx context.Context, db *sql.DB, command string) (result Version, ret
 			returned = errors.Join(returned, Diagnostic("rollback PostgreSQL administration", err))
 		}
 	}()
+	result, err = administer(ctx, tx, command)
+	if err != nil {
+		return result, err
+	}
+	if err := tx.Commit(); err != nil {
+		return result, errors.New("PostgreSQL administration COMMIT outcome unknown; inspect version with the same binary before retrying")
+	}
+	return result, nil
+}
+
+func administer(ctx context.Context, tx *sql.Tx, command string) (result Version, returned error) {
+	set, err := migrationSet()
+	if err != nil {
+		return result, err
+	}
 	if err := lock(ctx, tx, command != "version"); err != nil {
 		return result, err
 	}
@@ -263,24 +281,8 @@ func Admin(ctx context.Context, db *sql.DB, command string) (result Version, ret
 		return result, Diagnostic("set PostgreSQL administration timeout", err)
 	}
 	if command == "initialize" {
-		var occupied bool
-		// Reject user schemas, relations, types, routines and extensions anywhere
-		// in this dedicated database, including a partial phalanx schema.
-		err := tx.QueryRowContext(ctx, `SELECT
-			EXISTS (SELECT FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname NOT IN ('public', 'information_schema'))
-			OR EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-				WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema')
-			OR EXISTS (SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-				WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema')
-			OR EXISTS (SELECT FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace
-				WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema')
-			OR EXISTS (SELECT FROM pg_extension WHERE extname <> 'plpgsql')
-			OR EXISTS (SELECT FROM pg_largeobject_metadata)`).Scan(&occupied)
-		if err != nil {
-			return result, Diagnostic("inspect empty PostgreSQL database", err)
-		}
-		if occupied {
-			return result, errors.New("initialize refused: PostgreSQL database is foreign, nonempty or partially initialized")
+		if err := requireEmpty(ctx, tx); err != nil {
+			return result, err
 		}
 		if _, err := tx.ExecContext(ctx, set[0].sql); err != nil {
 			return result, Diagnostic("initialize PostgreSQL schema", err)
@@ -323,8 +325,27 @@ func Admin(ctx context.Context, db *sql.DB, command string) (result Version, ret
 			return result, err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return result, errors.New("PostgreSQL administration COMMIT outcome unknown; inspect version with the same binary before retrying")
-	}
 	return result, nil
+}
+
+func requireEmpty(ctx context.Context, tx queryer) error {
+	// Refuse user objects anywhere in this dedicated database, not just phalanx.
+	var occupied bool
+	err := tx.QueryRowContext(ctx, `SELECT
+			EXISTS (SELECT FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname NOT IN ('public', 'information_schema'))
+			OR EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+				WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema')
+			OR EXISTS (SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+				WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema')
+			OR EXISTS (SELECT FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace
+				WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema')
+			OR EXISTS (SELECT FROM pg_extension WHERE extname <> 'plpgsql')
+			OR EXISTS (SELECT FROM pg_largeobject_metadata)`).Scan(&occupied)
+	if err != nil {
+		return Diagnostic("inspect empty PostgreSQL database", err)
+	}
+	if occupied {
+		return errors.New("initialize refused: PostgreSQL database is foreign, nonempty or partially initialized")
+	}
+	return nil
 }

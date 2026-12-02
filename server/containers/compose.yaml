@@ -26,6 +26,8 @@ services:
       context: ../..
       dockerfile: server/Dockerfile
       target: migrator
+      args:
+        REVISION: ${SOURCE_REVISION:?Use the explicit disposable harness env file}
     network_mode: service:postgres
     depends_on:
       postgres:

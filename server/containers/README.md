@@ -80,6 +80,10 @@ API has **zero mounts**, a read-only scratch root, packaged CA certificates,
 executable and Scribe assets, no shell/Python, and no durable filesystem state.
 The API never receives the admin DSN. No host muster or credential directories
 are mounted.
+Both native images carry the source revision; the migrator reports its current
+embedded ledger through `--build-info`. Runtime grants exclude mutation of the
+migration ledger and PG-04 import receipt. No schema version is hardcoded in
+the harness, and no existing migration is edited.
 
 `down` retains the named volume, reports, jobs, receipt bytes and history.
 Only when deliberately discarding **this synthetic harness's data**, run:
