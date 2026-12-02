@@ -19,7 +19,7 @@ from phalanx.github_checks import CheckCollection
 from phalanx.pr_models import DEPLOYMENT_WINDOW
 from phalanx.reconciler import Reconciler, ReconcilerError
 from phalanx.validation import GateResult, GateState
-from phalanx.workspaces import any_file_lock
+from phalanx.workspaces import try_file_lock
 from phalanx.store import connect, initialize, write_transaction
 from phalanx.transitions import item_branch
 
@@ -751,7 +751,7 @@ class ReconcilerPassTest(unittest.TestCase):
     def test_a_second_reconciler_cannot_share_the_state_directory(self):
         state = self.root / "state"
         state.mkdir()
-        with any_file_lock([state / "reconciler.lock"]):
+        with try_file_lock(state / "reconciler.lock"):
             with self.assertRaisesRegex(ReconcilerError, "Another reconciler"):
                 self.reconciler(FakeAPI([], {})).run(Event(), once=True)
         self.assertEqual(self.reconciler(FakeAPI([], {})).run(Event(), once=True)["errors"], [])

@@ -38,13 +38,6 @@ class PublicationMode(StrEnum):
     DRAFT = "draft"
 
 
-class Outcome(StrEnum):
-    SUCCEEDED = "succeeded"
-    CHANGES_REQUIRED = "changes_required"
-    NEEDS_INPUT = "needs_input"
-    FAILED = "failed"
-
-
 @dataclass(frozen=True)
 class Revision:
     head: str

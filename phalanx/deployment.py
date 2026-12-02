@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 from .api_client import validate_api_url
-from .json_utils import unique_object
+from .json_utils import print_json, unique_object, write_json
 from .muster import read_environment, resolve_home
 from .shift import SHIFT_DEFAULTS
 
@@ -47,7 +47,7 @@ def initialize(home=None, *, api_url=None, port=8000):
         },
     }
     for name, value in files.items():
-        (root / name).write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
+        write_json(root / name, value, indent=2, newline=True)
     (root / "private.env.example").write_text(
         "# Copy to private.env with private OS permissions; supply credentials privately.\n"
         "# Never regenerate credentials for an existing deployment.\n"
@@ -216,7 +216,7 @@ def run_deploy(args):
                 go_binary=args.go_binary)
         result = windows_supervisor.stop(
             path.resolve(), config, env, task=args.task, record=args.record, receipt=args.receipt)
-        print(json.dumps(result, indent=2))
+        print_json(result)
         return 0
     if args.deploy_command == "check":
         database = env.get("PHALANX_DB", "")
@@ -241,4 +241,4 @@ def run_deploy(args):
         raise ValueError("--once applies only to the reconciler")
     return run_service(config, env, args.service,
                        initialize_database=args.initialize_database, once=args.once,
-                       go_binary=getattr(args, "go_binary", None))
+                       go_binary=args.go_binary)

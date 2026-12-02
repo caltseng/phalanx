@@ -222,7 +222,7 @@ class LocatorTest(unittest.TestCase):
             config_path.write_text(json.dumps(invalid), encoding="utf-8")
             with self.subTest(config=invalid), self.assertRaisesRegex(
                     reconciler.ReconcilerError, "base_url, reconciler_id and repositories"):
-                reconciler.run_reconcile(Namespace(config=config_path, state=self.root / "scratch"))
+                reconciler.run_reconcile(Namespace(config=config_path, home=None, state=self.root / "scratch"))
 
 
 class StatusAPITest(ServerFixture, unittest.TestCase):

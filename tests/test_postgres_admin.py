@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 from secrets import token_urlsafe
 import subprocess
-import sys
 import unittest
 
 from postgres_fixture import PostgresFixture
@@ -28,11 +27,9 @@ class PostgresOfflineAdminTest(WriterFixture, PostgresFixture, unittest.TestCase
         env = {key: value for key, value in os.environ.items() if not key.startswith("PHALANX_")}
         env.update(
             PHALANX_STORAGE="postgres", PHALANX_POSTGRES_DSN=self.dsns[index],
-            PHALANX_POSTGRES_ADMIN=self.admin,
-            PHALANX_POSTGRES_ADMIN_SHA256=hashlib.sha256(Path(self.admin).read_bytes()).hexdigest(),
             PHALANX_PG_BIN=os.environ["PHALANX_PG_BIN"])
         completed = subprocess.run(
-            [sys.executable, "-m", "phalanx", "server", command, str(path)],
+            [self.admin, command, str(path)],
             env=env, capture_output=True, text=True, timeout=WAIT_SECONDS)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         result = json.loads(completed.stdout)

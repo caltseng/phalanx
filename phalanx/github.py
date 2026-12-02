@@ -8,10 +8,10 @@ from dataclasses import dataclass
 from time import time
 from typing import Any
 from urllib.error import HTTPError
-from urllib.parse import quote, urlencode, urljoin, urlsplit
+from urllib.parse import urlencode, urljoin, urlsplit
 from urllib.request import Request, build_opener
 
-from .api_client import NoRedirect
+from .api_client import NoRedirect, quote_segment
 from .pr_models import github_repository
 
 _SHA = re.compile(r"[0-9a-fA-F]{40}")
@@ -182,7 +182,7 @@ class GitHubClient:
             if segment in ("", ".", "..") or "/" in segment or "\\" in segment:
                 raise ValueError("owner and repo must be separate path segments")
         self._repository = f"{owner}/{repo}"
-        self._repo_url = f"https://api.github.com/repos/{quote(owner, safe='')}/{quote(repo, safe='')}"
+        self._repo_url = f"https://api.github.com/repos/{quote_segment(owner)}/{quote_segment(repo)}"
         self._headers = {
             "Accept": "application/vnd.github+json",
             "Authorization": f"Bearer {token}",
@@ -470,7 +470,7 @@ class GitHubClient:
         operation = "get target branch tip"
         ref = f"refs/heads/{branch}"
         data, _ = self._request(
-            operation, "GET", f"{self._repo_url}/git/ref/{quote(ref[5:], safe='/')}",
+            operation, "GET", f"{self._repo_url}/git/ref/{quote_segment(ref[5:], safe='/')}",
         )
         try:
             sha = data["object"]["sha"]
@@ -499,7 +499,7 @@ class GitHubClient:
             raise ValueError("a full commit SHA is required")
         operation = "compare commit with branch"
         data, _ = self._request(
-            operation, "GET", f"{self._repo_url}/compare/{sha}...{quote(branch, safe='/')}",
+            operation, "GET", f"{self._repo_url}/compare/{sha}...{quote_segment(branch, safe='/')}",
         )
         status = data.get("status") if isinstance(data, dict) else None
         if status in ("identical", "ahead", "behind", "diverged"):

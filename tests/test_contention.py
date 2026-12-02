@@ -11,7 +11,7 @@ from phalanx import store
 from test_bootstrap import OWNER, ServerFixture
 
 
-class ContentionTests(ServerFixture, unittest.TestCase):
+class RollbackTests(unittest.TestCase):
     def test_failed_commit_rolls_back_and_next_write_succeeds(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "commit.sqlite3"
@@ -48,6 +48,8 @@ class ContentionTests(ServerFixture, unittest.TestCase):
                     with store.write_transaction(path) as db:
                         self.assertEqual(db.execute("SELECT * FROM dispatch_settings").fetchall(), original)
 
+
+class ContentionTests(ServerFixture, unittest.TestCase):
     def test_go_http_contention_is_retryable_and_recovers(self):
         with TemporaryDirectory() as directory, ExitStack() as cleanup:
             path = Path(directory) / "http.sqlite3"

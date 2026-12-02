@@ -97,7 +97,7 @@ timeline, see the [paginated API example](api.md#read-one-items-correlated-timel
 | `PHALANX_POSTGRES_DSN` | Go server and native PostgreSQL admin | PostgreSQL only: explicit user/database/host/TLS URL, configured privately, never printed. PostgreSQL runtime refuses a nonempty `PHALANX_DB`; SQLite refuses PostgreSQL settings. See [the native reference](../server/internal/postgres/README.md). |
 | `PHALANX_PG_MAX_CONNECTIONS` | Go server | PostgreSQL only: positive integer, default 8 physical connections total per process including health/background jobs, four-second acquisition and two-second lock waits. |
 | `PHALANX_LISTEN_MODE`, `PORT` | Go server | Default `local` needs explicit loopback host/port. Opt-in `container` needs PostgreSQL, rejects host/port flags and local-board authority, and binds `0.0.0.0` on `PORT` (default 8080). |
-| `PHALANX_POSTGRES_ADMIN`, `PHALANX_POSTGRES_ADMIN_SHA256`, `PHALANX_PG_BIN` | Offline admin | Explicit verified native admin path/hash and PostgreSQL 17 tools directory; never client database access. |
+| `PHALANX_PG_BIN` | `phalanx-postgres` | PostgreSQL 17 tools directory for native backup/restore; never client database access. |
 | `PHALANX_DB` | Server, `server initialize`/`backup`/`restore` | Explicit absolute SQLite path for supported launch/setup. Go refuses missing files, unsupported application/schema identity and non-DELETE journals; no startup migrations. New-store-only `server initialize` creates canonical schema26 offline and refuses existing files. Retained Python raw/admin path defaults are not the supported launch configuration. |
 | `PHALANX_HOME` | Direct discovery; API identity | Existing absolute muster directory, overridden by `--home` for clients. The API reports its configured home in `/v1/muster/status`; that identity must match the client's selected home. It does not choose `PHALANX_DB` or start any process. |
 | `PHALANX_SHIFT_CONFIG` | `shift` | Explicit shift JSON path when `--config` is absent. Explicit config preserves existing layouts and does not load the discovered `private.env`; an explicit `--home` selects the muster layout instead. |
@@ -122,8 +122,8 @@ For a new isolated PostgreSQL installation, prefer the
 restricted runtime roles. Native foreground operation uses
 `PHALANX_STORAGE=postgres`, a private explicit `PHALANX_POSTGRES_DSN`, no
 `PHALANX_DB`, and the ordinary loopback host/port/assets arguments. Initialize
-only a new empty target with `python -m phalanx server initialize` and the
-[native admin](#postgresql-native-admin) before starting HTTP. Import and restore
+only a new empty target with the [native admin](#postgresql-native-admin)
+`phalanx-postgres initialize` before starting HTTP. Import and restore
 targets must not be initialized first; see [recovery](recovery.md#local-postgresql-offline-recovery).
 
 Server/admin PostgreSQL settings do not belong in client configuration:
@@ -142,22 +142,18 @@ loopback. Rotate tokens by replacing the environment values and restarting the s
 
 #### PostgreSQL native admin
 
-Python `server initialize|backup|restore|import-sqlite` picks the backend from
-`--storage`, then `PHALANX_STORAGE`, defaulting to SQLite. PostgreSQL requires
-`PHALANX_POSTGRES_DSN` and rejects `PHALANX_DB`; SQLite rejects PostgreSQL flags.
-Python never opens PostgreSQL itself: it checks the native admin's SHA-256 and
-credential-free `--build-info` (pinned commit, schema26), then runs it without a
-shell or fallback. Select it with `--go-binary`/`--go-sha256` or
-`PHALANX_POSTGRES_ADMIN`/`PHALANX_POSTGRES_ADMIN_SHA256`. Build it from a clean
-reviewed revision and compare the hash with independently retained evidence:
+Python `server initialize|backup|restore` is SQLite-only and refuses any other
+`PHALANX_STORAGE`. Administer PostgreSQL by running the native
+`phalanx-postgres initialize|migrate|version|import-sqlite SOURCE|backup DESTINATION|restore SOURCE`
+directly. It requires `PHALANX_POSTGRES_DSN`, rejects `PHALANX_DB` and never starts
+HTTP; `--build-info` prints its credential-free pinned commit and schema. Build it
+from a clean reviewed revision:
 
 ```powershell
 $head = git rev-parse HEAD
 go -C server build -trimpath -buildvcs=false -ldflags "-X main.revision=$head" -o C:\private\phalanx-postgres.exe ./cmd/phalanx-postgres
 if ($LASTEXITCODE -ne 0) { throw "Admin build failed" }
-Get-FileHash C:\private\phalanx-postgres.exe -Algorithm SHA256
-$env:PHALANX_POSTGRES_ADMIN = "C:\private\phalanx-postgres.exe"
-$env:PHALANX_POSTGRES_ADMIN_SHA256 = "<verified lowercase SHA-256>"
+C:\private\phalanx-postgres.exe --build-info
 ```
 
 ## Reconciler config

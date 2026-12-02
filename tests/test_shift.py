@@ -971,7 +971,6 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(status["pickup_candidates"], [item["id"]])
         self.assertTrue(status["items"][0]["pickup"]["eligible"])
         self.assertEqual(status["excluded_items"], 1)
-        self.assertEqual(status["out_of_scope_open_items"], 1)
         board = self.api(f"/v1/operator/items/{item['id']}")["item"]
         self.assertEqual(board["pickup"], status["items"][0]["pickup"])
         self.assertEqual(board["next_action"], "Next to run: a Captain dispatches a writer")
@@ -1145,7 +1144,7 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         status = shift.status(self.api, self.charter)
         self.assertEqual([entry["item_id"] for entry in status["items"]], [item["id"]])
         self.assertEqual(status["items"][0]["writer"]["session_id"], "s-1")
-        self.assertEqual(status["out_of_scope_open_items"], 1)
+        self.assertEqual(status["excluded_items"], 1)
 
         beat = shift.heartbeat(self.api, self.charter, captain, wake=True, focus=[item["id"]],
                                sessions=[{"id": "s-1", "name": launched["session_name"]}])
@@ -1308,13 +1307,9 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(result["acknowledged_interval"], 4)
         self.assertFalse(result["due"])
 
-    def test_wake_fails_without_consuming_reinforcement_when_prerequisites_fail(self):
+    def test_wake_fails_without_consuming_reinforcement_when_prompt_is_unreadable(self):
         api = mock.Mock(return_value={"id": "captain"})
-        with self.assertRaisesRegex(shift.ShiftError, "API needs"):
-            shift.wake(api, self.charter, "captain", config=self.config)
-        api.assert_called_once_with("/v1/captains/captain")
         with mock.patch.object(shift, "prompt", side_effect=OSError("cannot read workflow")):
-            api.reset_mock()
             with self.assertRaisesRegex(OSError, "cannot read workflow"):
                 shift.wake(api, self.charter, "captain", config=self.config)
             api.assert_not_called()
