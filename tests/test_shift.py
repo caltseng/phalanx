@@ -357,6 +357,9 @@ class CharterTest(unittest.TestCase):
                        "Offer concrete options and a proposed `--default`",
                        "Environment/tooling blockers are the Captain's to resolve",
                        "Omit `--attempt` during attempt-free delivery external waits",
+                       "Standing owner policy: measured progress toward a numeric improvement target",
+                       "report the miss without an owner question",
+                       "Regressions or weakened safeguards are not progress",
                        "Aspirational timing/percentage misses are not failed safety/SLO/resource contracts"):
             self.assertIn(clause, text)
         root = Path(__file__).resolve().parents[1]
