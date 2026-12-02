@@ -519,11 +519,13 @@ and never claim an effect the runtime did not confirm.
 | Worker workspace (`session_workspace`) | Folder project ID that `add_repository` returns for the `worktrees` folder | The Codex project for the `worktrees` folder; record its folder path |
 | Native session ID for `--session-ref`/`--session-id` | Session ID from the runtime's session tools (not a project/workspace ID) | The thread's ID |
 | Start a visible worker session in the workspace with the kickoff | `create_session` with `project_id`, `name` and kickoff `prompt` | **Limitation:** no verified agent-callable way to start a visible app thread. The Captain gives the owner `session_name` and `kickoff`; the owner starts a thread in the `worktrees` project with that prompt and returns the thread ID |
+| Inspect a session's kickoff and list the full inventory (nonce checks, launch recovery) | Session tools: list sessions, read a session's kickoff/metadata | **Limitation:** no verified agent-callable thread listing or inspection. The owner supplies the thread's ID and its first message; absence is never inferred |
 | Autonomous mode for workers | Kickoff mode `autopilot` | Thread approval/sandbox settings that let the worker run its checks, Git and `gh` without prompts, as the owner's policy allows |
 | Recurring Captain wake on its own chat | Session automation (`save_session_automation`, every 5 minutes) | Thread automation on the Captain's thread, every 5 minutes |
 | Early wake when a worker goes idle | Creator idle notifications | **Limitation:** none verified; the 5-minute wake is the only trigger |
 | Scheduled keeper that starts a fresh run | App automation (`save_workflow`, `*/30 * * * *`) | Standalone or project automation every 30 minutes |
-| Keeper starts a Captain with its own wake | `create_session` with a 5-minute `schedule` | **Limitation:** same as worker start; the keeper reports that a Captain is needed and the owner starts it, then adds its thread automation |
+| Keeper starts a Captain with its own wake | `create_session` with a 5-minute `schedule` | **Limitation:** same as worker start. The keeper gives the owner the Captain kickoff, including `--parent <most recent Captain ID>` when one exists; the owner starts it and adds its thread automation |
+| Ending Captain starts its successor | `create_session` with `shift handoff`'s `session_name` and `kickoff` | **Limitation:** same as worker start. The Captain gives the owner `session_name` and `kickoff` unchanged (the kickoff already names the parent), after checking its registered `successors` |
 | Rename a session | `rename_session` | **Limitation:** no verified agent-callable rename; report unsupported naming as the forwarding prompt requires |
 | Creator archive | `archive_session` by the creating session | **Limitation:** no verified agent-callable archive. After `shift archive-check` passes, record `shift archive-result --outcome refused` with the reason and notify the owner once; record `archived` only after native proof that the owner archived it |
 | Repository trust gate | Folder-project trust prompt; trusting the `worktrees` project once covers every item | Codex project/directory trust; trust the `worktrees` project once |
@@ -572,12 +574,22 @@ This is one worked example of the table above.
 4. To launch a worker, the Captain runs `shift launch` and gives the owner the returned
    `session_name` and `kickoff` unchanged. The owner starts a thread in the `worktrees` project with
    that kickoff, using approval and sandbox settings that let it run checks, Git and `gh`, and
-   returns the thread ID. The Captain then confirms it with `shift writer --session-id <thread ID>`.
-   Until then, the intent stays unconfirmed and recovery follows the same full-nonce rules: never
-   reserve another item or create a second writer for it.
+   returns the thread ID and that thread's first message. The Captain confirms it with
+   `shift writer --session-id <thread ID>` only after that message contains the reservation's exact
+   full `session_identity.writer_nonce`. Until then, the intent stays unconfirmed: never reserve
+   another item or create a second writer for it. After an interruption or lost reply, ask the owner
+   whether a thread with that nonce exists and replay only that binding; without that evidence,
+   report the blocker rather than assuming no thread exists.
 5. Run the keeper as a Codex automation every 30 minutes with the keeper prompt from the Copilot
-   example. If it needs a new Captain, it reports that to the owner, who starts one as in step 2.
-6. Archive and rename follow the limitations in the capability table. Record refused archives once
+   example. If it needs a new Captain, it first checks registered `successors`, then gives the
+   owner the Captain kickoff from the keeper prompt, including `--parent <most recent Captain ID>`
+   when one exists so the new Captain inherits its handoff and open intents. The owner starts it
+   as in steps 2 and 3.
+6. When a shift ends, the Captain runs `shift handoff` and, unless its registered `successors`
+   already include one, gives the owner the returned `session_name` and `kickoff` unchanged. The
+   owner starts that thread and adds its thread automation. Repeat requests reuse the same handoff
+   output; never ask for a second successor.
+7. Archive and rename follow the limitations in the capability table. Record refused archives once
    and let the owner archive finished threads.
 
 Follow [Captain shifts and handoff](#captain-shifts-and-handoff) for runtime-neutral
