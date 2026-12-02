@@ -2,7 +2,7 @@
 
 This is the disposable **local PostgreSQL workflow**, not a live-service installer.
 It never changes an existing muster, service, supervisor, token, Docker context,
-or listener. The [PG-07 pilot](../../docs/pilots/postgresql-local.md) records its
+or listener. The [local PostgreSQL pilot](../../docs/pilots/postgresql-local.md) records its
 integrated acceptance alongside native client/import/recovery evidence.
 Local emulation is **not Cloud Run or Cloud SQL validation**.
 
@@ -83,7 +83,7 @@ The API never receives the admin DSN. No host muster or credential directories
 are mounted.
 Both native images carry the source revision; the migrator reports its current
 embedded ledger through `--build-info`. Runtime grants exclude mutation of the
-migration ledger and PG-04 import receipt. No schema version is hardcoded in
+migration ledger and SQLite import receipt. No schema version is hardcoded in
 the harness, and no existing migration is edited.
 
 `down` retains the named volume, reports, jobs, receipt bytes and history.

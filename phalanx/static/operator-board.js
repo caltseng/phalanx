@@ -112,46 +112,48 @@
     return "wanted: " + label(item.target).toLowerCase();
   }
 
-  function mark(kind) {
-    const icon = svg("svg", {
-      viewBox: "0 0 16 16", width: "1em", height: "1em", "aria-hidden": "true",
-      focusable: "false", class: "status-mark mark-" + kind
-    });
-    const path = (d, attrs = {}) => {
-      icon.append(svg("path", { d, ...attrs }));
-    };
-    if (kind === "run") {
-      icon.setAttribute("viewBox", "0 0 12 16");
-      path("M2 4.5C1.9 5.8 .2 6.7 .6 7.9L2 9.3 3.4 7.9C3.8 6.7 2.1 5.8 2 4.5ZM1.4 8.8H2.6V14.5H1.4Z",
-        { class: "spear spear-left", fill: "currentColor" });
-      path("M10 4.5C9.9 5.8 8.2 6.7 8.6 7.9L10 9.3 11.4 7.9C11.8 6.7 10.1 5.8 10 4.5ZM9.4 8.8H10.6V14.5H9.4Z",
-        { class: "spear spear-right", fill: "currentColor" });
-      path("M6 2.5C5.8 4.2 3.8 5.5 4.3 7L6 8.6 7.7 7C8.2 5.5 6.2 4.2 6 2.5ZM5.3 8H6.7V15H5.3Z",
-        { class: "spear spear-center", fill: "currentColor" });
-    } else if (kind === "captain") {
-      icon.setAttribute("viewBox", "0 0 64 64");
-      path("M7 29C4 15 15 3 31 3C43 3 52 9 57 17L50 22C43 14 35 12 28 15C21 18 19 23 19 29Z",
-        { fill: "currentColor" });
-      path("M17 33C17 23 24 17 33 17C44 17 50 24 50 34V36H37V43L46 47L41 61L24 52L29 37H16Z",
-        { fill: "currentColor" });
-      path("M14 37H23L18 52H9Z",
-        { fill: "currentColor" });
-    } else if (kind === "flag" || kind === "notify") {
-      path("M3 15V1", { stroke: "currentColor", "stroke-width": "1.5" });
-      path("M4 2Q7 0 10 2T15 2L12 6 15 9Q12 11 9 9T4 9Z",
-        { class: "pennant", fill: kind === "notify" ? "currentColor" : "none",
-          stroke: "currentColor", "stroke-width": "1.5" });
-    } else if (kind === "handoff") {
-      path("M9 2A6 6 0 1 0 13.5 10M8 5L12 8L8 11M4 8H12",
-        { fill: "none", stroke: "currentColor", "stroke-width": "1.7",
-          "stroke-linecap": "round", "stroke-linejoin": "round" });
-    } else {
-      path("M8 1 14 3V7Q14 12 8 15 2 12 2 7V3Z",
-        { fill: "none", stroke: "currentColor", "stroke-width": "1.5" });
-      if (kind === "wait") path("M5 6H11M5 9H11", { stroke: "currentColor", "stroke-width": "1.5" });
-    }
-    return icon;
+  const FILL = { fill: "currentColor" };
+  const LINE = { fill: "none", stroke: "currentColor", "stroke-width": "1.5" };
+  const TOOL = { ...LINE, "stroke-linecap": "round", "stroke-linejoin": "round" };
+  const SHIELD = ["M8 1 14 3V7Q14 12 8 15 2 12 2 7V3Z", LINE];
+  const FLAG = (fill) => ["0 0 16 16", ["M3 15V1", LINE],
+    ["M4 2Q7 0 10 2T15 2L12 6 15 9Q12 11 9 9T4 9Z", { ...LINE, fill, class: "pennant" }]];
+  // Each icon is [viewBox, ...[path, attributes]].
+  const ICONS = {
+    run: ["0 0 12 16",
+      ["M2 4.5C1.9 5.8 .2 6.7 .6 7.9L2 9.3 3.4 7.9C3.8 6.7 2.1 5.8 2 4.5ZM1.4 8.8H2.6V14.5H1.4Z",
+        { ...FILL, class: "spear spear-left" }],
+      ["M10 4.5C9.9 5.8 8.2 6.7 8.6 7.9L10 9.3 11.4 7.9C11.8 6.7 10.1 5.8 10 4.5ZM9.4 8.8H10.6V14.5H9.4Z",
+        { ...FILL, class: "spear spear-right" }],
+      ["M6 2.5C5.8 4.2 3.8 5.5 4.3 7L6 8.6 7.7 7C8.2 5.5 6.2 4.2 6 2.5ZM5.3 8H6.7V15H5.3Z",
+        { ...FILL, class: "spear spear-center" }]],
+    captain: ["0 0 64 64",
+      ["M7 29C4 15 15 3 31 3C43 3 52 9 57 17L50 22C43 14 35 12 28 15C21 18 19 23 19 29Z", FILL],
+      ["M17 33C17 23 24 17 33 17C44 17 50 24 50 34V36H37V43L46 47L41 61L24 52L29 37H16Z", FILL],
+      ["M14 37H23L18 52H9Z", FILL]],
+    flag: FLAG("none"),
+    notify: FLAG("currentColor"),
+    handoff: ["0 0 16 16", ["M9 2A6 6 0 1 0 13.5 10M8 5L12 8L8 11M4 8H12", { ...TOOL, "stroke-width": "1.7" }]],
+    idle: ["0 0 16 16", SHIELD],
+    wait: ["0 0 16 16", SHIELD, ["M5 6H11M5 9H11", LINE]],
+    search: ["0 0 16 16", ["M10.5 10.5 15 15M12 7A5 5 0 1 1 2 7a5 5 0 0 1 10 0", TOOL]],
+    filters: ["0 0 16 16", ["M2 3h12L9 8v5l-2 1V8Z", TOOL]],
+    theme: ["0 0 16 16", ["M8 1v2m0 10v2M1 8h2m10 0h2M3 3l1.5 1.5m7 7L13 13M3 13l1.5-1.5m7-7L13 3M11 8a3 3 0 1 1-6 0 3 3 0 0 1 6 0", TOOL]],
+    moon: ["0 0 16 16", ["M13.5 10A6 6 0 0 1 6 2.5a6 6 0 1 0 7.5 7.5Z", TOOL]],
+    auto: ["0 0 16 16", ["M8 2a6 6 0 1 0 0 12 6 6 0 0 0 0-12Zm0 0v12M8 5h4M8 8h6M8 11h4", TOOL]],
+    settings: ["0 0 16 16", ["M6 2h4l.5 2 2 .5 1.5 3.5-1.5 1.5.5 2-3 2-2-1-2 1-3-2 .5-2L2 8l1.5-3.5 2-.5ZM10 8a2 2 0 1 1-4 0 2 2 0 0 1 4 0", TOOL]],
+    refresh: ["0 0 16 16", ["M13 6a5.5 5.5 0 1 0 .4 4M13 2v4H9", TOOL]],
+    create: ["0 0 16 16", ["M8 2v12M2 8h12", TOOL]]
+  };
+
+  function icon(kind, size, props = {}) {
+    const [viewBox, ...paths] = ICONS[kind];
+    return svg("svg", { viewBox, width: size, height: size, "aria-hidden": "true", focusable: "false", ...props },
+      ...paths.map(([d, attrs]) => svg("path", { d, ...attrs })));
   }
+
+  const mark = kind => icon(ICONS[kind] ? kind : "idle", "1em", { class: "status-mark mark-" + kind });
+  const toolbarIcon = kind => icon(kind, "18");
 
   function tone(item) {
     if (item.outcome) {
@@ -172,24 +174,6 @@
 
   function queryForm(action, props = {}, ...children) {
     return h("form", { action, method: "get", "data-query": "", ...props }, ...children);
-  }
-
-  function toolbarIcon(kind) {
-    const paths = {
-      search: "M10.5 10.5 15 15M12 7A5 5 0 1 1 2 7a5 5 0 0 1 10 0",
-      filters: "M2 3h12L9 8v5l-2 1V8Z",
-      theme: "M8 1v2m0 10v2M1 8h2m10 0h2M3 3l1.5 1.5m7 7L13 13M3 13l1.5-1.5m7-7L13 3M11 8a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
-      moon: "M13.5 10A6 6 0 0 1 6 2.5a6 6 0 1 0 7.5 7.5Z",
-      auto: "M8 2a6 6 0 1 0 0 12 6 6 0 0 0 0-12Zm0 0v12M8 5h4M8 8h6M8 11h4",
-      settings: "M6 2h4l.5 2 2 .5 1.5 3.5-1.5 1.5.5 2-3 2-2-1-2 1-3-2 .5-2L2 8l1.5-3.5 2-.5ZM10 8a2 2 0 1 1-4 0 2 2 0 0 1 4 0",
-      refresh: "M13 6a5.5 5.5 0 1 0 .4 4M13 2v4H9",
-      create: "M8 2v12M2 8h12"
-    };
-    return svg("svg", {
-      viewBox: "0 0 16 16", width: "18", height: "18", "aria-hidden": "true", focusable: "false",
-      fill: "none", stroke: "currentColor", "stroke-width": "1.5", "stroke-linecap": "round",
-      "stroke-linejoin": "round"
-    }, svg("path", { d: paths[kind] }));
   }
 
   /**

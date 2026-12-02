@@ -19,7 +19,9 @@ dependencies on every pull request and push to `main`: Windows/Python 3.12 (thre
 shards), Linux/Python 3.14 (two), and macOS/Python 3.14 (two). Each shard builds
 the native Go HTTP fixture. One standalone envelope probe also uses the real Go
 executable. The platform and envelope jobs use one shared setup action and build
-the server once, reusing that executable for their checks. Native Go foundation checks run on all three
+the server once, reusing that executable for their checks; jobs that do not use it
+(Unix foundation, container lifecycle, PostgreSQL acceptance, which builds its own)
+skip that build. The workflow declares the pinned Go environment once. Native Go foundation checks run on all three
 platforms, with one Go test invocation per job (including `-race` on Unix).
 The separate runtime-safety job exercises Windows packaging and isolated Task
 Scheduler ownership. It compares its build with the Windows foundation artifact
@@ -55,7 +57,7 @@ barriers. A loopback PostgreSQL wire proxy drops an actual receipt transaction's
 COMMIT acknowledgement; the request must report unknown and reconcile with its
 original key. PostgreSQL itself is restarted on the same evolved database.
 Finalization/refresh progress is observed through SQL with no incoming HTTP traffic.
-PG-07 extends this set with unchanged CLI/Captain/scoped-work/reconciler flows,
+Local acceptance extends this set with unchanged CLI/Captain/scoped-work/reconciler flows,
 source/tool identities and persistent import/backup manifests. The
 [acceptance matrix](pilots/postgresql-local.md) distinguishes local Windows,
 Linux-container CI and deferred hosting. Missing required tools/tests never pass.

@@ -120,9 +120,9 @@ For a new isolated PostgreSQL installation, prefer the
 restricted runtime roles. Native foreground operation uses
 `PHALANX_STORAGE=postgres`, a private explicit `PHALANX_POSTGRES_DSN`, no
 `PHALANX_DB`, and the ordinary loopback host/port/assets arguments. Initialize
-only a new empty target with the
-[SHA-256-verified native admin](postgresql-conversion.md#pg-04-offline-administration-and-executable-rehearsal)
-before starting HTTP. Import and restore targets must not be initialized first.
+only a new empty target with `python -m phalanx server initialize` and the
+[native admin](#postgresql-native-admin) before starting HTTP. Import and restore
+targets must not be initialized first; see [recovery](recovery.md#local-postgresql-offline-recovery).
 
 Server/admin PostgreSQL settings do not belong in client configuration:
 the `private.env` allowlist and current deployment supervisor are unchanged.
@@ -137,6 +137,26 @@ unbounded graceful drain. See [process lifecycle](../server/containers/README.md
 
 The server defaults to loopback HTTP; arrange HTTPS before exposing it beyond
 loopback. Rotate tokens by replacing the environment values and restarting the server.
+
+#### PostgreSQL native admin
+
+Python `server initialize|backup|restore|import-sqlite` picks the backend from
+`--storage`, then `PHALANX_STORAGE`, defaulting to SQLite. PostgreSQL requires
+`PHALANX_POSTGRES_DSN` and rejects `PHALANX_DB`; SQLite rejects PostgreSQL flags.
+Python never opens PostgreSQL itself: it checks the native admin's SHA-256 and
+credential-free `--build-info` (pinned commit, schema26), then runs it without a
+shell or fallback. Select it with `--go-binary`/`--go-sha256` or
+`PHALANX_POSTGRES_ADMIN`/`PHALANX_POSTGRES_ADMIN_SHA256`. Build it from a clean
+reviewed revision and compare the hash with independently retained evidence:
+
+```powershell
+$head = git rev-parse HEAD
+go -C server build -trimpath -buildvcs=false -ldflags "-X main.revision=$head" -o C:\private\phalanx-postgres.exe ./cmd/phalanx-postgres
+if ($LASTEXITCODE -ne 0) { throw "Admin build failed" }
+Get-FileHash C:\private\phalanx-postgres.exe -Algorithm SHA256
+$env:PHALANX_POSTGRES_ADMIN = "C:\private\phalanx-postgres.exe"
+$env:PHALANX_POSTGRES_ADMIN_SHA256 = "<verified lowercase SHA-256>"
+```
 
 ## Reconciler config
 

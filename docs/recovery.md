@@ -116,17 +116,50 @@ from current packages; rollback uses a verified previous Go package. See
 
 ## Local PostgreSQL offline recovery
 
-Use the [PG-04 offline procedure](postgresql-conversion.md#pg-04-offline-administration-and-executable-rehearsal)
-with an explicitly selected, SHA-256-verified native admin binary, PostgreSQL 17
-tools and privately configured `PHALANX_POSTGRES_DSN`; unset `PHALANX_DB`.
+Select the [verified native admin](configuration.md#postgresql-native-admin),
+PostgreSQL 17 tools and a privately configured `PHALANX_POSTGRES_DSN`; unset `PHALANX_DB`.
 SQLite is still the default when `PHALANX_STORAGE` is unset. Conflicting
 backend configuration, missing tooling and incompatible backup ledgers fail
 without fallback. These commands do not change runners or service configuration.
 The [integrated recovery evidence](pilots/postgresql-local.md) uses disposable
 PostgreSQL 17 databases, never copies of a live muster.
 
+### Import an existing SQLite store
+
+```powershell
+$env:PHALANX_STORAGE = "postgres"
+Remove-Item Env:\PHALANX_DB -ErrorAction SilentlyContinue
+# PHALANX_POSTGRES_DSN names a NEW empty dedicated database; set it privately.
+python -m phalanx server import-sqlite C:\muster\db\phalanx.sqlite3
+if ($LASTEXITCODE -ne 0) { throw "Import failed; inspect the sanitized verification output" }
+```
+
+Do not initialize the import target. The importer holds the SQLite service lock,
+reads one consistent read-only snapshot, and refuses unknown DDL, a failed
+integrity or foreign-key check, or anything other than schema26. Schema, all
+rows, sequence heads and one import receipt commit in a single transaction,
+and only after every table's source and target row counts and logical digests
+match. The sanitized manifest omits paths, DSNs, tokens and row contents.
+An interrupted import leaves nothing behind. A retry refuses a nonempty target
+unless it is the same unchanged source, which replays its original receipt;
+treat an unknown COMMIT the same way, by retrying that identical source.
+
+### Back up and restore PostgreSQL
+
 Stop all processes using the selected PostgreSQL database before offline backup
-or restore. Backup writes a **new private directory**, containing `database.dump`
+or restore. Set `PHALANX_PG_BIN` to reviewed PostgreSQL 17 tools; the admin checks
+their versions and never passes the DSN or password on the command line.
+
+```powershell
+$env:PHALANX_PG_BIN = "C:\reviewed-postgresql17\bin"
+python -m phalanx server backup C:\muster\backups\new-pg-backup
+if ($LASTEXITCODE -ne 0) { throw "Backup failed" }
+# Privately point PHALANX_POSTGRES_DSN at another NEW EMPTY database.
+python -m phalanx server restore C:\muster\backups\new-pg-backup
+if ($LASTEXITCODE -ne 0) { throw "Restore failed; the target stays fenced" }
+```
+
+Backup writes a **new owner-only private directory**, containing `database.dump`
 and a sanitized version/checksum/logical-digest manifest. Restore accepts only a
 trusted matching artifact into a **new empty dedicated database**; adjacent
 checksums detect corruption, not provenance or permission to execute an

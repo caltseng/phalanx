@@ -263,175 +263,115 @@
   let clearSettings;
   let reportRead;
 
-  function scoutFrequency(source, panel) {
-    const form = document.querySelector("#operator-scout-form");
-    const cadence = document.querySelector("#operator-scout-cadence");
-    const status = document.querySelector("#operator-scout-status");
-    const refresh = document.querySelector("#operator-scout-refresh");
+  function settingsPanel({ panel, form, refresh, status, fields, noun, saving, saved, read, request, write, display }) {
     const submit = form.querySelector('button[type="submit"]');
-    const supported = [15, 30, 60, 180, 360, 720, 1440];
-    let settings;
-    let disposed = false;
-    let busy = false;
-    let generation = 0;
-    function display(value) {
-      settings = value.settings;
-      if (!supported.includes(settings.cadence_minutes) || !Number.isSafeInteger(settings.revision)) {
-        throw new Error("The server returned invalid scout settings.");
-      }
-      cadence.value = String(settings.cadence_minutes);
-      const configured = typeof settings.author_login === "string" &&
-        Number.isSafeInteger(settings.author_id) && settings.author_id > 0 && settings.repositories?.length > 0;
-      cadence.disabled = submit.disabled = !configured;
-      status.textContent = configured
-        ? window.PhalanxOperatorHelpers.scoutTiming(value)
-        : "Configure the scout author identity and repository scope through the owner API before saving frequency.";
-    }
-    async function load() {
-      if (busy) return;
+    const listening = new AbortController();
+    let busy = false, generation = 0;
+    const enable = ready => { for (const control of [...fields, submit]) control.disabled = !ready; };
+    async function run(action, task, prefix, failure) {
       const current = ++generation;
-      settings = null;
-      cadence.disabled = submit.disabled = true;
-      status.textContent = "Loading scout settings...";
+      enable(false);
+      status.textContent = action + "...";
       try {
-        const value = await source.scoutSettings(readSignal());
-        if (disposed || generation !== current) return;
-        display(value);
+        const value = await task();
+        if (generation !== current) return;
+        status.textContent = "";
+        enable(display(value) !== false);
+        if (prefix) status.textContent = prefix + (status.textContent && " " + status.textContent);
       } catch (error) {
-        if (!disposed && generation === current) {
-          settings = null;
-          cadence.disabled = submit.disabled = true;
-          status.textContent = "Could not load scout settings. " + error.message;
-        }
+        if (generation === current) status.textContent = failure(error.message);
       }
     }
+    const load = () => busy || run("Loading " + noun, () => read(readSignal()), "",
+      message => "Could not load " + noun + ". " + message);
     async function save(event) {
       event.preventDefault();
-      if (busy || !settings || cadence.disabled) return;
-      const value = Number(cadence.value);
-      if (!supported.includes(value)) {
-        status.textContent = "Choose a supported scout frequency.";
-        cadence.focus();
-        return;
-      }
-      busy = true;
-      generation++;
-      cadence.disabled = submit.disabled = refresh.disabled = true;
-      status.textContent = "Saving scout frequency...";
-      try {
-        const result = await source.saveScoutSettings(settings, value);
-        if (disposed) return;
-        display(result);
-        status.textContent = "Scout frequency saved. " + status.textContent;
-      } catch (error) {
-        if (!disposed) {
-          settings = null;
-          cadence.disabled = submit.disabled = true;
-          status.textContent = "Could not confirm the save. " + error.message +
-            " Refresh scout settings before retrying.";
-        }
-      } finally {
-        busy = false;
-        refresh.disabled = false;
-      }
+      if (busy || submit.disabled) return;
+      const input = request();
+      if (input === undefined) return;
+      busy = refresh.disabled = true;
+      await run("Saving " + saving, () => write(input), saved,
+        message => "Could not confirm the save. " + message + " Refresh " + noun + " before retrying.");
+      busy = refresh.disabled = false;
     }
     const toggle = () => { if (panel.open) load(); };
-    panel.addEventListener("toggle", toggle);
-    refresh.addEventListener("click", load);
-    form.addEventListener("submit", save);
+    panel.addEventListener("toggle", toggle, { signal: listening.signal });
+    refresh.addEventListener("click", load, { signal: listening.signal });
+    form.addEventListener("submit", save, { signal: listening.signal });
     if (panel.open) load();
     return () => {
-      disposed = true;
       generation++;
-      settings = null;
-      cadence.disabled = submit.disabled = true;
+      enable(false);
       status.textContent = "";
-      panel.removeEventListener("toggle", toggle);
-      refresh.removeEventListener("click", load);
-      form.removeEventListener("submit", save);
+      listening.abort();
     };
   }
 
-  function concurrency(source) {
+  function settings(source) {
     const panel = document.querySelector("#operator-settings");
     const home = panel.parentElement;
-    const form = document.querySelector("#operator-settings-form");
     const maximum = document.querySelector("#operator-max-writers");
     const building = document.querySelector("#operator-max-building-writers");
     const capacity = document.querySelector("#operator-capacity");
-    const status = document.querySelector("#operator-settings-status");
-    const refresh = document.querySelector("#operator-settings-refresh");
-    const submit = form.querySelector("button");
-    let disposed = false;
-    let busy = false;
-    let generation = 0;
+    const capacityStatus = document.querySelector("#operator-settings-status");
+    const cadence = document.querySelector("#operator-scout-cadence");
+    const scoutStatus = document.querySelector("#operator-scout-status");
+    const supported = [15, 30, 60, 180, 360, 720, 1440];
+    let scout;
     panel.hidden = false;
-    function display(value) {
-      capacity.textContent = "Building " + value.building_writers + "/" + value.max_building_writers +
-        " | Delivering " + value.delivering_writers + " | Total " + value.active_writers + "/" + value.max_writers;
-      maximum.value = String(value.max_writers);
-      building.value = String(value.max_building_writers);
-    }
-    async function load() {
-      if (busy) return;
-      const current = ++generation;
-      status.textContent = "Loading capacity...";
-      try {
-        const value = await source.capacity(readSignal());
-        if (disposed || generation !== current) return;
-        display(value);
-        status.textContent = "";
-      } catch (error) {
-        if (!disposed && generation === current) status.textContent = "Could not load capacity. " + error.message;
-      }
-    }
-    const toggle = () => { if (panel.open) load(); };
-    async function save(event) {
-      event.preventDefault();
-      if (busy) return;
-      const value = Number(maximum.value);
-      const buildValue = Number(building.value);
-      if (![value, buildValue].every(limit => Number.isSafeInteger(limit) && limit >= 1 && limit <= 2147483647) ||
-          buildValue > value) {
-        status.textContent = "Enter whole numbers from 1 to 2147483647, with Building no greater than Total.";
+    const panels = [settingsPanel({
+      panel, status: capacityStatus, fields: [maximum, building],
+      form: document.querySelector("#operator-settings-form"),
+      refresh: document.querySelector("#operator-settings-refresh"),
+      noun: "capacity", saving: "concurrency", saved: "Concurrency saved.",
+      read: signal => source.capacity(signal),
+      write: ([buildValue, value]) => source.saveCapacity(buildValue, value),
+      request() {
+        const limits = [Number(building.value), Number(maximum.value)];
+        if (limits.every(limit => Number.isSafeInteger(limit) && limit >= 1 && limit <= 2147483647) &&
+            limits[0] <= limits[1]) return limits;
+        capacityStatus.textContent = "Enter whole numbers from 1 to 2147483647, with Building no greater than Total.";
         building.focus();
-        return;
+      },
+      display(value) {
+        capacity.textContent = "Building " + value.building_writers + "/" + value.max_building_writers +
+          " | Delivering " + value.delivering_writers + " | Total " + value.active_writers + "/" + value.max_writers;
+        maximum.value = String(value.max_writers);
+        building.value = String(value.max_building_writers);
       }
-      busy = true;
-      generation++;
-      submit.disabled = true;
-      refresh.disabled = true;
-      status.textContent = "Saving concurrency...";
-      try {
-        const result = await source.saveCapacity(buildValue, value);
-        if (disposed) return;
-        display(result);
-        status.textContent = "Concurrency saved.";
-      } catch (error) {
-        if (!disposed) status.textContent = "Could not confirm the save. " + error.message +
-          " Refresh capacity before retrying.";
-      } finally {
-        busy = false;
-        submit.disabled = false;
-        refresh.disabled = false;
+    }), settingsPanel({
+      panel, status: scoutStatus, fields: [cadence],
+      form: document.querySelector("#operator-scout-form"),
+      refresh: document.querySelector("#operator-scout-refresh"),
+      noun: "scout settings", saving: "scout frequency", saved: "Scout frequency saved.",
+      read: signal => source.scoutSettings(signal),
+      write: value => source.saveScoutSettings(scout, value),
+      request() {
+        const value = Number(cadence.value);
+        if (supported.includes(value)) return value;
+        scoutStatus.textContent = "Choose a supported scout frequency.";
+        cadence.focus();
+      },
+      display(value) {
+        scout = value.settings;
+        if (!supported.includes(scout.cadence_minutes) || !Number.isSafeInteger(scout.revision)) {
+          throw new Error("The server returned invalid scout settings.");
+        }
+        cadence.value = String(scout.cadence_minutes);
+        const configured = typeof scout.author_login === "string" &&
+          Number.isSafeInteger(scout.author_id) && scout.author_id > 0 && scout.repositories?.length > 0;
+        scoutStatus.textContent = configured
+          ? window.PhalanxOperatorHelpers.scoutTiming(value)
+          : "Configure the scout author identity and repository scope through the owner API before saving frequency.";
+        return configured;
       }
-    }
-    panel.addEventListener("toggle", toggle);
-    refresh.addEventListener("click", load);
-    form.addEventListener("submit", save);
+    })];
     source.concurrencyControl = panel;
-    const clearScout = scoutFrequency(source, panel);
-    if (panel.open) load();
     return () => {
-      disposed = true;
-      clearScout();
-      generation++;
+      for (const clear of panels) clear();
       panel.hidden = true;
       maximum.value = "";
       building.value = "";
-      panel.removeEventListener("toggle", toggle);
-      refresh.removeEventListener("click", load);
-      form.removeEventListener("submit", save);
       delete source.concurrencyControl;
       home.append(panel);
     };
@@ -658,7 +598,7 @@
   function show(source) {
     source.openReport = output => openReport(source, output);
     clearCreate = newItem(source);
-    clearSettings = concurrency(source);
+    clearSettings = settings(source);
     const cursorName = kind => page === "home" ? kind + "_cursor" : "cursor";
     unmount = window.PhalanxOperatorBoard.mount(board, source, {
       page,

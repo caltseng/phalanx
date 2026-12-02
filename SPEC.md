@@ -27,15 +27,15 @@ Go opens only an existing supported store;
 `server initialize` exclusively creates a new canonical database under the shared
 service lock without starting an HTTP server or modifying an existing file.
 SQLite stays the default local store; PostgreSQL 17 is the explicit additional
-local backend validated by [PG-07 acceptance](docs/pilots/postgresql-local.md).
+local backend validated by [local acceptance](docs/pilots/postgresql-local.md).
 It uses bounded connections, schema-session/write-admission locks and consistent
-snapshots; the [conversion contract](docs/postgresql-conversion.md) defines these invariants. HTTP startup
+snapshots; the [PostgreSQL schema and runtime contract](server/internal/postgres/README.md) defines these invariants. HTTP startup
 never initializes/migrates PostgreSQL or falls back to another backend.
 Offline Python administration explicitly selects the backend. PostgreSQL work
 delegates to a selected SHA-256-verified pinned native admin binary, including
 atomic schema26 import and checked current-data backup/restore to new targets.
 Incomplete restores fence runtime access; original SQLite cannot recover later
-PostgreSQL writes. See the [synthetic rehearsal and recovery boundary](docs/postgresql-conversion.md#pg-04-offline-administration-and-executable-rehearsal).
+PostgreSQL writes. See [local PostgreSQL offline recovery](docs/recovery.md#local-postgresql-offline-recovery).
 
 Operational policy lives in the [worker prompt](phalanx/prompts/worker.md) and
 [Captain prompt](phalanx/prompts/captain.md); this spec defines persisted contracts.
