@@ -137,7 +137,7 @@ def main():
                 server, admin = root / ("phalanx-server" + suffix), root / ("phalanx-postgres" + suffix)
                 for binary, package in ((server, "phalanx-server"), (admin, "phalanx-postgres")):
                     run([*go, "build", "-trimpath", "-buildvcs=false",
-                         "-ldflags", "-X main.revision=" + evidence["source"], "-o", str(binary),
+                         "-ldflags=-X=main.revision=" + evidence["source"], "-o", str(binary),
                          "./cmd/" + package], cwd=ROOT / "server", log=package + "-build.log")
                 env.update(PHALANX_TEST_SERVER=str(server), PHALANX_TEST_POSTGRES_ADMIN=str(admin))
                 evidence["binary_sha256"] = sha256(server.read_bytes()).hexdigest()
