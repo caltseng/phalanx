@@ -1,0 +1,225 @@
+package postgres
+
+import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/caltseng/phalanx/server/internal/storage"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/stdlib"
+)
+
+const DefaultMaxConnections = 8
+const AcquisitionTimeout = 4 * time.Second
+const WriteLockKey int64 = 0x50484c5800000002
+
+type Store struct {
+	db     *sql.DB
+	set    []migration
+	commit func(context.Context, *sql.Conn) error
+}
+
+type Tx struct {
+	conn *connection
+	ctx  context.Context
+}
+
+var _ storage.Store = (*Store)(nil)
+var _ storage.Tx = (*Tx)(nil)
+
+func Open(ctx context.Context, dsn string, maxConnections int) (*Store, error) {
+	if maxConnections < 1 {
+		return nil, errors.New("PHALANX_PG_MAX_CONNECTIONS must be a positive integer")
+	}
+	config, err := connectionConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	config.RuntimeParams["application_name"] = "phalanx-server"
+	db := stdlib.OpenDB(*config)
+	db.SetMaxOpenConns(maxConnections)
+	db.SetMaxIdleConns(maxConnections)
+	set, err := migrationSet()
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	store := &Store{db: db, set: set}
+	if err := store.Health(ctx); err != nil {
+		return nil, errors.Join(err, store.Close())
+	}
+	return store, nil
+}
+
+func (s *Store) Close() error { return Diagnostic("close PostgreSQL pool", s.db.Close()) }
+
+func (s *Store) Health(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, AcquisitionTimeout)
+	defer cancel()
+	err := s.Read(ctx, func(storage.Tx) error { return nil })
+	var failure *storage.Failure
+	if err != nil && !errors.As(err, &failure) {
+		return &storage.Failure{Message: err.Error(), Backend: "PostgreSQL", Reason: "connection or schema check failed"}
+	}
+	return err
+}
+
+func (s *Store) Read(ctx context.Context, perform func(storage.Tx) error) error {
+	return s.transaction(ctx, false, perform)
+}
+
+func (s *Store) Write(ctx context.Context, perform func(storage.Tx) error) error {
+	return s.transaction(ctx, true, perform)
+}
+
+func discard(conn *sql.Conn) {
+	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+}
+
+func (s *Store) transaction(ctx context.Context, write bool, perform func(storage.Tx) error) (result error) {
+	admission, cancel := context.WithTimeout(ctx, AcquisitionTimeout)
+	conn, err := s.db.Conn(admission)
+	cancel()
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return contention("connection acquisition exceeded four seconds")
+		}
+		return Diagnostic("acquire PostgreSQL connection", err)
+	}
+	locked, begun, uncertain := false, false, false
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), AcquisitionTimeout)
+		defer cancel()
+		if begun && !uncertain {
+			if _, err := conn.ExecContext(cleanup, "ROLLBACK"); err != nil {
+				uncertain = true
+				result = errors.Join(result, Diagnostic("rollback PostgreSQL transaction", err))
+			}
+		}
+		if locked && !uncertain {
+			var released bool
+			err := conn.QueryRowContext(cleanup, "SELECT pg_advisory_unlock_shared($1)", SchemaLockKey).Scan(&released)
+			if err != nil || !released {
+				uncertain = true
+				result = errors.Join(result, errors.New("PostgreSQL schema unlock failed; discarded connection"))
+			}
+		}
+		if !uncertain {
+			if _, err := conn.ExecContext(cleanup, "RESET lock_timeout"); err != nil {
+				uncertain = true
+				result = errors.Join(result, Diagnostic("reset PostgreSQL connection", err))
+			}
+		}
+		if uncertain {
+			discard(conn)
+		}
+		if err := conn.Close(); err != nil && !errors.Is(err, sql.ErrConnDone) {
+			result = errors.Join(result, Diagnostic("release PostgreSQL connection", err))
+		}
+		result = storageError(result)
+	}()
+	if _, err := conn.ExecContext(ctx, "SET lock_timeout = '2s'"); err != nil {
+		uncertain = true
+		return Diagnostic("set PostgreSQL lock timeout", err)
+	}
+	// Session lock precedes BEGIN: a migration wait cannot freeze a stale
+	// REPEATABLE READ snapshot. Every lock uses this one bounded pool.
+	if _, err := conn.ExecContext(ctx, "SELECT pg_advisory_lock_shared($1)", SchemaLockKey); err != nil {
+		uncertain = true
+		return sqlError("acquire PostgreSQL schema lock", err)
+	}
+	locked = true
+	begin := "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"
+	if write {
+		begin = "BEGIN ISOLATION LEVEL READ COMMITTED"
+	}
+	if _, err := conn.ExecContext(ctx, begin); err != nil {
+		uncertain = true
+		return sqlError("begin PostgreSQL transaction", err)
+	}
+	begun = true
+	if _, err := conn.ExecContext(ctx, "SET LOCAL lock_timeout = '2s'"); err != nil {
+		return sqlError("set PostgreSQL transaction lock timeout", err)
+	}
+	if err := checkServer(ctx, conn); err != nil {
+		return err
+	}
+	version, err := inspect(ctx, conn, s.set)
+	if err != nil {
+		return err
+	}
+	if !version.Compatible {
+		return errors.New("PostgreSQL schema is incompatible; run explicit offline migration with the matching binary")
+	}
+	if write {
+		if _, err := conn.ExecContext(ctx, "SELECT pg_advisory_xact_lock($1)", WriteLockKey); err != nil {
+			return sqlError("acquire PostgreSQL write admission", err)
+		}
+	}
+	if err := perform(&Tx{conn: &connection{Conn: conn}, ctx: ctx}); err != nil {
+		return err
+	}
+	if write && s.commit != nil {
+		err = s.commit(ctx, conn)
+	} else {
+		err = conn.Raw(func(raw any) error {
+			// PostgreSQL answers COMMIT in an aborted transaction with a
+			// successful ROLLBACK command tag. database/sql Exec hides that tag.
+			tag, err := raw.(*stdlib.Conn).Conn().Exec(ctx, "COMMIT")
+			if err == nil && tag.String() == "ROLLBACK" {
+				return pgx.ErrTxCommitRollback
+			}
+			return err
+		})
+	}
+	if err != nil {
+		if errors.Is(err, pgx.ErrTxCommitRollback) {
+			begun = false
+			return &storage.Failure{Message: "PostgreSQL transaction was rolled back before COMMIT",
+				Backend: "PostgreSQL", Name: "POSTGRES_25P02", Reason: "transaction aborted"}
+		}
+		var pgerr *pgconn.PgError
+		if errors.As(err, &pgerr) && (pgerr.Code == "40001" || pgerr.Code == "40P01" ||
+			pgerr.Code == "55P03" || pgerr.Code == "25P02" || strings.HasPrefix(pgerr.Code, "23")) {
+			return sqlError("commit PostgreSQL transaction", err)
+		}
+		uncertain = true
+		if write {
+			return &storage.UnknownCommit{Backend: "PostgreSQL", Cause: Diagnostic("COMMIT acknowledgement", err)}
+		}
+		return Diagnostic("commit PostgreSQL read", err)
+	}
+	begun = false
+	return nil
+}
+
+func contention(reason string) error {
+	return &storage.Failure{Message: "PostgreSQL store busy: " + reason, Backend: "PostgreSQL", Reason: reason, Busy: true}
+}
+
+func sqlError(operation string, err error) error {
+	if err == nil || errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	var pgerr *pgconn.PgError
+	if errors.As(err, &pgerr) {
+		return &storage.Failure{Message: Diagnostic(operation, err).Error(), Backend: "PostgreSQL",
+			Name: "POSTGRES_" + pgerr.Code, Reason: "SQLSTATE " + pgerr.Code,
+			Busy: pgerr.Code == "55P03" || pgerr.Code == "40P01" || pgerr.Code == "40001"}
+	}
+	return Diagnostic(operation, err)
+}
+
+func translateError(result *error) { *result = storageError(*result) }
+
+func storageError(err error) error {
+	if err == sql.ErrNoRows {
+		return storage.ErrNotFound
+	}
+	return err
+}

@@ -93,6 +93,9 @@ timeline, see the [paginated API example](api.md#read-one-items-correlated-timel
 
 | Variable | Used by | Meaning |
 | --- | --- | --- |
+| `PHALANX_STORAGE` | Go server | `sqlite` by default, or explicit `postgres`. Unknown selections fail before listening. PostgreSQL is conversion-preview pending PG-07; no automatic migration, probing or fallback. |
+| `PHALANX_POSTGRES_DSN` | Go server and native PostgreSQL admin | PostgreSQL only: explicit user/database/host/TLS URL, configured privately, never printed. PostgreSQL runtime refuses a nonempty `PHALANX_DB`; SQLite refuses PostgreSQL settings. See [the native reference](../server/internal/postgres/README.md). |
+| `PHALANX_PG_MAX_CONNECTIONS` | Go server | PostgreSQL only: positive integer, default 8 physical connections total per process including health/background jobs, four-second acquisition and two-second lock waits. |
 | `PHALANX_DB` | Server, `server initialize`/`backup`/`restore` | Explicit absolute SQLite path for supported launch/setup. Go refuses missing files, unsupported application/schema identity and non-DELETE journals; no startup migrations. New-store-only `server initialize` creates canonical schema26 offline and refuses existing files. Retained Python raw/admin path defaults are not the supported launch configuration. |
 | `PHALANX_HOME` | Direct discovery; API identity | Existing absolute muster directory, overridden by `--home` for clients. The API reports its configured home in `/v1/muster/status`; that identity must match the client's selected home. It does not choose `PHALANX_DB` or start any process. |
 | `PHALANX_SHIFT_CONFIG` | `shift` | Explicit shift JSON path when `--config` is absent. Explicit config preserves existing layouts and does not load the discovered `private.env`; an explicit `--home` selects the muster layout instead. |
@@ -103,7 +106,14 @@ timeline, see the [paginated API example](api.md#read-one-items-correlated-timel
 | `PHALANX_GITHUB_TOKEN` | Reconciler, `onboard`, `ingest-issue` | Local GitHub reads, onboarding CI discovery and issue import. Direct writers publish using their configured Git/GitHub credentials. |
 | `FORWARDED_ALLOW_IPS` | HTTP server | Trusted proxy peer IPs/networks; unset trusts only `127.0.0.1`, explicit empty trusts none, explicit `*` trusts all peers. Trusted forwarded scheme affects bearer same-origin checks and redirects, never tokenless local-board authority. Configure privately in the supervisor environment; this setting is not accepted by `private.env`'s current allowlist. |
 
-Use one server process per database and local storage. The server defaults to loopback HTTP; arrange HTTPS before exposing it beyond loopback. Rotate tokens by replacing the environment values and restarting the server.
+Use one server process per SQLite database on local storage. The PostgreSQL
+conversion preview permits independent Go processes on one existing compatible
+database, without a local SQLite ownership lock. Its settings belong only in the
+test/server process environment; the client `private.env` allowlist and deployed
+supervisor are unchanged. Explicit native administration remains separate from
+HTTP startup; verified Python admin dispatch is PG-04.
+The server defaults to loopback HTTP; arrange HTTPS before exposing it beyond
+loopback. Rotate tokens by replacing the environment values and restarting the server.
 
 ## Reconciler config
 

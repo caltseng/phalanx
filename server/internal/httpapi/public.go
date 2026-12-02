@@ -1,14 +1,24 @@
 package httpapi
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 func (h *Handler) serveHealth(w http.ResponseWriter, r *http.Request, q *requestState) {
 	if err := h.App.Store.Health(q.ctx); err != nil {
-		writeJSON(w, 503, map[string]any{"detail": "SQLite store unavailable"})
+		detail := "SQLite store unavailable"
+		var failure *storage.Failure
+		if errors.As(err, &failure) {
+			detail = failure.Backend + " store unavailable"
+		}
+		if storage.IsBusy(err) && failure != nil && failure.Backend != "SQLite" {
+			w.Header().Set("Retry-After", "1")
+		}
+		writeJSON(w, 503, map[string]any{"detail": detail})
 	} else {
 		writeJSON(w, 200, map[string]any{"status": "ok"})
 	}

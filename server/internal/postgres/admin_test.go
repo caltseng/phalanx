@@ -245,7 +245,7 @@ func TestPostgresRefusalsAndLedger(t *testing.T) {
 	}
 	for _, command := range []string{"version", "migrate"} {
 		result, err := Admin(context.Background(), db, command)
-		if err != nil || !result.Compatible || result.Version != 1 {
+		if err != nil || !result.Compatible || result.Version != SchemaVersion {
 			t.Fatalf("%s: %+v %v", command, result, err)
 		}
 	}
@@ -253,7 +253,14 @@ func TestPostgresRefusalsAndLedger(t *testing.T) {
 	if _, err := Admin(context.Background(), db, "migrate"); err == nil || !strings.Contains(err.Error(), "checksum") {
 		t.Fatalf("drift not refused: %v", err)
 	}
-	exec(t, db, "UPDATE phalanx.schema_migrations SET version=99")
+	set, err := migrationSet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range set {
+		exec(t, db, "UPDATE phalanx.schema_migrations SET checksum=$1 WHERE version=$2", entry.checksum, entry.version)
+	}
+	exec(t, db, "UPDATE phalanx.schema_migrations SET version=99 WHERE version=(SELECT max(version) FROM phalanx.schema_migrations)")
 	if _, err := Admin(context.Background(), db, "version"); err == nil || !strings.Contains(err.Error(), "unknown") {
 		t.Fatalf("unknown version not refused: %v", err)
 	}

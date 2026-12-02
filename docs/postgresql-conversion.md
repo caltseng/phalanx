@@ -1,7 +1,8 @@
 # Native Go PostgreSQL conversion: executable plan
 
-**Status: conversion preview; PG-01 storage boundary and PG-02 schema/admin
-implemented, PostgreSQL HTTP selection remains disabled until PG-03.** This document and its
+**Status: conversion preview; PG-01 storage boundary, PG-02 schema/admin and
+PG-03 native query adapter/explicit HTTP selection implemented. Integrated
+supported-operation acceptance remains PG-07; no deployment is implied.** This document and its
 [intake manifest](postgresql-work-items.json) deliver plan item
 `46c6ea6414164f1582ab1be0229aa2a0`; they do not establish PostgreSQL support,
 installation adoption, or cloud deployment. Implementation and acceptance run as
@@ -64,7 +65,7 @@ mode. Do not silently convert, auto-detect by trying connections, dual-write,
 fall back to SQLite after a PostgreSQL failure, or place SQLite on a Cloud Run
 filesystem/network mount. Both backends run the same Go application.
 
-Planned configuration (not available until the implementation items land):
+Configuration (storage selection is PG-03; container listen mode remains PG-05):
 
 | Setting | Contract |
 | --- | --- |
@@ -337,6 +338,11 @@ PG-02 -> PG-03 sequence without recreating already-admitted work.
 The [schema/admin mapping and command reference](../server/internal/postgres/README.md)
 records PG-02's physical migration 1, all schema26 field/object/order mappings,
 lossless byte storage, advisory-lock key/order and least-privilege roles.
+PG-03 appends migration 2 for lossless ASCII search, implements all typed queries
+and uses schema key `0x50484c5800000001` before BEGIN plus global write key
+`0x50484c5800000002` before domain reads. Its targeted real-PostgreSQL,
+two-process HTTP and Python-client acceptance is described in that reference;
+PG-06/07 extend it, not replace these correctness checks.
 Its standalone native administration executable does not start HTTP; packaging/
 verified Python dispatch remains PG-04's responsibility.
 

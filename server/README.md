@@ -36,7 +36,10 @@ CLI Python selections fail with migration guidance; there is no fallback.
 
 | Environment | Requirement |
 | --- | --- |
-| `PHALANX_DB` | Absolute path to an existing regular SQLite database with the supported application identity, schema26 and DELETE journaling. |
+| `PHALANX_STORAGE` | `sqlite` (default) or explicit `postgres`. Unknown selections fail before listening. PostgreSQL remains conversion-preview pending PG-07. |
+| `PHALANX_DB` | In SQLite mode, absolute path to an existing regular database with the supported application identity, schema26 and DELETE journaling. Nonempty values conflict with PostgreSQL mode. |
+| `PHALANX_POSTGRES_DSN` | Required in PostgreSQL mode; explicit PostgreSQL 17 connection URL with user, database, host and TLS policy. Conflicts with SQLite selection; never logged or returned. |
+| `PHALANX_PG_MAX_CONNECTIONS` | PostgreSQL only: positive integer, default 8 physical connections total per process, including health and durable jobs. |
 | `PHALANX_OWNER_TOKEN`, `PHALANX_RUNNER_TOKEN` | Distinct stored credentials, each at least 32 URL-safe characters; never commit or print them. |
 | `PHALANX_HOME` | Existing muster location for client identity. Expanded absolute paths are filesystem-resolved; unset or relative values report no home. |
 | `PHALANX_LOCAL_BOARD` | Unset or `0` by default. `1` enables the directly accessed loopback-only board; never enable behind a proxy or tunnel. |
@@ -53,7 +56,7 @@ migration. Only a **new** installation uses
 `python -m phalanx server initialize` with a new absolute `PHALANX_DB`; this
 offline admin command refuses existing files and starts no HTTP process.
 
-The database-adjacent OS lock covers the entire server lifetime. Shutdown stops
+In SQLite mode the database-adjacent OS lock covers the entire server lifetime. Shutdown stops
 admission, drains dispatched HTTP operations and durable background work, closes
 database connections, then releases ownership. Caller disconnect does not cancel
 accepted work. After forced termination or an unknown commit, reconcile receipts
@@ -68,7 +71,7 @@ Application responses use native typed values and are encoded once. Keyed
 mutations store those encoded bytes and replay them verbatim, including receipts
 created by earlier versions; request-digest canonicalization remains unchanged.
 
-## PostgreSQL administration preview
+## PostgreSQL conversion preview
 
 The separate `cmd/phalanx-postgres` command implements explicit PostgreSQL 17
 `initialize`, `migrate` and `version` operations with pinned pgx/database-sql,
@@ -77,10 +80,22 @@ See its [schema/admin reference](internal/postgres/README.md) for private DSN
 selection, nonempty/partial refusal, least-privilege roles, the exhaustive
 schema26 mapping and disposable real-PostgreSQL tests.
 
-It does not start HTTP or replace canonical Python SQLite administration.
-PostgreSQL HTTP selection waits for PG-03; verified package/Python admin
-dispatch waits for PG-04. This preview is not supported deployment or live
-migration authority.
+The HTTP executable can explicitly open an existing compatible PostgreSQL store
+with `PHALANX_STORAGE=postgres`, `PHALANX_POSTGRES_DSN` privately configured and
+`PHALANX_DB` unset. Keep the existing loopback host/port/assets arguments. No
+local database lock is acquired; independent API processes serialize mutations
+with a PostgreSQL advisory transaction lock. One bounded pool serves all reads,
+writes, health and jobs. Acquisition is bounded by four seconds and lock waits
+by two seconds. Reads are read-only repeatable snapshots; writes are READ
+COMMITTED and acquire global admission before domain reads. Schema compatibility
+is rechecked inside every transaction under a pre-BEGIN shared session lock.
+Connections with uncertain COMMIT/rollback/unlock are discarded.
+
+The admin command does not start HTTP or replace canonical Python SQLite
+administration. Verified package/Python admin dispatch waits for PG-04;
+container/listener work is PG-05 and integrated supported-operation acceptance
+is PG-07. No supervisor, runner, live store or service is changed by selecting
+this preview in a disposable test process.
 
 ## Contribute
 
@@ -111,8 +126,8 @@ C compiler cannot provide a local race-check result.
 | `internal/contract` | Native JSON/RFC3339 validation, loc/msg issues and receipt digest canonicalization. |
 | `internal/application` | Atomic domain operations, receipts, injected clock and durable jobs. |
 | `internal/storage` | Backend-neutral typed records, `Store`/`Tx` callbacks and operations, filter parameters and storage errors. |
-| `internal/sqlite` | Sole runtime backend: schema26 SQL/operator matching, driver-error translation, admission, connection pools and transaction outcomes. |
-| `internal/postgres`, `cmd/phalanx-postgres` | PG-02 schema/admin preview only; no HTTP backend selection or domain implementation. |
+| `internal/sqlite` | Default supported local backend: schema26 SQL/operator matching, driver-error translation, admission, connection pools and transaction outcomes. |
+| `internal/postgres`, `cmd/phalanx-postgres` | Conversion-preview typed query adapter, bounded transaction engine and PostgreSQL 17 schema/admin. The application remains the sole state machine. |
 | `internal/instancelock` | Cross-platform exclusive server ownership. |
 | `internal/testdb` | Disposable test schemas and fixture connections, never production initialization. |
 | `package.py` | Deterministic server-only release packaging. |
@@ -123,8 +138,8 @@ reference package-scoped compiled patterns with their original public spelling.
 
 Application/HTTP code uses only the typed storage contract, never SQL or driver
 errors. SQLite retains its existing schema, ownership, admission and connection
-behavior. PostgreSQL HTTP queries and backend-selection configuration are not implemented;
-see [the conversion plan](../docs/postgresql-conversion.md).
+behavior. PostgreSQL runtime/query acceptance and remaining support work follow
+[the conversion plan](../docs/postgresql-conversion.md).
 
 Keep provider calls and native-session work outside database transactions.
 Preserve authorization, receipt bytes, unknown-commit reporting and ownership
