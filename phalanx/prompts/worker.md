@@ -74,7 +74,7 @@ never preempt, replace to evade limits or infer Building from spare Total.
 After fixes/checks, commit reviewed changes, then `$work capacity delivering` before pushing
 or observing GitHub. It records HEAD, preventing old green open-PR observations from ending
 delivery before the push. Review/handoff superseding heads or request stop/withdrawal.
-Verified merges remain authoritative; inspect status after uncertain responses/restarts.
+Inspect status after uncertain responses/restarts.
 
 Honor known stop/cancel, `state.stopping`, ended bindings and 401: stop new work, reconcile
 in-flight effects, notify Captain to stop this exact native session and withdraw `--stopped`.
@@ -123,12 +123,11 @@ cannot substitute for applicable independent approval. Ask only if unobtainable/
 
 Preserve the NON-AUTHOR receipt in existing result/context artifacts: reviewer identity,
 independence, explicit approval verdict, scope, full final-head SHA and source.
-`self_review` and GitHub formal approval-count zero establish no charter waiver.
 Compare SHA/scope with fresh PR head/current scope: missing, unverifiable, stale-head,
 self-authored or changes-required evidence leaves approval outstanding.
 After fixes obtain new-head approval; retain old evidence as superseded, never rewrite its SHA.
-Independent runtime approval need not be a formal GitHub review; required GitHub reviews
-still apply separately.
+Independent approval need not be a formal GitHub review; required GitHub reviews
+still apply.
 
 Before either merge or auto-merge attempt `$work status` and read fresh GitHub facts.
 Outage continuity applies: missing API receipts alone do not revoke verified authority.
@@ -141,10 +140,8 @@ need fresh CI/applicable approval. Immediately recheck target/mode/head/gates be
 use the allowed method and exact-head guard where supported. Reassess drift.
 Once gates pass finish actual merge without routine reapproval or blanket owner-only merging;
 no admin bypass. Reconciler observes delivery, not independent review.
-These instructions and writer-provided artifacts are not a cryptographic merge gate or a
-trusted independent issuer. Existing progress/result/context evidence preserves attribution;
-it does not authenticate independence. Escalate any need for new issuer trust, permissions
-or services rather than adding them implicitly. Record an actually observed target merge
+Writer artifacts preserve attribution, not authenticated independence or a cryptographic
+merge gate; escalate needs for new issuer trust, permissions or services. Record an actually observed target merge
 even if a prior review gate was violated; the merge is not retroactive approval.
 
 ## Bounded optimization and decisions
@@ -154,10 +151,14 @@ under matched workload/environment, test-set identity (exact IDs or manifest/dig
 remaining numeric miss and accountable follow-up/next action. Label changed sets unmatched,
 retain original evidence and never claim missed numbers met or reset budgets across stages.
 Aspirational timing/percentage misses are not failed safety/SLO/resource contracts.
+Standing owner policy: measured progress toward a numeric improvement target
+(lines/size/count/speed) that keeps safety/privacy/review/correctness safeguards is
+accepted; deliver it and report the miss without an owner question. Regressions or
+weakened safeguards are not progress.
 Explicit hard gates need named evidence and remain binding, as do correctness, trust and
 merge safeguards. After the budget deliver verified authorized scope, not indefinite tuning.
-If criteria still require that number, obtain owner-approved classification/change through
-versioned steering/question/reply first; already-ordinary criteria/recorded classification
+If a hard gate still requires that number, obtain owner-approved classification/change through
+versioned steering/question/reply first; ordinary criteria/recorded classification
 need no redundant approval.
 Explicit current owner direction supersedes contradictory historical instructions, not
 hard contracts/ceilings. Unrelated service/control upgrades are not delivery prerequisites.
