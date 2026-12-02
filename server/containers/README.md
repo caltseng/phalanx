@@ -156,5 +156,5 @@ must fit the database limit. The local example is `2 * 8 + 2 + 6 = 24`; each API
 has one eight-connection pool including health/background traffic, the explicit
 admin has at most two connections, and PostgreSQL caps at 24. This does not set
 a future Cloud SQL tier, autoscaling limit, or price. Minimum instances and
-instance CPU may exceed the approximate $50/month aspiration; current prices
+instance CPU may exceed the eventual hosting budget; current prices
 and an actual hosting budget are unverified and require a later decision.
