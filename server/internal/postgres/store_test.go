@@ -13,6 +13,115 @@ import (
 	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
+func TestRealPostgresContentionClassificationAndRecovery(t *testing.T) {
+	db, dsn := fixture(t)
+	initialize(t, db)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	store, err := Open(ctx, dsn, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	exec(t, db, "CREATE TABLE phalanx.pg06_lock (id bigint PRIMARY KEY, value bigint NOT NULL)")
+	exec(t, db, "INSERT INTO phalanx.pg06_lock VALUES (1,0),(2,0)")
+	requireBusy := func(err error, code string) {
+		t.Helper()
+		translated := err
+		if !storage.IsFailure(err) {
+			translated = sqlError("synthetic contention", err)
+		}
+		var failure *storage.Failure
+		if !storage.IsBusy(translated) || !errors.As(translated, &failure) || failure.Name != "POSTGRES_"+code {
+			t.Fatalf("real SQLSTATE %s was not retained as retryable: %v", code, translated)
+		}
+		var unknown *storage.UnknownCommit
+		if errors.As(translated, &unknown) {
+			t.Fatal("known contention classified as unknown commit")
+		}
+	}
+	t.Run("schema lock timeout discards connection then recovers", func(t *testing.T) {
+		blocker, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer blocker.Rollback()
+		if _, err := blocker.ExecContext(ctx, "SELECT pg_advisory_xact_lock($1)", SchemaLockKey); err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		err = store.Write(ctx, func(storage.Tx) error { t.Error("schema-blocked callback ran"); return nil })
+		requireBusy(err, "55P03")
+		if elapsed := time.Since(start); elapsed < time.Second || elapsed > 4*time.Second {
+			t.Fatal("schema admission was not bounded", elapsed)
+		}
+		if err := blocker.Rollback(); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Health(ctx); err != nil {
+			t.Fatal("schema-timeout connection leaked", err)
+		}
+	})
+	t.Run("real serialization failure", func(t *testing.T) {
+		stale, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stale.Rollback()
+		var before int
+		if err := stale.QueryRowContext(ctx, "SELECT value FROM phalanx.pg06_lock WHERE id=1").Scan(&before); err != nil {
+			t.Fatal(err)
+		}
+		exec(t, db, "UPDATE phalanx.pg06_lock SET value=value+1 WHERE id=1")
+		_, err = stale.ExecContext(ctx, "UPDATE phalanx.pg06_lock SET value=value+1 WHERE id=1")
+		requireBusy(err, "40001")
+	})
+	t.Run("real deadlock with ordered barriers", func(t *testing.T) {
+		first, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer first.Rollback()
+		second, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer second.Rollback()
+		for i, tx := range []*sql.Tx{first, second} {
+			if _, err := tx.ExecContext(ctx, "SET LOCAL deadlock_timeout='100ms'"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE phalanx.pg06_lock SET value=value+1 WHERE id=$1", i+1); err != nil {
+				t.Fatal(err)
+			}
+		}
+		result := make(chan error, 2)
+		for i, tx := range []*sql.Tx{first, second} {
+			go func() {
+				_, err := tx.ExecContext(ctx, "UPDATE phalanx.pg06_lock SET value=value+1 WHERE id=$1", 2-i)
+				result <- err
+			}()
+		}
+		one, two := <-result, <-result
+		if (one == nil) == (two == nil) {
+			t.Fatalf("expected exactly one deadlock victim: %v / %v", one, two)
+		}
+		if one != nil {
+			requireBusy(one, "40P01")
+		} else {
+			requireBusy(two, "40P01")
+		}
+	})
+	if err := store.Write(ctx, func(tx storage.Tx) error {
+		return tx.SaveReceipt("pg06", "after-contention", "digest", `{"recovered":true}`)
+	}); err != nil {
+		t.Fatal("pool did not recover", err)
+	}
+	if stats := store.db.Stats(); stats.OpenConnections > 2 || stats.InUse != 0 {
+		t.Fatal("connections leaked after contention", stats)
+	}
+}
+
 func TestRuntimePoolLocksSnapshotsAndCommitRecovery(t *testing.T) {
 	db, dsn := fixture(t)
 	initialize(t, db)

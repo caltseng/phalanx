@@ -271,5 +271,13 @@ with `PHALANX_TEST_SERVER`, the native schema binary with
 `PHALANX_TEST_PSQL`; use the same explicit test DSN/required-test flag above.
 The test creates/drops uniquely named `phalanx_pg03_http_*` databases and never
 places DSNs in command arguments. Run the module through the repository's
-prepared checks environment. PG-06 extends this into required multi-process
-CI coverage; this is not PG-07 adoption evidence.
+prepared checks environment. The required `postgres` CI job runs
+`tests/postgres_acceptance.py`, which owns its PostgreSQL 17 cluster, generated
+credentials and exact-process cleanup; no existing DSN is used by that harness.
+It runs these native tests and repeated barrier-controlled production-process
+races, SQL-gated process kills, real wire COMMIT-acknowledgement loss, PostgreSQL
+restart and idle finalization/refresh recovery. It retains exact test identities,
+counts, versions and command outcomes in credential-free artifacts; missing tools
+or skipped required tests fail the job and the `Tests` aggregate. See
+[development](../../../docs/development.md#real-postgresql-concurrency-and-recovery)
+for local invocation. This is not PG-07 adoption evidence.
