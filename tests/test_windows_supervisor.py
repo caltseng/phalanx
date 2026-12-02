@@ -482,6 +482,270 @@ class IdentityTest(unittest.TestCase):
                 job.assert_not_called()
 
 
+class FakeScheduler:
+    """Deterministic Task Scheduler model mirroring windows_task.ps1 match/disable/stop/excluded."""
+
+    def __init__(self, *, fire_after=(), policy="IgnoreNew"):
+        self.base = "<Task><Exec>api</Exec></Task>"
+        self.enabled = True
+        self.security = "owner-only"
+        self.instances = ["instance-1"]
+        self.launched = 1
+        self.fire_after = set(fire_after)
+        self.policy = policy
+        self.operations = []
+        self.listener = True
+        self.on = {}
+
+    def definition_hash(self, enabled=None):
+        return w.digest(f"{self.base}|enabled={self.enabled if enabled is None else enabled}")
+
+    def proof(self):
+        if len(self.instances) != 1:
+            raise w.OwnershipError("Windows ownership query/control failed")
+        return {"definition_hash": self.definition_hash(), "security_hash": w.digest(self.security),
+                "instance": self.instances[0], "engine_pid": 3,
+                "action_executable_hash": w.digest("python.exe"), "action_arguments_hash": w.digest("-m")}
+
+    def match(self, expected):
+        proof = self.proof()
+        if proof == expected:
+            return "original"
+        if (not self.enabled and dict(proof, definition_hash=expected["definition_hash"]) == expected
+                and self.definition_hash(enabled=True) == expected["definition_hash"]):
+            return "disabled-original"
+        return "changed"
+
+    def trigger(self):
+        if not self.enabled:
+            return
+        if self.policy == "Parallel" or not self.instances:
+            self.launched += 1
+            self.instances.append(f"instance-{self.launched}")
+
+    def __call__(self, operation, **arguments):
+        self.operations.append(operation)
+        if operation in self.on:
+            self.on.pop(operation)()
+        expected = arguments.get("expected")
+        if operation == "inspect":
+            result = {"task": self.proof()}
+            if expected is not None:
+                result["match"] = self.match(expected)
+        elif operation == "disable":
+            if self.match(expected) == "changed":
+                raise w.OwnershipError("Windows ownership query/control failed")
+            self.enabled = False
+            result = {"task": self.proof(), "task_disabled": True}
+        elif operation == "stop":
+            if self.proof() != expected:
+                raise w.OwnershipError("Windows ownership query/control failed")
+            self.instances.pop()
+            self.listener = False
+            result = {}
+        elif operation == "excluded":
+            result = {"task_excluded": not self.instances,
+                      "listeners": [{"pid": 9, "port": 12345}] if self.listener else []}
+            if expected is not None:
+                result["task_disabled_unchanged"] = (
+                    not self.enabled and self.definition_hash() == expected["definition_hash"]
+                    and w.digest(self.security) == expected["security_hash"])
+        else:
+            raise AssertionError(operation)
+        if operation in self.fire_after:
+            self.trigger()
+        return result
+
+
+class TriggerRaceStopTest(unittest.TestCase):
+    """Stop disables the exact task before stopping its instance so triggers cannot relaunch it."""
+
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        self.root = Path(stack.enter_context(TemporaryDirectory())).resolve()
+        self.config_path = self.root / "deployment.json"
+        self.database = self.root / "synthetic.sqlite3"
+        self.database.touch()
+        self.database.with_name(self.database.name + ".service.lock").touch()
+        self.env = {"PHALANX_DB": str(self.database)}
+        self.receipts = 0
+
+    def record(self, scheduler, storage="sqlite"):
+        identity = {"pid": 11, "parent": 3, "created": 1, "executable_hash": w.digest("python.exe"),
+                    "arguments_hash": w.digest("-m")}
+        backend = (str(self.database) if storage == "sqlite"
+                   else str(self.config_path.with_name(self.config_path.name + ".service.lock")))
+        path = self.root / f"record-{storage}.json"
+        path.write_text(json.dumps({
+            "format": 1, "task_path": "\\synthetic", "task": scheduler.proof(), "supervisor": identity,
+            "lineage": [{"identity": identity, "handle": 5}], "engine": {"identity": identity, "handle": 6},
+            "job_handle": 7, "root_handle": 8, "root": dict(identity, pid=12), "root_pid": 12,
+            "config_hash": w.digest(str(self.config_path)), "storage": storage,
+            "database_path_hash": w.digest(backend), "port": 12345}))
+        return path
+
+    def stop(self, scheduler, record, env=None):
+        state = {"terminated": False}
+        native = Mock()
+        native.exited.side_effect = lambda handle: state["terminated"]
+        native.member.return_value = True
+        native.members.side_effect = lambda job: []
+        native.check.side_effect = lambda ok, message: ok
+
+        def terminate(job, code):
+            state["terminated"] = True
+            return 1
+
+        native.api.TerminateJobObject.side_effect = terminate
+
+        def original(*arguments, **options):
+            return Mock(pid=12, handle=13, read=Mock(return_value={"classification": "active-match"}))
+
+        self.receipts += 1
+        receipt = self.root / f"stop-{self.receipts}.json"
+        with patch.object(w, "_native", return_value=native), \
+                patch.object(w.Original, "capture", side_effect=original), \
+                patch.object(w.Original, "retained", side_effect=original), \
+                patch.object(w, "task_control", side_effect=scheduler):
+            try:
+                result = w.stop(self.config_path, {"server": {"port": 12345}}, env or self.env,
+                                task="\\synthetic", record=record, receipt=receipt)
+            except w.OwnershipError as error:
+                result = json.loads(receipt.read_text())
+                self.assertFalse(result["stopped"])
+                self.assertEqual(result["failure"], str(error))
+                return result
+        self.assertEqual(json.loads(receipt.read_text()), result)
+        return result
+
+    def test_trigger_after_instance_stop_cannot_relaunch_the_disabled_task(self):
+        for fire_after in (("inspect",), ("disable",), ("stop",), ("disable", "stop", "excluded")):
+            with self.subTest(fire_after=fire_after):
+                scheduler = FakeScheduler(fire_after=fire_after)
+                result = self.stop(scheduler, self.record(scheduler))
+                self.assertTrue(result["stopped"], result)
+                self.assertTrue(result["task_disabled"])
+                self.assertEqual(scheduler.instances, [])
+                self.assertEqual(scheduler.launched, 1)
+                self.assertFalse(scheduler.enabled, "Stopped task stays disabled until restart")
+                order = [op for op in scheduler.operations if op != "inspect"]
+                self.assertEqual(order, ["disable", "stop", "excluded"])
+                self.assertEqual(result["disabled_task"]["instance"], "instance-1")
+                self.assertNotEqual(result["disabled_task"]["definition_hash"], result["task"]["definition_hash"])
+
+    def test_reenable_and_relaunch_after_stop_fails_exclusion(self):
+        scheduler = FakeScheduler(fire_after=("stop",))
+        record = self.record(scheduler)
+
+        def reenable():
+            scheduler.enabled = True
+            scheduler.trigger()
+
+        scheduler.on["excluded"] = reenable
+        result = self.stop(scheduler, record)
+        self.assertIn("exclusion is not proven", result["failure"])
+        self.assertTrue(result["task_disabled"])
+        self.assertTrue(result["task_stopped"])
+        self.assertFalse(result["listener_excluded"])
+        self.assertEqual(scheduler.launched, 2)
+
+        scheduler = FakeScheduler()
+        record = self.record(scheduler)
+        scheduler.on["excluded"] = lambda: setattr(scheduler, "enabled", True)
+        result = self.stop(scheduler, record)
+        self.assertIn("re-enabled or changed after stop", result["failure"])
+        self.assertFalse(result["listener_excluded"])
+
+    def test_external_mutation_instance_replacement_or_parallel_instance_is_refused(self):
+        mutations = {
+            "definition": lambda s: setattr(s, "base", s.base + "<Hidden/>"),
+            "disabled-and-edited": lambda s: (setattr(s, "enabled", False), setattr(s, "base", s.base + "x")),
+            "security": lambda s: setattr(s, "security", "everyone"),
+            "replacement": lambda s: s.instances.__setitem__(0, "instance-9"),
+            "parallel": lambda s: s.instances.append("instance-2"),
+        }
+        for name, mutate in mutations.items():
+            for phase in ("initial", "before-stop"):
+                with self.subTest(mutation=name, phase=phase):
+                    scheduler = FakeScheduler()
+                    record = self.record(scheduler)
+                    if phase == "initial":
+                        mutate(scheduler)
+                    else:
+                        inspections = []
+
+                        def before(scheduler=scheduler, mutate=mutate, inspections=inspections):
+                            inspections.append(1)
+                            if len(inspections) == 2:
+                                mutate(scheduler)
+                            else:
+                                scheduler.on["inspect"] = before
+
+                        scheduler.on["inspect"] = before
+                    result = self.stop(scheduler, record)
+                    self.assertFalse(result["task_disabled"])
+                    self.assertFalse(result["task_stopped"])
+                    self.assertNotIn("disable", scheduler.operations)
+                    self.assertNotIn("stop", scheduler.operations)
+                    self.assertEqual(scheduler.instances[0] if scheduler.instances else None,
+                                     "instance-9" if name == "replacement" else "instance-1")
+
+    def test_operator_predisabled_original_is_accepted_without_another_mutation(self):
+        scheduler = FakeScheduler(fire_after=("stop",))
+        record = self.record(scheduler)
+        scheduler.enabled = False
+        result = self.stop(scheduler, record)
+        self.assertTrue(result["stopped"], result)
+        self.assertEqual(result["task_match"], "disabled-original")
+        self.assertEqual(scheduler.launched, 1)
+
+    def test_partial_stop_after_disable_has_visible_receipt_and_exact_rerun(self):
+        scheduler = FakeScheduler(fire_after=("disable",))
+        record = self.record(scheduler)
+
+        def fault():
+            raise w.OwnershipError("Windows ownership query/control failed")
+
+        scheduler.on["stop"] = fault
+        result = self.stop(scheduler, record)
+        self.assertTrue(result["task_disabled"])
+        self.assertFalse(result["task_stopped"])
+        self.assertEqual(scheduler.instances, ["instance-1"])
+        self.assertFalse(scheduler.enabled)
+        rerun = self.stop(scheduler, record)
+        self.assertTrue(rerun["stopped"], rerun)
+        self.assertEqual(rerun["task_match"], "disabled-original")
+        self.assertEqual(scheduler.launched, 1)
+
+    def test_shared_lock_semantics_hold_for_sqlite_and_postgres(self):
+        postgres = {"PHALANX_STORAGE": "postgres",
+                    "PHALANX_POSTGRES_DSN": "postgres://u:private-marker@127.0.0.1/p"}
+        self.config_path.with_name(self.config_path.name + ".service.lock").touch()
+        for storage, env in (("sqlite", self.env), ("postgres", postgres)):
+            with self.subTest(storage=storage):
+                scheduler = FakeScheduler(fire_after=("stop",))
+                record = self.record(scheduler, storage)
+                result = self.stop(scheduler, record, env)
+                self.assertTrue(result["stopped"], result)
+                self.assertTrue(result["shared_lock_released"])
+                self.assertNotIn("private-marker", json.dumps(result))
+
+                @contextmanager
+                def held(path):
+                    yield False
+
+                scheduler = FakeScheduler(fire_after=("stop",))
+                record = self.record(scheduler, storage)
+                record.rename(record.with_name(f"held-{storage}.json"))
+                with patch.object(w, "try_file_lock", held):
+                    result = self.stop(scheduler, record.with_name(f"held-{storage}.json"), env)
+                self.assertIn("Shared service lock is still owned", result["failure"])
+                self.assertTrue(result["task_disabled"])
+                self.assertTrue(result["listener_excluded"])
+                self.assertFalse(result["shared_lock_released"])
+
+
 @unittest.skipUnless(os.name == "nt", "Win32 native-handle fixtures run in Windows CI")
 class WindowsJobTest(unittest.TestCase):
     def setUp(self):
@@ -625,8 +889,11 @@ class WindowsJobTest(unittest.TestCase):
             if operation == "stop":
                 process.terminate()  # Exact owned Popen handle, not a task/engine or PID selection.
             if operation == "excluded":
-                return {"task_excluded": process.poll() is not None, "listeners": []}
-            return {"task": owned["task"]}
+                return {"task_excluded": process.poll() is not None, "listeners": [],
+                        "task_disabled_unchanged": True}
+            if operation == "disable":
+                return {"task": owned["task"], "task_disabled": True}
+            return {"task": owned["task"], "match": "original"}
 
         actual_close = w.Original.close
         failed = False

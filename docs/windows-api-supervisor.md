@@ -2,7 +2,8 @@
 
 `deploy supervise` is an explicit, foreground replacement for the API action
 **within the same existing logical task**, not a second service, watchdog or task.
-It never registers, edits, enables, disables or starts a task. It does not adopt
+It never registers, edits, enables or starts a task; its only task mutation is
+the [stop-time disable](#trigger-coordination) of the exact owned task. It does not adopt
 an already-running process tree. The existing uninstrumented `cmd -> Python ->
 Go` installation is **unsupported by this stop path** until its owner establishes
 a separate trusted bootstrap boundary. A PID/CIM snapshot or retroactive Job
@@ -91,14 +92,43 @@ interrupted caller outcomes as `transport-unknown`; reconcile requests/jobs on
 current data using their original keys and status. An unreceived response is
 neither an invented acceptance nor proof of failure.
 
-The JSON receipt includes `stopped`, task definition/security/action hashes and
+### Trigger coordination
+
+A task trigger (schedule, logon, retry or on-demand run) firing during stop could
+otherwise start a new, unowned instance between the instance `Stop()` and the
+exclusion checks. Stop therefore **disables the exact owned task before stopping
+its instance**; a disabled task cannot launch, and disabling does not end the
+running instance. The order is fixed: verify the recorded definition, security
+and instance; re-verify immediately before mutation; set only the task's
+`Settings/Enabled` flag to false; re-verify that the result differs from the
+recorded definition only by that flag with the same security and instance; then
+stop the instance and Job; then prove exclusion and that the task is **still
+disabled with exactly that definition and security**.
+
+The only accepted divergence from the recorded definition is that single flag
+(`task_match: "disabled-original"`), so an operator may disable the exact task
+first, and a rerun after a stop that failed before instance termination resumes
+safely. Any other definition, trigger, action, principal or security edit, a
+replaced or additional instance, or a re-enable after disable refuses stop or
+fails its exclusion with a visible receipt. The disable is not rolled back on
+failure: leaving the task disabled is the fail-safe state. A rerun after the
+original instance already stopped remains unsupported because its handles are gone.
+
+After a successful stop the task **remains disabled**. Restart is the authorized
+operator's explicit re-enable of the same logical task together with a new unused
+`--record` path (see [recovery](#bootstrap-and-recovery-boundary)); nothing
+re-enables it automatically.
+
+The JSON receipt includes `stopped`, `task_match`, `task_disabled`, the disabled
+task proof, task definition/security/action hashes and
 instance, per-node native FILETIME and expected/observed field diagnostics, original-
 handle exit, Job emptiness, task/listener exclusion, shared-lock acquisition/release,
 unknown-outcome recovery and any failure. Executable/argument/provider-error fields
 are hashed or unavailable, never raw command lines, task XML or credentials.
 `stopped: true` requires every proof **and successful handle cleanup**. Listener
 and lock checks are exclusion evidence, not process-selection authority. A receipt
-proves that observation, not that a future scheduled invocation can never start.
+proves that observation and the task's disabled state at that time, not that an
+operator or other actor cannot later re-enable or run it.
 
 There is **no approved default API/task stop deadline**. Git's five-second cleanup
 limit is unrelated and is not borrowed. Native completion and supervisor calls
@@ -128,7 +158,8 @@ After a fully proven stop, preserve the prior ownership record and stop receipt
 privately at their original paths. The authorized operator must explicitly select
 a new unused absolute per-run path in an operator-private directory for the next
 start of the **same logical task**, retaining the pinned package, configuration,
-security and settings; this is not permission for a writer to edit the task action.
+security and settings, and explicitly re-enable that task which stop left disabled;
+this is not permission for a writer to edit the task action.
 Do not delete, overwrite or reuse old evidence. Restart on the evolved current
 database and retained credentials/configuration. Replay accepted and transport-unknown original keys,
 verify unchanged durable identities/settings/Building/Total and fresh reconciler

@@ -55,7 +55,7 @@ remain separate from exact-head review, required CI and installation adoption.
 | `server/internal/instancelock` | Database-adjacent sole-instance lock |
 | `server/cmd/phalanx-server`, `server/package.py`, `phalanx/deployment.py` | Versioned Go binary/assets selected through `server.go_binary` or `--go-binary` under the existing supervisor; no live adoption or client replacement |
 | `server/Dockerfile`, `server/containers` | Pinned non-root read-only Linux/amd64 API/admin images and isolated local PostgreSQL Compose/acceptance harness; no deployment or muster mounts |
-| `phalanx/windows_supervisor.py`, `phalanx/windows_task.ps1` | Opt-in same-task foreground Windows Job containment, retained-native-handle exact-task stop and exclusion receipts; no uninstrumented live-tree adoption or task mutation; [operator boundary](windows-api-supervisor.md) |
+| `phalanx/windows_supervisor.py`, `phalanx/windows_task.ps1` | Opt-in same-task foreground Windows Job containment, retained-native-handle exact-task stop and exclusion receipts; stop disables only the exact owned task before instance stop to exclude trigger relaunch; no uninstrumented live-tree adoption or other task mutation; [operator boundary](windows-api-supervisor.md) |
 | `server/release.py`, `tests/windows_supervisor_rehearsal.py` | Verified Go package regressions and isolated Windows ownership/restart proof; no historical source exports or Python HTTP oracle |
 
 Application display and scouting use native Go whitespace and case handling;

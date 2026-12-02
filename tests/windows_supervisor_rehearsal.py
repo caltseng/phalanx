@@ -118,13 +118,18 @@ if ($request.operation -eq 'register') {
     $null=$folder.RegisterTask($request.name,$request.xml,2,$null,$null,3,$null)
 } elseif ($request.operation -eq 'run') {
     $null=$folder.GetTask($request.name).Run($null)
+} elseif ($request.operation -eq 'try-run') {
+    # A trigger/on-demand start attempt against a disabled task must not create an instance.
+    try { $null=$folder.GetTask($request.name).Run($null) } catch { }
+} elseif ($request.operation -eq 'enable' -or $request.operation -eq 'disable') {
+    $folder.GetTask($request.name).Enabled=($request.operation -eq 'enable')
 } elseif ($request.operation -eq 'remove') {
     $task=$folder.GetTask($request.name)
     if ($task.GetInstances(0).Count -ne 0) { $task.Stop(0) }
     $folder.DeleteTask($request.name,0)
 } elseif ($request.operation -eq 'status') {
     $task=$folder.GetTask($request.name)
-    @{state=[int]$task.State;last_result=[long]$task.LastTaskResult;
+    @{state=[int]$task.State;last_result=[long]$task.LastTaskResult;enabled=[bool]$task.Enabled;
       instances=@($task.GetInstances(0)|ForEach-Object{
           @{instance=[string]$_.InstanceGuid;engine_pid=[long]$_.EnginePID}
       })}|ConvertTo-Json -Depth 5 -Compress
@@ -292,10 +297,20 @@ def task_rehearsal(args):
         first_receipt = w.stop(config_path, config, env, task=name, record=record,
                                receipt=args.output / "first-stop.json")
         assert first_receipt["stopped"] and first_receipt["root_exit_before_child"], first_receipt
+        assert first_receipt["task_match"] == "original" and first_receipt["task_disabled"], first_receipt
+        assert (first_receipt["disabled_task"]["definition_hash"]
+                != first_receipt["task"]["definition_hash"]), first_receipt
+        powershell(TASK_FIXTURE, {"operation": "try-run", "name": name})
+        time.sleep(2)  # Give a wrongly accepted start time to appear; the proof is its absence.
+        status = json.loads(powershell(TASK_FIXTURE, {"operation": "status", "name": name}))
+        assert not status["enabled"] and not status["instances"], status
+        assert not record.with_suffix(".failure.json").exists(), "Disabled task started a worker"
         assert w.task_control("inspect", task=unrelated_name)["task"] == unrelated
         assert not healthy(), "Original API still serving"
         assert receipt_rows(database) == receipts, "Stopping changed durable receipts"
         shutil.move(record, args.output / "first-ownership.json")
+        # Restart is the operator's explicit re-enable together with a new record path.
+        powershell(TASK_FIXTURE, {"operation": "enable", "name": name})
         second = start()
         assert first["containment_id"] != second["containment_id"], "Restart reused containment"
         replay = wire(url, "POST", "/v1/items", accepted_headers, accepted_body)
@@ -304,9 +319,13 @@ def task_rehearsal(args):
         assert reconciled["status"] == 201, reconciled
         assert receipt_rows(database) == receipts, "Original-key reconciliation duplicated a write"
         assert durable_identities(database) == identities, "Restart/replay changed durable identities"
+        # The operator may disable the exact original first; stop accepts only that change.
+        powershell(TASK_FIXTURE, {"operation": "disable", "name": name})
         second_receipt = w.stop(config_path, config, env, task=name, record=record,
                                 receipt=args.output / "second-stop.json")
         assert second_receipt["stopped"]
+        assert second_receipt["task_match"] == "disabled-original", second_receipt
+        assert second_receipt["disabled_task"] == second_receipt["task"], second_receipt
         assert w.task_control("inspect", task=unrelated_name)["task"] == unrelated
         assert receipt_rows(database) == receipts
         with try_file_lock(lock_path) as acquired:
@@ -321,6 +340,8 @@ def task_rehearsal(args):
             "accepted_original_key_replay": True, "transport_unknown_original_key_reconciliation": True,
             "durable_identities_unchanged": True, "receipt_count": len(receipts),
             "unrelated_task_preserved": True, "database_rollback": False,
+            "disabled_before_instance_stop": True, "disabled_task_not_restartable": True,
+            "operator_predisabled_original_accepted": True,
             "historical_mismatch_cause": "UNKNOWN",
         }, indent=2), encoding="utf-8")
 
