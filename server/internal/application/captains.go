@@ -481,6 +481,9 @@ func (a *App) CaptainHeartbeat(ctx context.Context, id string, request contract.
 			request.HandoffNote, ending, compaction); err != nil {
 			return err
 		}
+		if err := a.parkUncoveredQueue(tx, a.Clock()); err != nil {
+			return err
+		}
 		row, err = captainRow(tx, id)
 		if err != nil {
 			return err
