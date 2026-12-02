@@ -21,13 +21,16 @@ using `loc`; clients should display `msg`, not depend on its exact wording.
 Errors do not echo request input or expose Python/Pydantic `type` or `ctx` fields.
 Malformed JSON uses `loc: ["body"]`. Authentication, authorization, conflict and
 other route status codes are unchanged.
+Decoded U+0000 in JSON keys or values also returns 422 at `loc: ["body"]`,
+including nested and otherwise ignored fields. Literal `\\u0000` text remains valid.
 Authenticated endpoints without a JSON-body model consume ignored request bytes
 for transport framing, without decoding or validating their JSON. This prevents
 unread input from resetting an authorization reply when the connection closes;
 it adds no body timeout.
 
-Unsupported methods on `/v1/dispatch/settings` and `/operator/api/dispatch/settings`
-return HTTP 405 with `Allow: GET, PUT`, derived from the registered route methods.
+Unsupported methods on any routed path return HTTP 405 with `Allow` listing exactly
+that path's registered methods in route-table order. For example,
+`/v1/dispatch/settings` and `/operator/api/dispatch/settings` return `Allow: GET, PUT`.
 
 Timestamps must be RFC3339 strings with a timezone, such as
 `2026-11-27T12:34:56.123456Z`, in years 0001-9999. Date-only, naive, numeric Unix timestamps and
@@ -241,6 +244,10 @@ queues delivery for that same writer. `work next` opens its next attempt; delive
 returns to GitHub observation. Use `Idempotency-Key` to replay an uncertain question post; an
 already-open question cannot be replaced or renewed by another result.
 
+### Uncovered repositories
+
+When live active Captains exist and none charters an item's repository, `POST /v1/items` returns `warnings` and moves the new execution to `waiting_for_input`. The owner inbox then asks whether to extend a Captain charter or cancel. Each Captain heartbeat parks already-queued uncovered work the same way, except work a live Captain holds. A reply requeues the stage; if the repository is still uncovered, the next wake asks again.
+
 ### Prerequisites and queued steering
 
 An owner can include `dependencies` in `POST /v1/items`. Each entry names an `upstream_id` and a `milestone` of `report`, `ready_for_check_in` or `checked_in` (the default). Prerequisites may belong to other repositories. Item inspection includes configured links and the execution's `unmet_dependencies`, with an explanation for each wait.
@@ -351,7 +358,7 @@ The [local-board setup](work-items.md#operator-work-board) covers the service-ow
 
 | Route | Response |
 | --- | --- |
-| `GET /v1/operator/executions?kind=open` | `items` and `next_cursor`. Input waits appear first. Each group is ordered by execution creation time, oldest first. |
+| `GET /v1/operator/executions?kind=open` | `items` and `next_cursor`. Every non-terminal execution is listed, including queued items waiting on prerequisites; `blocked_by` lists their blocking upstream item IDs (empty otherwise). Input waits appear first. Each group is ordered by execution creation time, oldest first. |
 | `GET /v1/operator/executions?kind=closed` | `items` and `next_cursor`. Closures appear newest first, including outputs from earlier executions of rerun items. |
 | `GET /v1/operator/items/{item_id}` | The current execution summary in `item`, or 404. Uses the same conditional-read contract as execution lists. |
 | `GET /v1/operator/overview` | Section counts, 24-hour outcomes, dispatch paused/on, oldest eligible queued age and `generated_at` for data age. |

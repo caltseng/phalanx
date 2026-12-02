@@ -10,12 +10,11 @@ For an install already using [tracked deployment tooling](deployment.md), resume
 `reconciler` command under the recorded single service owner. Never add
 `--initialize-database` during recovery. Do not move an existing `phalanx-muster` directory
 to `.phalanx_muster`; the new spelling is only the new-install default.
-Go is the only supported HTTP runtime. Before a tooling upgrade, the service owner
-explicitly removes obsolete `server.engine` fields and `--engine` arguments while
-preserving the verified `server.go_binary`/`--go-binary` package path.
-Use the separately retained known-good rollback package when needed, not a silently
+Go is the only supported HTTP runtime. Preserve the verified
+`server.go_binary`/`--go-binary` package path.
+Use the separately retained verified previous Go package when needed, not a silently
 changed task. See [package selection](configuration.md#http-package-selection).
-Missing Go packages fail rather than starting Python. Never run `server initialize`
+Missing Go packages fail visibly. Never run `server initialize`
 to repair an existing installation.
 
 ## Restart in order
@@ -23,7 +22,7 @@ to repair an existing installation.
 1. Check the recorded API's `/health`. If it answers, keep it. Otherwise load the existing
    owner/runner tokens and database path. If the recorded path is missing, stop and
    investigate. Use the existing sole-owner supervisor and verified packaged Go
-   entrypoint; this package cannot resume a Python HTTP task. For a required rollback,
+   entrypoint. For a required rollback,
    follow the [retained-package procedure](go-server-release.md#current-data-go-rollback)
    on the same evolved current data. Never initialize or restore an older snapshot over it.
 

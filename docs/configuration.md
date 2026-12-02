@@ -18,10 +18,8 @@ packages fail explicitly; there is no fallback or PATH search. `--go-binary`
 overrides the saved path without rewriting configuration.
 This option applies only to `server`; the reconciler remains Python.
 
-Server config accepts only `host`, `port` and optional `go_binary`; engine selection
-and `--engine` have been removed. Before upgrading tooling, the service owner removes
-obsolete `server.engine` fields and `--engine` arguments explicitly, preserving the
-verified package path. The service owner follows the [release procedure](go-server-release.md)
+Server config accepts only `host`, `port` and optional `go_binary`.
+The service owner follows the [release procedure](go-server-release.md)
 for explicit package selection, upgrades and current-data rollback; upgrading
 does not edit its command/task.
 
@@ -82,7 +80,9 @@ the API's configured home identity, live Captains, registered open writers, each
 last heartbeat/age/staleness (15 minutes), and dispatch pause. `muster status` reads this API,
 prints JSON, and fails nonzero if it is unavailable or its home identity differs. An empty
 reconciler list means none has recorded a heartbeat. Writer presence reports registration
-state; inspect native sessions separately to verify process liveness.
+state; inspect native sessions separately to verify process liveness. Its `registries`
+field, also printed by `onboard`, reports this host's HTTPS reachability of the npm, PyPI
+and Go module registries; it never gates work. See the [registry fallback](registry-fallback.md).
 
 Use the [deployment entrypoints](deployment.md#new-installation) to start services explicitly
 and runtime schedules to wake Captain/keeper sessions. Existing installs can keep explicit
@@ -122,9 +122,9 @@ For a new isolated PostgreSQL installation, prefer the
 restricted runtime roles. Native foreground operation uses
 `PHALANX_STORAGE=postgres`, a private explicit `PHALANX_POSTGRES_DSN`, no
 `PHALANX_DB`, and the ordinary loopback host/port/assets arguments. Initialize
-only a new empty target with the
-[SHA-256-verified native admin](postgresql-conversion.md#pg-04-offline-administration-and-executable-rehearsal)
-before starting HTTP. Import and restore targets must not be initialized first.
+only a new empty target with `python -m phalanx server initialize` and the
+[native admin](#postgresql-native-admin) before starting HTTP. Import and restore
+targets must not be initialized first; see [recovery](recovery.md#local-postgresql-offline-recovery).
 
 Server/admin PostgreSQL settings do not belong in client configuration:
 the `private.env` allowlist and current deployment supervisor are unchanged.
@@ -139,6 +139,26 @@ unbounded graceful drain. See [process lifecycle](../server/containers/README.md
 
 The server defaults to loopback HTTP; arrange HTTPS before exposing it beyond
 loopback. Rotate tokens by replacing the environment values and restarting the server.
+
+#### PostgreSQL native admin
+
+Python `server initialize|backup|restore|import-sqlite` picks the backend from
+`--storage`, then `PHALANX_STORAGE`, defaulting to SQLite. PostgreSQL requires
+`PHALANX_POSTGRES_DSN` and rejects `PHALANX_DB`; SQLite rejects PostgreSQL flags.
+Python never opens PostgreSQL itself: it checks the native admin's SHA-256 and
+credential-free `--build-info` (pinned commit, schema26), then runs it without a
+shell or fallback. Select it with `--go-binary`/`--go-sha256` or
+`PHALANX_POSTGRES_ADMIN`/`PHALANX_POSTGRES_ADMIN_SHA256`. Build it from a clean
+reviewed revision and compare the hash with independently retained evidence:
+
+```powershell
+$head = git rev-parse HEAD
+go -C server build -trimpath -buildvcs=false -ldflags "-X main.revision=$head" -o C:\private\phalanx-postgres.exe ./cmd/phalanx-postgres
+if ($LASTEXITCODE -ne 0) { throw "Admin build failed" }
+Get-FileHash C:\private\phalanx-postgres.exe -Algorithm SHA256
+$env:PHALANX_POSTGRES_ADMIN = "C:\private\phalanx-postgres.exe"
+$env:PHALANX_POSTGRES_ADMIN_SHA256 = "<verified lowercase SHA-256>"
+```
 
 ## Reconciler config
 

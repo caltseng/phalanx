@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/caltseng/phalanx/server/internal/sqlstore"
 	"github.com/caltseng/phalanx/server/internal/storage"
 	"modernc.org/sqlite"
 )
@@ -64,6 +65,7 @@ type Store struct {
 }
 
 type Tx struct {
+	*sqlstore.Tx
 	conn *sql.Conn
 	ctx  context.Context
 }
@@ -217,7 +219,7 @@ func (s *Store) writeTransaction(ctx context.Context, perform func(*Tx) error) (
 			}
 		}
 	}()
-	if err := perform(&Tx{conn: conn, ctx: ctx}); err != nil {
+	if err := perform(&Tx{Tx: sqlstore.New(ctx, conn, sqlstore.SQLite, storageError), conn: conn, ctx: ctx}); err != nil {
 		return err
 	}
 	if s.commit != nil {
@@ -274,7 +276,7 @@ func (s *Store) readTransaction(ctx context.Context, perform func(*Tx) error) (r
 	if err != nil {
 		return err
 	}
-	if err := perform(&Tx{conn: conn, ctx: ctx}); err != nil {
+	if err := perform(&Tx{Tx: sqlstore.New(ctx, conn, sqlstore.SQLite, storageError), conn: conn, ctx: ctx}); err != nil {
 		return err
 	}
 	_, err = conn.ExecContext(ctx, "COMMIT")
@@ -282,9 +284,9 @@ func (s *Store) readTransaction(ctx context.Context, perform func(*Tx) error) (r
 	return err
 }
 
-// Health deliberately mirrors Python's un-gated read-only PRAGMA probe.
+// Health is a deliberately un-gated read-only PRAGMA probe.
 func (s *Store) Health(ctx context.Context) (result error) {
-	defer translateError(&result)
+	defer func() { result = storageError(result) }()
 	conn, close, err := s.connection(ctx, "ro")
 	if err != nil {
 		return err

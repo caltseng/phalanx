@@ -12,14 +12,13 @@ from dataclasses import replace
 import json
 import os
 from pathlib import Path
-from secrets import token_hex, token_urlsafe
+from secrets import token_urlsafe
 import subprocess
-from tempfile import TemporaryDirectory
 import threading
 import time
 import unittest
 from urllib.error import HTTPError
-from urllib.parse import parse_qs, unquote, urlsplit, urlunsplit
+from urllib.parse import urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
 from phalanx import shift
@@ -27,94 +26,41 @@ from phalanx.api_client import APIClient
 from phalanx.reconciler import Reconciler
 from phalanx.transitions import item_branch
 from cli_runner import run_cli
-from postgres_acceptance import import_recovery_evidence, require_postgres17
+from postgres_fixture import PostgresFixture
 from postgres_faults import CommitAckProxy
-from test_bootstrap import OWNER, RUNNER, ServerFixture, digest, git
+from test_bootstrap import OWNER, RUNNER, digest, git
 from test_reconciler import FakeGitHub, pull_request
 from timing import WAIT_SECONDS
+from writer_fixture import WriterFixture
 
 
 RACE_LOCK = 0x504709
 WRITE_LOCK = 0x50484C5800000002
 
 
-class PostgresHarnessTest(unittest.TestCase):
-    def test_import_evidence_reassembles_native_frames(self):
-        test = "TestSQLiteImportAtomicReplayAndCurrentDataBackup"
-        events = [{"Test": test, "Output": chunk} for chunk in (
-            "    import_test.go:1: PG07_IM", 'PORT_RECOVERY {"tables":{"repo',
-            'sitories":{"rows":1,"sha256":"digest"}}}\n', "--- PASS\n")]
-        self.assertEqual(import_recovery_evidence(events),
-                         {"tables": {"repositories": {"rows": 1, "sha256": "digest"}}})
+class PostgresHTTPTest(WriterFixture, PostgresFixture, unittest.TestCase):
+    def test_decoded_nul_is_rejected_without_writing(self):
+        for field in ({"goal": "before\u0000after"}, {"extra": [{"key\u0000": "value"}]}):
+            payload = {"repository_id": "repo", "goal": "Valid", **field}
+            status, response = self.wire(0, "/v1/items", payload, key="nul")
+            self.assertEqual(status, 422, response)
+            self.assertIn(b"U+0000", response)
+        self.assertEqual(self.sql("SELECT count(*) FROM phalanx.work_items"), "0")
 
-    def test_missing_import_evidence_fails_closed(self):
-        with self.assertRaisesRegex(RuntimeError, "manifest missing"):
-            import_recovery_evidence([{"Test": "other", "Output": "PG07_IMPORT_RECOVERY {}\n"}])
-
-    def test_packaged_postgres17_versions(self):
-        for version in ("postgres (PostgreSQL) 17.12",
-                        "postgres (PostgreSQL) 17.12 (Ubuntu 17.12-1.pgdg24.04+1)",
-                        "postgres (PostgreSQL) 17.9 (Debian 17.9-1.pgdg120+1)"):
-            with self.subTest(version=version):
-                require_postgres17(version)
-
-    def test_wrong_or_missing_postgres_versions(self):
-        for version in ("postgres (PostgreSQL) 16.12", "postgres (PostgreSQL) 18.1",
-                        "unrecognized 17.12"):
-            with self.subTest(version=version), self.assertRaises(RuntimeError):
-                require_postgres17(version)
-
-
-class PostgresHTTPTest(ServerFixture, unittest.TestCase):
     def setUp(self):
+        super().setUp()
         self.evidence = {}
-        source = os.environ.get("PHALANX_TEST_POSTGRES_DSN")
-        tools = [os.environ.get(name) for name in (
-            "PHALANX_TEST_SERVER", "PHALANX_TEST_POSTGRES_ADMIN", "PHALANX_TEST_PSQL")]
-        if not source or not all(tools):
-            if os.environ.get("PHALANX_REQUIRE_POSTGRES_TESTS") == "1":
-                self.fail("Explicit disposable PostgreSQL DSN, native server/admin and psql are required")
-            self.skipTest("Disposable PostgreSQL/native binaries not selected")
-        self.admin, self.psql = tools[1:]
-        parsed = urlsplit(source)
-        if parsed.hostname not in {"localhost", "127.0.0.1", "::1"}:
-            self.fail("HTTP conversion acceptance only uses an explicit loopback disposable cluster")
-        self.control_environment = {
-            key: value for key, value in os.environ.items() if not key.upper().startswith("PG")}
-        self.control_environment.update(
-            PGHOST=parsed.hostname, PGPORT=str(parsed.port or 5432),
-            PGUSER=unquote(parsed.username or ""), PGPASSWORD=unquote(parsed.password or ""),
-            PGDATABASE=parsed.path.lstrip("/"),
-            PGSSLMODE=parse_qs(parsed.query).get("sslmode", ["verify-full"])[0])
-        self.database = "phalanx_pg03_http_" + token_hex(8)
-        self.sql(f'CREATE DATABASE "{self.database}" TEMPLATE template0 ENCODING \'UTF8\'',
-                 control=True)
-        self.addCleanup(self.sql, f'DROP DATABASE "{self.database}" WITH (FORCE)', control=True)
-        self.dsn = urlunsplit(parsed._replace(path="/" + self.database))
         env = {key: value for key, value in os.environ.items() if not key.startswith("PHALANX_")}
         env.update(PHALANX_STORAGE="postgres", PHALANX_POSTGRES_DSN=self.dsn)
         completed = subprocess.run([self.admin, "initialize"], env=env, capture_output=True,
                                    timeout=WAIT_SECONDS)
         self.assertEqual(completed.returncode, 0, "Native disposable PostgreSQL initialize failed")
-        temporary = TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
         self.start_pair()
         self.clients = [APIClient(url, OWNER, timeout=WAIT_SECONDS) for url in self.urls]
         self.clients[0].call("/v1/repositories", {"id": "repo", "remote": "https://github.com/e/r.git"})
         self.captain = self.clients[0].call("/v1/captains", {
             "session_ref": "pg03-synthetic", "charter_revision": "test",
             "pickup": {"repositories": {"repo": None}}})
-
-    def sql(self, statement, *, control=False):
-        env = dict(self.control_environment)
-        if not control:
-            env["PGDATABASE"] = self.database
-        result = subprocess.run([self.psql, "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1"],
-                                input=statement, text=True, capture_output=True,
-                                env=env, timeout=WAIT_SECONDS)
-        self.assertEqual(result.returncode, 0, "Synthetic PostgreSQL fixture statement failed")
-        return result.stdout.strip()
 
     def start_pair(self, dsn=None):
         self.servers, self.urls = [], []
@@ -127,19 +73,11 @@ class PostgresHTTPTest(ServerFixture, unittest.TestCase):
                 PHALANX_PG_MAX_CONNECTIONS="8")
             self.servers.append(server)
             self.urls.append(self.url)
+        self.url = self.urls[0]
 
     def wire(self, process, route, body=None, *, token=OWNER, method=None, key=None):
-        headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
-        if key:
-            headers["Idempotency-Key"] = key
-        request = Request(self.urls[process] + route, headers=headers, method=method,
-                          data=None if body is None else json.dumps(body).encode())
-        try:
-            response = urlopen(request, timeout=WAIT_SECONDS)
-        except HTTPError as error:
-            response = error
-        with response:
-            return response.status, response.read()
+        return self.request(route, token, body, method=method, key=key,
+                            raw=True, url=self.urls[process])
 
     def race(self, route, bodies, *, controlled=False, **options):
         return self.race_calls([(index, route, body, options) for index, body in enumerate(bodies)],
@@ -239,19 +177,6 @@ class PostgresHTTPTest(ServerFixture, unittest.TestCase):
         execution = row.get("execution", row)
         return f"/v1/items/{row.get('item_id', row['id'])}/executions/{execution['id']}"
 
-    def registration(self, row, token, **fields):
-        return {"expected_version": row.get("execution", row)["version"],
-                "captain_id": self.captain["id"], "runtime": "native",
-                "nonce": token_urlsafe(16), "token_digest": digest(token), **fields}
-
-    def submit(self, binding, token, **evidence):
-        code, raw = self.wire(0, self.route(binding) + "/result", {
-            "attempt_id": binding["writer"]["attempt_id"], "stage": binding["state"]["stage"],
-            "expected_version": binding["version"], "outcome": "succeeded", **evidence},
-            token=token)
-        self.assertEqual(code, 200, raw)
-        return json.loads(raw)
-
     def kill_pair(self):
         for server in self.servers:
             if server.poll() is None:
@@ -306,7 +231,7 @@ class PostgresHTTPTest(ServerFixture, unittest.TestCase):
         self.assertIn("commit outcome unknown",
                       (self.root / "process-0.log").read_text(encoding="utf-8").lower())
         self.assertEqual(self.sql("SELECT count(*) FROM phalanx.work_items"), "1")
-        stored = self.sql("SELECT encode(response_json,'hex') FROM phalanx.request_receipts "
+        stored = self.sql("SELECT encode(convert_to(response_json,'UTF8'),'hex') FROM phalanx.request_receipts "
                           "WHERE idempotency_key=phalanx.bytes('lost-commit-ack')")
         # A second transaction is frozen at the actual COMMIT tag, before
         # PostgreSQL acknowledges it or the Go process can send any HTTP response.
@@ -362,7 +287,7 @@ class PostgresHTTPTest(ServerFixture, unittest.TestCase):
             self.assertTrue(all(code in {201, 500, 503} for code, _ in responses), responses)
             self.assertEqual(self.sql("SELECT count(*) FROM phalanx.work_items"), "1")
             self.assertEqual(self.sql("SELECT count(*) FROM phalanx.transition_history"), "1")
-            self.assertEqual(self.sql("SELECT encode(response_json,'hex') FROM phalanx.request_receipts "
+            self.assertEqual(self.sql("SELECT encode(convert_to(response_json,'UTF8'),'hex') FROM phalanx.request_receipts "
                 "WHERE idempotency_key=phalanx.bytes('database-restart')"), accepted[1].hex())
             return responses
 
@@ -429,9 +354,9 @@ class PostgresHTTPTest(ServerFixture, unittest.TestCase):
         binding = self.clients[0].call(self.route(item) + "/writer", self.registration(item, token))
         dependents = [self.item(f"Dependent {i}", dependencies=[
             {"upstream_id": item["id"], "milestone": "report"}]) for i in range(67)]
-        markdown = "# Recovery\u0000🚀\n"
-        binding = self.submit(binding, token, report_markdown=markdown)
-        binding = self.submit(binding, token, report_revision=digest(markdown))
+        markdown = "# Recovery 🚀\n"
+        binding = self.submit(token, binding, report_markdown=markdown)
+        binding = self.submit(token, binding, report_revision=digest(markdown))
         intent_key = 0x504708
         self.sql(f"""CREATE FUNCTION phalanx.pg06_fail_finalize() RETURNS trigger LANGUAGE plpgsql
             AS $$ BEGIN PERFORM pg_advisory_xact_lock({intent_key}); RETURN OLD; END $$;
@@ -460,7 +385,7 @@ class PostgresHTTPTest(ServerFixture, unittest.TestCase):
         self.start_pair()
         failures = self.until(lambda: self.sql("SELECT failures FROM phalanx.report_finalizations"),
                               lambda value: int(value) > 0, "Idle savepoint failure did not persist backoff")
-        receipt = self.sql("SELECT encode(response_json,'hex') FROM phalanx.request_receipts "
+        receipt = self.sql("SELECT encode(convert_to(response_json,'UTF8'),'hex') FROM phalanx.request_receipts "
                            "WHERE idempotency_key=phalanx.bytes('durable-intent')")
         self.kill_pair()
         persisted = self.sql("SELECT failures FROM phalanx.report_finalizations")
@@ -532,7 +457,7 @@ class PostgresHTTPTest(ServerFixture, unittest.TestCase):
         for repetition in range(20):
             with self.subTest(seed="pg06-fixed-order-v1", repetition=repetition):
                 self.restart_quiescent_pair()
-                payload = {"repository_id": "repo", "goal": f"Race {repetition}\u0000🚀",
+                payload = {"repository_id": "repo", "goal": f"Race {repetition} 🚀",
                            "target": "report"}
                 key = f"pg06-intake-{repetition}"
                 receipts = self.race("/v1/items", [payload, payload], key=key, controlled=True)
@@ -570,7 +495,7 @@ class PostgresHTTPTest(ServerFixture, unittest.TestCase):
                     (i, self.route(row) + "/writer", self.registration(row, token_urlsafe(32)),
                      {"token": RUNNER}) for i, row in enumerate(spare)])
                 self.assertEqual([code for code, _ in capacity], [409, 409])
-                markdown = f"# Race {repetition}\u0000🚀\n"
+                markdown = f"# Race {repetition} 🚀\n"
                 for evidence in ({"report_markdown": markdown}, {"report_revision": digest(markdown)},
                                  {"report_revision": digest(markdown)}):
                     result = {"attempt_id": binding["writer"]["attempt_id"],
@@ -579,7 +504,7 @@ class PostgresHTTPTest(ServerFixture, unittest.TestCase):
                     result_key = f"pg06-result-{repetition}-{binding['state']['stage']}"
                     results = self.race(route + "/result", [result, result],
                                         token=token, key=result_key, controlled=True)
-                    stored = self.sql("SELECT encode(response_json,'hex') FROM phalanx.request_receipts "
+                    stored = self.sql("SELECT encode(convert_to(response_json,'UTF8'),'hex') FROM phalanx.request_receipts "
                                       f"WHERE idempotency_key=phalanx.bytes('{result_key}')")
                     if result["stage"] == "report_storage":
                         self.assertEqual([code for code, _ in results], [200, 200], results)
@@ -616,7 +541,7 @@ class PostgresHTTPTest(ServerFixture, unittest.TestCase):
                 "reason": "Synthetic unlaunched race winner cleanup"})
 
     def test_owner_reply_steering_stop_and_historical_receipt_bytes(self):
-        payload = {"repository_id": "repo", "goal": "Historical\u0000🚀", "target": "report"}
+        payload = {"repository_id": "repo", "goal": "Historical 🚀", "target": "report"}
         code, raw = self.wire(0, "/v1/items", payload, key="historical")
         self.assertEqual(code, 201)
         item = json.loads(raw)
@@ -624,7 +549,7 @@ class PostgresHTTPTest(ServerFixture, unittest.TestCase):
                       .replace('"version": 1,', '"version": 1e0,') + "\n").encode()
         self.assertIn(b"1e0", historical)
         self.sql("UPDATE phalanx.request_receipts SET response_json="
-                 f"decode('{historical.hex()}','hex') WHERE idempotency_key=phalanx.bytes('historical')")
+                 f"convert_from(decode('{historical.hex()}','hex'),'UTF8') WHERE idempotency_key=phalanx.bytes('historical')")
         self.assertEqual(self.wire(1, "/v1/items", payload, key="historical"), (201, historical))
         route = self.route(item)
         steering = self.race_calls([
@@ -634,7 +559,7 @@ class PostgresHTTPTest(ServerFixture, unittest.TestCase):
         item = self.clients[1].call("/v1/items/" + item["id"])
         token = token_urlsafe(32)
         binding = self.clients[0].call(route + "/writer", self.registration(item, token))
-        asked = self.submit(binding, token, outcome="needs_input", question={
+        asked = self.submit(token, binding, outcome="needs_input", question={
             "prompt": "Synthetic owner decision", "options": ["Continue", "Stop"],
             "handoff": "Retain this exact writer"})
         replies = self.race(route + "/reply", [
@@ -677,7 +602,7 @@ class PostgresHTTPTest(ServerFixture, unittest.TestCase):
         head, changed = "a" * 40, "d" * 40
         for evidence in ({"candidate": head}, {"reviewed_candidate": head},
                          {"pr_url": "https://github.com/e/r/pull/42"}):
-            binding = self.submit(binding, token, **evidence)
+            binding = self.submit(token, binding, **evidence)
         writer = APIClient(self.urls[0], token, timeout=WAIT_SECONDS)
 
         def capacity(phase, **fields):
@@ -835,7 +760,7 @@ class PostgresHTTPTest(ServerFixture, unittest.TestCase):
             simulated_merge_releases_dependency=True)
 
     def test_two_process_receipts_capacity_fences_and_restart_finalization(self):
-        payload = {"repository_id": "repo", "goal": "Receipt\u0000🚀", "target": "report"}
+        payload = {"repository_id": "repo", "goal": "Receipt 🚀", "target": "report"}
         pair = self.race("/v1/items", [payload, payload], key="same-intake")
         self.assertEqual([code for code, _ in pair], [201, 201], pair)
         self.assertEqual(pair[0][1], pair[1][1])
@@ -903,7 +828,7 @@ class PostgresHTTPTest(ServerFixture, unittest.TestCase):
             {"writer_id": extra["writer"]["id"], "captain_id": self.captain["id"],
              "reason": "synthetic unlaunched writer cleanup"})
 
-        markdown = "# Durable\u0000🚀\n"
+        markdown = "# Durable 🚀\n"
         result = {"attempt_id": binding["writer"]["attempt_id"], "stage": "report_drafting",
                   "expected_version": binding["version"], "outcome": "succeeded",
                   "report_markdown": markdown}
@@ -962,7 +887,7 @@ class PostgresHTTPTest(ServerFixture, unittest.TestCase):
         # the immutable receipt always replays the committed phase-one bytes.
         status, final_bytes = self.wire(0, route + "/result", final, token=token, key="final-intent")
         self.assertEqual(status, 200, final_bytes)
-        self.assertEqual(self.sql("SELECT encode(response_json,'hex') FROM phalanx.request_receipts "
+        self.assertEqual(self.sql("SELECT encode(convert_to(response_json,'UTF8'),'hex') FROM phalanx.request_receipts "
                                   "WHERE idempotency_key=phalanx.bytes('final-intent')"), final_bytes.hex())
         for server in self.servers:
             self.stop_server(server)
@@ -976,7 +901,7 @@ class PostgresHTTPTest(ServerFixture, unittest.TestCase):
                          route + "/report")
         self.assertEqual(self.sql("SELECT count(*) FROM phalanx.reports"), "1")
         self.assertEqual(self.sql("SELECT count(*) FROM phalanx.report_finalizations"), "0")
-        self.assertEqual(self.sql("SELECT encode(response_json,'hex') FROM phalanx.request_receipts "
+        self.assertEqual(self.sql("SELECT encode(convert_to(response_json,'UTF8'),'hex') FROM phalanx.request_receipts "
                                   "WHERE idempotency_key=phalanx.bytes('final-intent')"), final_bytes.hex())
         code, report = self.wire(1, route + "/report")
         self.assertEqual(code, 200)

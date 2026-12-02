@@ -1,0 +1,278 @@
+{
+  "manifest_version": 2,
+  "plan_item_id": "46c6ea6414164f1582ab1be0229aa2a0",
+  "plan_document": "docs/postgresql-conversion.md",
+  "baseline_main": "4418fc84b8f9bfe6cdea4d271903dadc94e256e9",
+  "intake_instructions": "Items are already admitted. Preserve original v1 intake bodies, idempotency keys, actual item IDs and request/receipt mappings; intake below is historical, not a request to POST again. Current prerequisites reflect amendment 2. Apply any outstanding changes through ordinary version-fenced steering/dependency amendments on existing items. Never re-POST changed intake, create replacement executions or mutate original receipts.",
+  "amendments": [
+    {
+      "revision": 2,
+      "approved_at_date_utc": "2026-12-02",
+      "authority": "Owner-approved parallelism revision relayed in PG-02 assignment",
+      "original_manifest_version": 1,
+      "preserve_original_intake_and_receipts": true,
+      "changes": [
+        {
+          "logical_key": "PG-02",
+          "item_id": "2a14020c3b894ffa96f136d90a4398d8",
+          "previous_prerequisites": [{"logical_key": "PG-01", "milestone": "checked_in"}],
+          "prerequisites": [{"item_id": "46c6ea6414164f1582ab1be0229aa2a0", "milestone": "checked_in"}],
+          "scope_amendment": "Develop and deliver schema/native admin independently alongside PG-01, without unmerged runtime dependencies, duplicate state machines or PostgreSQL HTTP selection; supersedes original criterion requiring merge after PG-01. Update this plan/manifest graph and coordinate shared documentation/entrypoints."
+        },
+        {
+          "logical_key": "PG-03",
+          "previous_prerequisites": [{"logical_key": "PG-02", "milestone": "checked_in"}],
+          "prerequisites": [{"logical_key": "PG-01", "milestone": "checked_in"}, {"logical_key": "PG-02", "milestone": "checked_in"}],
+          "scope_amendment": "Join both actual PG-01 and PG-02 checked_in results before implementation; published/ready outputs do not satisfy the join."
+        }
+      ],
+      "unchanged": "PG-01 depends on completed plan; PG-04/05/06 parallel fork after PG-03 and PG-07 join remain unchanged."
+    }
+  ],
+  "items": [
+    {
+      "logical_key": "PG-01",
+      "idempotency_key": "postgresql-conversion-46c6ea6414164f1582ab1be0229aa2a0-PG-01-v1",
+      "prerequisites": [
+        {
+          "item_id": "46c6ea6414164f1582ab1be0229aa2a0",
+          "milestone": "checked_in"
+        }
+      ],
+      "intake": {
+        "repository_id": "phalanx",
+        "goal": "PG-01: Extract the current native Go server's typed backend-neutral storage and transaction boundary under docs/postgresql-conversion.md, preserving all SQLite behavior. Move record/error types and dialect-owned operator filters behind that boundary; keep a single Go application state machine. Deliver this slice as its own PR, not the whole PostgreSQL conversion.",
+        "target": "checked_in",
+        "target_branch": "main",
+        "publication_mode": "ready",
+        "priority": "normal",
+        "label": "postgresql-conversion",
+        "context_links": [
+          "https://github.com/caltseng/phalanx/blob/main/docs/postgresql-conversion.md",
+          "https://github.com/caltseng/phalanx/blob/main/docs/architecture.md"
+        ],
+        "acceptance_criteria": [
+          "Application/HTTP use backend-neutral typed store transactions, records and storage errors; SQLite-specific SQL, driver errors and operator query construction stay in storage. No ORM, alternate domain implementation or generic workflow framework is introduced.",
+          "SQLite remains default schema26 with the same OS ownership lock, DELETE/EXTRA/FK settings, admission bounds, read snapshots, unknown-commit handling and raw receipt replay. No PostgreSQL runtime feature is advertised or selected in this slice.",
+          "Existing affected native and real-Go HTTP/client tests pass, including dispatch, writer fencing/capacity, bootstrap, operator filters and finalization behavior. Follow repository test-selection/full-suite rules and preserve supported client OS coverage.",
+          "Update the implementation map and directly affected contributor documentation to explain the boundary without claiming unimplemented PostgreSQL support.",
+          "No hosting, provisioning, billing, DNS/exposure, cloud resources/credentials, production data access/copy, live service changes or runner cutover. Normal repository checks/protections and current required independent exact-final-head review apply; completion is verified merge into main."
+        ],
+        "dependencies": []
+      }
+    },
+    {
+      "logical_key": "PG-02",
+      "idempotency_key": "postgresql-conversion-46c6ea6414164f1582ab1be0229aa2a0-PG-02-v1",
+      "prerequisites": [
+        {
+          "item_id": "46c6ea6414164f1582ab1be0229aa2a0",
+          "milestone": "checked_in"
+        }
+      ],
+      "intake": {
+        "repository_id": "phalanx",
+        "goal": "PG-02: Implement PostgreSQL 17 schema and explicit native Go initialize/migrate/version administration from docs/postgresql-conversion.md. Provide a checksummed migration ledger and full schema26 logical field/order/object mapping. Runtime PostgreSQL selection is not enabled until PG-03.",
+        "target": "checked_in",
+        "target_branch": "main",
+        "publication_mode": "ready",
+        "priority": "normal",
+        "label": "postgresql-conversion",
+        "context_links": [
+          "https://github.com/caltseng/phalanx/blob/main/docs/postgresql-conversion.md",
+          "https://github.com/caltseng/phalanx/blob/main/phalanx/schema.py"
+        ],
+        "acceptance_criteria": [
+          "A fresh disposable PostgreSQL 17 database initializes using pinned pgx/database-sql support and versioned SQL migrations; init refuses foreign/nonempty/partial schemas. Normal HTTP startup never initializes or migrates.",
+          "Inventory and implement every table, seed, FK/check/partial unique index and SQLite generated-column/trigger effect, including operator projections/change tokens, progress/revision counters, receipt and archive/removal evidence, scout and dependency jobs. Preserve int64 times/counters and insertion-order tie-breaks with explicit identities.",
+          "Raw JSON/receipt response bytes, historical digests and arbitrary supported user strings round-trip without JSONB normalization, truncation or NUL stripping/rejection. Define lossless byte storage where PostgreSQL text is insufficient; real PostgreSQL fixtures cover escaped NUL, Unicode, numeric spelling, null/absent, equal timestamps and exact response bytes.",
+          "Schema migrations use an exclusive advisory transaction lock with a documented stable key. Runtime schema-lock contract pins a bounded-pool connection and takes its shared session lock before BEGIN/snapshot creation, holding through cleanup and unlocking or discarding that same connection. Concurrent migrators, unknown versions and checksum drift fail visibly; interruption leaves a transactional old-or-new schema, not partial success. Runtime DML and admin DDL roles are separate and work without superuser.",
+          "Native admin commands document sanitized connection selection, migration compatibility and nondestructive rollback. Do not replace canonical SQLite initialization or add a Python PostgreSQL state machine. Add real PostgreSQL schema/refusal/constraint tests.",
+          "No hosting, provisioning, billing, DNS/exposure, cloud resources/credentials, production data access/copy, live service changes or runner cutover. Normal repository checks/protections and current required independent exact-final-head review apply; completion is verified merge into main after PG-01."
+        ],
+        "dependencies": []
+      }
+    },
+    {
+      "logical_key": "PG-03",
+      "idempotency_key": "postgresql-conversion-46c6ea6414164f1582ab1be0229aa2a0-PG-03-v1",
+      "prerequisites": [
+        {
+          "logical_key": "PG-01",
+          "milestone": "checked_in"
+        },
+        {
+          "logical_key": "PG-02",
+          "milestone": "checked_in"
+        }
+      ],
+      "intake": {
+        "repository_id": "phalanx",
+        "goal": "PG-03: Implement the complete PostgreSQL native Go query adapter and explicit storage configuration, retaining supported local SQLite. Preserve atomic workflows across independent API processes, snapshot reads, exact receipts, writer/capacity fences and durable finalization/dependency/scout recovery as specified in docs/postgresql-conversion.md.",
+        "target": "checked_in",
+        "target_branch": "main",
+        "publication_mode": "ready",
+        "priority": "normal",
+        "label": "postgresql-conversion",
+        "context_links": [
+          "https://github.com/caltseng/phalanx/blob/main/docs/postgresql-conversion.md",
+          "https://github.com/caltseng/phalanx/blob/main/docs/api.md"
+        ],
+        "acceptance_criteria": [
+          "Every typed repository operation has a PostgreSQL implementation, including operator/search/paging/ETags/history, observations/merge enrichment, titles/removals/archives, usage and scouting. Audit dialect semantics instead of only rewriting placeholders. The real Go HTTP server opens an existing compatible DB; SQLite stays default and unchanged.",
+          "PHALANX_STORAGE, PHALANX_POSTGRES_DSN and bounded PHALANX_PG_MAX_CONNECTIONS enforce the plan's explicit selection/conflict/refusal rules. Default cap is 8 physical connections total including health and jobs, no hidden pool; acquisition is bounded by 4 seconds and lock timeout by 2 seconds. Validate caps, exhaustion, recovery and redacted diagnostics against real PostgreSQL.",
+          "Pin a physical connection and acquire its shared schema session lock before BEGIN, then check compatibility inside the transaction; hold through cleanup, unlock on the same connection or discard on uncertainty. Every mutation acquires the global advisory transaction write lock before domain reads under READ COMMITTED; multi-query reads are READ ONLY REPEATABLE READ with no stale pre-lock snapshot. Keep expected-version writes, constraints and fixed lock ordering; no in-process-only substitute.",
+          "Against two independent Go processes, race same-key and changed-payload intake/results, claims, replacement and capacity changes at limits. Assert one open writer/attempt, no overgrant, correct stale nonce/attempt/version rejection, unique history and unchanged ready/draft/merge/dependency rules.",
+          "Preserve atomic receipts plus mutations and byte-for-byte replay; distinguish known rollback/contention from unknown COMMIT. Fault-inject connection/commit-acknowledgement loss and reconcile with the original key/current state. Do not blindly replay transaction callbacks or leak DSNs/SQL arguments.",
+          "Finalization preserves committed intent, savepoint rollback, draft digest/revision fences, backoff/stalled retry and one terminal output. Concurrent workers re-read due jobs inside serialized writes. Dependency cursor/effects commit together, startup audit is peer-safe, and scout claims remain fenced. Restart after intent/half-batch resumes without duplicate or missing effects.",
+          "Affected native and real-Go HTTP/client tests pass on both backends. Preserve routes, auth, error envelopes, timestamps, operator snapshots and Python HTTP-only clients. Document PostgreSQL as conversion-preview pending PG-07, not deployed support.",
+          "No hosting, provisioning, billing, DNS/exposure, cloud resources/credentials, production data access/copy, live service changes or runner cutover. Normal repository checks/protections and current required independent exact-final-head review apply; completion is verified merge into main after PG-02."
+        ],
+        "dependencies": []
+      }
+    },
+    {
+      "logical_key": "PG-04",
+      "idempotency_key": "postgresql-conversion-46c6ea6414164f1582ab1be0229aa2a0-PG-04-v1",
+      "prerequisites": [
+        {
+          "logical_key": "PG-03",
+          "milestone": "checked_in"
+        }
+      ],
+      "intake": {
+        "repository_id": "phalanx",
+        "goal": "PG-04: Implement explicit offline Python-to-Go PostgreSQL admin dispatch, safe SQLite schema26 import/verification and PostgreSQL backup/restore. Rehearse integrity, partial failure, current-data recovery and honest rollback boundaries exclusively on synthetic disposable databases under docs/postgresql-conversion.md.",
+        "target": "checked_in",
+        "target_branch": "main",
+        "publication_mode": "ready",
+        "priority": "normal",
+        "label": "postgresql-conversion",
+        "context_links": [
+          "https://github.com/caltseng/phalanx/blob/main/docs/postgresql-conversion.md",
+          "https://github.com/caltseng/phalanx/blob/main/docs/recovery.md"
+        ],
+        "acceptance_criteria": [
+          "Python server initialize/backup/restore select backend explicitly and delegate PostgreSQL work to the selected verified native Go admin binary; retain current SQLite behavior and no queue DB access for ordinary clients/reconciler. Missing tooling or incompatible backup versions fails visibly, with no silent fallback.",
+          "Import holds source service exclusion, validates schema26 identity/integrity/FKs and a consistent synthetic snapshot, and refuses live/nonempty/incompatible targets. Exhaustively map every source table/column; preserve IDs, raw payload/report/receipt bytes, timestamps, insertion order, historical counters and constraints, and correctly rebuild derived projections/sequence heads.",
+          "Emit a sanitized source fingerprint/schema/tool-revision and target-migration manifest with per-table counts and deterministic logical content digests/discrepancies. Verify all authoritative rows plus projection/HTTP parity and exact receipt replays, not counts alone.",
+          "Synthetic fixture includes open/terminal executions, active/ended writers/attempts, capacity, questions/replies, report drafts/finalization, dependencies, all receipts, observations/checks, flags, usage, scouting, titles and removal/archive evidence. NUL/Unicode/null/order edge cases survive.",
+          "Mid-import failure rolls back or visibly fences incomplete state from runtime. Original source stays unchanged; retries refuse partial data or replay a completed exact-source import receipt. A changed source never reuses prior success.",
+          "Use checked pg_dump/pg_restore execution without shell-interpolated DSNs, restrictive local artifacts and new destinations. Advance synthetic PostgreSQL state, backup/restore it and verify post-import writes survive/restart. Separately reopen original SQLite and verify its original digest/HTTP behavior. Explicitly document that old SQLite cannot roll back later PostgreSQL writes; no reverse migration or production cutover is claimed.",
+          "Persist disposable rehearsal commands, exact source/tool heads, test identities and sanitized integrity/rollback results; failures require fixes and rerun before closure. Update offline admin/recovery instructions.",
+          "No hosting, provisioning, billing, DNS/exposure, cloud resources/credentials, production data access/copy, live service changes or runner cutover. Normal repository checks/protections and current required independent exact-final-head review apply; completion is verified merge into main after PG-03."
+        ],
+        "dependencies": []
+      }
+    },
+    {
+      "logical_key": "PG-05",
+      "idempotency_key": "postgresql-conversion-46c6ea6414164f1582ab1be0229aa2a0-PG-05-v1",
+      "prerequisites": [
+        {
+          "logical_key": "PG-03",
+          "milestone": "checked_in"
+        }
+      ],
+      "intake": {
+        "repository_id": "phalanx",
+        "goal": "PG-05: Add explicit cloud-compatible Go container lifecycle and a clean local PostgreSQL/API container workflow per docs/postgresql-conversion.md, without deploying anywhere or altering existing local service operation.",
+        "target": "checked_in",
+        "target_branch": "main",
+        "publication_mode": "ready",
+        "priority": "normal",
+        "label": "postgresql-conversion",
+        "context_links": [
+          "https://github.com/caltseng/phalanx/blob/main/docs/postgresql-conversion.md",
+          "https://github.com/caltseng/phalanx/blob/main/server/README.md"
+        ],
+        "acceptance_criteria": [
+          "Explicit container listen mode requires PostgreSQL, binds 0.0.0.0 using validated PORT/default 8080 and rejects contradictory local bind inputs. Default local mode retains current loopback arguments, SQLite service lock and existing supervisor ownership. No current service/configuration is modified.",
+          "Non-root pinned Linux/amd64 image packages Go executable, CA certificates and static assets without Python API, secrets, host muster mounts or durable filesystem state. Run successfully with read-only root; reports/jobs/receipts/history survive API-container replacement in PostgreSQL.",
+          "Container startup validates existing schema/connectivity/assets before ready and never migrates. Existing public /health shape is retained with bounded DB checks. Trusted-local board mode is refused in container mode; forged Host/origin/forwarded headers and proxy loopback cannot grant tokenless writes.",
+          "As PID 1 handle SIGTERM: stop HTTP/job admission, drain no more than 8 seconds, cancel remaining service-owned callbacks, close pools and exit within 10 seconds. Bound container PostgreSQL statements to 5 seconds and transactions to 6 seconds, distinct from caller disconnect; rollback known pre-commit interruption and reconcile unknown COMMIT. Preserve default SQLite/local drain behavior.",
+          "Local compose uses disposable loopback PostgreSQL 17, explicit migrator, isolated API/credentials and named volume. PowerShell/POSIX instructions cover empty clean start with no Google tools/access, health/authenticated intake, down/up persistence and explicit harness-only cleanup. Missing prerequisites fail visibly, no host-token discovery or occupied-port takeover.",
+          "Test idle background completion plus graceful/forced restart with pending intents/refresh work. Document future Cloud Run instance-based CPU/minimum-instance requirement, bounded pool/overlapping-revision budget and price uncertainty. Local emulation is not actual Cloud Run/Cloud SQL validation.",
+          "No hosting, provisioning, billing, DNS/exposure, cloud resources/credentials, production data access/copy, live service changes or runner cutover. Normal repository checks/protections and current required independent exact-final-head review apply; completion is verified merge into main after PG-03."
+        ],
+        "dependencies": []
+      }
+    },
+    {
+      "logical_key": "PG-06",
+      "idempotency_key": "postgresql-conversion-46c6ea6414164f1582ab1be0229aa2a0-PG-06-v1",
+      "prerequisites": [
+        {
+          "logical_key": "PG-03",
+          "milestone": "checked_in"
+        }
+      ],
+      "intake": {
+        "repository_id": "phalanx",
+        "goal": "PG-06: Deliver required-CI real PostgreSQL concurrency, idempotency, restart and recovery validation of the native Go server under docs/postgresql-conversion.md. Extend implementation tests with adversarial multi-process/fault tests; fix confirmed conversion bugs in this slice before acceptance.",
+        "target": "checked_in",
+        "target_branch": "main",
+        "publication_mode": "ready",
+        "priority": "normal",
+        "label": "postgresql-conversion",
+        "context_links": [
+          "https://github.com/caltseng/phalanx/blob/main/docs/postgresql-conversion.md",
+          "https://github.com/caltseng/phalanx/blob/main/docs/development.md"
+        ],
+        "acceptance_criteria": [
+          "Use real PostgreSQL 17 and two independently launched production Go server processes, no mock or SQLite substitute. Repeat deterministic barrier-controlled claim/capacity/receipt races at least 20 times with one-open-writer/attempt, no-overgrant, unique output/history and correct stale-fence assertions.",
+          "Cover same/different-payload idempotency, writer replacement/nonce/attempt/version/result, owner replies/steering/stop, capacity limits/rework priority, handoff versus stale observations, dependency milestone release, scout lease/completion, operator snapshot/filter/ETag parity and exact historical receipt bytes.",
+          "Inject process kill before commit, after commit before HTTP response, between durable intent/finalization, during savepoint failure/backoff and mid-refresh batch. Restart either/both against the same evolved database; assert preserved counters/cursors and exactly one terminal output with no ended-writer resurrection.",
+          "Exercise PostgreSQL restart, connection loss including COMMIT-acknowledgement loss, schema-lock contention, lock timeout, deadlock/serialization classification and pool saturation/leak recovery. Assert bounded physical connections and original-key/current-state reconciliation; unknown outcomes never become false success.",
+          "Verify finalization and dependency refresh progress with no incoming traffic; stored receipt replay never reruns phase two. Include Unicode/NUL, null/absent, numeric spelling, equal-time insertion-order and imported logical-type vectors.",
+          "Wire a non-skippable PostgreSQL CI job into the existing required Tests aggregate, with explicit prerequisite failures and harness-owned cleanup. Preserve existing SQLite, native race checks and Windows/macOS/Linux client coverage. Changes to CI/shared fixtures require the repository-mandated full validation; no weakened required checks.",
+          "Persist sanitized exact test IDs/counts, Go/PostgreSQL/source versions, seeds/fault points, commands and outcomes. Separate actual results from unexecuted tests and record/fix correctness failures before merge.",
+          "No hosting, provisioning, billing, DNS/exposure, cloud resources/credentials, production data access/copy, live service changes or runner cutover. Normal repository checks/protections and current required independent exact-final-head review apply; completion is verified merge into main after PG-03."
+        ],
+        "dependencies": []
+      }
+    },
+    {
+      "logical_key": "PG-07",
+      "idempotency_key": "postgresql-conversion-46c6ea6414164f1582ab1be0229aa2a0-PG-07-v1",
+      "prerequisites": [
+        {
+          "logical_key": "PG-04",
+          "milestone": "checked_in"
+        },
+        {
+          "logical_key": "PG-05",
+          "milestone": "checked_in"
+        },
+        {
+          "logical_key": "PG-06",
+          "milestone": "checked_in"
+        }
+      ],
+      "intake": {
+        "repository_id": "phalanx",
+        "goal": "PG-07: Execute integrated local PostgreSQL-conversion acceptance after PG-04/05/06 actually merge. Deliver reproducible evidence, fix integration findings, and update supported local operating/recovery documentation. Complete the local conversion before returning to separately authorized hosting; do not claim a cloud deployment.",
+        "target": "checked_in",
+        "target_branch": "main",
+        "publication_mode": "ready",
+        "priority": "normal",
+        "label": "postgresql-conversion",
+        "context_links": [
+          "https://github.com/caltseng/phalanx/blob/main/docs/postgresql-conversion.md",
+          "https://github.com/caltseng/phalanx/blob/main/docs/postgresql-work-items.json"
+        ],
+        "acceptance_criteria": [
+          "Verify all prerequisite merged SHAs integrated into the tested revision. From clean disposable setup run current SQLite quickstart and PostgreSQL/container quickstart without Google credentials/SDK; record source/image/tool/database versions, commands, test identities/counts and actual results.",
+          "Drive unchanged actual Python CLI, Captain, scoped writer and reconciler HTTP clients plus Scribe/auth flows against PostgreSQL. Complete isolated end-to-end report and simulated observed-PR delivery/dependency flows, including question/reply, restart and stale attempt rejection. No live runner or GitHub work cutover is needed.",
+          "Repeat real two-process concurrency/recovery validation on the integrated binaries, verify connection maxima under the documented 24-connection local budget, idle background progress, forced replacement persistence and measured SIGTERM exit within 10 seconds with at most 8-second drain.",
+          "Repeat full synthetic SQLite import/digest/receipt/projection validation, half-import refusal, PostgreSQL backup/restore after additional writes, and unchanged original-SQLite rollback rehearsal. Distinguish current-state PostgreSQL recovery from stale pre-import SQLite; preserve evidence without production data/secrets.",
+          "Persist an acceptance matrix and sanitized evidence in repository pilot documentation, including every plan hard requirement, tested revision, environment, timings, discrepancies and accountable fixes. No skipped required test or unavailable prerequisite counts as a pass; integration bugs must be fixed and rerun before closure.",
+          "Update install/configuration/development/architecture/API-if-needed/recovery guides and plan status to describe actually supported SQLite and local PostgreSQL modes. Keep Python HTTP retired, client OS coverage and HTTP/auth contracts intact. Mark cloud compatibility as local evidence only; real Cloud Run/Cloud SQL deployment/IAM/network/cost/client-cutover validation remains deferred to separate authorized hosting work.",
+          "Return the acceptance document and actual prerequisite/PG-07 delivery mapping to the originating coordinator. Continue routine authorized fixes/delivery without repeated owner approval; do not provision anything.",
+          "No hosting, provisioning, billing, DNS/exposure, cloud resources/credentials, production data access/copy, live service changes or runner cutover. Normal repository checks/protections and current required independent exact-final-head review apply; completion is verified merge into main after PG-04, PG-05 and PG-06."
+        ],
+        "dependencies": []
+      }
+    }
+  ]
+}

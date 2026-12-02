@@ -14,30 +14,10 @@ and OS locks, not SQLite queues or publication journals.
 The [implementation map and diagrams](docs/architecture.md) trace current code ownership
 and deployment boundaries. The relay's removal did not remove the HTTP API or Scribe.
 
-The HTTP runtime is the versioned Go server. Python CLI/Captain/writer/reconciler,
-client request models and lifecycle vocabulary, offline server admin and Scribe
-assets remain supported. Server-domain workflows live only in Go.
-See the [runtime decision](docs/python-server-deprecation.md) and
-[release procedure](docs/go-server-release.md).
-Repository defaults are not evidence of live adoption. No setup command rewrites
-existing configuration, tasks, credentials or data. `deploy run` selects
-`--go-binary` before saved `server.go_binary`; a missing verified binary fails visibly.
-Engine selection is removed; the service owner explicitly removes obsolete engine
-fields/arguments before upgrading tooling, preserving the verified package path.
-Rollback uses a verified previous Go package on compatible current data;
-Python HTTP rollback is unsupported. Go opens only an existing supported store;
-`server initialize` exclusively creates a new canonical database under the shared
-service lock without starting an HTTP server or modifying an existing file.
-SQLite stays the default local store; PostgreSQL 17 is the explicit additional
-local backend validated by [PG-07 acceptance](docs/pilots/postgresql-local.md).
-It uses bounded connections, schema-session/write-admission locks and consistent
-snapshots; the [conversion contract](docs/postgresql-conversion.md) defines these invariants. HTTP startup
-never initializes/migrates PostgreSQL or falls back to another backend.
-Offline Python administration explicitly selects the backend. PostgreSQL work
-delegates to a selected SHA-256-verified pinned native admin binary, including
-atomic schema26 import and checked current-data backup/restore to new targets.
-Incomplete restores fence runtime access; original SQLite cannot recover later
-PostgreSQL writes. See the [synthetic rehearsal and recovery boundary](docs/postgresql-conversion.md#pg-04-offline-administration-and-executable-rehearsal).
+The HTTP runtime is the versioned Go server ([runtime decision](docs/python-server-deprecation.md),
+[package selection](docs/configuration.md#http-package-selection), [release](docs/go-server-release.md));
+SQLite is the default store and PostgreSQL 17 an explicit local backend ([contract](server/internal/postgres/README.md),
+[offline recovery](docs/recovery.md#local-postgresql-offline-recovery)).
 
 Operational policy lives in the [worker prompt](phalanx/prompts/worker.md) and
 [Captain prompt](phalanx/prompts/captain.md); this spec defines persisted contracts.
@@ -150,7 +130,7 @@ publication mode, branch and written scope. The current Captain's `shift intake`
 checks structured scope and uses ordinary owner-authenticated `/v1/items` intake with a
 stable source/request idempotency key. Runtime identity and semantic scope are Captain
 checks, not properties authenticated by command arguments or bearer possession.
-See [the workflow and adoption contract](docs/direct-path.md#delegated-coordinating-session-intake)
+See [the workflow](docs/direct-path.md#delegated-coordinating-session-intake)
 and [canonical intake policy](phalanx/prompts/intake.md). No server role, schema or App
 provenance restriction changes; existing-item reconciliation never starts a second execution.
 

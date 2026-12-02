@@ -7,33 +7,32 @@ This implementation map describes shipped code, not proof that a particular inst
 
 **Relay-free does not mean server-free.** The retired relay was the Captain chat
 transport used by the old scheduling loop. The HTTP API and Scribe dashboard
-are still components, now supported by the packaged Go server by default.
+are still components, supported by the packaged Go server.
 The old `captain`, `relay` and `attended*` CLI paths,
 numbered slots, runner-only PR executors and client SQLite journals are retired.
 Historical decisions and pilot
 results referring to them are not instructions for a second execution path.
 
-The [PostgreSQL conversion plan](postgresql-conversion.md) and its
-[dependency-linked intake manifest](postgresql-work-items.json) define the
-implemented storage boundary: default local SQLite alongside explicit local
-PostgreSQL 17. PG-01 extracted typed storage; PG-02 supplied the standalone
-[PostgreSQL schema/admin](../server/internal/postgres/README.md).
-PG-03 added typed PostgreSQL queries, explicit Go runtime selection
-and a bounded, database-serialized transaction engine.
-PG-04 adds verified Python-to-native offline administration, atomic schema26
-import receipts/manifests and checked current-data backup/restore with runtime
-fencing of incomplete restores. These are server-host tools, not runner SQL access.
-PG-05 adds the opt-in PostgreSQL-only container listener, bounded service-owned
-shutdown and [disposable read-only container workflow](../server/containers/README.md).
-[PG-07 evidence](pilots/postgresql-local.md) covers integrated clients,
+**Storage.** The Go server stores state in local SQLite by default or, when
+explicitly selected, a dedicated PostgreSQL 17 database
+([schema and runtime contract](../server/internal/postgres/README.md)). Both
+backends share one typed storage boundary and Go state machine; PostgreSQL adds
+typed queries, a bounded database-serialized transaction engine and an opt-in
+container listener with bounded shutdown
+([container workflow](../server/containers/README.md)). Python offline admin
+delegates PostgreSQL initialize, SQLite import and backup/restore to a verified
+native binary on the server host, never to runners
+([recovery](recovery.md#local-postgresql-offline-recovery)). The
+[local acceptance record](pilots/postgresql-local.md) covers integrated clients,
 two-process concurrency, import and current-state recovery. SQLite ownership
-and supervisor behavior remain intact. Cloud compatibility has only local
+and supervisor behavior are unchanged. Cloud compatibility has only local
 evidence; hosting and installation cutover require separate authority.
+The finished conversion plan is [archived](archive/README.md).
 
 The [native Go server](../server/README.md) implements the public
 HTTP/application/schema26 SQLite families with native Go regression vectors.
 Its [versioned entrypoint and existing launch adapter](go-server-release.md) are the
-repository default, not proof of any installation's live engine/revision.
+supported launch path, not proof of any installation's live package/revision.
 Python clients, reconciler, offline admin, request models, lifecycle vocabulary
 and the canonical SQLite schema remain supported; see the
 [runtime decision](python-server-deprecation.md). The retired Python server-domain
@@ -50,10 +49,11 @@ remain separate from exact-head review, required CI and installation adoption.
 | `server/internal/contract` | Native JSON/presence/default/model validation, RFC3339 timestamps, loc/msg issues and historical receipt digest canonicalization |
 | `server/internal/application` | Authoritative atomic workflows, writer/capacity continuation, reconciliation, usage, scouting, pickup/flags/operator projection and existing finalization/refresh jobs |
 | `server/internal/storage` | Backend-neutral typed records, `Store` transaction callbacks, `Tx` persistence operations, operator filter values and storage errors; no SQL, driver or domain state machine |
-| `server/internal/sqlite` | Default supported local storage: schema26 SQL and operator matching, driver-error translation, connection-local PRAGMAs, admission, rollback and unknown-commit outcomes; no migration or new scheduler |
-| `server/internal/postgres`, `server/cmd/phalanx-postgres` | Local PostgreSQL typed queries, capped runtime connections, pre-BEGIN schema locks, serialized READ COMMITTED writes, repeatable read snapshots and explicit versioned administration |
+| `server/internal/sqlstore` | Shared typed queries, row decoding, operator matching and finalization savepoints; explicit dialect fragments, PostgreSQL bytea/placeholder binding and query-boundary error translation |
+| `server/internal/sqlite` | Default local schema26 storage: driver diagnostics, connection-local PRAGMAs, admission, rollback and unknown-commit outcomes; no migration or new scheduler |
+| `server/internal/postgres`, `server/cmd/phalanx-postgres` | PostgreSQL diagnostics, capped runtime connections, pre-BEGIN schema locks, serialized READ COMMITTED writes, repeatable read snapshots and explicit versioned administration |
 | `server/internal/instancelock` | Database-adjacent sole-instance lock |
-| `server/cmd/phalanx-server`, `server/package.py`, `phalanx/deployment.py` | Versioned server-only binary/assets and explicit existing-supervisor engine selection; no live adoption or client replacement |
+| `server/cmd/phalanx-server`, `server/package.py`, `phalanx/deployment.py` | Versioned Go binary/assets selected through `server.go_binary` or `--go-binary` under the existing supervisor; no live adoption or client replacement |
 | `server/Dockerfile`, `server/containers` | Pinned non-root read-only Linux/amd64 API/admin images and isolated local PostgreSQL Compose/acceptance harness; no deployment or muster mounts |
 | `phalanx/windows_supervisor.py`, `phalanx/windows_task.ps1` | Opt-in same-task foreground Windows Job containment, retained-native-handle exact-task stop and exclusion receipts; no uninstrumented live-tree adoption or task mutation; [operator boundary](windows-api-supervisor.md) |
 | `server/release.py`, `tests/windows_supervisor_rehearsal.py` | Verified Go package regressions and isolated Windows ownership/restart proof; no historical source exports or Python HTTP oracle |
@@ -153,16 +153,21 @@ Application and HTTP code depend on `internal/storage`, not SQLite or
 `database/sql`. `Store.Read`/`Write` invoke a typed `Tx` callback once; the
 transaction retains its snapshot/admission through cleanup. Missing records,
 storage failures, recoverable finalization savepoints and unknown commits cross
-that boundary as storage-owned errors. SQLite translates driver diagnostics at
-each operation, so application decisions never inspect driver types. Historical
-SQLite failure names and HTTP contention messages are retained.
+that boundary as storage-owned errors. Both backends embed the same
+`internal/sqlstore.Tx`. Its query/scan wrappers map missing rows to
+`storage.ErrNotFound` and apply the backend's driver-error classifier before
+application callbacks inspect results. Historical SQLite failure names and HTTP
+contention messages are retained; admission/cleanup and commit uncertainty remain
+backend-owned.
 
 The application still owns filter validation, cursor scope/candidate windows,
 projections and all lifecycle decisions. Optional `storage.OperatorFilter` values
-reach SQLite, which alone constructs parameterized matching SQL, including
-literal text and PR-number search. Records and receipt response bytes cross
-unchanged. This is an extraction, not a PostgreSQL implementation or backend
-selection setting; startup still opens only the existing SQLite store.
+reach the shared SQL layer, which constructs parameterized matching SQL, including
+literal text and PR-number search. Explicit dialect fragments preserve SQLite
+JSON/INTEGER/REAL behavior and PostgreSQL lossless bytea/JSON helpers, ordinals and
+bytewise aggregates. Records and receipt response bytes cross unchanged. Backend
+selection and physical schemas are unchanged; there is no runtime SQL dialect
+emulator or per-backend copy of the typed transaction methods.
 
 ### SQLite contention and request threads
 
@@ -221,6 +226,8 @@ local shorthand, not a separately installed executable.
   The existing inbox/Scribe Needs-you projection exposes it; the owner reply queues that
   same writer's next delivery attempt without a parallel journal or scheduler.
 - `muster status` discovers existing configuration and reads authenticated API status.
+  It and `onboard` add `registries.py`'s informational npm/PyPI/Go reachability probe
+  ([CI fallback](registry-fallback.md)).
   `deploy init` separately creates new-install templates; neither is a process watchdog.
 
 See [installation](install.md), [work items](work-items.md), [writer operations](writer-operations.md)

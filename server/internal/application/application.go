@@ -243,10 +243,30 @@ func (a *App) create(tx storage.Tx, request contract.Intake) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := a.createExecution(tx, itemID, request.RepositoryID, Target(request.Target), PublicationMode(request.PublicationMode), priority, nil); err != nil {
+	executionID, err := a.createExecution(tx, itemID, request.RepositoryID, Target(request.Target), PublicationMode(request.PublicationMode), priority, nil)
+	if err != nil {
 		return nil, err
 	}
-	return inspect(tx, itemID)
+	captains, err := coverageScopes(tx, a.Clock())
+	if err != nil {
+		return nil, err
+	}
+	uncovered := uncoveredRepository(request.RepositoryID, captains)
+	if uncovered {
+		if err := a.parkUncovered(tx, itemID, executionID, request.RepositoryID); err != nil {
+			return nil, err
+		}
+	}
+	result, err := inspect(tx, itemID)
+	if err != nil || !uncovered {
+		return result, err
+	}
+	view, ok := result.(map[string]any)
+	if !ok {
+		return nil, errors.New("Item view is not an object")
+	}
+	view["warnings"] = []string{uncoveredWarning(request.RepositoryID)}
+	return view, nil
 }
 
 func (a *App) createExecution(tx storage.Tx, itemID, repositoryID string, target Target, mode PublicationMode, priority int, previousID *string) (string, error) {

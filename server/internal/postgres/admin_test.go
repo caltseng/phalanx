@@ -154,6 +154,9 @@ func TestPostgresSchemaInventory(t *testing.T) {
 				}
 				want = append(want, column)
 				types[column] = "bytea"
+				if strings.HasSuffix(column, "_json") {
+					types[column] = "text"
+				}
 				if kind == "INTEGER" {
 					types[column] = "bigint"
 				}
@@ -347,16 +350,94 @@ func TestPostgresExclusiveAndTransactionalDDL(t *testing.T) {
 func seedExecution(t *testing.T, db *sql.DB) {
 	t.Helper()
 	exec(t, db, "INSERT INTO phalanx.repositories(id,remote,created_at) VALUES ($1,$2,$3)", []byte("r"), []byte("https://example.invalid/r"), []byte("same"))
-	exec(t, db, "INSERT INTO phalanx.work_items(id,repository_id,request_json,created_at) VALUES ($1,$2,$3,$4)", []byte("i"), []byte("r"), []byte(`{"label":"x\u0000😀"}`), []byte("same"))
+	exec(t, db, "INSERT INTO phalanx.work_items(id,repository_id,request_json,created_at) VALUES ($1,$2,$3,$4)", []byte("i"), []byte("r"), []byte(`{"label":"x 😀"}`), []byte("same"))
 	exec(t, db, `INSERT INTO phalanx.executions(id,item_id,version,state_json,created_at,updated_at,ready_since)
 		VALUES ($1,$2,1,$3,$4,$4,9223372036854775807)`, []byte("e"), []byte("i"), []byte(`{"stage":"development","status":"queued","wait":null,"final_output":null}`), []byte("same"))
+}
+
+func TestJSONTextMigrationPreservesDataAndRejectsIncompatibleProjection(t *testing.T) {
+	for _, nul := range []bool{false, true} {
+		t.Run(fmt.Sprint("nul=", nul), func(t *testing.T) {
+			db, _ := fixture(t)
+			set, err := migrationSet()
+			if err != nil {
+				t.Fatal(err)
+			}
+			tx, err := db.Begin()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			for _, entry := range set[:3] {
+				if _, err := tx.Exec(entry.sql); err != nil {
+					t.Fatal(Diagnostic("initialize old schema", err))
+				}
+			}
+			if _, err := tx.Exec(`CREATE TABLE phalanx.schema_migrations (
+				version bigint PRIMARY KEY, name text NOT NULL, checksum text NOT NULL,
+				applied_at timestamptz NOT NULL DEFAULT clock_timestamp())`); err != nil {
+				t.Fatal(err)
+			}
+			for _, entry := range set[:3] {
+				if _, err := tx.Exec("INSERT INTO phalanx.schema_migrations(version,name,checksum) VALUES($1,$2,$3)",
+					entry.version, entry.name, entry.checksum); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			seedExecution(t, db)
+			request := "{ \"label\" : \"two words\", \"n\" : 1.000e+04 }\n"
+			if nul {
+				request = `{"label":"before\u0000after"}`
+			}
+			exec(t, db, "UPDATE phalanx.work_items SET request_json=$1", []byte(request))
+			// Closed history and an open execution must survive temporary expressions.
+			exec(t, db, `INSERT INTO phalanx.executions(id,item_id,version,state_json,created_at,updated_at)
+				VALUES (phalanx.bytes('old'),phalanx.bytes('i'),1,
+				phalanx.bytes('{"stage":"delivery","status":"completed","final_output":{}}'),
+				phalanx.bytes('old'),phalanx.bytes('old'))`)
+			var token []byte
+			if err := db.QueryRow("SELECT token FROM phalanx.operator_change").Scan(&token); err != nil {
+				t.Fatal(err)
+			}
+			result, err := Admin(context.Background(), db, "migrate")
+			if nul {
+				if err == nil {
+					t.Fatal("incompatible NUL projection silently migrated")
+				}
+				var version int
+				if err := db.QueryRow("SELECT max(version) FROM phalanx.schema_migrations").Scan(&version); err != nil || version != 3 {
+					t.Fatal("failed migration did not roll back", version, err)
+				}
+				return
+			}
+			if err != nil || !result.Compatible {
+				t.Fatal("JSON text migration failed", result, err)
+			}
+			var got, after, label []byte
+			if err := db.QueryRow("SELECT request_json,label FROM phalanx.work_items").Scan(&got, &label); err != nil ||
+				string(got) != request || string(label) != "two words" {
+				t.Fatal("migration changed payload or projection", string(got), string(label), err)
+			}
+			if err := db.QueryRow("SELECT token FROM phalanx.operator_change").Scan(&after); err != nil || !bytes.Equal(token, after) {
+				t.Fatal("migration changed operator token", err)
+			}
+			var remaining int
+			if err := db.QueryRow(`SELECT count(*) FROM pg_proc WHERE pronamespace='phalanx'::regnamespace
+				AND proname IN ('json_bytes','json_raw','json_token_end','json_string_bytes','ascii_lower')`).Scan(&remaining); err != nil || remaining != 0 {
+				t.Fatal("custom parser functions remain", remaining, err)
+			}
+		})
+	}
 }
 
 func TestPostgresLosslessAndProjections(t *testing.T) {
 	db, _ := fixture(t)
 	initialize(t, db)
 	seedExecution(t, db)
-	payload := []byte("{ \"nul\":\"\\u0000\", \"unicode\":\"😀é\", \"n\":1.000e+04, \"null\": null }\n")
+	payload := []byte("{ \"literal\":\"\\\\u0000\", \"unicode\":\"😀é\", \"n\":1.000e+04, \"null\": null }\n")
 	digest := []byte("historical-canonical-digest")
 	exec(t, db, "INSERT INTO phalanx.request_receipts(scope,idempotency_key,request_digest,response_json) VALUES ($1,$2,$3,$4)",
 		[]byte("captain-removal"), []byte("key\x00😀"), digest, payload)
@@ -365,21 +446,21 @@ func TestPostgresLosslessAndProjections(t *testing.T) {
 		!bytes.Equal(got, payload) || !bytes.Equal(gotDigest, digest) {
 		t.Fatalf("receipt changed: %q %v", got, err)
 	}
-	if err := db.QueryRow("SELECT label FROM phalanx.work_items").Scan(&label); err != nil || string(label) != "x\x00😀" {
-		t.Fatalf("NUL label changed: %q %v", label, err)
+	if err := db.QueryRow("SELECT label FROM phalanx.work_items").Scan(&label); err != nil || string(label) != "x 😀" {
+		t.Fatalf("Unicode label changed: %q %v", label, err)
 	}
 	for _, entry := range []struct{ input, want string }{
-		{`"\u0000"`, "\x00"}, {`"\ud83d\ude00"`, "😀"}, {`"a\n\t\\\"/"`, "a\n\t\\\"/"},
+		{`"\ud83d\ude00"`, "😀"}, {`"a\n\t\\\"/"`, "a\n\t\\\"/"},
 		{`"é"`, "é"}, {`null`, ""}, {`1.000e+04`, "1.000e+04"},
 	} {
 		var value []byte
-		if err := db.QueryRow("SELECT phalanx.json_string_bytes($1::json)", entry.input).Scan(&value); err != nil || string(value) != entry.want {
+		if err := db.QueryRow("SELECT phalanx.json_compact($1::json)", entry.input).Scan(&value); err != nil || string(value) != entry.want {
 			t.Fatalf("lossless scalar %s: got %q; error %v", entry.input, value, Diagnostic("decode", err))
 		}
 	}
 	for _, entry := range []struct{ input, path, want string }{
-		{`{"unrelated\u0000":"x","label":"value\u0000"}`, "label", "value\x00"},
-		{`{"label":"first","label":"second"}`, "label", "first"},
+		{`{"label":"two words"}`, "label", "two words"},
+		{`{"label":"first","label":"second"}`, "label", "second"},
 		{`{"ignored":[{"value":"[},\""}],"label":[1,null,{"a":"b"}]}`, "label", `[1,null,{"a":"b"}]`},
 		{`{"label": { "a" : 1, "b" : "\u0061", "space" : " x " }}`, "label", `{"a":1,"b":"\u0061","space":" x "}`},
 		{`{"label":null}`, "label", ""},
@@ -387,7 +468,7 @@ func TestPostgresLosslessAndProjections(t *testing.T) {
 		{`{"label":"\\u0000"}`, "label", `\u0000`},
 	} {
 		var value []byte
-		if err := db.QueryRow("SELECT phalanx.json_bytes($1,$2)", []byte(entry.input), entry.path).Scan(&value); err != nil || string(value) != entry.want {
+		if err := db.QueryRow("SELECT phalanx.json_compact($1::json -> $2::text)", entry.input, entry.path).Scan(&value); err != nil || string(value) != entry.want {
 			t.Fatalf("lossless path: got %q want %q; error %v", value, entry.want, Diagnostic("decode", err))
 		}
 	}
@@ -396,9 +477,9 @@ func TestPostgresLosslessAndProjections(t *testing.T) {
 		t.Fatal(err)
 	}
 	exec(t, db, `UPDATE phalanx.executions SET state_json=$1, updated_at=$2 WHERE id=$3`,
-		[]byte(`{"stage":"publication","status":"running","wait":{"reason":"x\u0000😀"},"final_output":null}`), []byte("later"), []byte("e"))
+		[]byte(`{"stage":"publication","status":"running","wait":{"reason":"x 😀"},"final_output":null}`), []byte("later"), []byte("e"))
 	exec(t, db, `UPDATE phalanx.executions SET state_json=$1, updated_at=$2 WHERE id=$3`,
-		[]byte(`{"stage":"publication","status":"running","wait": { "reason" : "x\u0000😀" },"final_output":null}`), []byte("whitespace-only"), []byte("e"))
+		[]byte(`{"stage":"publication","status":"running","wait": { "reason" : "x 😀" },"final_output":null}`), []byte("whitespace-only"), []byte("e"))
 	var unchangedWait []byte
 	if err := db.QueryRow("SELECT wait_since FROM phalanx.operator_progress").Scan(&unchangedWait); err != nil || string(unchangedWait) != "later" {
 		t.Fatal("JSON whitespace advanced wait progress", Diagnostic("read progress", err))
@@ -461,8 +542,8 @@ func TestPostgresConstraints(t *testing.T) {
 	for _, statement := range []string{
 		`INSERT INTO phalanx.executions(id,item_id,version,state_json,created_at,updated_at)
 			SELECT phalanx.bytes('second'),item_id,version,state_json,created_at,updated_at FROM phalanx.executions`,
-		`UPDATE phalanx.executions SET state_json=phalanx.bytes('{"stage":"done","status":"completed","final_output":null}')`,
-		`UPDATE phalanx.executions SET state_json=phalanx.bytes('{"stage":"done","status":"completed"}')`,
+		`UPDATE phalanx.executions SET state_json='{"stage":"done","status":"completed","final_output":null}'`,
+		`UPDATE phalanx.executions SET state_json='{"stage":"done","status":"completed"}'`,
 		`UPDATE phalanx.executions SET version=0`,
 		`UPDATE phalanx.dispatch_settings SET max_writers=0`,
 		`INSERT INTO phalanx.work_dependencies VALUES (phalanx.bytes('i'),phalanx.bytes('i'),phalanx.bytes('checked_in'))`,

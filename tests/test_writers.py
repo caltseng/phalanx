@@ -2,10 +2,8 @@ from argparse import ArgumentParser, Namespace
 from datetime import UTC, datetime, timedelta
 from concurrent.futures import ThreadPoolExecutor
 import json
-from pathlib import Path
 from secrets import token_urlsafe
 import subprocess
-from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -17,7 +15,8 @@ from phalanx.store import connect, initialize, write_transaction
 from phalanx.transitions import item_branch
 
 from cli_runner import run_cli
-from test_bootstrap import OWNER, RUNNER, ServerFixture, digest, encode
+from test_bootstrap import OWNER, RUNNER, SharedServerFixture, digest, encode
+from writer_fixture import WriterFixture
 
 
 STAGES = ["report_drafting", "report_review", "report_storage"]
@@ -25,13 +24,9 @@ HEAD, OTHER, BASE, MERGE = "a" * 40, "b" * 40, "c" * 40, "d" * 40
 PR_URL = "https://github.com/e/r/pull/7"
 
 
-class WriterTest(ServerFixture, unittest.TestCase):
+class WriterTest(WriterFixture, SharedServerFixture, unittest.TestCase):
     def setUp(self):
-        temporary = TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.path = Path(temporary.name) / "queue.sqlite3"
-        initialize(self.path)
-        self.start_server(self.path)
+        super().setUp()
         self.assertEqual(self.request("/v1/repositories", OWNER, {"id": "repo", "remote": "https://github.com/e/r.git"})[0], 200)
         self.captain = self.ok("/v1/captains", RUNNER, {
             "session_ref": "chat-1", "charter_revision": "c1",
@@ -52,17 +47,12 @@ class WriterTest(ServerFixture, unittest.TestCase):
 
     def register(self, item_id, execution_id, *, token=None, nonce=None, captain=None, code=200, **fields):
         token = token or token_urlsafe(32)
-        body = {"expected_version": self.version(item_id), "captain_id": captain or self.captain["id"],
-                "runtime": "any-runtime", "nonce": nonce or token_urlsafe(16),
-                "token_digest": digest(token), **fields}
+        body = self.registration(
+            {"version": self.version(item_id)}, token, **{
+                "captain_id": captain or self.captain["id"], "runtime": "any-runtime",
+                "nonce": nonce or token_urlsafe(16), **fields})
         response = self.ok(f"/v1/items/{item_id}/executions/{execution_id}/writer", RUNNER, body, code)
         return response, token, body
-
-    def submit(self, token, binding, **fields):
-        state = binding["state"]
-        body = {"attempt_id": binding["writer"]["attempt_id"], "stage": state["stage"],
-                "expected_version": binding["version"], "outcome": "succeeded", **fields}
-        return self.ok(f"/v1/items/{binding['item_id']}/executions/{binding['id']}/result", token, body)
 
     def test_result_receipt_fingerprints_complete_validated_body_and_writer(self):
         item_id, execution_id = self.item()
@@ -1108,6 +1098,31 @@ class WriterTest(ServerFixture, unittest.TestCase):
         self.assertIsNone(waiting["writer"]["attempt_id"])
         self.assertEqual(self.ok(f"/v1/items/{delivery['item_id']}", OWNER)["acceptance_criteria"],
                          ["Explicit hard resource contract: peak memory <= 1 GiB"])
+
+    def test_uncovered_repository_work_is_surfaced_in_owner_inbox(self):
+        self.assertEqual(self.request("/v1/repositories", OWNER, {"id": "other", "remote": "https://github.com/e/o.git"})[0], 200)
+        captain = f"/v1/captains/{self.captain['id']}"
+        beat = {"charter_revision": "c1", "wake_count": 1, "state": "active"}
+        covered = self.ok("/v1/items", OWNER, {"repository_id": "repo", "goal": "Covered"}, 201)
+        self.assertNotIn("warnings", covered)
+        self.assertEqual(covered["execution"]["state"]["status"], "queued")
+        filed = self.ok("/v1/items", OWNER, {"repository_id": "other", "goal": "Uncovered"}, 201)
+        self.assertIn("outside every live Captain's charter scope", filed["warnings"][0])
+        self.assertEqual(filed["execution"]["state"]["status"], "waiting_for_input")
+        inbox = self.ok("/v1/owner/inbox", OWNER)
+        self.assertEqual([entry["item_id"] for entry in inbox], [filed["id"]])
+        self.assertIn("Extend a Captain charter", inbox[0]["question"]["prompt"])
+        self.assertEqual(inbox[0]["wait"]["trigger"], "owner reply")
+        route = f"/v1/items/{filed['id']}/executions/{filed['execution']['id']}"
+        self.ok(route + "/reply", OWNER, {"expected_version": filed["execution"]["version"], "answer": "Extending"},
+                headers={"Idempotency-Key": "coverage-reply"})
+        self.assertEqual(self.ok("/v1/owner/inbox", OWNER), [])
+        self.ok(captain, RUNNER, {**beat, "pickup": {"repositories": {"repo": None, "other": None}}}, method="PUT")
+        self.assertEqual(self.ok("/v1/owner/inbox", OWNER), [])
+        self.ok(captain, RUNNER, {**beat, "wake_count": 2, "pickup": {"repositories": {"repo": None}}}, method="PUT")
+        inbox = self.ok("/v1/owner/inbox", OWNER)
+        self.assertEqual([entry["item_id"] for entry in inbox], [filed["id"]])
+        self.assertEqual(self.ok(f"/v1/items/{covered['id']}", OWNER)["execution"]["state"]["status"], "queued")
 
     def test_attempt_free_question_cannot_bypass_attempt_stage_version_or_stop_fences(self):
         publication, token = self.publish("checked_in")

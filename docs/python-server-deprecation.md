@@ -2,8 +2,9 @@
 
 The packaged Go server is the only supported HTTP runtime. Python CLI,
 Captain/writer clients, reconciler, client request models, offline server admin
-and Scribe assets remain supported. Explicit Python HTTP selections fail;
-there is no automatic fallback or configuration rewrite.
+and Scribe assets remain supported. Select the verified executable through
+`server.go_binary` or `--go-binary`; there is no automatic fallback or
+configuration rewrite.
 
 The retired Python server-domain modules and state machine are removed, not a
 test oracle or an offline workflow API. `phalanx/transitions.py` retains only

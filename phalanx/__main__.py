@@ -120,13 +120,16 @@ def _run_server(args):
 
 def _run_onboard(args):
     from .onboarding import onboard
-    return onboard(
+    from .registries import check_registries
+    result = onboard(
         args.config, args.state, args.repository, remote=args.remote, checkout=args.checkout,
         base_branch=args.base_branch, project_id=args.project_id, host_id=args.host_id,
         owner_token=os.environ.get("PHALANX_OWNER_TOKEN"),
         runner_token=os.environ.get("PHALANX_RUNNER_TOKEN"),
         github_token=os.environ.get("PHALANX_GITHUB_TOKEN"),
     )
+    # Informational: unreachable registries never make onboarding incomplete.
+    return {**result, "registries": check_registries()}
 
 
 OWNER_COMMANDS = ("register", "intake", "ingest-issue", "inbox", "reply", "cancel", "inspect")

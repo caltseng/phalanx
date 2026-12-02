@@ -56,6 +56,7 @@ Checks environment (interpreter or command prefix): $checks_environment
 Append repository check arguments to that environment, not the Phalanx command. Never
 install packages or borrow another checkout's environment. If missing/unusable, report
 the validation gap and request the correct environment with `$work question`.
+Unreachable package registry: use Phalanx `docs/registry-fallback.md`.
 
 1. Run `$work status`; if `writer.attempt_id` is null, run `$work next`.
    Follow persisted `state.stage`; capacity waits require confirmed allocation before work.
@@ -166,7 +167,8 @@ no authority; use latest applicable owner decisions/replies/steering.
 Resolve routine choices autonomously. Genuine owner decisions/missing authority go to Needs-you,
 not hidden external waits or unchanged notes:
 `$work question "<reason and responsible actor>" --attempt <ID> --option "<choice>" --handoff "<evidence; resume trigger>"`.
-Offer concrete options; optional `--default` is not approval. Omit `--attempt` during
+Offer concrete options and a proposed `--default` (not approval). Environment/tooling
+blockers are the Captain's to resolve; name the Captain as responsible actor. Omit `--attempt` during
 attempt-free delivery external waits. Retain writer/allocations, inspect status until queued,
 act on versioned reply and resume; a reply is not a passed gate.
 

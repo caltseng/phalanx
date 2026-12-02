@@ -67,10 +67,8 @@ HTTP framing, connection handling and header limits use Go's `net/http` defaults
 with a 10-second request-header timeout and a 5-second keep-alive idle timeout.
 Routes match their documented paths exactly; alternate trailing-slash paths
 return 404 rather than redirecting. Request bodies are decoded as JSON without
-echoing non-JSON input, and header values are not transcoded to Latin-1.
-Application responses use native typed values and are encoded once. Keyed
-mutations store those encoded bytes and replay them verbatim, including receipts
-created by earlier versions; request-digest canonicalization remains unchanged.
+echoing non-JSON input. Application responses use native typed values and are
+encoded once. Keyed mutations store those encoded bytes and replay them verbatim.
 
 ## Local PostgreSQL
 
@@ -88,19 +86,21 @@ local database lock is acquired; independent API processes serialize mutations
 with a PostgreSQL advisory transaction lock. One bounded pool serves all reads,
 writes, health and jobs. Acquisition is bounded by four seconds and lock waits
 by two seconds. Reads are read-only repeatable snapshots; writes are READ
-COMMITTED and acquire global admission before domain reads. Schema compatibility
-is rechecked inside every transaction under a pre-BEGIN shared session lock.
+COMMITTED and acquire global admission before domain reads. The PostgreSQL 17
+and UTF8 server check runs once at open. Schema compatibility and the restore
+fence are rechecked in one query inside every transaction under a pre-BEGIN
+shared session lock, so a read issues at most five statements.
 Connections with uncertain COMMIT/rollback/unlock are discarded.
 
 The admin command does not start HTTP or replace canonical Python SQLite
 administration. Python offline admin explicitly selects the backend and verifies
 the selected native admin executable's SHA-256 and pinned build identity.
-See the [disposable import/recovery procedure](../docs/postgresql-conversion.md#pg-04-offline-administration-and-executable-rehearsal).
-The [PG-05 disposable container workflow](containers/README.md) provides pinned
+See the [import/recovery procedure](../docs/recovery.md#local-postgresql-offline-recovery).
+The [disposable container workflow](containers/README.md) provides pinned
 non-root read-only Linux/amd64 images, explicit migration, isolated Compose and
 PowerShell/POSIX clean-start instructions. Container-only SIGTERM admission/drain
 and PostgreSQL deadlines are documented there; the default local lifecycle is
-unchanged. The [PG-07 local pilot](../docs/pilots/postgresql-local.md) records
+unchanged. The [local PostgreSQL pilot](../docs/pilots/postgresql-local.md) records
 integrated acceptance and the untested hosting boundary.
 No supervisor, runner, live store or service is changed by selecting
 PostgreSQL in a disposable test process.
@@ -112,6 +112,8 @@ Follow [repository instructions](../AGENTS.md) and
 Use the repository's prepared checks environment, not another checkout or a
 replacement toolchain. Go and dependencies are pinned in [go.mod](go.mod) and
 [go.sum](go.sum); `GOTOOLCHAIN=local` prevents implicit compiler replacement.
+`golang.org/x/sys` is replaced by a [patched copy](third_party/README.md) that fixes
+a Windows argument-lifetime crash; its tests check it against the upstream release.
 From `server`, append the appropriate commands to that environment:
 
 ```text
@@ -145,9 +147,8 @@ bodies, preserving path/header/body issue ordering. Contract text validators
 reference package-scoped compiled patterns with their original public spelling.
 
 Application/HTTP code uses only the typed storage contract, never SQL or driver
-errors. SQLite retains its existing schema, ownership, admission and connection
-behavior. PostgreSQL runtime/query acceptance and remaining support work follow
-[the conversion plan](../docs/postgresql-conversion.md).
+errors. PostgreSQL invariants are in its
+[schema and runtime contract](internal/postgres/README.md).
 
 Keep provider calls and native-session work outside database transactions.
 Preserve authorization, receipt bytes, unknown-commit reporting and ownership

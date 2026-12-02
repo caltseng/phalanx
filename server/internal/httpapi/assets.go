@@ -15,11 +15,6 @@ const scribeCSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-
 	"connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
 
 func (h *Handler) serveAsset(w http.ResponseWriter, r *http.Request, shell bool) {
-	if r.Method != "GET" && r.Method != "HEAD" {
-		w.Header().Set("Allow", "GET, HEAD")
-		writeJSON(w, 405, map[string]any{"detail": "Method Not Allowed"})
-		return
-	}
 	name := "operator-board.html"
 	if !shell {
 		name = strings.TrimPrefix(r.URL.Path, "/operator/assets/")

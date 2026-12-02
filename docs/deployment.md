@@ -83,7 +83,7 @@ Generated files contain no credentials, database or live state:
 
 | File | Configure before use |
 | --- | --- |
-| `deployment.json` | Absolute environment/client/scratch paths, host/port and new default `engine: "go"`; set `server.go_binary` to the verified package's absolute binary. |
+| `deployment.json` | Absolute environment/client/scratch paths and server host/port; set `server.go_binary` to the verified Go package's absolute binary. |
 | `private.env.example` | Copy privately to `private.env`; supply owner/runner/GitHub tokens. Restrict to the service account (POSIX mode 600 or a private Windows ACL). The new directory requests POSIX mode 700; Windows permissions need owner verification. |
 | `shift.json`, `charter.toml`, `reconciler.json` | Runtime/workspace, repository mappings, goal and stable reconciler ID. See [Captain configuration and charter](direct-path.md#run-a-captain-on-the-direct-path). |
 
@@ -186,10 +186,9 @@ Existing homes, explicit `captain.json` and service/worktree/session paths remai
 **Never run `deploy init` on a live home, rename it, change its locator or relocate its
 database to adopt a spelling.** Existing absolute database paths remain unchanged.
 
-Before upgrading a Python launch, its owner must complete Go rehearsal and explicitly
-configure the verified package, or retain the separate known-good installation.
-Current Python selections fail with migration guidance; no live config/task rewrite occurs.
-Keep historical packages and current-data rollback evidence.
+Before upgrading, the service owner completes the Go package rehearsal and explicitly
+configures `server.go_binary` or `--go-binary`; no live config/task rewrite occurs.
+Retain a verified previous Go package and current-data rollback evidence.
 
 Reference existing paths without copying private values:
 

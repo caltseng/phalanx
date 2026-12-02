@@ -1,7 +1,5 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 import unittest
 from urllib.error import HTTPError
@@ -10,7 +8,7 @@ from urllib.request import Request, urlopen
 from phalanx.store import connect, write_transaction
 
 from cli_runner import run_cli
-from test_bootstrap import OWNER, RUNNER, ServerFixture, claim_stage, digest, encode
+from test_bootstrap import OWNER, RUNNER, SharedServerFixture, claim_stage, digest, encode
 from timing import WAIT_SECONDS
 
 
@@ -18,12 +16,9 @@ LEASE = "x" * 32
 REMOTE = "https://github.com/example/project.git"
 
 
-class IntakeTest(ServerFixture, unittest.TestCase):
+class IntakeTest(SharedServerFixture, unittest.TestCase):
     def setUp(self):
-        temporary = TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.path = Path(temporary.name) / "queue.sqlite3"
-        self.server = self.start_server(self.path)
+        super().setUp()
 
     def submit(self, path, body, *, token=OWNER, key=None):
         headers = {}

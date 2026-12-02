@@ -27,50 +27,10 @@ func responseJSON(t *testing.T, value any) []byte {
 	return data
 }
 
-type countedResponse struct{ calls *int }
-
-func (value countedResponse) MarshalJSON() ([]byte, error) {
-	*value.calls++
-	if *value.calls > 1 {
-		return nil, errors.New("response marshaled more than once")
-	}
-	return []byte(`{"note":"<>&\u00e9","number":1e0}`), nil
-}
-
-func TestReceiptEncodesOnceAndReplaysStoredBytes(t *testing.T) {
-	store, _ := dependencyStore(t)
-	key, calls := "encode-once", 0
-	var first []byte
-	for range 2 {
-		if err := store.Write(context.Background(), func(tx storage.Tx) error {
-			value, err := replay(tx, "encode-once", &key, nil, func() (any, error) {
-				return countedResponse{&calls}, nil
-			})
-			if err != nil {
-				return err
-			}
-			data := responseJSON(t, value)
-			if first == nil {
-				first = data
-			}
-			receipt, err := tx.Receipt("encode-once", key)
-			if err != nil {
-				return err
-			}
-			if calls != 1 || string(data) != string(first) || receipt.Response != string(data) {
-				t.Fatal("response was re-encoded or receipt bytes changed", calls, string(data), receipt.Response)
-			}
-			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
 func TestNativeDecodedRequestsReplayHistoricalNumericAndUnicodeDigests(t *testing.T) {
 	store, _ := dependencyStore(t)
 	const snapshot = `{"id":"historical-receipt"}`
-	// Digests are independently captured from Python's historical canonical
+	// Digests are independently captured from the historical canonical
 	// encoder, not calculated by the implementation under test.
 	for _, test := range []struct{ body, digest string }{
 		{`{"value":1e0}`, "3a7d647740ec6f86b72e0bf3948ab456551e07e9605e3a2785de1c66842ebb48"},

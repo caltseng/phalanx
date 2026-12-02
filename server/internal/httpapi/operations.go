@@ -12,9 +12,9 @@ func (h *Handler) serveOperatorRead(w http.ResponseWriter, r *http.Request, q *r
 	var err error
 	var request contract.OperatorQuery
 	var issues []contract.Issue
-	if q.route.operation == opOperatorList {
+	if q.route.name == "operatorList" {
 		request, issues = contract.ValidateOperatorQuery(r.URL.Query())
-	} else if q.route.operation == opOperatorGroup || q.route.operation == opOperatorTimeline {
+	} else if q.route.name == "operatorGroup" || q.route.name == "operatorTimeline" {
 		request, issues = contract.ValidateOperatorPage(r.URL.Query())
 	}
 	issues = append(q.pathIssues, issues...)
@@ -24,16 +24,16 @@ func (h *Handler) serveOperatorRead(w http.ResponseWriter, r *http.Request, q *r
 	}
 	condition := application.ConditionalRead{Path: r.URL.Path, Query: r.URL.RawQuery, IfNoneMatch: r.Header.Get("If-None-Match")}
 	var response application.OperatorResponse
-	switch q.route.operation {
-	case opOperatorList:
+	switch q.route.name {
+	case "operatorList":
 		response, err = h.App.OperatorList(q.ctx, request, condition)
-	case opOperatorOverview:
+	case "operatorOverview":
 		response, err = h.App.OperatorOverview(q.ctx, condition)
-	case opOperatorItem:
+	case "operatorItem":
 		response, err = h.App.OperatorItem(q.ctx, q.route.itemID, condition)
-	case opOperatorGroup:
+	case "operatorGroup":
 		response, err = h.App.OperatorGroup(q.ctx, q.route.label, request, condition)
-	case opOperatorTimeline:
+	case "operatorTimeline":
 		result, err = h.App.OperatorTimeline(q.ctx, q.route.executionID, request)
 	}
 	if err != nil {
@@ -48,7 +48,7 @@ func (h *Handler) serveOperatorRead(w http.ResponseWriter, r *http.Request, q *r
 		w.WriteHeader(304)
 		return
 	}
-	if q.route.operation != opOperatorTimeline {
+	if q.route.name != "operatorTimeline" {
 		result = response.Body
 	}
 	writeJSONValue(w, 200, result, true)
@@ -72,7 +72,7 @@ func (h *Handler) serveWriterCurrent(w http.ResponseWriter, r *http.Request, q *
 func (h *Handler) serveFlagMutation(w http.ResponseWriter, r *http.Request, q *requestState) {
 	var result any
 	var err error
-	if q.route.operation == opFlagWrite {
+	if q.route.name == "flagWrite" {
 		request, issues := contract.ValidateFlag(q.input, q.keys)
 		if len(issues) > 0 {
 			writeValidationError(w, issues)
@@ -94,34 +94,34 @@ func (h *Handler) serveScout(w http.ResponseWriter, r *http.Request, q *requestS
 	var result any
 	var err error
 	var issues []contract.Issue
-	switch q.route.operation {
-	case opScoutStatus:
+	switch q.route.name {
+	case "scoutStatus":
 		result, err = h.App.ScoutStatus(q.ctx)
-	case opScoutSettings:
+	case "scoutSettings":
 		request, bodyIssues := contract.ValidateScoutSettings(q.input, q.keys)
 		issues = append(q.pathIssues, bodyIssues...)
 		if len(issues) == 0 {
 			result, err = h.App.ConfigureScout(q.ctx, request)
 		}
-	case opScoutClaim:
+	case "scoutClaim":
 		request, bodyIssues := contract.ValidateScoutClaim(q.input, q.keys)
 		issues = append(q.pathIssues, bodyIssues...)
 		if len(issues) == 0 {
 			result, err = h.App.ClaimScout(q.ctx, request)
 		}
-	case opScoutPage:
+	case "scoutPage":
 		request, bodyIssues := contract.ValidateScoutPage(q.input, q.keys)
 		issues = append(q.pathIssues, bodyIssues...)
 		if len(issues) == 0 {
 			result, err = h.App.ScoutPage(q.ctx, q.route.passID, request)
 		}
-	case opScoutFailure:
+	case "scoutFailure":
 		request, bodyIssues := contract.ValidateScoutFailure(q.input, q.keys)
 		issues = append(q.pathIssues, bodyIssues...)
 		if len(issues) == 0 {
 			result, err = h.App.ScoutFailure(q.ctx, q.route.passID, request)
 		}
-	case opScoutDecision:
+	case "scoutDecision":
 		request, bodyIssues := contract.ValidateScoutDecision(q.input, q.keys)
 		issues = append(q.pathIssues, bodyIssues...)
 		if len(issues) == 0 {
@@ -139,7 +139,7 @@ func (h *Handler) serveUsage(w http.ResponseWriter, r *http.Request, q *requestS
 	var result any
 	var err error
 	var issues []contract.Issue
-	if q.route.operation == opWriterUsage {
+	if q.route.name == "writerUsage" {
 		request, bodyIssues := contract.ValidateUsageSnapshot(q.input, q.keys, h.App.Clock())
 		issues = append(q.pathIssues, bodyIssues...)
 		if len(issues) == 0 {
@@ -163,20 +163,20 @@ func (h *Handler) serveReconciliation(w http.ResponseWriter, r *http.Request, q 
 	var result any
 	var err error
 	var issues []contract.Issue
-	switch q.route.operation {
-	case opGithubObservation:
+	switch q.route.name {
+	case "githubObservation":
 		request, bodyIssues := contract.ValidateObservation(q.input, q.keys)
 		issues = append(q.pathIssues, bodyIssues...)
 		if len(issues) == 0 {
 			result, err = h.App.RecordObservation(q.ctx, q.route.itemID, q.route.executionID, request)
 		}
-	case opLocalChecks:
+	case "localChecks":
 		request, bodyIssues := contract.ValidateLocalChecks(q.input, q.keys)
 		issues = append(q.pathIssues, bodyIssues...)
 		if len(issues) == 0 {
 			result, err = h.App.RecordLocalChecks(q.ctx, q.route.itemID, q.route.executionID, request)
 		}
-	case opReconcilerHeartbeat:
+	case "reconcilerHeartbeat":
 		var request *contract.ReconcilerHeartbeat
 		issues = q.pathIssues
 		if q.input != nil {
@@ -187,7 +187,7 @@ func (h *Handler) serveReconciliation(w http.ResponseWriter, r *http.Request, q 
 		if len(issues) == 0 {
 			result, err = h.App.ReconcilerHeartbeat(q.ctx, q.route.runnerID, request)
 		}
-	case opReconcilerRetire:
+	case "reconcilerRetire":
 		result, err = h.App.RetireReconciler(q.ctx, q.route.runnerID)
 	}
 	if len(issues) > 0 {
@@ -224,7 +224,7 @@ func (h *Handler) serveCaptains(w http.ResponseWriter, r *http.Request, q *reque
 		writeValidationError(w, issues)
 		return
 	}
-	if q.route.operation == opCaptainRegister || q.route.operation == opCaptainAction {
+	if q.route.name == "captainRegister" || q.route.name == "captainAction" {
 		status = 201
 	}
 	h.respond(w, status, result, err)
@@ -254,7 +254,7 @@ func (h *Handler) serveSteering(w http.ResponseWriter, r *http.Request, q *reque
 	var result any
 	var err error
 	issues := q.pathIssues
-	if q.route.operation == opSteer {
+	if q.route.name == "steer" {
 		request, bodyIssues := contract.ValidateSteering(q.input, q.keys)
 		issues = append(issues, bodyIssues...)
 		if len(issues) > 0 {
@@ -375,7 +375,7 @@ func (h *Handler) serveStopRequest(w http.ResponseWriter, r *http.Request, q *re
 	var result any
 	var err error
 	issues := q.pathIssues
-	if q.route.operation == opRetryFinalization {
+	if q.route.name == "retryFinalization" {
 		request, bodyIssues := contract.ValidateVersioned(q.input, q.keys)
 		issues = append(issues, bodyIssues...)
 		if len(issues) > 0 {
@@ -391,7 +391,7 @@ func (h *Handler) serveStopRequest(w http.ResponseWriter, r *http.Request, q *re
 			return
 		}
 		event := application.Cancel
-		if q.route.operation == opCloseFailure {
+		if q.route.name == "closeFailure" {
 			event = application.CloseFailure
 		}
 		result, err = h.App.RequestStop(q.ctx, q.route.itemID, q.route.executionID, request, event, q.key)

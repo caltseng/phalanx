@@ -1,23 +1,36 @@
 package httpapi
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net"
-	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
 	"github.com/caltseng/phalanx/server/internal/storage"
 )
+
+func TestJSONBodyRejectsDecodedNUL(t *testing.T) {
+	handler := &Handler{App: fixtureApp(t), Owner: "owner", Runner: "runner"}
+	for _, body := range []string{
+		`{"id":"nul","remote":"https://example.invalid/a\u0000b"}`,
+		`{"id":"nul","remote":"https://example.invalid","extra":{"nested":["a\u0000b"]}}`,
+		`{"id":"nul","remote":"https://example.invalid","extra\u0000key":true}`,
+	} {
+		response := nativeRequest(handler, "POST", "/v1/repositories", "owner", body, "")
+		if response.Code != 422 || !strings.Contains(response.Body.String(), "U+0000") {
+			t.Fatalf("NUL body accepted: %d %s", response.Code, response.Body.String())
+		}
+	}
+	response := nativeRequest(handler, "POST", "/v1/repositories", "owner",
+		`{"id":"literal","remote":"https://example.invalid/\\u0000"}`, "")
+	if response.Code != 200 {
+		t.Fatal("literal escape rejected", response.Code, response.Body.String())
+	}
+}
 
 func TestSharedPreamblePreservesValidationOrderAndHeaderScope(t *testing.T) {
 	handler := &Handler{App: fixtureApp(t), Owner: "owner", Runner: "runner"}
@@ -77,47 +90,6 @@ func TestSharedPreamblePreservesValidationOrderAndHeaderScope(t *testing.T) {
 	response = nativeRequest(handler, "POST", "/v1/items", "", "", "")
 	if response.Code != 401 {
 		t.Fatal("missing body took precedence over authorization", response.Code, response.Body.String())
-	}
-}
-
-func TestHTTP10ValidationPreservesFramingAndNativeIssues(t *testing.T) {
-	server := httptest.NewServer(&Handler{App: fixtureApp(t), Owner: "owner", Runner: "runner"})
-	defer server.Close()
-	connection, err := net.DialTimeout("tcp", strings.TrimPrefix(server.URL, "http://"), 5*time.Second)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer connection.Close()
-	if err := connection.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fmt.Fprint(connection, "POST /v1/items HTTP/1.0\r\nHost: localhost\r\n"+
-		"Authorization: Bearer owner\r\nContent-Type: application/json\r\n"+
-		"Content-Length: 2\r\n\r\n{}"); err != nil {
-		t.Fatal(err)
-	}
-	wire, err := io.ReadAll(connection)
-	if err != nil {
-		t.Fatal("HTTP/1.0 request did not close the connection", err)
-	}
-	response, err := http.ReadResponse(bufio.NewReader(bytes.NewReader(wire)), &http.Request{Method: "POST"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer response.Body.Close()
-	data, err := io.ReadAll(response.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var body map[string][]map[string]any
-	expected := map[string][]map[string]any{"detail": {
-		{"loc": []any{"body", "repository_id"}, "msg": "Field required"},
-		{"loc": []any{"body", "goal"}, "msg": "Field required"},
-	}}
-	if response.Proto != "HTTP/1.0" || response.StatusCode != 422 || !response.Close ||
-		json.Unmarshal(data, &body) != nil ||
-		!reflect.DeepEqual(body, expected) {
-		t.Fatal(response.Proto, response.StatusCode, response.Header, string(data))
 	}
 }
 

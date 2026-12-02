@@ -14,6 +14,8 @@ go mod verify
 go build -trimpath -buildvcs=false -ldflags "-X main.revision=<full-revision>" -o <outside-checkout>\phalanx-server.exe ./cmd/phalanx-server
 ```
 
+`go mod verify` skips the [patched `golang.org/x/sys` copy](../server/third_party/README.md);
+`go test ./internal/syscallsafety` checks it against the upstream release.
 Repeat the build outside the checkout and compare SHA-256. From the repository
 root, append to the prepared Python checks prefix:
 
@@ -57,8 +59,7 @@ See [required CI coverage](development.md#native-go-server).
    ```
 
    `--go-binary` overrides saved `server.go_binary`, without rewriting config.
-   Remove obsolete `server.engine`/`--engine` selections explicitly before upgrading
-   the tooling. Go requires an existing regular schema26/application-identified
+   Go requires an existing regular schema26/application-identified
    DELETE-journal database; it never initializes or migrates it.
    `--initialize-database` is forbidden for Go. See [server settings](../server/README.md#operate).
 5. Verify one intended API, owner/runner/current-writer continuity, versions,
@@ -78,6 +79,6 @@ select the verified previous Go executable and sibling assets with the same URL,
 credentials, configuration and compatible **current** database. Verify candidate
 writes, replay, bindings/jobs/reports, roles and reconciler continuity before resuming.
 Never restore a pre-upgrade snapshot over accepted writes, downgrade/drop schema,
-rehash/rekey, run two authoritative servers or fall back to Python. If the previous
+rehash/rekey or run two authoritative servers. If the previous
 package cannot use evolved current data, leave the affected API safely stopped and
 escalate the precise recovery decision with preserved evidence.

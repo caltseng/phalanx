@@ -19,7 +19,9 @@ dependencies on every pull request and push to `main`: Windows/Python 3.12 (thre
 shards), Linux/Python 3.14 (two), and macOS/Python 3.14 (two). Each shard builds
 the native Go HTTP fixture. One standalone envelope probe also uses the real Go
 executable. The platform and envelope jobs use one shared setup action and build
-the server once, reusing that executable for their checks. Native Go foundation checks run on all three
+the server once, reusing that executable for their checks; jobs that do not use it
+(Unix foundation, container lifecycle, PostgreSQL acceptance, which builds its own)
+skip that build. The workflow declares the pinned Go environment once. Native Go foundation checks run on all three
 platforms, with one Go test invocation per job (including `-race` on Unix).
 The separate runtime-safety job exercises Windows packaging and isolated Task
 Scheduler ownership. It compares its build with the Windows foundation artifact
@@ -55,7 +57,7 @@ barriers. A loopback PostgreSQL wire proxy drops an actual receipt transaction's
 COMMIT acknowledgement; the request must report unknown and reconcile with its
 original key. PostgreSQL itself is restarted on the same evolved database.
 Finalization/refresh progress is observed through SQL with no incoming HTTP traffic.
-PG-07 extends this set with unchanged CLI/Captain/scoped-work/reconciler flows,
+Local acceptance extends this set with unchanged CLI/Captain/scoped-work/reconciler flows,
 source/tool identities and persistent import/backup manifests. The
 [acceptance matrix](pilots/postgresql-local.md) distinguishes local Windows,
 Linux-container CI and deferred hosting. Missing required tools/tests never pass.
@@ -78,9 +80,20 @@ so urllib and unchanged CLI subprocesses exercise HTTP, authentication and backg
 tasks. Fixtures create synthetic stores with retained offline schema helpers; Go never
 initializes a missing store. Every start owns a separate process group and stops/drains
 that exact process before cleanup. Restart tests reuse the same evolved database.
+`SharedServerFixture` keeps one Go process per class and restores a pristine SQLite
+snapshot in place before each test, including schema changes. Keeping the same file
+preserves the server's pooled connections. Tests that exercise process restart or
+different startup settings still restart explicitly; standalone lifecycle fixtures
+use `ServerFixture`. Shared class cleanup drains every owned process before removing
+its database. Git workspace tests copy an immutable class-scoped repository into each
+test's temporary directory rather than initializing and committing it repeatedly.
 Shared Git and HTTP fixtures live in `tests/test_bootstrap.py`. Register temporary
 directories with `self.enterContext(TemporaryDirectory())` before starting a server
 so fixture cleanup stops the server before deleting its database.
+`ServerFixture.request(..., raw=True)` retains response bytes for exact receipt/report
+comparisons; `url` selects a specific process without changing fixture state.
+`tests/postgres_fixture.py` owns disposable PostgreSQL database setup/cleanup and SQL,
+and `tests/writer_fixture.py` shares writer registration and result submission.
 
 CLI behavior tests use `tests/cli_runner.py` to call the real entry point in process,
 capturing stdout, stderr and the exit code while restoring arguments, environment and
@@ -158,22 +171,11 @@ Native replacement coverage is maintained in executable Go tests, not only an in
 | Reconciliation and transactional delivery/replay | `application.TestObservationAndDeliveryRollbackTogetherThenReplay`, `TestObservationStoragePreservesCanonicalPayload` |
 | Scribe asset bytes, CSP, conditional reads, ranges and traversal | `httpapi.TestScribeAssetsServeRepositoryBytesAndSafeBoundaries` |
 
-Original Python HTTP assertions run against the production Go binary through a
-startup/teardown adapter; retain exact selected IDs/exclusions and complete typed state.
-Python monkeypatch/clock/SQL-spy tests remain Python reference tests, not claimed Go
-coverage. Keep auth, writer CLI, muster and reconciler tests even after HTTP deprecation.
-`test_deployment.py` covers default/saved/explicit engine precedence, no fallback,
-unmodified configuration, removed-Python refusals and actual Go single ownership. `test_server_admin.py`
+`tests/test_deployment.py` covers saved/explicit Go binary paths, missing-package
+refusal, unmodified configuration and actual Go single ownership. `tests/test_server_admin.py`
 covers exclusive new-store initialization without launching HTTP or overwriting data.
 
-### Retained Python offline helpers
-
-Python clients, models, admin/schema/backup and synthetic domain fixtures remain.
-`tests/operator_fixture.py` retains only offline expected projections, not routes,
-request/response framework classes, application startup or a server. Mixed domain
-modules retain the helpers consumed by fixture seeding and assertions, with their
-HTTP imports/decorators removed. Historical P0/D0 evidence is in the
-[migration archive](archive/README.md), not a release dependency.
+### Python offline administration
 
 Follow [AGENTS.md](../AGENTS.md) and decision 67 before adding schema changes; do not
 add migrations or compatibility machinery without authorization. `store.initialize`

@@ -284,7 +284,7 @@ type CaptainView struct {
 	ID                  string            `json:"id"`
 	SessionRef          string            `json:"session_ref"`
 	CharterRevision     string            `json:"charter_revision"`
-	Pickup              any               `json:"pickup"`
+	Pickup              json.RawMessage   `json:"pickup"`
 	SessionAvailability string            `json:"session_availability"`
 	SessionLink         SessionLink       `json:"session_link"`
 	ParentID            *string           `json:"parent_id"`
@@ -292,8 +292,8 @@ type CaptainView struct {
 	WakeCount           int64             `json:"wake_count"`
 	CompactionCount     *int64            `json:"compaction_count"`
 	Reinforcement       ReinforcementView `json:"reinforcement"`
-	Focus               any               `json:"focus"`
-	Sessions            any               `json:"sessions"`
+	Focus               json.RawMessage   `json:"focus"`
+	Sessions            json.RawMessage   `json:"sessions"`
 	HandoffNote         *string           `json:"handoff_note"`
 	CreatedAt           string            `json:"created_at"`
 	HeartbeatAt         string            `json:"heartbeat_at"`
@@ -309,18 +309,6 @@ func captainViewWithContext(row storage.Captain, now time.Time, live bool, repor
 	if observed == "" {
 		observed = "unverified"
 	}
-	pickup, _, err := contract.Decode([]byte(row.PickupJSON))
-	if err != nil {
-		return CaptainView{}, err
-	}
-	focus, _, err := contract.Decode([]byte(row.FocusJSON))
-	if err != nil {
-		return CaptainView{}, err
-	}
-	sessions, _, err := contract.Decode([]byte(row.SessionsJSON))
-	if err != nil {
-		return CaptainView{}, err
-	}
 	reinforced, err := reinforcement(row, now)
 	if err != nil {
 		return CaptainView{}, err
@@ -330,10 +318,10 @@ func captainViewWithContext(row storage.Captain, now time.Time, live bool, repor
 		short = short[:8]
 	}
 	return CaptainView{
-		ID: row.ID, SessionRef: row.SessionRef, CharterRevision: row.CharterRevision, Pickup: pickup,
+		ID: row.ID, SessionRef: row.SessionRef, CharterRevision: row.CharterRevision, Pickup: json.RawMessage(row.PickupJSON),
 		SessionAvailability: observed, SessionLink: sessionTarget(row.SessionRef, "", "", observed, false),
 		ParentID: row.ParentID, State: row.State, WakeCount: row.WakeCount, CompactionCount: row.CompactionCount,
-		Reinforcement: reinforced, Focus: focus, Sessions: sessions, HandoffNote: row.HandoffNote,
+		Reinforcement: reinforced, Focus: json.RawMessage(row.FocusJSON), Sessions: json.RawMessage(row.SessionsJSON), HandoffNote: row.HandoffNote,
 		CreatedAt: row.CreatedAt, HeartbeatAt: row.HeartbeatAt, EndingAt: row.EndingAt,
 		Live: live, Stale: row.State != "ended" && !live, CaptainDetails: details,
 		SuccessorName: "phx captain " + short,
@@ -479,6 +467,9 @@ func (a *App) CaptainHeartbeat(ctx context.Context, id string, request contract.
 		}
 		if err := tx.CaptainHeartbeat(id, request.CharterRevision, request.State, focus, sessionJSON, now, wake,
 			request.HandoffNote, ending, compaction); err != nil {
+			return err
+		}
+		if err := a.parkUncoveredQueue(tx, a.Clock()); err != nil {
 			return err
 		}
 		row, err = captainRow(tx, id)

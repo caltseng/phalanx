@@ -1,4 +1,4 @@
-// Package instancelock interoperates with deployment.run_service's Python lock.
+// Package instancelock takes the database-adjacent lock shared with deployment.run_service.
 package instancelock
 
 import (
