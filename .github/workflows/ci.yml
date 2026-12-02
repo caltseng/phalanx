@@ -181,8 +181,6 @@ jobs:
     name: Container lifecycle (Linux amd64)
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      PHALANX_CONTAINER_STATE: ${{ runner.temp }}/phalanx-pg05
     steps:
       - uses: actions/checkout@v7
         with:
@@ -191,6 +189,8 @@ jobs:
       - uses: ./.github/actions/setup-ci
 
       - name: Exercise read-only PID 1, idle work, termination and replacement
+        env:
+          PHALANX_CONTAINER_STATE: ${{ runner.temp }}/phalanx-pg05
         run: python -m unittest discover -s server/containers -p 'test_*.py' -v
 
       - name: Preserve credential-free container measurements
