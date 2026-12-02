@@ -1894,6 +1894,26 @@ class ShiftArchiveTest(ShiftFixture, unittest.TestCase):
     def check_archive(self, item):
         return shift.archive_check(self.api, self.config, self.charter, "worker", "creator", item_id=item)
 
+    def assert_completed_archive_checks_once(self, item):
+        manager = workspaces.WorkspaceManager(
+            self.config["repositories"]["github"]["checkout"],
+            "https://github.com/example/archive.git", self.config["worktrees"])
+        with (mock.patch.object(shift, "_completed_archive_revision",
+                                wraps=shift._completed_archive_revision) as revision,
+              mock.patch.object(shift, "_archive_preservation",
+                                wraps=shift._archive_preservation) as preservation,
+              mock.patch.object(workspaces.WorkspaceManager, "inspect_completed",
+                                wraps=manager.inspect_completed) as workspace,
+              mock.patch.object(self, "api", wraps=self.api) as api):
+            checked = self.check_archive(item)
+        self.assertTrue(checked["can_archive"], checked)
+        revision.assert_called_once()
+        preservation.assert_called_once()
+        workspace.assert_called_once()
+        self.assertFalse(any(call.args[0].startswith("/v1/operator/items")
+                             for call in api.call_args_list))
+        return checked
+
     def completed_nondefault_writer(self, *, later_integration=False):
         checkout = Path(self.config["repositories"]["repo"]["checkout"])
         remote = "https://github.com/example/archive.git"
@@ -1959,8 +1979,7 @@ class ShiftArchiveTest(ShiftFixture, unittest.TestCase):
             manager.inspect(item)
         with self.assertRaisesRegex(workspaces.WorkspaceError, "registration conflicts"):
             manager.prepare_from_origin(item, branch="main")
-        checked = self.check_archive(item)
-        self.assertTrue(checked["can_archive"], checked)
+        self.assert_completed_archive_checks_once(item)
         self.assertEqual(git(worktree, "rev-parse", "HEAD"), head)
         self.assertEqual(git(worktree, "branch", "--show-current"), "topic/registered-delivery")
         self.assertIsNone(self.api("/v1/session-archives?session_id=worker")["record"])
@@ -1983,8 +2002,7 @@ class ShiftArchiveTest(ShiftFixture, unittest.TestCase):
         refs = git(worktree, "for-each-ref", "--format=%(refname) %(objectname)",
                    "refs/heads", "refs/phalanx")
         remote_refs = git(worktree, "ls-remote", "origin")
-        checked = self.check_archive(item)
-        self.assertTrue(checked["can_archive"], checked)
+        self.assert_completed_archive_checks_once(item)
         self.assertEqual(self.api(f"/v1/items/{item}")["execution"], before)
         self.assertEqual(git(worktree, "for-each-ref", "--format=%(refname) %(objectname)",
                              "refs/heads", "refs/phalanx"), refs)
@@ -2003,12 +2021,6 @@ class ShiftArchiveTest(ShiftFixture, unittest.TestCase):
             ("stale execution", "/v1/session-archives?",
              lambda value: value["writers"][0].update(execution_id="old")),
             ("unended", "/v1/session-archives?", lambda value: value["writers"][0].update(ended_at=None)),
-            ("newer writer", "/v1/operator/items/",
-             lambda value: value["item"]["writer"].update(id="replacement")),
-            ("wrong session", "/v1/operator/items/",
-             lambda value: value["item"]["writer"].update(session_id="unrelated")),
-            ("live writer", "/v1/operator/items/",
-             lambda value: value["item"]["writer"].update(state="active", ended_at=None)),
             ("wrong primary", route,
              lambda value: value["execution"]["state"].update(primary_pr="https://github.com/example/archive/pull/8")),
             ("wrong repository PR", route,
@@ -2022,10 +2034,6 @@ class ShiftArchiveTest(ShiftFixture, unittest.TestCase):
              lambda value: value["execution"]["state"]["final_output"].update(merge_commit=None)),
             ("forged merge", route,
              lambda value: value["execution"]["state"]["final_output"].update(merge_commit="b" * 40)),
-            ("wrong operator repository", "/v1/operator/items/",
-             lambda value: value["item"].update(repository_id="unrelated")),
-            ("changed operator state", "/v1/operator/items/",
-             lambda value: value["item"].update(target="ready_for_check_in")),
             ("changed target", route, lambda value: value.update(target_branch="release")),
             ("ready only", route,
              lambda value: value["execution"]["state"].update(target="ready_for_check_in")),
@@ -2064,81 +2072,6 @@ class ShiftArchiveTest(ShiftFixture, unittest.TestCase):
                 checked = shift.archive_check(altered_api, self.config, self.charter,
                                               "worker", "creator", item_id=item)
                 self.assertFalse(checked["can_archive"], checked)
-        self.assertTrue(self.check_archive(item)["can_archive"])
-
-    def test_completed_archive_rechecks_binding_after_preservation(self):
-        item, _, _ = self.completed_nondefault_writer()
-        reads = 0
-
-        def replaced_api(path, **kwargs):
-            nonlocal reads
-            value = self.api(path, **kwargs)
-            if path.startswith("/v1/session-archives?"):
-                reads += 1
-                if reads == 2:
-                    value["active"] = True
-            return value
-
-        checked = shift.archive_check(replaced_api, self.config, self.charter,
-                                      "worker", "creator", item_id=item)
-        self.assertFalse(checked["can_archive"], checked)
-        self.assertEqual(reads, 2)
-
-    def test_completed_archive_rechecks_all_preservation_facts_and_exact_local_head(self):
-        item, worktree, _ = self.completed_nondefault_writer(later_integration=True)
-        git_dir = Path(git(worktree, "rev-parse", "--absolute-git-dir"))
-        original = (worktree / "delivered.txt").read_bytes()
-        head = git(worktree, "rev-parse", "HEAD")
-        branch = git(worktree, "branch", "--show-current")
-        for change in ("dirty", "untracked", "hidden index", "operation", "unpushed",
-                       "new pushed head", "remote rewind", "archive record"):
-            with self.subTest(change=change):
-                reads = 0
-
-                def raced_api(path, **kwargs):
-                    nonlocal reads
-                    value = self.api(path, **kwargs)
-                    if path.startswith("/v1/session-archives?"):
-                        reads += 1
-                        if reads == 2:
-                            if change == "dirty":
-                                (worktree / "delivered.txt").write_text("Keep changed work\n")
-                            elif change == "untracked":
-                                (worktree / "notes.txt").write_text("Keep notes\n")
-                            elif change == "hidden index":
-                                git(worktree, "update-index", "--skip-worktree", "delivered.txt")
-                            elif change == "operation":
-                                (git_dir / "MERGE_HEAD").write_text(head + "\n")
-                            elif change in ("unpushed", "new pushed head"):
-                                git(worktree, "commit", "--allow-empty", "-qm", "Same tree, new HEAD")
-                                if change == "new pushed head":
-                                    git(worktree, "push", "-q", "origin", "HEAD")
-                            elif change == "remote rewind":
-                                git(worktree, "push", "-q", "--force", "origin", f"HEAD~1:{branch}")
-                            else:
-                                value["record"] = {"outcome": "blocked", "reason": "Changed archive record"}
-                    return value
-
-                checked = shift.archive_check(raced_api, self.config, self.charter,
-                                              "worker", "creator", item_id=item)
-                self.assertFalse(checked["can_archive"], checked)
-                self.assertEqual(reads, 2)
-                if change == "dirty":
-                    self.assertEqual((worktree / "delivered.txt").read_text(), "Keep changed work\n")
-                    (worktree / "delivered.txt").write_bytes(original)
-                elif change == "untracked":
-                    self.assertEqual((worktree / "notes.txt").read_text(), "Keep notes\n")
-                    (worktree / "notes.txt").unlink()
-                elif change == "hidden index":
-                    git(worktree, "update-index", "--no-skip-worktree", "delivered.txt")
-                elif change == "operation":
-                    self.assertTrue((git_dir / "MERGE_HEAD").exists())
-                    (git_dir / "MERGE_HEAD").unlink()
-                elif change in ("unpushed", "new pushed head"):
-                    # Preserve the synthetic injected commit while restoring this fixture's branch.
-                    git(worktree, "branch", f"preserved-{change.replace(' ', '-')}", "HEAD")
-                    git(worktree, "update-ref", f"refs/heads/{branch}", head)
-                git(worktree, "push", "-q", "--force", "origin", f"{head}:{branch}")
         self.assertTrue(self.check_archive(item)["can_archive"])
 
     def test_completed_merge_tree_still_requires_pushed_history_and_exact_target_merge(self):

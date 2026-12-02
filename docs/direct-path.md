@@ -474,8 +474,8 @@ freshly fetched registered origin target, and every local commit must still be p
 Matching patches, filenames, ancestry alone or an arbitrary current-main tree do not qualify.
 Missing merge objects/evidence fail closed; this does not rewrite the delivered PR head,
 candidate, merge identity or receipts, and does not apply to active, draft or ready-only work.
-The client rechecks the current execution, ended writer/session, archive record, registered
-remote, exact HEAD and all local/remote preservation checks before returning success.
+The client checks the completed delivery binding, workspace identity and preservation once
+per invocation; it does not repeat the pass or compare the operator projection.
 If origin confirms the branch is absent,
 it instead freshly fetches the item's target branch (or configured base branch) and requires every
 local commit to be on that origin base. Report-only writers need not push a branch. Tracked or
