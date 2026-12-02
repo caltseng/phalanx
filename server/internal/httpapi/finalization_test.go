@@ -27,7 +27,7 @@ func pendingReport(t *testing.T, app *application.App, path string, stage applic
 		ID        string            `json:"id"`
 		Execution storage.Execution `json:"execution"`
 	}
-	if err := json.Unmarshal(responseJSON(t, body), &item); err != nil {
+	if data, err := json.Marshal(body); err != nil || json.Unmarshal(data, &item) != nil {
 		t.Fatal(err)
 	}
 	revision := contract.Digest(markdown)
@@ -121,7 +121,7 @@ func TestFinalizationSavepointBackoffAndOwnerRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	var restored storage.Execution
-	if err := json.Unmarshal(responseJSON(t, result), &restored); err != nil {
+	if data, err := json.Marshal(result); err != nil || json.Unmarshal(data, &restored) != nil {
 		t.Fatal(err)
 	}
 	if err := json.Unmarshal(restored.State, &state); err != nil || state.Status != application.Completed ||
@@ -216,7 +216,7 @@ func TestReportFinalizationRefreshesDependenciesWithoutAdvancingTheirVersion(t *
 	var item struct {
 		Execution storage.Execution `json:"execution"`
 	}
-	if err := json.Unmarshal(responseJSON(t, raw), &item); err != nil {
+	if data, err := json.Marshal(raw); err != nil || json.Unmarshal(data, &item) != nil {
 		t.Fatal(err)
 	}
 	db := testdb.Open(t, path)

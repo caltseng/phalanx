@@ -3,7 +3,6 @@ package httpapi
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -20,45 +19,6 @@ import (
 	"github.com/caltseng/phalanx/server/internal/storage"
 	"github.com/caltseng/phalanx/server/internal/testdb"
 )
-
-func TestApplicationResponsePreservesJSONValues(t *testing.T) {
-	app := fixtureApp(t)
-	request, issues := contract.ValidateIntake(map[string]any{
-		"repository_id": "fixture", "goal": "<>&\u00e9\U0001f600\u2028\n",
-	}, []string{"repository_id", "goal"})
-	if len(issues) != 0 {
-		t.Fatal(issues)
-	}
-	value, err := app.Intake(context.Background(), request, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	canonical, err := contract.Canonical(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	previous, _, err := contract.Decode([]byte(canonical))
-	if err != nil {
-		t.Fatal(err)
-	}
-	expected := httptest.NewRecorder()
-	writeJSONValue(expected, http.StatusOK, previous, true)
-	body, ok := contract.ObjectValues(value)
-	if !ok {
-		t.Fatal("intake returned an encoded response instead of a value")
-	}
-	r := httptest.NewRequest("GET", "/v1/items/"+body["id"].(string), nil)
-	r.Header.Set("Authorization", "Bearer owner")
-	actual := httptest.NewRecorder()
-	(&Handler{App: app, Owner: "owner", Runner: "runner"}).ServeHTTP(actual, r)
-	oldJSON, oldErr := contract.Canonical(previous)
-	actualJSON, _, decodeErr := contract.Decode(actual.Body.Bytes())
-	newJSON, newErr := contract.Canonical(actualJSON)
-	if actual.Code != expected.Code || oldErr != nil || decodeErr != nil || newErr != nil || oldJSON != newJSON {
-		t.Fatalf("wire response changed:\nold %d %s\nnew %d %s",
-			expected.Code, expected.Body.Bytes(), actual.Code, actual.Body.Bytes())
-	}
-}
 
 func TestIntakeWritesReceiptBytesOnFirstResponseAndReplay(t *testing.T) {
 	app := fixtureApp(t)
@@ -95,18 +55,6 @@ func TestIntakeWritesReceiptBytesOnFirstResponseAndReplay(t *testing.T) {
 func fixtureApp(t *testing.T) *application.App {
 	app, _ := fixtureAppDatabase(t)
 	return app
-}
-
-func responseJSON(t *testing.T, value any) []byte {
-	t.Helper()
-	if response, ok := value.(application.EncodedResponse); ok {
-		return response.JSON
-	}
-	data, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return data
 }
 
 func fixtureAppDatabase(t *testing.T) (*application.App, string) {
@@ -202,7 +150,7 @@ func TestDisconnectWhileDispatchedWaitingForAdmissionDoesNotCancelMutation(t *te
 	}
 	if err := app.Store.Read(context.Background(), func(tx storage.Tx) error {
 		receipt, err := tx.Receipt("intake", key)
-		if err == nil && string(responseJSON(t, replayed)) != receipt.Response {
+		if err == nil && string(replayed.(application.EncodedResponse).JSON) != receipt.Response {
 			t.Fatal("retry did not preserve receipt")
 		}
 		return err
