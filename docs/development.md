@@ -25,8 +25,8 @@ The separate runtime-safety job exercises Windows packaging and isolated Task
 Scheduler ownership. It compares its build with the Windows foundation artifact
 to retain the reproducibility proof without rebuilding either executable.
 The required `Tests` aggregate passes only when all seven Python shards, the probe,
-all three foundation jobs, the Windows runtime-safety job and the PostgreSQL 17
-concurrency/recovery job pass. PostgreSQL acceptance owns an isolated cluster,
+all three foundation jobs, the Windows runtime-safety job, the container-lifecycle
+job and the PostgreSQL 17 concurrency/recovery job pass. PostgreSQL acceptance owns an isolated cluster,
 keeps production durability settings, and fails explicitly for missing tools,
 wrong major version, empty suites or skipped required tests.
 The Ubuntu job configures the official signed PGDG package repository and verifies
