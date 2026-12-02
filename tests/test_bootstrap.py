@@ -139,21 +139,25 @@ class ServerFixture:
         return self.request(path, token=token)
 
     def request(self, path, token=None, body=None, headers=None, *, method=None,
-                timeout=REQUEST_TIMEOUT):
+                timeout=REQUEST_TIMEOUT, raw=False, url=None, key=None):
         headers = dict(headers or {})
         if token:
             headers["Authorization"] = f"Bearer {token}"
+        if key:
+            headers["Idempotency-Key"] = key
         data = None if body is None else json.dumps(body).encode("utf-8")
         if data is not None:
             headers["Content-Type"] = "application/json"
         try:
-            response = urlopen(Request(self.url + path, data=data, headers=headers, method=method),
+            response = urlopen(Request((url or self.url) + path, data=data, headers=headers, method=method),
                                timeout=timeout)
         except HTTPError as error:
             response = error
         with response:
             if response.code == 401:
                 self.assertEqual(response.headers["WWW-Authenticate"], "Bearer")
+            if raw:
+                return response.code, response.read()
             if response.headers.get_content_type() == "application/json":
                 return response.code, json.load(response)
             return response.code, response.read().decode("utf-8")
@@ -195,6 +199,20 @@ class SharedServerFixture(ServerFixture):
 
 
 class BootstrapTest(ServerFixture, unittest.TestCase):
+    def test_raw_requests_preserve_json_receipts_and_auth_errors(self):
+        directory = self.enterContext(TemporaryDirectory())
+        self.start_server(Path(directory) / "raw.sqlite3")
+        self.assertEqual(self.request("/v1/repositories", OWNER, {
+            "id": "repo", "remote": "https://example.test/repo"})[0], 200)
+        body = {"repository_id": "repo", "goal": "Raw receipts", "target": "report"}
+        accepted = self.request("/v1/items", OWNER, body, key="intake", raw=True, url=self.url)
+        self.assertEqual(accepted[0], 201)
+        self.assertIsInstance(accepted[1], bytes)
+        self.assertEqual(self.request("/v1/items", OWNER, body, key="intake", raw=True), accepted)
+        self.assertEqual(self.request("/v1/items", OWNER, body, key="intake"),
+                         (201, json.loads(accepted[1])))
+        self.assertEqual(self.request("/v1/owner/status", "invalid", raw=True)[0], 401)
+
     def test_shared_server_resets_data_and_schema_without_restarting(self):
         processes = []
         writer_token = "w" * 32
