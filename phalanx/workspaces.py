@@ -219,12 +219,13 @@ class WorkspaceManager:
         """Verify an existing workspace without creating or repairing it."""
         return self._inspect(item_id)
 
-    def inspect_completed(self, item_id: str, *, branch: str, head: str) -> Workspace:
-        """Inspect only the exact branch/head bound to a completed delivery by the caller."""
+    def inspect_completed(self, item_id: str, *, branch: str, head: str,
+                          merge_commit: str | None = None) -> Workspace:
+        """Inspect a delivered head, or the exact merge's tree when verified by the caller."""
         git(self.checkout, "check-ref-format", f"refs/heads/{branch}")
-        return self._inspect(item_id, completed=(branch, head))
+        return self._inspect(item_id, completed=(branch, head, merge_commit))
 
-    def _inspect(self, item_id: str, *, completed: tuple[str, str] | None = None) -> Workspace:
+    def _inspect(self, item_id: str, *, completed: tuple[str, str, str | None] | None = None) -> Workspace:
         common = self._verify_checkout()
         with _file_lock(common / "phalanx-workspaces.lock"):
             path, branch, owner_ref = self._location(common, item_id)
@@ -237,7 +238,16 @@ class WorkspaceManager:
                 raise WorkspaceError("Cannot verify workspace ownership")
             snapshot = self._snapshot(path, branch, common)
             if completed is not None and snapshot.head != completed[1]:
-                raise WorkspaceError("Workspace HEAD does not match the completed delivered head")
+                merge = completed[2]
+                if not merge or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", merge):
+                    raise WorkspaceError("Workspace HEAD does not match the completed delivered head")
+                if git(path, "--no-replace-objects", "cat-file", "-t", merge).strip() != "commit":
+                    raise WorkspaceError("Completed merge object is not a commit")
+                trees = [git(path, "--no-replace-objects", "rev-parse", "--verify",
+                             f"{commit}^{{tree}}").strip() for commit in (snapshot.head, merge)]
+                if trees[0] != trees[1]:
+                    raise WorkspaceError("Workspace HEAD does not match the completed delivered head "
+                                         "or the exact merge tree")
             if completed is not None:
                 origin = git(path, "config", "--get-all", "remote.origin.url").rstrip("\n")
                 if _remote_identity(origin, path) != self.expected_remote:

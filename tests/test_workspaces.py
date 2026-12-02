@@ -209,6 +209,35 @@ class WorkspaceTests(unittest.TestCase):
         git(self.checkout, "worktree", "remove", str(workspace.path))
         self.assertEqual(self.manager.prepare("item", base="missing-base").head, head)
 
+    def test_completed_merge_tree_uses_complete_real_commit_objects_not_replacements(self):
+        workspace = self.prepare()
+        git(workspace.path, "commit", "--allow-empty", "-m", "Identical tree integration")
+        head = git(workspace.path, "rev-parse", "HEAD")
+
+        def inspect(merge=workspace.head):
+            return self.manager.inspect_completed(
+                "item", branch=workspace.branch, head=workspace.head, merge_commit=merge)
+
+        self.assertEqual(inspect().head, head)
+        for merge in ("main", "HEAD", "0" * 40, workspace.head[:12],
+                      git(workspace.path, "rev-parse", "HEAD^{tree}")):
+            with self.subTest(merge=merge), self.assertRaises(WorkspaceError):
+                inspect(merge)
+        # A mode-only change has the same filenames and bytes but a different complete tree.
+        git(workspace.path, "update-index", "--chmod=+x", "source")
+        git(workspace.path, "commit", "-m", "Different executable mode")
+        changed = git(workspace.path, "rev-parse", "HEAD")
+        with self.assertRaisesRegex(WorkspaceError, "exact merge tree"):
+            inspect()
+        git(workspace.path, "replace", changed, head)
+        with self.assertRaisesRegex(WorkspaceError, "exact merge tree"):
+            inspect()
+        git(workspace.path, "replace", "-d", changed)
+        git(workspace.path, "replace", workspace.head, changed)
+        with self.assertRaisesRegex(WorkspaceError, "exact merge tree"):
+            inspect()
+        self.assertEqual(git(workspace.path, "--no-replace-objects", "rev-parse", "HEAD"), changed)
+
     def test_setup_bypasses_checkout_and_reference_hooks_and_git_env_overrides(self):
         hooks = self.directory / "hooks"
         hooks.mkdir()
