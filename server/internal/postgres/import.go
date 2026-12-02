@@ -24,6 +24,33 @@ import (
 // Go SQLite fixture is checked against this digest.
 const sourceSchema26 = "0dcb83756493575e32e7c2daa6aa08bdcf3ec05373a8bb488b07578a1a27e507"
 
+// Exact identity of the documented retained-26 variant (see
+// docs/archive/go-server-compatibility.md): schema26 plus the retired
+// executions.queue_affinity and dispatch_settings.aging_seconds columns, their
+// queue indexes, github_observations_latest and an older pickup_json default.
+const sourceSchema26Retained = "e328848b472db4bd7c9122e9148dac15d99b2be101e2dc90378d71a3d90b1f6f"
+
+// retainedColumn names the migration-5 table that losslessly preserves a
+// retired source column, keyed by the source row's "id" column.
+type retainedColumn struct {
+	table string
+	key   string
+}
+
+type sourceVariant struct {
+	name     string
+	retained map[[2]string]retainedColumn
+}
+
+// Only exact recognized identities import; every other drift is refused.
+var sourceVariants = map[string]sourceVariant{
+	sourceSchema26: {},
+	sourceSchema26Retained: {name: "retained-26", retained: map[[2]string]retainedColumn{
+		{"executions", "queue_affinity"}:       {table: "retained_execution_affinity", key: "execution_id"},
+		{"dispatch_settings", "aging_seconds"}: {table: "retained_dispatch_aging", key: "id"},
+	}},
+}
+
 var logicalTables = strings.Fields(`attempts captain_actions captains dependency_audit
 	dependency_refresh_jobs dispatch_settings executions flags github_observations
 	issue_scout_decisions issue_scout_passes issue_scout_settings issue_sources item_titles
@@ -40,6 +67,7 @@ type Manifest struct {
 	Format            string                 `json:"format"`
 	Verified          bool                   `json:"verified"`
 	SourceSchema      string                 `json:"source_schema"`
+	SourceVariant     string                 `json:"source_variant,omitempty"`
 	SourceFingerprint string                 `json:"source_fingerprint"`
 	ToolRevision      string                 `json:"tool_revision"`
 	Migrations        map[string]string      `json:"migrations"`
@@ -49,9 +77,10 @@ type Manifest struct {
 }
 
 type sourceColumn struct {
-	name   string
-	kind   string
-	hidden int
+	name     string
+	kind     string
+	hidden   int
+	retained *retainedColumn
 }
 
 type sourceTable struct {
@@ -89,7 +118,7 @@ func schemaIdentity(ctx context.Context, tx *sql.Tx) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), rows.Err()
 }
 
-func sourceInventory(ctx context.Context, tx *sql.Tx) ([]sourceTable, error) {
+func sourceInventory(ctx context.Context, tx *sql.Tx, variant sourceVariant) ([]sourceTable, error) {
 	var result []sourceTable
 	for _, name := range logicalTables {
 		var ddl string
@@ -108,6 +137,9 @@ func sourceInventory(ctx context.Context, tx *sql.Tx) ([]sourceTable, error) {
 			if err := rows.Scan(&cid, &col.name, &col.kind, &notnull, &defaultValue, &pk, &col.hidden); err != nil {
 				rows.Close()
 				return nil, errors.New("cannot decode source columns")
+			}
+			if retained, ok := variant.retained[[2]string{name, col.name}]; ok {
+				col.retained = &retained
 			}
 			table.columns = append(table.columns, col)
 		}
@@ -132,7 +164,14 @@ func tableQuery(table sourceTable, postgres bool) string {
 		order = append(order, identity)
 	}
 	for _, column := range table.columns {
-		columns = append(columns, quoted(column.name))
+		if postgres && column.retained != nil {
+			// Reconstruct the complete source row; a missing preserved value
+			// reads as NULL and fails digest verification.
+			columns = append(columns, "(SELECT r."+quoted(column.name)+" FROM phalanx."+quoted(column.retained.table)+
+				" r WHERE r."+quoted(column.retained.key)+"=phalanx."+quoted(table.name)+".id)")
+		} else {
+			columns = append(columns, quoted(column.name))
+		}
 		if !table.rowid {
 			order = append(order, quoted(column.name))
 		}
@@ -318,7 +357,7 @@ func ImportSQLite(ctx context.Context, db *sql.DB, source, revision string) (Man
 	return importSQLite(ctx, db, source, revision, nil)
 }
 
-func importSQLite(ctx context.Context, db *sql.DB, source, revision string, afterTable func(string) error) (Manifest, error) {
+func importSQLite(ctx context.Context, db *sql.DB, source, revision string, afterTable func(string, *sql.Tx) error) (Manifest, error) {
 	result := Manifest{Format: "phalanx-sqlite26-import-v1", ToolRevision: revision,
 		Tables: map[string]TableDigest{}, TargetTables: map[string]TableDigest{},
 		Migrations: map[string]string{}, Discrepancies: []string{}}
@@ -367,12 +406,25 @@ func importSQLite(ctx context.Context, db *sql.DB, source, revision string, afte
 		return result, errors.New("SQLite source foreign key check failed")
 	}
 	result.SourceSchema, err = schemaIdentity(ctx, src)
-	if err != nil || result.SourceSchema != sourceSchema26 {
+	variant, known := sourceVariants[result.SourceSchema]
+	if err != nil || !known {
 		return result, errors.New("SQLite schema26 DDL identity mismatch; no compatible import mapping")
 	}
-	tables, err := sourceInventory(ctx, src)
+	result.SourceVariant = variant.name
+	tables, err := sourceInventory(ctx, src, variant)
 	if err != nil {
 		return result, err
+	}
+	retainedFound := 0
+	for _, table := range tables {
+		for _, column := range table.columns {
+			if column.retained != nil {
+				retainedFound++
+			}
+		}
+	}
+	if retainedFound != len(variant.retained) {
+		return result, errors.New("SQLite schema26 variant columns are incomplete; no compatible import mapping")
 	}
 	fingerprint := sha256.New()
 	hashField(fingerprint, []byte(result.SourceSchema))
@@ -469,8 +521,12 @@ func importSQLite(ctx context.Context, db *sql.DB, source, revision string, afte
 		if table.rowid {
 			columns = append(columns, "insertion_order")
 		}
-		for _, column := range table.columns {
-			if column.hidden == 0 && !(table.name == "executions" && column.name == "outcome") {
+		key := -1
+		for i, column := range table.columns {
+			if column.name == "id" {
+				key = i
+			}
+			if column.hidden == 0 && column.retained == nil && !(table.name == "executions" && column.name == "outcome") {
 				columns = append(columns, quoted(column.name))
 			}
 		}
@@ -486,18 +542,32 @@ func importSQLite(ctx context.Context, db *sql.DB, source, revision string, afte
 				offset = 1
 			}
 			for i, column := range table.columns {
-				if column.hidden == 0 && !(table.name == "executions" && column.name == "outcome") {
+				if column.hidden == 0 && column.retained == nil && !(table.name == "executions" && column.name == "outcome") {
 					args = append(args, values[i+offset])
 				}
 			}
-			_, err := target.ExecContext(ctx, insert, args...)
-			return Diagnostic("import table "+table.name, err)
+			if _, err := target.ExecContext(ctx, insert, args...); err != nil {
+				return Diagnostic("import table "+table.name, err)
+			}
+			for i, column := range table.columns {
+				if column.retained == nil {
+					continue
+				}
+				if key < 0 {
+					return fmt.Errorf("import table %s: retained column has no source key", table.name)
+				}
+				preserve := "INSERT INTO phalanx." + quoted(column.retained.table) + "(" + quoted(column.retained.key) + "," + quoted(column.name) + ") VALUES ($1,$2)"
+				if _, err := target.ExecContext(ctx, preserve, values[key+offset], values[i+offset]); err != nil {
+					return Diagnostic("preserve retained column "+table.name+"."+column.name, err)
+				}
+			}
+			return nil
 		})
 		if err != nil {
 			return result, err
 		}
 		if afterTable != nil {
-			if err := afterTable(table.name); err != nil {
+			if err := afterTable(table.name, target); err != nil {
 				return result, err
 			}
 		}

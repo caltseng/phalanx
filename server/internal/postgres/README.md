@@ -111,6 +111,7 @@ GRANT USAGE ON SCHEMA phalanx TO runtime_role;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA phalanx TO runtime_role;
 REVOKE INSERT, UPDATE, DELETE ON phalanx.schema_migrations FROM runtime_role;
 REVOKE INSERT, UPDATE, DELETE ON phalanx.import_receipt FROM runtime_role;
+REVOKE INSERT, UPDATE, DELETE ON phalanx.retained_execution_affinity, phalanx.retained_dispatch_aging FROM runtime_role;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA phalanx TO runtime_role;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA phalanx TO runtime_role;
 ```
@@ -226,6 +227,25 @@ hex UUID values, with no crypto extension or superuser requirement. Receipt,
 title and removal immutability remains enforced by application operations as in
 SQLite; do not invent destructive maintenance SQL.
 
+## Retained-26 import variant
+
+`import-sqlite` accepts exactly two source DDL identities: canonical schema26
+and the documented retained-26 variant (identity
+`e328848b472db4bd7c9122e9148dac15d99b2be101e2dc90378d71a3d90b1f6f`; see
+[Go server compatibility](../../../docs/archive/go-server-compatibility.md)).
+Retained-26 adds `executions.queue_affinity` and
+`dispatch_settings.aging_seconds`, includes `queue_affinity` in the
+`queue_heads`/`queue_stage_heads` keys, adds index `github_observations_latest`,
+and uses an older `captains.pickup_json` default. The import keeps the canonical
+PostgreSQL schema. It copies every retired column value byte-for-byte into
+`retained_execution_affinity(execution_id, queue_affinity)` and
+`retained_dispatch_aging(id, aging_seconds)`, one row per source row, including
+empty affinities. Verification rebuilds each complete source row from these
+tables, so a missing or changed preserved value makes the logical digest differ
+and rolls back the whole import. Runtime does not use retired columns, and the
+source DDL-only differences (indexes and defaults) leave no data. Any other DDL
+drift, including retained-26 plus further changes, is still refused.
+
 ## Real PostgreSQL verification
 
 Use an explicitly prepared **synthetic, disposable PostgreSQL 17 cluster**,
@@ -263,6 +283,10 @@ string-decoding and ASCII-lower functions. Earlier migrations remain immutable.
 An incompatible existing NUL in a generated JSON projection aborts the complete
 migration transaction; no data is silently stripped or reset. Resolve such data
 explicitly under the data owner's authority before retrying.
+Migration 5 adds the owner-only `retained_execution_affinity` and
+`retained_dispatch_aging` preservation tables used by retained-26 imports (see
+below). Runtime never reads or writes them; apply it with `migrate` before
+opening a version-4 database with this runtime.
 
 `tests/test_postgres_http.py` uses two independent **actual Go server processes**
 and unchanged Python HTTP clients on one disposable database. It covers

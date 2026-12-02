@@ -146,6 +146,7 @@ class Harness:
             GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA phalanx TO phalanx_runtime;
             REVOKE INSERT, UPDATE, DELETE ON phalanx.schema_migrations FROM phalanx_runtime;
             REVOKE INSERT, UPDATE, DELETE ON phalanx.import_receipt FROM phalanx_runtime;
+            REVOKE INSERT, UPDATE, DELETE ON phalanx.retained_execution_affinity, phalanx.retained_dispatch_aging FROM phalanx_runtime;
             GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA phalanx TO phalanx_runtime;
             GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA phalanx TO phalanx_runtime;""")
         self.up()

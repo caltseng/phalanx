@@ -130,6 +130,9 @@ class ContainerAcceptance(unittest.TestCase):
                          int(h.sql("SELECT max(version) FROM phalanx.schema_migrations")))
         self.assertEqual(h.sql("SELECT has_table_privilege("
                                "'phalanx_runtime','phalanx.import_receipt','INSERT,UPDATE,DELETE')"), "f")
+        for table in ("retained_execution_affinity", "retained_dispatch_aging"):
+            self.assertEqual(h.sql("SELECT has_table_privilege("
+                                   f"'phalanx_runtime','phalanx.{table}','INSERT,UPDATE,DELETE')"), "f")
         env = dict(h.env, PHALANX_TEST_POSTGRES_DSN=(
             "postgres://phalanx_admin:" + h.tokens["ADMIN_PASSWORD"] + "@127.0.0.1:"
             + str(h.settings["pg_port"]) + "/phalanx?sslmode=disable"),

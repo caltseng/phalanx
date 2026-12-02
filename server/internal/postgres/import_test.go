@@ -20,8 +20,56 @@ import (
 func importSource(t *testing.T) (string, *sql.DB) {
 	t.Helper()
 	path, db := testdb.New(t)
+	populateImportSource(t, path, db, "INSERT INTO dispatch_settings VALUES(1,0,10,5)")
+	return path, db
+}
+
+// retainedImportSource derives the documented retained-26 variant exactly
+// from canonical schema26 DDL; no live data or private schema is read.
+func retainedImportSource(t *testing.T) (string, *sql.DB) {
+	t.Helper()
+	ddl := testdb.Schema()
+	for _, change := range [][2]string{
+		{`pickup_json TEXT NOT NULL DEFAULT '{"repositories":{}}',`, `pickup_json TEXT NOT NULL DEFAULT '{"repositories":{},"runner_id":null}',`},
+		{"        paused INTEGER NOT NULL CHECK (paused IN (0, 1)),\n", "        paused INTEGER NOT NULL CHECK (paused IN (0, 1)),\n        aging_seconds INTEGER NOT NULL CHECK (aging_seconds > 0),\n"},
+		{"        queue_repository TEXT REFERENCES repositories(id),\n", "        queue_repository TEXT REFERENCES repositories(id),\n        queue_affinity TEXT NOT NULL DEFAULT '',\n"},
+		{"(queue_repository, queue_priority, ready_since, item_id, id)", "(queue_repository, queue_affinity, queue_priority, ready_since, item_id, id)"},
+		{"(queue_repository, queue_priority, stage, ready_since, item_id, id)", "(queue_repository, queue_affinity, queue_priority, stage, ready_since, item_id, id)"},
+	} {
+		if strings.Count(ddl, change[0]) != 1 {
+			t.Fatalf("canonical DDL no longer contains %q exactly once", change[0])
+		}
+		ddl = strings.Replace(ddl, change[0], change[1], 1)
+	}
+	ddl += "\nCREATE INDEX github_observations_latest ON github_observations (execution_id, last_observed_at);\n"
+	path, db := testdb.NewFromSchema(t, ddl)
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := schemaIdentity(context.Background(), tx)
+	tx.Rollback()
+	if err != nil || identity != sourceSchema26Retained {
+		t.Fatal("synthetic retained-26 fixture does not match the documented identity", identity, err)
+	}
+	populateImportSource(t, path, db, "INSERT INTO dispatch_settings(id,paused,aging_seconds,max_writers,max_building_writers) VALUES(1,0,86400,10,5)")
 	for _, statement := range []string{
-		"INSERT INTO dispatch_settings VALUES(1,0,10,5)",
+		"UPDATE executions SET queue_affinity='@writer' WHERE id='execution'",
+		"UPDATE executions SET queue_affinity='direct-hold' WHERE id='up-execution'",
+	} {
+		if result, err := db.Exec(statement); err != nil {
+			t.Fatal(err)
+		} else if n, _ := result.RowsAffected(); n != 1 {
+			t.Fatal("retained fixture affinity row missing", statement)
+		}
+	}
+	return path, db
+}
+
+func populateImportSource(t *testing.T, path string, db *sql.DB, dispatch string) {
+	t.Helper()
+	for _, statement := range []string{
+		dispatch,
 		"INSERT INTO dependency_audit VALUES(1,NULL)",
 		"INSERT INTO issue_scout_settings(id) VALUES(1)",
 		"INSERT INTO operator_change VALUES('opaque')",
@@ -77,7 +125,6 @@ func importSource(t *testing.T) (string, *sql.DB) {
 	if _, err := db.Exec("UPDATE captains SET rowid=rowid+50"); err != nil {
 		t.Fatal(err)
 	}
-	return path, db
 }
 
 func TestCanonicalImportIdentity(t *testing.T) {
@@ -102,7 +149,7 @@ func TestSQLiteImportAtomicReplayAndCurrentDataBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	injected := errors.New("synthetic mid-import interruption")
-	_, err = importSQLite(ctx, db, path, "synthetic-tool-head", func(table string) error {
+	_, err = importSQLite(ctx, db, path, "synthetic-tool-head", func(table string, _ *sql.Tx) error {
 		if table == "executions" {
 			return injected
 		}
@@ -310,5 +357,140 @@ func TestRestoreFailureFencesAndBackupVersionRefusal(t *testing.T) {
 	var fenced bool
 	if err := another.QueryRow("SELECT to_regclass('public.phalanx_restore_fence') IS NOT NULL").Scan(&fenced); err != nil || !fenced {
 		t.Fatal("failed tool left an unfenced target", err)
+	}
+}
+
+func TestRetainedSchema26ImportIsLossless(t *testing.T) {
+	ctx := context.Background()
+	db, dsn := fixture(t)
+	path, source := retainedImportSource(t)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := ImportSQLite(ctx, db, path, "synthetic-tool-head")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.SourceVariant != "retained-26" || result.SourceSchema != sourceSchema26Retained {
+		t.Fatal("retained variant not recorded", result.SourceVariant, result.SourceSchema)
+	}
+	for table, digest := range result.Tables {
+		if result.TargetTables[table] != digest {
+			t.Fatal("retained import digest differs", table)
+		}
+	}
+	rows, err := db.Query("SELECT execution_id, queue_affinity FROM phalanx.retained_execution_affinity ORDER BY execution_id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	affinities := map[string]string{}
+	for rows.Next() {
+		var id, affinity []byte
+		if err := rows.Scan(&id, &affinity); err != nil {
+			t.Fatal(err)
+		}
+		affinities[string(id)] = string(affinity)
+	}
+	rows.Close()
+	var executions int
+	if err := source.QueryRow("SELECT count(*) FROM executions").Scan(&executions); err != nil {
+		t.Fatal(err)
+	}
+	if len(affinities) != executions || affinities["execution"] != "@writer" || affinities["up-execution"] != "direct-hold" || affinities["closed-execution"] != "" {
+		t.Fatal("retained queue_affinity values not preserved exactly", affinities)
+	}
+	var aging int64
+	if err := db.QueryRow("SELECT aging_seconds FROM phalanx.retained_dispatch_aging WHERE id=1").Scan(&aging); err != nil || aging != 86400 {
+		t.Fatal("retained aging_seconds not preserved", aging, err)
+	}
+	replayed, err := ImportSQLite(ctx, db, path, "different-retry-tool-head")
+	if err != nil || !reflect.DeepEqual(result, replayed) {
+		t.Fatal("retained receipt replay changed", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || string(before) != string(after) {
+		t.Fatal("source file changed during import", err)
+	}
+	directory := os.Getenv("PHALANX_PG_BIN")
+	if directory == "" {
+		t.Fatal("PHALANX_PG_BIN required for disposable backup/restore acceptance")
+	}
+	backup := filepath.Join(t.TempDir(), "backup")
+	saved, err := Backup(ctx, db, dsn, backup, directory, "synthetic-tool-head")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"retained_execution_affinity", "retained_dispatch_aging"} {
+		if saved.Tables[table].Rows == 0 {
+			t.Fatal("backup omitted preserved retained values", table)
+		}
+	}
+	restored, restoredDSN := fixture(t)
+	verified, err := Restore(ctx, restored, restoredDSN, backup, directory)
+	if err != nil || !reflect.DeepEqual(saved, verified) {
+		t.Fatal("retained restore verification failed", err)
+	}
+	restarted, err := Open(ctx, restoredDSN, 1)
+	if err != nil {
+		t.Fatal("restored retained import cannot restart runtime", err)
+	}
+	restarted.Close()
+}
+
+func TestRetainedSchema26ImportFailsClosed(t *testing.T) {
+	ctx := context.Background()
+	path, _ := retainedImportSource(t)
+	db, _ := fixture(t)
+	// A preserved value diverging from its source row fails verification and
+	// rolls back the whole import.
+	_, err := importSQLite(ctx, db, path, "synthetic", func(table string, tx *sql.Tx) error {
+		if table != "executions" {
+			return nil
+		}
+		changed, err := tx.ExecContext(ctx, "UPDATE phalanx.retained_execution_affinity SET queue_affinity=$1 WHERE execution_id=$2", []byte("tampered"), []byte("execution"))
+		if err != nil {
+			return err
+		}
+		if n, _ := changed.RowsAffected(); n != 1 {
+			return errors.New("synthetic tamper missed preserved row")
+		}
+		return nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "digests differ") {
+		t.Fatal("divergent preserved value accepted", err)
+	}
+	assertNoSchema(t, db)
+
+	// Retained-26 plus any further drift is still refused before writes.
+	drifted, source := retainedImportSource(t)
+	if _, err := source.Exec("CREATE INDEX unexpected ON attempts(stage)"); err != nil {
+		t.Fatal(err)
+	}
+	empty, _ := fixture(t)
+	if _, err := ImportSQLite(ctx, empty, drifted, "synthetic"); err == nil || !strings.Contains(err.Error(), "DDL identity") {
+		t.Fatal("retained variant with extra drift accepted", err)
+	}
+	assertNoSchema(t, empty)
+
+	// Canonical sources keep their exact mapping and never populate the
+	// preservation tables.
+	canonical, _ := importSource(t)
+	plain, _ := fixture(t)
+	result, err := ImportSQLite(ctx, plain, canonical, "synthetic")
+	if err != nil || result.SourceVariant != "" || result.SourceSchema != sourceSchema26 {
+		t.Fatal("canonical import changed", result.SourceVariant, err)
+	}
+	var preserved int
+	if err := plain.QueryRow("SELECT (SELECT count(*) FROM phalanx.retained_execution_affinity)+(SELECT count(*) FROM phalanx.retained_dispatch_aging)").Scan(&preserved); err != nil || preserved != 0 {
+		t.Fatal("canonical import populated retained tables", preserved, err)
+	}
+}
+
+func assertNoSchema(t *testing.T, db *sql.DB) {
+	t.Helper()
+	var exists bool
+	if err := db.QueryRow("SELECT to_regnamespace('phalanx') IS NOT NULL").Scan(&exists); err != nil || exists {
+		t.Fatal("failed import persisted target schema", err)
 	}
 }

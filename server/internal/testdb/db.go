@@ -13,7 +13,19 @@ import (
 //go:embed schema.sql
 var schema string
 
+// Schema returns the canonical schema26 DDL so tests can derive exact
+// historical variants from it.
+func Schema() string {
+	return schema
+}
+
 func New(t testing.TB) (string, *sql.DB) {
+	t.Helper()
+	return NewFromSchema(t, schema)
+}
+
+// NewFromSchema creates a disposable database from caller-supplied DDL.
+func NewFromSchema(t testing.TB, ddl string) (string, *sql.DB) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "fixture.sqlite3")
 	db := Open(t, path)
@@ -22,7 +34,7 @@ func New(t testing.TB) (string, *sql.DB) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(schema); err != nil {
+	if _, err := tx.Exec(ddl); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {

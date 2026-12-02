@@ -765,6 +765,7 @@ func TestPostgresRoles(t *testing.T) {
 		`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA phalanx TO "` + runtime + `"`,
 		`REVOKE INSERT, UPDATE, DELETE ON phalanx.schema_migrations FROM "` + runtime + `"`,
 		`REVOKE INSERT, UPDATE, DELETE ON phalanx.import_receipt FROM "` + runtime + `"`,
+		`REVOKE INSERT, UPDATE, DELETE ON phalanx.retained_execution_affinity, phalanx.retained_dispatch_aging FROM "` + runtime + `"`,
 		`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA phalanx TO "` + runtime + `"`,
 		`GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA phalanx TO "` + runtime + `"`,
 	} {
@@ -777,6 +778,7 @@ func TestPostgresRoles(t *testing.T) {
 	}
 	for _, statement := range []string{
 		"CREATE TABLE phalanx.forbidden(id integer)", "DELETE FROM phalanx.schema_migrations", "DELETE FROM phalanx.import_receipt",
+		"DELETE FROM phalanx.retained_execution_affinity", "DELETE FROM phalanx.retained_dispatch_aging",
 		"ALTER TABLE phalanx.executions ADD COLUMN forbidden integer",
 	} {
 		if _, err := app.Exec(statement); err == nil {
