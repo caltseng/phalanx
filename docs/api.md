@@ -242,6 +242,10 @@ queues delivery for that same writer. `work next` opens its next attempt; delive
 returns to GitHub observation. Use `Idempotency-Key` to replay an uncertain question post; an
 already-open question cannot be replaced or renewed by another result.
 
+### Uncovered repositories
+
+When live active Captains exist and none charters an item's repository, `POST /v1/items` returns `warnings` and moves the new execution to `waiting_for_input`. The owner inbox then asks whether to extend a Captain charter or cancel. Each Captain heartbeat parks already-queued uncovered work the same way, except work a live Captain holds. A reply requeues the stage; if the repository is still uncovered, the next wake asks again.
+
 ### Prerequisites and queued steering
 
 An owner can include `dependencies` in `POST /v1/items`. Each entry names an `upstream_id` and a `milestone` of `report`, `ready_for_check_in` or `checked_in` (the default). Prerequisites may belong to other repositories. Item inspection includes configured links and the execution's `unmet_dependencies`, with an explanation for each wait.

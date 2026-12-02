@@ -46,6 +46,7 @@ const (
 	StopConfirmed Event = "stop_confirmed"
 	PRObserved    Event = "pr_observed"
 	Finalize      Event = "finalize"
+	Uncovered     Event = "uncovered"
 
 	Succeeded       Outcome = "succeeded"
 	ChangesRequired Outcome = "changes_required"
@@ -411,6 +412,11 @@ func Decide(state State, event Event, options DecisionOptions) (State, error) {
 			return State{}, &Conflict{"No input wait is active"}
 		}
 		return queue(state, ""), nil
+	case Uncovered:
+		if state.Status != Queued {
+			return State{}, &Conflict{"Only queued work can wait for Captain coverage"}
+		}
+		return waiting(state, WaitingForInput, options.Wait)
 	case Retry:
 		if state.Status != Running && state.Status != WaitingForInput {
 			return State{}, &Conflict{"Retry requires an active attempt or input wait"}
