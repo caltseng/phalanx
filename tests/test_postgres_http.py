@@ -8,6 +8,7 @@ fixtures. Never select a live database for PHALANX_TEST_POSTGRES_DSN.
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -21,11 +22,15 @@ from urllib.error import HTTPError
 from urllib.parse import parse_qs, unquote, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
+from phalanx import shift
 from phalanx.api_client import APIClient
+from phalanx.reconciler import Reconciler
 from phalanx.transitions import item_branch
+from cli_runner import run_cli
 from postgres_acceptance import require_postgres17
 from postgres_faults import CommitAckProxy
-from test_bootstrap import OWNER, RUNNER, ServerFixture, digest
+from test_bootstrap import OWNER, RUNNER, ServerFixture, digest, git
+from test_reconciler import FakeGitHub, pull_request
 from timing import WAIT_SECONDS
 
 
@@ -382,6 +387,11 @@ class PostgresHTTPTest(ServerFixture, unittest.TestCase):
                     "Both eight-connection physical pools did not saturate"))
                 self.assertEqual(physical, 16)
                 self.evidence["physical_runtime_connections_peak"] = physical
+                total = int(self.sql("SELECT count(*) FROM pg_stat_activity WHERE backend_type='client backend'"))
+                maximum = int(self.sql("SHOW max_connections"))
+                self.assertLessEqual(total, 18)
+                self.assertGreaterEqual(maximum, total + 6)
+                self.evidence.update(physical_cluster_connections=total, database_max_connections=maximum)
                 self.until(lambda: sum(future.done() for future in requests),
                            lambda value: value > 0, "Saturated requests did not time out")
             responses = [future.result() for future in requests]
@@ -698,6 +708,119 @@ class PostgresHTTPTest(ServerFixture, unittest.TestCase):
         self.until(lambda: self.sql("SELECT count(*) FROM phalanx.writers WHERE ended_at IS NULL"),
                    lambda value: value == "0", "Current-head observation failed to finish ready target")
         self.assertEqual(self.wire(0, "/v1/writer", token=token)[0], 401)
+
+    def test_unchanged_cli_captain_writer_reconciler_and_scribe(self):
+        source, checkout = self.root / "source", self.root / "checkout"
+        source.mkdir()
+        git(source, "init", "-q", "-b", "main")
+        (source / "README.md").write_text("Synthetic PG07 repository\n", encoding="utf-8")
+        git(source, "add", ".")
+        git(source, "commit", "-q", "-m", "Synthetic initial commit")
+        git(self.root, "clone", "-q", str(source), str(checkout))
+        remote = "https://github.com/e/r.git"
+        git(checkout, "remote", "set-url", "origin", remote)
+        git(checkout, "config", f"url.{source.as_uri()}.insteadOf", remote)
+        config = {"base_url": self.urls[0], "runtime": "native", "session_workspace": "synthetic",
+                  "worktrees": str(self.root / "worktrees"),
+                  "repositories": {"repo": {"checkout": str(checkout), "base_branch": "main"}}}
+        charter = {"revision": "pg07-synthetic-charter", "repositories": ["repo"],
+                   "shift": {"max_hours": 4}}
+        runner = APIClient(self.urls[0], RUNNER, timeout=WAIT_SECONDS)
+        captain = shift.start(runner.call, charter, "pg07-captain", config=config)["captain"]["id"]
+        self.assertEqual(shift.heartbeat(runner.call, charter, captain, config=config)
+                         ["captain"]["id"], captain)
+
+        def cli(*arguments, cwd=None, code=0):
+            result = run_cli(list(arguments), cwd=cwd,
+                             env={"PHALANX_API_URL": self.urls[0], "PHALANX_OWNER_TOKEN": OWNER})
+            self.assertEqual(result.returncode, code, result.stderr)
+            return json.loads(result.stdout) if code == 0 else result.stderr
+
+        def launch(item):
+            reservation = shift.launch(runner.call, config, charter, captain, item["id"])
+            route = self.route(item)
+            runner.call(route + "/writer", {
+                "captain_id": captain, "writer_id": reservation["writer"]["id"],
+                "session_id": "pg07-synthetic-" + item["id"]}, method="PATCH")
+            return Path(reservation["worktree"])
+
+        def result(worktree, evidence):
+            binding = cli("work", "status", cwd=worktree)
+            path = self.root / "result.json"
+            path.write_text(json.dumps({"outcome": "succeeded", **evidence}), encoding="utf-8")
+            return cli("work", "result", "--attempt", binding["writer"]["attempt_id"],
+                       "--file", str(path), cwd=worktree)
+
+        report = cli("intake", "repo", "PG07 actual clients report", "--target", "report",
+                     "--key", "pg07-client-report")
+        self.assertIn(report["id"], shift.status(runner.call, charter, captain)["pickup_candidates"])
+        worktree = launch(report)
+        binding = cli("work", "status", cwd=worktree)
+        old_attempt = binding["writer"]["attempt_id"]
+        asked = cli("work", "question", "Synthetic audience?", "--attempt", old_attempt,
+                    "--handoff", "Synthetic report handoff", "--option", "Operators", cwd=worktree)
+        self.assertEqual(asked["state"]["status"], "waiting_for_input")
+        cli("reply", report["id"], report["execution"]["id"], "Operators",
+            "--version", str(asked["version"]), "--key", "pg07-client-reply")
+        resumed = cli("work", "next", cwd=worktree)
+        self.assertEqual(resumed["last_reply"]["answer"], "Operators")
+        self.assertNotEqual(resumed["writer"]["attempt_id"], old_attempt)
+        self.assertIn("is not open", cli(
+            "work", "question", "Stale", "--attempt", old_attempt, "--handoff", "Old", cwd=worktree, code=1))
+        markdown = "# Synthetic PG07 report\n"
+        result(worktree, {"report_markdown": markdown})
+        for server in self.servers:
+            self.stop_server(server)
+        self.start_pair()
+        config["base_url"] = self.urls[0]
+        runner = APIClient(self.urls[0], RUNNER, timeout=WAIT_SECONDS)
+        path = shift.credential_path(worktree)
+        credential = json.loads(path.read_text(encoding="utf-8"))
+        credential["base_url"] = self.urls[0]
+        path.write_text(json.dumps(credential), encoding="utf-8")
+        self.assertEqual(cli("work", "status", cwd=worktree)["state"]["stage"], "report_review")
+        result(worktree, {"report_revision": digest(markdown)})
+        result(worktree, {"report_revision": digest(markdown)})
+        self.url = self.urls[0]
+        self.wait_execution(report["id"], "completed")
+        self.assertEqual(self.wire(0, self.route(report) + "/report"), (200, markdown.encode()))
+
+        item = cli("intake", "repo", "PG07 simulated observed PR", "--key", "pg07-client-pr")
+        dependent = cli("intake", "repo", "PG07 actual merge dependency", "--target", "report",
+                        "--after", item["id"] + ":checked_in", "--key", "pg07-client-dependent")
+        self.assertEqual(len(dependent["execution"]["unmet_dependencies"]), 1)
+        worktree = launch(item)
+        head = git(worktree, "rev-parse", "HEAD")
+        result(worktree, {"candidate": head})
+        result(worktree, {"reviewed_candidate": head})
+        primary = "https://github.com/e/r/pull/7"
+        result(worktree, {"pr_url": primary})
+        merged = replace(pull_request(head, item_branch(item["id"]), state="closed"),
+                         url=primary, head_repository="e/r", base_repository="e/r", head_owner="e",
+                         merged=True, merge_commit_sha=head, merged_at=datetime.now(UTC).isoformat())
+        github = FakeGitHub([merged], parents=(head, head))
+        reconciler = Reconciler(
+            {"reconciler_id": "pg07-synthetic", "repositories": config["repositories"]},
+            self.root / "reconciler", runner, github_token="synthetic-unused",
+            github_client=lambda *args, **kwargs: github)
+        self.assertEqual(reconciler.run_pass(), {"observed": 1, "checked": 0, "errors": []})
+        done = cli("inspect", item["id"])["execution"]["state"]
+        self.assertEqual(done["final_output"]["merge_commit"], head)
+        self.assertEqual(done["status"], "completed")
+        self.assertIsNotNone(launch(dependent))
+        for route, token, body, expected in (
+                ("/v1/items", "", {"repository_id": "repo", "goal": "unauthorized"}, 401),
+                ("/v1/items", RUNNER, {"repository_id": "repo", "goal": "wrong role"}, 403),
+                ("/v1/owner/status", RUNNER, None, 403),
+                ("/v1/runner/status", OWNER, None, 403),
+                ("/operator/", OWNER, None, 200)):
+            self.assertEqual(self.wire(0, route, body, token=token)[0], expected)
+        self.evidence.update(
+            clients=["unchanged CLI entrypoint", "shift start/heartbeat/status/launch",
+                     "scoped work CLI", "Reconciler.run_pass"],
+            provider="synthetic FakeGitHub; no GitHub request or native session launched",
+            report_after_restart=True, stale_attempt_rejected=True, question_reply=True,
+            simulated_merge_releases_dependency=True)
 
     def test_two_process_receipts_capacity_fences_and_restart_finalization(self):
         payload = {"repository_id": "repo", "goal": "Receipt\u0000🚀", "target": "report"}
