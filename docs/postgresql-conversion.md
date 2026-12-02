@@ -224,8 +224,8 @@ The future hosting profile therefore requires **instance-based CPU allocation
 and at least one minimum instance** for background progress while idle.
 Request-only CPU/scale-to-zero is not a supported liveness configuration for
 these loops. Database correctness must still survive multiple/replaced instances
-and arbitrary termination. This may conflict with the approximate $50/month
-aspiration: later hosting must price this honestly or seek an explicit different
+and arbitrary termination. This may conflict with the eventual hosting budget:
+later hosting must price this honestly or seek an explicit different
 background architecture, not silently rely on request traffic to finish work.
 
 ## Process lifecycle, HTTP and client/admin boundaries
