@@ -224,7 +224,7 @@ func TestRuntimePoolLocksSnapshotsAndCommitRecovery(t *testing.T) {
 			}()
 			_ = store.Write(ctx, func(storage.Tx) error { panic("test") })
 		}()
-		if _, err := Admin(ctx, db, "version"); err != nil {
+		if _, err := Admin(ctx, db, "migrate"); err != nil {
 			t.Fatal("leaked schema lock", err)
 		}
 		exec(t, db, "UPDATE phalanx.schema_migrations SET checksum=repeat('0',64) WHERE version=$1", SchemaVersion)
