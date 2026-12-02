@@ -14,6 +14,8 @@ go mod verify
 go build -trimpath -buildvcs=false -ldflags "-X main.revision=<full-revision>" -o <outside-checkout>\phalanx-server.exe ./cmd/phalanx-server
 ```
 
+`go mod verify` skips the [patched `golang.org/x/sys` copy](../server/third_party/README.md);
+`go test ./internal/syscallsafety` checks it against the upstream release.
 Repeat the build outside the checkout and compare SHA-256. From the repository
 root, append to the prepared Python checks prefix:
 

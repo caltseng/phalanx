@@ -57,7 +57,7 @@ class PostgresOfflineAdminTest(WriterFixture, PostgresFixture, unittest.TestCase
         source = self.root / "source.sqlite3"
         local = self.start_server(source, PHALANX_STORAGE="sqlite")
         self.call("/v1/repositories", {"id": "repo", "remote": "https://github.com/example/synthetic.git"})
-        payload = {"repository_id": "repo", "goal": "PG04 \u0000🚀", "target": "report"}
+        payload = {"repository_id": "repo", "goal": "PG04 🚀", "target": "report"}
         intake = self.request("/v1/items", OWNER, payload, key="original-intake", raw=True)
         self.assertEqual(intake[0], 201)
         item = json.loads(intake[1])
@@ -75,15 +75,15 @@ class PostgresOfflineAdminTest(WriterFixture, PostgresFixture, unittest.TestCase
         question = {
             "attempt_id": binding["writer"]["attempt_id"], "stage": "report_drafting",
             "expected_version": binding["version"], "outcome": "needs_input",
-            "question": {"prompt": "Synthetic question \u0000🚀", "handoff": "Disposable test"}}
+            "question": {"prompt": "Synthetic question 🚀", "handoff": "Disposable test"}}
         question_bytes = self.request(route + "/result", token, question, key="question", raw=True)
         self.assertEqual(question_bytes[0], 200)
         asked = json.loads(question_bytes[1])
-        reply = {"expected_version": asked["version"], "answer": "Synthetic reply \u0000🚀"}
+        reply = {"expected_version": asked["version"], "answer": "Synthetic reply 🚀"}
         reply_bytes = self.request(route + "/reply", OWNER, reply, key="reply", raw=True)
         self.assertEqual(reply_bytes[0], 200)
         binding = self.call("/v1/writer/attempt", token=token, method="POST")
-        markdown = "# Synthetic report \u0000🚀\n"
+        markdown = "# Synthetic report 🚀\n"
         draft = {
             "attempt_id": binding["writer"]["attempt_id"], "stage": "report_drafting",
             "expected_version": binding["version"], "outcome": "succeeded", "report_markdown": markdown}

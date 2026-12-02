@@ -108,9 +108,35 @@ func (h *Handler) readBody(w http.ResponseWriter, r *http.Request, q *requestSta
 				})
 				return false
 			}
+			if containsNUL(q.input) {
+				writeValidationError(w, []contract.Issue{
+					{Loc: []any{"body"}, Msg: "JSON strings must not contain U+0000"},
+				})
+				return false
+			}
 		}
 	}
 	return true
+}
+
+func containsNUL(value any) bool {
+	switch value := value.(type) {
+	case string:
+		return strings.ContainsRune(value, 0)
+	case []any:
+		for _, entry := range value {
+			if containsNUL(entry) {
+				return true
+			}
+		}
+	case map[string]any:
+		for key, entry := range value {
+			if strings.ContainsRune(key, 0) || containsNUL(entry) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (q *requestState) validatePath() {

@@ -166,7 +166,8 @@ no authority; use latest applicable owner decisions/replies/steering.
 Resolve routine choices autonomously. Genuine owner decisions/missing authority go to Needs-you,
 not hidden external waits or unchanged notes:
 `$work question "<reason and responsible actor>" --attempt <ID> --option "<choice>" --handoff "<evidence; resume trigger>"`.
-Offer concrete options; optional `--default` is not approval. Omit `--attempt` during
+Offer concrete options and a proposed `--default` (not approval). Environment/tooling
+blockers are the Captain's to resolve; name the Captain as responsible actor. Omit `--attempt` during
 attempt-free delivery external waits. Retain writer/allocations, inspect status until queued,
 act on versioned reply and resume; a reply is not a passed gate.
 

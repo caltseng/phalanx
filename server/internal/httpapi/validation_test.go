@@ -19,6 +19,25 @@ import (
 	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
+func TestJSONBodyRejectsDecodedNUL(t *testing.T) {
+	handler := &Handler{App: fixtureApp(t), Owner: "owner", Runner: "runner"}
+	for _, body := range []string{
+		`{"id":"nul","remote":"https://example.invalid/a\u0000b"}`,
+		`{"id":"nul","remote":"https://example.invalid","extra":{"nested":["a\u0000b"]}}`,
+		`{"id":"nul","remote":"https://example.invalid","extra\u0000key":true}`,
+	} {
+		response := nativeRequest(handler, "POST", "/v1/repositories", "owner", body, "")
+		if response.Code != 422 || !strings.Contains(response.Body.String(), "U+0000") {
+			t.Fatalf("NUL body accepted: %d %s", response.Code, response.Body.String())
+		}
+	}
+	response := nativeRequest(handler, "POST", "/v1/repositories", "owner",
+		`{"id":"literal","remote":"https://example.invalid/\\u0000"}`, "")
+	if response.Code != 200 {
+		t.Fatal("literal escape rejected", response.Code, response.Body.String())
+	}
+}
+
 func TestSharedPreamblePreservesValidationOrderAndHeaderScope(t *testing.T) {
 	handler := &Handler{App: fixtureApp(t), Owner: "owner", Runner: "runner"}
 	emptyKey := ""

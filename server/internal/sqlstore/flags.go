@@ -231,7 +231,7 @@ func (tx *Tx) ObservationProjections(executionID string) ([]storage.ObservationP
 		FROM github_observations o JOIN executions e ON e.id=o.execution_id
 		WHERE (e.status NOT IN ` + tx.terminalStatuses() + ` OR (e.status=` + tx.text("completed") + `
 			AND ` + tx.json("e.state_json", "final_output", "merge_commit") + ` IS NOT NULL
-			AND ` + tx.sql("json_type(o.observation_json,'$.deployment')", "bytes(json_typeof(json_raw(o.observation_json,'deployment')))") + `=` + tx.text("object") + `))`
+			AND ` + tx.sql("json_type(o.observation_json,'$.deployment')", "bytes(json_typeof(o.observation_json::json -> 'deployment'))") + `=` + tx.text("object") + `))`
 	parameters := []any{}
 	if executionID != "" {
 		query += " AND e.id=?"

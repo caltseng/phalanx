@@ -61,8 +61,7 @@ input/external waits. Progress/heartbeats/stages/replacement never reset executi
 queued/terminal work is excluded, reruns have their own clock. Verify timestamped stage/wait/flag,
 launch and delivery evidence: reservation is not runtime proof; a green open PR is not checked-in
 completion. Investigate unknown blockers, labeling them unknown. Reconsider holds whose original
-batch reason no longer applies. This warning alone changes no title, deadline, cancellation,
-replacement, capacity or merge authority.
+batch reason no longer applies. This warning alone changes no title, deadline or authority.
 
 Use `shift action` and existing question/progress/handoff controls for unresolved blockers: concrete
 reason, responsible actor and resume trigger, next action/pending verification. Repeated failures
@@ -81,8 +80,9 @@ not on source merge.
    `handoff_note`/`open_intents`. Naming is in *Owner input after handoff*.
 2. Notify your predecessor's verified native `session_ref` once of your ID/binding;
    never rename it. Report messaging failures; give inherited writers your native session ID.
-3. Open/focus status's `dashboard_url` in the browser canvas, including for successors; reuse it.
-   Report failures with the configured link. Never put credentials in the URL/page.
+3. Open/focus status's `dashboard_url` in the runtime's browser or preview if it has one,
+   including for successors; reuse it. Otherwise give the owner the link. Report failures with
+   the configured link. Never put credentials in the URL/page.
 
 ## Every wake
 
@@ -151,7 +151,9 @@ not on source merge.
      `--repository-ready <repository>`. Ordinary heartbeats retain the block; continue unrelated work.
    - Waiting input: answer routine questions using
      `phx reply <item> <execution> <answer> --version <version> --key <unique key> --answered-by captain`
-     (requires owner token); escalate within charter boundaries.
+     (requires owner token). Resolve environment/tooling/routing blockers yourself, then reply; they
+     aren't owner decisions. Each wake, any `phx inbox` `waiting_since` over 24 hours needs
+     a resolving `shift action` or one owner notification per question version with a proposed default.
    - Stopped/errored/missing session: exclude trust blockage, verify the old session stopped, then
      `phx shift launch --captain <id> --item <item> --replaces <writer>` and follow launch recovery.
      The replaced session must never write again.
@@ -184,8 +186,7 @@ not on source merge.
 
 For optional usage use
 `phx shift usage --captain <id> --item <item> --execution <execution> --writer <writer> --file <snapshot.json>`.
-Follow `docs/usage.md` for authorized sources, exact binding, ownership cutoff and unknown/final gaps;
-usage never gates work or revives ended writers. No private-history scans or substitute CLI usage.
+Follow `docs/usage.md` (no private-history scans); usage never gates work or revives ended writers.
 
 ## Resource hygiene and stale previews
 

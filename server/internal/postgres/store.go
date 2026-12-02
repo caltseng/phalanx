@@ -38,14 +38,14 @@ var _ storage.Store = (*Store)(nil)
 var _ storage.Tx = (*Tx)(nil)
 
 func Open(ctx context.Context, dsn string, maxConnections int) (*Store, error) {
-	return open(ctx, dsn, maxConnections, false)
+	return open(ctx, dsn, maxConnections, false, nil)
 }
 
 func OpenContainer(ctx context.Context, dsn string, maxConnections int) (*Store, error) {
-	return open(ctx, dsn, maxConnections, true)
+	return open(ctx, dsn, maxConnections, true, nil)
 }
 
-func open(ctx context.Context, dsn string, maxConnections int, container bool) (*Store, error) {
+func open(ctx context.Context, dsn string, maxConnections int, container bool, tracer pgx.QueryTracer) (*Store, error) {
 	if maxConnections < 1 {
 		return nil, errors.New("PHALANX_PG_MAX_CONNECTIONS must be a positive integer")
 	}
@@ -53,7 +53,9 @@ func open(ctx context.Context, dsn string, maxConnections int, container bool) (
 	if err != nil {
 		return nil, err
 	}
+	config.Tracer = tracer
 	config.RuntimeParams["application_name"] = "phalanx-server"
+	config.RuntimeParams["lock_timeout"] = "2s"
 	if container {
 		config.RuntimeParams["statement_timeout"] = StatementTimeout.String()
 		config.RuntimeParams["transaction_timeout"] = TransactionTimeout.String()
@@ -67,6 +69,12 @@ func open(ctx context.Context, dsn string, maxConnections int, container bool) (
 		return nil, err
 	}
 	store := &Store{db: db, set: set, container: container}
+	// Server version and encoding are fixed for the pool's lifetime.
+	check, cancel := context.WithTimeout(ctx, AcquisitionTimeout)
+	defer cancel()
+	if err := checkServer(check, db); err != nil {
+		return nil, errors.Join(err, store.Close())
+	}
 	if err := store.Health(ctx); err != nil {
 		return nil, errors.Join(err, store.Close())
 	}
@@ -135,12 +143,6 @@ func (s *Store) transaction(ctx context.Context, write bool, perform func(storag
 				result = errors.Join(result, errors.New("PostgreSQL schema unlock failed; discarded connection"))
 			}
 		}
-		if !uncertain {
-			if _, err := conn.ExecContext(cleanup, "RESET lock_timeout"); err != nil {
-				uncertain = true
-				result = errors.Join(result, Diagnostic("reset PostgreSQL connection", err))
-			}
-		}
 		if uncertain {
 			discard(conn)
 		}
@@ -149,12 +151,9 @@ func (s *Store) transaction(ctx context.Context, write bool, perform func(storag
 		}
 		result = storageError(result)
 	}()
-	if _, err := conn.ExecContext(ctx, "SET lock_timeout = '2s'"); err != nil {
-		uncertain = true
-		return Diagnostic("set PostgreSQL lock timeout", err)
-	}
 	// Session lock precedes BEGIN: a migration wait cannot freeze a stale
-	// REPEATABLE READ snapshot. Every lock uses this one bounded pool.
+	// REPEATABLE READ snapshot. Every lock uses this one bounded pool, and
+	// the connection's lock_timeout bounds each wait.
 	if _, err := conn.ExecContext(ctx, "SELECT pg_advisory_lock_shared($1)", SchemaLockKey); err != nil {
 		uncertain = true
 		return sqlError("acquire PostgreSQL schema lock", err)
@@ -169,12 +168,6 @@ func (s *Store) transaction(ctx context.Context, write bool, perform func(storag
 		return sqlError("begin PostgreSQL transaction", err)
 	}
 	begun = true
-	if _, err := conn.ExecContext(ctx, "SET LOCAL lock_timeout = '2s'"); err != nil {
-		return sqlError("set PostgreSQL transaction lock timeout", err)
-	}
-	if err := checkServer(ctx, conn); err != nil {
-		return err
-	}
 	version, err := inspect(ctx, conn, s.set)
 	if err != nil {
 		return err

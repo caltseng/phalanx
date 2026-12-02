@@ -21,6 +21,8 @@ using `loc`; clients should display `msg`, not depend on its exact wording.
 Errors do not echo request input or expose Python/Pydantic `type` or `ctx` fields.
 Malformed JSON uses `loc: ["body"]`. Authentication, authorization, conflict and
 other route status codes are unchanged.
+Decoded U+0000 in JSON keys or values also returns 422 at `loc: ["body"]`,
+including nested and otherwise ignored fields. Literal `\\u0000` text remains valid.
 Authenticated endpoints without a JSON-body model consume ignored request bytes
 for transport framing, without decoding or validating their JSON. This prevents
 unread input from resetting an authorization reply when the connection closes;

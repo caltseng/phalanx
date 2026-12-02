@@ -88,8 +88,10 @@ local database lock is acquired; independent API processes serialize mutations
 with a PostgreSQL advisory transaction lock. One bounded pool serves all reads,
 writes, health and jobs. Acquisition is bounded by four seconds and lock waits
 by two seconds. Reads are read-only repeatable snapshots; writes are READ
-COMMITTED and acquire global admission before domain reads. Schema compatibility
-is rechecked inside every transaction under a pre-BEGIN shared session lock.
+COMMITTED and acquire global admission before domain reads. The PostgreSQL 17
+and UTF8 server check runs once at open. Schema compatibility and the restore
+fence are rechecked in one query inside every transaction under a pre-BEGIN
+shared session lock, so a read issues at most five statements.
 Connections with uncertain COMMIT/rollback/unlock are discarded.
 
 The admin command does not start HTTP or replace canonical Python SQLite
@@ -112,6 +114,8 @@ Follow [repository instructions](../AGENTS.md) and
 Use the repository's prepared checks environment, not another checkout or a
 replacement toolchain. Go and dependencies are pinned in [go.mod](go.mod) and
 [go.sum](go.sum); `GOTOOLCHAIN=local` prevents implicit compiler replacement.
+`golang.org/x/sys` is replaced by a [patched copy](third_party/README.md) that fixes
+a Windows argument-lifetime crash; its tests check it against the upstream release.
 From `server`, append the appropriate commands to that environment:
 
 ```text

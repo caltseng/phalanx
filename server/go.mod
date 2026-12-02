@@ -23,3 +23,7 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
 )
+
+// x/sys v0.50.0 plus a fix for Windows (*Proc).Call freeing its arguments
+// before the native call reads them. See third_party/README.md.
+replace golang.org/x/sys => ./third_party/golang.org/x/sys
