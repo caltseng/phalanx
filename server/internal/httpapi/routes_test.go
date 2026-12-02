@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -17,6 +18,7 @@ GET /operator/history
 GET /operator/items/{itemID}
 GET /operator/executions/{executionID}
 GET /operator/assets/app.js
+HEAD /operator/assets/app.js
 GET /openapi.json
 HEAD /openapi.json
 GET /docs
@@ -143,7 +145,7 @@ func samplePath(pattern string) string {
 	for _, name := range []string{"itemID", "executionID", "captainID", "runnerID", "writerID", "passID", "repositoryID"} {
 		pattern = strings.ReplaceAll(pattern, "{"+name+"}", strings.Repeat("a", 32))
 	}
-	return strings.NewReplacer("{number}", "1", "{label}", "group", "{revision}", strings.Repeat("b", 64)).Replace(pattern)
+	return strings.NewReplacer("{number}", "1", "{label}", "group", "{revision}", strings.Repeat("b", 64), "{asset...}", "app.js").Replace(pattern)
 }
 
 func TestRouteOriginMatrix(t *testing.T) {
@@ -182,24 +184,24 @@ func TestRouteOriginMatrix(t *testing.T) {
 	}
 }
 
-func TestDispatchMethodAllowUsesRegisteredMethods(t *testing.T) {
-	for _, path := range []string{"/v1/dispatch/settings", "/operator/api/dispatch/settings"} {
-		t.Run(path, func(t *testing.T) {
-			for _, method := range []string{"POST", "PATCH", "DELETE", "HEAD", "OPTIONS"} {
+func TestRouteMethodAllowUsesRegisteredMethods(t *testing.T) {
+	methodsByPattern := map[string][]string{}
+	for _, spec := range routes {
+		methodsByPattern[spec.pattern] = append(methodsByPattern[spec.pattern], spec.method)
+	}
+	for pattern, methods := range methodsByPattern {
+		t.Run(pattern, func(t *testing.T) {
+			path := samplePath(pattern)
+			for _, method := range []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE"} {
+				if strings.Contains(" "+strings.Join(methods, " ")+" ", " "+method+" ") {
+					continue
+				}
 				response := httptest.NewRecorder()
 				(&Handler{}).ServeHTTP(response, httptest.NewRequest(method, path, nil))
-				if response.Code != 405 || response.Header().Get("Allow") != "GET, PUT" {
-					t.Fatalf("%s: %d %v", method, response.Code, response.Header())
+				want := strings.Join(methods, ", ")
+				if response.Code != http.StatusMethodNotAllowed || response.Header().Get("Allow") != want {
+					t.Errorf("%s: status %d, Allow %q; want 405, %q", method, response.Code, response.Header().Get("Allow"), want)
 				}
-			}
-			target, _ := match(path, "PUT")
-			original := target.method
-			t.Cleanup(func() { target.method = original })
-			target.method = "PATCH"
-			response := httptest.NewRecorder()
-			(&Handler{}).ServeHTTP(response, httptest.NewRequest("PUT", path, nil))
-			if response.Code != 405 || response.Header().Get("Allow") != "GET, PATCH" {
-				t.Fatalf("Allow did not follow route table: %d %v", response.Code, response.Header())
 			}
 		})
 	}

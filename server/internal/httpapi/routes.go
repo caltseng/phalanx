@@ -85,7 +85,6 @@ type routeHandler func(*Handler, http.ResponseWriter, *http.Request, *requestSta
 type routeSpec struct {
 	pattern   string
 	method    string
-	allow     string // Empty derives Allow from the pattern's registered methods.
 	operation operation
 	policy    accessPolicy
 	origin    originRule
@@ -111,90 +110,91 @@ type requestState struct {
 	pathNumber     json.Number
 }
 
-// Ordering selects the method fallback and any explicit legacy Allow bytes.
+// Ordering selects the path fallback and the order of methods in Allow.
 var routes = []routeSpec{
-	{"/health", "GET", "GET", opHealth, public, noOrigin, false, (*Handler).serveHealth},
-	{"/v1/owner/status", "GET", "GET", opOwner, ownerOnly, noOrigin, false, (*Handler).serveRole},
-	{"/v1/runner/status", "GET", "GET", opRunner, runnerOnly, noOrigin, false, (*Handler).serveRole},
-	{"/v1/owner/inbox", "GET", "GET", opInbox, ownerOnly, noOrigin, false, (*Handler).serveInbox},
-	{"/v1/writer/attempt", "POST", "POST", opWriterAttempt, writerOnly, noOrigin, false, (*Handler).serveWriter},
-	{"/v1/writer", "GET", "GET", opWriterCurrent, writerOnly, noOrigin, false, (*Handler).serveWriterCurrent},
-	{"/v1/writer/progress", "POST", "POST", opWriterProgress, writerOnly, noOrigin, true, (*Handler).serveWriter},
-	{"/v1/writer/capacity", "POST", "POST", opWriterCapacity, writerOnly, noOrigin, true, (*Handler).serveWriter},
-	{"/v1/writer/usage", "POST", "POST", opWriterUsage, writerOnly, noOrigin, true, (*Handler).serveUsage},
-	{"/v1/issue-scout", "GET", "GET", opScoutStatus, boardReader, noOrigin, false, (*Handler).serveScout},
-	{"/v1/issue-scout/settings", "PUT", "PUT", opScoutSettings, ownerOnly, browserOrigin, true, (*Handler).serveScout},
-	{"/v1/issue-scout/claim", "POST", "POST", opScoutClaim, ownerRunner, noOrigin, true, (*Handler).serveScout},
-	{"/v1/flags", "PUT", "PUT", opFlagWrite, ownerRunner, noOrigin, true, (*Handler).serveFlagMutation},
-	{"/v1/flags", "GET", "PUT", opFlags, boardReader, noOrigin, false, (*Handler).serveFlags},
-	{"/v1/flags/clear", "POST", "POST", opFlagClear, ownerRunner, noOrigin, true, (*Handler).serveFlagMutation},
-	{"/v1/operator/executions", "GET", "GET", opOperatorList, boardReader, noOrigin, false, (*Handler).serveOperatorRead},
-	{"/v1/operator/overview", "GET", "GET", opOperatorOverview, boardReader, noOrigin, false, (*Handler).serveOperatorRead},
-	{"/v1/muster/status", "GET", "GET", opMusterStatus, ownerRunner, noOrigin, false, (*Handler).serveMusterStatus},
-	{"/operator/api/repositories", "GET", "GET", opRepositories, boardOwner, localOrigin, false, (*Handler).serveRepositories},
-	{"/operator/api/items", "POST", "POST", opIntake, boardOwner, browserAndLocalOrigin, true, (*Handler).serveIntake},
-	{"/operator/api/dispatch/settings", "GET", "", opDispatch, boardOwner, localOrigin, false, (*Handler).serveDispatch},
-	{"/operator/api/dispatch/settings", "PUT", "", opSetDispatch, boardOwner, browserAndLocalOrigin, true, (*Handler).serveSetDispatch},
-	{"/operator/", "GET", "GET", opOperatorShell, public, noOrigin, false, (*Handler).serveOperatorShell},
-	{"/operator/queue", "GET", "GET", opOperatorShell, public, noOrigin, false, (*Handler).serveOperatorShell},
-	{"/operator/history", "GET", "GET", opOperatorShell, public, noOrigin, false, (*Handler).serveOperatorShell},
-	{"/openapi.json", "GET", "GET, HEAD", opDocumentation, public, noOrigin, false, (*Handler).serveDocumentationRoute},
-	{"/openapi.json", "HEAD", "GET, HEAD", opDocumentation, public, noOrigin, false, (*Handler).serveDocumentationRoute},
-	{"/docs", "GET", "GET, HEAD", opDocumentation, public, noOrigin, false, (*Handler).serveDocumentationRoute},
-	{"/docs", "HEAD", "GET, HEAD", opDocumentation, public, noOrigin, false, (*Handler).serveDocumentationRoute},
-	{"/docs/oauth2-redirect", "GET", "GET, HEAD", opDocumentation, public, noOrigin, false, (*Handler).serveDocumentationRoute},
-	{"/docs/oauth2-redirect", "HEAD", "GET, HEAD", opDocumentation, public, noOrigin, false, (*Handler).serveDocumentationRoute},
-	{"/redoc", "GET", "GET, HEAD", opDocumentation, public, noOrigin, false, (*Handler).serveDocumentationRoute},
-	{"/redoc", "HEAD", "GET, HEAD", opDocumentation, public, noOrigin, false, (*Handler).serveDocumentationRoute},
-	{"/v1/dispatch/settings", "GET", "", opDispatch, boardReader, noOrigin, false, (*Handler).serveDispatch},
-	{"/v1/dispatch/settings", "PUT", "", opSetDispatch, ownerOnly, browserOrigin, true, (*Handler).serveSetDispatch},
-	{"/v1/captains", "GET", "POST", opCaptains, boardReader, noOrigin, false, (*Handler).serveCaptains},
-	{"/v1/captains", "POST", "POST", opCaptainRegister, ownerRunner, noOrigin, true, (*Handler).serveCaptains},
-	{"/v1/captains/current", "GET", "GET", opCaptainCurrent, boardReader, noOrigin, false, (*Handler).serveCaptains},
-	{"/v1/session-archives", "GET", "GET", opArchiveRead, ownerRunner, noOrigin, false, (*Handler).serveArchiveRead},
-	{"/v1/session-archives", "PUT", "GET", opArchiveWrite, ownerRunner, noOrigin, true, (*Handler).serveArchiveWrite},
-	{"/v1/repositories", "GET", "POST", opRepositories, authenticated, noOrigin, false, (*Handler).serveRepositories},
-	{"/v1/repositories", "POST", "POST", opRegister, ownerOnly, noOrigin, true, (*Handler).serveRegister},
-	{"/v1/items", "POST", "POST", opIntake, ownerOnly, browserOrigin, true, (*Handler).serveIntake},
-	{"/operator/assets/{asset...}", "*", "", opOperatorAsset, public, noOrigin, false, (*Handler).serveOperatorAsset},
-	{"/operator/items/{itemID}", "GET", "GET", opOperatorShell, public, noOrigin, false, (*Handler).serveOperatorShell},
-	{"/operator/executions/{executionID}", "GET", "GET", opOperatorShell, public, noOrigin, false, (*Handler).serveOperatorShell},
-	{"/operator/api/issue-scout/{repositoryID}/{number}/decision", "POST", "POST", opScoutDecision, boardOwner, browserAndLocalOrigin, true, (*Handler).serveScout},
-	{"/operator/api/issue-scout/settings", "PUT", "PUT", opScoutSettings, boardOwner, browserAndLocalOrigin, true, (*Handler).serveScout},
-	{"/v1/operator/items/{itemID}", "GET", "GET", opOperatorItem, boardReader, noOrigin, false, (*Handler).serveOperatorRead},
-	{"/v1/operator/groups/{label}", "GET", "GET", opOperatorGroup, boardReader, noOrigin, false, (*Handler).serveOperatorRead},
-	{"/v1/operator/executions/{executionID}/timeline", "GET", "GET", opOperatorTimeline, boardReader, noOrigin, false, (*Handler).serveOperatorRead},
-	{"/v1/issue-scout/passes/{passID}/page", "POST", "POST", opScoutPage, ownerRunner, noOrigin, true, (*Handler).serveScout},
-	{"/v1/issue-scout/passes/{passID}/failure", "POST", "POST", opScoutFailure, ownerRunner, noOrigin, true, (*Handler).serveScout},
-	{"/v1/issue-scout/issues/{repositoryID}/{number}/decision", "POST", "POST", opScoutDecision, ownerOnly, browserOrigin, true, (*Handler).serveScout},
-	{"/v1/items/{itemID}", "GET", "GET", opInspect, authenticated, noOrigin, false, (*Handler).serveInspect},
-	{"/v1/items/{itemID}/title", "GET", "GET", opTitle, ownerOnly, noOrigin, false, (*Handler).serveTitle},
-	{"/v1/items/{itemID}/title", "PUT", "GET", opSetTitle, ownerOnly, browserOrigin, true, (*Handler).serveSetTitle},
-	{"/v1/items/{itemID}/executions", "GET", "GET", opHistory, authenticated, noOrigin, false, (*Handler).serveHistory},
-	{"/v1/items/{itemID}/captain-actions", "POST", "POST", opCaptainAction, ownerRunner, noOrigin, true, (*Handler).serveCaptains},
-	{"/v1/items/{itemID}/executions/{executionID}", "PATCH", "PATCH", opSteer, ownerOnly, noOrigin, true, (*Handler).serveSteering},
-	{"/v1/items/{itemID}/executions/{executionID}/timeline", "GET", "GET", opTimeline, authenticated, noOrigin, false, (*Handler).serveTimeline},
-	{"/v1/items/{itemID}/executions/{executionID}/report", "GET", "GET", opReport, boardReader, noOrigin, false, (*Handler).serveReport},
-	{"/v1/items/{itemID}/executions/{executionID}/github-observation", "POST", "POST", opGithubObservation, runnerOnly, noOrigin, true, (*Handler).serveReconciliation},
-	{"/v1/items/{itemID}/executions/{executionID}/local-checks", "POST", "POST", opLocalChecks, runnerOnly, noOrigin, true, (*Handler).serveReconciliation},
-	{"/v1/items/{itemID}/executions/{executionID}/cancel", "POST", "POST", opCancel, ownerOnly, noOrigin, true, (*Handler).serveStopRequest},
-	{"/v1/items/{itemID}/executions/{executionID}/close-failure", "POST", "POST", opCloseFailure, ownerOnly, noOrigin, true, (*Handler).serveStopRequest},
-	{"/v1/items/{itemID}/executions/{executionID}/retry-finalization", "POST", "POST", opRetryFinalization, ownerOnly, noOrigin, true, (*Handler).serveStopRequest},
-	{"/v1/items/{itemID}/executions/{executionID}/writer", "POST", "POST", opWriterRegister, ownerRunner, noOrigin, true, (*Handler).serveWriter},
-	{"/v1/items/{itemID}/executions/{executionID}/writer", "PATCH", "POST", opWriterUpdate, ownerRunner, noOrigin, true, (*Handler).serveWriter},
-	{"/v1/items/{itemID}/executions/{executionID}/result", "POST", "POST", opWriterResult, writerOnly, noOrigin, true, (*Handler).serveWriter},
-	{"/v1/items/{itemID}/executions/{executionID}/stop-confirmed", "POST", "POST", opWriterStop, writerOnly, noOrigin, true, (*Handler).serveWriter},
-	{"/v1/items/{itemID}/executions/{executionID}/reply", "POST", "POST", opReply, ownerOnly, noOrigin, true, (*Handler).serveReply},
-	{"/v1/items/{itemID}/executions/{executionID}/rerun", "POST", "POST", opRerun, ownerOnly, noOrigin, true, (*Handler).serveSteering},
-	{"/v1/items/{itemID}/executions/{executionID}/writer/withdraw", "POST", "POST", opWriterWithdraw, ownerRunner, noOrigin, true, (*Handler).serveWriter},
-	{"/v1/items/{itemID}/executions/{executionID}/drafts/{revision}", "GET", "GET", opDraft, authenticated, noOrigin, false, (*Handler).serveDraft},
-	{"/v1/items/{itemID}/executions/{executionID}/writers/{writerID}/usage", "POST", "POST", opCaptainUsage, ownerRunner, noOrigin, true, (*Handler).serveUsage},
-	{"/v1/reconcilers/{runnerID}", "DELETE", "DELETE", opReconcilerRetire, ownerRunner, noOrigin, false, (*Handler).serveReconciliation},
-	{"/v1/reconcilers/{runnerID}/heartbeat", "POST", "POST", opReconcilerHeartbeat, runnerOnly, noOrigin, true, (*Handler).serveReconciliation},
-	{"/v1/captains/{captainID}", "GET", "PUT", opCaptain, boardReader, noOrigin, false, (*Handler).serveCaptains},
-	{"/v1/captains/{captainID}", "PUT", "PUT", opCaptainHeartbeat, ownerRunner, noOrigin, true, (*Handler).serveCaptains},
-	{"/v1/captains/{captainID}/reinforcement", "PUT", "PUT", opCaptainReinforce, ownerRunner, noOrigin, true, (*Handler).serveCaptains},
-	{"/v1/captains/{captainID}/remove", "POST", "POST", opCaptainRemove, ownerOnly, browserOrigin, true, (*Handler).serveCaptains},
+	{"/health", "GET", opHealth, public, noOrigin, false, (*Handler).serveHealth},
+	{"/v1/owner/status", "GET", opOwner, ownerOnly, noOrigin, false, (*Handler).serveRole},
+	{"/v1/runner/status", "GET", opRunner, runnerOnly, noOrigin, false, (*Handler).serveRole},
+	{"/v1/owner/inbox", "GET", opInbox, ownerOnly, noOrigin, false, (*Handler).serveInbox},
+	{"/v1/writer/attempt", "POST", opWriterAttempt, writerOnly, noOrigin, false, (*Handler).serveWriter},
+	{"/v1/writer", "GET", opWriterCurrent, writerOnly, noOrigin, false, (*Handler).serveWriterCurrent},
+	{"/v1/writer/progress", "POST", opWriterProgress, writerOnly, noOrigin, true, (*Handler).serveWriter},
+	{"/v1/writer/capacity", "POST", opWriterCapacity, writerOnly, noOrigin, true, (*Handler).serveWriter},
+	{"/v1/writer/usage", "POST", opWriterUsage, writerOnly, noOrigin, true, (*Handler).serveUsage},
+	{"/v1/issue-scout", "GET", opScoutStatus, boardReader, noOrigin, false, (*Handler).serveScout},
+	{"/v1/issue-scout/settings", "PUT", opScoutSettings, ownerOnly, browserOrigin, true, (*Handler).serveScout},
+	{"/v1/issue-scout/claim", "POST", opScoutClaim, ownerRunner, noOrigin, true, (*Handler).serveScout},
+	{"/v1/flags", "PUT", opFlagWrite, ownerRunner, noOrigin, true, (*Handler).serveFlagMutation},
+	{"/v1/flags", "GET", opFlags, boardReader, noOrigin, false, (*Handler).serveFlags},
+	{"/v1/flags/clear", "POST", opFlagClear, ownerRunner, noOrigin, true, (*Handler).serveFlagMutation},
+	{"/v1/operator/executions", "GET", opOperatorList, boardReader, noOrigin, false, (*Handler).serveOperatorRead},
+	{"/v1/operator/overview", "GET", opOperatorOverview, boardReader, noOrigin, false, (*Handler).serveOperatorRead},
+	{"/v1/muster/status", "GET", opMusterStatus, ownerRunner, noOrigin, false, (*Handler).serveMusterStatus},
+	{"/operator/api/repositories", "GET", opRepositories, boardOwner, localOrigin, false, (*Handler).serveRepositories},
+	{"/operator/api/items", "POST", opIntake, boardOwner, browserAndLocalOrigin, true, (*Handler).serveIntake},
+	{"/operator/api/dispatch/settings", "GET", opDispatch, boardOwner, localOrigin, false, (*Handler).serveDispatch},
+	{"/operator/api/dispatch/settings", "PUT", opSetDispatch, boardOwner, browserAndLocalOrigin, true, (*Handler).serveSetDispatch},
+	{"/operator/", "GET", opOperatorShell, public, noOrigin, false, (*Handler).serveOperatorShell},
+	{"/operator/queue", "GET", opOperatorShell, public, noOrigin, false, (*Handler).serveOperatorShell},
+	{"/operator/history", "GET", opOperatorShell, public, noOrigin, false, (*Handler).serveOperatorShell},
+	{"/openapi.json", "GET", opDocumentation, public, noOrigin, false, (*Handler).serveDocumentationRoute},
+	{"/openapi.json", "HEAD", opDocumentation, public, noOrigin, false, (*Handler).serveDocumentationRoute},
+	{"/docs", "GET", opDocumentation, public, noOrigin, false, (*Handler).serveDocumentationRoute},
+	{"/docs", "HEAD", opDocumentation, public, noOrigin, false, (*Handler).serveDocumentationRoute},
+	{"/docs/oauth2-redirect", "GET", opDocumentation, public, noOrigin, false, (*Handler).serveDocumentationRoute},
+	{"/docs/oauth2-redirect", "HEAD", opDocumentation, public, noOrigin, false, (*Handler).serveDocumentationRoute},
+	{"/redoc", "GET", opDocumentation, public, noOrigin, false, (*Handler).serveDocumentationRoute},
+	{"/redoc", "HEAD", opDocumentation, public, noOrigin, false, (*Handler).serveDocumentationRoute},
+	{"/v1/dispatch/settings", "GET", opDispatch, boardReader, noOrigin, false, (*Handler).serveDispatch},
+	{"/v1/dispatch/settings", "PUT", opSetDispatch, ownerOnly, browserOrigin, true, (*Handler).serveSetDispatch},
+	{"/v1/captains", "GET", opCaptains, boardReader, noOrigin, false, (*Handler).serveCaptains},
+	{"/v1/captains", "POST", opCaptainRegister, ownerRunner, noOrigin, true, (*Handler).serveCaptains},
+	{"/v1/captains/current", "GET", opCaptainCurrent, boardReader, noOrigin, false, (*Handler).serveCaptains},
+	{"/v1/session-archives", "GET", opArchiveRead, ownerRunner, noOrigin, false, (*Handler).serveArchiveRead},
+	{"/v1/session-archives", "PUT", opArchiveWrite, ownerRunner, noOrigin, true, (*Handler).serveArchiveWrite},
+	{"/v1/repositories", "GET", opRepositories, authenticated, noOrigin, false, (*Handler).serveRepositories},
+	{"/v1/repositories", "POST", opRegister, ownerOnly, noOrigin, true, (*Handler).serveRegister},
+	{"/v1/items", "POST", opIntake, ownerOnly, browserOrigin, true, (*Handler).serveIntake},
+	{"/operator/assets/{asset...}", "GET", opOperatorAsset, public, noOrigin, false, (*Handler).serveOperatorAsset},
+	{"/operator/assets/{asset...}", "HEAD", opOperatorAsset, public, noOrigin, false, (*Handler).serveOperatorAsset},
+	{"/operator/items/{itemID}", "GET", opOperatorShell, public, noOrigin, false, (*Handler).serveOperatorShell},
+	{"/operator/executions/{executionID}", "GET", opOperatorShell, public, noOrigin, false, (*Handler).serveOperatorShell},
+	{"/operator/api/issue-scout/{repositoryID}/{number}/decision", "POST", opScoutDecision, boardOwner, browserAndLocalOrigin, true, (*Handler).serveScout},
+	{"/operator/api/issue-scout/settings", "PUT", opScoutSettings, boardOwner, browserAndLocalOrigin, true, (*Handler).serveScout},
+	{"/v1/operator/items/{itemID}", "GET", opOperatorItem, boardReader, noOrigin, false, (*Handler).serveOperatorRead},
+	{"/v1/operator/groups/{label}", "GET", opOperatorGroup, boardReader, noOrigin, false, (*Handler).serveOperatorRead},
+	{"/v1/operator/executions/{executionID}/timeline", "GET", opOperatorTimeline, boardReader, noOrigin, false, (*Handler).serveOperatorRead},
+	{"/v1/issue-scout/passes/{passID}/page", "POST", opScoutPage, ownerRunner, noOrigin, true, (*Handler).serveScout},
+	{"/v1/issue-scout/passes/{passID}/failure", "POST", opScoutFailure, ownerRunner, noOrigin, true, (*Handler).serveScout},
+	{"/v1/issue-scout/issues/{repositoryID}/{number}/decision", "POST", opScoutDecision, ownerOnly, browserOrigin, true, (*Handler).serveScout},
+	{"/v1/items/{itemID}", "GET", opInspect, authenticated, noOrigin, false, (*Handler).serveInspect},
+	{"/v1/items/{itemID}/title", "GET", opTitle, ownerOnly, noOrigin, false, (*Handler).serveTitle},
+	{"/v1/items/{itemID}/title", "PUT", opSetTitle, ownerOnly, browserOrigin, true, (*Handler).serveSetTitle},
+	{"/v1/items/{itemID}/executions", "GET", opHistory, authenticated, noOrigin, false, (*Handler).serveHistory},
+	{"/v1/items/{itemID}/captain-actions", "POST", opCaptainAction, ownerRunner, noOrigin, true, (*Handler).serveCaptains},
+	{"/v1/items/{itemID}/executions/{executionID}", "PATCH", opSteer, ownerOnly, noOrigin, true, (*Handler).serveSteering},
+	{"/v1/items/{itemID}/executions/{executionID}/timeline", "GET", opTimeline, authenticated, noOrigin, false, (*Handler).serveTimeline},
+	{"/v1/items/{itemID}/executions/{executionID}/report", "GET", opReport, boardReader, noOrigin, false, (*Handler).serveReport},
+	{"/v1/items/{itemID}/executions/{executionID}/github-observation", "POST", opGithubObservation, runnerOnly, noOrigin, true, (*Handler).serveReconciliation},
+	{"/v1/items/{itemID}/executions/{executionID}/local-checks", "POST", opLocalChecks, runnerOnly, noOrigin, true, (*Handler).serveReconciliation},
+	{"/v1/items/{itemID}/executions/{executionID}/cancel", "POST", opCancel, ownerOnly, noOrigin, true, (*Handler).serveStopRequest},
+	{"/v1/items/{itemID}/executions/{executionID}/close-failure", "POST", opCloseFailure, ownerOnly, noOrigin, true, (*Handler).serveStopRequest},
+	{"/v1/items/{itemID}/executions/{executionID}/retry-finalization", "POST", opRetryFinalization, ownerOnly, noOrigin, true, (*Handler).serveStopRequest},
+	{"/v1/items/{itemID}/executions/{executionID}/writer", "POST", opWriterRegister, ownerRunner, noOrigin, true, (*Handler).serveWriter},
+	{"/v1/items/{itemID}/executions/{executionID}/writer", "PATCH", opWriterUpdate, ownerRunner, noOrigin, true, (*Handler).serveWriter},
+	{"/v1/items/{itemID}/executions/{executionID}/result", "POST", opWriterResult, writerOnly, noOrigin, true, (*Handler).serveWriter},
+	{"/v1/items/{itemID}/executions/{executionID}/stop-confirmed", "POST", opWriterStop, writerOnly, noOrigin, true, (*Handler).serveWriter},
+	{"/v1/items/{itemID}/executions/{executionID}/reply", "POST", opReply, ownerOnly, noOrigin, true, (*Handler).serveReply},
+	{"/v1/items/{itemID}/executions/{executionID}/rerun", "POST", opRerun, ownerOnly, noOrigin, true, (*Handler).serveSteering},
+	{"/v1/items/{itemID}/executions/{executionID}/writer/withdraw", "POST", opWriterWithdraw, ownerRunner, noOrigin, true, (*Handler).serveWriter},
+	{"/v1/items/{itemID}/executions/{executionID}/drafts/{revision}", "GET", opDraft, authenticated, noOrigin, false, (*Handler).serveDraft},
+	{"/v1/items/{itemID}/executions/{executionID}/writers/{writerID}/usage", "POST", opCaptainUsage, ownerRunner, noOrigin, true, (*Handler).serveUsage},
+	{"/v1/reconcilers/{runnerID}", "DELETE", opReconcilerRetire, ownerRunner, noOrigin, false, (*Handler).serveReconciliation},
+	{"/v1/reconcilers/{runnerID}/heartbeat", "POST", opReconcilerHeartbeat, runnerOnly, noOrigin, true, (*Handler).serveReconciliation},
+	{"/v1/captains/{captainID}", "GET", opCaptain, boardReader, noOrigin, false, (*Handler).serveCaptains},
+	{"/v1/captains/{captainID}", "PUT", opCaptainHeartbeat, ownerRunner, noOrigin, true, (*Handler).serveCaptains},
+	{"/v1/captains/{captainID}/reinforcement", "PUT", opCaptainReinforce, ownerRunner, noOrigin, true, (*Handler).serveCaptains},
+	{"/v1/captains/{captainID}/remove", "POST", opCaptainRemove, ownerOnly, browserOrigin, true, (*Handler).serveCaptains},
 }
 
 func match(path, method string) (route, string) {
@@ -213,18 +213,13 @@ func match(path, method string) (route, string) {
 		if fallback.routeSpec == nil {
 			fallback = target
 		}
-		if fallback.allow == "" {
-			methods = append(methods, spec.method)
-		}
-		if spec.method == method || spec.method == "*" {
-			return target, spec.allow
+		methods = append(methods, spec.method)
+		if spec.method == method {
+			return target, ""
 		}
 	}
 	if fallback.routeSpec != nil {
-		if fallback.allow == "" {
-			return fallback, strings.Join(methods, ", ")
-		}
-		return fallback, fallback.allow
+		return fallback, strings.Join(methods, ", ")
 	}
 	return route{}, ""
 }
