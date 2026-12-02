@@ -63,8 +63,8 @@ func TestSharedQueriesPreserveStorageContract(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				if row.Goal == nil || *row.Goal != "ALPHA\x00🚀" ||
-					row.DisplayTitle == nil || *row.DisplayTitle != "TITLE\x00🚀" ||
+				if row.Goal == nil || *row.Goal != "ALPHA 🚀" ||
+					row.DisplayTitle == nil || *row.DisplayTitle != "TITLE 🚀" ||
 					row.PRNumber == nil || string(*row.PRNumber) != "9007199254740993" {
 					t.Fatal("operator projection lost unrestricted strings or integer precision", row)
 				}

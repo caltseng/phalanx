@@ -134,14 +134,14 @@ FK/CHECK counts, and all explicit indexes
 against the canonical Go SQLite fixture; that fixture is checked against Python
 canonical initialization by the existing suite.
 
-All SQLite `TEXT`, including identifiers, timestamps, reports, digests, opaque
-tokens, arbitrary strings and raw JSON, maps to **bytea containing original
-UTF-8 bytes**; SQL NULL remains SQL NULL. There is no varchar length/collation,
-JSONB conversion, Unicode normalization, NUL stripping or reserialization.
-Go queries must bind/scan `[]byte` and convert UTF-8 bytes to/from Go strings,
-not cast unrestricted bytea through PostgreSQL text. Bytea lexicographic
-comparison preserves UTF-8/BINARY identifier/timestamp ordering. Search/filter
-semantics require the PG-03 typed adapter, not PostgreSQL locale defaults.
+Migration 4 stores JSON columns (including the import manifest) as **text with
+C collation**, preserving their original spelling, whitespace and numeric tokens.
+Other SQLite `TEXT` fields retain **bytea containing original UTF-8 bytes**;
+SQL NULL remains SQL NULL. There is no JSONB normalization or reserialization.
+Bytea lexicographic comparison preserves UTF-8/BINARY identifier/timestamp ordering;
+native text min/max and ASCII lower use explicit C collation. The HTTP boundary
+rejects decoded U+0000 in JSON keys/values with 422 on both backends; literal
+`\\u0000` text remains distinct and valid.
 
 PostgreSQL B-tree entries cannot hold arbitrary incompressible 16,000-character
 remotes or unbounded validated PR URLs. Therefore repository-remote uniqueness
@@ -201,18 +201,13 @@ enforce it. Typeless `operator_pr` values are bytea: strings decode losslessly,
 numbers/booleans/objects retain JSON spelling; the adapter parses typed numeric/
 Boolean projections rather than comparing them as SQLite integers.
 
-Raw JSON validity uses PostgreSQL **json, not jsonb**, only as an ephemeral cast.
-PostgreSQL path functions reject escaped NUL even for json results. The small
-validated-token navigator `json_raw` locates object members without that
-de-escaping; `json_string_bytes` decodes JSON escapes/surrogate pairs directly
-to UTF-8 bytea, including zero bytes. Duplicate object members use the first
-match, matching SQLite projections. Object/array projections compact only
-structural whitespace, matching SQLite without changing string escapes or
-numeric spelling; whitespace-only state updates do not advance wait progress.
-It does not redefine or rewrite payload
-bytes/canonical request digests. Literal `\\u0000` remains distinct from NUL.
-Only fixed object paths used by schema projections are supported; this is not
-a general query language or an application JSON implementation.
+Raw JSON validity uses PostgreSQL **json, not jsonb**, as an ephemeral cast.
+Native `->`, `->>` and path operators replace the former hand-written byte parser.
+Duplicate object members follow PostgreSQL's last-member behavior (HTTP decoding
+already keeps the last member). Object/array projections compact only structural
+whitespace without changing string escapes or numeric spelling; whitespace-only
+state updates do not advance wait progress. Stored payloads and canonical request
+digests are not rewritten.
 
 Source trigger effects stay inside their mutation transaction:
 
@@ -264,6 +259,11 @@ native admin tool before opening a PG-02 database with this runtime.
 PG-04 appends migration 3 for the completed import receipt and runtime recovery
 fence check. Explicitly apply the full current ledger with `migrate` before
 opening an older preview database; startup never upgrades it.
+Migration 4 converts JSON bytea to text and drops the custom JSON navigation,
+string-decoding and ASCII-lower functions. Earlier migrations remain immutable.
+An incompatible existing NUL in a generated JSON projection aborts the complete
+migration transaction; no data is silently stripped or reset. Resolve such data
+explicitly under the data owner's authority before retrying.
 
 `tests/test_postgres_http.py` uses two independent **actual Go server processes**
 and unchanged Python HTTP clients on one disposable database. It covers

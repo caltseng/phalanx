@@ -18,9 +18,9 @@ func (tx *Tx) PreviousMergedPR(itemID, executionID, url string) (bool, error) {
 	err := tx.conn.QueryRowContext(tx.ctx, `SELECT EXISTS (SELECT 1 FROM executions e
 		LEFT JOIN github_observations o ON o.execution_id=e.id
 		WHERE e.item_id=? AND e.id<>? AND (
-		(`+tx.sql("lower", "ascii_lower")+`(o.pr_url)=`+tx.sql("lower", "ascii_lower")+`(?)
-			AND `+tx.sql("json_extract(o.observation_json,'$.pr.merged')", "json_flag(json_raw(o.observation_json,'pr','merged'))")+`)
-		OR (`+tx.sql("lower", "ascii_lower")+`(`+tx.json("e.state_json", "final_output", "url")+`)=`+tx.sql("lower", "ascii_lower")+`(?)
+		(`+tx.lower("o.pr_url")+`=`+tx.lower("?")+`
+			AND `+tx.sql("json_extract(o.observation_json,'$.pr.merged')", "json_flag(o.observation_json::json #> '{pr,merged}')")+`)
+		OR (`+tx.lower(tx.json("e.state_json", "final_output", "url"))+`=`+tx.lower("?")+`
 			AND `+tx.json("e.state_json", "final_output", "merge_commit")+` IS NOT NULL)))`,
 		itemID, executionID, url, url).Scan(&exists)
 	return exists, err

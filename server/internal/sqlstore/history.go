@@ -10,7 +10,7 @@ import (
 
 func (tx *Tx) executionColumns() string {
 	return `id, previous_id, version, created_at, updated_at, state_json,
-	ready_since, retry_at, retry_count, coalesce(dependency_wait_json, ` + tx.text("[]") + `)`
+	ready_since, retry_at, retry_count, coalesce(dependency_wait_json, '[]')`
 }
 
 type scanner interface {
@@ -102,10 +102,10 @@ func (tx *Tx) Timeline(executionID string) ([]storage.TimelineEvent, error) {
 	// Source rank/key order preserves the SQLite append order on equal ties.
 	rows, err = tx.conn.QueryContext(tx.ctx, `SELECT version,event,stamp,a,b,c FROM (
 		SELECT version,`+tx.text("github_observation")+` AS event,observed_at AS stamp,
-			observation_json AS a,last_observed_at AS b,`+tx.sql("NULL", "NULL::bytea")+` AS c,
+			`+tx.sql("observation_json", "bytes(observation_json)")+` AS a,last_observed_at AS b,`+tx.sql("NULL", "NULL::bytea")+` AS c,
 			0 AS source,pr_url AS k1,head_sha AS k2,digest AS k3,`+tx.sql("0", "0::bigint")+` AS ordinal
 			FROM github_observations WHERE execution_id=?
-		UNION ALL SELECT version,`+tx.text("local_checks")+`,checked_at,head_sha,failures_json,NULL,
+		UNION ALL SELECT version,`+tx.text("local_checks")+`,checked_at,head_sha,`+tx.sql("failures_json", "bytes(failures_json)")+`,NULL,
 			1,head_sha,NULL,NULL,0 FROM local_check_results WHERE execution_id=?
 		UNION ALL SELECT version,`+tx.text("captain_action")+`,created_at,captain_id,action,reason,
 			2,NULL,NULL,NULL,`+tx.ordinal()+` FROM captain_actions WHERE execution_id=?

@@ -345,7 +345,7 @@ func (tx *Tx) OperatorPrerequisites(executionID string) ([]storage.OperatorPrere
 			`+tx.json("upstream.request_json", "goal")+`),
 		`+tx.json("block.value", "milestone")+`,`+tx.json("block.value", "reason")+`
 		FROM executions execution `+tx.sql(`JOIN json_each(execution.dependency_wait_json) block`, `CROSS JOIN LATERAL
-			(SELECT bytes(value::text) AS value,key FROM json_array_elements(json_document(execution.dependency_wait_json))
+			(SELECT value::text AS value,key FROM json_array_elements(json_document(execution.dependency_wait_json))
 				WITH ORDINALITY AS entry(value,key)) block`)+`
 		JOIN work_items upstream ON upstream.id=`+tx.json("block.value", "upstream_id")+`
 		WHERE execution.id=? ORDER BY block.key`, executionID)
@@ -493,8 +493,8 @@ func (tx *Tx) operatorFilterSQL(filter storage.OperatorFilter) (string, []any) {
 			}
 		}
 		where += tx.sql(` AND(instr(lower(json_extract(item.request_json,'$.goal')),lower(?))>0
-			OR instr(lower(title.title),lower(?))>0 OR execution.item_id=? OR execution.id=? OR pr.url=? OR pr.number=?)`, ` AND(position(ascii_lower(?) IN ascii_lower(json_bytes(item.request_json,'goal')))>0
-			OR position(ascii_lower(?) IN ascii_lower(title.title))>0
+			OR instr(lower(title.title),lower(?))>0 OR execution.item_id=? OR execution.id=? OR pr.url=? OR pr.number=?)`, ` AND(position(lower(convert_from(?,'UTF8') COLLATE "C") IN lower((item.request_json::json ->> 'goal') COLLATE "C"))>0
+			OR position(lower(convert_from(?,'UTF8') COLLATE "C") IN lower(convert_from(title.title,'UTF8') COLLATE "C"))>0
 			OR execution.item_id=? OR execution.id=? OR pr.url=?
 			OR (json_typeof(json_document(pr.number))='number' AND convert_from(pr.number,'UTF8')::numeric=?))`)
 		parameters = append(parameters, query, query, query, query, query, number)

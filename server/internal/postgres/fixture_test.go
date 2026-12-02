@@ -4,7 +4,7 @@ import "github.com/caltseng/phalanx/server/internal/storage"
 
 const queryTime = "2026-12-02T00:00:00.000000+00:00"
 const queryState = `{"stage":"development","status":"queued","target":"checked_in","publication_mode":"ready","final_output":null}`
-const queryRequest = `{"goal":"ALPHA\u0000🚀","target":"checked_in","target_branch":"main","output_type":"pull_request","label":"group","priority":0}`
+const queryRequest = `{"goal":"ALPHA 🚀","target":"checked_in","target_branch":"main","output_type":"pull_request","label":"group","priority":0}`
 const closedQueryState = `{"stage":"delivery","status":"completed","target":"checked_in","publication_mode":"ready","final_output":{"url":"https://github.com/example/repo/pull/2","revision":{"head":"head","base":"base"},"draft":false,"merge_commit":"merged"}}`
 
 func seedQueries(tx storage.Tx) error {
@@ -34,10 +34,10 @@ func seedQueries(tx storage.Tx) error {
 		func() error {
 			return tx.InsertWriter(storage.WriterRecord{ID: "writer", ExecutionID: "execution", ItemID: "item", CaptainID: "captain", Runtime: "test", Nonce: "nonce", TokenDigest: "token", CreatedAt: queryTime, Building: true})
 		},
-		func() error { return tx.InsertDraft("execution", "draft", "report\u0000🚀") },
+		func() error { return tx.InsertDraft("execution", "draft", "report 🚀") },
 		func() error { return tx.EnqueueFinalization("execution", 1) },
 		func() error { return tx.SaveReceipt("scope", "key", "digest", "{ \"exact\" : 1e0 }") },
-		func() error { return tx.InsertTitle("item", 1, ptr("TITLE\u0000🚀"), queryTime) },
+		func() error { return tx.InsertTitle("item", 1, ptr("TITLE 🚀"), queryTime) },
 		func() error { return tx.RecordArchive("session", "blocked", "reason", "owner", queryTime) },
 		func() error { return tx.SaveUsage("writer", 1, queryTime, ptr(`{"state":"partial"}`), nil) },
 		func() error { return tx.InsertScoutPass("pass", 1, queryTime) },

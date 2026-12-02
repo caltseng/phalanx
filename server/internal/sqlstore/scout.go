@@ -127,7 +127,7 @@ func (tx *Tx) ScoutIntakeItem(key, repositoryID string) (*string, error) {
 
 func (tx *Tx) HistoricalIssueItems(repositoryID, url string) ([]storage.HistoricalIssueItem, error) {
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT id,request_json FROM work_items
-		WHERE repository_id=? AND `+tx.sql(`instr(lower(request_json),?)>0`, `position(? IN ascii_lower(request_json))>0`)+` ORDER BY created_at,id`, repositoryID, url)
+		WHERE repository_id=? AND `+tx.sql(`instr(lower(request_json),?)>0`, `position(convert_from(?,'UTF8') IN lower(request_json COLLATE "C"))>0`)+` ORDER BY created_at,id`, repositoryID, url)
 	if err != nil {
 		return nil, err
 	}
