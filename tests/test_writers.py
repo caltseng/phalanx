@@ -16,6 +16,7 @@ from phalanx.transitions import item_branch
 
 from cli_runner import run_cli
 from test_bootstrap import OWNER, RUNNER, SharedServerFixture, digest, encode
+from writer_fixture import WriterFixture
 
 
 STAGES = ["report_drafting", "report_review", "report_storage"]
@@ -23,7 +24,7 @@ HEAD, OTHER, BASE, MERGE = "a" * 40, "b" * 40, "c" * 40, "d" * 40
 PR_URL = "https://github.com/e/r/pull/7"
 
 
-class WriterTest(SharedServerFixture, unittest.TestCase):
+class WriterTest(WriterFixture, SharedServerFixture, unittest.TestCase):
     def setUp(self):
         super().setUp()
         self.assertEqual(self.request("/v1/repositories", OWNER, {"id": "repo", "remote": "https://github.com/e/r.git"})[0], 200)
@@ -46,17 +47,12 @@ class WriterTest(SharedServerFixture, unittest.TestCase):
 
     def register(self, item_id, execution_id, *, token=None, nonce=None, captain=None, code=200, **fields):
         token = token or token_urlsafe(32)
-        body = {"expected_version": self.version(item_id), "captain_id": captain or self.captain["id"],
-                "runtime": "any-runtime", "nonce": nonce or token_urlsafe(16),
-                "token_digest": digest(token), **fields}
+        body = self.registration(
+            {"version": self.version(item_id)}, token, **{
+                "captain_id": captain or self.captain["id"], "runtime": "any-runtime",
+                "nonce": nonce or token_urlsafe(16), **fields})
         response = self.ok(f"/v1/items/{item_id}/executions/{execution_id}/writer", RUNNER, body, code)
         return response, token, body
-
-    def submit(self, token, binding, **fields):
-        state = binding["state"]
-        body = {"attempt_id": binding["writer"]["attempt_id"], "stage": state["stage"],
-                "expected_version": binding["version"], "outcome": "succeeded", **fields}
-        return self.ok(f"/v1/items/{binding['item_id']}/executions/{binding['id']}/result", token, body)
 
     def test_result_receipt_fingerprints_complete_validated_body_and_writer(self):
         item_id, execution_id = self.item()

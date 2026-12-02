@@ -88,6 +88,10 @@ test's temporary directory rather than initializing and committing it repeatedly
 Shared Git and HTTP fixtures live in `tests/test_bootstrap.py`. Register temporary
 directories with `self.enterContext(TemporaryDirectory())` before starting a server
 so fixture cleanup stops the server before deleting its database.
+`ServerFixture.request(..., raw=True)` retains response bytes for exact receipt/report
+comparisons; `url` selects a specific process without changing fixture state.
+`tests/postgres_fixture.py` owns disposable PostgreSQL database setup/cleanup and SQL,
+and `tests/writer_fixture.py` shares writer registration and result submission.
 
 CLI behavior tests use `tests/cli_runner.py` to call the real entry point in process,
 capturing stdout, stderr and the exit code while restoring arguments, environment and
