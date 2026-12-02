@@ -196,31 +196,28 @@ func checkServer(ctx context.Context, tx queryer) error {
 
 func inspect(ctx context.Context, tx queryer, set []migration) (Version, error) {
 	result := Version{Backend: "postgres", SQLite: 26}
-	var fenced bool
-	if err := tx.QueryRowContext(ctx, "SELECT to_regclass('public.phalanx_restore_fence') IS NOT NULL").Scan(&fenced); err != nil {
-		return result, Diagnostic("inspect PostgreSQL recovery fence", err)
-	}
-	if fenced {
-		return result, errors.New("PostgreSQL restore is incomplete or unverified; runtime fenced; restore again into a new empty database")
-	}
-	var exists bool
-	if err := tx.QueryRowContext(ctx, "SELECT to_regclass('phalanx.schema_migrations') IS NOT NULL").Scan(&exists); err != nil {
-		return result, Diagnostic("inspect PostgreSQL migration ledger", err)
-	}
-	if !exists {
-		return result, errors.New("PostgreSQL schema is uninitialized or partial; explicit initialize requires an empty database")
-	}
-	rows, err := tx.QueryContext(ctx, "SELECT version, name, checksum FROM phalanx.schema_migrations ORDER BY version")
+	// One round trip reads the recovery fence beside the ledger; a missing
+	// ledger fails with undefined_table and an empty one is refused below.
+	rows, err := tx.QueryContext(ctx, `SELECT to_regclass('public.phalanx_restore_fence') IS NOT NULL, version, name, checksum
+		FROM phalanx.schema_migrations ORDER BY version`)
 	if err != nil {
+		var pgerr *pgconn.PgError
+		if errors.As(err, &pgerr) && pgerr.Code == "42P01" {
+			return result, errors.New("PostgreSQL schema is uninitialized or partial; explicit initialize requires an empty database")
+		}
 		return result, Diagnostic("read PostgreSQL migration ledger", err)
 	}
 	defer rows.Close()
 	index := 0
 	for rows.Next() {
+		var fenced bool
 		var version int
 		var name, checksum string
-		if err := rows.Scan(&version, &name, &checksum); err != nil {
+		if err := rows.Scan(&fenced, &version, &name, &checksum); err != nil {
 			return result, Diagnostic("decode PostgreSQL migration ledger", err)
+		}
+		if fenced {
+			return result, errors.New("PostgreSQL restore is incomplete or unverified; runtime fenced; restore again into a new empty database")
 		}
 		if index >= len(set) || version != set[index].version {
 			return result, errors.New("PostgreSQL migration ledger contains an unknown version or a gap")
