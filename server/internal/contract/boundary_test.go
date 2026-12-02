@@ -22,7 +22,7 @@ func TestNativeJSONBoundary(t *testing.T) {
 			t.Errorf("accepted invalid JSON: %q", invalid)
 		}
 	}
-	// encoding/json's replacement behavior must not revive Python's surrogate
+	// encoding/json's replacement behavior must not revive the old surrogate
 	// sentinel, which used to turn validation input into an HTTP 500.
 	value, _, err = Decode([]byte(`{"goal":"\ud800"}`))
 	if err != nil || value.(map[string]any)["goal"] != "\ufffd" {

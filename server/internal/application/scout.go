@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"math/big"
 	"regexp"
 	"sort"
 	"strconv"
@@ -26,21 +25,12 @@ func scoutSettings(tx storage.Tx) (storage.ScoutConfiguration, []string, error) 
 	if err != nil {
 		return row, nil, err
 	}
-	value, _, err := contract.Decode([]byte(row.RepositoriesJSON))
-	if err != nil {
+	var repositories []string
+	if err := json.Unmarshal([]byte(row.RepositoriesJSON), &repositories); err != nil {
 		return row, nil, err
 	}
-	entries, ok := value.([]any)
-	if !ok {
+	if repositories == nil {
 		return row, nil, errors.New("Stored scout repositories are not a list")
-	}
-	repositories := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		text, ok := entry.(string)
-		if !ok {
-			return row, nil, errors.New("Stored scout repository is not text")
-		}
-		repositories = append(repositories, text)
 	}
 	return row, repositories, nil
 }
@@ -346,37 +336,25 @@ func historicalScoutItem(tx storage.Tx, repositoryID, url string) (*string, erro
 		return nil, err
 	}
 	for _, row := range rows {
-		value, _, err := contract.Decode([]byte(row.Request))
-		if err != nil {
+		var body struct {
+			ContextLinks []string `json:"context_links"`
+			Goal         *string  `json:"goal"`
+		}
+		if err := json.Unmarshal([]byte(row.Request), &body); err != nil {
 			return nil, err
 		}
-		body, ok := contract.ObjectValues(value)
-		if !ok {
-			return nil, errors.New("Historical item request is not an object")
-		}
 		var links []string
-		if value, exists := body["context_links"]; exists {
-			entries, ok := value.([]any)
-			if !ok {
-				return nil, errors.New("Historical item context links are not a list")
-			}
-			for _, entry := range entries {
-				link, ok := entry.(string)
-				if !ok {
-					return nil, errors.New("Historical item context link is not text")
-				}
-				if historicalIssueLink.MatchString(strings.ToLower(link)) {
-					links = append(links, link)
-				}
+		for _, link := range body.ContextLinks {
+			if historicalIssueLink.MatchString(strings.ToLower(link)) {
+				links = append(links, link)
 			}
 		}
 		text := strings.Join(links, "\n")
 		if len(links) == 0 {
-			var ok bool
-			text, ok = body["goal"].(string)
-			if !ok {
+			if body.Goal == nil {
 				return nil, errors.New("Historical item goal is not text")
 			}
+			text = *body.Goal
 		}
 		if historicalURLMatch(text, url) {
 			return &row.ID, nil
@@ -485,21 +463,6 @@ func (a *App) observeScout(tx storage.Tx, repositoryID, repository string, issue
 	return source.State, nil
 }
 
-func incrementScoutCount(body map[string]any, state string) error {
-	number := new(big.Int)
-	if value, exists := body[state]; exists {
-		text, ok := value.(json.Number)
-		if !ok {
-			return errors.New("Stored scout count is not numeric")
-		}
-		if _, ok := number.SetString(string(text), 10); !ok {
-			return errors.New("Stored scout count is not an integer")
-		}
-	}
-	body[state] = json.Number(number.Add(number, big.NewInt(1)).String())
-	return nil
-}
-
 func (a *App) ScoutPage(ctx context.Context, passID string, request contract.ScoutPage) (any, error) {
 	var result any
 	key := request.ClaimID + ":" + request.RepositoryID + ":" + string(request.Page)
@@ -525,12 +488,11 @@ func (a *App) ScoutPage(ctx context.Context, passID string, request contract.Sco
 				configuration.AuthorLogin == nil || !strings.EqualFold(request.VerifiedLogin, *configuration.AuthorLogin) {
 				return nil, &Conflict{"Local GitHub credential does not verify the configured author identity"}
 			}
-			value, _, err := contract.Decode([]byte(row.CountsJSON))
-			if err != nil {
+			var counts map[string]int64
+			if err := json.Unmarshal([]byte(row.CountsJSON), &counts); err != nil {
 				return nil, err
 			}
-			counts, ok := contract.ObjectValues(value)
-			if !ok {
+			if counts == nil {
 				return nil, errors.New("Stored scout counts are not an object")
 			}
 			repository, err := tx.Repository(request.RepositoryID)
@@ -546,9 +508,7 @@ func (a *App) ScoutPage(ctx context.Context, passID string, request contract.Sco
 				if err != nil {
 					return nil, err
 				}
-				if err := incrementScoutCount(counts, state); err != nil {
-					return nil, err
-				}
+				counts[state]++
 			}
 			now = a.Clock().UTC()
 			index, page := row.RepositoryIndex, int64(1)

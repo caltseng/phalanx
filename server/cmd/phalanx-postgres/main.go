@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/caltseng/phalanx/server/internal/postgres"
+	"github.com/caltseng/phalanx/server/internal/sqlite"
 )
 
 var revision = "unversioned"
@@ -22,7 +23,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, output 
 	if len(args) == 1 && args[0] == "--build-info" {
 		return json.NewEncoder(output).Encode(map[string]any{
 			"format": "phalanx-postgres-admin-v1", "revision": revision, "go": runtime.Version(),
-			"logical_sqlite_schema": 26, "migration_version": postgres.SchemaVersion,
+			"logical_sqlite_schema": sqlite.SchemaVersion, "migration_version": postgres.SchemaVersion,
 		})
 	}
 	if len(args) == 0 {

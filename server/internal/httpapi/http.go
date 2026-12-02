@@ -44,7 +44,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"detail": "Method Not Allowed"})
 		return
 	}
-	// Dispatched Python work survives caller disconnect, including admission.
+	// Dispatched work survives caller disconnect, including admission.
 	q := &requestState{ctx: context.WithoutCancel(r.Context()), route: route}
 	if h.Operations != nil {
 		ctx, cancel := context.WithCancel(q.ctx)
@@ -57,7 +57,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		q.validatePath()
-		if !route.body && len(q.pathIssues) > 0 && route.operation != opOperatorGroup && route.operation != opOperatorTimeline {
+		if !route.body && len(q.pathIssues) > 0 && route.name != "operatorGroup" && route.name != "operatorTimeline" {
 			writeValidationError(w, q.pathIssues)
 			return
 		}
@@ -141,42 +141,31 @@ func containsNUL(value any) bool {
 
 func (q *requestState) validatePath() {
 	route := q.route
-	var pathIssues []contract.Issue
-	if route.itemID != "" {
-		pathIssues = append(pathIssues, contract.ValidateIdentifier(route.itemID, "item_id")...)
+	repositoryID := route.repositoryID
+	if route.policy == boardOwner {
+		repositoryID = ""
 	}
-	if route.executionID != "" {
-		pathIssues = append(pathIssues, contract.ValidateIdentifier(route.executionID, "execution_id")...)
+	identifiers := [...]struct{ value, field string }{
+		{route.itemID, "item_id"}, {route.executionID, "execution_id"}, {route.captainID, "captain_id"},
+		{route.runnerID, "runner_id"}, {route.writerID, "writer_id"}, {route.passID, "pass_id"},
+		{repositoryID, "repository_id"},
 	}
-	if route.captainID != "" {
-		pathIssues = append(pathIssues, contract.ValidateIdentifier(route.captainID, "captain_id")...)
-	}
-	if route.runnerID != "" {
-		pathIssues = append(pathIssues, contract.ValidateIdentifier(route.runnerID, "runner_id")...)
-	}
-	if route.writerID != "" {
-		pathIssues = append(pathIssues, contract.ValidateIdentifier(route.writerID, "writer_id")...)
-	}
-	if route.passID != "" {
-		pathIssues = append(pathIssues, contract.ValidateIdentifier(route.passID, "pass_id")...)
-	}
-	if route.repositoryID != "" && route.policy != boardOwner {
-		pathIssues = append(pathIssues, contract.ValidateIdentifier(route.repositoryID, "repository_id")...)
+	for _, identifier := range identifiers {
+		if identifier.value != "" {
+			q.pathIssues = append(q.pathIssues, contract.ValidateIdentifier(identifier.value, identifier.field)...)
+		}
 	}
 	if route.label != "" {
-		pathIssues = append(pathIssues, contract.ValidateLabel(route.label, "path")...)
+		q.pathIssues = append(q.pathIssues, contract.ValidateLabel(route.label, "path")...)
 	}
-	var pathNumber json.Number
 	if route.number != "" {
 		var issues []contract.Issue
-		pathNumber, issues = contract.ValidatePathInteger(route.number, "number")
-		pathIssues = append(pathIssues, issues...)
+		q.pathNumber, issues = contract.ValidatePathInteger(route.number, "number")
+		q.pathIssues = append(q.pathIssues, issues...)
 	}
 	if route.revision != "" {
-		pathIssues = append(pathIssues, contract.ValidateRevision(route.revision)...)
+		q.pathIssues = append(q.pathIssues, contract.ValidateRevision(route.revision)...)
 	}
-	q.pathIssues, q.pathNumber = pathIssues, pathNumber
-
 }
 
 func requestKey(r *http.Request) (*string, []contract.Issue) {
@@ -188,17 +177,17 @@ func requestKey(r *http.Request) (*string, []contract.Issue) {
 }
 
 func (q *requestState) prepareOperation(w http.ResponseWriter, r *http.Request) bool {
-	switch q.route.operation {
-	case opCaptainRegister, opCaptainAction, opWriterResult, opWriterStop,
-		opReply, opSteer, opRerun, opSetTitle, opRetryFinalization, opCancel, opCloseFailure, opIntake:
+	switch q.route.name {
+	case "captainRegister", "captainAction", "writerResult", "writerStop",
+		"reply", "steer", "rerun", "setTitle", "retryFinalization", "cancel", "closeFailure", "intake":
 		var issues []contract.Issue
 		q.key, issues = requestKey(r)
 		q.pathIssues = append(q.pathIssues, issues...)
-		if q.key == nil && (q.route.operation == opReply || q.route.operation == opSetTitle) {
+		if q.key == nil && (q.route.name == "reply" || q.route.name == "setTitle") {
 			q.pathIssues = append(q.pathIssues, contract.Issue{Loc: []any{"header", "Idempotency-Key"}, Msg: "Field required"})
 		}
 	}
-	if q.route.body && !q.bodyPresent && q.route.operation != opReconcilerHeartbeat {
+	if q.route.body && !q.bodyPresent && q.route.name != "reconcilerHeartbeat" {
 		writeValidationError(w, append(q.pathIssues, missingBody()...))
 		return false
 	}

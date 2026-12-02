@@ -67,7 +67,7 @@ func deploymentFlags(row storage.ObservationProjection, observation projectedObs
 		recovery, row.ObservedAt, subject, false)}, nil
 }
 
-func firstPythonLine(value string) string {
+func firstLine(value string) string {
 	for index, character := range value {
 		if character == '\n' || character == '\r' || character == '\v' || character == '\f' ||
 			character >= 0x1c && character <= 0x1e || character == 0x85 || character == 0x2028 || character == 0x2029 {
@@ -163,7 +163,7 @@ func observedFlags(row storage.ObservationProjection, state State, observation p
 				if failure == "" {
 					return nil, errors.New("Stored local-check failure has no first line")
 				}
-				pieces = append(pieces, firstPythonLine(failure))
+				pieces = append(pieces, firstLine(failure))
 			}
 			if row.CheckedAt == nil {
 				return nil, errors.New("Stored local-check failure has no timestamp")

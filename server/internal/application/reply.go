@@ -2,7 +2,7 @@ package application
 
 import (
 	"context"
-	"errors"
+	"encoding/json"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
 	"github.com/caltseng/phalanx/server/internal/storage"
@@ -21,17 +21,15 @@ func (a *App) Reply(ctx context.Context, itemID, executionID string, request con
 			if err != nil {
 				return nil, err
 			}
-			value, _, err := contract.Decode([]byte(waiting))
-			if err != nil {
-				return nil, err
+			var details struct {
+				Question json.RawMessage `json:"question"`
 			}
-			details, ok := contract.ObjectValues(value)
-			if !ok {
-				return nil, errors.New("Input-wait history details are not an object")
+			if err := json.Unmarshal([]byte(waiting), &details); err != nil {
+				return nil, err
 			}
 			view, err := a.apply(tx, itemID, row, state, ReplyEvent, map[string]any{
 				"answer": request.Answer, "answered_by": request.AnsweredBy,
-				"wait_version": row.Version, "question": details["question"],
+				"wait_version": row.Version, "question": details.Question,
 			}, DecisionOptions{}, nil, nil)
 			if err != nil {
 				return nil, err

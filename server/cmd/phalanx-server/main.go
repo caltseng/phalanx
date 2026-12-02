@@ -91,14 +91,11 @@ func configure(host string, port int, assets string, lookup func(string) (string
 		}
 		config.host, config.port = "0.0.0.0", 8080
 		if value, present := lookup("PORT"); present {
-			if !regexp.MustCompile(`^[0-9]+$`).MatchString(value) {
+			parsed, err := strconv.ParseUint(value, 10, 16)
+			if err != nil || parsed == 0 {
 				return config, errors.New("PORT must be an integer between 1 and 65535")
 			}
-			var err error
-			config.port, err = strconv.Atoi(value)
-			if err != nil {
-				return config, errors.New("PORT must be an integer between 1 and 65535")
-			}
+			config.port = int(parsed)
 		}
 	default:
 		return config, errors.New("PHALANX_LISTEN_MODE must be local or container")
