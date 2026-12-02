@@ -30,7 +30,7 @@ func responseJSON(t *testing.T, value any) []byte {
 func TestNativeDecodedRequestsReplayHistoricalNumericAndUnicodeDigests(t *testing.T) {
 	store, _ := dependencyStore(t)
 	const snapshot = `{"id":"historical-receipt"}`
-	// Digests are independently captured from Python's historical canonical
+	// Digests are independently captured from the historical canonical
 	// encoder, not calculated by the implementation under test.
 	for _, test := range []struct{ body, digest string }{
 		{`{"value":1e0}`, "3a7d647740ec6f86b72e0bf3948ab456551e07e9605e3a2785de1c66842ebb48"},

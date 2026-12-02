@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestCanonicalPythonNumbers(t *testing.T) {
+func TestCanonicalNumbers(t *testing.T) {
 	for _, test := range []struct{ input, expected string }{
 		{"-0", "0"}, {"-0.0", "-0.0"}, {"0e0", "0.0"},
 		{"1.0", "1.0"}, {"1e0", "1.0"}, {"0.0001", "0.0001"},

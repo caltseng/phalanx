@@ -25,16 +25,16 @@ func ObjectKeys(value any) []string {
 	return keys
 }
 
-// Canonical is Python json.dumps(sort_keys=True, separators=(",", ":"),
-// ensure_ascii=True, allow_nan=False). Integer tokens retain arbitrary precision;
-// decimal/exponent tokens use Python json.loads' binary64 representation.
+// Canonical is the shared digest encoding: sorted keys, compact separators,
+// ASCII-only escapes and no NaN/Infinity. Integer tokens retain arbitrary precision;
+// decimal/exponent tokens use their binary64 shortest repr.
 func Canonical(value any) (string, error) {
 	var buffer bytes.Buffer
 	err := writeValue(&buffer, value)
 	return buffer.String(), err
 }
 
-// SumNumbers matches Python's integer sum and its promotion on the first real.
+// SumNumbers sums integers exactly and promotes to float on the first real.
 func SumNumbers(numbers []json.Number) (any, error) {
 	total := new(big.Int)
 	var real *float64
@@ -121,7 +121,7 @@ func writeValue(buffer *bytes.Buffer, value any) error {
 				}
 				return fmt.Errorf("Out of range float values are not JSON compliant: %s", name)
 			}
-			buffer.WriteString(pythonFloat(number))
+			buffer.WriteString(reprFloat(number))
 			break
 		}
 		integer, ok := new(big.Int).SetString(string(x), 10)
@@ -175,7 +175,7 @@ func writeValue(buffer *bytes.Buffer, value any) error {
 	return nil
 }
 
-func pythonFloat(value float64) string {
+func reprFloat(value float64) string {
 	exponential := strconv.FormatFloat(value, 'e', -1, 64)
 	at := strings.IndexByte(exponential, 'e')
 	exponent, _ := strconv.Atoi(exponential[at+1:])
