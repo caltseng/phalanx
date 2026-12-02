@@ -337,12 +337,27 @@ class PostgresHTTPTest(ServerFixture, unittest.TestCase):
                                      "-m", "immediate", "-w", "restart"],
                                     stdout=log, stderr=subprocess.STDOUT, timeout=WAIT_SECONDS)
         self.assertEqual(result.returncode, 0, "Harness-owned PostgreSQL restart failed")
-        self.until(lambda: self.wire(1, "/health"), lambda value: value[0] == 200,
-                   "Peer pool did not recover from PostgreSQL restart")
-        replay = self.race("/v1/items", [payload, payload], key="database-restart")
-        self.assertEqual([code for code, _ in replay], [201, 201])
+        self.evidence["restart_reconciliation_statuses"] = []
+
+        def reconcile():
+            responses = self.race("/v1/items", [payload, payload], key="database-restart")
+            self.evidence["restart_reconciliation_statuses"].append([code for code, _ in responses])
+            self.assertTrue(all(code in {201, 500, 503} for code, _ in responses), responses)
+            self.assertEqual(self.sql("SELECT count(*) FROM phalanx.work_items"), "1")
+            self.assertEqual(self.sql("SELECT count(*) FROM phalanx.transition_history"), "1")
+            self.assertEqual(self.sql("SELECT encode(response_json,'hex') FROM phalanx.request_receipts "
+                "WHERE idempotency_key=phalanx.bytes('database-restart')"), accepted[1].hex())
+            return responses
+
+        # Idle sockets can discover shutdown on their next use. Reconcile both
+        # pools with the original key, never treating a transient 5xx as success.
+        replay = self.until(reconcile, lambda responses: all(code == 201 for code, _ in responses),
+                            "Both pools failed original-key reconciliation after PostgreSQL restart")
         self.assertEqual(replay[0][1], accepted[1])
         self.assertEqual(replay[1][1], accepted[1])
+        for index in range(2):
+            self.until(lambda: self.wire(index, "/health"), lambda response: response[0] == 200,
+                       "Runtime health did not recover after original-key reconciliation")
         self.assertEqual(self.sql("SELECT count(*) FROM phalanx.work_items"), "1")
         self.assertLessEqual(int(self.sql(
             "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() "
