@@ -23,6 +23,7 @@ from urllib.request import Request, urlopen
 
 from phalanx.api_client import APIClient
 from phalanx.transitions import item_branch
+from postgres_acceptance import require_postgres17
 from postgres_faults import CommitAckProxy
 from test_bootstrap import OWNER, RUNNER, ServerFixture, digest
 from timing import WAIT_SECONDS
@@ -30,6 +31,21 @@ from timing import WAIT_SECONDS
 
 RACE_LOCK = 0x504709
 WRITE_LOCK = 0x50484C5800000002
+
+
+class PostgresHarnessTest(unittest.TestCase):
+    def test_packaged_postgres17_versions(self):
+        for version in ("postgres (PostgreSQL) 17.12",
+                        "postgres (PostgreSQL) 17.12 (Ubuntu 17.12-1.pgdg24.04+1)",
+                        "postgres (PostgreSQL) 17.9 (Debian 17.9-1.pgdg120+1)"):
+            with self.subTest(version=version):
+                require_postgres17(version)
+
+    def test_wrong_or_missing_postgres_versions(self):
+        for version in ("postgres (PostgreSQL) 16.12", "postgres (PostgreSQL) 18.1",
+                        "unrecognized 17.12"):
+            with self.subTest(version=version), self.assertRaises(RuntimeError):
+                require_postgres17(version)
 
 
 class PostgresHTTPTest(ServerFixture, unittest.TestCase):
@@ -122,6 +138,7 @@ class PostgresHTTPTest(ServerFixture, unittest.TestCase):
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             if controlled:
+                self.assert_race_quiescence()
                 with self.sql_lock(RACE_LOCK):
                     futures = [pool.submit(call, arguments) for arguments in calls]
 
@@ -141,6 +158,24 @@ class PostgresHTTPTest(ServerFixture, unittest.TestCase):
             else:
                 futures = [pool.submit(call, arguments) for arguments in calls]
             return [future.result() for future in futures]
+
+    def assert_race_quiescence(self):
+        self.assertEqual(self.sql("""SELECT
+            (SELECT count(*) FROM phalanx.report_finalizations) +
+            (SELECT count(*) FROM phalanx.dependency_refresh_jobs) +
+            (SELECT count(*) FROM phalanx.dependency_audit WHERE cursor IS NOT NULL) +
+            (SELECT count(*) FROM phalanx.work_dependencies)"""), "0",
+            "Controlled races require no background-write sources")
+
+    def restart_quiescent_pair(self):
+        for server in self.servers:
+            self.stop_server(server)
+        self.assert_race_quiescence()
+        # Stopping/draining both processes also excludes a previously cached
+        # finalization intent whose durable row has already been removed.
+        self.start_pair()
+        self.clients = [APIClient(url, OWNER, timeout=WAIT_SECONDS) for url in self.urls]
+        self.assert_race_quiescence()
 
     def until(self, read, predicate, message):
         deadline = time.monotonic() + WAIT_SECONDS
@@ -459,6 +494,7 @@ class PostgresHTTPTest(ServerFixture, unittest.TestCase):
             FOR EACH ROW EXECUTE FUNCTION phalanx.pg06_race_barrier();""")
         for repetition in range(20):
             with self.subTest(seed="pg06-fixed-order-v1", repetition=repetition):
+                self.restart_quiescent_pair()
                 payload = {"repository_id": "repo", "goal": f"Race {repetition}\u0000🚀",
                            "target": "report"}
                 key = f"pg06-intake-{repetition}"
@@ -528,6 +564,7 @@ class PostgresHTTPTest(ServerFixture, unittest.TestCase):
                 self.assertEqual(sum(event["event"] == "result" for event in history), 3)
                 self.assertEqual(self.wire(0, route + "/report")[1].decode(), markdown)
         # Competing different-item admissions must grant the last slot exactly once.
+        self.restart_quiescent_pair()
         for repetition in range(20):
             rows = [self.item(f"Last slot {repetition}-{i}") for i in range(2)]
             claims = self.race_calls([

@@ -29,6 +29,8 @@ all three foundation jobs, the Windows runtime-safety job and the PostgreSQL 17
 concurrency/recovery job pass. PostgreSQL acceptance owns an isolated cluster,
 keeps production durability settings, and fails explicitly for missing tools,
 wrong major version, empty suites or skipped required tests.
+The Ubuntu job configures the official signed PGDG package repository and verifies
+its published key fingerprint; package installation does not create a system cluster.
 
 ### Real PostgreSQL concurrency and recovery
 
@@ -45,7 +47,8 @@ For a prepared command prefix, repeat `--go-command` for each argv element (use
 versions, exact native/HTTP test IDs/counts, fixed race seed, executed commands and
 outcomes. Native tests include lossless schema/query parity, real SQLSTATE
 serialization/deadlock/lock-timeout classification and bounded pool recovery.
-HTTP tests repeat barrier-controlled receipt, claim, replacement, result and
+HTTP tests drain/restart both processes between report generations, assert no
+background-write sources before each SQL barrier, and repeat receipt, claim, replacement, result and
 last-slot capacity races 20 times, exercise owner/rework/handoff/scout/ETag fences,
 and kill/restart real processes at SQL-observed transaction/finalization/refresh
 barriers. A loopback PostgreSQL wire proxy drops an actual receipt transaction's

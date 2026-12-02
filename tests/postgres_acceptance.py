@@ -18,6 +18,12 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def require_postgres17(version):
+    match = re.search(r"\(PostgreSQL\)\s+([0-9]+)(?:\.[0-9]+)+\b", version)
+    if match is None or int(match[1]) != 17:
+        raise RuntimeError("Real PostgreSQL 17 is required")
+
+
 class EvidenceResult(unittest.TextTestResult):
     def startTest(self, test):
         self.started = time.monotonic()
@@ -102,12 +108,14 @@ def main():
             raise RuntimeError(f"Acceptance command failed ({result.returncode}); see {log or 'prerequisite'}")
         return output.strip()
 
+    temporary = None
+    startup_attempted = started = stopped = False
     try:
         evidence["postgres"] = run([str(tools["postgres"]), "--version"])
-        if not evidence["postgres"].split()[-1].startswith("17."):
-            raise RuntimeError("Real PostgreSQL 17 is required")
+        require_postgres17(evidence["postgres"])
         evidence["go"] = run([*go, "version"])
-        with TemporaryDirectory(prefix="phalanx-pg06-") as directory:
+        temporary = TemporaryDirectory(prefix="phalanx-pg06-", delete=False)
+        with temporary as directory:
             root = Path(directory)
             data, pwfile = root / "data", root / "password"
             pwfile.write_text(password, encoding="ascii")
@@ -125,9 +133,11 @@ def main():
             with (data / "postgresql.conf").open("a", encoding="ascii") as config:
                 config.write(f"\nlisten_addresses = '127.0.0.1'\nport = {port}\n"
                              "max_connections = 48\nunix_socket_directories = ''\n")
-            run([str(tools["pg_ctl"]), "-D", str(data), "-l", str(root / "postgres.log"),
-                 "-w", "start"], log="start.log")
             try:
+                startup_attempted = True
+                run([str(tools["pg_ctl"]), "-D", str(data), "-l", str(root / "postgres.log"),
+                     "-w", "start"], log="start.log")
+                started = True
                 env.update(PHALANX_TEST_POSTGRES_DSN=(
                     f"postgres://pg06:{password}@127.0.0.1:{port}/postgres?sslmode=disable"),
                     PHALANX_REQUIRE_POSTGRES_TESTS="1", PHALANX_TEST_PSQL=str(tools["psql"]),
@@ -189,16 +199,36 @@ def main():
                 evidence["outcome"] = "passed"
             finally:
                 run([str(tools["pg_ctl"]), "-D", str(data), "-m", "immediate", "-w", "stop"],
-                    log="stop.log")
+                    log="stop.log", check=False)
+                stop_code = evidence["commands"][-1]["returncode"]
+                if stop_code == 0:
+                    stopped = True
+                else:
+                    run([str(tools["pg_ctl"]), "-D", str(data), "status"],
+                        log="stop-status.log", check=False)
+                    stopped = evidence["commands"][-1]["returncode"] == 3
+                    if started or not stopped:
+                        raise RuntimeError("Owned PostgreSQL stop failed; inspect retained cleanup evidence")
     except BaseException as error:
         evidence.update(outcome="failed", failure_type=type(error).__name__)
         raise
     finally:
-        evidence["native_count"] = len(evidence["native_tests"])
-        (args.output / "evidence.json").write_text(
-            json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
+        try:
+            if temporary is not None:
+                if not startup_attempted or stopped:
+                    temporary.cleanup()
+                else:
+                    evidence["retained_owned_cluster"] = temporary.name
+        except BaseException as error:
+            evidence.update(outcome="failed", failure_type=type(error).__name__,
+                            retained_owned_cluster=temporary.name)
+            raise
+        finally:
+            evidence["native_count"] = len(evidence["native_tests"])
+            (args.output / "evidence.json").write_text(
+                json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
     print(f"PostgreSQL acceptance: {evidence['native_count']} native cases, "
-          f"{evidence['python_count']} HTTP tests passed")
+          f"{evidence['python_count']} Python tests passed")
 
 
 if __name__ == "__main__":
