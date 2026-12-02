@@ -96,7 +96,8 @@ C compiler cannot provide a local race-check result.
 | `internal/httpapi` | HTTP transport, authentication, validation projection and Scribe assets. |
 | `internal/contract` | Native JSON/RFC3339 validation, loc/msg issues and receipt digest canonicalization. |
 | `internal/application` | Atomic domain operations, receipts, injected clock and durable jobs. |
-| `internal/sqlite` | Typed storage, admission, connection pools and transaction outcomes. |
+| `internal/storage` | Backend-neutral typed records, `Store`/`Tx` callbacks and operations, filter parameters and storage errors. |
+| `internal/sqlite` | Sole backend: schema26 SQL/operator matching, driver-error translation, admission, connection pools and transaction outcomes. |
 | `internal/instancelock` | Cross-platform exclusive server ownership. |
 | `internal/testdb` | Disposable test schemas and fixture connections, never production initialization. |
 | `package.py` | Deterministic server-only release packaging. |
@@ -104,6 +105,11 @@ C compiler cannot provide a local race-check result.
 HTTP handlers share the request preamble for idempotency headers and required
 bodies, preserving path/header/body issue ordering. Contract text validators
 reference package-scoped compiled patterns with their original public spelling.
+
+Application/HTTP code uses only the typed storage contract, never SQL or driver
+errors. SQLite retains its existing schema, ownership, admission and connection
+behavior. PostgreSQL and backend-selection configuration are not implemented;
+see [the conversion plan](../docs/postgresql-conversion.md).
 
 Keep provider calls and native-session work outside database transactions.
 Preserve authorization, receipt bytes, unknown-commit reporting and ownership

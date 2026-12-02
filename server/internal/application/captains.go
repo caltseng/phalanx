@@ -2,7 +2,6 @@ package application
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,7 +11,7 @@ import (
 	"unicode"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
-	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 const (
@@ -22,9 +21,9 @@ const (
 	captainHoldDuration          = 30 * time.Minute
 )
 
-func captainRow(tx *sqlite.Tx, id string) (sqlite.Captain, error) {
+func captainRow(tx storage.Tx, id string) (storage.Captain, error) {
 	row, err := tx.Captain(id)
-	if err == sql.ErrNoRows {
+	if err == storage.ErrNotFound {
 		return row, &Missing{"Captain not found"}
 	}
 	if err == nil && row.RegistryRemovalJSON != nil {
@@ -35,9 +34,9 @@ func captainRow(tx *sqlite.Tx, id string) (sqlite.Captain, error) {
 
 func (a *App) RemoveCaptain(ctx context.Context, id string, request contract.CaptainRemoval) (any, error) {
 	var result any
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		row, err := tx.Captain(id)
-		if err == sql.ErrNoRows {
+		if err == storage.ErrNotFound {
 			return &Missing{"Captain not found"}
 		}
 		if err != nil {
@@ -97,7 +96,7 @@ func (a *App) RemoveCaptain(ctx context.Context, id string, request contract.Cap
 	return result, err
 }
 
-func captainScope(row sqlite.Captain) (map[string]*string, error) {
+func captainScope(row storage.Captain) (map[string]*string, error) {
 	var pickup contract.Pickup
 	if err := json.Unmarshal([]byte(row.PickupJSON), &pickup); err != nil {
 		return nil, err
@@ -124,7 +123,7 @@ func storedSessions(raw string) ([]observedSession, error) {
 	return sessions, nil
 }
 
-func captainGone(row sqlite.Captain) (time.Time, error) {
+func captainGone(row storage.Captain) (time.Time, error) {
 	heartbeat, err := time.Parse(time.RFC3339Nano, row.HeartbeatAt)
 	if err != nil {
 		return time.Time{}, err
@@ -145,13 +144,13 @@ func captainGone(row sqlite.Captain) (time.Time, error) {
 	return gone, nil
 }
 
-func liveSnapshot(tx *sqlite.Tx, now time.Time) ([]sqlite.Captain, map[string]sqlite.Captain, error) {
+func liveSnapshot(tx storage.Tx, now time.Time) ([]storage.Captain, map[string]storage.Captain, error) {
 	rows, err := tx.AllCaptains()
 	if err != nil {
 		return nil, nil, err
 	}
-	live := map[string]sqlite.Captain{}
-	registered := make([]sqlite.Captain, 0, len(rows))
+	live := map[string]storage.Captain{}
+	registered := make([]storage.Captain, 0, len(rows))
 	for _, row := range rows {
 		if row.RegistryRemovalJSON != nil {
 			continue
@@ -178,7 +177,7 @@ type ReinforcementView struct {
 	Due                  bool  `json:"due"`
 }
 
-func reinforcement(row sqlite.Captain, now time.Time) (ReinforcementView, error) {
+func reinforcement(row storage.Captain, now time.Time) (ReinforcementView, error) {
 	created, err := time.Parse(time.RFC3339Nano, row.CreatedAt)
 	if err != nil {
 		return ReinforcementView{}, err
@@ -188,15 +187,15 @@ func reinforcement(row sqlite.Captain, now time.Time) (ReinforcementView, error)
 		AcknowledgedInterval: row.ReinforcedInterval, Due: row.State == "active" && interval > row.ReinforcedInterval}, nil
 }
 
-func captainView(tx *sqlite.Tx, row sqlite.Captain, now time.Time) (any, error) {
-	views, err := captainViews(tx, []sqlite.Captain{row}, now)
+func captainView(tx storage.Tx, row storage.Captain, now time.Time) (any, error) {
+	views, err := captainViews(tx, []storage.Captain{row}, now)
 	if err != nil {
 		return nil, err
 	}
 	return views[0], nil
 }
 
-func captainViews(tx *sqlite.Tx, rows []sqlite.Captain, now time.Time) ([]CaptainView, error) {
+func captainViews(tx storage.Tx, rows []storage.Captain, now time.Time) ([]CaptainView, error) {
 	snapshot, err := captainViewSnapshot(tx, rows)
 	if err != nil {
 		return nil, err
@@ -205,12 +204,12 @@ func captainViews(tx *sqlite.Tx, rows []sqlite.Captain, now time.Time) ([]Captai
 }
 
 type captainProjection struct {
-	rows        []sqlite.Captain
-	inventories []sqlite.CaptainInventory
-	details     map[string]sqlite.CaptainDetails
+	rows        []storage.Captain
+	inventories []storage.CaptainInventory
+	details     map[string]storage.CaptainDetails
 }
 
-func captainViewSnapshot(tx *sqlite.Tx, rows []sqlite.Captain) (captainProjection, error) {
+func captainViewSnapshot(tx storage.Tx, rows []storage.Captain) (captainProjection, error) {
 	snapshot := captainProjection{rows: rows}
 	var err error
 	snapshot.inventories, err = tx.CaptainInventories()
@@ -249,7 +248,7 @@ func (snapshot captainProjection) views(now time.Time) ([]CaptainView, error) {
 	return views, nil
 }
 
-func sessionReportsSnapshot(tx *sqlite.Tx) (map[sessionKey]string, error) {
+func sessionReportsSnapshot(tx storage.Tx) (map[sessionKey]string, error) {
 	inventories, err := tx.CaptainInventories()
 	if err != nil {
 		return nil, err
@@ -257,7 +256,7 @@ func sessionReportsSnapshot(tx *sqlite.Tx) (map[sessionKey]string, error) {
 	return sessionReports(inventories)
 }
 
-func sessionReports(inventories []sqlite.CaptainInventory) (map[sessionKey]string, error) {
+func sessionReports(inventories []storage.CaptainInventory) (map[sessionKey]string, error) {
 	reports := map[sessionKey]string{}
 	for _, inventory := range inventories {
 		sessions, err := storedSessions(inventory.SessionsJSON)
@@ -301,11 +300,11 @@ type CaptainView struct {
 	EndingAt            *string           `json:"ending_at"`
 	Live                bool              `json:"live"`
 	Stale               bool              `json:"stale"`
-	sqlite.CaptainDetails
+	storage.CaptainDetails
 	SuccessorName string `json:"successor_name"`
 }
 
-func captainViewWithContext(row sqlite.Captain, now time.Time, live bool, reports map[sessionKey]string, details sqlite.CaptainDetails) (CaptainView, error) {
+func captainViewWithContext(row storage.Captain, now time.Time, live bool, reports map[sessionKey]string, details storage.CaptainDetails) (CaptainView, error) {
 	observed := reports[recordedSessionKey(row.SessionRef, "")]
 	if observed == "" {
 		observed = "unverified"
@@ -343,7 +342,7 @@ func captainViewWithContext(row sqlite.Captain, now time.Time, live bool, report
 
 func (a *App) Captain(ctx context.Context, id string) (any, error) {
 	var result any
-	err := a.Store.Read(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Read(ctx, func(tx storage.Tx) error {
 		row, err := captainRow(tx, id)
 		if err != nil {
 			return err
@@ -357,7 +356,7 @@ func (a *App) Captain(ctx context.Context, id string) (any, error) {
 func (a *App) Captains(ctx context.Context, limit int) (any, error) {
 	var snapshot captainProjection
 	var now time.Time
-	err := a.Store.Read(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Read(ctx, func(tx storage.Tx) error {
 		rows, err := tx.Captains(limit)
 		if err != nil {
 			return err
@@ -378,7 +377,7 @@ func (a *App) Captains(ctx context.Context, limit int) (any, error) {
 
 func (a *App) RegisterCaptain(ctx context.Context, request contract.CaptainRegistration, key *string) (any, error) {
 	var result any
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		var err error
 		result, err = replay(tx, "captain", key, request, func() (any, error) {
 			if request.ParentID != nil {
@@ -410,7 +409,7 @@ func (a *App) RegisterCaptain(ctx context.Context, request contract.CaptainRegis
 
 func (a *App) CaptainHeartbeat(ctx context.Context, id string, request contract.CaptainHeartbeat) (any, error) {
 	var result any
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		row, err := captainRow(tx, id)
 		if err != nil {
 			return err
@@ -494,7 +493,7 @@ func (a *App) CaptainHeartbeat(ctx context.Context, id string, request contract.
 
 func (a *App) CaptainReinforcement(ctx context.Context, id string, request contract.Reinforcement) (any, error) {
 	var result any
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		row, err := captainRow(tx, id)
 		if err != nil {
 			return err
@@ -530,13 +529,13 @@ func (a *App) CaptainReinforcement(ctx context.Context, id string, request contr
 
 func (a *App) CurrentCaptain(ctx context.Context) (any, error) {
 	var result any
-	err := a.Store.Read(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Read(ctx, func(tx storage.Tx) error {
 		now := a.Clock().UTC()
 		rows, current, err := liveSnapshot(tx, now)
 		if err != nil {
 			return err
 		}
-		live := make([]sqlite.Captain, 0, len(current))
+		live := make([]storage.Captain, 0, len(current))
 		for _, row := range rows {
 			if _, ok := current[row.ID]; ok {
 				live = append(live, row)
@@ -579,14 +578,14 @@ func (a *App) CurrentCaptain(ctx context.Context) (any, error) {
 
 func (a *App) CaptainAction(ctx context.Context, itemID string, request contract.CaptainAction, key *string) (any, error) {
 	var result any
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		var err error
 		result, err = replay(tx, "captain-action:"+itemID, key, request, func() (any, error) {
 			if _, err := requireActingCaptain(tx, request.CaptainID, "An ended Captain cannot act"); err != nil {
 				return nil, err
 			}
 			row, err := tx.CurrentExecution(itemID)
-			if err == sql.ErrNoRows {
+			if err == storage.ErrNotFound {
 				return nil, &Missing{"Work item not found"}
 			}
 			if err != nil {

@@ -3,7 +3,6 @@ package httpapi
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +17,7 @@ import (
 	"github.com/caltseng/phalanx/server/internal/application"
 	"github.com/caltseng/phalanx/server/internal/contract"
 	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 	"github.com/caltseng/phalanx/server/internal/testdb"
 )
 
@@ -80,7 +80,7 @@ func TestIntakeWritesReceiptBytesOnFirstResponseAndReplay(t *testing.T) {
 		if response.Body.String() != first {
 			t.Fatal("replay changed response bytes")
 		}
-		if err := app.Store.Read(context.Background(), func(tx *sqlite.Tx) error {
+		if err := app.Store.Read(context.Background(), func(tx storage.Tx) error {
 			receipt, err := tx.Receipt("intake", "wire-once")
 			if err == nil && receipt.Response != first {
 				t.Fatal("HTTP did not write the stored receipt bytes")
@@ -151,7 +151,7 @@ func TestDisconnectWhileDispatchedWaitingForAdmissionDoesNotCancelMutation(t *te
 	release := make(chan struct{})
 	holderDone := make(chan error, 1)
 	go func() {
-		holderDone <- app.Store.Write(context.Background(), func(*sqlite.Tx) error {
+		holderDone <- app.Store.Write(context.Background(), func(storage.Tx) error {
 			close(held)
 			<-release
 			return nil
@@ -200,7 +200,7 @@ func TestDisconnectWhileDispatchedWaitingForAdmissionDoesNotCancelMutation(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := app.Store.Read(context.Background(), func(tx *sqlite.Tx) error {
+	if err := app.Store.Read(context.Background(), func(tx storage.Tx) error {
 		receipt, err := tx.Receipt("intake", key)
 		if err == nil && string(responseJSON(t, replayed)) != receipt.Response {
 			t.Fatal("retry did not preserve receipt")
@@ -217,7 +217,7 @@ func TestExplicitInterruptionWaitingForAdmissionDoesNotCommit(t *testing.T) {
 	release := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		done <- app.Store.Write(context.Background(), func(*sqlite.Tx) error {
+		done <- app.Store.Write(context.Background(), func(storage.Tx) error {
 			close(held)
 			<-release
 			return nil
@@ -236,9 +236,9 @@ func TestExplicitInterruptionWaitingForAdmissionDoesNotCommit(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if err := app.Store.Read(context.Background(), func(tx *sqlite.Tx) error {
+	if err := app.Store.Read(context.Background(), func(tx storage.Tx) error {
 		_, err := tx.Receipt("intake", key)
-		if err != sql.ErrNoRows {
+		if err != storage.ErrNotFound {
 			t.Fatal("interrupted operation wrote a receipt", err)
 		}
 		return nil
@@ -252,7 +252,7 @@ func TestAdmissionRefusalsKeepWorkerIndependentResponsesAndRecover(t *testing.T)
 	held, release := make(chan struct{}), make(chan struct{})
 	holderDone := make(chan error, 1)
 	go func() {
-		holderDone <- app.Store.Write(context.Background(), func(*sqlite.Tx) error {
+		holderDone <- app.Store.Write(context.Background(), func(storage.Tx) error {
 			close(held)
 			<-release
 			return nil
@@ -321,9 +321,9 @@ func TestAdmissionRefusalsKeepWorkerIndependentResponsesAndRecover(t *testing.T)
 	}
 	// Release the actual native gate; the same process/key must recover without prior effects.
 	unblock()
-	if err := app.Store.Read(context.Background(), func(tx *sqlite.Tx) error {
+	if err := app.Store.Read(context.Background(), func(tx storage.Tx) error {
 		_, err := tx.Receipt("intake", "admission-refusal")
-		if err != sql.ErrNoRows {
+		if err != storage.ErrNotFound {
 			return fmt.Errorf("refusal wrote an immutable receipt: %v", err)
 		}
 		return nil

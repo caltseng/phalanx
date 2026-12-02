@@ -1,6 +1,6 @@
 # Native Go PostgreSQL conversion: executable plan
 
-**Status: approved direction, unimplemented design.** This document and its
+**Status: approved direction; PG-01 storage boundary extracted, PostgreSQL unimplemented.** This document and its
 [intake manifest](postgresql-work-items.json) deliver plan item
 `46c6ea6414164f1582ab1be0229aa2a0`; they do not establish PostgreSQL support,
 installation adoption, or cloud deployment. Implementation and acceptance run as
@@ -93,13 +93,16 @@ not an uncounted escape connection. Evidence must include physical connections.
 
 ## Storage boundary, schema and migration ownership
 
-Extract a small backend-neutral Go storage package for record types,
-transaction callbacks and typed errors. Move the current typed repository
-operations intact behind it; use an interface or concrete dispatcher that
-minimizes mechanical changes, not an ORM or a generic query-language framework.
-The application currently constructs operator filter SQL: move that dialect
-logic into storage behind typed filter parameters. No SQLite SQL or driver
-error checks may leak into the backend-neutral application/HTTP layer.
+PG-01 implements `internal/storage` for record types, `Store.Read`/`Write`
+transaction callbacks, typed `Tx` repository operations and storage errors.
+`internal/sqlite` implements the contract without changing the existing
+transaction engine. Its operation boundary translates record absence, driver
+diagnostics and commit/savepoint outcomes before application callbacks inspect
+them. The application validates operator filters and scopes cursors; SQLite
+constructs matching SQL behind typed `OperatorFilter` parameters. No SQLite SQL
+or driver error checks belong in the backend-neutral application/HTTP layer.
+The Go application remains the single state machine; there is no ORM, generic
+query-language framework, PostgreSQL driver or runtime backend selector in PG-01.
 
 Use pgx's maintained `database/sql` adapter, pinned in Go modules, so the existing
 SQL transaction style is reusable. Keep separate PostgreSQL SQL implementations

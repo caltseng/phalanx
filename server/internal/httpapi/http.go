@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/subtle"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -15,7 +14,7 @@ import (
 
 	"github.com/caltseng/phalanx/server/internal/application"
 	"github.com/caltseng/phalanx/server/internal/contract"
-	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 type Handler struct {
@@ -170,13 +169,13 @@ func (h *Handler) authenticate(ctx context.Context, r *http.Request, itemID, exe
 	if subtle.ConstantTimeCompare([]byte(token), []byte(h.Runner)) == 1 {
 		return "runner", "", nil
 	}
-	var writer sqlite.Writer
-	err := h.App.Store.Read(ctx, func(tx *sqlite.Tx) error {
+	var writer storage.Writer
+	err := h.App.Store.Read(ctx, func(tx storage.Tx) error {
 		var err error
 		writer, err = tx.Writer(contract.Digest(token))
 		return err
 	})
-	if err == sql.ErrNoRows {
+	if err == storage.ErrNotFound {
 		return "", "", nil
 	}
 	if err != nil {
@@ -234,9 +233,9 @@ func (h *Handler) failure(w http.ResponseWriter, err error) {
 		writeJSON(w, 403, map[string]any{"detail": forbidden.Message})
 	case errors.As(err, &bad):
 		writeJSON(w, 400, map[string]any{"detail": bad.Message})
-	case sqlite.IsBusy(err):
+	case storage.IsBusy(err):
 		w.Header().Set("Retry-After", "1")
-		writeJSON(w, 503, map[string]any{"detail": "SQLite store unavailable (" + sqlite.BusyReason(err) + "); retry the same request"})
+		writeJSON(w, 503, map[string]any{"detail": storage.UnavailableMessage(err)})
 	default:
 		if h.Logger != nil {
 			// No payload, authorization, token, or database rows in diagnostics.

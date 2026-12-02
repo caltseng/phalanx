@@ -2,19 +2,18 @@ package application
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
-	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
-func replaceDependencies(tx *sqlite.Tx, itemID string, dependencies []contract.Prerequisite) error {
+func replaceDependencies(tx storage.Tx, itemID string, dependencies []contract.Prerequisite) error {
 	if err := requireItem(tx, itemID); err != nil {
 		return err
 	}
 	seen := map[string]bool{}
-	links := []sqlite.Link{}
+	links := []storage.Link{}
 	for _, dependency := range dependencies {
 		if dependency.UpstreamID == itemID {
 			return &Conflict{"A work item cannot depend on itself"}
@@ -24,7 +23,7 @@ func replaceDependencies(tx *sqlite.Tx, itemID string, dependencies []contract.P
 		}
 		seen[dependency.UpstreamID] = true
 		row, err := tx.CurrentExecution(dependency.UpstreamID)
-		if err == sql.ErrNoRows {
+		if err == storage.ErrNotFound {
 			return &Missing{"Work item not found"}
 		}
 		if err != nil {
@@ -44,12 +43,12 @@ func replaceDependencies(tx *sqlite.Tx, itemID string, dependencies []contract.P
 		if cycle {
 			return &Conflict{"Prerequisite " + dependency.UpstreamID + " would create a dependency cycle"}
 		}
-		links = append(links, sqlite.Link{UpstreamID: dependency.UpstreamID, Milestone: dependency.Milestone})
+		links = append(links, storage.Link{UpstreamID: dependency.UpstreamID, Milestone: dependency.Milestone})
 	}
 	return tx.ReplaceLinks(itemID, links)
 }
 
-func requestObject(tx *sqlite.Tx, itemID string) (sqlite.Item, map[string]any, error) {
+func requestObject(tx storage.Tx, itemID string) (storage.Item, map[string]any, error) {
 	item, err := tx.Item(itemID)
 	if err != nil {
 		return item, nil, err
@@ -83,7 +82,7 @@ func requestPriority(body map[string]any) (int, error) {
 
 func (a *App) Steer(ctx context.Context, itemID, executionID string, request contract.Steering, key *string) (any, error) {
 	var result any
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		var err error
 		result, err = replay(tx, "steer:"+itemID+":"+executionID, key, request.Payload, func() (any, error) {
 			row, state, err := checkCurrent(tx, itemID, executionID, request.ExpectedVersion)
@@ -182,7 +181,7 @@ func (a *App) Steer(ctx context.Context, itemID, executionID string, request con
 
 func (a *App) Rerun(ctx context.Context, itemID, executionID string, request contract.Rerun, key *string) (any, error) {
 	var result any
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		var err error
 		result, err = replay(tx, "rerun:"+itemID+":"+executionID, key, request, func() (any, error) {
 			_, state, err := checkCurrent(tx, itemID, executionID, request.ExpectedVersion)

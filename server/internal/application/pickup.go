@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 type pickupCaptain struct {
@@ -17,16 +17,16 @@ type pickupCaptain struct {
 }
 
 type pickupContext struct {
-	AllCaptains []sqlite.Captain
-	Live        map[string]sqlite.Captain
+	AllCaptains []storage.Captain
+	Live        map[string]storage.Captain
 	Captains    []pickupCaptain
 	Holds       map[string]string
 	admissionContext
 	Admission map[Stage]*string
 }
 
-func pickupSnapshot(tx *sqlite.Tx, now time.Time) (pickupContext, error) {
-	result := pickupContext{Live: map[string]sqlite.Captain{}, Captains: []pickupCaptain{},
+func pickupSnapshot(tx storage.Tx, now time.Time) (pickupContext, error) {
+	result := pickupContext{Live: map[string]storage.Captain{}, Captains: []pickupCaptain{},
 		Holds: map[string]string{}, Admission: map[Stage]*string{}}
 	rows, live, err := liveSnapshot(tx, now)
 	if err != nil {
@@ -80,7 +80,7 @@ func blockedPickup(code, reason, trigger string) PickupDecision {
 	return PickupDecision{Code: code, Reason: &reason, Trigger: trigger}
 }
 
-func pickupDecision(row sqlite.QueueProjection, now time.Time, current pickupContext) (PickupDecision, error) {
+func pickupDecision(row storage.QueueProjection, now time.Time, current pickupContext) (PickupDecision, error) {
 	state, err := readState([]byte(row.StateJSON))
 	if err != nil {
 		return PickupDecision{}, err
@@ -88,7 +88,7 @@ func pickupDecision(row sqlite.QueueProjection, now time.Time, current pickupCon
 	return pickupDecisionForState(row, state, now, current)
 }
 
-func pickupDecisionForState(row sqlite.QueueProjection, state State, now time.Time, current pickupContext) (PickupDecision, error) {
+func pickupDecisionForState(row storage.QueueProjection, state State, now time.Time, current pickupContext) (PickupDecision, error) {
 	if state.Stopping != nil || state.PendingOutput != nil {
 		return blockedPickup("closing", "Execution is stopping or finalizing", "Finish the pending finalization"), nil
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/caltseng/phalanx/server/internal/application"
 	"github.com/caltseng/phalanx/server/internal/contract"
 	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 	"github.com/caltseng/phalanx/server/internal/testdb"
 )
 
@@ -31,8 +32,8 @@ func TestBoundedDependencyRefreshAndRestartAuditCursor(t *testing.T) {
 			t.Fatal(err)
 		}
 		var item struct {
-			ID        string           `json:"id"`
-			Execution sqlite.Execution `json:"execution"`
+			ID        string            `json:"id"`
+			Execution storage.Execution `json:"execution"`
 		}
 		if err := json.Unmarshal(raw, &item); err != nil {
 			t.Fatal(err)

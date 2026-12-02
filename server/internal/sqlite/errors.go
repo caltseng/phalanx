@@ -1,19 +1,55 @@
 package sqlite
 
 import (
+	"database/sql"
 	"errors"
 	"strings"
 
+	"github.com/caltseng/phalanx/server/internal/storage"
 	driver "modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
 
-func IsDriverError(err error) bool {
-	var failure *driver.Error
-	return errors.As(err, &failure)
+// Every exported transaction operation translates errors before application
+// callbacks inspect them; transaction admission/cleanup is translated as well.
+func translateError(result *error) {
+	*result = storageError(*result)
 }
 
-func FailureName(err error) (string, bool) {
+func storageError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if err == sql.ErrNoRows {
+		return storage.ErrNotFound
+	}
+	switch failure := err.(type) {
+	case *storage.UnknownCommit:
+		return &storage.UnknownCommit{Cause: storageError(failure.Cause), Backend: failure.Backend}
+	case *storage.FinalizationFailure:
+		return &storage.FinalizationFailure{Cause: storageError(failure.Cause)}
+	case interface{ Unwrap() []error }:
+		causes := failure.Unwrap()
+		converted := make([]error, len(causes))
+		for index, cause := range causes {
+			converted[index] = storageError(cause)
+		}
+		return errors.Join(converted...)
+	}
+	var admission *AdmissionError
+	if errors.As(err, &admission) {
+		return &storage.Failure{Message: err.Error(), Backend: "SQLite", Reason: admission.Error(), Busy: true}
+	}
+	var failure *driver.Error
+	if errors.As(err, &failure) {
+		name, _ := failureName(err)
+		return &storage.Failure{Message: err.Error(), Name: name, Backend: "SQLite",
+			Reason: BusyReason(err), Busy: IsBusy(err)}
+	}
+	return err
+}
+
+func failureName(err error) (string, bool) {
 	var failure *driver.Error
 	if !errors.As(err, &failure) {
 		return "", false

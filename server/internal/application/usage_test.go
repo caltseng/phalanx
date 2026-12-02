@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
-	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 func TestUsageRacingReplayRetainsMeasurementsWithoutLifecycleEffects(t *testing.T) {
@@ -90,7 +90,7 @@ func TestUsageRacingReplayRetainsMeasurementsWithoutLifecycleEffects(t *testing.
 		t.Fatal("acquisition gap rewrote retained snapshot bytes")
 	}
 	var projection map[string]any
-	if err := app.Store.Read(ctx, func(tx *sqlite.Tx) error {
+	if err := app.Store.Read(ctx, func(tx storage.Tx) error {
 		var err error
 		projection, err = usageProjection(tx, "up", "execution")
 		return err
@@ -147,11 +147,11 @@ func TestUsageSubtotalExcludesSharedSessionsAndPreservesOverflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	ended := stamp.Format(time.RFC3339Nano)
-	exclusive, err := projectedUsage(sqlite.UsageProjectionRow{WriterID: "one", SnapshotJSON: &raw, EndedAt: &ended, Bindings: 1})
+	exclusive, err := projectedUsage(storage.UsageProjectionRow{WriterID: "one", SnapshotJSON: &raw, EndedAt: &ended, Bindings: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	shared, err := projectedUsage(sqlite.UsageProjectionRow{WriterID: "shared", SnapshotJSON: &raw, EndedAt: &ended, Bindings: 2})
+	shared, err := projectedUsage(storage.UsageProjectionRow{WriterID: "shared", SnapshotJSON: &raw, EndedAt: &ended, Bindings: 2})
 	if err != nil {
 		t.Fatal(err)
 	}

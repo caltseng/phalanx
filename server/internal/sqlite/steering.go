@@ -1,6 +1,12 @@
 package sqlite
 
-func (tx *Tx) ReplaceLinks(itemID string, links []Link) error {
+import (
+	"github.com/caltseng/phalanx/server/internal/storage"
+)
+
+func (tx *Tx) ReplaceLinks(itemID string, links []storage.Link) (storageErr error) {
+	defer translateError(&storageErr)
+
 	if _, err := tx.conn.ExecContext(tx.ctx, "DELETE FROM work_dependencies WHERE item_id=?", itemID); err != nil {
 		return err
 	}
@@ -12,7 +18,9 @@ func (tx *Tx) ReplaceLinks(itemID string, links []Link) error {
 	return nil
 }
 
-func (tx *Tx) SteerItem(itemID, request string, executionID string, version int64, state, now string, priority int) error {
+func (tx *Tx) SteerItem(itemID, request string, executionID string, version int64, state, now string, priority int) (storageErr error) {
+	defer translateError(&storageErr)
+
 	if _, err := tx.conn.ExecContext(tx.ctx, "UPDATE work_items SET request_json=? WHERE id=?", request, itemID); err != nil {
 		return err
 	}

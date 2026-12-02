@@ -1,7 +1,7 @@
 package application
 
 import (
-	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 type resolved struct {
@@ -20,12 +20,12 @@ type unmet struct {
 	Reason      string  `json:"reason"`
 }
 
-func unmetDependencies(tx *sqlite.Tx, itemID string) ([]unmet, error) {
+func unmetDependencies(tx storage.Tx, itemID string) ([]unmet, error) {
 	_, unmet, err := resolveDependencies(tx, itemID)
 	return unmet, err
 }
 
-func resolveDependencies(tx *sqlite.Tx, itemID string) ([]resolved, []unmet, error) {
+func resolveDependencies(tx storage.Tx, itemID string) ([]resolved, []unmet, error) {
 	links, err := tx.Dependencies(itemID)
 	if err != nil {
 		return nil, nil, err
@@ -88,6 +88,6 @@ func resolveDependencies(tx *sqlite.Tx, itemID string) ([]resolved, []unmet, err
 	return resolved, result, nil
 }
 
-func resolvedDependency(link sqlite.Link, executionID, reference, revision string, reviewed *Revision) resolved {
+func resolvedDependency(link storage.Link, executionID, reference, revision string, reviewed *Revision) resolved {
 	return resolved{link.UpstreamID, link.Milestone, executionID, reference, revision, reviewed}
 }

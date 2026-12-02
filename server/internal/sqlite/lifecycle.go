@@ -4,9 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
-func (tx *Tx) UpdateExecution(id string, version int64, state, now string, readySince, retryAt *int64, retryCount int64) error {
+func (tx *Tx) UpdateExecution(id string, version int64, state, now string, readySince, retryAt *int64, retryCount int64) (storageErr error) {
+	defer translateError(&storageErr)
+
 	result, err := tx.conn.ExecContext(tx.ctx, `UPDATE executions SET version=?, state_json=?, updated_at=?,
 		ready_since=?, retry_at=?, retry_count=?, dependency_wait_json=NULL WHERE id=? AND version=?`,
 		version+1, state, now, readySince, retryAt, retryCount, id, version)
@@ -23,27 +27,35 @@ func (tx *Tx) UpdateExecution(id string, version int64, state, now string, ready
 	return nil
 }
 
-func (tx *Tx) RecordHistory(id string, version int64, attemptID *string, event, details, state, now string) error {
+func (tx *Tx) RecordHistory(id string, version int64, attemptID *string, event, details, state, now string) (storageErr error) {
+	defer translateError(&storageErr)
+
 	_, err := tx.conn.ExecContext(tx.ctx, "INSERT INTO transition_history VALUES (?, ?, ?, ?, ?, ?, ?)",
 		id, version, attemptID, event, details, state, now)
 	return err
 }
 
-func (tx *Tx) HistoryDetails(id string, version int64) (string, error) {
+func (tx *Tx) HistoryDetails(id string, version int64) (value0 string, storageErr error) {
+	defer translateError(&storageErr)
+
 	var result string
 	err := tx.conn.QueryRowContext(tx.ctx,
 		"SELECT details_json FROM transition_history WHERE execution_id=? AND version=?", id, version).Scan(&result)
 	return result, err
 }
 
-func (tx *Tx) HasOutstandingWork(executionID string) (bool, error) {
+func (tx *Tx) HasOutstandingWork(executionID string) (value0 bool, storageErr error) {
+	defer translateError(&storageErr)
+
 	var found bool
 	err := tx.conn.QueryRowContext(tx.ctx, `SELECT EXISTS (SELECT 1 FROM attempts WHERE execution_id=? AND ended_at IS NULL)
 		OR EXISTS (SELECT 1 FROM writers WHERE execution_id=? AND ended_at IS NULL)`, executionID, executionID).Scan(&found)
 	return found, err
 }
 
-func (tx *Tx) EndWriters(executionID, status, now string) error {
+func (tx *Tx) EndWriters(executionID, status, now string) (storageErr error) {
+	defer translateError(&storageErr)
+
 	if _, err := tx.conn.ExecContext(tx.ctx, "UPDATE executions SET handoff_head=NULL WHERE id=?", executionID); err != nil {
 		return err
 	}
@@ -53,27 +65,27 @@ func (tx *Tx) EndWriters(executionID, status, now string) error {
 	return err
 }
 
-func (tx *Tx) EnqueueFinalization(executionID string, version int64) error {
+func (tx *Tx) EnqueueFinalization(executionID string, version int64) (storageErr error) {
+	defer translateError(&storageErr)
+
 	_, err := tx.conn.ExecContext(tx.ctx,
 		"INSERT INTO report_finalizations(execution_id, intent_version, due_at) VALUES (?, ?, 0)", executionID, version)
 	return err
 }
 
-type FinalizationJob struct {
-	ExecutionID   string
-	IntentVersion int64
-	Failures      int64
-}
+func (tx *Tx) DueFinalization(executionID string, now int64) (value0 storage.FinalizationJob, storageErr error) {
+	defer translateError(&storageErr)
 
-func (tx *Tx) DueFinalization(executionID string, now int64) (FinalizationJob, error) {
-	var job FinalizationJob
+	var job storage.FinalizationJob
 	err := tx.conn.QueryRowContext(tx.ctx, `SELECT execution_id, intent_version, failures
 		FROM report_finalizations WHERE execution_id=? AND due_at<=?`, executionID, now).
 		Scan(&job.ExecutionID, &job.IntentVersion, &job.Failures)
 	return job, err
 }
 
-func (tx *Tx) DueFinalizations(now int64, limit int) ([]string, error) {
+func (tx *Tx) DueFinalizations(now int64, limit int) (value0 []string, storageErr error) {
+	defer translateError(&storageErr)
+
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT execution_id FROM report_finalizations
 		WHERE due_at<=? ORDER BY due_at, execution_id LIMIT ?`, now, limit)
 	if err != nil {
@@ -91,19 +103,25 @@ func (tx *Tx) DueFinalizations(now int64, limit int) ([]string, error) {
 	return result, rows.Err()
 }
 
-func (tx *Tx) ExecutionItem(executionID string) (string, error) {
+func (tx *Tx) ExecutionItem(executionID string) (value0 string, storageErr error) {
+	defer translateError(&storageErr)
+
 	var itemID string
 	err := tx.conn.QueryRowContext(tx.ctx, "SELECT item_id FROM executions WHERE id=?", executionID).Scan(&itemID)
 	return itemID, err
 }
 
-func (tx *Tx) RecordFinalizationFailure(executionID string, failures int64, due *int64) error {
+func (tx *Tx) RecordFinalizationFailure(executionID string, failures int64, due *int64) (storageErr error) {
+	defer translateError(&storageErr)
+
 	_, err := tx.conn.ExecContext(tx.ctx, "UPDATE report_finalizations SET failures=?, due_at=? WHERE execution_id=?",
 		failures, due, executionID)
 	return err
 }
 
-func (tx *Tx) RetryFinalization(executionID string) (bool, error) {
+func (tx *Tx) RetryFinalization(executionID string) (value0 bool, storageErr error) {
+	defer translateError(&storageErr)
+
 	result, err := tx.conn.ExecContext(tx.ctx,
 		"UPDATE report_finalizations SET failures=0, due_at=0 WHERE execution_id=? AND due_at IS NULL", executionID)
 	if err != nil {
@@ -113,18 +131,24 @@ func (tx *Tx) RetryFinalization(executionID string) (bool, error) {
 	return count != 0, err
 }
 
-func (tx *Tx) DeleteFinalization(executionID string) error {
+func (tx *Tx) DeleteFinalization(executionID string) (storageErr error) {
+	defer translateError(&storageErr)
+
 	_, err := tx.conn.ExecContext(tx.ctx, "DELETE FROM report_finalizations WHERE execution_id=?", executionID)
 	return err
 }
 
-func (tx *Tx) Report(executionID string) (string, error) {
+func (tx *Tx) Report(executionID string) (value0 string, storageErr error) {
+	defer translateError(&storageErr)
+
 	var markdown string
 	err := tx.conn.QueryRowContext(tx.ctx, "SELECT markdown FROM reports WHERE execution_id=?", executionID).Scan(&markdown)
 	return markdown, err
 }
 
-func (tx *Tx) ExecutionStatus(executionID string) (string, error) {
+func (tx *Tx) ExecutionStatus(executionID string) (value0 string, storageErr error) {
+	defer translateError(&storageErr)
+
 	var status *string
 	err := tx.conn.QueryRowContext(tx.ctx, "SELECT status FROM executions WHERE id=?", executionID).Scan(&status)
 	if status == nil {
@@ -133,12 +157,16 @@ func (tx *Tx) ExecutionStatus(executionID string) (string, error) {
 	return *status, err
 }
 
-func (tx *Tx) InsertReport(executionID, markdown string) error {
+func (tx *Tx) InsertReport(executionID, markdown string) (storageErr error) {
+	defer translateError(&storageErr)
+
 	_, err := tx.conn.ExecContext(tx.ctx, "INSERT INTO reports VALUES (?, ?)", executionID, markdown)
 	return err
 }
 
-func (tx *Tx) AttemptCounts(executionID string) (string, error) {
+func (tx *Tx) AttemptCounts(executionID string) (value0 string, storageErr error) {
+	defer translateError(&storageErr)
+
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT stage, count(*) FROM attempts WHERE execution_id=?
 		GROUP BY stage ORDER BY stage`, executionID)
 	if err != nil {
@@ -163,12 +191,9 @@ func (tx *Tx) AttemptCounts(executionID string) (string, error) {
 	return strings.Join(counts, ", "), nil
 }
 
-type FinalizationFailure struct{ Cause error }
+func (tx *Tx) FinalizationSavepoint(perform func() error) (storageErr error) {
+	defer translateError(&storageErr)
 
-func (e *FinalizationFailure) Error() string { return e.Cause.Error() }
-func (e *FinalizationFailure) Unwrap() error { return e.Cause }
-
-func (tx *Tx) FinalizationSavepoint(perform func() error) error {
 	if _, err := tx.conn.ExecContext(tx.ctx, "SAVEPOINT finalize_report"); err != nil {
 		return err
 	}
@@ -178,7 +203,7 @@ func (tx *Tx) FinalizationSavepoint(perform func() error) error {
 		if rollback != nil || release != nil {
 			return errors.Join(err, rollback, release)
 		}
-		return &FinalizationFailure{err}
+		return &storage.FinalizationFailure{Cause: err}
 	}
 	_, err := tx.conn.ExecContext(tx.ctx, "RELEASE finalize_report")
 	return err

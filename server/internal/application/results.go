@@ -2,7 +2,6 @@ package application
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"regexp"
@@ -10,7 +9,7 @@ import (
 	"unicode"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
-	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 func newWait(reason, trigger string) (*Wait, error) {
@@ -36,15 +35,15 @@ func githubRepository(remote string) *string {
 	return &match[1]
 }
 
-func checkAttempt(tx *sqlite.Tx, writerID, executionID string, state State, attemptID, stage string) error {
+func checkAttempt(tx storage.Tx, writerID, executionID string, state State, attemptID, stage string) error {
 	current, err := tx.CurrentAttemptStage(writerID, executionID, attemptID)
-	if err == sql.ErrNoRows || (err == nil && (stage != string(state.Stage) || current != string(state.Stage))) {
+	if err == storage.ErrNotFound || (err == nil && (stage != string(state.Stage) || current != string(state.Stage))) {
 		return &Conflict{"Writer, attempt, or stage is no longer current"}
 	}
 	return err
 }
 
-func stalledRework(tx *sqlite.Tx, executionID string, next State) (map[string]any, error) {
+func stalledRework(tx storage.Tx, executionID string, next State) (map[string]any, error) {
 	total, repeated, err := tx.ReworkCounts(executionID, *next.Findings)
 	if err != nil {
 		return nil, err
@@ -75,41 +74,41 @@ func stalledRework(tx *sqlite.Tx, executionID string, next State) (map[string]an
 	}, nil
 }
 
-func (a *App) result(tx *sqlite.Tx, itemID, executionID, writerID string, request contract.WriterResult) (sqlite.Execution, error) {
+func (a *App) result(tx storage.Tx, itemID, executionID, writerID string, request contract.WriterResult) (storage.Execution, error) {
 	row, state, err := checkCurrent(tx, itemID, executionID, request.ExpectedVersion)
 	if err != nil {
-		return sqlite.Execution{}, err
+		return storage.Execution{}, err
 	}
 	outcome := Outcome(request.Outcome)
 	if request.AttemptID == nil {
 		writer, err := boundWriter(tx, itemID, executionID, writerID)
 		if err != nil {
-			return sqlite.Execution{}, err
+			return storage.Execution{}, err
 		}
 		active, err := tx.OpenAttempt(executionID)
 		if err != nil {
-			return sqlite.Execution{}, err
+			return storage.Execution{}, err
 		}
 		if writer.EndedAt != nil || writer.AttemptID != nil || active != nil || state.Stage != Delivery ||
 			request.Stage != string(state.Stage) || state.Status != WaitingForExternal ||
 			outcome != NeedsInput || request.Question == nil {
-			return sqlite.Execution{}, &Conflict{"An attempt-free question requires this writer's delivery external wait"}
+			return storage.Execution{}, &Conflict{"An attempt-free question requires this writer's delivery external wait"}
 		}
 	} else if err := checkAttempt(tx, writerID, executionID, state, *request.AttemptID, request.Stage); err != nil {
-		return sqlite.Execution{}, err
+		return storage.Execution{}, err
 	}
 	reviewed := request.Candidate
 	if outcome == Succeeded {
 		reviewed = request.ReviewedCandidate
 	}
 	if request.ReviewNotes != nil && (state.Stage != SelfReview || state.Candidate == nil || !sameText(state.Candidate, reviewed)) {
-		return sqlite.Execution{}, &Conflict{"Review notes require self-review evidence for the current candidate"}
+		return storage.Execution{}, &Conflict{"Review notes require self-review evidence for the current candidate"}
 	}
 	var wait *Wait
 	if request.Wait != nil {
 		wait, err = newWait(request.Wait.Reason, request.Wait.Trigger)
 		if err != nil {
-			return sqlite.Execution{}, err
+			return storage.Execution{}, err
 		}
 	}
 	if request.Question != nil {
@@ -119,7 +118,7 @@ func (a *App) result(tx *sqlite.Tx, itemID, executionID, writerID string, reques
 		}
 		wait, err = newWait(reason, "owner reply")
 		if err != nil {
-			return sqlite.Execution{}, err
+			return storage.Execution{}, err
 		}
 	}
 	details := map[string]any{
@@ -143,39 +142,39 @@ func (a *App) result(tx *sqlite.Tx, itemID, executionID, writerID string, reques
 	}
 	publishing := state.Stage == Publication && outcome == Succeeded
 	if (request.PRURL != nil) != publishing {
-		return sqlite.Execution{}, &Conflict{"A successful publication result reports the PR URL, and only it does"}
+		return storage.Execution{}, &Conflict{"A successful publication result reports the PR URL, and only it does"}
 	}
 	var published *string
 	if publishing {
 		item, err := tx.Item(itemID)
 		if err != nil {
-			return sqlite.Execution{}, err
+			return storage.Execution{}, err
 		}
 		repo, err := tx.Repository(item.RepositoryID)
 		if err != nil {
-			return sqlite.Execution{}, err
+			return storage.Execution{}, err
 		}
 		name := githubRepository(repo.Remote)
 		if name == nil || !strings.HasPrefix(strings.ToLower(*request.PRURL), "https://github.com/"+strings.ToLower(*name)+"/pull/") {
-			return sqlite.Execution{}, &Conflict{"The PR must be in the item's registered GitHub repository"}
+			return storage.Execution{}, &Conflict{"The PR must be in the item's registered GitHub repository"}
 		}
 		text := "https://github.com/" + *name + "/pull/" + (*request.PRURL)[strings.LastIndexByte(*request.PRURL, '/')+1:]
 		published = &text
 		previous, err := tx.PreviousMergedPR(itemID, executionID, text)
 		if err != nil {
-			return sqlite.Execution{}, err
+			return storage.Execution{}, err
 		}
 		if previous {
-			return sqlite.Execution{}, &Conflict{text + " was already merged for an earlier execution. Publish this execution's work in a new PR"}
+			return storage.Execution{}, &Conflict{text + " was already merged for an earlier execution. Publish this execution's work in a new PR"}
 		}
 	}
 	var retryAt *int64
 	if request.RetryAfterSeconds != nil && request.FailureReason == nil {
-		return sqlite.Execution{}, &Conflict{"A retry delay requires a technical failure reason"}
+		return storage.Execution{}, &Conflict{"A retry delay requires a technical failure reason"}
 	}
 	if request.FailureReason != nil {
 		if outcome != FailureOutcome || wait != nil {
-			return sqlite.Execution{}, &Conflict{"A technical failure reason requires a failed result without an explicit wait"}
+			return storage.Execution{}, &Conflict{"A technical failure reason requires a failed result without an explicit wait"}
 		}
 		if row.RetryCount >= 4 {
 			attempts := "stopped worker attempts"
@@ -184,7 +183,7 @@ func (a *App) result(tx *sqlite.Tx, itemID, executionID, writerID string, reques
 			}
 			wait, err = newWait("Five "+attempts+" require a recovery decision.\n\n"+*request.FailureReason, "owner intervention")
 			if err != nil {
-				return sqlite.Execution{}, err
+				return storage.Execution{}, err
 			}
 		} else {
 			now := a.Clock().UnixMilli()
@@ -192,7 +191,7 @@ func (a *App) result(tx *sqlite.Tx, itemID, executionID, writerID string, reques
 			if request.RetryAfterSeconds != nil {
 				delay, err := request.RetryAfterSeconds.Int64()
 				if err != nil {
-					return sqlite.Execution{}, err
+					return storage.Execution{}, err
 				}
 				at = max(at, now+delay*1000)
 			}
@@ -202,35 +201,35 @@ func (a *App) result(tx *sqlite.Tx, itemID, executionID, writerID string, reques
 	}
 	if request.ReportReviewNotes != nil && (state.Stage != ReportReview ||
 		(outcome != Succeeded && outcome != ChangesRequired)) {
-		return sqlite.Execution{}, &Conflict{"Review notes require a successful review or changes-required result"}
+		return storage.Execution{}, &Conflict{"Review notes require a successful review or changes-required result"}
 	}
 	draft := request.ReportRevision
 	if request.ReportMarkdown != nil {
 		if state.Stage != ReportDrafting || outcome != Succeeded {
-			return sqlite.Execution{}, &Conflict{"Markdown is accepted on a successful report drafting result"}
+			return storage.Execution{}, &Conflict{"Markdown is accepted on a successful report drafting result"}
 		}
 		if draft != nil {
-			return sqlite.Execution{}, &Conflict{"The server derives the revision from the draft Markdown"}
+			return storage.Execution{}, &Conflict{"The server derives the revision from the draft Markdown"}
 		}
 		revision := contract.Digest(*request.ReportMarkdown)
 		draft = &revision
 		if err := tx.InsertDraft(executionID, revision, *request.ReportMarkdown); err != nil {
-			return sqlite.Execution{}, err
+			return storage.Execution{}, err
 		}
 		details["report_revision"] = revision
 	} else if state.Stage == ReportDrafting && outcome == Succeeded {
-		return sqlite.Execution{}, &Conflict{"Successful drafting requires the draft Markdown"}
+		return storage.Execution{}, &Conflict{"Successful drafting requires the draft Markdown"}
 	}
 	if state.Stage == ReportStorage && outcome == Succeeded {
 		if draft == nil || !sameText(draft, state.ReportDraft) {
-			return sqlite.Execution{}, &Conflict{"Storage requires the current reviewed draft revision"}
+			return storage.Execution{}, &Conflict{"Storage requires the current reviewed draft revision"}
 		}
 		exists, err := tx.DraftExists(executionID, *draft)
 		if err != nil {
-			return sqlite.Execution{}, err
+			return storage.Execution{}, err
 		}
 		if !exists {
-			return sqlite.Execution{}, &Conflict{"Reviewed draft Markdown is unavailable"}
+			return storage.Execution{}, &Conflict{"Reviewed draft Markdown is unavailable"}
 		}
 	}
 	var findings *string
@@ -245,7 +244,7 @@ func (a *App) result(tx *sqlite.Tx, itemID, executionID, writerID string, reques
 	}, request.AttemptID, retryAt)
 }
 
-func (a *App) advanceWriter(tx *sqlite.Tx, writerID string, previousAttempt *string, view sqlite.Execution) (any, error) {
+func (a *App) advanceWriter(tx storage.Tx, writerID string, previousAttempt *string, view storage.Execution) (any, error) {
 	var snapshot *admissionContext
 	writer, err := writerRecord(tx, writerID)
 	if err != nil {
@@ -264,7 +263,7 @@ func (a *App) advanceWriter(tx *sqlite.Tx, writerID string, previousAttempt *str
 			var previous string
 			if previousAttempt != nil {
 				previous, err = tx.AttemptStage(*previousAttempt)
-				if err != nil && err != sql.ErrNoRows {
+				if err != nil && err != storage.ErrNotFound {
 					return nil, err
 				}
 			}
@@ -295,7 +294,7 @@ func (a *App) advanceWriter(tx *sqlite.Tx, writerID string, previousAttempt *str
 
 func (a *App) WriterResult(ctx context.Context, itemID, executionID, writerID string, request contract.WriterResult, key *string) (any, error) {
 	var result any
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		var err error
 		result, err = replay(tx, "result:"+itemID+":"+executionID, key,
 			map[string]any{"body": request, "writer_id": writerID}, func() (any, error) {
@@ -315,7 +314,7 @@ func (a *App) WriterResult(ctx context.Context, itemID, executionID, writerID st
 
 func (a *App) WriterStopConfirmed(ctx context.Context, itemID, executionID, writerID string, request contract.AttemptEvent, key *string) (any, error) {
 	var result any
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		var err error
 		result, err = replay(tx, "stop_confirmed:"+itemID+":"+executionID, key,
 			map[string]any{"body": request, "writer_id": writerID}, func() (any, error) {

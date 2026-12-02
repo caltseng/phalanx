@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
-	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 func TestSyntheticStatusReadWorkload(t *testing.T) {
@@ -70,13 +70,13 @@ func TestSyntheticStatusReadWorkload(t *testing.T) {
 		run  func() error
 	}{
 		{"availability", func() error {
-			return app.Store.Read(context.Background(), func(tx *sqlite.Tx) error { _, err := sessionReportsSnapshot(tx); return err })
+			return app.Store.Read(context.Background(), func(tx storage.Tx) error { _, err := sessionReportsSnapshot(tx); return err })
 		}},
 		{"pickup", func() error {
-			return app.Store.Read(context.Background(), func(tx *sqlite.Tx) error { _, err := pickupSnapshot(tx, now); return err })
+			return app.Store.Read(context.Background(), func(tx storage.Tx) error { _, err := pickupSnapshot(tx, now); return err })
 		}},
 		{"sessions", func() error {
-			return app.Store.Read(context.Background(), func(tx *sqlite.Tx) error {
+			return app.Store.Read(context.Background(), func(tx storage.Tx) error {
 				current, err := pickupSnapshot(tx, now)
 				if err != nil {
 					return err
@@ -86,7 +86,7 @@ func TestSyntheticStatusReadWorkload(t *testing.T) {
 			})
 		}},
 		{"overdue", func() error {
-			return app.Store.Read(context.Background(), func(tx *sqlite.Tx) error { _, err := activeOverdueFlags(tx, now, nil, ""); return err })
+			return app.Store.Read(context.Background(), func(tx storage.Tx) error { _, err := activeOverdueFlags(tx, now, nil, ""); return err })
 		}},
 		{"captains", func() error { _, err := app.Captains(context.Background(), 100); return err }},
 		{"flags", func() error { _, err := app.Flags(context.Background()); return err }},
@@ -189,7 +189,7 @@ func TestCaptainProjectionKeepsSnapshotAndLatestAvailabilityIdentity(t *testing.
 		t.Fatal(err)
 	}
 	var snapshot captainProjection
-	if err := app.Store.Read(context.Background(), func(tx *sqlite.Tx) error {
+	if err := app.Store.Read(context.Background(), func(tx storage.Tx) error {
 		rows, err := tx.Captains(100)
 		if err != nil {
 			return err

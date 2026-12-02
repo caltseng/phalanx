@@ -7,6 +7,7 @@ import (
 
 	"github.com/caltseng/phalanx/server/internal/contract"
 	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 	"github.com/caltseng/phalanx/server/internal/testdb"
 )
 
@@ -55,7 +56,7 @@ func TestDependencyPinsVerifiedRevisionAndLatestExecution(t *testing.T) {
 	var waiting []unmet
 	read := func() {
 		t.Helper()
-		if err := store.Read(context.Background(), func(tx *sqlite.Tx) error {
+		if err := store.Read(context.Background(), func(tx storage.Tx) error {
 			var err error
 			pins, waiting, err = resolveDependencies(tx, "down")
 			return err
@@ -116,7 +117,7 @@ func TestReportDependencyRequiresStoredMarkdown(t *testing.T) {
 	var waiting []unmet
 	read := func() {
 		t.Helper()
-		if err := store.Read(context.Background(), func(tx *sqlite.Tx) error {
+		if err := store.Read(context.Background(), func(tx storage.Tx) error {
 			var err error
 			pins, waiting, err = resolveDependencies(tx, "down")
 			return err

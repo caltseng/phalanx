@@ -2,7 +2,6 @@ package application
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,12 +16,12 @@ import (
 	"unicode/utf8"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
-	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 const scoutClaimLease = 10 * time.Minute
 
-func scoutSettings(tx *sqlite.Tx) (sqlite.ScoutConfiguration, []string, error) {
+func scoutSettings(tx storage.Tx) (storage.ScoutConfiguration, []string, error) {
 	row, err := tx.ScoutConfiguration()
 	if err != nil {
 		return row, nil, err
@@ -46,7 +45,7 @@ func scoutSettings(tx *sqlite.Tx) (sqlite.ScoutConfiguration, []string, error) {
 	return row, repositories, nil
 }
 
-func scoutStatus(tx *sqlite.Tx, now time.Time) (map[string]any, error) {
+func scoutStatus(tx storage.Tx, now time.Time) (map[string]any, error) {
 	settings, repositories, err := scoutSettings(tx)
 	if err != nil {
 		return nil, err
@@ -109,7 +108,7 @@ func scoutStatus(tx *sqlite.Tx, now time.Time) (map[string]any, error) {
 
 func (a *App) ScoutStatus(ctx context.Context) (any, error) {
 	var result any
-	err := a.Store.Read(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Read(ctx, func(tx storage.Tx) error {
 		view, err := scoutStatus(tx, a.Clock().UTC())
 		if err != nil {
 			return err
@@ -122,7 +121,7 @@ func (a *App) ScoutStatus(ctx context.Context) (any, error) {
 
 func (a *App) ConfigureScout(ctx context.Context, request contract.ScoutSettings) (any, error) {
 	var result any
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		current, _, err := scoutSettings(tx)
 		if err != nil {
 			return err
@@ -132,7 +131,7 @@ func (a *App) ConfigureScout(ctx context.Context, request contract.ScoutSettings
 		}
 		for _, id := range request.Repositories {
 			repository, err := tx.Repository(id)
-			if err == sql.ErrNoRows || err == nil && githubRepository(repository.Remote) == nil {
+			if err == storage.ErrNotFound || err == nil && githubRepository(repository.Remote) == nil {
 				return &Conflict{"Scouting requires registered github.com repositories"}
 			}
 			if err != nil {
@@ -164,14 +163,14 @@ func (a *App) ConfigureScout(ctx context.Context, request contract.ScoutSettings
 	return result, err
 }
 
-func scoutCaptain(tx *sqlite.Tx, id *string) (sqlite.Captain, error) {
+func scoutCaptain(tx storage.Tx, id *string) (storage.Captain, error) {
 	if id == nil {
-		return sqlite.Captain{}, &Missing{"Captain not found"}
+		return storage.Captain{}, &Missing{"Captain not found"}
 	}
 	return captainRow(tx, *id)
 }
 
-func checkScoutPass(tx *sqlite.Tx, passID, claimID, now string) (*sqlite.ScoutPass, error) {
+func checkScoutPass(tx storage.Tx, passID, claimID, now string) (*storage.ScoutPass, error) {
 	row, err := tx.ScoutPass(passID)
 	if err != nil {
 		return nil, err
@@ -197,7 +196,7 @@ func checkScoutPass(tx *sqlite.Tx, passID, claimID, now string) (*sqlite.ScoutPa
 
 func (a *App) ClaimScout(ctx context.Context, request contract.ScoutClaim) (any, error) {
 	var result any
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) (err error) {
+	err := a.Store.Write(ctx, func(tx storage.Tx) (err error) {
 		configuration, repositories, err := scoutSettings(tx)
 		if err != nil {
 			return err
@@ -309,7 +308,7 @@ func (a *App) ClaimScout(ctx context.Context, request contract.ScoutClaim) (any,
 			return err
 		}
 		claim = struct {
-			*sqlite.ScoutPass
+			*storage.ScoutPass
 			RepositoryID string `json:"repository_id"`
 			Remote       string `json:"remote"`
 		}{row, repositoryID, repository.Remote}
@@ -341,7 +340,7 @@ func historicalURLMatch(text, url string) bool {
 	return false
 }
 
-func historicalScoutItem(tx *sqlite.Tx, repositoryID, url string) (*string, error) {
+func historicalScoutItem(tx storage.Tx, repositoryID, url string) (*string, error) {
 	rows, err := tx.HistoricalIssueItems(repositoryID, strings.ToLower(url))
 	if err != nil {
 		return nil, err
@@ -386,8 +385,8 @@ func historicalScoutItem(tx *sqlite.Tx, repositoryID, url string) (*string, erro
 	return nil, nil
 }
 
-func (a *App) observeScout(tx *sqlite.Tx, repositoryID, repository string, issue contract.ScoutIssue,
-	configuration sqlite.ScoutConfiguration, captainID string) (string, error) {
+func (a *App) observeScout(tx storage.Tx, repositoryID, repository string, issue contract.ScoutIssue,
+	configuration storage.ScoutConfiguration, captainID string) (string, error) {
 	url := "https://github.com/" + repository + "/issues/" + string(issue.Number)
 	material, err := contract.Canonical(map[string]any{"number": issue.Number, "author_login": issue.AuthorLogin,
 		"author_id": issue.AuthorID, "state": issue.State, "title": issue.Title, "body": issue.Body})
@@ -403,7 +402,7 @@ func (a *App) observeScout(tx *sqlite.Tx, repositoryID, repository string, issue
 		return "", err
 	}
 	key := "github-issue:" + contract.Digest(repositoryID+":"+repository+":"+string(issue.Number))
-	source := sqlite.ScoutSource{RepositoryID: repositoryID, Number: number, URL: url, AuthorLogin: issue.AuthorLogin,
+	source := storage.ScoutSource{RepositoryID: repositoryID, Number: number, URL: url, AuthorLogin: issue.AuthorLogin,
 		Fingerprint: contract.Digest(material), IssueState: issue.State, ObservedBy: captainID}
 	if previous != nil {
 		source.ItemID, source.Decision, source.DecidedBy, source.DecidedAt = previous.ItemID, previous.Decision, previous.DecidedBy, previous.DecidedAt
@@ -504,7 +503,7 @@ func incrementScoutCount(body map[string]any, state string) error {
 func (a *App) ScoutPage(ctx context.Context, passID string, request contract.ScoutPage) (any, error) {
 	var result any
 	key := request.ClaimID + ":" + request.RepositoryID + ":" + string(request.Page)
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		var err error
 		result, err = replay(tx, "issue-scout:"+passID, &key, request, func() (any, error) {
 			now := a.Clock().UTC()
@@ -605,7 +604,7 @@ func (a *App) ScoutPage(ctx context.Context, passID string, request contract.Sco
 
 func (a *App) ScoutFailure(ctx context.Context, passID string, request contract.ScoutFailure) (any, error) {
 	var result any
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		var err error
 		result, err = replay(tx, "issue-scout-failure:"+passID, &request.ClaimID, request, func() (any, error) {
 			now := a.Clock().UTC()
@@ -641,7 +640,7 @@ func (a *App) ScoutFailure(ctx context.Context, passID string, request contract.
 
 func (a *App) ScoutDecision(ctx context.Context, repositoryID string, number json.Number, request contract.ScoutDecision) (any, error) {
 	var result any
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		number, err := number.Int64()
 		if err != nil {
 			return err

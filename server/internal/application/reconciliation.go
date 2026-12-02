@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
-	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 func itemBranch(itemID string) string { return "phalanx/" + contract.Digest(itemID) }
@@ -41,7 +41,7 @@ func observationStorage(request contract.Observation, url string, targetBase *st
 
 func (a *App) RecordObservation(ctx context.Context, itemID, executionID string, request contract.Observation) (any, error) {
 	var result any
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		var err error
 		result, err = a.recordObservation(tx, itemID, executionID, request)
 		return err
@@ -49,7 +49,7 @@ func (a *App) RecordObservation(ctx context.Context, itemID, executionID string,
 	return result, err
 }
 
-func (a *App) recordObservation(tx *sqlite.Tx, itemID, executionID string, request contract.Observation) (any, error) {
+func (a *App) recordObservation(tx storage.Tx, itemID, executionID string, request contract.Observation) (any, error) {
 	row, err := executionRow(tx, itemID, executionID)
 	if err != nil {
 		return nil, err
@@ -163,7 +163,7 @@ func (a *App) recordObservation(tx *sqlite.Tx, itemID, executionID string, reque
 	return map[string]any{"recorded": recorded, "local_checks_recorded": checked}, nil
 }
 
-func (a *App) advanceObservation(tx *sqlite.Tx, itemID string, row sqlite.Execution, state State, url string,
+func (a *App) advanceObservation(tx storage.Tx, itemID string, row storage.Execution, state State, url string,
 	body contract.Observation, targetBase, stamp string) error {
 	pull := body.PR
 	if state.Stage != Delivery || !sameText(state.PrimaryPR, &url) ||
@@ -258,7 +258,7 @@ func (a *App) advanceObservation(tx *sqlite.Tx, itemID string, row sqlite.Execut
 
 func (a *App) RecordLocalChecks(ctx context.Context, itemID, executionID string, request contract.LocalChecks) (any, error) {
 	var result any
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		row, err := executionRow(tx, itemID, executionID)
 		if err != nil {
 			return err
@@ -293,7 +293,7 @@ func (a *App) RecordLocalChecks(ctx context.Context, itemID, executionID string,
 
 func (a *App) ReconcilerHeartbeat(ctx context.Context, runnerID string, request *contract.ReconcilerHeartbeat) (any, error) {
 	var result any
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		observedAt := a.Clock().UTC()
 		now := timestamp(observedAt)
 		if err := tx.ReconcilerHeartbeat(runnerID, now); err != nil {
@@ -336,7 +336,7 @@ func (a *App) ReconcilerHeartbeat(ctx context.Context, runnerID string, request 
 
 func (a *App) RetireReconciler(ctx context.Context, runnerID string) (any, error) {
 	var result any
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		retired, err := tx.RetireReconciler(runnerID)
 		if err != nil {
 			return err

@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
-	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 func scoutStore(t *testing.T) (*App, *sql.DB) {
@@ -30,10 +30,10 @@ func scoutStore(t *testing.T) (*App, *sql.DB) {
 	return app, db
 }
 
-func decodeScoutClaim(t *testing.T, raw any) *sqlite.ScoutPass {
+func decodeScoutClaim(t *testing.T, raw any) *storage.ScoutPass {
 	t.Helper()
 	var response struct {
-		Claim *sqlite.ScoutPass `json:"claim"`
+		Claim *storage.ScoutPass `json:"claim"`
 	}
 	if err := json.Unmarshal(responseJSON(t, raw), &response); err != nil {
 		t.Fatal(err)
@@ -41,7 +41,7 @@ func decodeScoutClaim(t *testing.T, raw any) *sqlite.ScoutPass {
 	return response.Claim
 }
 
-func nativeScoutPage(row *sqlite.ScoutPass) contract.ScoutPage {
+func nativeScoutPage(row *storage.ScoutPass) contract.ScoutPage {
 	author, authorID := "synthetic-author", json.Number("9001")
 	return contract.ScoutPage{ClaimID: *row.ClaimID, RepositoryID: "fixture", Page: json.Number("1"),
 		VerifiedLogin: author, VerifiedID: authorID, Issues: []contract.ScoutIssue{
@@ -150,7 +150,7 @@ func TestScoutSingleClaimHandoffAndSettingsSupersedeFenceOldPages(t *testing.T) 
 		}(index, captain)
 	}
 	workers.Wait()
-	var claim *sqlite.ScoutPass
+	var claim *storage.ScoutPass
 	count := 0
 	for index, err := range failures {
 		if err != nil {
@@ -225,8 +225,8 @@ func TestScoutCadenceOnlyChangesPreserveActivePassAndScheduleSavedCadence(t *tes
 		if _, err := app.ConfigureScout(ctx, request); err != nil {
 			t.Fatal(err)
 		}
-		var current *sqlite.ScoutPass
-		if err := app.Store.Read(ctx, func(tx *sqlite.Tx) error {
+		var current *storage.ScoutPass
+		if err := app.Store.Read(ctx, func(tx storage.Tx) error {
 			current, err = tx.ScoutPass(claim.ID)
 			return err
 		}); err != nil {

@@ -1,19 +1,25 @@
 package sqlite
 
-func (tx *Tx) InsertDraft(executionID, revision, markdown string) error {
+func (tx *Tx) InsertDraft(executionID, revision, markdown string) (storageErr error) {
+	defer translateError(&storageErr)
+
 	_, err := tx.conn.ExecContext(tx.ctx,
 		"INSERT INTO report_drafts VALUES (?,?,?) ON CONFLICT DO NOTHING", executionID, revision, markdown)
 	return err
 }
 
-func (tx *Tx) DraftExists(executionID, revision string) (bool, error) {
+func (tx *Tx) DraftExists(executionID, revision string) (value0 bool, storageErr error) {
+	defer translateError(&storageErr)
+
 	var exists bool
 	err := tx.conn.QueryRowContext(tx.ctx,
 		"SELECT EXISTS (SELECT 1 FROM report_drafts WHERE execution_id=? AND revision=?)", executionID, revision).Scan(&exists)
 	return exists, err
 }
 
-func (tx *Tx) PreviousMergedPR(itemID, executionID, url string) (bool, error) {
+func (tx *Tx) PreviousMergedPR(itemID, executionID, url string) (value0 bool, storageErr error) {
+	defer translateError(&storageErr)
+
 	var exists bool
 	err := tx.conn.QueryRowContext(tx.ctx, `SELECT EXISTS (SELECT 1 FROM executions e
 		LEFT JOIN github_observations o ON o.execution_id=e.id
@@ -25,7 +31,9 @@ func (tx *Tx) PreviousMergedPR(itemID, executionID, url string) (bool, error) {
 	return exists, err
 }
 
-func (tx *Tx) ReworkCounts(executionID, findings string) (int64, int64, error) {
+func (tx *Tx) ReworkCounts(executionID, findings string) (value0 int64, value1 int64, storageErr error) {
+	defer translateError(&storageErr)
+
 	var total, repeated int64
 	err := tx.conn.QueryRowContext(tx.ctx, `SELECT count(*),
 		coalesce(sum(json_extract(state_json,'$.findings')=?),0)

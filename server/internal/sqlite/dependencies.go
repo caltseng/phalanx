@@ -1,15 +1,14 @@
 package sqlite
 
-import "database/sql"
+import (
+	"database/sql"
 
-type Dependency struct {
-	Link
-	ExecutionID  *string
-	State        *string
-	ReportExists bool
-}
+	"github.com/caltseng/phalanx/server/internal/storage"
+)
 
-func (tx *Tx) Dependencies(itemID string) ([]Dependency, error) {
+func (tx *Tx) Dependencies(itemID string) (value0 []storage.Dependency, storageErr error) {
+	defer translateError(&storageErr)
+
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT link.upstream_id, link.milestone,
 		current.id, current.state_json,
 		EXISTS (SELECT 1 FROM reports WHERE execution_id=current.id)
@@ -21,9 +20,9 @@ func (tx *Tx) Dependencies(itemID string) ([]Dependency, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	result := []Dependency{}
+	result := []storage.Dependency{}
 	for rows.Next() {
-		var row Dependency
+		var row storage.Dependency
 		if err := rows.Scan(&row.UpstreamID, &row.Milestone, &row.ExecutionID, &row.State, &row.ReportExists); err != nil {
 			return nil, err
 		}
@@ -32,7 +31,9 @@ func (tx *Tx) Dependencies(itemID string) ([]Dependency, error) {
 	return result, rows.Err()
 }
 
-func (tx *Tx) UpdateDependencyWait(executionID string, wait *string, nowMS int64) error {
+func (tx *Tx) UpdateDependencyWait(executionID string, wait *string, nowMS int64) (storageErr error) {
+	defer translateError(&storageErr)
+
 	_, err := tx.conn.ExecContext(tx.ctx, `UPDATE executions SET dependency_wait_json=?,
 		ready_since=CASE WHEN ? IS NULL AND dependency_wait_json IS NOT NULL
 		THEN max(?, coalesce(retry_at,0)) ELSE ready_since END
@@ -40,14 +41,18 @@ func (tx *Tx) UpdateDependencyWait(executionID string, wait *string, nowMS int64
 	return err
 }
 
-func (tx *Tx) DependencyWaitPresent(executionID string) (bool, error) {
+func (tx *Tx) DependencyWaitPresent(executionID string) (value0 bool, storageErr error) {
+	defer translateError(&storageErr)
+
 	var present bool
 	err := tx.conn.QueryRowContext(tx.ctx,
 		"SELECT dependency_wait_json IS NOT NULL FROM executions WHERE id=?", executionID).Scan(&present)
 	return present, err
 }
 
-func (tx *Tx) DependentItems(upstreamID, cursor string, limit int) ([]string, error) {
+func (tx *Tx) DependentItems(upstreamID, cursor string, limit int) (value0 []string, storageErr error) {
+	defer translateError(&storageErr)
+
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT item_id FROM work_dependencies
 		WHERE upstream_id=? AND item_id>? ORDER BY item_id LIMIT ?`, upstreamID, cursor, limit)
 	if err != nil {
@@ -65,13 +70,17 @@ func (tx *Tx) DependentItems(upstreamID, cursor string, limit int) ([]string, er
 	return result, rows.Err()
 }
 
-func (tx *Tx) QueuedExecution(itemID string) (string, error) {
+func (tx *Tx) QueuedExecution(itemID string) (value0 string, storageErr error) {
+	defer translateError(&storageErr)
+
 	var id string
 	err := tx.conn.QueryRowContext(tx.ctx, "SELECT id FROM executions WHERE item_id=? AND status='queued'", itemID).Scan(&id)
 	return id, err
 }
 
-func (tx *Tx) ScheduleDependencyRefresh(upstreamID string, cursor *string, nowNS int64) error {
+func (tx *Tx) ScheduleDependencyRefresh(upstreamID string, cursor *string, nowNS int64) (storageErr error) {
+	defer translateError(&storageErr)
+
 	if cursor == nil {
 		_, err := tx.conn.ExecContext(tx.ctx, "DELETE FROM dependency_refresh_jobs WHERE upstream_id=?", upstreamID)
 		return err
@@ -82,18 +91,24 @@ func (tx *Tx) ScheduleDependencyRefresh(upstreamID string, cursor *string, nowNS
 	return err
 }
 
-func (tx *Tx) StartDependencyAudit() error {
+func (tx *Tx) StartDependencyAudit() (storageErr error) {
+	defer translateError(&storageErr)
+
 	_, err := tx.conn.ExecContext(tx.ctx, "UPDATE dependency_audit SET cursor='' WHERE id=1 AND cursor IS NULL")
 	return err
 }
 
-func (tx *Tx) DependencyAuditCursor() (*string, error) {
+func (tx *Tx) DependencyAuditCursor() (value0 *string, storageErr error) {
+	defer translateError(&storageErr)
+
 	var cursor *string
 	err := tx.conn.QueryRowContext(tx.ctx, "SELECT cursor FROM dependency_audit WHERE id=1").Scan(&cursor)
 	return cursor, err
 }
 
-func (tx *Tx) DependencyAuditItems(cursor string, limit int) ([]string, error) {
+func (tx *Tx) DependencyAuditItems(cursor string, limit int) (value0 []string, storageErr error) {
+	defer translateError(&storageErr)
+
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT DISTINCT item_id FROM work_dependencies
 		WHERE item_id>? ORDER BY item_id LIMIT ?`, cursor, limit)
 	if err != nil {
@@ -111,19 +126,25 @@ func (tx *Tx) DependencyAuditItems(cursor string, limit int) ([]string, error) {
 	return result, rows.Err()
 }
 
-func (tx *Tx) SetDependencyAuditCursor(cursor *string) error {
+func (tx *Tx) SetDependencyAuditCursor(cursor *string) (storageErr error) {
+	defer translateError(&storageErr)
+
 	_, err := tx.conn.ExecContext(tx.ctx, "UPDATE dependency_audit SET cursor=? WHERE id=1", cursor)
 	return err
 }
 
-func (tx *Tx) HasDependencyJobs() (bool, bool, error) {
+func (tx *Tx) HasDependencyJobs() (value0 bool, value1 bool, storageErr error) {
+	defer translateError(&storageErr)
+
 	var jobs, audit bool
 	err := tx.conn.QueryRowContext(tx.ctx, `SELECT EXISTS (SELECT 1 FROM dependency_refresh_jobs),
 		EXISTS (SELECT 1 FROM dependency_audit WHERE id=1 AND cursor IS NOT NULL)`).Scan(&jobs, &audit)
 	return jobs, audit, err
 }
 
-func (tx *Tx) FirstDependencyJob() (string, string, error) {
+func (tx *Tx) FirstDependencyJob() (value0 string, value1 string, storageErr error) {
+	defer translateError(&storageErr)
+
 	var upstreamID, cursor string
 	err := tx.conn.QueryRowContext(tx.ctx, `SELECT upstream_id, cursor FROM dependency_refresh_jobs
 		ORDER BY scheduled_at, upstream_id LIMIT 1`).Scan(&upstreamID, &cursor)

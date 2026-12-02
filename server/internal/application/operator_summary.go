@@ -3,7 +3,7 @@ package application
 import (
 	"encoding/json"
 
-	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 type OperatorSummary struct {
@@ -38,7 +38,7 @@ type OperatorSummary struct {
 	WaitAgeSeconds           *int64            `json:"wait_age_seconds"`
 	PrimaryPRURL             *string           `json:"primary_pr_url"`
 	PR                       *operatorPR       `json:"pr"`
-	DuplicateCount           *sqlite.Number    `json:"duplicate_count"`
+	DuplicateCount           *storage.Number   `json:"duplicate_count"`
 	ClosedAt                 *string           `json:"closed_at"`
 	Outcome                  *string           `json:"outcome"`
 	Output                   *operatorOutput   `json:"output"`
@@ -55,14 +55,14 @@ type OperatorBrief struct {
 }
 
 type operatorPR struct {
-	URL       *string        `json:"url"`
-	Number    *sqlite.Number `json:"number"`
-	State     *string        `json:"state"`
-	Draft     *bool          `json:"draft"`
-	HeadSHA   *string        `json:"head_sha"`
-	HeadCI    *string        `json:"head_ci"`
-	Additions *sqlite.Number `json:"additions"`
-	Deletions *sqlite.Number `json:"deletions"`
+	URL       *string         `json:"url"`
+	Number    *storage.Number `json:"number"`
+	State     *string         `json:"state"`
+	Draft     *bool           `json:"draft"`
+	HeadSHA   *string         `json:"head_sha"`
+	HeadCI    *string         `json:"head_ci"`
+	Additions *storage.Number `json:"additions"`
+	Deletions *storage.Number `json:"deletions"`
 }
 
 type operatorOutput struct {

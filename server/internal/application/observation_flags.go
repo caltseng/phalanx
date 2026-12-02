@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
-	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 type projectedPull struct {
@@ -26,7 +26,7 @@ type projectedObservation struct {
 	Deployment   *contract.Deployment `json:"deployment"`
 }
 
-func deploymentFlags(row sqlite.ObservationProjection, observation projectedObservation, now *time.Time) ([]FlagView, error) {
+func deploymentFlags(row storage.ObservationProjection, observation projectedObservation, now *time.Time) ([]FlagView, error) {
 	result := []FlagView{}
 	deployment := observation.Deployment
 	if deployment == nil || deployment.State == "disabled" {
@@ -77,7 +77,7 @@ func firstPythonLine(value string) string {
 	return value
 }
 
-func observedFlags(row sqlite.ObservationProjection, state State, observation projectedObservation) ([]FlagView, error) {
+func observedFlags(row storage.ObservationProjection, state State, observation projectedObservation) ([]FlagView, error) {
 	result, err := deploymentFlags(row, observation, nil)
 	if err != nil {
 		return nil, err
@@ -175,7 +175,7 @@ func observedFlags(row sqlite.ObservationProjection, state State, observation pr
 	return result, nil
 }
 
-func observationFlags(tx *sqlite.Tx, now time.Time, executionID string) ([]FlagView, error) {
+func observationFlags(tx storage.Tx, now time.Time, executionID string) ([]FlagView, error) {
 	rows, err := tx.ObservationProjections(executionID)
 	if err != nil {
 		return nil, err
@@ -223,7 +223,7 @@ func observationFlags(tx *sqlite.Tx, now time.Time, executionID string) ([]FlagV
 	return result, nil
 }
 
-func reconcilerStaleFlags(tx *sqlite.Tx, now time.Time) ([]FlagView, error) {
+func reconcilerStaleFlags(tx storage.Tx, now time.Time) ([]FlagView, error) {
 	rows, err := tx.ReconcilerHeartbeats()
 	if err != nil {
 		return nil, err

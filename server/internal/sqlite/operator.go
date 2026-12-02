@@ -3,53 +3,15 @@ package sqlite
 import (
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"strconv"
+	"strings"
+
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 const terminalStatusesSQL = "('completed','failed','cancelled')"
 
 // Number retains SQLite INTEGER/REAL identity at the JSON boundary.
-type Number json.Number
-
-func (n *Number) Scan(value any) error {
-	switch value := value.(type) {
-	case int64:
-		*n = Number(strconv.FormatInt(value, 10))
-	case float64:
-		*n = Number(strconv.FormatFloat(value, 'e', -1, 64))
-	default:
-		return fmt.Errorf("Stored PR metric is not numeric: %T", value)
-	}
-	return nil
-}
-
-func (n Number) MarshalJSON() ([]byte, error) {
-	return json.Marshal(json.Number(n))
-}
-
-type OperatorRow struct {
-	ID, ItemID, CreatedAt, UpdatedAt, Stage, Status, StateJSON string
-	Version                                                    int64
-	RetryAt, ReadySince                                        *int64
-	HandoffHead                                                *string
-	ItemCreatedAt, RepositoryID                                string
-	Label, Goal, DisplayTitle, DependencyWait, TargetBranch    *string
-	QueuePriority                                              int64
-	LastAdvancedAt                                             string
-	WaitSince, ActiveStartedAt                                 *string
-	RevisionRound                                              int64
-	PRURL, PRState, PRHeadSHA, PRCI, PRCIHeadSHA               *string
-	PRNumber, PRAdditions, PRDeletions, DuplicateCount         *Number
-	PRDraft, PRMerged                                          *bool
-	BlockedCount                                               int64
-	WriterID, WriterState, WriterRuntime, WriterCaptainID      *string
-	WriterSessionID, WriterSessionURL, WriterProgressAt        *string
-	WriterProgressNote, WriterEndedAt, WriterNonce             *string
-	WriterCreatedAt, WriterConfirmedAt, WriterAbandonedAt      *string
-	WriterBuilding                                             *bool
-	BuildingRequestedAt, DeploymentJSON, StageOwner            *string
-}
 
 const operatorSummarySQL = `SELECT execution.id,execution.item_id,execution.version,execution.created_at,execution.updated_at,
 	execution.stage,execution.status,execution.state_json,execution.retry_at,execution.handoff_head,execution.ready_since,
@@ -73,8 +35,8 @@ const operatorSummarySQL = `SELECT execution.id,execution.item_id,execution.vers
 		ON latest_writer.execution_id=execution.id
 	LEFT JOIN writers writer ON writer.rowid=latest_writer.latest_row`
 
-func scanOperatorRow(row scanner) (OperatorRow, error) {
-	var r OperatorRow
+func scanOperatorRow(row scanner) (storage.OperatorRow, error) {
+	var r storage.OperatorRow
 	err := row.Scan(&r.ID, &r.ItemID, &r.Version, &r.CreatedAt, &r.UpdatedAt, &r.Stage, &r.Status, &r.StateJSON,
 		&r.RetryAt, &r.HandoffHead, &r.ReadySince, &r.ItemCreatedAt, &r.Label, &r.RepositoryID, &r.Goal, &r.DisplayTitle,
 		&r.QueuePriority, &r.DependencyWait, &r.TargetBranch, &r.LastAdvancedAt, &r.WaitSince, &r.RevisionRound, &r.ActiveStartedAt,
@@ -86,13 +48,13 @@ func scanOperatorRow(row scanner) (OperatorRow, error) {
 	return r, err
 }
 
-func (tx *Tx) operatorRows(query string, values []any) ([]OperatorRow, error) {
+func (tx *Tx) operatorRows(query string, values []any) ([]storage.OperatorRow, error) {
 	rows, err := tx.conn.QueryContext(tx.ctx, query, values...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	result := []OperatorRow{}
+	result := []storage.OperatorRow{}
 	for rows.Next() {
 		row, err := scanOperatorRow(rows)
 		if err != nil {
@@ -138,8 +100,11 @@ func cursorRank(key []any, fallback int64) int64 {
 	return sqlCursor(key[0]).(int64)
 }
 
-func (tx *Tx) OperatorOpenPage(after, through []any, size int, where string, parameters []any) ([]OperatorRow, error) {
-	result := []OperatorRow{}
+func (tx *Tx) OperatorOpenPage(after, through []any, size int, filter storage.OperatorFilter) (value0 []storage.OperatorRow, storageErr error) {
+	defer translateError(&storageErr)
+	where, parameters := operatorFilterSQL(filter)
+
+	result := []storage.OperatorRow{}
 	for rank := cursorRank(after, 0); rank < 2; rank++ {
 		if through != nil && rank > cursorRank(through, 1) {
 			break
@@ -157,7 +122,9 @@ func (tx *Tx) OperatorOpenPage(after, through []any, size int, where string, par
 	return result, nil
 }
 
-func (tx *Tx) OperatorOpenCandidates(after []any, size int) ([][]any, error) {
+func (tx *Tx) OperatorOpenCandidates(after []any, size int) (value0 [][]any, storageErr error) {
+	defer translateError(&storageErr)
+
 	result := [][]any{}
 	for rank := cursorRank(after, 0); rank < 2; rank++ {
 		query, values := openBucket("SELECT execution.created_at,execution.id FROM executions execution",
@@ -174,7 +141,10 @@ func (tx *Tx) OperatorOpenCandidates(after []any, size int) ([][]any, error) {
 	return result, nil
 }
 
-func (tx *Tx) OperatorClosedPage(after, through []any, size int, where string, parameters []any) ([]OperatorRow, error) {
+func (tx *Tx) OperatorClosedPage(after, through []any, size int, filter storage.OperatorFilter) (value0 []storage.OperatorRow, storageErr error) {
+	defer translateError(&storageErr)
+	where, parameters := operatorFilterSQL(filter)
+
 	query := operatorSummarySQL + " WHERE execution.status IN " + terminalStatusesSQL
 	values := []any{}
 	if after != nil {
@@ -191,7 +161,9 @@ func (tx *Tx) OperatorClosedPage(after, through []any, size int, where string, p
 	return tx.operatorRows(query, values)
 }
 
-func (tx *Tx) OperatorClosedCandidates(after []any, floor *string, size int) ([][]any, error) {
+func (tx *Tx) OperatorClosedCandidates(after []any, floor *string, size int) (value0 [][]any, storageErr error) {
+	defer translateError(&storageErr)
+
 	query := "SELECT execution.updated_at,execution.id FROM executions execution WHERE status IN " + terminalStatusesSQL
 	values := []any{}
 	if after != nil {
@@ -225,22 +197,30 @@ func (tx *Tx) operatorCandidates(query string, values []any, prefix ...any) ([][
 	return result, rows.Err()
 }
 
-func (tx *Tx) OperatorCurrentItem(itemID string) (OperatorRow, error) {
+func (tx *Tx) OperatorCurrentItem(itemID string) (value0 storage.OperatorRow, storageErr error) {
+	defer translateError(&storageErr)
+
 	return scanOperatorRow(tx.conn.QueryRowContext(tx.ctx, operatorSummarySQL+
 		" WHERE execution.item_id=? AND NOT EXISTS(SELECT 1 FROM executions later WHERE later.previous_id=execution.id)", itemID))
 }
 
-func (tx *Tx) OperatorExecution(executionID string) (OperatorRow, error) {
+func (tx *Tx) OperatorExecution(executionID string) (value0 storage.OperatorRow, storageErr error) {
+	defer translateError(&storageErr)
+
 	return scanOperatorRow(tx.conn.QueryRowContext(tx.ctx, operatorSummarySQL+" WHERE execution.id=?", executionID))
 }
 
-func (tx *Tx) OperatorGroupExists(label string) (bool, error) {
+func (tx *Tx) OperatorGroupExists(label string) (value0 bool, storageErr error) {
+	defer translateError(&storageErr)
+
 	var exists bool
 	err := tx.conn.QueryRowContext(tx.ctx, "SELECT EXISTS(SELECT 1 FROM work_items WHERE label=?)", label).Scan(&exists)
 	return exists, err
 }
 
-func (tx *Tx) OperatorGroup(label string, after []any, limit int) ([]OperatorRow, error) {
+func (tx *Tx) OperatorGroup(label string, after []any, limit int) (value0 []storage.OperatorRow, storageErr error) {
+	defer translateError(&storageErr)
+
 	query := "WITH group_page AS MATERIALIZED(SELECT item.id FROM work_items item WHERE item.label=?"
 	values := []any{label}
 	if after != nil {
@@ -254,7 +234,9 @@ func (tx *Tx) OperatorGroup(label string, after []any, limit int) ([]OperatorRow
 	return tx.operatorRows(query, values)
 }
 
-func (tx *Tx) OperatorBrief(itemID string) (*string, *string, error) {
+func (tx *Tx) OperatorBrief(itemID string) (value0 *string, value1 *string, storageErr error) {
+	defer translateError(&storageErr)
+
 	var criteria, context *string
 	err := tx.conn.QueryRowContext(tx.ctx,
 		"SELECT json_extract(request_json,'$.acceptance_criteria'),json_extract(request_json,'$.context_links') FROM work_items WHERE id=?",
@@ -262,7 +244,9 @@ func (tx *Tx) OperatorBrief(itemID string) (*string, *string, error) {
 	return criteria, context, err
 }
 
-func (tx *Tx) OperatorDeadlines(nowMS int64, launchCutoff, closedCutoff string) ([]any, error) {
+func (tx *Tx) OperatorDeadlines(nowMS int64, launchCutoff, closedCutoff string) (value0 []any, storageErr error) {
+	defer translateError(&storageErr)
+
 	var retry, ready *int64
 	var launch, closed *string
 	err := tx.conn.QueryRowContext(tx.ctx, `SELECT
@@ -274,28 +258,26 @@ func (tx *Tx) OperatorDeadlines(nowMS int64, launchCutoff, closedCutoff string) 
 	return []any{retry, ready, launch, closed}, err
 }
 
-func (tx *Tx) OperatorChangeToken() (string, error) {
+func (tx *Tx) OperatorChangeToken() (value0 string, storageErr error) {
+	defer translateError(&storageErr)
+
 	var result string
 	err := tx.conn.QueryRowContext(tx.ctx, "SELECT token FROM operator_change").Scan(&result)
 	return result, err
 }
 
-type OperatorOpenCount struct {
-	Status  string
-	Blocked bool
-	Count   int64
-}
+func (tx *Tx) OperatorOpenCounts() (value0 []storage.OperatorOpenCount, storageErr error) {
+	defer translateError(&storageErr)
 
-func (tx *Tx) OperatorOpenCounts() ([]OperatorOpenCount, error) {
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT status,dependency_wait_json IS NOT NULL,count(*) FROM executions
 		WHERE status NOT IN `+terminalStatusesSQL+` GROUP BY status,dependency_wait_json IS NOT NULL`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	result := []OperatorOpenCount{}
+	result := []storage.OperatorOpenCount{}
 	for rows.Next() {
-		var row OperatorOpenCount
+		var row storage.OperatorOpenCount
 		if err := rows.Scan(&row.Status, &row.Blocked, &row.Count); err != nil {
 			return nil, err
 		}
@@ -304,7 +286,9 @@ func (tx *Tx) OperatorOpenCounts() ([]OperatorOpenCount, error) {
 	return result, rows.Err()
 }
 
-func (tx *Tx) OperatorClosedCounts(cutoff string) (map[string]int64, error) {
+func (tx *Tx) OperatorClosedCounts(cutoff string) (value0 map[string]int64, storageErr error) {
+	defer translateError(&storageErr)
+
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT outcome,count(*) FROM executions
 		WHERE status IN `+terminalStatusesSQL+` AND updated_at>=? GROUP BY outcome`, cutoff)
 	if err != nil {
@@ -323,14 +307,18 @@ func (tx *Tx) OperatorClosedCounts(cutoff string) (map[string]int64, error) {
 	return result, rows.Err()
 }
 
-func (tx *Tx) OperatorOldestQueue(nowMS int64) (*int64, error) {
+func (tx *Tx) OperatorOldestQueue(nowMS int64) (value0 *int64, storageErr error) {
+	defer translateError(&storageErr)
+
 	var result *int64
 	err := tx.conn.QueryRowContext(tx.ctx, `SELECT min(ready_since) FROM executions
 		WHERE status='queued' AND dependency_wait_json IS NULL AND ready_since<=?`, nowMS).Scan(&result)
 	return result, err
 }
 
-func (tx *Tx) OperatorRelatives(executionID string) (*string, *string, error) {
+func (tx *Tx) OperatorRelatives(executionID string) (value0 *string, value1 *string, storageErr error) {
+	defer translateError(&storageErr)
+
 	var previous, next *string
 	err := tx.conn.QueryRowContext(tx.ctx, `SELECT previous_id,
 		(SELECT id FROM executions later WHERE later.previous_id=execution.id)
@@ -338,12 +326,9 @@ func (tx *Tx) OperatorRelatives(executionID string) (*string, *string, error) {
 	return previous, next, err
 }
 
-type OperatorPrerequisite struct {
-	ItemID                   string
-	Title, Milestone, Reason *string
-}
+func (tx *Tx) OperatorPrerequisites(executionID string) (value0 []storage.OperatorPrerequisite, storageErr error) {
+	defer translateError(&storageErr)
 
-func (tx *Tx) OperatorPrerequisites(executionID string) ([]OperatorPrerequisite, error) {
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT json_extract(block.value,'$.upstream_id'),
 		coalesce((SELECT title FROM item_titles WHERE item_id=upstream.id ORDER BY revision DESC LIMIT 1),
 			json_extract(upstream.request_json,'$.goal')),
@@ -355,9 +340,9 @@ func (tx *Tx) OperatorPrerequisites(executionID string) ([]OperatorPrerequisite,
 		return nil, err
 	}
 	defer rows.Close()
-	result := []OperatorPrerequisite{}
+	result := []storage.OperatorPrerequisite{}
 	for rows.Next() {
-		var row OperatorPrerequisite
+		var row storage.OperatorPrerequisite
 		if err := rows.Scan(&row.ItemID, &row.Title, &row.Milestone, &row.Reason); err != nil {
 			return nil, err
 		}
@@ -366,7 +351,9 @@ func (tx *Tx) OperatorPrerequisites(executionID string) ([]OperatorPrerequisite,
 	return result, rows.Err()
 }
 
-func (tx *Tx) OperatorQuestion(executionID string, version int64) (*string, error) {
+func (tx *Tx) OperatorQuestion(executionID string, version int64) (value0 *string, storageErr error) {
+	defer translateError(&storageErr)
+
 	var question *string
 	err := tx.conn.QueryRowContext(tx.ctx,
 		"SELECT json_extract(details_json,'$.question') FROM transition_history WHERE execution_id=? AND version=?",
@@ -377,20 +364,9 @@ func (tx *Tx) OperatorQuestion(executionID string, version int64) (*string, erro
 	return question, err
 }
 
-type OperatorEvent struct {
-	Version    int64   `json:"version"`
-	Event      string  `json:"event"`
-	CreatedAt  string  `json:"created_at"`
-	AttemptID  *string `json:"attempt_id"`
-	Stage      *string `json:"stage"`
-	Status     *string `json:"status"`
-	FromStage  *string `json:"from_stage"`
-	Reason     *string `json:"reason"`
-	AnsweredBy *string `json:"answered_by"`
-	Details    *string `json:"-"`
-}
+func (tx *Tx) OperatorEvents(executionID string, after []any, limit int) (value0 []storage.OperatorEvent, storageErr error) {
+	defer translateError(&storageErr)
 
-func (tx *Tx) OperatorEvents(executionID string, after []any, limit int) ([]OperatorEvent, error) {
 	query := `WITH events AS(
 		SELECT event.version,event.event,event.created_at,event.attempt_id,
 		json_extract(event.state_json,'$.stage') AS stage,json_extract(event.state_json,'$.status') AS status,
@@ -434,9 +410,9 @@ func (tx *Tx) OperatorEvents(executionID string, after []any, limit int) ([]Oper
 		return nil, err
 	}
 	defer rows.Close()
-	result := []OperatorEvent{}
+	result := []storage.OperatorEvent{}
 	for rows.Next() {
-		var row OperatorEvent
+		var row storage.OperatorEvent
 		if err := rows.Scan(&row.Version, &row.Event, &row.CreatedAt, &row.AttemptID, &row.Stage, &row.Status,
 			&row.FromStage, &row.Reason, &row.AnsweredBy, &row.Details); err != nil {
 			return nil, err
@@ -446,7 +422,9 @@ func (tx *Tx) OperatorEvents(executionID string, after []any, limit int) ([]Oper
 	return result, rows.Err()
 }
 
-func (tx *Tx) MusterWriters() ([]map[string]any, error) {
+func (tx *Tx) MusterWriters() (value0 []map[string]any, storageErr error) {
+	defer translateError(&storageErr)
+
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT writer.id,writer.item_id,writer.execution_id,writer.captain_id,
 		writer.state,writer.session_id,writer.session_url,writer.last_progress_at
 		FROM writers writer JOIN executions execution ON execution.id=writer.execution_id
@@ -467,4 +445,46 @@ func (tx *Tx) MusterWriters() ([]map[string]any, error) {
 			"state": state, "session_id": session, "session_url": url, "last_progress_at": progress})
 	}
 	return result, rows.Err()
+}
+
+func operatorFilterSQL(filter storage.OperatorFilter) (string, []any) {
+	where, parameters := "", []any{}
+	for _, entry := range []struct {
+		column string
+		value  *string
+	}{
+		{"item.repository_id", filter.Repository}, {"item.label", filter.Label},
+		{"execution.status", filter.Status}, {"execution.stage", filter.Stage},
+		{"execution.outcome", filter.Outcome},
+	} {
+		if entry.value != nil {
+			where += " AND " + entry.column + "=?"
+			parameters = append(parameters, *entry.value)
+		}
+	}
+	if filter.ClosedAfter != nil {
+		where += " AND execution.updated_at>?"
+		parameters = append(parameters, *filter.ClosedAfter)
+	}
+	if filter.Query != nil {
+		query := *filter.Query
+		number := any(nil)
+		digits := strings.TrimPrefix(query, "#")
+		if len(digits) > 0 && len(digits) <= 18 {
+			valid := true
+			for _, digit := range digits {
+				valid = valid && digit >= '0' && digit <= '9'
+			}
+			if valid {
+				value, err := strconv.ParseInt(digits, 10, 64)
+				if err == nil {
+					number = value
+				}
+			}
+		}
+		where += ` AND(instr(lower(json_extract(item.request_json,'$.goal')),lower(?))>0
+			OR instr(lower(title.title),lower(?))>0 OR execution.item_id=? OR execution.id=? OR pr.url=? OR pr.number=?)`
+		parameters = append(parameters, query, query, query, query, query, number)
+	}
+	return where, parameters
 }

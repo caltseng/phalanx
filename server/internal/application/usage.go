@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
-	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 func usageJSON(raw *string) (*contract.UsageSnapshot, error) {
@@ -68,7 +68,7 @@ func usageQuantityDecreased(previous, current *contract.Quantity) (bool, error) 
 	return second.Cmp(first) < 0, nil
 }
 
-func (a *App) observeUsage(tx *sqlite.Tx, writer sqlite.WriterRecord, snapshot contract.UsageSnapshot) (any, error) {
+func (a *App) observeUsage(tx storage.Tx, writer storage.WriterRecord, snapshot contract.UsageSnapshot) (any, error) {
 	if !present(writer.ConfirmedAt) || writer.Runtime != snapshot.Runtime ||
 		writer.SessionID == nil || *writer.SessionID != snapshot.SessionID {
 		return nil, &Conflict{"Usage requires this writer's confirmed runtime and native session"}
@@ -187,7 +187,7 @@ func (a *App) observeUsage(tx *sqlite.Tx, writer sqlite.WriterRecord, snapshot c
 
 func (a *App) OwnUsage(ctx context.Context, writerID string, snapshot contract.UsageSnapshot) (any, error) {
 	var result any
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		writer, err := writerRecord(tx, writerID)
 		if err != nil {
 			return err
@@ -203,7 +203,7 @@ func (a *App) OwnUsage(ctx context.Context, writerID string, snapshot contract.U
 
 func (a *App) CaptainUsage(ctx context.Context, itemID, executionID, writerID string, request contract.CaptainUsage) (any, error) {
 	var result any
-	err := a.Store.Write(ctx, func(tx *sqlite.Tx) error {
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		writer, err := boundWriter(tx, itemID, executionID, writerID)
 		if err != nil {
 			return err
