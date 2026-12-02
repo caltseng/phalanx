@@ -9,11 +9,10 @@ a separate trusted bootstrap boundary. A PID/CIM snapshot or retroactive Job
 assignment cannot prove descendants hidden by an already-exited intermediate
 parent. Root exit alone is not full-tree exclusion.
 
-Current packages run only Go HTTP. Explicit or saved Python selections fail with
-migration guidance before task/native queries, containment or ownership-record writes.
-An explicit Go override does not rewrite a saved engine. An omitted override remains
-omitted in the child command, preserving the documented deployment precedence.
-`deploy stop` still operates on its verified retained ownership, not engine selection.
+Current packages run only Go HTTP. `--go-binary` overrides saved `server.go_binary`
+without rewriting configuration. An omitted override remains omitted in the child
+command, preserving that deployment precedence; a missing package fails visibly.
+`deploy stop` operates on its verified retained ownership, not package selection.
 
 After the reviewed bootstrap/preparation gates below, the owner can explicitly
 configure the same task's foreground API action, retaining its security, principal,
@@ -35,9 +34,11 @@ retries fail closed. Do not delete or reuse the old marker to make retries work.
 See the [operator recovery boundary](#bootstrap-and-recovery-boundary).
 
 Use the installed, pinned interpreter/package, not an incidental checkout import.
-Engine/package selection delegates unchanged to `deploy run`: CLI overrides saved
-configuration, then the supported Go default; Python requires an explicit temporary
-rollback selection. The action must be a single absolute executable
+Package selection delegates unchanged to `deploy run`: `--go-binary` overrides
+saved `server.go_binary`, with no fallback. Rollback uses a verified previous Go
+package on compatible current data through the same supervisor, following the
+[release procedure](go-server-release.md#current-data-go-rollback).
+The action must be a single absolute executable
 action in the supervisor's proven native ancestor chain, with exactly one running
 instance. Asynchronous shells which exit before that association is captured are
 not a supported launch contract. The task engine is an association check only;

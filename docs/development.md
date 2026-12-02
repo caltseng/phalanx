@@ -158,22 +158,11 @@ Native replacement coverage is maintained in executable Go tests, not only an in
 | Reconciliation and transactional delivery/replay | `application.TestObservationAndDeliveryRollbackTogetherThenReplay`, `TestObservationStoragePreservesCanonicalPayload` |
 | Scribe asset bytes, CSP, conditional reads, ranges and traversal | `httpapi.TestScribeAssetsServeRepositoryBytesAndSafeBoundaries` |
 
-Original Python HTTP assertions run against the production Go binary through a
-startup/teardown adapter; retain exact selected IDs/exclusions and complete typed state.
-Python monkeypatch/clock/SQL-spy tests remain Python reference tests, not claimed Go
-coverage. Keep auth, writer CLI, muster and reconciler tests even after HTTP deprecation.
-`test_deployment.py` covers default/saved/explicit engine precedence, no fallback,
-unmodified configuration, removed-Python refusals and actual Go single ownership. `test_server_admin.py`
+`tests/test_deployment.py` covers saved/explicit Go binary paths, missing-package
+refusal, unmodified configuration and actual Go single ownership. `tests/test_server_admin.py`
 covers exclusive new-store initialization without launching HTTP or overwriting data.
 
-### Retained Python offline helpers
-
-Python clients, models, admin/schema/backup and synthetic domain fixtures remain.
-`tests/operator_fixture.py` retains only offline expected projections, not routes,
-request/response framework classes, application startup or a server. Mixed domain
-modules retain the helpers consumed by fixture seeding and assertions, with their
-HTTP imports/decorators removed. Historical P0/D0 evidence is in the
-[migration archive](archive/README.md), not a release dependency.
+### Python offline administration
 
 Follow [AGENTS.md](../AGENTS.md) and decision 67 before adding schema changes; do not
 add migrations or compatibility machinery without authorization. `store.initialize`

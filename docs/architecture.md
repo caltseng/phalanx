@@ -7,7 +7,7 @@ This implementation map describes shipped code, not proof that a particular inst
 
 **Relay-free does not mean server-free.** The retired relay was the Captain chat
 transport used by the old scheduling loop. The HTTP API and Scribe dashboard
-are still components, now supported by the packaged Go server by default.
+are still components, supported by the packaged Go server.
 The old `captain`, `relay` and `attended*` CLI paths,
 numbered slots, runner-only PR executors and client SQLite journals are retired.
 Historical decisions and pilot
@@ -33,7 +33,7 @@ evidence; hosting and installation cutover require separate authority.
 The [native Go server](../server/README.md) implements the public
 HTTP/application/schema26 SQLite families with native Go regression vectors.
 Its [versioned entrypoint and existing launch adapter](go-server-release.md) are the
-repository default, not proof of any installation's live engine/revision.
+supported launch path, not proof of any installation's live package/revision.
 Python clients, reconciler, offline admin, request models, lifecycle vocabulary
 and the canonical SQLite schema remain supported; see the
 [runtime decision](python-server-deprecation.md). The retired Python server-domain
@@ -53,7 +53,7 @@ remain separate from exact-head review, required CI and installation adoption.
 | `server/internal/sqlite` | Default supported local storage: schema26 SQL and operator matching, driver-error translation, connection-local PRAGMAs, admission, rollback and unknown-commit outcomes; no migration or new scheduler |
 | `server/internal/postgres`, `server/cmd/phalanx-postgres` | Local PostgreSQL typed queries, capped runtime connections, pre-BEGIN schema locks, serialized READ COMMITTED writes, repeatable read snapshots and explicit versioned administration |
 | `server/internal/instancelock` | Database-adjacent sole-instance lock |
-| `server/cmd/phalanx-server`, `server/package.py`, `phalanx/deployment.py` | Versioned server-only binary/assets and explicit existing-supervisor engine selection; no live adoption or client replacement |
+| `server/cmd/phalanx-server`, `server/package.py`, `phalanx/deployment.py` | Versioned Go binary/assets selected through `server.go_binary` or `--go-binary` under the existing supervisor; no live adoption or client replacement |
 | `server/Dockerfile`, `server/containers` | Pinned non-root read-only Linux/amd64 API/admin images and isolated local PostgreSQL Compose/acceptance harness; no deployment or muster mounts |
 | `phalanx/windows_supervisor.py`, `phalanx/windows_task.ps1` | Opt-in same-task foreground Windows Job containment, retained-native-handle exact-task stop and exclusion receipts; no uninstrumented live-tree adoption or task mutation; [operator boundary](windows-api-supervisor.md) |
 | `server/release.py`, `tests/windows_supervisor_rehearsal.py` | Verified Go package regressions and isolated Windows ownership/restart proof; no historical source exports or Python HTTP oracle |

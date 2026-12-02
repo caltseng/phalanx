@@ -149,7 +149,7 @@ On 2026-11-27 the owner explicitly accepted two separate choices, recorded as
 eight exact malformed pre-handler native Go rejections and separately the exact
 valid `http-1.0-without-host` response protocol/Connection behavior.
 The [named expectation table and limits](archive/http-server-migration.md#411-separately-approved-named-transport-changes)
-and request-SHA-bound `server/conformance/framework.py` define their complete
+and the historical request-SHA-bound conformance harness documented there define their complete
 scope. P0/D0 agree; this is an explicit transport requirement change, not a
 Captain P0-bug classification or blanket compatibility waiver. Preserve raw
 originals, strict rejection, actual connection close, zero effects and every

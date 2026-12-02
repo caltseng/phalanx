@@ -22,10 +22,8 @@ See the [runtime decision](docs/python-server-deprecation.md) and
 Repository defaults are not evidence of live adoption. No setup command rewrites
 existing configuration, tasks, credentials or data. `deploy run` selects
 `--go-binary` before saved `server.go_binary`; a missing verified binary fails visibly.
-Engine selection is removed; the service owner explicitly removes obsolete engine
-fields/arguments before upgrading tooling, preserving the verified package path.
-Rollback uses a verified previous Go package on compatible current data;
-Python HTTP rollback is unsupported. Go opens only an existing supported store;
+Rollback uses a verified previous Go package on compatible current data.
+Go opens only an existing supported store;
 `server initialize` exclusively creates a new canonical database under the shared
 service lock without starting an HTTP server or modifying an existing file.
 SQLite stays the default local store; PostgreSQL 17 is the explicit additional
