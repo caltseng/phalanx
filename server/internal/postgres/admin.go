@@ -25,7 +25,7 @@ import (
 // counterpart on a pinned pool connection BEFORE beginning any transaction.
 const SchemaLockKey int64 = 0x50484c5800000001
 
-const SchemaVersion = 4
+const SchemaVersion = 5
 
 //go:embed migrations/*.sql
 var migrations embed.FS
@@ -39,7 +39,7 @@ type migration struct {
 
 func migrationSet() ([]migration, error) {
 	var result []migration
-	for index, name := range []string{"migrations/001_schema26.sql", "migrations/002_query_helpers.sql", "migrations/003_import_receipt.sql", "migrations/004_json_text.sql"} {
+	for index, name := range []string{"migrations/001_schema26.sql", "migrations/002_query_helpers.sql", "migrations/003_import_receipt.sql", "migrations/004_json_text.sql", "migrations/005_retained_sqlite26.sql"} {
 		body, err := migrations.ReadFile(name)
 		if err != nil {
 			return nil, errors.New("cannot read embedded PostgreSQL migration")

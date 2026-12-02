@@ -136,7 +136,13 @@ if ($LASTEXITCODE -ne 0) { throw "Import failed; inspect the sanitized verificat
 
 Do not initialize the import target. The importer holds the SQLite service lock,
 reads one consistent read-only snapshot, and refuses unknown DDL, a failed
-integrity or foreign-key check, or anything other than schema26. Schema, all
+integrity or foreign-key check, or anything other than schema26. Schema26 means
+exactly canonical schema26 or the documented
+[retained-26 variant](archive/go-server-compatibility.md); any other drift is
+refused before writing. A retained-26 source keeps its retired
+`executions.queue_affinity` and `dispatch_settings.aging_seconds` values in the
+migration-5 preservation tables, and the manifest records
+`"source_variant": "retained-26"`. Schema, all
 rows, sequence heads and one import receipt commit in a single transaction,
 and only after every table's source and target row counts and logical digests
 match. The sanitized manifest omits paths, DSNs, tokens and row contents.

@@ -218,6 +218,11 @@ both exercised. Retained DDL SHA-256 is
 `4186600d653716a1688bfb4a425bc55bea4fdef7aa0d756d7fdf07a730e93950`.
 This preserves old `queue_affinity`, `aging_seconds`, indexes, saved settings and
 opaque receipts; schema-version equality is not permission to reshape them.
+Its full SQLite DDL identity (the importer's type/name/table/SQL hash) is
+`e328848b472db4bd7c9122e9148dac15d99b2be101e2dc90378d71a3d90b1f6f`.
+`phalanx-postgres import-sqlite` accepts this exact variant losslessly through
+migration-5 preservation tables; see the
+[PostgreSQL mapping](../../server/internal/postgres/README.md#retained-26-import-variant).
 All stores/ports/processes/tokens are synthetic, independently allocated fixtures.
 
 From the repository root, use the configured checks prefix to build the fixture
