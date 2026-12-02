@@ -703,8 +703,8 @@ def add_shift_command(commands):
     shift.add_argument("--home", help="existing muster directory (otherwise PHALANX_HOME or user locator)")
     actions = shift.add_subparsers(dest="shift_command", required=True)
     show = actions.add_parser("prompt", parents=[shared],
-                              help="print Captain, keeper, worker, intake or retained-chat forwarding instructions")
-    show.add_argument("name", choices=["captain", "keeper", "worker", "intake", "forwarding"])
+                              help="print Captain, keeper, worker, intake, forwarding or resource hygiene instructions")
+    show.add_argument("name", choices=["captain", "keeper", "worker", "intake", "forwarding", "hygiene"])
     actions.add_parser("charter", parents=[shared], help="validate the charter and show its revision")
     wake_up = actions.add_parser("wake", parents=[shared],
                                  help="heartbeat and print a briefing, with canonical reinforcement when due")

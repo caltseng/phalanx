@@ -179,11 +179,18 @@ not on source merge.
    `--session-availability <ID> present|missing|deleted`. Retain known absence until superseded;
    partial inventory, writer ending or archival is not deletion. Unverified links stay unverified;
    availability observations do not launch replacements.
+6. **Resource hygiene.** Apply *Resource hygiene and stale previews* once per scheduled
+   five-minute wake, after reconciliation; not on each message, batch or non-wake heartbeat.
 
 For optional usage use
 `phx shift usage --captain <id> --item <item> --execution <execution> --writer <writer> --file <snapshot.json>`.
 Follow `docs/usage.md` for authorized sources, exact binding, ownership cutoff and unknown/final gaps;
 usage never gates work or revives ended writers. No private-history scans or substitute CLI usage.
+
+## Resource hygiene and stale previews
+
+Load `phx shift prompt hygiene` before sampling or cleanup. It alone defines cadence,
+ownership/activity proof, safe targeting, effect verification and error reporting.
 
 ## Creator-owned cleanup
 
