@@ -37,8 +37,27 @@ is 2.56.1.windows.1. Physical SQLite schema remains 26; PostgreSQL ledger is 3.
 The expanded Windows run passed **231 native IDs and 15 Python tests**, with
 zero required skips. The full import/backup manifests and exact per-test
 timings are in the snapshot. Baseline Linux had 228 native IDs and 12 Python
-tests; new Linux socket and image/tool assertions require the mandatory PR CI
-rerun before merge. That outstanding platform gate is not a Windows pass.
+tests. Expanded Linux CI run `46857244154` passed **232 native IDs and 15
+Python tests**, including the real Unix socket assertion, and all fifteen
+mandatory jobs succeeded.
+
+That PR run's head was `4a4dcc8c5487dee3a89f11e9041c09463989c35e`;
+the actual checkout, binaries and API image identify GitHub synthetic merge
+`015ef26fdc36444c4e571a1a3e5dec9f3d3aba60`. Its recorded parents are the
+integrated main and that PR head; both checkout trees equal
+`71c83070cf524a41f6d88654ad49e7730a2efe5d`. These identities are not
+interchangeable. Later evidence-only commits still require fresh final-head CI
+and independent approval before delivery.
+
+The local Captain-module timeout remains an incomplete local result, **not an
+optional safety test or a pass**. Complete current-source manifests for
+Captain/recovery and dispatch/bootstrap modules were matched
+against actual passing CI IDs separately on Windows, Ubuntu and macOS.
+Every platform passed all **98** Captain IDs, manifest
+`85f439dd4ab3169825c5ff530aa770e637affdca30d190f013c64651945dff1b`.
+The snapshot retains all required module IDs/counts/digests and the local
+discrepancies. The conditional full-local-suite rule was not triggered:
+shared fixtures, dependencies, CI and production Python modules are unchanged.
 
 | Hard requirement | Actual executable evidence | Result |
 | --- | --- | --- |
@@ -56,14 +75,24 @@ rerun before merge. That outstanding platform gate is not a Windows pass.
 | Database restart and pool recovery | `test_postgres_restart_preserves_receipts_and_recovers_both_pools`, pool saturation/recovery and schema-lock/panic/connection-loss tests | PASS |
 | Idle background persistence/replacement | Native half-batch/peer-startup and HTTP finalization-backoff/mid-refresh recovery; container TERM/KILL replacement completes one report and forty dependent refreshes without HTTP traffic | PASS |
 | Statement/transaction/shutdown bounds | Native 5s/6s/precommit tests plus actual Linux PID-1 TERM and deliberately stalled-body deadline; total exit under 10s, configured drain deadline 8s | PASS Linux CI |
-| Read-only non-root immutable image | Actual Linux image is scratch, UID/GID 65532, zero API mounts, packaged assets/CA roots and direct PID-1 executable | PASS; extended image ID/tool capture is PR CI |
+| Read-only non-root immutable image | Actual Linux image is scratch, UID/GID 65532, zero API mounts, packaged assets/CA roots and direct PID-1 executable; content-addressed image/tool versions retained | PASS Linux CI |
 | TLS certificate verification | Real short-lived local certificate, encrypted admin/runtime connections, rejection of untrusted CA and wrong hostname | PASS Windows |
-| Unix socket connection | `TestPostgresVerifiedTLSAndUnixSocket/unix_socket_runtime` | Required Linux PR CI; not yet counted |
+| Unix socket connection | `TestPostgresVerifiedTLSAndUnixSocket/unix_socket_runtime` executed against its own real PostgreSQL server | PASS Linux CI |
 | Full synthetic conversion and half-import refusal | Native `TestSQLiteImportAtomicReplayAndCurrentDataBackup`: all thirty tables nonempty; ordered source/target digests match; injected halfway failure rolls back schema; exact-source replay and changed-source refusal | PASS |
 | Current-state PostgreSQL backup/restore | Additional runtime writes, verified consistent archive, every table/sequence head and exact receipt survive new-target restore and HTTP restart; failed restore stays fenced | PASS |
 | Unchanged original SQLite rollback | Original physical digest through conversion and logical fingerprint after reopen; original review-stage snapshot and receipt remain, later PostgreSQL report correctly absent | PASS |
-| SQLite and client OS preservation | Windows admin/Scribe/writer/reconciler modules; mandatory Windows/macOS/Linux Python and native-Go CI; documentation guardrails | PASS baseline CI; final head still gates merge |
+| SQLite and client OS preservation | Windows admin/Scribe/writer/reconciler modules; actual complete module manifests in passing Windows/macOS/Linux shards and all native jobs; documentation guardrails | PASS; final head still gates merge |
 | No hosting/cutover or retired Python HTTP | Only owned local fixtures, existing repo CI and Go HTTP; deferred hosting list below remains binding | Preserved boundary |
+
+Expanded container evidence uses Docker Engine **29.4.2**, Compose **5.1.3**,
+PostgreSQL **17.12** (Debian), Go **1.27.4**, `fsync=on` and database cap 24.
+The actual API image is
+`sha256:45ccbd1cd2aa7aa236ddf18dbc8aeed359a3ff55689c136da74f63feefadfd64`.
+Measured signal-to-exit times were **0.104s TERM**, **0.113s KILL** and
+**8.091s deadline TERM** (expected exit codes 0, 137 and 1).
+Both graceful and forced replacement recovered exactly one report plus forty
+dependent refreshes while idle. Whole-stack down/up preserved the recorded
+report, receipt, history and execution hashes.
 
 ## Discrepancies and accountable fixes
 

@@ -6,6 +6,9 @@
     "baseline-linux-postgres/evidence.json": {
       "sha256": "8eeb75d9837bc57c66bb93b1a02a31a202a003f9aac8477ca630c40c07982dcd"
     },
+    "first-pr-ci.log": {
+      "sha256": "e2f79874b991fe02c56f33464f75c067e9c36f0191c3852ac6e0d1c5df6ba6c4"
+    },
     "pg07-baseline/evidence.json": {
       "sha256": "77a9472bf4b60e4eb85bcf36e1a065d48fb68246e7b5cbe20b6b0c08352912c6"
     },
@@ -20,6 +23,12 @@
     },
     "pg07-complete/native.jsonl": {
       "sha256": "de2a71bb4abac77500cbd8e1175d11bc5faddeee0182c76206856e3969e7f2aa"
+    },
+    "pr-ci-container/acceptance.json": {
+      "sha256": "daa10e8342ec722abcdf95dd040e9efa3f0ceae2c95f570e78b448b34bfee1cf"
+    },
+    "pr-ci-postgres/evidence.json": {
+      "sha256": "e44b0b84ffe7488e1c1750ae46db0ba0bc11a8bb9fcf5ddd60f5e82ce2b9ce79"
     }
   },
   "baseline_linux": {
@@ -114,7 +123,7 @@
       },
       {
         "argv": [
-          "/opt/hostedtoolcache/Python/3.14.10/x64/bin/python",
+          "<prepared-python>",
           "-m",
           "unittest",
           "discover",
@@ -888,6 +897,1334 @@
     "working_tree_sha256": "428c9930a6f907b92b7ab5c11ea4d09bd7f8e19c64fd8918145936756adf77c7"
   },
   "comparison": "Baseline and expanded sets are unmatched (added client/evidence/transport assertions); no performance improvement claim or changed hard threshold",
+  "current_pr_ci": {
+    "actual_checkout_and_binary_source": "015ef26fdc36444c4e571a1a3e5dec9f3d3aba60",
+    "checkout_and_head_tree": "71c83070cf524a41f6d88654ad49e7730a2efe5d",
+    "checkout_parents": [
+      "1702281ef50cdceae117935523b4840759d350fd",
+      "4a4dcc8c5487dee3a89f11e9041c09463989c35e"
+    ],
+    "conclusion": "success",
+    "container": {
+      "down_up_persistence": {
+        "executions": "199fe86316d015a818539ab3c45858a2257bab956ba230cb36f341eef96e709d",
+        "reports": "2564a55a3ae57c640e6ffea46ed288a6845c805c67c29f2ddf15a7f64da03430",
+        "request_receipts": "c5f1dc03ddc2486cb28d4e53a6a6607ffd079258312867fa320da914319ab4ed",
+        "transition_history": "24100d350459e8740d35ed5700a52cf2d92a74ca5a8659364d30b4af08656374"
+      },
+      "eight_second_drain": 8.090655529999992,
+      "idle_recovery": [
+        {
+          "item": "123da69b28b3485ab5998f20cb578dae",
+          "receipt_sha256": "92439b244f0fbb82ae86f851740adf0576418fdd6938b9bec2c044935e0ccdfb",
+          "refreshed_dependents": 40,
+          "report_count": 1
+        },
+        {
+          "item": "1dffe23a55bb47e7a84aa557bac8d0c6",
+          "receipt_sha256": "796c7bb03a2c093d3e250c399962a95c77001240b5099206205485f6c499b94d",
+          "refreshed_dependents": 40,
+          "report_count": 1
+        }
+      ],
+      "image": {
+        "application_id": 1346915416,
+        "arch": "amd64",
+        "entrypoint_pid1": "/app/phalanx-server",
+        "go": "go1.27.4",
+        "id": "sha256:45ccbd1cd2aa7aa236ddf18dbc8aeed359a3ff55689c136da74f63feefadfd64",
+        "mounts": 0,
+        "os": "linux",
+        "read_only": true,
+        "revision": "015ef26fdc36444c4e571a1a3e5dec9f3d3aba60",
+        "schema": 26,
+        "user": "65532:65532"
+      },
+      "profile": "local Linux/amd64 Docker, NOT Cloud Run/Cloud SQL",
+      "stops": [
+        {
+          "exit_code": "0",
+          "seconds": 0.10389127600001302,
+          "signal": "TERM"
+        },
+        {
+          "exit_code": "137",
+          "seconds": 0.11287049099999535,
+          "signal": "KILL"
+        },
+        {
+          "exit_code": "1",
+          "seconds": 8.090655529999992,
+          "signal": "TERM"
+        }
+      ],
+      "tools": {
+        "compose": "5.1.3",
+        "docker_server": "29.4.2",
+        "fsync": "on",
+        "max_connections": 24,
+        "postgres": "17.12 (Debian 17.12-1.pgdg12+1)"
+      }
+    },
+    "event": "pull_request",
+    "expanded_linux": {
+      "admin_sha256": "a14b6128eb769b21792fbd9509402b426371d76d0abd72a4010883b1b5a82407",
+      "binary_sha256": "d9f3bdeae02e49a06b375cfd29e19f5ea2fa24d29f6dcf78940fe2020083a8a9",
+      "command_working_directory": "Repository root; native Go build/test commands execute in server/",
+      "commands": [
+        {
+          "argv": [
+            "<pg-bin>/postgres",
+            "--version"
+          ],
+          "outcome": "passed",
+          "returncode": 0
+        },
+        {
+          "argv": [
+            "<pg-bin>/pg_dump",
+            "--version"
+          ],
+          "outcome": "passed",
+          "returncode": 0
+        },
+        {
+          "argv": [
+            "<pg-bin>/pg_restore",
+            "--version"
+          ],
+          "outcome": "passed",
+          "returncode": 0
+        },
+        {
+          "argv": [
+            "go",
+            "version"
+          ],
+          "outcome": "passed",
+          "returncode": 0
+        },
+        {
+          "argv": [
+            "<pg-bin>/initdb",
+            "-D",
+            "<owned-temporary>/data",
+            "-U",
+            "pg06",
+            "--pwfile",
+            "<owned-temporary>/password",
+            "--auth-host=scram-sha-256",
+            "--auth-local=scram-sha-256",
+            "--encoding=UTF8",
+            "--locale=C"
+          ],
+          "outcome": "passed",
+          "returncode": 0
+        },
+        {
+          "argv": [
+            "<pg-bin>/pg_ctl",
+            "-D",
+            "<owned-temporary>/data",
+            "-l",
+            "<owned-temporary>/postgres.log",
+            "-w",
+            "start"
+          ],
+          "outcome": "passed",
+          "returncode": 0
+        },
+        {
+          "argv": [
+            "go",
+            "build",
+            "-trimpath",
+            "-buildvcs=false",
+            "-ldflags=-X=main.revision=015ef26fdc36444c4e571a1a3e5dec9f3d3aba60",
+            "-o",
+            "<owned-temporary>/phalanx-server",
+            "./cmd/phalanx-server"
+          ],
+          "outcome": "passed",
+          "returncode": 0
+        },
+        {
+          "argv": [
+            "go",
+            "build",
+            "-trimpath",
+            "-buildvcs=false",
+            "-ldflags=-X=main.revision=015ef26fdc36444c4e571a1a3e5dec9f3d3aba60",
+            "-o",
+            "<owned-temporary>/phalanx-postgres",
+            "./cmd/phalanx-postgres"
+          ],
+          "outcome": "passed",
+          "returncode": 0
+        },
+        {
+          "argv": [
+            "go",
+            "test",
+            "-count=1",
+            "-json",
+            "./internal/postgres",
+            "./cmd/phalanx-postgres"
+          ],
+          "outcome": "passed",
+          "returncode": 0
+        },
+        {
+          "argv": [
+            "<prepared-python>",
+            "-m",
+            "unittest",
+            "discover",
+            "-s",
+            "tests",
+            "-p",
+            "test_postgres*.py",
+            "-v"
+          ],
+          "execution": "in-process unittest discovery with evidence result"
+        },
+        {
+          "argv": [
+            "<pg-bin>/pg_ctl",
+            "-D",
+            "<owned-temporary>/data",
+            "-m",
+            "immediate",
+            "-w",
+            "stop"
+          ],
+          "outcome": "passed",
+          "returncode": 0
+        }
+      ],
+      "connection_budget": {
+        "admin": 2,
+        "database": 24,
+        "per_process": 8,
+        "reserve": 6,
+        "runtime_processes": 2
+      },
+      "dirty": false,
+      "go": "go version go1.27.4 linux/amd64",
+      "native_count": 232,
+      "native_identity_note": "Exact baseline native IDs/durations are retained in the hashed original artifact; expanded IDs are listed below",
+      "native_outcome": "passed",
+      "native_test_manifest_sha256": "53397fb123de77aea562d3b6f3cdc50d3e51c86fc008ee3fd672a78638e6e4af",
+      "outcome": "passed",
+      "pg_dump": "pg_dump (PostgreSQL) 17.12 (Ubuntu 17.12-1.pgdg26.04+1)",
+      "pg_restore": "pg_restore (PostgreSQL) 17.12 (Ubuntu 17.12-1.pgdg26.04+1)",
+      "planned_fault_points": [
+        "receipt-insert-before-commit",
+        "real-COMMIT-tag-before-acknowledgement-and-HTTP",
+        "phase-two-delete-after-durable-intent",
+        "persisted-savepoint-failure-backoff",
+        "second-dependency-refresh-batch",
+        "PostgreSQL-immediate-restart",
+        "sixteen-physical-connection-saturation",
+        "schema-lock-timeout",
+        "real-deadlock",
+        "real-serialization-failure"
+      ],
+      "planned_race_repetitions": 20,
+      "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+      "postgres": "postgres (PostgreSQL) 17.12 (Ubuntu 17.12-1.pgdg26.04+1)",
+      "python": "3.14.10 (main, Oct 26 2026, 14:17:03) [GCC 15.2.0]",
+      "python_count": 15,
+      "python_outcome": "passed",
+      "python_tests": [
+        {
+          "evidence": {},
+          "id": "test_postgres_admin.PostgresOfflineAdminTest.test_http_receipts_original_sqlite_and_evolved_postgres_restore",
+          "outcome": "passed",
+          "seconds": 2.085198319
+        },
+        {
+          "evidence": {},
+          "id": "test_postgres_http.PostgresHTTPTest.test_kill_before_commit_and_reconcile_original_key",
+          "outcome": "passed",
+          "seconds": 0.5075864209999992
+        },
+        {
+          "evidence": {},
+          "id": "test_postgres_http.PostgresHTTPTest.test_kill_finalization_backoff_and_mid_refresh_resume_without_http_traffic",
+          "outcome": "passed",
+          "seconds": 2.5584823569999884
+        },
+        {
+          "evidence": {},
+          "id": "test_postgres_http.PostgresHTTPTest.test_owner_reply_steering_stop_and_historical_receipt_bytes",
+          "outcome": "passed",
+          "seconds": 1.32124945999999
+        },
+        {
+          "evidence": {
+            "restart_reconciliation_statuses": [
+              [
+                500,
+                500
+              ],
+              [
+                500,
+                500
+              ],
+              [
+                201,
+                201
+              ]
+            ]
+          },
+          "id": "test_postgres_http.PostgresHTTPTest.test_postgres_restart_preserves_receipts_and_recovers_both_pools",
+          "outcome": "passed",
+          "seconds": 0.711783037999993
+        },
+        {
+          "evidence": {
+            "wire_disconnects": []
+          },
+          "id": "test_postgres_http.PostgresHTTPTest.test_real_commit_ack_loss_is_unknown_and_original_key_reconciles",
+          "outcome": "passed",
+          "seconds": 15.665014365999994
+        },
+        {
+          "evidence": {},
+          "id": "test_postgres_http.PostgresHTTPTest.test_rework_priority_handoff_and_stale_observation_fences",
+          "outcome": "passed",
+          "seconds": 0.4433084499999893
+        },
+        {
+          "evidence": {
+            "database_max_connections": 24,
+            "physical_cluster_connections": 18,
+            "physical_runtime_connections_peak": 16
+          },
+          "id": "test_postgres_http.PostgresHTTPTest.test_saturated_process_pools_timeout_and_recover_without_overconnection",
+          "outcome": "passed",
+          "seconds": 2.5307070560000113
+        },
+        {
+          "id": "test_postgres_http.PostgresHTTPTest.test_twenty_barrier_receipt_claim_capacity_replacement_and_result_races (seed='pg06-fixed-order-v1', repetition=0)",
+          "outcome": "passed"
+        },
+        {
+          "id": "test_postgres_http.PostgresHTTPTest.test_twenty_barrier_receipt_claim_capacity_replacement_and_result_races (seed='pg06-fixed-order-v1', repetition=1)",
+          "outcome": "passed"
+        },
+        {
+          "id": "test_postgres_http.PostgresHTTPTest.test_twenty_barrier_receipt_claim_capacity_replacement_and_result_races (seed='pg06-fixed-order-v1', repetition=2)",
+          "outcome": "passed"
+        },
+        {
+          "id": "test_postgres_http.PostgresHTTPTest.test_twenty_barrier_receipt_claim_capacity_replacement_and_result_races (seed='pg06-fixed-order-v1', repetition=3)",
+          "outcome": "passed"
+        },
+        {
+          "id": "test_postgres_http.PostgresHTTPTest.test_twenty_barrier_receipt_claim_capacity_replacement_and_result_races (seed='pg06-fixed-order-v1', repetition=4)",
+          "outcome": "passed"
+        },
+        {
+          "id": "test_postgres_http.PostgresHTTPTest.test_twenty_barrier_receipt_claim_capacity_replacement_and_result_races (seed='pg06-fixed-order-v1', repetition=5)",
+          "outcome": "passed"
+        },
+        {
+          "id": "test_postgres_http.PostgresHTTPTest.test_twenty_barrier_receipt_claim_capacity_replacement_and_result_races (seed='pg06-fixed-order-v1', repetition=6)",
+          "outcome": "passed"
+        },
+        {
+          "id": "test_postgres_http.PostgresHTTPTest.test_twenty_barrier_receipt_claim_capacity_replacement_and_result_races (seed='pg06-fixed-order-v1', repetition=7)",
+          "outcome": "passed"
+        },
+        {
+          "id": "test_postgres_http.PostgresHTTPTest.test_twenty_barrier_receipt_claim_capacity_replacement_and_result_races (seed='pg06-fixed-order-v1', repetition=8)",
+          "outcome": "passed"
+        },
+        {
+          "id": "test_postgres_http.PostgresHTTPTest.test_twenty_barrier_receipt_claim_capacity_replacement_and_result_races (seed='pg06-fixed-order-v1', repetition=9)",
+          "outcome": "passed"
+        },
+        {
+          "id": "test_postgres_http.PostgresHTTPTest.test_twenty_barrier_receipt_claim_capacity_replacement_and_result_races (seed='pg06-fixed-order-v1', repetition=10)",
+          "outcome": "passed"
+        },
+        {
+          "id": "test_postgres_http.PostgresHTTPTest.test_twenty_barrier_receipt_claim_capacity_replacement_and_result_races (seed='pg06-fixed-order-v1', repetition=11)",
+          "outcome": "passed"
+        },
+        {
+          "id": "test_postgres_http.PostgresHTTPTest.test_twenty_barrier_receipt_claim_capacity_replacement_and_result_races (seed='pg06-fixed-order-v1', repetition=12)",
+          "outcome": "passed"
+        },
+        {
+          "id": "test_postgres_http.PostgresHTTPTest.test_twenty_barrier_receipt_claim_capacity_replacement_and_result_races (seed='pg06-fixed-order-v1', repetition=13)",
+          "outcome": "passed"
+        },
+        {
+          "id": "test_postgres_http.PostgresHTTPTest.test_twenty_barrier_receipt_claim_capacity_replacement_and_result_races (seed='pg06-fixed-order-v1', repetition=14)",
+          "outcome": "passed"
+        },
+        {
+          "id": "test_postgres_http.PostgresHTTPTest.test_twenty_barrier_receipt_claim_capacity_replacement_and_result_races (seed='pg06-fixed-order-v1', repetition=15)",
+          "outcome": "passed"
+        },
+        {
+          "id": "test_postgres_http.PostgresHTTPTest.test_twenty_barrier_receipt_claim_capacity_replacement_and_result_races (seed='pg06-fixed-order-v1', repetition=16)",
+          "outcome": "passed"
+        },
+        {
+          "id": "test_postgres_http.PostgresHTTPTest.test_twenty_barrier_receipt_claim_capacity_replacement_and_result_races (seed='pg06-fixed-order-v1', repetition=17)",
+          "outcome": "passed"
+        },
+        {
+          "id": "test_postgres_http.PostgresHTTPTest.test_twenty_barrier_receipt_claim_capacity_replacement_and_result_races (seed='pg06-fixed-order-v1', repetition=18)",
+          "outcome": "passed"
+        },
+        {
+          "id": "test_postgres_http.PostgresHTTPTest.test_twenty_barrier_receipt_claim_capacity_replacement_and_result_races (seed='pg06-fixed-order-v1', repetition=19)",
+          "outcome": "passed"
+        },
+        {
+          "evidence": {},
+          "id": "test_postgres_http.PostgresHTTPTest.test_twenty_barrier_receipt_claim_capacity_replacement_and_result_races",
+          "outcome": "passed",
+          "seconds": 13.545817972999998
+        },
+        {
+          "id": "test_postgres_http.PostgresHTTPTest.test_two_process_receipts_capacity_fences_and_restart_finalization (target='ready_for_check_in', mode='ready')",
+          "outcome": "passed"
+        },
+        {
+          "id": "test_postgres_http.PostgresHTTPTest.test_two_process_receipts_capacity_fences_and_restart_finalization (target='checked_in', mode='draft')",
+          "outcome": "passed"
+        },
+        {
+          "id": "test_postgres_http.PostgresHTTPTest.test_two_process_receipts_capacity_fences_and_restart_finalization (target='checked_in', mode='ready')",
+          "outcome": "passed"
+        },
+        {
+          "evidence": {},
+          "id": "test_postgres_http.PostgresHTTPTest.test_two_process_receipts_capacity_fences_and_restart_finalization",
+          "outcome": "passed",
+          "seconds": 1.0373861799999986
+        },
+        {
+          "evidence": {
+            "clients": [
+              "unchanged CLI entrypoint",
+              "shift start/heartbeat/status/launch",
+              "scoped work CLI",
+              "Reconciler.run_pass"
+            ],
+            "provider": "synthetic FakeGitHub; no GitHub request or native session launched",
+            "question_reply": true,
+            "report_after_restart": true,
+            "simulated_merge_releases_dependency": true,
+            "stale_attempt_rejected": true
+          },
+          "id": "test_postgres_http.PostgresHTTPTest.test_unchanged_cli_captain_writer_reconciler_and_scribe",
+          "outcome": "passed",
+          "seconds": 1.2278406380000035
+        },
+        {
+          "evidence": {},
+          "id": "test_postgres_http.PostgresHarnessTest.test_import_evidence_reassembles_native_frames",
+          "outcome": "passed",
+          "seconds": 0.00010777599999300946
+        },
+        {
+          "evidence": {},
+          "id": "test_postgres_http.PostgresHarnessTest.test_missing_import_evidence_fails_closed",
+          "outcome": "passed",
+          "seconds": 0.0001208710000071278
+        },
+        {
+          "id": "test_postgres_http.PostgresHarnessTest.test_packaged_postgres17_versions (version='postgres (PostgreSQL) 17.12')",
+          "outcome": "passed"
+        },
+        {
+          "id": "test_postgres_http.PostgresHarnessTest.test_packaged_postgres17_versions (version='postgres (PostgreSQL) 17.12 (Ubuntu 17.12-1.pgdg24.04+1)')",
+          "outcome": "passed"
+        },
+        {
+          "id": "test_postgres_http.PostgresHarnessTest.test_packaged_postgres17_versions (version='postgres (PostgreSQL) 17.9 (Debian 17.9-1.pgdg120+1)')",
+          "outcome": "passed"
+        },
+        {
+          "evidence": {},
+          "id": "test_postgres_http.PostgresHarnessTest.test_packaged_postgres17_versions",
+          "outcome": "passed",
+          "seconds": 9.371600000918079e-05
+        },
+        {
+          "id": "test_postgres_http.PostgresHarnessTest.test_wrong_or_missing_postgres_versions (version='postgres (PostgreSQL) 16.12')",
+          "outcome": "passed"
+        },
+        {
+          "id": "test_postgres_http.PostgresHarnessTest.test_wrong_or_missing_postgres_versions (version='postgres (PostgreSQL) 18.1')",
+          "outcome": "passed"
+        },
+        {
+          "id": "test_postgres_http.PostgresHarnessTest.test_wrong_or_missing_postgres_versions (version='unrecognized 17.12')",
+          "outcome": "passed"
+        },
+        {
+          "evidence": {},
+          "id": "test_postgres_http.PostgresHarnessTest.test_wrong_or_missing_postgres_versions",
+          "outcome": "passed",
+          "seconds": 6.726399999479327e-05
+        }
+      ],
+      "seed": "pg06-fixed-order-v1",
+      "selected_python_ids": [
+        "test_postgres_admin.PostgresOfflineAdminTest.test_http_receipts_original_sqlite_and_evolved_postgres_restore",
+        "test_postgres_http.PostgresHTTPTest.test_kill_before_commit_and_reconcile_original_key",
+        "test_postgres_http.PostgresHTTPTest.test_kill_finalization_backoff_and_mid_refresh_resume_without_http_traffic",
+        "test_postgres_http.PostgresHTTPTest.test_owner_reply_steering_stop_and_historical_receipt_bytes",
+        "test_postgres_http.PostgresHTTPTest.test_postgres_restart_preserves_receipts_and_recovers_both_pools",
+        "test_postgres_http.PostgresHTTPTest.test_real_commit_ack_loss_is_unknown_and_original_key_reconciles",
+        "test_postgres_http.PostgresHTTPTest.test_rework_priority_handoff_and_stale_observation_fences",
+        "test_postgres_http.PostgresHTTPTest.test_saturated_process_pools_timeout_and_recover_without_overconnection",
+        "test_postgres_http.PostgresHTTPTest.test_twenty_barrier_receipt_claim_capacity_replacement_and_result_races",
+        "test_postgres_http.PostgresHTTPTest.test_two_process_receipts_capacity_fences_and_restart_finalization",
+        "test_postgres_http.PostgresHTTPTest.test_unchanged_cli_captain_writer_reconciler_and_scribe",
+        "test_postgres_http.PostgresHarnessTest.test_import_evidence_reassembles_native_frames",
+        "test_postgres_http.PostgresHarnessTest.test_missing_import_evidence_fails_closed",
+        "test_postgres_http.PostgresHarnessTest.test_packaged_postgres17_versions",
+        "test_postgres_http.PostgresHarnessTest.test_wrong_or_missing_postgres_versions"
+      ],
+      "source": "015ef26fdc36444c4e571a1a3e5dec9f3d3aba60",
+      "synthetic_import_recovery": {
+        "current_data_backup": {
+          "dump_sha256": "af46a66f040d91148803d304753a9e2658d280d1d4d210116a6277ae8ef528e4",
+          "format": "phalanx-postgres-backup-v1",
+          "migrations": {
+            "migrations/001_schema26.sql": "8a110ade09cfc8c2815911a74f4097e427ab9f69c6c451cb94780249290ea6a7",
+            "migrations/002_query_helpers.sql": "a03c6be1385ef86dc8aa4f0388a91291930bf107f3ebdd2b41008025fc938f57",
+            "migrations/003_import_receipt.sql": "610a59d52242034767da0d458e7816c2a41888eef9fd1e81211852dc4daf0013"
+          },
+          "postgres_major": 17,
+          "sequences": {
+            "attempts_insertion_order_seq": {
+              "is_called": false,
+              "last_value": 3
+            },
+            "captain_actions_insertion_order_seq": {
+              "is_called": false,
+              "last_value": 2
+            },
+            "captains_insertion_order_seq": {
+              "is_called": false,
+              "last_value": 53
+            },
+            "dependency_audit_insertion_order_seq": {
+              "is_called": false,
+              "last_value": 2
+            },
+            "dependency_refresh_jobs_insertion_order_seq": {
+              "is_called": false,
+              "last_value": 2
+            },
+            "dispatch_settings_insertion_order_seq": {
+              "is_called": false,
+              "last_value": 2
+            },
+            "executions_insertion_order_seq": {
+              "is_called": false,
+              "last_value": 4
+            },
+            "flags_insertion_order_seq": {
+              "is_called": false,
+              "last_value": 2
+            },
+            "issue_scout_decisions_insertion_order_seq": {
+              "is_called": false,
+              "last_value": 2
+            },
+            "issue_scout_passes_insertion_order_seq": {
+              "is_called": false,
+              "last_value": 2
+            },
+            "issue_scout_settings_insertion_order_seq": {
+              "is_called": false,
+              "last_value": 2
+            },
+            "issue_sources_insertion_order_seq": {
+              "is_called": false,
+              "last_value": 2
+            },
+            "item_titles_insertion_order_seq": {
+              "is_called": false,
+              "last_value": 3
+            },
+            "operator_change_insertion_order_seq": {
+              "is_called": false,
+              "last_value": 2
+            },
+            "operator_pr_insertion_order_seq": {
+              "is_called": false,
+              "last_value": 3
+            },
+            "operator_progress_insertion_order_seq": {
+              "is_called": false,
+              "last_value": 4
+            },
+            "reconciler_heartbeats_insertion_order_seq": {
+              "is_called": false,
+              "last_value": 2
+            },
+            "report_drafts_insertion_order_seq": {
+              "is_called": false,
+              "last_value": 2
+            },
+            "report_finalizations_insertion_order_seq": {
+              "is_called": false,
+              "last_value": 2
+            },
+            "reports_insertion_order_seq": {
+              "is_called": false,
+              "last_value": 2
+            },
+            "repositories_insertion_order_seq": {
+              "is_called": true,
+              "last_value": 2
+            },
+            "request_receipts_insertion_order_seq": {
+              "is_called": true,
+              "last_value": 18
+            },
+            "session_archives_insertion_order_seq": {
+              "is_called": false,
+              "last_value": 3
+            },
+            "transition_history_insertion_order_seq": {
+              "is_called": false,
+              "last_value": 4
+            },
+            "work_items_insertion_order_seq": {
+              "is_called": false,
+              "last_value": 4
+            },
+            "writer_usage_insertion_order_seq": {
+              "is_called": false,
+              "last_value": 2
+            },
+            "writers_insertion_order_seq": {
+              "is_called": false,
+              "last_value": 3
+            }
+          },
+          "tables": {
+            "attempts": {
+              "rows": 2,
+              "sha256": "b66b53ac51d0654cb6eeee02f42ec680d72af9bc3ea07897d47d4550339a15c3"
+            },
+            "captain_actions": {
+              "rows": 1,
+              "sha256": "e7a99f893b93a401fb4c862b896d15acb68abe829ca3cdfa32962b26bf1acf3d"
+            },
+            "captains": {
+              "rows": 2,
+              "sha256": "57837618de9f33272283ae4a871bdc7299787ebfc258ba18ad96cfb0005a997a"
+            },
+            "dependency_audit": {
+              "rows": 1,
+              "sha256": "cad5fefc15411b5d2bd2cdeeb1b337f6a5a1c4b732cde15bf12fce15684615c4"
+            },
+            "dependency_refresh_jobs": {
+              "rows": 1,
+              "sha256": "4d669afd7459fe603ad8a2f7ba7049ead1d1536b5f62f489ae56a1e16476da5d"
+            },
+            "dispatch_settings": {
+              "rows": 1,
+              "sha256": "f731ed65694c56737356a0118015da6a0f8f29033ca6655f43930c22c21723dc"
+            },
+            "executions": {
+              "rows": 3,
+              "sha256": "ab6b0860b87ea2245d9930fcd9a21daa506cf177ac3e6681d8320ae95be6268b"
+            },
+            "flags": {
+              "rows": 1,
+              "sha256": "ee76413a2ca2a74920c50204311289ca3c425360e6d7000a3b2c95f210621c72"
+            },
+            "github_observations": {
+              "rows": 2,
+              "sha256": "1b56bf296353f3a1490ff075ae32b295ac3de9134d31557711f0f083b697c387"
+            },
+            "import_receipt": {
+              "rows": 1,
+              "sha256": "4f6ed379e6a9e3592214c3856045c1d29b3c502a104b6a7f7823736e683656ad"
+            },
+            "issue_scout_decisions": {
+              "rows": 1,
+              "sha256": "e50ff5612497493de28b99ed28e0ce5eeb21add559fdf3bcb4fc8e386fef8564"
+            },
+            "issue_scout_passes": {
+              "rows": 1,
+              "sha256": "8bc590af8b6795f891638de50d1093a7ba961479ee306ab6793aad604e11a6bd"
+            },
+            "issue_scout_settings": {
+              "rows": 1,
+              "sha256": "2c5baa58823555028e55226b329e01b1d0a627951e76459a3eec55e1c5c4909b"
+            },
+            "issue_sources": {
+              "rows": 1,
+              "sha256": "d4659928784a6d95061974b6f12ab8b8b45b9240bc6575ac7ae6794ca201319b"
+            },
+            "item_titles": {
+              "rows": 2,
+              "sha256": "ff58bd72d6e8c5efc012b780f5833840b64c3da3b1916d96023fe75cefa3479f"
+            },
+            "local_check_results": {
+              "rows": 1,
+              "sha256": "b75f9d235924f47aa18509a31f6a0bb63482b0209d3d25a6a2464ba18d916214"
+            },
+            "operator_change": {
+              "rows": 1,
+              "sha256": "f2ff709f34badd291ffe64ee4a961adf2e1a0e23c7842d109e0bc364a700957b"
+            },
+            "operator_pr": {
+              "rows": 2,
+              "sha256": "f631eb4e157321dc8ad9af5378234927dc254cd4bf63a8ce614f422a52dd6195"
+            },
+            "operator_progress": {
+              "rows": 3,
+              "sha256": "82fe0c973ceb926642e0f34b2ef9f149d264ad770b332b867643c4309db231f8"
+            },
+            "reconciler_heartbeats": {
+              "rows": 1,
+              "sha256": "70679d174a7b03028f378fc198ebc6a45f349c7a3d981c6fab8f85cd4e8f71d5"
+            },
+            "report_drafts": {
+              "rows": 1,
+              "sha256": "2dc8ed5b09e635a56f4e75440e1f98199f54fc7da40ede418dc67d70eb630538"
+            },
+            "report_finalizations": {
+              "rows": 1,
+              "sha256": "1404432a1aff0cd31ce7ca8892704d3b5d658b6a1e4e63a7200014fb37d7d05d"
+            },
+            "reports": {
+              "rows": 1,
+              "sha256": "75afc76746b14e4460a91bbd3d93e26020ea72c285dad7edbd48ff8a0850cf05"
+            },
+            "repositories": {
+              "rows": 2,
+              "sha256": "5d775f5c16868584bcdb8321d7b3ae56de237cf6b516a61e80e096e2abc4018f"
+            },
+            "request_receipts": {
+              "rows": 18,
+              "sha256": "ab7af2269a731cddb16bae2eb6d9a4cd7b58aa3de10fed3f7ecf7fd2d324d4ce"
+            },
+            "schema_migrations": {
+              "rows": 3,
+              "sha256": "3a832a50d1c8127833cf2d94e47269ef5c99ebe4df6a253035f05a7183961a8a"
+            },
+            "session_archives": {
+              "rows": 2,
+              "sha256": "2f5e856727bd98ea8565ff2ae446a8052f2f22cc579e5864bc460d16732296f4"
+            },
+            "transition_history": {
+              "rows": 3,
+              "sha256": "7427e8fa95ad370aa2fce87a1fcee70194330c7a10edc13cab29e1e0e58701ff"
+            },
+            "uniqueness_buckets": {
+              "rows": 4,
+              "sha256": "1aecf12419d4db34e38e07a47ff74f9b595b68934001c7f48a58fb9f69071c0a"
+            },
+            "work_dependencies": {
+              "rows": 1,
+              "sha256": "e8fa1e4224e4901b2d784447732c440d04d86ca2ea063e12c97eac2560fa6163"
+            },
+            "work_items": {
+              "rows": 3,
+              "sha256": "f2af5780095bcde5a1043ad2849f06fd4a624d2527f87a66d04d421d73481cc0"
+            },
+            "writer_usage": {
+              "rows": 1,
+              "sha256": "aa96786abea807262af7e111b17d01ea95edeaff582bcb92bf6a81c23ebac59b"
+            },
+            "writers": {
+              "rows": 2,
+              "sha256": "db2c438cf8986e98cb6eafd0af2d5ca8f8eb649e76a0f53757d13c5c1193b134"
+            }
+          },
+          "tool_revision": "synthetic-tool-head"
+        },
+        "half_import_rolled_back": true,
+        "import": {
+          "discrepancies": [],
+          "format": "phalanx-sqlite26-import-v1",
+          "migrations": {
+            "migrations/001_schema26.sql": "8a110ade09cfc8c2815911a74f4097e427ab9f69c6c451cb94780249290ea6a7",
+            "migrations/002_query_helpers.sql": "a03c6be1385ef86dc8aa4f0388a91291930bf107f3ebdd2b41008025fc938f57",
+            "migrations/003_import_receipt.sql": "610a59d52242034767da0d458e7816c2a41888eef9fd1e81211852dc4daf0013"
+          },
+          "source_fingerprint": "35591a40feb1df7b05de27a9e636fc718f23af5f12834d7f7940dfcee673f4de",
+          "source_schema": "0dcb83756493575e32e7c2daa6aa08bdcf3ec05373a8bb488b07578a1a27e507",
+          "tables": {
+            "attempts": {
+              "rows": 2,
+              "sha256": "b66b53ac51d0654cb6eeee02f42ec680d72af9bc3ea07897d47d4550339a15c3"
+            },
+            "captain_actions": {
+              "rows": 1,
+              "sha256": "e7a99f893b93a401fb4c862b896d15acb68abe829ca3cdfa32962b26bf1acf3d"
+            },
+            "captains": {
+              "rows": 2,
+              "sha256": "57837618de9f33272283ae4a871bdc7299787ebfc258ba18ad96cfb0005a997a"
+            },
+            "dependency_audit": {
+              "rows": 1,
+              "sha256": "cad5fefc15411b5d2bd2cdeeb1b337f6a5a1c4b732cde15bf12fce15684615c4"
+            },
+            "dependency_refresh_jobs": {
+              "rows": 1,
+              "sha256": "4d669afd7459fe603ad8a2f7ba7049ead1d1536b5f62f489ae56a1e16476da5d"
+            },
+            "dispatch_settings": {
+              "rows": 1,
+              "sha256": "f731ed65694c56737356a0118015da6a0f8f29033ca6655f43930c22c21723dc"
+            },
+            "executions": {
+              "rows": 3,
+              "sha256": "ab6b0860b87ea2245d9930fcd9a21daa506cf177ac3e6681d8320ae95be6268b"
+            },
+            "flags": {
+              "rows": 1,
+              "sha256": "ee76413a2ca2a74920c50204311289ca3c425360e6d7000a3b2c95f210621c72"
+            },
+            "github_observations": {
+              "rows": 2,
+              "sha256": "1b56bf296353f3a1490ff075ae32b295ac3de9134d31557711f0f083b697c387"
+            },
+            "issue_scout_decisions": {
+              "rows": 1,
+              "sha256": "e50ff5612497493de28b99ed28e0ce5eeb21add559fdf3bcb4fc8e386fef8564"
+            },
+            "issue_scout_passes": {
+              "rows": 1,
+              "sha256": "8bc590af8b6795f891638de50d1093a7ba961479ee306ab6793aad604e11a6bd"
+            },
+            "issue_scout_settings": {
+              "rows": 1,
+              "sha256": "2c5baa58823555028e55226b329e01b1d0a627951e76459a3eec55e1c5c4909b"
+            },
+            "issue_sources": {
+              "rows": 1,
+              "sha256": "d4659928784a6d95061974b6f12ab8b8b45b9240bc6575ac7ae6794ca201319b"
+            },
+            "item_titles": {
+              "rows": 2,
+              "sha256": "ff58bd72d6e8c5efc012b780f5833840b64c3da3b1916d96023fe75cefa3479f"
+            },
+            "local_check_results": {
+              "rows": 1,
+              "sha256": "b75f9d235924f47aa18509a31f6a0bb63482b0209d3d25a6a2464ba18d916214"
+            },
+            "operator_change": {
+              "rows": 1,
+              "sha256": "f2ff709f34badd291ffe64ee4a961adf2e1a0e23c7842d109e0bc364a700957b"
+            },
+            "operator_pr": {
+              "rows": 2,
+              "sha256": "f631eb4e157321dc8ad9af5378234927dc254cd4bf63a8ce614f422a52dd6195"
+            },
+            "operator_progress": {
+              "rows": 3,
+              "sha256": "82fe0c973ceb926642e0f34b2ef9f149d264ad770b332b867643c4309db231f8"
+            },
+            "reconciler_heartbeats": {
+              "rows": 1,
+              "sha256": "70679d174a7b03028f378fc198ebc6a45f349c7a3d981c6fab8f85cd4e8f71d5"
+            },
+            "report_drafts": {
+              "rows": 1,
+              "sha256": "2dc8ed5b09e635a56f4e75440e1f98199f54fc7da40ede418dc67d70eb630538"
+            },
+            "report_finalizations": {
+              "rows": 1,
+              "sha256": "1404432a1aff0cd31ce7ca8892704d3b5d658b6a1e4e63a7200014fb37d7d05d"
+            },
+            "reports": {
+              "rows": 1,
+              "sha256": "75afc76746b14e4460a91bbd3d93e26020ea72c285dad7edbd48ff8a0850cf05"
+            },
+            "repositories": {
+              "rows": 1,
+              "sha256": "cc7d23b9b6c9bc5944a7e6251eddf7b666a4a5227674b00b7ae29d7ca1bb7a1b"
+            },
+            "request_receipts": {
+              "rows": 16,
+              "sha256": "3641642b04f8db292f35818e8723a035f5c7f7292c2ee0c6c31fe48f71eb032c"
+            },
+            "session_archives": {
+              "rows": 2,
+              "sha256": "2f5e856727bd98ea8565ff2ae446a8052f2f22cc579e5864bc460d16732296f4"
+            },
+            "transition_history": {
+              "rows": 3,
+              "sha256": "7427e8fa95ad370aa2fce87a1fcee70194330c7a10edc13cab29e1e0e58701ff"
+            },
+            "work_dependencies": {
+              "rows": 1,
+              "sha256": "e8fa1e4224e4901b2d784447732c440d04d86ca2ea063e12c97eac2560fa6163"
+            },
+            "work_items": {
+              "rows": 3,
+              "sha256": "f2af5780095bcde5a1043ad2849f06fd4a624d2527f87a66d04d421d73481cc0"
+            },
+            "writer_usage": {
+              "rows": 1,
+              "sha256": "aa96786abea807262af7e111b17d01ea95edeaff582bcb92bf6a81c23ebac59b"
+            },
+            "writers": {
+              "rows": 2,
+              "sha256": "db2c438cf8986e98cb6eafd0af2d5ca8f8eb649e76a0f53757d13c5c1193b134"
+            }
+          },
+          "target_tables": {
+            "attempts": {
+              "rows": 2,
+              "sha256": "b66b53ac51d0654cb6eeee02f42ec680d72af9bc3ea07897d47d4550339a15c3"
+            },
+            "captain_actions": {
+              "rows": 1,
+              "sha256": "e7a99f893b93a401fb4c862b896d15acb68abe829ca3cdfa32962b26bf1acf3d"
+            },
+            "captains": {
+              "rows": 2,
+              "sha256": "57837618de9f33272283ae4a871bdc7299787ebfc258ba18ad96cfb0005a997a"
+            },
+            "dependency_audit": {
+              "rows": 1,
+              "sha256": "cad5fefc15411b5d2bd2cdeeb1b337f6a5a1c4b732cde15bf12fce15684615c4"
+            },
+            "dependency_refresh_jobs": {
+              "rows": 1,
+              "sha256": "4d669afd7459fe603ad8a2f7ba7049ead1d1536b5f62f489ae56a1e16476da5d"
+            },
+            "dispatch_settings": {
+              "rows": 1,
+              "sha256": "f731ed65694c56737356a0118015da6a0f8f29033ca6655f43930c22c21723dc"
+            },
+            "executions": {
+              "rows": 3,
+              "sha256": "ab6b0860b87ea2245d9930fcd9a21daa506cf177ac3e6681d8320ae95be6268b"
+            },
+            "flags": {
+              "rows": 1,
+              "sha256": "ee76413a2ca2a74920c50204311289ca3c425360e6d7000a3b2c95f210621c72"
+            },
+            "github_observations": {
+              "rows": 2,
+              "sha256": "1b56bf296353f3a1490ff075ae32b295ac3de9134d31557711f0f083b697c387"
+            },
+            "issue_scout_decisions": {
+              "rows": 1,
+              "sha256": "e50ff5612497493de28b99ed28e0ce5eeb21add559fdf3bcb4fc8e386fef8564"
+            },
+            "issue_scout_passes": {
+              "rows": 1,
+              "sha256": "8bc590af8b6795f891638de50d1093a7ba961479ee306ab6793aad604e11a6bd"
+            },
+            "issue_scout_settings": {
+              "rows": 1,
+              "sha256": "2c5baa58823555028e55226b329e01b1d0a627951e76459a3eec55e1c5c4909b"
+            },
+            "issue_sources": {
+              "rows": 1,
+              "sha256": "d4659928784a6d95061974b6f12ab8b8b45b9240bc6575ac7ae6794ca201319b"
+            },
+            "item_titles": {
+              "rows": 2,
+              "sha256": "ff58bd72d6e8c5efc012b780f5833840b64c3da3b1916d96023fe75cefa3479f"
+            },
+            "local_check_results": {
+              "rows": 1,
+              "sha256": "b75f9d235924f47aa18509a31f6a0bb63482b0209d3d25a6a2464ba18d916214"
+            },
+            "operator_change": {
+              "rows": 1,
+              "sha256": "f2ff709f34badd291ffe64ee4a961adf2e1a0e23c7842d109e0bc364a700957b"
+            },
+            "operator_pr": {
+              "rows": 2,
+              "sha256": "f631eb4e157321dc8ad9af5378234927dc254cd4bf63a8ce614f422a52dd6195"
+            },
+            "operator_progress": {
+              "rows": 3,
+              "sha256": "82fe0c973ceb926642e0f34b2ef9f149d264ad770b332b867643c4309db231f8"
+            },
+            "reconciler_heartbeats": {
+              "rows": 1,
+              "sha256": "70679d174a7b03028f378fc198ebc6a45f349c7a3d981c6fab8f85cd4e8f71d5"
+            },
+            "report_drafts": {
+              "rows": 1,
+              "sha256": "2dc8ed5b09e635a56f4e75440e1f98199f54fc7da40ede418dc67d70eb630538"
+            },
+            "report_finalizations": {
+              "rows": 1,
+              "sha256": "1404432a1aff0cd31ce7ca8892704d3b5d658b6a1e4e63a7200014fb37d7d05d"
+            },
+            "reports": {
+              "rows": 1,
+              "sha256": "75afc76746b14e4460a91bbd3d93e26020ea72c285dad7edbd48ff8a0850cf05"
+            },
+            "repositories": {
+              "rows": 1,
+              "sha256": "cc7d23b9b6c9bc5944a7e6251eddf7b666a4a5227674b00b7ae29d7ca1bb7a1b"
+            },
+            "request_receipts": {
+              "rows": 16,
+              "sha256": "3641642b04f8db292f35818e8723a035f5c7f7292c2ee0c6c31fe48f71eb032c"
+            },
+            "session_archives": {
+              "rows": 2,
+              "sha256": "2f5e856727bd98ea8565ff2ae446a8052f2f22cc579e5864bc460d16732296f4"
+            },
+            "transition_history": {
+              "rows": 3,
+              "sha256": "7427e8fa95ad370aa2fce87a1fcee70194330c7a10edc13cab29e1e0e58701ff"
+            },
+            "work_dependencies": {
+              "rows": 1,
+              "sha256": "e8fa1e4224e4901b2d784447732c440d04d86ca2ea063e12c97eac2560fa6163"
+            },
+            "work_items": {
+              "rows": 3,
+              "sha256": "f2af5780095bcde5a1043ad2849f06fd4a624d2527f87a66d04d421d73481cc0"
+            },
+            "writer_usage": {
+              "rows": 1,
+              "sha256": "aa96786abea807262af7e111b17d01ea95edeaff582bcb92bf6a81c23ebac59b"
+            },
+            "writers": {
+              "rows": 2,
+              "sha256": "db2c438cf8986e98cb6eafd0af2d5ca8f8eb649e76a0f53757d13c5c1193b134"
+            }
+          },
+          "tool_revision": "synthetic-tool-head",
+          "verified": true
+        },
+        "original_sqlite_bytes_unchanged": true,
+        "post_import_receipt_restored": true
+      },
+      "working_tree_sha256": "f577bb792b24eb0af6ceee1d6cb2d3362ba13af4dc8f06733edeab48c0256504"
+    },
+    "head": "4a4dcc8c5487dee3a89f11e9041c09463989c35e",
+    "jobs_passed": 15,
+    "later_head_policy": "Snapshot records these exact revisions. Any later final head still requires fresh green CI and independent exact-head approval.",
+    "required_safety_coverage": {
+      "test_bootstrap": {
+        "by_os": {
+          "macos": {
+            "manifest_sha256": "a8c3e176bf81b66bd47bf09478b6a98a6ec16ba952119086f4d6b3237047fc78",
+            "passed": 2
+          },
+          "ubuntu": {
+            "manifest_sha256": "a8c3e176bf81b66bd47bf09478b6a98a6ec16ba952119086f4d6b3237047fc78",
+            "passed": 2
+          },
+          "windows": {
+            "manifest_sha256": "a8c3e176bf81b66bd47bf09478b6a98a6ec16ba952119086f4d6b3237047fc78",
+            "passed": 2
+          }
+        },
+        "ids": [
+          "test_bootstrap.BootstrapTest.test_bootstrap_refuses_foreign_old_and_future_databases",
+          "test_bootstrap.BootstrapTest.test_http_restart_backup_and_restore"
+        ],
+        "required": true,
+        "sha256": "a8c3e176bf81b66bd47bf09478b6a98a6ec16ba952119086f4d6b3237047fc78"
+      },
+      "test_dispatch": {
+        "by_os": {
+          "macos": {
+            "manifest_sha256": "1d9514fcbc7e413e3dc1b43874be49950d48d9902ee94af361ca1fc34b672922",
+            "passed": 3
+          },
+          "ubuntu": {
+            "manifest_sha256": "1d9514fcbc7e413e3dc1b43874be49950d48d9902ee94af361ca1fc34b672922",
+            "passed": 3
+          },
+          "windows": {
+            "manifest_sha256": "1d9514fcbc7e413e3dc1b43874be49950d48d9902ee94af361ca1fc34b672922",
+            "passed": 3
+          }
+        },
+        "ids": [
+          "test_dispatch.DispatchTest.test_capacity_is_owner_controlled_validated_and_persistent",
+          "test_dispatch.DispatchTest.test_settings_method_not_allowed_lists_read_and_write",
+          "test_dispatch.DispatchTest.test_unpinned_intake_has_a_visible_direct_wait_and_is_launchable"
+        ],
+        "required": true,
+        "sha256": "1d9514fcbc7e413e3dc1b43874be49950d48d9902ee94af361ca1fc34b672922"
+      },
+      "test_reconciler": {
+        "by_os": {
+          "macos": {
+            "manifest_sha256": "1683659c4c9d7663844162b0d8bbbf63cafc151ec878584096bcc86f0fb11aab",
+            "passed": 33
+          },
+          "ubuntu": {
+            "manifest_sha256": "1683659c4c9d7663844162b0d8bbbf63cafc151ec878584096bcc86f0fb11aab",
+            "passed": 33
+          },
+          "windows": {
+            "manifest_sha256": "1683659c4c9d7663844162b0d8bbbf63cafc151ec878584096bcc86f0fb11aab",
+            "passed": 33
+          }
+        },
+        "ids": [
+          "test_reconciler.APITest.test_a_dropped_connection_is_an_api_error",
+          "test_reconciler.ClosedReadyReconcilerTest.test_pass_uses_execution_pages_for_report_target_branch_and_draft_mode",
+          "test_reconciler.ClosedReadyReconcilerTest.test_real_operator_summary_advances_a_merged_ready_execution_to_checked_in",
+          "test_reconciler.ClosedReadyReconcilerTest.test_registered_primary_nondefault_head_replaces_historical_observation",
+          "test_reconciler.ObservationRouteTest.test_an_old_observation_is_flagged_stale",
+          "test_reconciler.ObservationRouteTest.test_blockers_on_a_superseded_head_do_not_outlive_the_recorded_candidate",
+          "test_reconciler.ObservationRouteTest.test_flags_each_reconciler_that_goes_quiet",
+          "test_reconciler.ObservationRouteTest.test_flags_follow_the_latest_observation",
+          "test_reconciler.ObservationRouteTest.test_heartbeat_is_runner_only",
+          "test_reconciler.ObservationRouteTest.test_late_local_checks_never_revive_an_older_snapshot",
+          "test_reconciler.ObservationRouteTest.test_records_each_fact_once_and_shows_it_in_the_timelines",
+          "test_reconciler.ReconcilerPassTest.test_a_checkout_of_another_repository_is_refused",
+          "test_reconciler.ReconcilerPassTest.test_a_merge_into_a_non_deploying_branch_has_no_deployment_signal",
+          "test_reconciler.ReconcilerPassTest.test_a_merge_into_the_target_is_posted_with_how_and_when_it_merged",
+          "test_reconciler.ReconcilerPassTest.test_a_merged_pr_found_by_branch_is_observed_exactly",
+          "test_reconciler.ReconcilerPassTest.test_a_rate_limited_repository_waits_while_others_are_observed",
+          "test_reconciler.ReconcilerPassTest.test_a_second_reconciler_cannot_share_the_state_directory",
+          "test_reconciler.ReconcilerPassTest.test_an_incomplete_github_read_posts_nothing_and_backs_off",
+          "test_reconciler.ReconcilerPassTest.test_an_unpublished_branch_is_checked_against_its_base",
+          "test_reconciler.ReconcilerPassTest.test_check_cleanup_failure_does_not_abort_later_jobs",
+          "test_reconciler.ReconcilerPassTest.test_completed_ready_discovery_keeps_its_filter_across_pages",
+          "test_reconciler.ReconcilerPassTest.test_completed_ready_prs_are_observed_without_deployment_or_local_checks",
+          "test_reconciler.ReconcilerPassTest.test_deployed_and_expired_executions_stop_before_github_or_older_pages",
+          "test_reconciler.ReconcilerPassTest.test_deployment_is_opt_in_and_keeps_observing_checked_in_items",
+          "test_reconciler.ReconcilerPassTest.test_deployment_reads_the_latest_named_check_on_the_merge_commit",
+          "test_reconciler.ReconcilerPassTest.test_draft_only_delivery_needs_no_check_policy_or_review_read",
+          "test_reconciler.ReconcilerPassTest.test_hung_fetch_reports_error_without_posting_and_observes_next_item",
+          "test_reconciler.ReconcilerPassTest.test_invalid_deployment_configuration_is_explicit",
+          "test_reconciler.ReconcilerPassTest.test_local_checks_run_once_per_head_and_report_failures",
+          "test_reconciler.ReconcilerPassTest.test_priority_errors_abort_before_observation",
+          "test_reconciler.ReconcilerPassTest.test_ref_failure_preserves_last_observation_and_other_item_progress",
+          "test_reconciler.ReconcilerPassTest.test_the_owner_hears_about_each_flag_once",
+          "test_reconciler.ReconcilerPassTest.test_unexpected_execution_errors_are_reported_without_aborting_the_pass"
+        ],
+        "required": true,
+        "sha256": "1683659c4c9d7663844162b0d8bbbf63cafc151ec878584096bcc86f0fb11aab"
+      },
+      "test_shift": {
+        "by_os": {
+          "macos": {
+            "manifest_sha256": "85f439dd4ab3169825c5ff530aa770e637affdca30d190f013c64651945dff1b",
+            "passed": 98
+          },
+          "ubuntu": {
+            "manifest_sha256": "85f439dd4ab3169825c5ff530aa770e637affdca30d190f013c64651945dff1b",
+            "passed": 98
+          },
+          "windows": {
+            "manifest_sha256": "85f439dd4ab3169825c5ff530aa770e637affdca30d190f013c64651945dff1b",
+            "passed": 98
+          }
+        },
+        "ids": [
+          "test_shift.CharterTest.test_archive_refreshes_new_registrations_and_reports_missing_ones",
+          "test_shift.CharterTest.test_autonomy_policy_survives_kickoff_wake_and_keeper_handoff",
+          "test_shift.CharterTest.test_charter_is_validated_and_revisioned",
+          "test_shift.CharterTest.test_charter_must_live_outside_checkouts_and_worktrees",
+          "test_shift.CharterTest.test_charter_rejects_unsupported_shift_settings",
+          "test_shift.CharterTest.test_checks_environment_config_requires_non_empty_text_when_present",
+          "test_shift.CharterTest.test_dashboard_link_preserves_configured_endpoint_instead_of_localhost_default",
+          "test_shift.CharterTest.test_delegated_policy_separates_owner_authority_from_message_provenance",
+          "test_shift.CharterTest.test_draft_kickoff_never_instructs_promotion_or_auto_merge",
+          "test_shift.CharterTest.test_intake_delegation_is_explicit_scoped_and_revisioned",
+          "test_shift.CharterTest.test_kickoff_names_the_current_executions_target_not_the_original_request",
+          "test_shift.CharterTest.test_kickoff_preserves_prepared_branch_and_explicit_primary_identity",
+          "test_shift.CharterTest.test_kickoff_quotes_current_task_context_without_changing_authority",
+          "test_shift.CharterTest.test_merge_decision_defines_review_sources_and_visible_wait_without_inventing_a_gate",
+          "test_shift.CharterTest.test_operating_docs_stay_concise_and_history_free",
+          "test_shift.CharterTest.test_ordinary_misses_and_real_owner_decisions_have_distinct_delivery_protocols",
+          "test_shift.CharterTest.test_outage_continuity_preserves_confirmed_capacity_and_explicit_ceilings",
+          "test_shift.CharterTest.test_overdue_guidance_is_in_ordinary_wakes_and_canonical_reinforcement",
+          "test_shift.CharterTest.test_owner_dispatch_prints_once_and_quotes_complete_path_segments",
+          "test_shift.CharterTest.test_prompt_budgets_and_long_lines_do_not_regress",
+          "test_shift.CharterTest.test_ready_publication_retains_writer_before_merge_gates_pass",
+          "test_shift.CharterTest.test_review_projection_refuses_missing_or_stale_charter_revision_before_reserving",
+          "test_shift.CharterTest.test_rotation_is_due_at_24_elapsed_hours_regardless_of_counts_or_queue_stop_prose",
+          "test_shift.CharterTest.test_wake_uses_server_elapsed_age_not_the_client_clock",
+          "test_shift.CharterTest.test_writer_names_put_task_words_before_a_bounded_discovery_marker",
+          "test_shift.CharterTest.test_writer_names_redact_secrets_before_truncating",
+          "test_shift.ShiftArchiveTest.test_archive_check_cannot_bypass_writer_worktree_or_end_state",
+          "test_shift.ShiftArchiveTest.test_archive_remote_lookup_and_fetch_failures_block",
+          "test_shift.ShiftArchiveTest.test_clean_in_progress_rebase_still_blocks_archiving",
+          "test_shift.ShiftArchiveTest.test_completed_archive_accepts_pushed_later_integration_exact_actual_merge_tree",
+          "test_shift.ShiftArchiveTest.test_completed_archive_blocks_dirty_unpushed_and_different_pushed_heads",
+          "test_shift.ShiftArchiveTest.test_completed_archive_fetches_remote_preservation_without_stale_refs",
+          "test_shift.ShiftArchiveTest.test_completed_archive_rechecks_all_preservation_facts_and_exact_local_head",
+          "test_shift.ShiftArchiveTest.test_completed_archive_rechecks_binding_after_preservation",
+          "test_shift.ShiftArchiveTest.test_completed_archive_requires_current_ended_writer_and_delivery",
+          "test_shift.ShiftArchiveTest.test_completed_archive_retains_remote_registration_and_backlink_guards",
+          "test_shift.ShiftArchiveTest.test_completed_merge_tree_still_requires_pushed_history_and_exact_target_merge",
+          "test_shift.ShiftArchiveTest.test_completed_rebase_head_does_not_block_clean_linked_worktree",
+          "test_shift.ShiftArchiveTest.test_completed_registered_nondefault_archive_uses_delivered_identity",
+          "test_shift.ShiftArchiveTest.test_ended_writer_is_discovered_after_item_closes_and_archived_by_creator",
+          "test_shift.ShiftArchiveTest.test_ignored_build_output_does_not_block_archiving",
+          "test_shift.ShiftArchiveTest.test_keeper_archives_its_previous_captain_only_after_clean_handoff",
+          "test_shift.ShiftArchiveTest.test_local_changes_and_unpushed_commits_block_archiving",
+          "test_shift.ShiftArchiveTest.test_missing_remote_branch_cannot_use_stale_tracking_ref",
+          "test_shift.ShiftArchiveTest.test_missing_topic_uses_item_target_branch_not_mapping_default",
+          "test_shift.ShiftArchiveTest.test_never_pushed_local_commit_blocks_then_fresh_base_allows_retry",
+          "test_shift.ShiftArchiveTest.test_other_operation_markers_still_block_clean_worktree",
+          "test_shift.ShiftArchiveTest.test_prompts_assign_creator_cleanup_and_preservation_before_archival",
+          "test_shift.ShiftArchiveTest.test_refused_archive_persists_reason_and_flag_without_retry",
+          "test_shift.ShiftArchiveTest.test_report_only_clean_worktree_without_remote_branch_can_archive",
+          "test_shift.ShiftTest.test_captain_launches_a_replayable_writer_and_counts_wakes",
+          "test_shift.ShiftTest.test_captain_prompt_recovers_task_first_and_renamed_sessions_by_full_nonce",
+          "test_shift.ShiftTest.test_captain_reference_records_host_without_rewriting_legacy_identities",
+          "test_shift.ShiftTest.test_captain_removal_retains_unresolved_bindings_and_open_work",
+          "test_shift.ShiftTest.test_charter_and_heartbeats_do_not_restore_a_stale_limit",
+          "test_shift.ShiftTest.test_cli_prints_the_captain_prompt_and_validates_the_charter",
+          "test_shift.ShiftTest.test_completed_writer_releases_a_place",
+          "test_shift.ShiftTest.test_current_captain_follows_successor_chain_not_parent_or_latest_registration",
+          "test_shift.ShiftTest.test_current_captain_is_not_limited_to_recent_history",
+          "test_shift.ShiftTest.test_current_captain_refuses_missing_ambiguous_and_ending_destinations",
+          "test_shift.ShiftTest.test_delegated_handoff_denies_unconfigured_sources_scope_and_noncurrent_captain",
+          "test_shift.ShiftTest.test_delegated_handoff_queues_once_replays_and_reports_live_state",
+          "test_shift.ShiftTest.test_delegated_intake_cli_uses_existing_owner_endpoint_and_validates_before_writes",
+          "test_shift.ShiftTest.test_failed_readiness_and_missing_registration_are_retried",
+          "test_shift.ShiftTest.test_generated_captain_instructions_isolate_request_authority_gaps",
+          "test_shift.ShiftTest.test_generated_prompts_preserve_off_shift_routing_and_provenance",
+          "test_shift.ShiftTest.test_handoff_marks_ending_and_names_a_findable_successor",
+          "test_shift.ShiftTest.test_handoff_prompts_require_completed_handoff_before_retirement",
+          "test_shift.ShiftTest.test_heartbeat_rereads_elapsed_time_bound_without_resetting_registration_or_telemetry",
+          "test_shift.ShiftTest.test_interrupted_registration_reply_replays_the_pending_reservation",
+          "test_shift.ShiftTest.test_keeper_preserves_accountability_and_adoption_without_replacing_live_work",
+          "test_shift.ShiftTest.test_launch_kickoff_names_the_repository_checks_environment_or_its_absence",
+          "test_shift.ShiftTest.test_launch_projects_current_review_requirement_without_captain_notes_or_permissions",
+          "test_shift.ShiftTest.test_legacy_resolution_does_not_accept_unknown_or_malformed_references",
+          "test_shift.ShiftTest.test_native_compaction_counter_is_optional_cumulative_and_independent_of_wakes",
+          "test_shift.ShiftTest.test_native_creation_before_confirmation_recovers_the_same_full_nonce_at_capacity",
+          "test_shift.ShiftTest.test_new_host_reference_does_not_reuse_an_ended_legacy_captain",
+          "test_shift.ShiftTest.test_normal_intake_enters_real_captain_discovery_without_named_charter_ids",
+          "test_shift.ShiftTest.test_outage_and_lost_heartbeat_reply_resume_same_stale_captain_and_writer",
+          "test_shift.ShiftTest.test_outage_policy_reaches_wakes_handoffs_keeper_and_retained_routing",
+          "test_shift.ShiftTest.test_owner_removes_only_verified_non_live_captain_registration",
+          "test_shift.ShiftTest.test_owner_resolves_legacy_bare_identity_without_rewriting_registration",
+          "test_shift.ShiftTest.test_pickup_prioritizes_later_urgent_intake_and_preserves_fifo_within_priority",
+          "test_shift.ShiftTest.test_pickup_reasons_preserve_pause_dependencies_capacity_and_lane_holds",
+          "test_shift.ShiftTest.test_pickup_reports_mapping_and_persistent_runtime_trust_blocks",
+          "test_shift.ShiftTest.test_pickup_scope_expires_with_authority_and_never_guesses_a_changed_charter",
+          "test_shift.ShiftTest.test_prompts_keep_checkpoints_and_degradation_independent_of_compaction_telemetry",
+          "test_shift.ShiftTest.test_refused_launch_leaves_the_live_credential_untouched",
+          "test_shift.ShiftTest.test_removal_preserves_historical_handoff_and_archive_safeguards",
+          "test_shift.ShiftTest.test_removal_receipts_cover_native_outcomes_and_preserve_historical_ownership",
+          "test_shift.ShiftTest.test_replacement_at_writer_cap_releases_only_the_replaced_writer",
+          "test_shift.ShiftTest.test_retirement_prompt_preserves_title_and_makes_retries_idempotent",
+          "test_shift.ShiftTest.test_retirement_prompt_protects_incoming_and_unrelated_sessions",
+          "test_shift.ShiftTest.test_unmapped_replacement_preserves_writer_and_capacity",
+          "test_shift.ShiftTest.test_wake_fails_without_consuming_reinforcement_when_prerequisites_fail",
+          "test_shift.ShiftTest.test_wake_reads_captain_once_and_reuses_successful_readiness_probes",
+          "test_shift.ShiftTest.test_wake_reinforces_at_90_minutes_until_acknowledged_and_coalesces_missed_intervals",
+          "test_shift.ShiftTest.test_writer_cap_counts_intents_and_confirmed_writers_across_captains"
+        ],
+        "required": true,
+        "sha256": "85f439dd4ab3169825c5ff530aa770e637affdca30d190f013c64651945dff1b"
+      },
+      "test_writers": {
+        "by_os": {
+          "macos": {
+            "manifest_sha256": "3e5026047c83fc2a64557e8de124377a4a21ada49b4e5d4dabf30b380163eddc",
+            "passed": 65
+          },
+          "ubuntu": {
+            "manifest_sha256": "3e5026047c83fc2a64557e8de124377a4a21ada49b4e5d4dabf30b380163eddc",
+            "passed": 65
+          },
+          "windows": {
+            "manifest_sha256": "3e5026047c83fc2a64557e8de124377a4a21ada49b4e5d4dabf30b380163eddc",
+            "passed": 65
+          }
+        },
+        "ids": [
+          "test_writers.WriterTest.test_a_draft_push_after_self_review_is_reviewed_before_delivery",
+          "test_writers.WriterTest.test_a_pr_into_another_base_never_delivers",
+          "test_writers.WriterTest.test_a_rerun_is_delivered_only_by_the_pr_its_writer_published",
+          "test_writers.WriterTest.test_a_verified_delivery_merge_wins_over_a_pending_stop",
+          "test_writers.WriterTest.test_attempt_free_question_cannot_bypass_attempt_stage_version_or_stop_fences",
+          "test_writers.WriterTest.test_capacity_cli_fences_the_reviewed_head_at_publication_handoff",
+          "test_writers.WriterTest.test_captain_sessions_actions_handoff_and_reconciler_retirement",
+          "test_writers.WriterTest.test_closed_pr_asks_the_owner",
+          "test_writers.WriterTest.test_compaction_counter_validation_and_omitted_telemetry",
+          "test_writers.WriterTest.test_completed_ready_merge_advances_once_and_releases_check_in_dependency",
+          "test_writers.WriterTest.test_completed_ready_rejects_other_pr_and_ignores_unverified_merges",
+          "test_writers.WriterTest.test_concurrent_registrations_without_charter_limits_do_not_overfill",
+          "test_writers.WriterTest.test_delivery_criteria_steering_is_owner_versioned_audited_and_preserves_writer",
+          "test_writers.WriterTest.test_delivery_criteria_steering_refuses_mixed_active_stopping_and_terminal_work",
+          "test_writers.WriterTest.test_delivery_hard_contract_question_is_visible_and_owner_reply_resumes_same_writer",
+          "test_writers.WriterTest.test_delivery_input_wait_cancel_and_failure_retain_writer_until_stop_or_verified_merge",
+          "test_writers.WriterTest.test_delivery_observation_does_not_end_a_writer_with_unpublished_rework",
+          "test_writers.WriterTest.test_delivery_rework_waits_retains_total_and_has_priority_over_new_builds",
+          "test_writers.WriterTest.test_delivery_stop_waits_for_the_registered_writer_without_an_attempt",
+          "test_writers.WriterTest.test_delivery_target_steering_records_actor_and_completed_ready_requires_rerun",
+          "test_writers.WriterTest.test_deployment_observations_refresh_flags_without_reopening_delivery",
+          "test_writers.WriterTest.test_draft_intake_survives_rerun",
+          "test_writers.WriterTest.test_draft_publication_verifies_github_without_releasing_ready_dependencies",
+          "test_writers.WriterTest.test_failed_and_cancelled_writers_release_capacity",
+          "test_writers.WriterTest.test_five_building_ten_total_and_publication_handoff",
+          "test_writers.WriterTest.test_held_action_requires_reason_and_appears_as_board_and_item_wait",
+          "test_writers.WriterTest.test_initial_five_counts_sessions_not_unassigned_queued_items",
+          "test_writers.WriterTest.test_long_queue_new_writer_has_fresh_active_and_stage_age_without_overdue_warning",
+          "test_writers.WriterTest.test_lost_result_reply_reconciles_accepted_attempt_without_replaying_next_stage",
+          "test_writers.WriterTest.test_lowering_building_preserves_allocations_and_raising_wakes_rework",
+          "test_writers.WriterTest.test_merge_before_deferred_publication_result_reconciles_without_a_new_writer",
+          "test_writers.WriterTest.test_merge_is_authoritative_during_building_or_mismatched_publication_handoff",
+          "test_writers.WriterTest.test_new_inventory_metadata_supersedes_an_older_captains_name_only_report",
+          "test_writers.WriterTest.test_nondefault_primary_preserves_target_and_merge_evidence_guards",
+          "test_writers.WriterTest.test_nondefault_primary_requires_registration_and_current_handoff_head",
+          "test_writers.WriterTest.test_ordinary_missed_target_records_matched_evidence_and_delivers_after_budget",
+          "test_writers.WriterTest.test_overdue_age_survives_progress_stages_replacement_but_not_completion_or_rerun",
+          "test_writers.WriterTest.test_overdue_delivery_surfaces_known_blocker_actor_and_trigger_through_existing_reads",
+          "test_writers.WriterTest.test_pause_replacement_ownership_and_withdrawal",
+          "test_writers.WriterTest.test_queued_binding_survives_steering_and_resumes_its_writer",
+          "test_writers.WriterTest.test_queued_target_steering_preserves_output_type_and_versions",
+          "test_writers.WriterTest.test_queued_writer_history_is_not_an_active_writer_or_a_replacement_session",
+          "test_writers.WriterTest.test_raising_and_lowering_share_one_workspace_budget",
+          "test_writers.WriterTest.test_ready_head_unblocks_dependents_and_closes_a_ready_target",
+          "test_writers.WriterTest.test_recovered_self_review_cannot_claim_without_building",
+          "test_writers.WriterTest.test_registered_nondefault_primary_delivers_rerun_without_reusing_history",
+          "test_writers.WriterTest.test_replacement_transfers_waiting_rework_and_revokes_old_writer",
+          "test_writers.WriterTest.test_report_finalization_ends_the_writer",
+          "test_writers.WriterTest.test_result_receipt_fingerprints_complete_validated_body_and_writer",
+          "test_writers.WriterTest.test_rework_priority_is_fifo_and_ineligible_requests_do_not_starve_intake",
+          "test_writers.WriterTest.test_rework_reacquisition_is_atomic_with_competing_admissions",
+          "test_writers.WriterTest.test_simultaneous_new_builds_obey_five_with_spare_total",
+          "test_writers.WriterTest.test_steered_check_in_waits_for_required_checks_and_records_the_merge",
+          "test_writers.WriterTest.test_stopped_delivery_rework_releases_only_its_own_allocation",
+          "test_writers.WriterTest.test_task_first_inventory_uses_full_nonce_not_duplicate_titles",
+          "test_writers.WriterTest.test_unconfirmed_launch_wait_is_visible_without_claiming_native_execution",
+          "test_writers.WriterTest.test_withdrawal_clears_superseded_handoff_and_recovers_delivery",
+          "test_writers.WriterTest.test_withdrawing_a_stopped_writer_confirms_a_pending_owner_stop",
+          "test_writers.WriterTest.test_work_cli_pins_the_attempt_and_asks_a_question",
+          "test_writers.WriterTest.test_work_transport_failure_is_not_an_authorization_or_stop_response",
+          "test_writers.WriterTest.test_writer_claims_a_named_item_and_carries_it_through_every_stage",
+          "test_writers.WriterTest.test_writer_context_defaults_empty_and_preserves_item_execution_fences",
+          "test_writers.WriterTest.test_writer_publishes_and_any_merge_delivers",
+          "test_writers.WriterTest.test_writer_replies_are_isolated_by_item_and_execution",
+          "test_writers.WriterTest.test_writer_status_recovers_current_context_with_existing_cli_shape"
+        ],
+        "required": true,
+        "sha256": "3e5026047c83fc2a64557e8de124377a4a21ada49b4e5d4dabf30b380163eddc"
+      }
+    },
+    "run_id": 46857244154,
+    "tree_equality_verified": true,
+    "url": "https://github.com/caltseng/phalanx/actions/runs/46857244154"
+  },
   "date_utc": "2026-12-02",
   "deferred": [
     "Cloud Run/Cloud SQL deployment",
@@ -3844,7 +5181,7 @@
     "test": "test_postgres_admin.PostgresOfflineAdminTest.test_http_receipts_original_sqlite_and_evolved_postgres_restore"
   },
   "image_sources": {
-    "api": "Non-root scratch Linux/amd64; actual content-addressed image/tool identity retained by final container CI",
+    "api": "sha256:45ccbd1cd2aa7aa236ddf18dbc8aeed359a3ff55689c136da74f63feefadfd64",
     "builder": "golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34",
     "postgres": "postgres:17-bookworm@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7"
   },
@@ -3853,6 +5190,7 @@
     "delivery": "Acceptance snapshot is not a merge receipt; actual delivery is recorded by the execution and linked PR",
     "execution_id": "2680431e2e554c0faa813495eaf93c0d",
     "item_id": "8143b5349ee34847aa831a456cfafaf1",
+    "pr_url": "https://github.com/caltseng/phalanx/pull/380",
     "publication_mode": "ready",
     "target": "checked_in"
   },
@@ -4104,5 +5442,14 @@
     "scribe_shell_status": 200,
     "server_sha256": "e3ebe0a89906b7c0cf52ab0af126498cbe292c1499f677bb1e6eecb63cec0be7",
     "source": "1702281ef50cdceae117935523b4840759d350fd"
+  },
+  "test_selection": {
+    "captain_recovery_safety": "Required, not optional: complete exact manifests for shift/writers/reconciler (and dispatch/bootstrap) matched passing CI IDs separately on all three supported OSes",
+    "changed_http_module": "All 14 HTTP/harness tests ran in both 15-test PG suites; offline-admin recovery is the fifteenth test",
+    "container": "Changed acceptance module ran in mandatory real Linux Docker job",
+    "full_local_suite_rule": "Not triggered: no shared fixtures, dependency manifests or CI workflow changed. All current-head mandatory jobs and required module coverage still gate merge.",
+    "local_shift": "Initial full local run timed out at900s. Wrong-source direct diagnostic was stopped. Corrected worktree direct rerun made passing progress but was stopped before completion; neither partial result is counted as a full pass.",
+    "native": "Entire PostgreSQL/admin packages ran on real owned PG17; final CI also tests all native packages on three OSes",
+    "platform_specific_admin_tests": "The complete Windows admin9/Scribe12 local modules passed. Existing OS-specific admin skips on other OSes are not counted as passes or substitutes for required core safety coverage."
   }
 }
