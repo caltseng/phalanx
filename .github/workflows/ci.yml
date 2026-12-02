@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+env:
+  GOTOOLCHAIN: local
+  GOENV: "off"
+  CGO_ENABLED: "0"
+
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -77,10 +82,6 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest, macos-latest]
-    env:
-      GOTOOLCHAIN: local
-      GOENV: "off"
-      CGO_ENABLED: "0"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -89,6 +90,7 @@ jobs:
       - uses: ./.github/actions/setup-ci
         with:
           install-client: "false"
+          build-server: ${{ runner.os == 'Windows' }}
 
       - name: Check the pinned foundation (with races on Unix)
         shell: bash
@@ -122,10 +124,6 @@ jobs:
     needs: go-foundation
     runs-on: windows-latest
     timeout-minutes: 30
-    env:
-      GOTOOLCHAIN: local
-      GOENV: "off"
-      CGO_ENABLED: "0"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -187,6 +185,8 @@ jobs:
           persist-credentials: false
 
       - uses: ./.github/actions/setup-ci
+        with:
+          build-server: "false"
 
       - name: Exercise read-only PID 1, idle work, termination and replacement
         env:
@@ -213,6 +213,8 @@ jobs:
           persist-credentials: false
 
       - uses: ./.github/actions/setup-ci
+        with:
+          build-server: "false"
 
       - name: Require PostgreSQL 17 tools
         shell: bash
@@ -236,10 +238,6 @@ jobs:
           /usr/lib/postgresql/17/bin/postgres --version
 
       - name: Run real native and two-process HTTP acceptance on an owned cluster
-        env:
-          GOTOOLCHAIN: local
-          GOENV: "off"
-          CGO_ENABLED: "0"
         run: >-
           python tests/postgres_acceptance.py
           --pg-bin /usr/lib/postgresql/17/bin
@@ -260,12 +258,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Require every test shard and native safety check to pass
-        if: needs.test.result != 'success' || needs.envelope.result != 'success' || needs.go-foundation.result != 'success' || needs.go-runtime-safety.result != 'success' || needs.container-lifecycle.result != 'success' || needs.postgres.result != 'success'
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
+        env:
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          echo "::error::Test shards finished with result: ${{ needs.test.result }}"
-          echo "::error::Envelope probe finished with result: ${{ needs.envelope.result }}"
-          echo "::error::Go foundation finished with result: ${{ needs.go-foundation.result }}"
-          echo "::error::Go runtime safety finished with result: ${{ needs.go-runtime-safety.result }}"
-          echo "::error::PostgreSQL acceptance finished with result: ${{ needs.postgres.result }}"
-          echo "::error::Container lifecycle finished with result: ${{ needs.container-lifecycle.result }}"
+          echo "::error::A required job did not succeed"
+          echo "$NEEDS"
           exit 1
