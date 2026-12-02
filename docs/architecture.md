@@ -13,6 +13,13 @@ numbered slots, runner-only PR executors and client SQLite journals are retired.
 Historical decisions and pilot
 results referring to them are not instructions for a second execution path.
 
+The [PostgreSQL conversion plan](postgresql-conversion.md) and its
+[dependency-linked intake manifest](postgresql-work-items.json) define the
+owner-selected next storage direction: preserved local SQLite plus local
+PostgreSQL and eventual Cloud Run/Cloud SQL compatibility. They are unimplemented
+work definitions, not a change to the shipped storage/runtime described below,
+live-adoption evidence or permission to provision hosting.
+
 The [native Go server](../server/README.md) implements the public
 HTTP/application/schema26 SQLite families with native Go regression vectors.
 Its [versioned entrypoint and existing launch adapter](go-server-release.md) are the
