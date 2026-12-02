@@ -11,7 +11,21 @@ import (
 	"time"
 
 	"github.com/caltseng/phalanx/server/internal/storage"
+	"github.com/jackc/pgx/v5/pgconn"
 )
+
+func TestTransactionErrorTranslationPreservesCommitOutcome(t *testing.T) {
+	raw := &pgconn.PgError{Code: "57014", Message: "private statement detail"}
+	var failure *storage.Failure
+	if err := storageError(raw); !errors.As(err, &failure) || failure.Name != "POSTGRES_57014" ||
+		strings.Contains(err.Error(), raw.Message) {
+		t.Fatal("raw transaction failure escaped classification or redaction", err)
+	}
+	unknown := &storage.UnknownCommit{Backend: "PostgreSQL", Cause: raw}
+	if err := storageError(unknown); err != unknown {
+		t.Fatal("commit uncertainty was replaced with a known failure", err)
+	}
+}
 
 func TestRealPostgresContentionClassificationAndRecovery(t *testing.T) {
 	db, dsn := fixture(t)

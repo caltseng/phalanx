@@ -250,5 +250,8 @@ func storageError(err error) error {
 	if err == sql.ErrNoRows {
 		return storage.ErrNotFound
 	}
+	if _, ok := err.(*pgconn.PgError); ok {
+		return sqlError("PostgreSQL transaction", err)
+	}
 	return err
 }
