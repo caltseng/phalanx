@@ -14,11 +14,15 @@ import socket
 import subprocess
 import time
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPOSE = Path(__file__).with_name("compose.yaml")
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, request, response, code, message, headers, new_url):
+        return None
 
 
 class Harness:
@@ -37,6 +41,7 @@ class Harness:
             "compose", "--profile", "*", "--project-name", self.settings["project"],
             "--env-file", str(self.state / "compose.env"), "-f", str(COMPOSE)]
         self.url = "http://127.0.0.1:" + str(self.settings["api_port"])
+        self.http = build_opener(ProxyHandler({}), NoRedirect())
         self.tokens = dict(line.split("=", 1) for line in
                            (self.state / "compose.env").read_text().splitlines())
 
@@ -161,7 +166,7 @@ class Harness:
         request = Request(self.url + route, headers=selected,
                           data=None if body is None else json.dumps(body).encode())
         try:
-            response = urlopen(request, timeout=15)
+            response = self.http.open(request, timeout=15)
         except HTTPError as error:
             response = error
         with response:

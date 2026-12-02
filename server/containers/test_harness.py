@@ -1,7 +1,9 @@
 import os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import socket
 import subprocess
+from threading import Thread
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -10,6 +12,32 @@ from harness import Harness, ROOT
 
 
 class HarnessSafetyTest(unittest.TestCase):
+    def test_loopback_http_never_uses_ambient_proxies_or_follows_redirects(self):
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(302 if self.path == "/redirect" else 200)
+                self.send_header("Location", "http://redirect.invalid/must-not-follow")
+                self.end_headers()
+                self.wfile.write(b'{"status":"ok"}')
+
+            def log_message(self, *_):
+                pass
+
+        with TemporaryDirectory() as temporary, ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+            worker = Thread(target=server.serve_forever)
+            worker.start()
+            try:
+                with patch.object(Harness, "free_ports"), patch.dict(os.environ, {
+                        "HTTP_PROXY": "http://proxy.invalid:9", "NO_PROXY": ""}), patch(
+                        "urllib.request.proxy_bypass", return_value=False):
+                    h = Harness.create(Path(temporary) / "private", server.server_port, 15433,
+                                       "unix:///var/run/docker.sock")
+                    self.assertEqual(h.request("/health", token=False), (200, b'{"status":"ok"}'))
+                    self.assertEqual(h.request("/redirect", token=False)[0], 302)
+            finally:
+                server.shutdown()
+                worker.join(timeout=5)
+
     def test_explicit_private_configuration_never_inherits_host_identity(self):
         with TemporaryDirectory() as temporary, patch.object(Harness, "free_ports"), patch.dict(os.environ, {
                 "PHALANX_OWNER_TOKEN": "unrelated-host-token",
