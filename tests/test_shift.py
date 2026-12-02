@@ -393,7 +393,8 @@ class CharterTest(unittest.TestCase):
 
     def test_operating_docs_stay_concise_and_history_free(self):
         root = Path(__file__).resolve().parents[1]
-        for name, limit in (("writer-operations.md", 2300), ("deployment.md", 1800)):
+        for name, limit in (("writer-operations.md", 2300), ("deployment.md", 1800),
+                            ("direct-path.md", 5000)):
             with self.subTest(document=name):
                 text = (root / "docs" / name).read_text(encoding="utf-8")
                 self.assertLessEqual(len(text.split()), limit)
