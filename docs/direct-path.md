@@ -100,6 +100,7 @@ Other-author issues appear in Scribe **Needs you** with source link, author and 
 reason. Approve or decline there, or with owner
 `POST /v1/issue-scout/issues/<repository-id>/<number>/decision` and
 `{"expected_fingerprint":"<current fingerprint>","decision":"approved"}` (or `"declined"`).
+Declines persist across edits and reopening; approved issues later closed are skipped.
 
 Scribe and `shift status` show configuration, due/running state, cursor, last completion,
 failure/retry and per-outcome counts, in browser local time. Due time is eligibility, not a
