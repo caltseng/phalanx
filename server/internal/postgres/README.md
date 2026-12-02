@@ -97,9 +97,10 @@ callback runs once, under READ COMMITTED after this transaction lock; it is
 never blindly retried. Pool admission and lock/deadlock/serialization contention
 use the existing retryable 503/`Retry-After: 1` contract. A lost COMMIT
 acknowledgement is explicitly unknown, not contention or success: reconcile
-the original receipt/current state. `connection.go` only numbers placeholders
-and binds bytea/0-or-1 parameters; each typed repository file contains
-PostgreSQL SQL, not a runtime SQLite-to-PostgreSQL query emulator.
+the original receipt/current state. The shared `../sqlstore` query layer numbers
+placeholders, binds bytea/0-or-1 parameters and translates driver errors at the
+query/scan boundary. Both backends use the same typed transaction methods with
+explicit dialect fragments, not a runtime SQLite-to-PostgreSQL query emulator.
 
 The **admin owner** owns the database/schema/tables/functions. It needs ordinary
 database CREATE/schema ownership, not superuser. The operator separately creates
@@ -250,8 +251,10 @@ progress invalidation, constraints, large incompressible indexed strings,
 forced hash collisions/concurrent/stale-snapshot uniqueness and nonsuperuser
 admin/runtime separation. Backend termination verifies server-side rollback
 and waits for the terminated session's cleanup before retrying initialization.
-PG-03 also runs a populated SQLite/PostgreSQL parity audit of every `storage.Tx`
-operation; bounded physical-pool/health exhaustion and recovery; schema/write
+The shared query layer has focused storage-contract tests on SQLite and real
+PostgreSQL for callback-visible failures, optional lookups, lossless strings,
+numeric identity and timeline evidence. Runtime tests cover bounded
+physical-pool/health exhaustion and recovery; schema/write
 admission, repeatable snapshots, lost COMMIT acknowledgement and terminated
 backend reconciliation; panic cleanup; next-transaction compatibility; and
 peer-safe dependency startup/half-batch recovery. Migration 2 appends the

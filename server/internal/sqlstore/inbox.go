@@ -1,4 +1,4 @@
-package postgres
+package sqlstore
 
 import (
 	"encoding/json"
@@ -7,13 +7,11 @@ import (
 	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
-func (tx *Tx) Inbox(limit int, afterTime, afterID string) (value0 []storage.InboxEntry, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) Inbox(limit int, afterTime, afterID string) ([]storage.InboxEntry, error) {
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT queued.item_id, queued.id, queued.stage, queued.version,
 		queued.updated_at, queued.state_json, history.details_json FROM (
 		SELECT id, item_id, stage, version, updated_at, state_json
-		FROM executions WHERE status=bytes('waiting_for_input') AND (updated_at,id)>(?,?)
+		FROM executions WHERE status=`+tx.text("waiting_for_input")+` AND (updated_at,id)>(?,?)
 		ORDER BY updated_at,id LIMIT ?) AS queued
 		JOIN transition_history AS history ON history.execution_id=queued.id AND history.version=queued.version
 		ORDER BY queued.updated_at, queued.id`, afterTime, afterID, limit)

@@ -1,4 +1,4 @@
-package postgres
+package sqlstore
 
 import (
 	"github.com/caltseng/phalanx/server/internal/storage"
@@ -13,9 +13,7 @@ func scanFlag(row scanner) (storage.FlagRecord, error) {
 
 const flagColumns = "kind,item_id,execution_id,captain_id,reason,recovery,notify_owner,first_seen,updated_at"
 
-func (tx *Tx) StoredFlags(executionID string) (value0 []storage.FlagRecord, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) StoredFlags(executionID string) ([]storage.FlagRecord, error) {
 	query, parameters := "SELECT "+flagColumns+" FROM flags", []any{}
 	if executionID != "" {
 		query += " WHERE execution_id=?"
@@ -37,9 +35,7 @@ func (tx *Tx) StoredFlags(executionID string) (value0 []storage.FlagRecord, stor
 	return result, rows.Err()
 }
 
-func (tx *Tx) RaiseFlag(row storage.FlagRecord) (value0 storage.FlagRecord, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) RaiseFlag(row storage.FlagRecord) (storage.FlagRecord, error) {
 	_, err := tx.conn.ExecContext(tx.ctx, `INSERT INTO flags (kind,item_id,execution_id,captain_id,reason,recovery,notify_owner,first_seen,updated_at) VALUES (?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(kind,item_id,execution_id,captain_id) DO UPDATE SET reason=excluded.reason,recovery=excluded.recovery,
 		notify_owner=excluded.notify_owner,updated_at=excluded.updated_at`, row.Kind, row.ItemID, row.ExecutionID,
@@ -52,9 +48,7 @@ func (tx *Tx) RaiseFlag(row storage.FlagRecord) (value0 storage.FlagRecord, stor
 		row.Kind, row.ItemID, row.ExecutionID, row.CaptainID))
 }
 
-func (tx *Tx) ClearFlag(kind, itemID, executionID, captainID string) (value0 bool, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) ClearFlag(kind, itemID, executionID, captainID string) (bool, error) {
 	result, err := tx.conn.ExecContext(tx.ctx, "DELETE FROM flags WHERE kind=? AND item_id=? AND execution_id=? AND captain_id=?",
 		kind, itemID, executionID, captainID)
 	if err != nil {
@@ -64,13 +58,11 @@ func (tx *Tx) ClearFlag(kind, itemID, executionID, captainID string) (value0 boo
 	return count > 0, err
 }
 
-func (tx *Tx) FlagWriters(executionID string) (value0 []storage.FlagWriter, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) FlagWriters(executionID string) ([]storage.FlagWriter, error) {
 	query := `SELECT w.id,w.execution_id,w.item_id,w.captain_id,w.runtime,w.nonce,w.state,w.session_id,w.created_at,
 		w.confirmed_at,w.state_reported_at,w.last_progress_at,w.progress_note,w.building,w.building_requested_at,p.last_advanced_at
 		FROM writers w JOIN executions e ON e.id=w.execution_id JOIN operator_progress p ON p.execution_id=w.execution_id
-		WHERE w.ended_at IS NULL AND e.status NOT IN ` + terminalStatusesSQL
+		WHERE w.ended_at IS NULL AND e.status NOT IN ` + tx.terminalStatuses()
 	parameters := []any{}
 	if executionID != "" {
 		query += " AND e.id=?"
@@ -94,11 +86,9 @@ func (tx *Tx) FlagWriters(executionID string) (value0 []storage.FlagWriter, stor
 	return result, rows.Err()
 }
 
-func (tx *Tx) OverdueQueue(cutoffMS int64) (value0 []storage.QueueProjection, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) OverdueQueue(cutoffMS int64) ([]storage.QueueProjection, error) {
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT e.id,e.item_id,e.queue_repository,e.stage,e.state_json,
-		e.ready_since,e.retry_at,e.dependency_wait_json FROM executions e WHERE e.status=bytes('queued')
+		e.ready_since,e.retry_at,e.dependency_wait_json FROM executions e WHERE e.status=`+tx.text("queued")+`
 		AND e.ready_since<=? AND e.dependency_wait_json IS NULL
 		AND NOT EXISTS(SELECT 1 FROM writers WHERE execution_id=e.id AND ended_at IS NULL)
 		ORDER BY e.ready_since,e.id`, cutoffMS)
@@ -118,15 +108,13 @@ func (tx *Tx) OverdueQueue(cutoffMS int64) (value0 []storage.QueueProjection, st
 	return result, rows.Err()
 }
 
-func (tx *Tx) ActiveCaptainHolds(cutoff string) (value0 []storage.CaptainHold, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) ActiveCaptainHolds(cutoff string) ([]storage.CaptainHold, error) {
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT action.execution_id,action.captain_id,action.reason
 		FROM captain_actions AS action JOIN executions AS execution ON execution.id=action.execution_id
-		WHERE action.action=bytes('held') AND action.created_at>? AND execution.status=bytes('queued') AND action.version=execution.version
+		WHERE action.action=`+tx.text("held")+` AND action.created_at>? AND execution.status=`+tx.text("queued")+` AND action.version=execution.version
 		AND NOT EXISTS(SELECT 1 FROM captain_actions AS latest
 			WHERE latest.execution_id=action.execution_id AND latest.version=action.version
-			AND (latest.created_at,latest.insertion_order)>(action.created_at,action.insertion_order))`, cutoff)
+			AND (latest.created_at,latest.`+tx.ordinal()+`)>(action.created_at,action.`+tx.ordinal()+`))`, cutoff)
 	if err != nil {
 		return nil, err
 	}
@@ -142,20 +130,16 @@ func (tx *Tx) ActiveCaptainHolds(cutoff string) (value0 []storage.CaptainHold, s
 	return result, rows.Err()
 }
 
-func (tx *Tx) OldestOpenWork() (value0 *string, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) OldestOpenWork() (*string, error) {
 	var stamp *string
 	err := tx.conn.QueryRowContext(tx.ctx,
-		`SELECT decode(min(encode(created_at,'hex') COLLATE "C"),'hex') FROM executions WHERE status NOT IN `+terminalStatusesSQL).Scan(&stamp)
+		"SELECT "+tx.aggregateText("min", "created_at")+" FROM executions WHERE status NOT IN "+tx.terminalStatuses()).Scan(&stamp)
 	return stamp, err
 }
 
-func (tx *Tx) RegisteredSessionReferences() (value0 []string, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) RegisteredSessionReferences() ([]string, error) {
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT session_id FROM writers WHERE ended_at IS NULL AND session_id IS NOT NULL
-		UNION SELECT session_ref FROM captains WHERE state!=bytes('ended') ORDER BY 1`)
+		UNION SELECT session_ref FROM captains WHERE state!=`+tx.text("ended")+` ORDER BY 1`)
 	if err != nil {
 		return nil, err
 	}
@@ -171,9 +155,7 @@ func (tx *Tx) RegisteredSessionReferences() (value0 []string, storageErr error) 
 	return result, rows.Err()
 }
 
-func (tx *Tx) AllArchivedSessions() (value0 map[string]bool, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) AllArchivedSessions() (map[string]bool, error) {
 	rows, err := tx.conn.QueryContext(tx.ctx, "SELECT session_id FROM session_archives")
 	if err != nil {
 		return nil, err
@@ -190,11 +172,9 @@ func (tx *Tx) AllArchivedSessions() (value0 map[string]bool, storageErr error) {
 	return result, rows.Err()
 }
 
-func (tx *Tx) UnresolvedArchives(limit int) (value0 []storage.UnresolvedArchive, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) UnresolvedArchives(limit int) ([]storage.UnresolvedArchive, error) {
 	rows, err := tx.conn.QueryContext(tx.ctx,
-		"SELECT session_id,outcome,reason,updated_at FROM session_archives WHERE outcome!=bytes('archived') ORDER BY updated_at LIMIT ?", limit)
+		`SELECT session_id,outcome,reason,updated_at FROM session_archives WHERE outcome!=`+tx.text("archived")+` ORDER BY updated_at LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -210,17 +190,15 @@ func (tx *Tx) UnresolvedArchives(limit int) (value0 []storage.UnresolvedArchive,
 	return result, rows.Err()
 }
 
-func (tx *Tx) ActiveOverdue(cutoff, executionID string, limit int) (value0 []storage.ActiveWorkProjection, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) ActiveOverdue(cutoff, executionID string, limit int) ([]storage.ActiveWorkProjection, error) {
 	query := `SELECT e.id,e.item_id,e.stage,e.status,e.state_json,
-		(SELECT decode(min(encode(started_at,'hex') COLLATE "C"),'hex') FROM attempts WHERE execution_id=e.id) AS started_at,
+		(SELECT ` + tx.aggregateText("min", "started_at") + ` FROM attempts WHERE execution_id=e.id) AS started_at,
 		w.id,w.captain_id,w.session_id,w.last_progress_at,w.progress_note,
 		a.captain_id,a.action,a.created_at,a.reason
 		FROM executions e LEFT JOIN writers w ON w.execution_id=e.id AND w.ended_at IS NULL
-		LEFT JOIN captain_actions a ON a.insertion_order=(SELECT latest.insertion_order FROM captain_actions latest
-			WHERE latest.execution_id=e.id ORDER BY latest.created_at DESC,latest.insertion_order DESC LIMIT 1)
-		WHERE e.status NOT IN ` + terminalStatusesSQL + ` AND (SELECT decode(min(encode(a.started_at,'hex') COLLATE "C"),'hex') FROM attempts a WHERE a.execution_id=e.id)<?`
+		LEFT JOIN captain_actions a ON a.` + tx.ordinal() + `=(SELECT latest.` + tx.ordinal() + ` FROM captain_actions latest
+			WHERE latest.execution_id=e.id ORDER BY latest.created_at DESC,latest.` + tx.ordinal() + ` DESC LIMIT 1)
+		WHERE e.status NOT IN ` + tx.terminalStatuses() + ` AND (SELECT ` + tx.aggregateText("min", "a.started_at") + ` FROM attempts a WHERE a.execution_id=e.id)<?`
 	parameters := []any{cutoff}
 	if executionID != "" {
 		query += " AND e.id=?"
@@ -245,17 +223,15 @@ func (tx *Tx) ActiveOverdue(cutoff, executionID string, limit int) (value0 []sto
 	return result, rows.Err()
 }
 
-func (tx *Tx) ObservationProjections(executionID string) (value0 []storage.ObservationProjection, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) ObservationProjections(executionID string) ([]storage.ObservationProjection, error) {
 	query := `WITH latest AS (
 		SELECT o.*,e.item_id,e.state_json,e.handoff_head,e.updated_at AS closed_at,
 		row_number() OVER (PARTITION BY o.execution_id ORDER BY o.last_observed_at DESC,o.observed_at DESC,
 			o.pr_url,o.head_sha,o.digest) AS rank
 		FROM github_observations o JOIN executions e ON e.id=o.execution_id
-		WHERE (e.status NOT IN ` + terminalStatusesSQL + ` OR (e.status=bytes('completed')
-			AND json_bytes(e.state_json,'final_output','merge_commit') IS NOT NULL
-			AND bytes(json_typeof(json_raw(o.observation_json,'deployment')))=bytes('object')))`
+		WHERE (e.status NOT IN ` + tx.terminalStatuses() + ` OR (e.status=` + tx.text("completed") + `
+			AND ` + tx.json("e.state_json", "final_output", "merge_commit") + ` IS NOT NULL
+			AND ` + tx.sql("json_type(o.observation_json,'$.deployment')", "bytes(json_typeof(json_raw(o.observation_json,'deployment')))") + `=` + tx.text("object") + `))`
 	parameters := []any{}
 	if executionID != "" {
 		query += " AND e.id=?"
@@ -282,9 +258,7 @@ func (tx *Tx) ObservationProjections(executionID string) (value0 []storage.Obser
 	return result, rows.Err()
 }
 
-func (tx *Tx) ReconcilerHeartbeats() (value0 []storage.ReconcilerHeartbeat, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) ReconcilerHeartbeats() ([]storage.ReconcilerHeartbeat, error) {
 	rows, err := tx.conn.QueryContext(tx.ctx, "SELECT runner_id,last_seen FROM reconciler_heartbeats ORDER BY runner_id")
 	if err != nil {
 		return nil, err

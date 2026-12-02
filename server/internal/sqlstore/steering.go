@@ -1,12 +1,10 @@
-package postgres
+package sqlstore
 
 import (
 	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
-func (tx *Tx) ReplaceLinks(itemID string, links []storage.Link) (storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) ReplaceLinks(itemID string, links []storage.Link) error {
 	if _, err := tx.conn.ExecContext(tx.ctx, "DELETE FROM work_dependencies WHERE item_id=?", itemID); err != nil {
 		return err
 	}
@@ -18,9 +16,7 @@ func (tx *Tx) ReplaceLinks(itemID string, links []storage.Link) (storageErr erro
 	return nil
 }
 
-func (tx *Tx) SteerItem(itemID, request string, executionID string, version int64, state, now string, priority int) (storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) SteerItem(itemID, request string, executionID string, version int64, state, now string, priority int) error {
 	if _, err := tx.conn.ExecContext(tx.ctx, "UPDATE work_items SET request_json=? WHERE id=?", request, itemID); err != nil {
 		return err
 	}

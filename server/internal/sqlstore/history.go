@@ -1,7 +1,6 @@
-package postgres
+package sqlstore
 
 import (
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -9,8 +8,10 @@ import (
 	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
-const executionColumns = `id, previous_id, version, created_at, updated_at, state_json,
-	ready_since, retry_at, retry_count, coalesce(dependency_wait_json, bytes('[]'))`
+func (tx *Tx) executionColumns() string {
+	return `id, previous_id, version, created_at, updated_at, state_json,
+	ready_since, retry_at, retry_count, coalesce(dependency_wait_json, ` + tx.text("[]") + `)`
+}
 
 type scanner interface {
 	Scan(...any) error
@@ -26,18 +27,14 @@ func scanExecution(row scanner) (storage.Execution, error) {
 	return result, err
 }
 
-func (tx *Tx) Execution(itemID, executionID string) (value0 storage.Execution, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) Execution(itemID, executionID string) (storage.Execution, error) {
 	return scanExecution(tx.conn.QueryRowContext(tx.ctx,
-		"SELECT "+executionColumns+" FROM executions WHERE item_id=? AND id=?", itemID, executionID))
+		"SELECT "+tx.executionColumns()+" FROM executions WHERE item_id=? AND id=?", itemID, executionID))
 }
 
-func (tx *Tx) Executions(itemID string) (value0 []storage.Execution, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) Executions(itemID string) ([]storage.Execution, error) {
 	rows, err := tx.conn.QueryContext(tx.ctx,
-		"SELECT "+executionColumns+" FROM executions WHERE item_id=? ORDER BY created_at, id", itemID)
+		"SELECT "+tx.executionColumns()+" FROM executions WHERE item_id=? ORDER BY created_at, id", itemID)
 	if err != nil {
 		return nil, err
 	}
@@ -53,39 +50,31 @@ func (tx *Tx) Executions(itemID string) (value0 []storage.Execution, storageErr 
 	return result, rows.Err()
 }
 
-func (tx *Tx) Title(itemID string) (value0 storage.DisplayTitle, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) Title(itemID string) (storage.DisplayTitle, error) {
 	result := storage.DisplayTitle{ItemID: itemID}
 	err := tx.conn.QueryRowContext(tx.ctx,
 		"SELECT revision, title, changed_by, created_at FROM item_titles WHERE item_id=? ORDER BY revision DESC LIMIT 1",
 		itemID).Scan(&result.Revision, &result.Title, &result.ChangedBy, &result.CreatedAt)
-	if err == sql.ErrNoRows {
+	if err == storage.ErrNotFound {
 		return result, nil
 	}
 	return result, err
 }
 
-func (tx *Tx) InsertTitle(itemID string, revision int64, title *string, now string) (storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) InsertTitle(itemID string, revision int64, title *string, now string) error {
 	_, err := tx.conn.ExecContext(tx.ctx,
-		"INSERT INTO item_titles (item_id,revision,title,changed_by,created_at) VALUES (?, ?, ?, bytes('owner'), ?)", itemID, revision, title, now)
+		`INSERT INTO item_titles (item_id,revision,title,changed_by,created_at) VALUES (?, ?, ?, `+tx.text("owner")+`, ?)`, itemID, revision, title, now)
 	return err
 }
 
-func (tx *Tx) Draft(executionID, revision string) (value0 string, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) Draft(executionID, revision string) (string, error) {
 	var result string
 	err := tx.conn.QueryRowContext(tx.ctx,
 		"SELECT markdown FROM report_drafts WHERE execution_id=? AND revision=?", executionID, revision).Scan(&result)
 	return result, err
 }
 
-func (tx *Tx) Timeline(executionID string) (value0 []storage.TimelineEvent, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) Timeline(executionID string) ([]storage.TimelineEvent, error) {
 	result := []storage.TimelineEvent{}
 	states := map[int64]json.RawMessage{}
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT version, event, attempt_id, created_at, details_json, state_json
@@ -112,14 +101,14 @@ func (tx *Tx) Timeline(executionID string) (value0 []storage.TimelineEvent, stor
 	// Decode unrestricted strings in Go, not through PostgreSQL text/JSONB.
 	// Source rank/key order preserves the SQLite append order on equal ties.
 	rows, err = tx.conn.QueryContext(tx.ctx, `SELECT version,event,stamp,a,b,c FROM (
-		SELECT version,bytes('github_observation') AS event,observed_at AS stamp,
-			observation_json AS a,last_observed_at AS b,NULL::bytea AS c,
-			0 AS source,pr_url AS k1,head_sha AS k2,digest AS k3,0::bigint AS ordinal
+		SELECT version,`+tx.text("github_observation")+` AS event,observed_at AS stamp,
+			observation_json AS a,last_observed_at AS b,`+tx.sql("NULL", "NULL::bytea")+` AS c,
+			0 AS source,pr_url AS k1,head_sha AS k2,digest AS k3,`+tx.sql("0", "0::bigint")+` AS ordinal
 			FROM github_observations WHERE execution_id=?
-		UNION ALL SELECT version,bytes('local_checks'),checked_at,head_sha,failures_json,NULL,
+		UNION ALL SELECT version,`+tx.text("local_checks")+`,checked_at,head_sha,failures_json,NULL,
 			1,head_sha,NULL,NULL,0 FROM local_check_results WHERE execution_id=?
-		UNION ALL SELECT version,bytes('captain_action'),created_at,captain_id,action,reason,
-			2,NULL,NULL,NULL,insertion_order FROM captain_actions WHERE execution_id=?
+		UNION ALL SELECT version,`+tx.text("captain_action")+`,created_at,captain_id,action,reason,
+			2,NULL,NULL,NULL,`+tx.ordinal()+` FROM captain_actions WHERE execution_id=?
 		) evidence ORDER BY source,k1,k2,k3,ordinal`, executionID, executionID, executionID)
 	if err != nil {
 		return nil, err
