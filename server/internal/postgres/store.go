@@ -17,11 +17,14 @@ import (
 const DefaultMaxConnections = 8
 const AcquisitionTimeout = 4 * time.Second
 const WriteLockKey int64 = 0x50484c5800000002
+const StatementTimeout = 5 * time.Second
+const TransactionTimeout = 6 * time.Second
 
 type Store struct {
-	db     *sql.DB
-	set    []migration
-	commit func(context.Context, *sql.Conn) error
+	db        *sql.DB
+	set       []migration
+	commit    func(context.Context, *sql.Conn) error
+	container bool
 }
 
 type Tx struct {
@@ -33,6 +36,14 @@ var _ storage.Store = (*Store)(nil)
 var _ storage.Tx = (*Tx)(nil)
 
 func Open(ctx context.Context, dsn string, maxConnections int) (*Store, error) {
+	return open(ctx, dsn, maxConnections, false)
+}
+
+func OpenContainer(ctx context.Context, dsn string, maxConnections int) (*Store, error) {
+	return open(ctx, dsn, maxConnections, true)
+}
+
+func open(ctx context.Context, dsn string, maxConnections int, container bool) (*Store, error) {
 	if maxConnections < 1 {
 		return nil, errors.New("PHALANX_PG_MAX_CONNECTIONS must be a positive integer")
 	}
@@ -41,6 +52,10 @@ func Open(ctx context.Context, dsn string, maxConnections int) (*Store, error) {
 		return nil, err
 	}
 	config.RuntimeParams["application_name"] = "phalanx-server"
+	if container {
+		config.RuntimeParams["statement_timeout"] = StatementTimeout.String()
+		config.RuntimeParams["transaction_timeout"] = TransactionTimeout.String()
+	}
 	db := stdlib.OpenDB(*config)
 	db.SetMaxOpenConns(maxConnections)
 	db.SetMaxIdleConns(maxConnections)
@@ -49,7 +64,7 @@ func Open(ctx context.Context, dsn string, maxConnections int) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	store := &Store{db: db, set: set}
+	store := &Store{db: db, set: set, container: container}
 	if err := store.Health(ctx); err != nil {
 		return nil, errors.Join(err, store.Close())
 	}
@@ -82,6 +97,11 @@ func discard(conn *sql.Conn) {
 }
 
 func (s *Store) transaction(ctx context.Context, write bool, perform func(storage.Tx) error) (result error) {
+	if s.container {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, TransactionTimeout)
+		defer cancel()
+	}
 	admission, cancel := context.WithTimeout(ctx, AcquisitionTimeout)
 	conn, err := s.db.Conn(admission)
 	cancel()
@@ -93,7 +113,11 @@ func (s *Store) transaction(ctx context.Context, write bool, perform func(storag
 	}
 	locked, begun, uncertain := false, false, false
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), AcquisitionTimeout)
+		cleanupTimeout := AcquisitionTimeout
+		if s.container {
+			cleanupTimeout = 750 * time.Millisecond
+		}
+		cleanup, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
 		defer cancel()
 		if begun && !uncertain {
 			if _, err := conn.ExecContext(cleanup, "ROLLBACK"); err != nil {
@@ -163,6 +187,9 @@ func (s *Store) transaction(ctx context.Context, write bool, perform func(storag
 	}
 	if err := perform(&Tx{conn: &connection{Conn: conn}, ctx: ctx}); err != nil {
 		return err
+	}
+	if s.container && ctx.Err() != nil {
+		return Diagnostic("PostgreSQL operation interrupted before COMMIT", ctx.Err())
 	}
 	if write && s.commit != nil {
 		err = s.commit(ctx, conn)

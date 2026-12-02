@@ -25,10 +25,15 @@ type Handler struct {
 	Home            *string
 	LocalBoard      bool
 	AssetsDirectory string
+	Operations      context.Context // nil preserves the local unbounded drain
+	Admission       context.Context
 	dispatch        func() // test-only barrier at mutation dispatch, never wire/config input
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !h.admit(w) {
+		return
+	}
 	route, allowed := match(r.URL.Path, r.Method)
 	if route.routeSpec == nil {
 		writeJSON(w, http.StatusNotFound, map[string]any{"detail": "Not Found"})
@@ -41,6 +46,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// Dispatched Python work survives caller disconnect, including admission.
 	q := &requestState{ctx: context.WithoutCancel(r.Context()), route: route}
+	if h.Operations != nil {
+		ctx, cancel := context.WithCancel(q.ctx)
+		stop := context.AfterFunc(h.Operations, cancel)
+		defer func() { stop(); cancel() }()
+		q.ctx = ctx
+	}
 	if route.policy != public {
 		if !h.readBody(w, r, q) || !h.authorize(w, r, q) {
 			return
@@ -54,7 +65,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	route.serve(h, w, r, q)
+	if h.admit(w) {
+		route.serve(h, w, r, q)
+	}
+}
+
+func (h *Handler) admit(w http.ResponseWriter) bool {
+	if h.Admission != nil && h.Admission.Err() != nil {
+		w.Header().Set("Retry-After", "1")
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "Server shutting down"})
+		return false
+	}
+	return true
 }
 
 func (h *Handler) readBody(w http.ResponseWriter, r *http.Request, q *requestState) bool {

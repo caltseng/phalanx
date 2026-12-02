@@ -24,8 +24,10 @@ and a bounded, database-serialized transaction engine.
 PG-04 adds verified Python-to-native offline administration, atomic schema26
 import receipts/manifests and checked current-data backup/restore with runtime
 fencing of incomplete restores. These are server-host tools, not runner SQL access.
-PostgreSQL remains
-conversion-preview pending PG-07; hosting is unimplemented. This is not
+PG-05 adds the opt-in PostgreSQL-only container listener, bounded service-owned
+shutdown and [disposable read-only container workflow](../server/containers/README.md).
+PostgreSQL remains conversion-preview pending PG-07. Local SQLite/supervisor
+behavior is unchanged; hosting is unimplemented. This is not
 live-adoption evidence or permission to provision hosting.
 
 The [native Go server](../server/README.md) implements the public
@@ -52,6 +54,7 @@ remain separate from exact-head review, required CI and installation adoption.
 | `server/internal/postgres`, `server/cmd/phalanx-postgres` | Conversion-preview typed queries, one capped runtime pool, pre-BEGIN schema session locks, READ COMMITTED serialized mutations, read-only repeatable snapshots, PostgreSQL 17 ledger and explicit native admin; no second state machine or automatic migration |
 | `server/internal/instancelock` | Database-adjacent sole-instance lock |
 | `server/cmd/phalanx-server`, `server/package.py`, `phalanx/deployment.py` | Versioned server-only binary/assets and explicit existing-supervisor engine selection; no live adoption or client replacement |
+| `server/Dockerfile`, `server/containers` | Pinned non-root read-only Linux/amd64 API/admin images and isolated local PostgreSQL Compose/acceptance harness; no deployment or muster mounts |
 | `phalanx/windows_supervisor.py`, `phalanx/windows_task.ps1` | Opt-in same-task foreground Windows Job containment, retained-native-handle exact-task stop and exclusion receipts; no uninstrumented live-tree adoption or task mutation; [operator boundary](windows-api-supervisor.md) |
 | `server/release.py`, `tests/windows_supervisor_rehearsal.py` | Verified Go package regressions and isolated Windows ownership/restart proof; no historical source exports or Python HTTP oracle |
 

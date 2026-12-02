@@ -37,6 +37,7 @@ type configuration struct {
 	localBoard                            bool
 	storage, postgresDSN                  string
 	pgMaxConnections                      int
+	container                             bool
 }
 
 func configure(host string, port int, assets string, lookup func(string) (string, bool)) (configuration, error) {
@@ -75,10 +76,34 @@ func configure(host string, port int, assets string, lookup func(string) (string
 	if value, present := lookup("FORWARDED_ALLOW_IPS"); present {
 		config.forwardedAllowIPs = value
 	}
-	if host != "127.0.0.1" && host != "::1" && host != "localhost" {
-		return config, errors.New("Server host must be loopback; retain the existing TLS proxy")
+	switch getenv("PHALANX_LISTEN_MODE") {
+	case "", "local":
+		if host != "127.0.0.1" && host != "::1" && host != "localhost" {
+			return config, errors.New("Server host must be loopback; retain the existing TLS proxy")
+		}
+	case "container":
+		config.container = true
+		if config.storage != "postgres" {
+			return config, errors.New("Container listen mode requires PostgreSQL storage")
+		}
+		if host != "" || port != 0 {
+			return config, errors.New("Container listen mode rejects --host and --port; configure PORT instead")
+		}
+		config.host, config.port = "0.0.0.0", 8080
+		if value, present := lookup("PORT"); present {
+			if !regexp.MustCompile(`^[0-9]+$`).MatchString(value) {
+				return config, errors.New("PORT must be an integer between 1 and 65535")
+			}
+			var err error
+			config.port, err = strconv.Atoi(value)
+			if err != nil {
+				return config, errors.New("PORT must be an integer between 1 and 65535")
+			}
+		}
+	default:
+		return config, errors.New("PHALANX_LISTEN_MODE must be local or container")
 	}
-	if port < 1 || port > 65535 {
+	if config.port < 1 || config.port > 65535 {
 		return config, errors.New("Server port must be between 1 and 65535")
 	}
 	if config.storage == "sqlite" && !filepath.IsAbs(config.database) {
@@ -96,6 +121,9 @@ func configure(host string, port int, assets string, lookup func(string) (string
 	switch getenv("PHALANX_LOCAL_BOARD") {
 	case "", "0":
 	case "1":
+		if config.container {
+			return config, errors.New("Container listen mode refuses trusted-local board authority")
+		}
 		config.localBoard = true
 	default:
 		return config, errors.New("PHALANX_LOCAL_BOARD must be 1 to open the local board, or 0 or unset")
@@ -124,6 +152,14 @@ func main() {
 	assets := flag.String("assets", "", "absolute versioned package assets directory")
 	version := flag.Bool("version", false, "print credential-free build identity and exit")
 	flag.Parse()
+	if os.Getenv("PHALANX_LISTEN_MODE") == "container" {
+		flag.Visit(func(f *flag.Flag) {
+			if f.Name == "host" || f.Name == "port" {
+				slog.Error("Container listen mode rejects explicit --host and --port")
+				os.Exit(1)
+			}
+		})
+	}
 	if flag.NArg() != 0 {
 		slog.Error("Unexpected server arguments")
 		os.Exit(1)
@@ -160,7 +196,11 @@ func serve(ctx context.Context, config configuration) (result error) {
 	}
 	var err error
 	if config.storage == "postgres" {
-		store, err = postgres.Open(ctx, config.postgresDSN, config.pgMaxConnections)
+		if config.container {
+			store, err = postgres.OpenContainer(ctx, config.postgresDSN, config.pgMaxConnections)
+		} else {
+			store, err = postgres.Open(ctx, config.postgresDSN, config.pgMaxConnections)
+		}
 	} else {
 		lock, lockErr := instancelock.Acquire(config.database)
 		if lockErr != nil {
@@ -172,7 +212,20 @@ func serve(ctx context.Context, config configuration) (result error) {
 	if err != nil {
 		return err
 	}
-	defer func() { result = errors.Join(result, store.Close()) }()
+	defer func() {
+		if config.container {
+			closed := make(chan error, 1)
+			go func() { closed <- store.Close() }()
+			select {
+			case err := <-closed:
+				result = errors.Join(result, err)
+			case <-time.After(time.Second):
+				result = errors.Join(result, errors.New("PostgreSQL pool close exceeded container shutdown budget"))
+			}
+		} else {
+			result = errors.Join(result, store.Close())
+		}
+	}()
 	app := application.New(store)
 	if err := app.StartReconciliation(ctx); err != nil {
 		return err
@@ -181,27 +234,42 @@ func serve(ctx context.Context, config configuration) (result error) {
 	if err != nil {
 		return err
 	}
+	handler := &httpapi.Handler{App: app, Owner: config.owner, Runner: config.runner,
+		Logger: slog.Default(), Home: config.home, LocalBoard: config.localBoard, AssetsDirectory: config.assets}
 	server := &http.Server{
-		Handler: httpapi.ProxyHeaders(&httpapi.Handler{App: app, Owner: config.owner, Runner: config.runner,
-			Logger: slog.Default(), Home: config.home, LocalBoard: config.localBoard, AssetsDirectory: config.assets},
-			config.forwardedAllowIPs),
+		Handler:           httpapi.ProxyHeaders(handler, config.forwardedAllowIPs),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       5 * time.Second,
 	}
 	jobsContext, stopJobs := context.WithCancel(context.Background())
+	operations, cancelOperations := context.WithCancel(context.Background())
+	defer cancelOperations()
+	if config.container {
+		handler.Operations, handler.Admission = operations, jobsContext
+	}
 	jobsDone := make(chan struct{})
 	go func() {
 		defer close(jobsDone)
-		app.RunBackground(jobsContext, slog.Default())
+		if config.container {
+			app.RunBackgroundOperations(jobsContext, operations, slog.Default())
+		} else {
+			app.RunBackground(jobsContext, slog.Default())
+		}
 	}()
+	done := startServing(server, listener)
+	if config.container {
+		select {
+		case <-ctx.Done():
+		case err = <-done:
+		}
+		stopJobs()
+		return errors.Join(ignoreClosed(err), shutdownContainer(server, jobsDone, cancelOperations))
+	}
 	defer func() {
 		result = errors.Join(result, server.Shutdown(context.Background()))
 		stopJobs()
 		<-jobsDone
 	}()
-	done := make(chan error, 1)
-	go func() { done <- server.Serve(listener) }()
-	slog.Info("Phalanx Go server listening", "revision", revision, "address", listener.Addr().String())
 	select {
 	case err := <-done:
 		return err
@@ -211,6 +279,27 @@ func serve(ctx context.Context, config configuration) (result error) {
 		err := server.Shutdown(context.Background())
 		return errors.Join(err, ignoreClosed(<-done))
 	}
+}
+
+func startServing(server *http.Server, listener net.Listener) <-chan error {
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(listener) }()
+	slog.Info("Phalanx Go server listening", "revision", revision, "address", listener.Addr().String())
+	return done
+}
+
+func shutdownContainer(server *http.Server, jobsDone <-chan struct{}, cancelOperations context.CancelFunc) error {
+	drain, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	err := server.Shutdown(drain)
+	select {
+	case <-jobsDone:
+	case <-drain.Done():
+		err = errors.Join(err, drain.Err())
+	}
+	cancelOperations()
+	// Shutdown alone does not close active connections or cancel detached work.
+	return errors.Join(err, server.Close())
 }
 
 func ignoreClosed(err error) error {
