@@ -1,37 +1,29 @@
-package sqlite
+package sqlstore
 
 import (
-	"database/sql"
-
 	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
-func (tx *Tx) UsageRecord(writerID string) (value0 *storage.UsageRecord, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) UsageRecord(writerID string) (*storage.UsageRecord, error) {
 	var row storage.UsageRecord
 	err := tx.conn.QueryRowContext(tx.ctx,
 		"SELECT sequence,observed_at,snapshot_json,failure_json FROM writer_usage WHERE writer_id=?", writerID).
 		Scan(&row.Sequence, &row.ObservedAt, &row.SnapshotJSON, &row.FailureJSON)
-	if err == sql.ErrNoRows {
+	if err == storage.ErrNotFound {
 		return nil, nil
 	}
 	return &row, err
 }
 
-func (tx *Tx) SaveUsage(writerID string, sequence int64, observedAt string, snapshot, failure *string) (storageErr error) {
-	defer translateError(&storageErr)
-
-	_, err := tx.conn.ExecContext(tx.ctx, `INSERT INTO writer_usage VALUES (?,?,?,?,?)
+func (tx *Tx) SaveUsage(writerID string, sequence int64, observedAt string, snapshot, failure *string) error {
+	_, err := tx.conn.ExecContext(tx.ctx, `INSERT INTO writer_usage (writer_id,sequence,observed_at,snapshot_json,failure_json) VALUES (?,?,?,?,?)
 		ON CONFLICT(writer_id) DO UPDATE SET sequence=excluded.sequence,observed_at=excluded.observed_at,
 		snapshot_json=excluded.snapshot_json,failure_json=excluded.failure_json`,
 		writerID, sequence, observedAt, snapshot, failure)
 	return err
 }
 
-func (tx *Tx) UsageProjection(itemID string) (value0 []storage.UsageProjectionRow, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) UsageProjection(itemID string) ([]storage.UsageProjectionRow, error) {
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT writer.id,writer.execution_id,writer.runtime,writer.session_id,
 		writer.ended_at,usage.snapshot_json,usage.failure_json,
 		(SELECT count(*) FROM writers AS other WHERE other.session_id=writer.session_id)

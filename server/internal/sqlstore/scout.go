@@ -1,14 +1,10 @@
-package sqlite
+package sqlstore
 
 import (
-	"database/sql"
-
 	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
-func (tx *Tx) ScoutConfiguration() (value0 storage.ScoutConfiguration, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) ScoutConfiguration() (storage.ScoutConfiguration, error) {
 	var result storage.ScoutConfiguration
 	err := tx.conn.QueryRowContext(tx.ctx, `SELECT id,revision,enabled,cadence_minutes,author_login,author_id,
 		repositories_json,due_at,changed_by,updated_at FROM issue_scout_settings WHERE id=1`).
@@ -25,57 +21,47 @@ func scanScoutPass(row scanner) (*storage.ScoutPass, error) {
 	err := row.Scan(&result.ID, &result.Revision, &result.State, &result.RepositoryIndex, &result.Page,
 		&result.StartedAt, &result.CompletedAt, &result.ClaimID, &result.CaptainID, &result.LeaseUntil,
 		&result.RetryAt, &result.FailureKind, &result.FailureStatus, &result.Failures, &result.CountsJSON)
-	if err == sql.ErrNoRows {
+	if err == storage.ErrNotFound {
 		return nil, nil
 	}
 	return &result, err
 }
 
-func (tx *Tx) LatestScoutPass() (value0 *storage.ScoutPass, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) LatestScoutPass() (*storage.ScoutPass, error) {
 	return scanScoutPass(tx.conn.QueryRowContext(tx.ctx,
-		"SELECT "+scoutPassColumns+" FROM issue_scout_passes ORDER BY rowid DESC LIMIT 1"))
+		"SELECT "+scoutPassColumns+" FROM issue_scout_passes ORDER BY "+tx.ordinal()+" DESC LIMIT 1"))
 }
 
-func (tx *Tx) OpenScoutPass() (value0 *storage.ScoutPass, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) OpenScoutPass() (*storage.ScoutPass, error) {
 	return scanScoutPass(tx.conn.QueryRowContext(tx.ctx,
 		"SELECT "+scoutPassColumns+" FROM issue_scout_passes WHERE completed_at IS NULL"))
 }
 
-func (tx *Tx) ScoutPass(id string) (value0 *storage.ScoutPass, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) ScoutPass(id string) (*storage.ScoutPass, error) {
 	return scanScoutPass(tx.conn.QueryRowContext(tx.ctx,
 		"SELECT "+scoutPassColumns+" FROM issue_scout_passes WHERE id=?", id))
 }
 
-func (tx *Tx) ConfigureScout(enabled bool, cadence int64, author string, authorID int64, repositories, now string, preservePass bool) (storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) ConfigureScout(enabled bool, cadence int64, author string, authorID int64, repositories, now string, preservePass bool) error {
 	if preservePass {
 		_, err := tx.conn.ExecContext(tx.ctx, `UPDATE issue_scout_settings SET cadence_minutes=?,
-			revision=revision+1,changed_by='owner',updated_at=? WHERE id=1`, cadence, now)
+			revision=revision+1,changed_by=`+tx.text("owner")+`,updated_at=? WHERE id=1`, cadence, now)
 		return err
 	}
 	_, err := tx.conn.ExecContext(tx.ctx, `UPDATE issue_scout_settings SET enabled=?,cadence_minutes=?,author_login=?,
-		author_id=?,repositories_json=?,revision=revision+1,due_at=?,changed_by='owner',updated_at=? WHERE id=1`,
+		author_id=?,repositories_json=?,revision=revision+1,due_at=?,changed_by=`+tx.text("owner")+`,updated_at=? WHERE id=1`,
 		enabled, cadence, author, authorID, repositories, now, now)
 	if err != nil {
 		return err
 	}
-	_, err = tx.conn.ExecContext(tx.ctx, `UPDATE issue_scout_passes SET state='superseded',completed_at=?,
+	_, err = tx.conn.ExecContext(tx.ctx, `UPDATE issue_scout_passes SET state=`+tx.text("superseded")+`,completed_at=?,
 		claim_id=NULL,lease_until=NULL WHERE completed_at IS NULL`, now)
 	return err
 }
 
-func (tx *Tx) ScoutSourceCounts(repositories string) (value0 map[string]int64, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) ScoutSourceCounts(repositories string) (map[string]int64, error) {
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT state,count(*) FROM issue_sources
-		WHERE repository_id IN (SELECT value FROM json_each(?)) GROUP BY state`, repositories)
+		WHERE repository_id IN (`+tx.jsonStrings()+`) GROUP BY state`, repositories)
 	if err != nil {
 		return nil, err
 	}
@@ -92,27 +78,21 @@ func (tx *Tx) ScoutSourceCounts(repositories string) (value0 map[string]int64, s
 	return result, rows.Err()
 }
 
-func (tx *Tx) InsertScoutPass(id string, revision int64, now string) (storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) InsertScoutPass(id string, revision int64, now string) error {
 	_, err := tx.conn.ExecContext(tx.ctx, `INSERT INTO issue_scout_passes
-		(id,revision,state,repository_index,page,started_at) VALUES (?,?,'running',0,1,?)`, id, revision, now)
+		(id,revision,state,repository_index,page,started_at) VALUES (?,?,`+tx.text("running")+`,0,1,?)`, id, revision, now)
 	return err
 }
 
-func (tx *Tx) ExpiredScoutPage(id string) (storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) ExpiredScoutPage(id string) error {
 	_, err := tx.conn.ExecContext(tx.ctx,
-		"UPDATE issue_scout_passes SET failure_kind='api',failures=failures+1 WHERE id=?", id)
+		`UPDATE issue_scout_passes SET failure_kind=`+tx.text("api")+`,failures=failures+1 WHERE id=?`, id)
 	return err
 }
 
-func (tx *Tx) ClaimScoutPage(id, claimID, captainID, lease string) (storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) ClaimScoutPage(id, claimID, captainID, lease string) error {
 	_, err := tx.conn.ExecContext(tx.ctx, `UPDATE issue_scout_passes SET claim_id=?,captain_id=?,lease_until=?,
-		state='running',retry_at=NULL WHERE id=?`, claimID, captainID, lease, id)
+		state=`+tx.text("running")+`,retry_at=NULL WHERE id=?`, claimID, captainID, lease, id)
 	return err
 }
 
@@ -121,37 +101,33 @@ func scanScoutSource(row scanner) (*storage.ScoutSource, error) {
 	err := row.Scan(&result.RepositoryID, &result.Number, &result.URL, &result.AuthorLogin, &result.AuthorID,
 		&result.Fingerprint, &result.IssueState, &result.State, &result.Reason, &result.ItemID, &result.Decision,
 		&result.DecidedBy, &result.DecidedAt, &result.ObservedBy, &result.ObservedAt, &result.ResumeTrigger)
-	if err == sql.ErrNoRows {
+	if err == storage.ErrNotFound {
 		return nil, nil
 	}
 	return &result, err
 }
 
-func (tx *Tx) ScoutSource(repositoryID string, number int64) (value0 *storage.ScoutSource, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) ScoutSource(repositoryID string, number int64) (*storage.ScoutSource, error) {
 	return scanScoutSource(tx.conn.QueryRowContext(tx.ctx,
-		"SELECT * FROM issue_sources WHERE repository_id=? AND number=?", repositoryID, number))
+		`SELECT repository_id,number,url,author_login,author_id,fingerprint,issue_state,state,reason,item_id,
+			decision,decided_by,decided_at,observed_by,observed_at,resume_trigger
+			FROM issue_sources WHERE repository_id=? AND number=?`, repositoryID, number))
 }
 
-func (tx *Tx) ScoutIntakeItem(key, repositoryID string) (value0 *string, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) ScoutIntakeItem(key, repositoryID string) (*string, error) {
 	var id string
-	err := tx.conn.QueryRowContext(tx.ctx, `SELECT json_extract(receipt.response_json,'$.id')
-		FROM request_receipts AS receipt JOIN work_items AS item ON item.id=json_extract(receipt.response_json,'$.id')
-		WHERE receipt.scope='intake' AND receipt.idempotency_key=? AND item.repository_id=?`, key, repositoryID).Scan(&id)
-	if err == sql.ErrNoRows {
+	err := tx.conn.QueryRowContext(tx.ctx, `SELECT `+tx.json("receipt.response_json", "id")+`
+		FROM request_receipts AS receipt JOIN work_items AS item ON item.id=`+tx.json("receipt.response_json", "id")+`
+		WHERE receipt.scope=`+tx.text("intake")+` AND receipt.idempotency_key=? AND item.repository_id=?`, key, repositoryID).Scan(&id)
+	if err == storage.ErrNotFound {
 		return nil, nil
 	}
 	return &id, err
 }
 
-func (tx *Tx) HistoricalIssueItems(repositoryID, url string) (value0 []storage.HistoricalIssueItem, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) HistoricalIssueItems(repositoryID, url string) ([]storage.HistoricalIssueItem, error) {
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT id,request_json FROM work_items
-		WHERE repository_id=? AND instr(lower(request_json),?)>0 ORDER BY created_at,id`, repositoryID, url)
+		WHERE repository_id=? AND `+tx.sql(`instr(lower(request_json),?)>0`, `position(? IN ascii_lower(request_json))>0`)+` ORDER BY created_at,id`, repositoryID, url)
 	if err != nil {
 		return nil, err
 	}
@@ -167,10 +143,8 @@ func (tx *Tx) HistoricalIssueItems(repositoryID, url string) (value0 []storage.H
 	return result, rows.Err()
 }
 
-func (tx *Tx) RecordScoutSource(source storage.ScoutSource) (storageErr error) {
-	defer translateError(&storageErr)
-
-	_, err := tx.conn.ExecContext(tx.ctx, `INSERT INTO issue_sources VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+func (tx *Tx) RecordScoutSource(source storage.ScoutSource) error {
+	_, err := tx.conn.ExecContext(tx.ctx, `INSERT INTO issue_sources (repository_id,number,url,author_login,author_id,fingerprint,issue_state,state,reason,item_id,decision,decided_by,decided_at,observed_by,observed_at,resume_trigger) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(repository_id,number) DO UPDATE SET author_login=excluded.author_login,author_id=excluded.author_id,
 		fingerprint=excluded.fingerprint,issue_state=excluded.issue_state,state=excluded.state,reason=excluded.reason,
 		item_id=excluded.item_id,decision=excluded.decision,decided_by=excluded.decided_by,decided_at=excluded.decided_at,
@@ -181,43 +155,33 @@ func (tx *Tx) RecordScoutSource(source storage.ScoutSource) (storageErr error) {
 	return err
 }
 
-func (tx *Tx) CompleteScoutPage(id string, repositoryIndex, page int64, counts, state string, completedAt *string) (storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) CompleteScoutPage(id string, repositoryIndex, page int64, counts, state string, completedAt *string) error {
 	_, err := tx.conn.ExecContext(tx.ctx, `UPDATE issue_scout_passes SET repository_index=?,page=?,counts_json=?,
 		claim_id=NULL,lease_until=NULL,failure_kind=NULL,failure_status=NULL,state=?,completed_at=? WHERE id=?`,
 		repositoryIndex, page, counts, state, completedAt, id)
 	return err
 }
 
-func (tx *Tx) ScoutApprovalDuringPass(startedAt string) (value0 bool, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) ScoutApprovalDuringPass(startedAt string) (bool, error) {
 	var result bool
 	err := tx.conn.QueryRowContext(tx.ctx, `SELECT EXISTS(SELECT 1 FROM issue_scout_decisions
-		WHERE decision='approved' AND decided_at>=?)`, startedAt).Scan(&result)
+		WHERE decision=`+tx.text("approved")+` AND decided_at>=?)`, startedAt).Scan(&result)
 	return result, err
 }
 
-func (tx *Tx) ScoutDueAt(due string) (storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) ScoutDueAt(due string) error {
 	_, err := tx.conn.ExecContext(tx.ctx, "UPDATE issue_scout_settings SET due_at=? WHERE id=1", due)
 	return err
 }
 
-func (tx *Tx) ScoutFailure(id, kind string, status *int64, retry string) (storageErr error) {
-	defer translateError(&storageErr)
-
-	_, err := tx.conn.ExecContext(tx.ctx, `UPDATE issue_scout_passes SET state='failed',failure_kind=?,failure_status=?,
+func (tx *Tx) ScoutFailure(id, kind string, status *int64, retry string) error {
+	_, err := tx.conn.ExecContext(tx.ctx, `UPDATE issue_scout_passes SET state=`+tx.text("failed")+`,failure_kind=?,failure_status=?,
 		failures=failures+1,retry_at=?,claim_id=NULL,lease_until=NULL WHERE id=?`, kind, status, retry, id)
 	return err
 }
 
-func (tx *Tx) ScoutDecision(repositoryID string, number int64, fingerprint, decision, now string) (storageErr error) {
-	defer translateError(&storageErr)
-
-	_, err := tx.conn.ExecContext(tx.ctx, "INSERT INTO issue_scout_decisions VALUES (?,?,?,?,'owner',?)",
+func (tx *Tx) ScoutDecision(repositoryID string, number int64, fingerprint, decision, now string) error {
+	_, err := tx.conn.ExecContext(tx.ctx, `INSERT INTO issue_scout_decisions (repository_id,number,fingerprint,decision,decided_by,decided_at) VALUES (?,?,?,?,`+tx.text("owner")+`,?)`,
 		repositoryID, number, fingerprint, decision, now)
 	if err != nil {
 		return err
@@ -226,18 +190,16 @@ func (tx *Tx) ScoutDecision(repositoryID string, number int64, fingerprint, deci
 	if decision == "approved" {
 		state = "approved"
 	}
-	_, err = tx.conn.ExecContext(tx.ctx, `UPDATE issue_sources SET decision=?,decided_by='owner',decided_at=?,
-		state=?,reason=?,resume_trigger='Next Captain wake re-fetches the issue before intake'
+	_, err = tx.conn.ExecContext(tx.ctx, `UPDATE issue_sources SET decision=?,decided_by=`+tx.text("owner")+`,decided_at=?,
+		state=?,reason=?,resume_trigger=`+tx.text("Next Captain wake re-fetches the issue before intake")+`
 		WHERE repository_id=? AND number=?`, decision, now, state, "Owner "+decision, repositoryID, number)
 	return err
 }
 
-func (tx *Tx) ScoutNeedsOwner(repositories string, limit int) (value0 []map[string]any, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) ScoutNeedsOwner(repositories string, limit int) ([]map[string]any, error) {
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT repository_id,number,url,author_login,author_id,fingerprint,reason,
-		decision,decided_by,decided_at,observed_at,resume_trigger FROM issue_sources WHERE state='needs_owner'
-		AND repository_id IN(SELECT value FROM json_each(?)) ORDER BY observed_at,repository_id,number LIMIT ?`,
+		decision,decided_by,decided_at,observed_at,resume_trigger FROM issue_sources WHERE state=`+tx.text("needs_owner")+`
+		AND repository_id IN(`+tx.jsonStrings()+`) ORDER BY observed_at,repository_id,number LIMIT ?`,
 		repositories, limit)
 	if err != nil {
 		return nil, err

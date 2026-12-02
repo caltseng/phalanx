@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/caltseng/phalanx/server/internal/sqlstore"
 	"github.com/caltseng/phalanx/server/internal/storage"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -28,7 +29,8 @@ type Store struct {
 }
 
 type Tx struct {
-	conn *connection
+	*sqlstore.Tx
+	conn *sql.Conn
 	ctx  context.Context
 }
 
@@ -185,7 +187,9 @@ func (s *Store) transaction(ctx context.Context, write bool, perform func(storag
 			return sqlError("acquire PostgreSQL write admission", err)
 		}
 	}
-	if err := perform(&Tx{conn: &connection{Conn: conn}, ctx: ctx}); err != nil {
+	if err := perform(&Tx{Tx: sqlstore.New(ctx, conn, sqlstore.Postgres, func(err error) error {
+		return sqlError("PostgreSQL query", err)
+	}), conn: conn, ctx: ctx}); err != nil {
 		return err
 	}
 	if s.container && ctx.Err() != nil {
@@ -242,11 +246,12 @@ func sqlError(operation string, err error) error {
 	return Diagnostic(operation, err)
 }
 
-func translateError(result *error) { *result = storageError(*result) }
-
 func storageError(err error) error {
 	if err == sql.ErrNoRows {
 		return storage.ErrNotFound
+	}
+	if _, ok := err.(*pgconn.PgError); ok {
+		return sqlError("PostgreSQL transaction", err)
 	}
 	return err
 }

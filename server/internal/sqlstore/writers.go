@@ -1,7 +1,6 @@
-package sqlite
+package sqlstore
 
 import (
-	"database/sql"
 	"encoding/json"
 	"strings"
 
@@ -20,126 +19,96 @@ func scanWriter(row scanner) (storage.WriterRecord, error) {
 	return w, err
 }
 
-func (tx *Tx) WriterRecord(id string) (value0 storage.WriterRecord, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) WriterRecord(id string) (storage.WriterRecord, error) {
 	return scanWriter(tx.conn.QueryRowContext(tx.ctx, "SELECT "+writerColumns+" FROM writers WHERE id=?", id))
 }
 
-func (tx *Tx) WriterByNonce(nonce string) (value0 *storage.WriterRecord, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) WriterByNonce(nonce string) (*storage.WriterRecord, error) {
 	row, err := scanWriter(tx.conn.QueryRowContext(tx.ctx, "SELECT "+writerColumns+" FROM writers WHERE nonce=?", nonce))
-	if err == sql.ErrNoRows {
+	if err == storage.ErrNotFound {
 		return nil, nil
 	}
 	return &row, err
 }
 
-func (tx *Tx) OpenWriterRecord(executionID string) (value0 *storage.WriterRecord, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) OpenWriterRecord(executionID string) (*storage.WriterRecord, error) {
 	row, err := scanWriter(tx.conn.QueryRowContext(tx.ctx,
 		"SELECT "+writerColumns+" FROM writers WHERE execution_id=? AND ended_at IS NULL", executionID))
-	if err == sql.ErrNoRows {
+	if err == storage.ErrNotFound {
 		return nil, nil
 	}
 	return &row, err
 }
 
-func (tx *Tx) InsertWriter(w storage.WriterRecord) (storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) InsertWriter(w storage.WriterRecord) error {
 	_, err := tx.conn.ExecContext(tx.ctx, `INSERT INTO writers
 		(id,execution_id,item_id,captain_id,runtime,nonce,token_digest,replaced_id,state,created_at,building,building_requested_at)
-		VALUES (?,?,?,?,?,?,?,?,'launching',?,?,?)`, w.ID, w.ExecutionID, w.ItemID, w.CaptainID, w.Runtime, w.Nonce,
+		VALUES (?,?,?,?,?,?,?,?,`+tx.text("launching")+`,?,?,?)`, w.ID, w.ExecutionID, w.ItemID, w.CaptainID, w.Runtime, w.Nonce,
 		w.TokenDigest, w.ReplacedID, w.CreatedAt, w.Building, w.BuildingRequestedAt)
 	return err
 }
 
-func (tx *Tx) RequestBuilding(writerID, now string) (storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) RequestBuilding(writerID, now string) error {
 	_, err := tx.conn.ExecContext(tx.ctx,
 		"UPDATE writers SET building_requested_at=?,capacity_revision=capacity_revision+1 WHERE id=?", now, writerID)
 	return err
 }
 
-func (tx *Tx) GrantBuilding(writerID string) (storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) GrantBuilding(writerID string) error {
 	_, err := tx.conn.ExecContext(tx.ctx,
 		"UPDATE writers SET building=1,building_requested_at=NULL,capacity_revision=capacity_revision+1 WHERE id=?", writerID)
 	return err
 }
 
-func (tx *Tx) RelinquishBuilding(writerID string) (storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) RelinquishBuilding(writerID string) error {
 	_, err := tx.conn.ExecContext(tx.ctx, `UPDATE writers SET building=0,building_requested_at=NULL,
 		capacity_revision=capacity_revision+1 WHERE id=? AND (building=1 OR building_requested_at IS NOT NULL)`, writerID)
 	return err
 }
 
-func (tx *Tx) SetHandoff(executionID string, head *string) (storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) SetHandoff(executionID string, head *string) error {
 	_, err := tx.conn.ExecContext(tx.ctx, "UPDATE executions SET handoff_head=? WHERE id=?", head, executionID)
 	return err
 }
 
-func (tx *Tx) Handoff(executionID string) (value0 *string, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) Handoff(executionID string) (*string, error) {
 	var head *string
 	err := tx.conn.QueryRowContext(tx.ctx, "SELECT handoff_head FROM executions WHERE id=?", executionID).Scan(&head)
 	return head, err
 }
 
-func (tx *Tx) SetWriterAttempt(writerID string, attemptID *string) (storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) SetWriterAttempt(writerID string, attemptID *string) error {
 	_, err := tx.conn.ExecContext(tx.ctx, "UPDATE writers SET attempt_id=? WHERE id=?", attemptID, writerID)
 	return err
 }
 
-func (tx *Tx) InsertAttempt(id, executionID, stage, now string) (storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) InsertAttempt(id, executionID, stage, now string) error {
 	_, err := tx.conn.ExecContext(tx.ctx, "INSERT INTO attempts(id,execution_id,stage,started_at) VALUES (?,?,?,?)",
 		id, executionID, stage, now)
 	return err
 }
 
-func (tx *Tx) EndAttempt(id, now string) (storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) EndAttempt(id, now string) error {
 	_, err := tx.conn.ExecContext(tx.ctx, "UPDATE attempts SET ended_at=? WHERE id=?", now, id)
 	return err
 }
 
-func (tx *Tx) OpenAttempt(executionID string) (value0 *string, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) OpenAttempt(executionID string) (*string, error) {
 	var id string
 	err := tx.conn.QueryRowContext(tx.ctx, "SELECT id FROM attempts WHERE execution_id=? AND ended_at IS NULL", executionID).Scan(&id)
-	if err == sql.ErrNoRows {
+	if err == storage.ErrNotFound {
 		return nil, nil
 	}
 	return &id, err
 }
 
-func (tx *Tx) AttemptActive(id string) (value0 bool, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) AttemptActive(id string) (bool, error) {
 	var active bool
 	err := tx.conn.QueryRowContext(tx.ctx, "SELECT EXISTS (SELECT 1 FROM attempts WHERE id=? AND ended_at IS NULL)", id).Scan(&active)
 	return active, err
 }
 
-func (tx *Tx) CurrentAttemptStage(writerID, executionID, attemptID string) (value0 string, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) CurrentAttemptStage(writerID, executionID, attemptID string) (string, error) {
 	var stage string
 	err := tx.conn.QueryRowContext(tx.ctx, `SELECT a.stage FROM attempts a JOIN writers w
 		ON w.attempt_id=a.id AND w.execution_id=a.execution_id
@@ -148,50 +117,40 @@ func (tx *Tx) CurrentAttemptStage(writerID, executionID, attemptID string) (valu
 	return stage, err
 }
 
-func (tx *Tx) AttemptStage(id string) (value0 string, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) AttemptStage(id string) (string, error) {
 	var stage string
 	err := tx.conn.QueryRowContext(tx.ctx, "SELECT stage FROM attempts WHERE id=?", id).Scan(&stage)
 	return stage, err
 }
 
-func (tx *Tx) Progress(writerID, now string, note *string) (storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) Progress(writerID, now string, note *string) error {
 	_, err := tx.conn.ExecContext(tx.ctx,
 		"UPDATE writers SET last_progress_at=?,progress_note=coalesce(?,progress_note) WHERE id=?", now, note, writerID)
 	return err
 }
 
-func (tx *Tx) EndWriter(writerID, now, reason string) (storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) EndWriter(writerID, now, reason string) error {
 	_, err := tx.conn.ExecContext(tx.ctx,
 		"UPDATE writers SET ended_at=?,end_reason=?,attempt_id=NULL WHERE id=?", now, reason, writerID)
 	return err
 }
 
-func (tx *Tx) HistoryEventDetails(executionID string, version int64, event string) (value0 *string, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) HistoryEventDetails(executionID string, version int64, event string) (*string, error) {
 	var details string
 	err := tx.conn.QueryRowContext(tx.ctx, `SELECT details_json FROM transition_history
 		WHERE execution_id=? AND version=? AND event=?`, executionID, version, event).Scan(&details)
-	if err == sql.ErrNoRows {
+	if err == storage.ErrNotFound {
 		return nil, nil
 	}
 	return &details, err
 }
 
-func (tx *Tx) LatestUsage(writerID string) (value0 *storage.LatestUsage, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) LatestUsage(writerID string) (*storage.LatestUsage, error) {
 	var result storage.LatestUsage
 	var snapshot, failure *string
 	err := tx.conn.QueryRowContext(tx.ctx, "SELECT sequence,snapshot_json,failure_json FROM writer_usage WHERE writer_id=?",
 		writerID).Scan(&result.Sequence, &snapshot, &failure)
-	if err == sql.ErrNoRows {
+	if err == storage.ErrNotFound {
 		return nil, nil
 	}
 	if snapshot != nil && *snapshot != "" {
@@ -203,9 +162,7 @@ func (tx *Tx) LatestUsage(writerID string) (value0 *storage.LatestUsage, storage
 	return &result, err
 }
 
-func (tx *Tx) DispatchSettings() (value0 storage.DispatchSettings, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) DispatchSettings() (storage.DispatchSettings, error) {
 	var result storage.DispatchSettings
 	err := tx.conn.QueryRowContext(tx.ctx, "SELECT paused,max_writers,max_building_writers FROM dispatch_settings WHERE id=1").
 		Scan(&result.Paused, &result.MaxWriters, &result.MaxBuildingWriters)
@@ -214,35 +171,31 @@ func (tx *Tx) DispatchSettings() (value0 storage.DispatchSettings, storageErr er
 	}
 	err = tx.conn.QueryRowContext(tx.ctx, `SELECT count(*),coalesce(sum(w.building),0) FROM writers w
 		WHERE w.ended_at IS NULL AND EXISTS (SELECT 1 FROM executions e WHERE e.id=w.execution_id
-		AND e.status NOT IN `+terminalStatusesSQL+`)`).Scan(&result.ActiveWriters, &result.BuildingWriters)
+		AND e.status NOT IN `+tx.terminalStatuses()+`)`).Scan(&result.ActiveWriters, &result.BuildingWriters)
 	result.DeliveringWriters = result.ActiveWriters - result.BuildingWriters
 	return result, err
 }
 
-func (tx *Tx) FirstRework(nowMS int64) (value0 *string, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) FirstRework(nowMS int64) (*string, error) {
 	var id string
 	err := tx.conn.QueryRowContext(tx.ctx, `SELECT w.id FROM writers w JOIN executions e ON e.id=w.execution_id
 		WHERE w.ended_at IS NULL AND w.building=0 AND w.building_requested_at IS NOT NULL
-		AND json_extract(e.state_json,'$.primary_pr') IS NOT NULL
-		AND e.status IN ('queued','running','waiting_for_external')
-		AND json_extract(e.state_json,'$.stopping') IS NULL AND json_extract(e.state_json,'$.pending_output') IS NULL
+		AND `+tx.json("e.state_json", "primary_pr")+` IS NOT NULL
+		AND e.status IN (`+tx.text("queued")+`,`+tx.text("running")+`,`+tx.text("waiting_for_external")+`)
+		AND `+tx.json("e.state_json", "stopping")+` IS NULL AND `+tx.json("e.state_json", "pending_output")+` IS NULL
 		AND e.dependency_wait_json IS NULL AND (e.retry_at IS NULL OR e.retry_at<=?)
-		AND (e.status!='queued' OR e.ready_since<=?)
+		AND (e.status!=`+tx.text("queued")+` OR e.ready_since<=?)
 		ORDER BY w.building_requested_at,w.id LIMIT 1`, nowMS, nowMS).Scan(&id)
-	if err == sql.ErrNoRows {
+	if err == storage.ErrNotFound {
 		return nil, nil
 	}
 	return &id, err
 }
 
-func (tx *Tx) ActiveWriters() (value0 []storage.WriterRecord, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) ActiveWriters() ([]storage.WriterRecord, error) {
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT w.id,w.item_id,w.session_id,w.building FROM writers w
 		WHERE w.ended_at IS NULL AND EXISTS (SELECT 1 FROM executions e WHERE e.id=w.execution_id
-		AND e.status NOT IN `+terminalStatusesSQL+`) ORDER BY w.created_at,w.id`)
+		AND e.status NOT IN `+tx.terminalStatuses()+`) ORDER BY w.created_at,w.id`)
 	if err != nil {
 		return nil, err
 	}
@@ -258,24 +211,20 @@ func (tx *Tx) ActiveWriters() (value0 []storage.WriterRecord, storageErr error) 
 	return result, rows.Err()
 }
 
-func (tx *Tx) ConfirmWriter(writerID, owner, state, now string, sessionID, sessionURL *string, confirming, abandon, stateReported bool) (storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) ConfirmWriter(writerID, owner, state, now string, sessionID, sessionURL *string, confirming, abandon, stateReported bool) error {
 	var confirmedAt *string
 	if confirming {
 		confirmedAt = &now
 	}
 	_, err := tx.conn.ExecContext(tx.ctx, `UPDATE writers SET captain_id=?,session_id=coalesce(?,session_id),
 		session_url=coalesce(?,session_url),confirmed_at=coalesce(confirmed_at,?),
-		abandoned_at=CASE WHEN ? THEN coalesce(abandoned_at,?) ELSE abandoned_at END,
-		state=?,state_reported_at=CASE WHEN ? THEN ? ELSE state_reported_at END WHERE id=?`,
+		abandoned_at=CASE WHEN ?=1 THEN coalesce(abandoned_at,?) ELSE abandoned_at END,
+		state=?,state_reported_at=CASE WHEN ?=1 THEN ? ELSE state_reported_at END WHERE id=?`,
 		owner, sessionID, sessionURL, confirmedAt, abandon, now, state, stateReported, now, writerID)
 	return err
 }
 
-func (tx *Tx) UpdateDispatch(paused *bool, maxWriters, maxBuilding *int64) (storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) UpdateDispatch(paused *bool, maxWriters, maxBuilding *int64) error {
 	columns := []string{}
 	values := []any{}
 	if paused != nil {

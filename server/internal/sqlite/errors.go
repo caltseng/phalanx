@@ -10,12 +10,6 @@ import (
 	sqlite3 "modernc.org/sqlite/lib"
 )
 
-// Every exported transaction operation translates errors before application
-// callbacks inspect them; transaction admission/cleanup is translated as well.
-func translateError(result *error) {
-	*result = storageError(*result)
-}
-
 func storageError(err error) error {
 	if err == nil {
 		return nil

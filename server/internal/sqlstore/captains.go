@@ -1,4 +1,4 @@
-package postgres
+package sqlstore
 
 import (
 	"strings"
@@ -6,11 +6,15 @@ import (
 	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
-const captainColumns = `id,session_ref,charter_revision,state,created_at,heartbeat_at,
+func (tx *Tx) captainColumns() string {
+	return `id,session_ref,charter_revision,state,created_at,heartbeat_at,
 	pickup_json,focus_json,sessions_json,parent_id,handoff_note,ending_at,wake_count,reinforced_interval,compaction_count,
-	(SELECT response_json FROM request_receipts WHERE scope=bytes('captain-removal') AND idempotency_key=captains.id)`
+	(SELECT response_json FROM request_receipts WHERE scope=` + tx.text("captain-removal") + ` AND idempotency_key=captains.id)`
+}
 
-const registeredCaptain = `NOT EXISTS (SELECT 1 FROM request_receipts WHERE scope=bytes('captain-removal') AND idempotency_key=captains.id)`
+func (tx *Tx) registeredCaptain() string {
+	return `NOT EXISTS (SELECT 1 FROM request_receipts WHERE scope=` + tx.text("captain-removal") + ` AND idempotency_key=captains.id)`
+}
 
 func scanCaptain(row scanner) (storage.Captain, error) {
 	var result storage.Captain
@@ -20,16 +24,12 @@ func scanCaptain(row scanner) (storage.Captain, error) {
 	return result, err
 }
 
-func (tx *Tx) Captain(id string) (value0 storage.Captain, storageErr error) {
-	defer translateError(&storageErr)
-
-	return scanCaptain(tx.conn.QueryRowContext(tx.ctx, "SELECT "+captainColumns+" FROM captains WHERE id=?", id))
+func (tx *Tx) Captain(id string) (storage.Captain, error) {
+	return scanCaptain(tx.conn.QueryRowContext(tx.ctx, "SELECT "+tx.captainColumns()+" FROM captains WHERE id=?", id))
 }
 
-func (tx *Tx) Captains(limit int) (value0 []storage.Captain, storageErr error) {
-	defer translateError(&storageErr)
-
-	rows, err := tx.conn.QueryContext(tx.ctx, "SELECT "+captainColumns+" FROM captains WHERE "+registeredCaptain+" ORDER BY state=bytes('ended'),heartbeat_at DESC,id LIMIT ?", limit)
+func (tx *Tx) Captains(limit int) ([]storage.Captain, error) {
+	rows, err := tx.conn.QueryContext(tx.ctx, "SELECT "+tx.captainColumns()+" FROM captains WHERE "+tx.registeredCaptain()+` ORDER BY state=`+tx.text("ended")+`,heartbeat_at DESC,id LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -45,10 +45,8 @@ func (tx *Tx) Captains(limit int) (value0 []storage.Captain, storageErr error) {
 	return result, rows.Err()
 }
 
-func (tx *Tx) AllCaptains() (value0 []storage.Captain, storageErr error) {
-	defer translateError(&storageErr)
-
-	rows, err := tx.conn.QueryContext(tx.ctx, "SELECT "+captainColumns+" FROM captains ORDER BY heartbeat_at,id")
+func (tx *Tx) AllCaptains() ([]storage.Captain, error) {
+	rows, err := tx.conn.QueryContext(tx.ctx, "SELECT "+tx.captainColumns()+" FROM captains ORDER BY heartbeat_at,id")
 	if err != nil {
 		return nil, err
 	}
@@ -64,57 +62,43 @@ func (tx *Tx) AllCaptains() (value0 []storage.Captain, storageErr error) {
 	return result, rows.Err()
 }
 
-func (tx *Tx) InsertCaptain(id, reference, revision, pickup, now string, parentID *string) (storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) InsertCaptain(id, reference, revision, pickup, now string, parentID *string) error {
 	_, err := tx.conn.ExecContext(tx.ctx, `INSERT INTO captains
 		(id,session_ref,charter_revision,parent_id,state,created_at,heartbeat_at,pickup_json)
-		VALUES (?,?,?,?,bytes('active'),?,?,?)`, id, reference, revision, parentID, now, now, pickup)
+		VALUES (?,?,?,?,`+tx.text("active")+`,?,?,?)`, id, reference, revision, parentID, now, now, pickup)
 	return err
 }
 
-func (tx *Tx) CaptainPickup(id, pickup string) (storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) CaptainPickup(id, pickup string) error {
 	_, err := tx.conn.ExecContext(tx.ctx, "UPDATE captains SET pickup_json=? WHERE id=?", pickup, id)
 	return err
 }
 
-func (tx *Tx) CaptainHeartbeat(id, revision, state, focus, sessions, now string, wake int64, handoff, ending *string, compaction *int64) (storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) CaptainHeartbeat(id, revision, state, focus, sessions, now string, wake int64, handoff, ending *string, compaction *int64) error {
 	_, err := tx.conn.ExecContext(tx.ctx, `UPDATE captains SET charter_revision=?,wake_count=?,state=?,focus_json=?,sessions_json=?,
 		handoff_note=?,heartbeat_at=?,ending_at=?,compaction_count=? WHERE id=?`,
 		revision, wake, state, focus, sessions, handoff, now, ending, compaction, id)
 	return err
 }
 
-func (tx *Tx) CaptainReinforcement(id string, interval int64) (storageErr error) {
-	defer translateError(&storageErr)
-
-	_, err := tx.conn.ExecContext(tx.ctx, "UPDATE captains SET reinforced_interval=greatest(reinforced_interval,?) WHERE id=?", interval, id)
+func (tx *Tx) CaptainReinforcement(id string, interval int64) error {
+	_, err := tx.conn.ExecContext(tx.ctx, "UPDATE captains SET reinforced_interval="+tx.sql("max", "greatest")+"(reinforced_interval,?) WHERE id=?", interval, id)
 	return err
 }
 
-func (tx *Tx) CaptainHasOpenWriters(id string) (value0 bool, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) CaptainHasOpenWriters(id string) (bool, error) {
 	var exists bool
 	err := tx.conn.QueryRowContext(tx.ctx, "SELECT EXISTS(SELECT 1 FROM writers WHERE captain_id=? AND ended_at IS NULL)", id).Scan(&exists)
 	return exists, err
 }
 
-func (tx *Tx) InsertCaptainAction(id, executionID, captainID string, version int64, action, reason, now string) (storageErr error) {
-	defer translateError(&storageErr)
-
-	_, err := tx.conn.ExecContext(tx.ctx, "INSERT INTO captain_actions (id,execution_id,captain_id,version,action,reason,created_at) VALUES (?,?,?,?,?,?,?)",
+func (tx *Tx) InsertCaptainAction(id, executionID, captainID string, version int64, action, reason, now string) error {
+	_, err := tx.conn.ExecContext(tx.ctx, `INSERT INTO captain_actions (id,execution_id,captain_id,version,action,reason,created_at) VALUES (?,?,?,?,?,?,?)`,
 		id, executionID, captainID, version, action, reason, now)
 	return err
 }
 
-func (tx *Tx) CaptainDetailsBatch(captainIDs []string) (value0 map[string]storage.CaptainDetails, storageErr error) {
-	defer translateError(&storageErr)
-
+func (tx *Tx) CaptainDetailsBatch(captainIDs []string) (map[string]storage.CaptainDetails, error) {
 	result := make(map[string]storage.CaptainDetails, len(captainIDs))
 	parameters := make([]any, 0, len(captainIDs))
 	for _, id := range captainIDs {
@@ -149,7 +133,7 @@ func (tx *Tx) CaptainDetailsBatch(captainIDs []string) (value0 map[string]storag
 		return result, err
 	}
 	rows.Close()
-	rows, err = tx.conn.QueryContext(tx.ctx, "SELECT parent_id,id,"+registeredCaptain+" FROM captains WHERE parent_id IN ("+placeholders+") ORDER BY created_at,id", parameters...)
+	rows, err = tx.conn.QueryContext(tx.ctx, "SELECT parent_id,id,"+tx.registeredCaptain()+" FROM captains WHERE parent_id IN ("+placeholders+") ORDER BY created_at,id", parameters...)
 	if err != nil {
 		return result, err
 	}
@@ -174,7 +158,7 @@ func (tx *Tx) CaptainDetailsBatch(captainIDs []string) (value0 map[string]storag
 	rows.Close()
 	rows, err = tx.conn.QueryContext(tx.ctx, `SELECT w.captain_id,count(*) FROM writers w LEFT JOIN session_archives a ON a.session_id=w.session_id
 		WHERE w.captain_id IN (`+placeholders+`) AND w.session_id IS NOT NULL
-		AND (w.ended_at IS NULL OR a.outcome IS NULL OR a.outcome=bytes('blocked')) GROUP BY w.captain_id`, parameters...)
+		AND (w.ended_at IS NULL OR a.outcome IS NULL OR a.outcome=`+tx.text("blocked")+`) GROUP BY w.captain_id`, parameters...)
 	if err != nil {
 		return result, err
 	}
@@ -200,7 +184,7 @@ func (tx *Tx) CaptainDetailsBatch(captainIDs []string) (value0 map[string]storag
 			row_number() OVER (PARTITION BY w.captain_id ORDER BY a.updated_at NULLS FIRST,w.ended_at,w.id) AS position
 			FROM writers w LEFT JOIN session_archives a ON a.session_id=w.session_id
 			WHERE w.captain_id IN (`+placeholders+`) AND w.ended_at IS NOT NULL AND w.session_id IS NOT NULL
-			AND (a.outcome IS NULL OR a.outcome=bytes('blocked')))
+			AND (a.outcome IS NULL OR a.outcome=`+tx.text("blocked")+`))
 		WHERE position<=100 ORDER BY captain_id,position`, parameters...)
 	if err != nil {
 		return result, err
@@ -220,11 +204,9 @@ func (tx *Tx) CaptainDetailsBatch(captainIDs []string) (value0 map[string]storag
 	return result, rows.Err()
 }
 
-func (tx *Tx) CaptainInventories() (value0 []storage.CaptainInventory, storageErr error) {
-	defer translateError(&storageErr)
-
-	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT session_ref,sessions_json FROM captains WHERE `+registeredCaptain+`
-		ORDER BY heartbeat_at,insertion_order`)
+func (tx *Tx) CaptainInventories() ([]storage.CaptainInventory, error) {
+	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT session_ref,sessions_json FROM captains WHERE `+tx.registeredCaptain()+`
+		ORDER BY heartbeat_at,`+tx.ordinal())
 	if err != nil {
 		return nil, err
 	}
