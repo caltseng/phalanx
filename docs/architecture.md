@@ -226,6 +226,8 @@ local shorthand, not a separately installed executable.
   The existing inbox/Scribe Needs-you projection exposes it; the owner reply queues that
   same writer's next delivery attempt without a parallel journal or scheduler.
 - `muster status` discovers existing configuration and reads authenticated API status.
+  It and `onboard` add `registries.py`'s informational npm/PyPI/Go reachability probe
+  ([CI fallback](registry-fallback.md)).
   `deploy init` separately creates new-install templates; neither is a process watchdog.
 
 See [installation](install.md), [work items](work-items.md), [writer operations](writer-operations.md)

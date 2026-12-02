@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .api_client import APIClient, APIError
 from .json_utils import print_json, unique_object
+from .registries import check_registries
 
 
 class MusterError(ValueError):
@@ -127,4 +128,5 @@ def run_muster(args):
     if not isinstance(reported, str) or Path(reported) != home:
         raise MusterError("API muster identity does not match the selected directory; "
                           "start the intended API with PHALANX_HOME set to that directory")
-    print_json({"home": str(home), "api_url": api.base_url, **result})
+    print_json({"home": str(home), "api_url": api.base_url, **result,
+                "registries": check_registries()})

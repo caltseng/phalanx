@@ -10,11 +10,58 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from phalanx import muster, reconciler, shift
+from phalanx import muster, reconciler, registries, shift
 from phalanx.__main__ import main
 from phalanx.store import write_transaction
 
 from test_bootstrap import OWNER, RUNNER, ServerFixture
+
+REGISTRIES = {"ecosystems": {}, "unreachable": []}
+
+
+class RegistriesTest(unittest.TestCase):
+    def test_reports_each_ecosystem_and_notes_unreachable_ones(self):
+        failures = {"https://registry.npmjs.org/": "SSLError: handshake failure"}
+        report = registries.check_registries(check=failures.get)
+        self.assertEqual(report["unreachable"], ["npm"])
+        self.assertEqual(report["ecosystems"]["npm"]["error"], "SSLError: handshake failure")
+        self.assertTrue(report["ecosystems"]["pypi"]["reachable"])
+        self.assertTrue(report["ecosystems"]["go"]["reachable"])
+        self.assertIn("registry-fallback.md", report["note"])
+        self.assertNotIn("note", registries.check_registries(check=lambda url: None))
+
+    def test_probe_treats_http_errors_as_reachable_and_connection_errors_as_failures(self):
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        import threading
+
+        class Missing(BaseHTTPRequestHandler):
+            def do_HEAD(self):
+                self.send_response(404)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Missing)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        port = server.server_address[1]
+        self.assertIsNone(registries.probe(f"http://127.0.0.1:{port}/"))
+        server.shutdown()
+        server.server_close()
+        self.assertIsInstance(registries.probe(f"http://127.0.0.1:{port}/", timeout=2), str)
+
+    def test_onboard_output_reports_registries_without_affecting_completion(self):
+        unreachable = {"ecosystems": {}, "unreachable": ["npm"], "note": "npm unreachable"}
+        argv = ["phalanx", "onboard", "repo", "--config", "c.json", "--state", "s"]
+        with patch("sys.argv", argv), patch("phalanx.onboarding.onboard",
+                return_value={"repository": "repo", "complete": True, "steps": []}), \
+                patch.object(registries, "check_registries", return_value=unreachable):
+            output = io.StringIO()
+            with redirect_stdout(output):
+                main()
+        self.assertEqual(json.loads(output.getvalue())["registries"], unreachable)
 
 
 class LocatorTest(unittest.TestCase):
@@ -27,6 +74,7 @@ class LocatorTest(unittest.TestCase):
         self.locator = self.root / ".phalanx" / "muster.json"
         self.locator.parent.mkdir()
         self.enterContext(patch("phalanx.muster.Path.home", return_value=self.root))
+        self.enterContext(patch("phalanx.muster.check_registries", return_value=REGISTRIES))
         self.enterContext(patch.dict(os.environ))
         for key in ("PHALANX_HOME", "PHALANX_SHIFT_CONFIG", "PHALANX_RUNNER_TOKEN", "PHALANX_GITHUB_TOKEN"):
             os.environ.pop(key, None)
@@ -223,11 +271,13 @@ class StatusAPITest(ServerFixture, unittest.TestCase):
                 "repositories": {"repo": {"checkout": str(home / "checkout")}}}), encoding="utf-8")
             (home / "charter.toml").write_text("", encoding="utf-8")
             (home / "private.env").write_text(f"PHALANX_RUNNER_TOKEN={RUNNER}", encoding="utf-8")
-            with patch.dict(os.environ, {"PHALANX_RUNNER_TOKEN": RUNNER}):
+            with patch.dict(os.environ, {"PHALANX_RUNNER_TOKEN": RUNNER}), patch.object(
+                    muster, "check_registries", return_value=REGISTRIES):
                 output = io.StringIO()
                 with redirect_stdout(output):
                     muster.run_muster(Namespace(home=str(home)))
                 self.assertEqual(json.loads(output.getvalue())["status"], "ok")
+                self.assertEqual(json.loads(output.getvalue())["registries"], REGISTRIES)
             self.assertEqual(self.get("/v1/muster/status", OWNER)[1]["writers"], snapshot["writers"])
 
 
