@@ -88,8 +88,10 @@ local database lock is acquired; independent API processes serialize mutations
 with a PostgreSQL advisory transaction lock. One bounded pool serves all reads,
 writes, health and jobs. Acquisition is bounded by four seconds and lock waits
 by two seconds. Reads are read-only repeatable snapshots; writes are READ
-COMMITTED and acquire global admission before domain reads. Schema compatibility
-is rechecked inside every transaction under a pre-BEGIN shared session lock.
+COMMITTED and acquire global admission before domain reads. The PostgreSQL 17
+and UTF8 server check runs once at open. Schema compatibility and the restore
+fence are rechecked in one query inside every transaction under a pre-BEGIN
+shared session lock, so a read issues at most five statements.
 Connections with uncertain COMMIT/rollback/unlock are discarded.
 
 The admin command does not start HTTP or replace canonical Python SQLite
