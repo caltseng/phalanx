@@ -41,7 +41,7 @@ func TestOperatorConditionalPoll(t *testing.T) {
 							t.Fatal(err)
 						}
 						var item struct{ ID string }
-						if err := json.Unmarshal(responseJSON(t, body), &item); err != nil {
+						if data, err := json.Marshal(body); err != nil || json.Unmarshal(data, &item) != nil {
 							t.Fatal(err)
 						}
 						itemID = item.ID
