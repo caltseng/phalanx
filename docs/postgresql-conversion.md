@@ -1,7 +1,8 @@
 # Native Go PostgreSQL conversion: executable plan
 
-**Status: conversion preview; PG-01 storage boundary, PG-02 schema/admin and
-PG-03 native query adapter/explicit HTTP selection implemented. Integrated
+**Status: conversion preview; PG-01 storage boundary, PG-02 schema/admin,
+PG-03 native query adapter/explicit HTTP selection and PG-04 offline
+dispatch/import/current-data recovery implemented. Integrated
 supported-operation acceptance remains PG-07; no deployment is implied.** This document and its
 [intake manifest](postgresql-work-items.json) deliver plan item
 `46c6ea6414164f1582ab1be0229aa2a0`; they do not establish PostgreSQL support,
@@ -431,3 +432,151 @@ Reviewed 2026-12-02; hosting must recheck the then-current contracts:
 - [Cloud Run billing/CPU allocation](https://docs.cloud.google.com/run/docs/configuring/billing-settings):
   instance-based CPU is required here for idle background work; it does not
   remove the need for durable restart recovery or minimum-instance planning.
+
+## PG-04 offline administration and executable rehearsal
+
+This is **synthetic disposable local evidence only**, based on integrated PG-03
+`8538f087554154d678e33432fbfa7dbfed127776`. It is not a production conversion,
+reverse migration, service restart, runner cutover or hosting authorization.
+The exact final candidate/tool identities and command results accompany the
+PG-04 delivery evidence; build/test reruns must identify their actual source
+head rather than attributing dirty binaries to an earlier clean revision.
+
+Python `server initialize|backup|restore|import-sqlite` selects `--storage`,
+then `PHALANX_STORAGE`, then the preserved SQLite default. PostgreSQL requires
+`PHALANX_POSTGRES_DSN` and rejects `PHALANX_DB`; SQLite rejects contradictory
+PostgreSQL connection/tool flags. Python does not open PostgreSQL or implement
+another store/domain stack. It verifies the selected native admin's independently
+reviewed SHA-256, probes its credential-free `--build-info` for a pinned commit
+and logical schema26, and delegates without a shell or fallback. Select the
+admin executable with `--go-binary`/`--go-sha256`, or
+`PHALANX_POSTGRES_ADMIN`/`PHALANX_POSTGRES_ADMIN_SHA256`.
+
+Build and verify a clean reviewed revision before use:
+
+```powershell
+$head = git rev-parse HEAD
+go -C server build -trimpath -buildvcs=false -ldflags "-X main.revision=$head" -o C:\private\phalanx-postgres.exe ./cmd/phalanx-postgres
+if ($LASTEXITCODE -ne 0) { throw "Admin build failed" }
+# Compare against independently retained reviewed build/hash evidence.
+Get-FileHash C:\private\phalanx-postgres.exe -Algorithm SHA256
+$env:PHALANX_POSTGRES_ADMIN = "C:\private\phalanx-postgres.exe"
+$env:PHALANX_POSTGRES_ADMIN_SHA256 = "<verified lowercase SHA-256>"
+$env:PHALANX_STORAGE = "postgres"
+Remove-Item Env:\PHALANX_DB -ErrorAction SilentlyContinue
+# Set PHALANX_POSTGRES_DSN privately for the NEW disposable target, never in argv/logs.
+python -m phalanx server import-sqlite C:\synthetic\source.sqlite3
+if ($LASTEXITCODE -ne 0) { throw "Import failed; inspect sanitized verification output" }
+```
+
+Do **not** initialize an import target first. The importer acquires the original
+SQLite `.service.lock`, opens `mode=ro`, and retains one consistent read
+transaction through target verification/commit. It validates application ID,
+schema26, `integrity_check`, `foreign_key_check`, and the exact canonical
+`sqlite_schema` DDL/index/trigger fingerprint
+`0dcb83756493575e32e7c2daa6aa08bdcf3ec05373a8bb488b07578a1a27e507`.
+Unknown DDL, even with a schema26 pragma, is refused rather than guessed.
+
+The target must be a dedicated empty compatible PostgreSQL 17 database with
+no other connected services. Exclusive schema ownership encloses initialization,
+all 30 logical tables and generated-column verification, deferred-then-validated
+FKs, sequence heads and the completed receipt in **one transaction**. CHECK,
+outcome and collision-safe uniqueness triggers remain active. Only derived
+side effects are suspended while copying. Every named column is inventoried;
+all source rowids (including gaps) become explicit insertion identities.
+Authoritative raw UTF-8 bytes, nulls, timestamps, reports, request digests,
+receipt response whitespace and historical progress/revision counters survive.
+The real PR projection trigger is exercised under a savepoint and its full
+result compared before retaining the verified historical source rowids.
+Derived numeric/Boolean projection spellings compare by their SQLite logical
+values; raw authoritative JSON is never normalized.
+
+The sanitized manifest includes source schema/content fingerprints, tool commit,
+exact target migration checksums, and both source/target row counts and
+length-framed deterministic SHA-256 logical digests for every table, including
+generated columns and insertion order. It contains no paths, DSNs, tokens,
+installation identity or row contents. Failure exits nonzero with
+`verified:false` and available digests/discrepancies. Only successful verification
+stores `verified:true` in the single immutable-by-application import receipt.
+Appended migration `003_import_receipt.sql` makes the physical ledger version
+**3**; released migrations 001/002 are unchanged. Runtime roles must not receive
+receipt/ledger mutation privileges.
+
+An interrupted import rolls back the entire schema/data/receipt. A subsequent
+attempt refuses foreign/partial/nonempty targets, or replays the original
+completed receipt **only for exactly the same unchanged source fingerprint**.
+A changed source cannot inherit earlier success. Unknown COMMIT is not success:
+retry the identical source to reconcile its receipt before taking another action.
+
+For current-data recovery, first stop only the **owned disposable** HTTP
+processes and close their PostgreSQL connections. Select reviewed PostgreSQL
+17 tools explicitly; the native admin checks `pg_dump`/`pg_restore --version`,
+uses argument arrays and isolated libpq environment fields, and never puts a
+DSN/password in argv or echoes server diagnostics:
+
+```powershell
+$env:PHALANX_PG_BIN = "C:\reviewed-postgresql17\bin"
+python -m phalanx server backup C:\synthetic\new-backup-directory
+if ($LASTEXITCODE -ne 0) { throw "Backup failed" }
+# Privately select another NEW EMPTY disposable PostgreSQL database.
+python -m phalanx server restore C:\synthetic\new-backup-directory
+if ($LASTEXITCODE -ne 0) { throw "Restore failed; target remains fenced" }
+```
+
+Backup holds offline schema exclusion and exports its consistent snapshot to
+`pg_dump`. Its new directory/files are owner-only (0700/0600 on Unix; protected
+owner DACL on Windows). The custom archive and manifest cover every PostgreSQL
+table and exact sequence head/called state, including migration/import receipts
+and physical uniqueness metadata.
+Restore checks archive checksum, backup format, PostgreSQL major and exact
+migration set before touching a new target. `pg_restore --single-transaction
+--exit-on-error --no-owner --no-acl` loads it; a separately committed
+`public.phalanx_restore_fence` blocks runtime admission until the native tool
+revalidates the ledger and every table's full logical digest. Tool/verification
+failure or interruption retains that fence. Never clear it manually; use a new
+destination. A backup checksum is not authenticity: restore only trusted
+artifacts with independently retained provenance/hash evidence.
+
+### Reproducible test identities and rollback boundary
+
+Use CPython 3.14, Go 1.27.4 and reviewed PostgreSQL **17.12** with fsync on,
+an owned loopback-only disposable cluster and newly generated local credentials.
+Set `PHALANX_TEST_POSTGRES_DSN` privately to that cluster's test-control database
+(needs disposable CREATEDB/CREATEROLE), `PHALANX_PG_BIN`,
+`PHALANX_TEST_PSQL`, `PHALANX_TEST_POSTGRES_ADMIN` and `PHALANX_TEST_SERVER`
+to the reviewed tools/binaries, and `PHALANX_REQUIRE_POSTGRES_TESTS=1`.
+No missing prerequisite may silently skip a required rehearsal.
+
+```powershell
+go -C server test -count=1 ./internal/postgres ./cmd/phalanx-postgres ./cmd/phalanx-server
+python -m unittest discover -s tests -p test_server_admin.py
+python -m unittest discover -s tests -p test_postgres_admin.py
+python -m unittest discover -s tests -p test_postgres_http.py
+```
+
+`TestSQLiteImportAtomicReplayAndCurrentDataBackup` populates **all 30 tables**:
+open/terminal executions, active/ended writers/attempts/Captains, capacity,
+history/questions/replies, reports/drafts/finalization, dependencies/cursors,
+every receipt-scope family, observations/checks, flags, usage/scouting, title
+clearing and removal/archive evidence. It includes NUL/Unicode, SQL/JSON null,
+raw numeric/whitespace spelling, int64 counters, sparse rowids and equal times.
+It injects mid-import failure, checks whole-schema rollback, exact-source replay,
+changed-source refusal and unchanged original SQLite bytes; later PostgreSQL
+runtime writes, sequences and receipts survive backup/restore and restart.
+`TestImportSourceExclusionAndValidation`,
+`TestImportRefusesNonemptyLiveAndInconsistentProjection` and
+`TestRestoreFailureFencesAndBackupVersionRefusal` cover source locks/FK/schema
+drift, live/nonempty targets, inconsistent projections, incompatible archives,
+tool failure, digest mismatch, runtime fencing and refusing partial retries.
+
+`PostgresOfflineAdminTest.test_http_receipts_original_sqlite_and_evolved_postgres_restore`
+drives unchanged Python HTTP clients and real Go processes. Original SQLite and
+imported PostgreSQL agree on health, repository/item/history/capacity and board
+projections (only wall-clock elapsed-age fields are excluded), with **exact raw
+intake, question/reply and draft-result receipt replay**. It then completes and
+stores the report on PostgreSQL, backs up/restores to another new database and
+verifies those later writes and receipts through restarted HTTP. Separately it
+checks the original SQLite digest and reopens that original file: the pre-import
+review/receipt behavior remains, and the later PostgreSQL report is correctly
+absent. **Old SQLite cannot roll back later PostgreSQL writes.** Neither this
+rehearsal nor its source merge claims reverse migration or production cutover.
