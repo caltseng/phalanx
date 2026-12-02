@@ -18,14 +18,41 @@ The [CI workflow](../.github/workflows/ci.yml) runs the full unit suite with loc
 dependencies on every pull request and push to `main`: Windows/Python 3.12 (three
 shards), Linux/Python 3.14 (two), and macOS/Python 3.14 (two). Each shard builds
 the native Go HTTP fixture. One standalone envelope probe also uses the real Go
-executable. All jobs use one shared setup action and build the server once, reusing
-that executable for their checks. Native Go foundation checks run on all three
+executable. The platform and envelope jobs use one shared setup action and build
+the server once, reusing that executable for their checks. Native Go foundation checks run on all three
 platforms, with one Go test invocation per job (including `-race` on Unix).
 The separate runtime-safety job exercises Windows packaging and isolated Task
 Scheduler ownership. It compares its build with the Windows foundation artifact
 to retain the reproducibility proof without rebuilding either executable.
 The required `Tests` aggregate passes only when all seven Python shards, the probe,
-all three foundation jobs and the Windows runtime-safety job pass.
+all three foundation jobs, the Windows runtime-safety job and the PostgreSQL 17
+concurrency/recovery job pass. PostgreSQL acceptance owns an isolated cluster,
+keeps production durability settings, and fails explicitly for missing tools,
+wrong major version, empty suites or skipped required tests.
+
+### Real PostgreSQL concurrency and recovery
+
+`python tests/postgres_acceptance.py --pg-bin <PostgreSQL-17-bin> --output <new-evidence-directory>`
+builds the production Go HTTP/admin binaries, initializes a generated-credential,
+loopback-only cluster, runs native PostgreSQL tests and two-process HTTP acceptance,
+then stops only its own cluster and removes its temporary data. Never supply a live
+DSN or use production data. The harness selects its own unused port; PostgreSQL 17
+tools, the prepared Go toolchain and the normal client dependencies are prerequisites.
+For a prepared command prefix, repeat `--go-command` for each argv element (use
+`--go-command=-File` for an argument starting with a dash).
+
+`postgres-proof` CI artifacts retain source/binary identity, actual Go/PostgreSQL
+versions, exact native/HTTP test IDs/counts, fixed race seed, executed commands and
+outcomes. Native tests include lossless schema/query parity, real SQLSTATE
+serialization/deadlock/lock-timeout classification and bounded pool recovery.
+HTTP tests repeat barrier-controlled receipt, claim, replacement, result and
+last-slot capacity races 20 times, exercise owner/rework/handoff/scout/ETag fences,
+and kill/restart real processes at SQL-observed transaction/finalization/refresh
+barriers. A loopback PostgreSQL wire proxy drops an actual receipt transaction's
+COMMIT acknowledgement; the request must report unknown and reconcile with its
+original key. PostgreSQL itself is restarted on the same evolved database.
+Finalization/refresh progress is observed through SQL with no incoming HTTP traffic.
+These are disposable conversion-preview checks, not PG-07 integrated adoption.
 
 `python tests/shard.py INDEX COUNT` discovers the full suite, sorts by test ID, and
 assigns tests round-robin using a one-based shard index. Every test, including new
@@ -86,8 +113,8 @@ contract with schema26 SQL, admission/connections/transactions and driver-error
 translation. Application/HTTP code must not import SQLite or `database/sql`;
 tests may use SQLite to construct disposable fixtures. Keep dialect-specific
 operator matching in storage behind `storage.OperatorFilter`; validation,
-cursor scoping and lifecycle decisions stay in the application. SQLite remains
-the only runtime backend; this boundary does not enable PostgreSQL.
+cursor scoping and lifecycle decisions stay in the application. SQLite remains the default; explicit PostgreSQL 17 selection is a conversion
+preview pending PG-07, not a live-service cutover.
 Reuse their existing helpers; do not put network/provider/native-session work inside
 transactions or reimplement domain rules in clients. Accepted operations outlive HTTP
 disconnect; explicit interruption rolls back and unknown commit outcomes require

@@ -6,6 +6,7 @@ fixtures. Never select a live database for PHALANX_TEST_POSTGRES_DSN.
 """
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import UTC, datetime
 import json
 import os
@@ -13,6 +14,8 @@ from pathlib import Path
 from secrets import token_hex, token_urlsafe
 import subprocess
 from tempfile import TemporaryDirectory
+import threading
+import time
 import unittest
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, unquote, urlsplit, urlunsplit
@@ -20,12 +23,18 @@ from urllib.request import Request, urlopen
 
 from phalanx.api_client import APIClient
 from phalanx.transitions import item_branch
+from postgres_faults import CommitAckProxy
 from test_bootstrap import OWNER, RUNNER, ServerFixture, digest
 from timing import WAIT_SECONDS
 
 
+RACE_LOCK = 0x504709
+WRITE_LOCK = 0x50484C5800000002
+
+
 class PostgresHTTPTest(ServerFixture, unittest.TestCase):
     def setUp(self):
+        self.evidence = {}
         source = os.environ.get("PHALANX_TEST_POSTGRES_DSN")
         tools = [os.environ.get(name) for name in (
             "PHALANX_TEST_SERVER", "PHALANX_TEST_POSTGRES_ADMIN", "PHALANX_TEST_PSQL")]
@@ -74,12 +83,14 @@ class PostgresHTTPTest(ServerFixture, unittest.TestCase):
         self.assertEqual(result.returncode, 0, "Synthetic PostgreSQL fixture statement failed")
         return result.stdout.strip()
 
-    def start_pair(self):
+    def start_pair(self, dsn=None):
         self.servers, self.urls = [], []
         for number in range(2):
+            path = self.root / f"process-{number}.unused"
+            path.touch()  # Bypass the shared launcher's SQLite initialization, not PostgreSQL storage.
             server = self.start_server(
-                self.root / f"unused-local-{number}.sqlite3", PHALANX_DB="",
-                PHALANX_STORAGE="postgres", PHALANX_POSTGRES_DSN=self.dsn,
+                path, PHALANX_DB="",
+                PHALANX_STORAGE="postgres", PHALANX_POSTGRES_DSN=dsn or self.dsn,
                 PHALANX_PG_MAX_CONNECTIONS="8")
             self.servers.append(server)
             self.urls.append(self.url)
@@ -97,11 +108,544 @@ class PostgresHTTPTest(ServerFixture, unittest.TestCase):
         with response:
             return response.status, response.read()
 
-    def race(self, route, bodies, **options):
+    def race(self, route, bodies, *, controlled=False, **options):
+        return self.race_calls([(index, route, body, options) for index, body in enumerate(bodies)],
+                               controlled=controlled)
+
+    def race_calls(self, calls, *, controlled=False):
+        barrier = threading.Barrier(len(calls))
+
+        def call(arguments):
+            barrier.wait(timeout=WAIT_SECONDS)
+            index, route, body, options = arguments
+            return self.wire(index, route, body, **options)
+
         with ThreadPoolExecutor(max_workers=2) as pool:
-            futures = [pool.submit(self.wire, index, route, body, **options)
-                       for index, body in enumerate(bodies)]
+            if controlled:
+                with self.sql_lock(RACE_LOCK):
+                    futures = [pool.submit(call, arguments) for arguments in calls]
+
+                    def blocked():
+                        counts = self.sql(f"""SELECT
+                            count(*) FILTER (WHERE classid=0 AND objid={RACE_LOCK}),
+                            count(*) FROM pg_locks WHERE locktype='advisory' AND NOT granted
+                            AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+                            AND ((classid=0 AND objid={RACE_LOCK})
+                                 OR (classid={WRITE_LOCK >> 32} AND objid={WRITE_LOCK & 0xffffffff}))""")
+                        if all(future.done() for future in futures):
+                            self.fail("Both mutations completed before the SQL race barrier")
+                        return [int(value) for value in counts.split("|")]
+
+                    self.until(blocked, lambda counts: counts[0] >= 1 and counts[1] >= 2,
+                               "Both production requests did not reach transaction contention")
+            else:
+                futures = [pool.submit(call, arguments) for arguments in calls]
             return [future.result() for future in futures]
+
+    def until(self, read, predicate, message):
+        deadline = time.monotonic() + WAIT_SECONDS
+        while True:
+            value = read()
+            if predicate(value):
+                return value
+            self.assertLess(time.monotonic(), deadline, message)
+            time.sleep(0.02)
+
+    @contextmanager
+    def sql_lock(self, key):
+        env = dict(self.control_environment, PGDATABASE=self.database)
+        process = subprocess.Popen(
+            [self.psql, "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, env=env)
+        try:
+            process.stdin.write(f"SELECT pg_advisory_lock({key});\nSELECT 'ready';\n")
+            process.stdin.flush()
+            self.until(lambda: self.sql(
+                f"SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND granted "
+                f"AND classid={key >> 32} AND objid={key & 0xffffffff}"),
+                lambda value: int(value) > 0, "Harness SQL lock was not acquired")
+            yield
+        finally:
+            process.stdin.close()
+            try:
+                process.wait(timeout=WAIT_SECONDS)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=15)
+                raise
+            process.stdout.close()
+            process.stderr.close()
+            self.assertEqual(process.returncode, 0, "Harness SQL lock cleanup failed")
+
+    def item(self, goal, **fields):
+        return self.clients[0].call("/v1/items", {
+            "repository_id": "repo", "goal": goal, "target": "report", **fields})
+
+    @staticmethod
+    def route(row):
+        execution = row.get("execution", row)
+        return f"/v1/items/{row.get('item_id', row['id'])}/executions/{execution['id']}"
+
+    def registration(self, row, token, **fields):
+        return {"expected_version": row.get("execution", row)["version"],
+                "captain_id": self.captain["id"], "runtime": "native",
+                "nonce": token_urlsafe(16), "token_digest": digest(token), **fields}
+
+    def submit(self, binding, token, **evidence):
+        code, raw = self.wire(0, self.route(binding) + "/result", {
+            "attempt_id": binding["writer"]["attempt_id"], "stage": binding["state"]["stage"],
+            "expected_version": binding["version"], "outcome": "succeeded", **evidence},
+            token=token)
+        self.assertEqual(code, 200, raw)
+        return json.loads(raw)
+
+    def kill_pair(self):
+        for server in self.servers:
+            if server.poll() is None:
+                server.kill()
+                server.wait(timeout=15)
+
+    def test_kill_before_commit_and_reconcile_original_key(self):
+        key = 0x504706
+        self.sql(f"""CREATE FUNCTION phalanx.pg06_before_commit() RETURNS trigger LANGUAGE plpgsql
+            AS $$ BEGIN PERFORM pg_advisory_xact_lock({key}); RETURN NEW; END $$;
+            CREATE TRIGGER pg06_before_commit BEFORE INSERT ON phalanx.request_receipts
+            FOR EACH ROW EXECUTE FUNCTION phalanx.pg06_before_commit();""")
+        payload = {"repository_id": "repo", "goal": "Killed before receipt commit", "target": "report"}
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with self.sql_lock(key):
+                pending = pool.submit(self.wire, 0, "/v1/items", payload, key="before-commit")
+                self.until(lambda: self.sql(
+                    f"SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND NOT granted AND objid={key}"),
+                    lambda value: value == "1", "Receipt transaction did not reach precommit barrier")
+                self.servers[0].kill()
+                self.servers[0].wait(timeout=15)
+                from urllib.error import URLError
+                from http.client import RemoteDisconnected
+                with self.assertRaises((URLError, RemoteDisconnected, ConnectionError)):
+                    pending.result()
+        self.assertEqual(self.sql("SELECT count(*) FROM phalanx.work_items"), "0")
+        self.assertEqual(self.sql("SELECT count(*) FROM phalanx.request_receipts"), "0")
+        self.sql("""DROP TRIGGER pg06_before_commit ON phalanx.request_receipts;
+                    DROP FUNCTION phalanx.pg06_before_commit();""")
+        self.stop_server(self.servers[1])
+        self.start_pair()
+        accepted = self.race("/v1/items", [payload, payload], key="before-commit")
+        self.assertEqual([code for code, _ in accepted], [201, 201])
+        self.assertEqual(accepted[0][1], accepted[1][1])
+        self.assertEqual(self.sql("SELECT count(*) FROM phalanx.work_items"), "1")
+
+    def test_real_commit_ack_loss_is_unknown_and_original_key_reconciles(self):
+        for server in self.servers:
+            self.stop_server(server)
+        parsed = urlsplit(self.dsn)
+        proxy = CommitAckProxy(parsed.port)
+        self.evidence["wire_disconnects"] = proxy.disconnects
+        self.addCleanup(proxy.close)
+        dsn = urlunsplit(parsed._replace(
+            netloc=f"{parsed.username}:{parsed.password}@127.0.0.1:{proxy.port}"))
+        self.start_pair(dsn)
+        payload = {"repository_id": "repo", "goal": "COMMIT reply deliberately lost", "target": "report"}
+        proxy.armed.set()
+        status, response = self.wire(0, "/v1/items", payload, key="lost-commit-ack")
+        self.assertTrue(proxy.dropped.wait(timeout=5), "Real PostgreSQL COMMIT acknowledgement was not intercepted")
+        self.assertGreaterEqual(status, 500, response)
+        self.assertIn("commit outcome unknown",
+                      (self.root / "process-0.log").read_text(encoding="utf-8").lower())
+        self.assertEqual(self.sql("SELECT count(*) FROM phalanx.work_items"), "1")
+        stored = self.sql("SELECT encode(response_json,'hex') FROM phalanx.request_receipts "
+                          "WHERE idempotency_key=phalanx.bytes('lost-commit-ack')")
+        # A second transaction is frozen at the actual COMMIT tag, before
+        # PostgreSQL acknowledges it or the Go process can send any HTTP response.
+        proxy.target = b"kill-after-commit"
+        proxy.committed.clear()
+        proxy.hold.set()
+        proxy.armed.set()
+        second = {**payload, "goal": "Kill after COMMIT before any HTTP response"}
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(self.wire, 0, "/v1/items", second, key="kill-after-commit")
+            self.assertTrue(proxy.committed.wait(timeout=WAIT_SECONDS), "Post-COMMIT barrier not reached")
+            self.assertFalse(pending.done(), "HTTP responded before post-COMMIT kill barrier")
+            self.assertEqual(self.sql("SELECT count(*) FROM phalanx.work_items"), "2")
+            from urllib.error import URLError
+            from http.client import RemoteDisconnected
+            proxy.expected_disconnects.set()
+            self.servers[0].kill()
+            self.servers[0].wait(timeout=15)
+            proxy.release.set()
+            with self.assertRaises((URLError, RemoteDisconnected, ConnectionError)):
+                pending.result()
+        self.kill_pair()
+        self.start_pair()
+        replay = self.race("/v1/items", [payload, payload], key="lost-commit-ack")
+        self.assertEqual([code for code, _ in replay], [201, 201])
+        self.assertEqual(replay[0][1].hex(), stored)
+        self.assertEqual(replay[0][1], replay[1][1])
+        self.assertEqual(self.wire(1, "/v1/items", second, key="kill-after-commit")[0], 201)
+        self.assertEqual(self.sql("SELECT count(*) FROM phalanx.work_items"), "2")
+        self.assertEqual(self.sql("SELECT count(*) FROM phalanx.transition_history"), "2")
+
+    def test_postgres_restart_preserves_receipts_and_recovers_both_pools(self):
+        data = os.environ.get("PHALANX_TEST_POSTGRES_DATA")
+        owner = os.environ.get("PHALANX_TEST_POSTGRES_OWNER")
+        control = os.environ.get("PHALANX_TEST_PG_CTL")
+        if not data or not owner or not control:
+            self.fail("PostgreSQL restart requires the acceptance harness-owned cluster")
+        root = Path(data).resolve(strict=True)
+        self.assertEqual((root / "phalanx-test-owner").read_text(encoding="ascii"), owner)
+        payload = {"repository_id": "repo", "goal": "Database restart receipt", "target": "report"}
+        accepted = self.wire(0, "/v1/items", payload, key="database-restart")
+        self.assertEqual(accepted[0], 201)
+        with (root.parent / "restart-control.log").open("w") as log:
+            result = subprocess.run([control, "-D", str(root), "-l", str(root.parent / "postgres.log"),
+                                     "-m", "immediate", "-w", "restart"],
+                                    stdout=log, stderr=subprocess.STDOUT, timeout=WAIT_SECONDS)
+        self.assertEqual(result.returncode, 0, "Harness-owned PostgreSQL restart failed")
+        self.until(lambda: self.wire(1, "/health"), lambda value: value[0] == 200,
+                   "Peer pool did not recover from PostgreSQL restart")
+        replay = self.race("/v1/items", [payload, payload], key="database-restart")
+        self.assertEqual([code for code, _ in replay], [201, 201])
+        self.assertEqual(replay[0][1], accepted[1])
+        self.assertEqual(replay[1][1], accepted[1])
+        self.assertEqual(self.sql("SELECT count(*) FROM phalanx.work_items"), "1")
+        self.assertLessEqual(int(self.sql(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() "
+            "AND application_name='phalanx-server'")), 16)
+
+    def test_saturated_process_pools_timeout_and_recover_without_overconnection(self):
+        key = WRITE_LOCK
+        barrier = threading.Barrier(24)
+
+        def request(index):
+            barrier.wait(timeout=WAIT_SECONDS)
+            return self.wire(index % 2, "/v1/items", {
+                "repository_id": "repo", "goal": f"Pool request {index}", "target": "report"},
+                key=f"pool-{index}")
+
+        with ThreadPoolExecutor(max_workers=24) as pool:
+            with self.sql_lock(key):
+                requests = [pool.submit(request, index) for index in range(24)]
+                physical = int(self.until(lambda: self.sql(
+                    "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() "
+                    "AND application_name='phalanx-server'"), lambda value: int(value) == 16,
+                    "Both eight-connection physical pools did not saturate"))
+                self.assertEqual(physical, 16)
+                self.evidence["physical_runtime_connections_peak"] = physical
+                self.until(lambda: sum(future.done() for future in requests),
+                           lambda value: value > 0, "Saturated requests did not time out")
+            responses = [future.result() for future in requests]
+        self.assertIn(503, [code for code, _ in responses], responses)
+        self.assertTrue(all(code in {201, 503} for code, _ in responses), responses)
+        for index in range(24):
+            # A timeout has no accepted receipt; a committed request replays its
+            # original receipt. Neither path requires a new idempotency key.
+            response = self.wire(index % 2, "/v1/items", {
+                "repository_id": "repo", "goal": f"Pool request {index}", "target": "report"},
+                key=f"pool-{index}")
+            self.assertEqual(response[0], 201, response)
+        self.assertEqual(self.sql("SELECT count(*) FROM phalanx.work_items"), "24")
+        self.assertLessEqual(int(self.sql(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() "
+            "AND application_name='phalanx-server'")), 16)
+        self.assertEqual(self.wire(0, "/health")[0], 200)
+        self.assertEqual(self.wire(1, "/health")[0], 200)
+
+    def test_kill_finalization_backoff_and_mid_refresh_resume_without_http_traffic(self):
+        item = self.item("Durable finalization and dependency fanout")
+        token = token_urlsafe(32)
+        binding = self.clients[0].call(self.route(item) + "/writer", self.registration(item, token))
+        dependents = [self.item(f"Dependent {i}", dependencies=[
+            {"upstream_id": item["id"], "milestone": "report"}]) for i in range(67)]
+        markdown = "# Recovery\u0000🚀\n"
+        binding = self.submit(binding, token, report_markdown=markdown)
+        binding = self.submit(binding, token, report_revision=digest(markdown))
+        intent_key = 0x504708
+        self.sql(f"""CREATE FUNCTION phalanx.pg06_fail_finalize() RETURNS trigger LANGUAGE plpgsql
+            AS $$ BEGIN PERFORM pg_advisory_xact_lock({intent_key}); RETURN OLD; END $$;
+            CREATE TRIGGER pg06_fail_finalize BEFORE DELETE ON phalanx.report_finalizations
+            FOR EACH ROW EXECUTE FUNCTION phalanx.pg06_fail_finalize();""")
+        final = {"attempt_id": binding["writer"]["attempt_id"], "stage": "report_storage",
+                 "expected_version": binding["version"], "outcome": "succeeded",
+                 "report_revision": digest(markdown)}
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with self.sql_lock(intent_key):
+                pending = pool.submit(self.wire, 0, self.route(item) + "/result", final,
+                                      token=token, key="durable-intent")
+                self.until(lambda: self.sql(
+                    f"SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND NOT granted AND objid={intent_key}"),
+                    lambda value: int(value) > 0, "Phase two did not reach its post-intent kill barrier")
+                self.assertEqual(self.sql("SELECT count(*) FROM phalanx.request_receipts "
+                    "WHERE idempotency_key=phalanx.bytes('durable-intent')"), "1")
+                self.kill_pair()
+                from urllib.error import URLError
+                from http.client import RemoteDisconnected
+                with self.assertRaises((URLError, RemoteDisconnected, ConnectionError)):
+                    pending.result()
+        self.assertEqual(self.sql("SELECT count(*) FROM phalanx.reports"), "0")
+        self.sql("""CREATE OR REPLACE FUNCTION phalanx.pg06_fail_finalize() RETURNS trigger LANGUAGE plpgsql
+            AS $$ BEGIN RAISE EXCEPTION 'synthetic savepoint failure' USING ERRCODE='23514'; END $$;""")
+        self.start_pair()
+        failures = self.until(lambda: self.sql("SELECT failures FROM phalanx.report_finalizations"),
+                              lambda value: int(value) > 0, "Idle savepoint failure did not persist backoff")
+        receipt = self.sql("SELECT encode(response_json,'hex') FROM phalanx.request_receipts "
+                           "WHERE idempotency_key=phalanx.bytes('durable-intent')")
+        self.kill_pair()
+        persisted = self.sql("SELECT failures FROM phalanx.report_finalizations")
+        self.assertGreaterEqual(int(persisted), int(failures))
+        failures = persisted
+        # Pin backoff in the future, then show receipt replay cannot rerun phase two.
+        self.sql("UPDATE phalanx.report_finalizations SET due_at=9223372036854775807")
+        self.start_pair()
+        replay = self.wire(1, self.route(item) + "/result", final, token=token, key="durable-intent")
+        self.assertEqual((replay[0], replay[1].hex()), (200, receipt))
+        self.assertEqual(self.sql("SELECT failures FROM phalanx.report_finalizations"), failures)
+        self.assertEqual(self.sql("SELECT count(*) FROM phalanx.reports"), "0")
+        self.kill_pair()
+        self.sql("""DROP TRIGGER pg06_fail_finalize ON phalanx.report_finalizations;
+                    DROP FUNCTION phalanx.pg06_fail_finalize();""")
+        self.start_pair()
+        self.until(lambda: self.sql("SELECT count(*) FROM phalanx.dependency_refresh_jobs"),
+                   lambda value: value == "0", "Pre-finalization refresh jobs did not drain")
+        # Pause a later refresh batch after a committed cursor. The barrier is
+        # SQL-only; there are no HTTP reads to drive either background worker.
+        key = 0x504707
+        self.sql(f"""CREATE FUNCTION phalanx.pg06_refresh_gate() RETURNS trigger LANGUAGE plpgsql
+            AS $$ BEGIN
+                IF EXISTS (SELECT 1 FROM phalanx.dependency_refresh_jobs j
+                           JOIN phalanx.executions e ON e.item_id=j.upstream_id
+                           WHERE j.cursor IS NOT NULL AND j.cursor<>phalanx.bytes('')
+                           AND e.status=phalanx.bytes('completed')) THEN
+                    PERFORM pg_advisory_xact_lock({key});
+                END IF;
+                RETURN NEW;
+            END $$;
+            CREATE TRIGGER pg06_refresh_gate BEFORE UPDATE OF dependency_wait_json ON phalanx.executions
+            FOR EACH ROW EXECUTE FUNCTION phalanx.pg06_refresh_gate();""")
+        with self.sql_lock(key):
+            self.sql("UPDATE phalanx.report_finalizations SET due_at=0")
+            self.until(lambda: self.sql("SELECT count(*) FROM phalanx.reports"),
+                       lambda value: value == "1", "Idle finalization did not complete")
+            cursor = self.until(lambda: self.sql(
+                "SELECT coalesce(encode(cursor,'hex'),'') FROM phalanx.dependency_refresh_jobs"),
+                bool, "No committed refresh cursor before next batch")
+            self.until(lambda: self.sql(
+                f"SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND NOT granted AND objid={key}"),
+                lambda value: int(value) > 0, "Refresh did not reach the mid-batch kill barrier")
+            self.kill_pair()
+        self.assertEqual(self.sql(
+            "SELECT encode(cursor,'hex') FROM phalanx.dependency_refresh_jobs"), cursor)
+        self.sql("""DROP TRIGGER pg06_refresh_gate ON phalanx.executions;
+                    DROP FUNCTION phalanx.pg06_refresh_gate();""")
+        self.start_pair()
+        self.until(lambda: self.sql("SELECT count(*) FROM phalanx.executions WHERE dependency_wait_json IS NOT NULL"),
+                   lambda value: value == "0", "Idle background refresh did not release all dependencies")
+        self.assertEqual(self.sql("SELECT count(*) FROM phalanx.reports"), "1")
+        self.assertEqual(self.sql("SELECT count(*) FROM phalanx.report_finalizations"), "0")
+        self.assertEqual(self.wire(0, "/v1/writer", token=token)[0], 401)
+        self.assertEqual(self.wire(1, self.route(item) + "/report")[1].decode(), markdown)
+        self.assertEqual(len(dependents), 67)
+
+    def test_twenty_barrier_receipt_claim_capacity_replacement_and_result_races(self):
+        self.clients[0].call("/v1/dispatch/settings",
+                             {"max_writers": 1, "max_building_writers": 1}, method="PUT")
+        self.sql(f"""CREATE FUNCTION phalanx.pg06_race_barrier() RETURNS trigger LANGUAGE plpgsql
+            AS $$ BEGIN PERFORM pg_advisory_xact_lock({RACE_LOCK}); RETURN NEW; END $$;
+            CREATE TRIGGER pg06_race_item BEFORE INSERT ON phalanx.work_items
+            FOR EACH ROW EXECUTE FUNCTION phalanx.pg06_race_barrier();
+            CREATE TRIGGER pg06_race_writer BEFORE INSERT ON phalanx.writers
+            FOR EACH ROW EXECUTE FUNCTION phalanx.pg06_race_barrier();
+            CREATE TRIGGER pg06_race_receipt BEFORE INSERT ON phalanx.request_receipts
+            FOR EACH ROW EXECUTE FUNCTION phalanx.pg06_race_barrier();""")
+        for repetition in range(20):
+            with self.subTest(seed="pg06-fixed-order-v1", repetition=repetition):
+                payload = {"repository_id": "repo", "goal": f"Race {repetition}\u0000🚀",
+                           "target": "report"}
+                key = f"pg06-intake-{repetition}"
+                receipts = self.race("/v1/items", [payload, payload], key=key, controlled=True)
+                self.assertEqual([code for code, _ in receipts], [201, 201], receipts)
+                self.assertEqual(receipts[0][1], receipts[1][1])
+                mismatch = self.race("/v1/items", [payload, {**payload, "goal": "different"}], key=key)
+                self.assertEqual([code for code, _ in mismatch], [201, 409])
+                contenders = self.race("/v1/items", [
+                    {**payload, "goal": f"Different A {repetition}"},
+                    {**payload, "goal": f"Different B {repetition}"}],
+                    key=f"pg06-new-mismatch-{repetition}", controlled=True)
+                self.assertEqual(sorted(code for code, _ in contenders), [201, 409], contenders)
+                item = json.loads(receipts[0][1])
+                route = self.route(item)
+                tokens = [token_urlsafe(32), token_urlsafe(32)]
+                claims = self.race(route + "/writer",
+                                   [self.registration(item, token) for token in tokens],
+                                   token=RUNNER, controlled=True)
+                self.assertEqual(sorted(code for code, _ in claims), [200, 409], claims)
+                winner = next(i for i, (code, _) in enumerate(claims) if code == 200)
+                binding, old_token = json.loads(claims[winner][1]), tokens[winner]
+                tokens = [token_urlsafe(32), token_urlsafe(32)]
+                replaced = self.race(route + "/writer", [
+                    self.registration(binding, token, replaces=binding["writer"]["id"],
+                                      replaced_stopped=True) for token in tokens],
+                    token=RUNNER, controlled=True)
+                self.assertEqual(sorted(code for code, _ in replaced), [200, 409], replaced)
+                winner = next(i for i, (code, _) in enumerate(replaced) if code == 200)
+                binding, token = json.loads(replaced[winner][1]), tokens[winner]
+                self.assertEqual(self.wire(1, "/v1/writer", token=old_token)[0], 401)
+                self.assertEqual(self.sql("SELECT count(*) FROM phalanx.writers WHERE ended_at IS NULL"), "1")
+                self.assertEqual(self.sql("SELECT count(*) FROM phalanx.attempts WHERE ended_at IS NULL"), "1")
+                spare = [self.item(f"Capacity {repetition}-{i}") for i in range(2)]
+                capacity = self.race_calls([
+                    (i, self.route(row) + "/writer", self.registration(row, token_urlsafe(32)),
+                     {"token": RUNNER}) for i, row in enumerate(spare)])
+                self.assertEqual([code for code, _ in capacity], [409, 409])
+                markdown = f"# Race {repetition}\u0000🚀\n"
+                for evidence in ({"report_markdown": markdown}, {"report_revision": digest(markdown)},
+                                 {"report_revision": digest(markdown)}):
+                    result = {"attempt_id": binding["writer"]["attempt_id"],
+                              "stage": binding["state"]["stage"], "expected_version": binding["version"],
+                              "outcome": "succeeded", **evidence}
+                    result_key = f"pg06-result-{repetition}-{binding['state']['stage']}"
+                    results = self.race(route + "/result", [result, result],
+                                        token=token, key=result_key, controlled=True)
+                    stored = self.sql("SELECT encode(response_json,'hex') FROM phalanx.request_receipts "
+                                      f"WHERE idempotency_key=phalanx.bytes('{result_key}')")
+                    if result["stage"] == "report_storage":
+                        self.assertEqual([code for code, _ in results], [200, 200], results)
+                        self.assertTrue(any(raw.hex() == stored for _, raw in results))
+                    else:
+                        self.assertEqual([code for code, _ in results], [200, 200], results)
+                        replay = self.wire(1, route + "/result", result, token=token, key=result_key)
+                        self.assertEqual(replay[0], 200, replay)
+                        self.assertEqual(stored, replay[1].hex())
+                    binding = next(json.loads(raw) for code, raw in results if code == 200)
+                self.until(lambda: self.sql("SELECT count(*) FROM phalanx.reports"),
+                           lambda value: int(value) == repetition + 1, "Missing terminal report")
+                self.assertEqual(self.wire(1, "/v1/writer", token=token)[0], 401)
+                self.assertEqual(self.sql("SELECT count(*) FROM phalanx.writers WHERE ended_at IS NULL"), "0")
+                self.assertEqual(self.sql("SELECT count(*) FROM phalanx.attempts WHERE ended_at IS NULL"), "0")
+                history = self.clients[1].call(route + "/timeline")
+                versions = [event["version"] for event in history]
+                self.assertEqual(len(versions), len(set(versions)))
+                self.assertEqual(sum(event["event"] == "result" for event in history), 3)
+                self.assertEqual(self.wire(0, route + "/report")[1].decode(), markdown)
+        # Competing different-item admissions must grant the last slot exactly once.
+        for repetition in range(20):
+            rows = [self.item(f"Last slot {repetition}-{i}") for i in range(2)]
+            claims = self.race_calls([
+                (i, self.route(row) + "/writer", self.registration(row, token_urlsafe(32)),
+                 {"token": RUNNER}) for i, row in enumerate(rows)], controlled=True)
+            self.assertEqual(sorted(code for code, _ in claims), [200, 409], claims)
+            binding = next(json.loads(raw) for code, raw in claims if code == 200)
+            settings = self.clients[1].call("/v1/dispatch/settings")
+            self.assertEqual((settings["active_writers"], settings["building_writers"]), (1, 1))
+            self.clients[0].call(self.route(binding) + "/writer/withdraw", {
+                "writer_id": binding["writer"]["id"], "captain_id": self.captain["id"],
+                "reason": "Synthetic unlaunched race winner cleanup"})
+
+    def test_owner_reply_steering_stop_and_historical_receipt_bytes(self):
+        payload = {"repository_id": "repo", "goal": "Historical\u0000🚀", "target": "report"}
+        code, raw = self.wire(0, "/v1/items", payload, key="historical")
+        self.assertEqual(code, 201)
+        item = json.loads(raw)
+        historical = (json.dumps(item, ensure_ascii=True, indent=2)
+                      .replace('"version": 1,', '"version": 1e0,') + "\n").encode()
+        self.assertIn(b"1e0", historical)
+        self.sql("UPDATE phalanx.request_receipts SET response_json="
+                 f"decode('{historical.hex()}','hex') WHERE idempotency_key=phalanx.bytes('historical')")
+        self.assertEqual(self.wire(1, "/v1/items", payload, key="historical"), (201, historical))
+        route = self.route(item)
+        steering = self.race_calls([
+            (i, route, {"expected_version": 1, "priority": priority}, {"method": "PATCH"})
+            for i, priority in enumerate(("urgent", "low"))])
+        self.assertEqual(sorted(code for code, _ in steering), [200, 409], steering)
+        item = self.clients[1].call("/v1/items/" + item["id"])
+        token = token_urlsafe(32)
+        binding = self.clients[0].call(route + "/writer", self.registration(item, token))
+        asked = self.submit(binding, token, outcome="needs_input", question={
+            "prompt": "Synthetic owner decision", "options": ["Continue", "Stop"],
+            "handoff": "Retain this exact writer"})
+        replies = self.race(route + "/reply", [
+            {"expected_version": asked["version"], "answer": answer} for answer in ("Continue", "Stop")],
+            key="owner-reply")
+        self.assertEqual(sorted(code for code, _ in replies), [200, 409], replies)
+        writer = APIClient(self.urls[1], token, timeout=WAIT_SECONDS)
+        resumed = writer.call("/v1/writer/attempt", method="POST")
+        self.assertEqual(resumed["writer"]["id"], binding["writer"]["id"])
+        self.assertNotEqual(resumed["writer"]["attempt_id"], binding["writer"]["attempt_id"])
+        self.assertEqual(self.wire(0, route + "/result", {
+            "expected_version": binding["version"], "attempt_id": binding["writer"]["attempt_id"],
+            "stage": "report_drafting", "outcome": "succeeded", "report_markdown": "stale"}, token=token)[0], 409)
+        code, stopped = self.wire(0, route + "/cancel", {
+            "expected_version": resumed["version"], "reason": "Owner stop"})
+        self.assertEqual(code, 200, stopped)
+        stopped = json.loads(stopped)
+        self.assertEqual(stopped["state"]["stopping"], "cancelled")
+        self.assertEqual(self.wire(1, route + "/result", {
+            "expected_version": stopped["version"], "attempt_id": resumed["writer"]["attempt_id"],
+            "stage": "report_drafting", "outcome": "succeeded", "report_markdown": "after stop"}, token=token)[0], 409)
+        self.clients[0].call(route + "/writer/withdraw", {
+            "writer_id": binding["writer"]["id"], "captain_id": self.captain["id"],
+            "stopped": True, "reason": "Synthetic native process confirmed stopped"})
+        self.until(lambda: self.sql("SELECT count(*) FROM phalanx.reports"),
+                   lambda value: value == "1", "Cancellation did not produce exactly one report")
+        self.kill_pair()
+        self.start_pair()
+        self.assertEqual(self.wire(0, "/v1/writer", token=token)[0], 401)
+        self.assertEqual(self.sql("SELECT count(*) FROM phalanx.reports"), "1")
+        self.assertEqual(self.sql("SELECT count(*) FROM phalanx.writers WHERE ended_at IS NULL"), "0")
+
+    def test_rework_priority_handoff_and_stale_observation_fences(self):
+        self.clients[0].call("/v1/dispatch/settings",
+                             {"max_writers": 3, "max_building_writers": 1}, method="PUT")
+        item = self.item("PR rework", target="ready_for_check_in", target_branch="main")
+        route = self.route(item)
+        token = token_urlsafe(32)
+        binding = self.clients[0].call(route + "/writer", self.registration(item, token))
+        head, changed = "a" * 40, "d" * 40
+        for evidence in ({"candidate": head}, {"reviewed_candidate": head},
+                         {"pr_url": "https://github.com/e/r/pull/42"}):
+            binding = self.submit(binding, token, **evidence)
+        writer = APIClient(self.urls[0], token, timeout=WAIT_SECONDS)
+
+        def capacity(phase, **fields):
+            current = writer.call("/v1/writer")
+            return writer.call("/v1/writer/capacity", {
+                "phase": phase, "expected_revision": current["writer"]["capacity_revision"], **fields})
+
+        row = self.item("Occupy Building")
+        occupied = self.clients[0].call(self.route(row) + "/writer",
+                                        self.registration(row, token_urlsafe(32)))
+        waiting = capacity("building")
+        self.assertFalse(waiting["writer"]["building"])
+        self.clients[0].call(self.route(row) + "/writer/withdraw", {
+            "writer_id": occupied["writer"]["id"], "captain_id": self.captain["id"],
+            "reason": "Synthetic unlaunched capacity holder"})
+        fresh = self.item("New builds cannot jump rework")
+        claims = self.race_calls([
+            (0, "/v1/writer/capacity", {"phase": "building",
+                "expected_revision": waiting["writer"]["capacity_revision"]}, {"token": token}),
+            (1, self.route(fresh) + "/writer", self.registration(fresh, token_urlsafe(32)), {"token": RUNNER})])
+        self.assertEqual([code for code, _ in claims], [200, 409], claims)
+        self.assertTrue(json.loads(claims[0][1])["writer"]["building"])
+        released = capacity("delivering", handoff_head=changed)
+        old_revision = released["writer"]["capacity_revision"]
+        capacity("building")
+        self.assertEqual(self.wire(1, "/v1/writer/capacity", {
+            "phase": "delivering", "handoff_head": head, "expected_revision": old_revision}, token=token)[0], 409)
+        capacity("delivering", handoff_head=changed)
+        observation = {"observed_at": datetime.now(UTC).isoformat(), "target_base": "main",
+                       "checks": "satisfied", "pr": {
+                           "number": 42, "state": "open", "merged": False, "draft": False,
+                           "head_ref": item_branch(item["id"]), "head_sha": head,
+                           "base_ref": "main", "base_sha": "b" * 40}}
+        runner = APIClient(self.urls[1], RUNNER, timeout=WAIT_SECONDS)
+        runner.call(route + "/github-observation", observation)
+        self.assertIsNone(self.clients[0].call("/v1/items/" + item["id"])["execution"]["state"]["final_output"])
+        observation["observed_at"] = datetime.now(UTC).isoformat()
+        observation["pr"]["head_sha"] = changed
+        runner.call(route + "/github-observation", observation)
+        self.until(lambda: self.sql("SELECT count(*) FROM phalanx.writers WHERE ended_at IS NULL"),
+                   lambda value: value == "0", "Current-head observation failed to finish ready target")
+        self.assertEqual(self.wire(0, "/v1/writer", token=token)[0], 401)
 
     def test_two_process_receipts_capacity_fences_and_restart_finalization(self):
         payload = {"repository_id": "repo", "goal": "Receipt\u0000🚀", "target": "report"}

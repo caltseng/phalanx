@@ -177,17 +177,55 @@ jobs:
             ${{ runner.temp }}/release-proof
           if-no-files-found: error
 
+  postgres:
+    name: PostgreSQL 17 concurrency and recovery
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-ci
+
+      - name: Require PostgreSQL 17 tools
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends postgresql-17
+          test -x /usr/lib/postgresql/17/bin/initdb
+          /usr/lib/postgresql/17/bin/postgres --version
+
+      - name: Run real native and two-process HTTP acceptance on an owned cluster
+        env:
+          GOTOOLCHAIN: local
+          GOENV: "off"
+          CGO_ENABLED: "0"
+        run: >-
+          python tests/postgres_acceptance.py
+          --pg-bin /usr/lib/postgresql/17/bin
+          --output "${{ runner.temp }}/postgres-proof"
+
+      - name: Preserve exact PostgreSQL test identity and outcomes
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: postgres-proof
+          path: ${{ runner.temp }}/postgres-proof
+          if-no-files-found: error
+
   tests:
     name: Tests
     if: always()
-    needs: [test, envelope, go-foundation, go-runtime-safety]
+    needs: [test, envelope, go-foundation, go-runtime-safety, postgres]
     runs-on: ubuntu-latest
     steps:
       - name: Require every test shard and native safety check to pass
-        if: needs.test.result != 'success' || needs.envelope.result != 'success' || needs.go-foundation.result != 'success' || needs.go-runtime-safety.result != 'success'
+        if: needs.test.result != 'success' || needs.envelope.result != 'success' || needs.go-foundation.result != 'success' || needs.go-runtime-safety.result != 'success' || needs.postgres.result != 'success'
         run: |
           echo "::error::Test shards finished with result: ${{ needs.test.result }}"
           echo "::error::Envelope probe finished with result: ${{ needs.envelope.result }}"
           echo "::error::Go foundation finished with result: ${{ needs.go-foundation.result }}"
           echo "::error::Go runtime safety finished with result: ${{ needs.go-runtime-safety.result }}"
+          echo "::error::PostgreSQL acceptance finished with result: ${{ needs.postgres.result }}"
           exit 1
