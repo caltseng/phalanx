@@ -9,15 +9,30 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
 	"time"
 
 	"github.com/caltseng/phalanx/server/internal/postgres"
 )
 
+var revision = "unversioned"
+
 func run(ctx context.Context, args []string, getenv func(string) string, output io.Writer) error {
-	if len(args) != 1 || (args[0] != "initialize" && args[0] != "migrate" && args[0] != "version") {
-		return errors.New("usage: phalanx-postgres initialize|migrate|version; configure PHALANX_POSTGRES_DSN explicitly")
+	if len(args) == 1 && args[0] == "--build-info" {
+		return json.NewEncoder(output).Encode(map[string]any{
+			"format": "phalanx-postgres-admin-v1", "revision": revision, "go": runtime.Version(),
+			"logical_sqlite_schema": 26, "migration_version": postgres.SchemaVersion,
+		})
+	}
+	if len(args) == 0 {
+		return errors.New("usage: phalanx-postgres initialize|migrate|version|import-sqlite SOURCE|backup DESTINATION|restore SOURCE")
+	}
+	operation := args[0]
+	pathCommand := operation == "import-sqlite" || operation == "backup" || operation == "restore"
+	if (pathCommand && len(args) != 2) || (!pathCommand && (len(args) != 1 ||
+		(operation != "initialize" && operation != "migrate" && operation != "version"))) {
+		return errors.New("invalid offline PostgreSQL administration command")
 	}
 	if getenv("PHALANX_DB") != "" {
 		return errors.New("PostgreSQL administration refuses simultaneously configured PHALANX_DB")
@@ -25,15 +40,35 @@ func run(ctx context.Context, args []string, getenv func(string) string, output 
 	if storage := getenv("PHALANX_STORAGE"); storage != "" && storage != "postgres" {
 		return errors.New("PostgreSQL administration requires PHALANX_STORAGE=postgres or unset")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	deadline := 30 * time.Second
+	if pathCommand {
+		deadline = 30 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()
 	db, err := postgres.OpenAdmin(ctx, getenv("PHALANX_POSTGRES_DSN"))
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	result, err := postgres.Admin(ctx, db, args[0])
+	var result any
+	switch operation {
+	case "import-sqlite":
+		result, err = postgres.ImportSQLite(ctx, db, args[1], revision)
+	case "backup":
+		result, err = postgres.Backup(ctx, db, getenv("PHALANX_POSTGRES_DSN"), args[1], getenv("PHALANX_PG_BIN"), revision)
+	case "restore":
+		result, err = postgres.Restore(ctx, db, getenv("PHALANX_POSTGRES_DSN"), args[1], getenv("PHALANX_PG_BIN"))
+	default:
+		result, err = postgres.Admin(ctx, db, operation)
+	}
 	if err != nil {
+		if manifest, ok := result.(postgres.Manifest); ok {
+			manifest.Verified = false
+			if encodeErr := json.NewEncoder(output).Encode(manifest); encodeErr != nil {
+				return errors.Join(err, errors.New("cannot emit failed import verification manifest"))
+			}
+		}
 		return err
 	}
 	if err := json.NewEncoder(output).Encode(result); err != nil {

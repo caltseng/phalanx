@@ -683,6 +683,7 @@ func TestPostgresRoles(t *testing.T) {
 		`GRANT USAGE ON SCHEMA phalanx TO "` + runtime + `"`,
 		`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA phalanx TO "` + runtime + `"`,
 		`REVOKE INSERT, UPDATE, DELETE ON phalanx.schema_migrations FROM "` + runtime + `"`,
+		`REVOKE INSERT, UPDATE, DELETE ON phalanx.import_receipt FROM "` + runtime + `"`,
 		`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA phalanx TO "` + runtime + `"`,
 		`GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA phalanx TO "` + runtime + `"`,
 	} {
@@ -694,7 +695,7 @@ func TestPostgresRoles(t *testing.T) {
 		t.Fatal("runtime cannot check schema compatibility", err)
 	}
 	for _, statement := range []string{
-		"CREATE TABLE phalanx.forbidden(id integer)", "DELETE FROM phalanx.schema_migrations",
+		"CREATE TABLE phalanx.forbidden(id integer)", "DELETE FROM phalanx.schema_migrations", "DELETE FROM phalanx.import_receipt",
 		"ALTER TABLE phalanx.executions ADD COLUMN forbidden integer",
 	} {
 		if _, err := app.Exec(statement); err == nil {

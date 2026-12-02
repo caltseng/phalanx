@@ -33,6 +33,11 @@ selection and all typed queries are available as a conversion preview pending
 PG-07, using one bounded pool, schema-session/write-admission locks and snapshot
 reads; see the [conversion contract](docs/postgresql-conversion.md). HTTP startup
 never initializes/migrates PostgreSQL or falls back to another backend.
+Offline Python administration explicitly selects the backend. PostgreSQL work
+delegates to a selected SHA-256-verified pinned native admin binary, including
+atomic schema26 import and checked current-data backup/restore to new targets.
+Incomplete restores fence runtime access; original SQLite cannot recover later
+PostgreSQL writes. See the [synthetic rehearsal and recovery boundary](docs/postgresql-conversion.md#pg-04-offline-administration-and-executable-rehearsal).
 
 Operational policy lives in the [worker prompt](phalanx/prompts/worker.md) and
 [Captain prompt](phalanx/prompts/captain.md); this spec defines persisted contracts.
