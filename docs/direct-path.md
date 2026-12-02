@@ -42,6 +42,18 @@ For a repository that deploys from its base branch, optionally set `"post_merge_
 
 Unconfigured repositories keep the existing behavior. This is GitHub observation only: check-in still completes on merge, dependencies unblock, and no deployment stage or agent-runtime integration is added. Deployment reads start after check-in is recorded, so an unavailable deployment-check API can't hold up delivery. The design is in [direct-session reconciliation](direct-sessions.md#github-reconciliation).
 
+## Captain resource hygiene
+
+The existing Captain wake also drives [resource hygiene and stale-preview
+cleanup](../phalanx/prompts/captain.md#resource-hygiene-and-stale-previews).
+That canonical procedure owns sampling cadence, native ownership/activity proof,
+safe targeting, effect verification and error reporting. Ordinary wake reminders
+and 90-minute reinforcement both point Captains to it. Execution uses the runtime's
+native host tools; no background process killer or separate scheduler is installed.
+Adoption means loading the updated Captain workflow, not an immediate host cleanup
+or a change to charter/host permissions. Unsupported inspection or safe disposal
+remains an explicit skip, not permission to fall back to process-name termination.
+
 ## Periodic GitHub issue scouting
 
 Scouting starts **disabled**. The service owner must first adopt the reviewed API and

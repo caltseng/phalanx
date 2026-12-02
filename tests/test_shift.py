@@ -185,6 +185,42 @@ class CharterTest(unittest.TestCase):
         self.assertIn("Target: ready_for_check_in", prompt)
         self.assertNotIn("Target: checked_in", prompt)
 
+    def test_resource_hygiene_is_bounded_and_cleanup_requires_positive_native_proof(self):
+        result = run_cli(["shift", "prompt", "hygiene"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), shift.prompt("hygiene").strip())
+        policy = " ".join(shift.prompt("hygiene").split())
+        requirements = {
+            "cadence": ("existing five-minute wake", "do not repeat hygiene within five elapsed minutes",
+                        "never replay missed intervals", "Carry the last sample timestamp"),
+            "sampling": ("two read-only resource snapshots one second apart",
+                         "ten-second command timeout", "top ten processes",
+                         "never treat lifetime CPU seconds as current utilization",
+                         "at most three candidate browser-preview groups"),
+            "ownership": ("created by this Captain", "proves neither ownership nor inactivity",
+                          "Every member is exclusively preview-owned",
+                          "Shared WebView/browser hosts, mixed groups"),
+            "activity": ("confirmed natively ended/stopped AND its preview is confirmed closed",
+                         "Preserve active previews even when their owning session ended",
+                         "unknown ownership/activity means skip and report",
+                         "absent/partial inventory do not prove inactivity"),
+            "targeting": ("revalidate every member's exact process identity",
+                          "race-safe operation that refuses PID reuse",
+                          "Never use process-name kills, wildcard kills",
+                          "check-then-kill by numeric PID",
+                          "Never stop a session to manufacture cleanup eligibility"),
+            "verification": ("verify the exact original identities exited",
+                             "active previews remain responsive",
+                             "Repeat the same resource sample once with matched interval",
+                             "distinguishing exited-group working set from actual host memory reclaimed",
+                             "Failed verification is unknown/failed, never successful cleanup",
+                             "Surface inspection/close/termination/reporting errors explicitly"),
+        }
+        for area, instructions in requirements.items():
+            for instruction in instructions:
+                with self.subTest(area=area, instruction=instruction):
+                    self.assertIn(instruction, policy)
+
     def test_draft_kickoff_never_instructs_promotion_or_auto_merge(self):
         item = {"id": "item", "repository_id": "repo", "target": "checked_in", "goal": "Review only",
                 "execution": {"id": "execution", "state": {"publication_mode": "draft", "target": "checked_in"}}}
@@ -341,7 +377,7 @@ class CharterTest(unittest.TestCase):
                              for path in prompts.glob("*.md")), 1)
         self.assertLessEqual(len((prompts / "worker.md").read_text(encoding="utf-8").split()), 1650)
         self.assertLessEqual(sum(len((prompts / f"{name}.md").read_text(encoding="utf-8").split())
-                                 for name in ("captain", "forwarding", "keeper", "wake")), 3150)
+                                 for name in ("captain", "forwarding", "keeper", "wake")), 3250)
         paths = [root / "AGENTS.md", root / "SPEC.md"]
         for directory in (prompts, root / "docs", root / ".agents" / "skills"):
             paths.extend(path for path in directory.rglob("*") if path.is_file())
@@ -1207,7 +1243,8 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
                 "returned charter/reinforcement instructions",
                 "continue the canonical Captain workflow at step 2",
                 "*Own progress and unblock delivery*", "*Ending a shift*",
-                "phx shift prompt captain"):
+                "phx shift prompt captain", "*Resource hygiene and stale previews*",
+                "step 6", "five-minute coalescing", "fail-closed cleanup/verification"):
             with self.subTest(delivery="ordinary", requirement=requirement):
                 self.assertIn(requirement, ordinary)
         with write_transaction(self.database) as db:
@@ -1229,7 +1266,8 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
                 "Healthy waits need no per-wake commits or arbitrary SLA",
                 "concrete reason, responsible actor and resume trigger",
                 "charter revision; stage evidence",
-                "Instructions apply when read"):
+                "Instructions apply when read", "## Resource hygiene and stale previews",
+                "Load `phx shift prompt hygiene` before sampling or cleanup"):
             with self.subTest(delivery="reinforcement", requirement=requirement):
                 self.assertIn(requirement, reinforced)
         self.assertIn("non-wake `phx shift heartbeat --captain <id>`", reinforced)
