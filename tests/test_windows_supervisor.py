@@ -333,7 +333,7 @@ class IdentityTest(unittest.TestCase):
             self.assertFalse(result["stopped"])
             self.assertEqual(result["request_outcomes"], "transport-unknown")
 
-    def test_supervise_verifies_task_action_and_forwards_package_selection(self):
+    def test_supervise_verifies_task_action_forwards_package_and_refuses_record_reuse(self):
         for launcher in (False, True):
             with self.subTest(launcher=launcher), TemporaryDirectory() as temporary:
                 root = Path(temporary).resolve()
@@ -365,9 +365,50 @@ class IdentityTest(unittest.TestCase):
                     code = w.supervise(root / "deployment.json", config,
                                        {"PHALANX_DB": str(database)}, task="\\synthetic",
                                        record=root / "record.json", go_binary=binary)
+                    record = root / "record.json"
+                    original_bytes = record.read_bytes()
+                    for kind, content in (("valid", original_bytes),
+                                          ("malformed", b'{"private-marker": invalid'), ("empty", b"")):
+                        with self.subTest(content_kind=kind):
+                            record.write_bytes(content)
+                            with patch.object(w, "task_control") as retry_task, \
+                                    patch.object(w, "Job") as retry_job, \
+                                    patch.object(w.Original, "capture") as retry_capture:
+                                for _ in range(2):
+                                    with self.assertRaisesRegex(
+                                            w.OwnershipError, "Ownership record already exists") as caught:
+                                        w.supervise(root / "deployment.json", config,
+                                                    {"PHALANX_DB": str(database)}, task="\\synthetic",
+                                                    record=record, go_binary=binary)
+                                    self.assertEqual(record.read_bytes(), content)
+                                    message = str(caught.exception)
+                                    self.assertIn("authorized operator", message)
+                                    self.assertIn("new unused absolute path", message)
+                                    self.assertIn("docs/windows-api-supervisor.md", message)
+                                    self.assertNotIn(str(root), message)
+                                    self.assertNotIn("private-marker", message)
+                                    self.assertIsNone(caught.exception.diagnostic)
+                                retry_task.assert_not_called()
+                                retry_job.assert_not_called()
+                                retry_capture.assert_not_called()
                 command = job.launch.call_args.args[0]
                 self.assertEqual(command[command.index("--go-binary") + 1], str(binary))
                 self.assertEqual(code, 17)
+
+    def test_relative_record_refuses_before_task_inspection_or_job_launch(self):
+        record = Path("private-marker") / "record.json"
+        with patch.object(w, "_native"), patch.object(w, "task_control") as task, \
+                patch.object(w, "Job") as job, patch.object(w.Original, "capture") as capture:
+            for _ in range(2):
+                with self.assertRaisesRegex(w.OwnershipError, "new absolute ownership record") as caught:
+                    w.supervise(Path("deployment.json"), {}, {}, task="\\synthetic",
+                                record=record, go_binary=None)
+                self.assertNotIn("already exists", str(caught.exception))
+                self.assertNotIn("private-marker", str(caught.exception))
+                self.assertIsNone(caught.exception.diagnostic)
+            task.assert_not_called()
+            job.assert_not_called()
+            capture.assert_not_called()
 
 
     def test_shared_engine_parent_never_substitutes_for_the_executable_action(self):

@@ -25,6 +25,15 @@ python -P -m phalanx deploy supervise --config D:\muster\deployment.json `
   --go-binary D:\packages\reviewed\phalanx-server.exe
 ```
 
+`--record` is single-invocation evidence, **not a persistent service locator**.
+The example path must be unused for that invocation. Any existing file, including
+malformed or empty evidence, refuses launch before task inspection or Job launch;
+repeated retries leave its bytes untouched. A relative path is separately rejected.
+A task action with one fixed `--record` path therefore cannot provide automatic
+recovery after that file exists, even if the API crashes: unchanged scheduled
+retries fail closed. Do not delete or reuse the old marker to make retries work.
+See the [operator recovery boundary](#bootstrap-and-recovery-boundary).
+
 Use the installed, pinned interpreter/package, not an incidental checkout import.
 Engine/package selection delegates unchanged to `deploy run`: CLI overrides saved
 configuration, then the supported Go default; Python requires an explicit temporary
@@ -110,14 +119,24 @@ processes or invent permission. Preserve task security/settings and all prior
 negative operational evidence; the historical mismatched node/field/cause remains
 **UNKNOWN**.
 
-After a fully proven stop, archive the prior ownership record and stop receipt
-privately before the next start of the **same unchanged task**; supervision refuses
-to overwrite a record. Restart on the evolved current database and retained
-credentials/configuration. Replay accepted and transport-unknown original keys,
+After a fully proven stop, preserve the prior ownership record and stop receipt
+privately at their original paths. The authorized operator must explicitly select
+a new unused absolute per-run path in an operator-private directory for the next
+start of the **same logical task**, retaining the pinned package, configuration,
+security and settings; this is not permission for a writer to edit the task action.
+Do not delete, overwrite or reuse old evidence. Restart on the evolved current
+database and retained credentials/configuration. Replay accepted and transport-unknown original keys,
 verify unchanged durable identities/settings/Building/Total and fresh reconciler
 continuity. Never restore an old database over active work or run a second API.
 The reconciler, clients, native writers and schedules remain untouched. Follow
 the [deployment gates](deployment.md#standing-authority-for-compatible-upgrades).
+
+Safe automatic per-run allocation **and** trusted current-generation discovery/stop
+authorization require a separate explicit owner design decision. Neither feature
+nor authority is granted here; there is no alias, directory discovery or allocator.
+Never infer termination authority from a PID, process name, port or empty listener.
+This recovery guidance does not solve automatic restart or the unresolved native
+SQLite access-violation crash.
 
 ## Synthetic evidence boundary
 
