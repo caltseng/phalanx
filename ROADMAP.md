@@ -10,6 +10,10 @@ The HTTP runtime is Go, with Python clients and offline admin retained
 ([decision 98](docs/decisions.md)). PH-25's full-stack port proposal is retired;
 it is not a hosting prerequisite or future roadmap stage.
 
+Explicit local PostgreSQL 17 beside default SQLite is delivered
+([decision 99](docs/decisions.md)). It is a stage-3 hosting input toward the
+owner-selected Cloud Run + PostgreSQL direction, not a deployment.
+
 | Stage | Goal | Defined in | Plan rows | Status |
 | --- | --- | --- | --- | --- |
 | **1. v1 local release** | One person runs a large queue with many concurrent workers on one machine, from dispatch through a verified PR or stored report, recovering from restarts without duplicate work. | [SPEC.md](SPEC.md), [STATE_MACHINE.md](STATE_MACHINE.md) | Every row up to PH-V1, plus PH-19c | **Done**: PH-V1 accepted and PH-19c delivered; historical evidence is in [decisions](docs/decisions.md). |

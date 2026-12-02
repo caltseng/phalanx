@@ -1,14 +1,13 @@
 # PostgreSQL schema administration
 
-PG-02 owns the physical PostgreSQL 17 schema and explicit administration.
-PG-03 adds the complete typed query adapter and explicit Go HTTP selection.
-SQLite defaults remain unchanged; explicit PostgreSQL 17 local operation is
-covered by [integrated acceptance](../../../docs/pilots/postgresql-local.md),
-not by a claim of cloud deployment or service adoption.
-PG-04 adds Python verified-executable dispatch, atomic schema26 import and checked
-backup/restore; see the [offline procedure](../../../docs/postgresql-conversion.md#pg-04-offline-administration-and-executable-rehearsal).
-PG-05 supplies isolated local containers; PG-07 joins the merged implementations
-and records actual client, recovery and lifecycle measurements.
+This package owns the physical PostgreSQL 17 schema, explicit administration and
+the typed query adapter selected explicitly by the Go HTTP server. SQLite
+defaults remain unchanged; explicit PostgreSQL 17 local operation is covered by
+[integrated acceptance](../../../docs/pilots/postgresql-local.md), not by a claim
+of cloud deployment or service adoption. Python verified-executable dispatch,
+atomic schema26 import and checked backup/restore follow the
+[offline procedure](../../../docs/recovery.md#local-postgresql-offline-recovery);
+isolated local containers are in [containers](../../containers/README.md).
 This directory is not a second application state machine.
 
 ## Explicit native command
@@ -54,7 +53,7 @@ Reconnect and inspect `version` with the same binary before retrying.
 
 No automatic destructive down-migration exists. Roll back to a binary explicitly
 compatible with the current ledger, or restore a verified backup to a **new**
-disposable database using PG-04 tooling. Old SQLite data cannot recover later
+disposable database using the offline import tooling. Old SQLite data cannot recover later
 PostgreSQL writes. No source merge authorizes live migration or deployment.
 
 ## Schema and role lock contract
@@ -66,7 +65,7 @@ operations instead of hiding a wait. Version inspection takes the shared
 transaction counterpart under READ COMMITTED before reading the ledger.
 Migration transactions contain no application state-machine work.
 
-PG-03 runtime MUST use this sequence, including health:
+The runtime MUST use this sequence, including health:
 
 1. Acquire/pin **one connection from the existing bounded runtime pool** within
    four seconds. Set a two-second lock timeout on that connection.
@@ -75,7 +74,7 @@ PG-03 runtime MUST use this sequence, including health:
    lock after BEGIN REPEATABLE READ: a pre-wait snapshot can miss the migration.
 3. Begin READ ONLY REPEATABLE READ for reads, or READ COMMITTED for writes;
    verify the exact supported ledger/checksums. Writes then take the separate
-   global write-admission transaction lock before any domain read. PG-03 owns
+   global write-admission transaction lock before any domain read. The runtime owns
    that distinct key and its transaction implementation.
 4. Commit/rollback and finish transaction cleanup while still holding the schema
    lock. With an independent bounded cleanup context, unlock via
@@ -90,7 +89,7 @@ The shared session lock blocks DDL until all runtime snapshots/cleanup finish;
 the exclusive transaction lock prevents new shared admissions. Connection loss
 releases server locks and aborts unfinished work together. No extra lock pool,
 unbounded health connection, superuser runtime or HTTP initialization is allowed.
-This contract is implemented by the PG-03 runtime in `store.go`.
+This contract is implemented by the runtime in `store.go`.
 
 The distinct global mutation key is **`0x50484c5800000002`**. Every mutation
 callback runs once, under READ COMMITTED after this transaction lock; it is
@@ -141,7 +140,7 @@ JSONB conversion, Unicode normalization, NUL stripping or reserialization.
 Go queries must bind/scan `[]byte` and convert UTF-8 bytes to/from Go strings,
 not cast unrestricted bytea through PostgreSQL text. Bytea lexicographic
 comparison preserves UTF-8/BINARY identifier/timestamp ordering. Search/filter
-semantics require the PG-03 typed adapter, not PostgreSQL locale defaults.
+semantics require the typed adapter, not PostgreSQL locale defaults.
 
 PostgreSQL B-tree entries cannot hold arbitrary incompressible 16,000-character
 remotes or unbounded validated PR URLs. Therefore repository-remote uniqueness
@@ -153,7 +152,7 @@ before comparing complete original values. Equal hashes serialize; distinct
 values with a hash collision remain allowed. The bucket-row write also fences
 stale REPEATABLE READ snapshots with serialization failure rather than admitting
 duplicates. Deletes participate; empty buckets may remain as harmless metadata.
-These triggers return SQLSTATE 23505 on exact duplicates. PG-03 must translate
+These triggers return SQLSTATE 23505 on exact duplicates. The runtime translates
 the corresponding SQLite upsert operations under its serialized mutation
 transaction instead of targeting a nonexistent full-value B-tree ON CONFLICT
 key. Import keeps these triggers enabled or rebuilds/validates their buckets
@@ -185,7 +184,7 @@ truncation. Existing unconstrained columns are not silently tightened.
 Every source rowid table gets **`insertion_order bigint GENERATED BY DEFAULT AS
 IDENTITY UNIQUE NOT NULL`**, appended logically outside the source columns.
 Import must explicitly supply original per-table rowid order and advance each
-sequence above its maximum before new writes. PG-03 queries replacing rowid
+sequence above its maximum before new writes. Runtime queries replacing rowid
 must use this identity, especially Captains, writers, actions and scout passes.
 The three WITHOUT ROWID tables (`work_dependencies`, `github_observations`,
 `local_check_results`) retain composite-key ordering, no invented source rowid.
@@ -260,8 +259,8 @@ backend reconciliation; panic cleanup; next-transaction compatibility; and
 peer-safe dependency startup/half-batch recovery. Migration 2 appends the
 lossless ASCII-only `ascii_lower(bytea)` helper used by literal search and URL
 matching; migration 1 remains unchanged. Apply migration 2 explicitly with the
-native admin tool before opening a PG-02 database with this runtime.
-PG-04 appends migration 3 for the completed import receipt and runtime recovery
+native admin tool before opening a migration-1 database with this runtime.
+The import tooling appends migration 3 for the completed import receipt and runtime recovery
 fence check. Explicitly apply the full current ledger with `migrate` before
 opening an older preview database; startup never upgrades it.
 
@@ -284,4 +283,4 @@ restart and idle finalization/refresh recovery. It retains exact test identities
 counts, versions and command outcomes in credential-free artifacts; missing tools
 or skipped required tests fail the job and the `Tests` aggregate. See
 [development](../../../docs/development.md#real-postgresql-concurrency-and-recovery)
-for local invocation. This is not PG-07 adoption evidence.
+for local invocation. This is not adoption evidence.

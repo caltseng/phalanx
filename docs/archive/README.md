@@ -9,3 +9,5 @@ and [release procedure](../go-server-release.md) for current operation.
 - [Go transition compatibility evidence](go-server-compatibility.md)
 - [Python HTTP deprecation and parity findings](python-server-deprecation.md)
 - [Python-era local operating-envelope pilot](local-operating-envelope.md)
+- [Finished PostgreSQL conversion plan](postgresql-conversion.md) and its
+  [intake manifest](postgresql-work-items.json)
