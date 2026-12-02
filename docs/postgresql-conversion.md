@@ -27,6 +27,9 @@ Inspected `main` on 2026-12-02 UTC at
 `edcdf6b`). The database is still SQLite schema26, application ID `0x50484c58`.
 Each implementation item must reconcile subsequent main changes before editing;
 the contracts below, not a frozen copy of this revision, govern conversion.
+Typed query files formerly under `internal/sqlite` now live in the shared
+`internal/sqlstore` layer; the corresponding links below point to their current
+locations. SQLite and PostgreSQL keep their physical transaction engines.
 
 | Current source | Conversion impact |
 | --- | --- |
@@ -34,9 +37,9 @@ the contracts below, not a frozen copy of this revision, govern conversion.
 | [`sqlite/store.go`](../server/internal/sqlite/store.go), [`gate.go`](../server/internal/sqlite/gate.go) | Read/write SQL pools, DELETE/EXTRA/FK, four-second admission, two-second busy bound, `BEGIN IMMEDIATE`, consistent read snapshots and explicit unknown commit. Idle handles are bounded, active connections are not. |
 | [`application.go`](../server/internal/application/application.go), [`http.go`](../server/internal/httpapi/http.go) | Application and transport import concrete SQLite types/errors; transaction callbacks use `*sqlite.Tx`. Authentication, JSON validation and historical request digests must not become backend-dependent. HTTP-dispatched operations survive caller disconnect. |
 | [`schema.py`](../phalanx/schema.py), [`testdb/schema.sql`](../server/internal/testdb/schema.sql) | Python owns canonical SQLite initialization; Go tests have a checked DDL copy. Generated JSON columns, constraints, partial indexes, triggers and projection tables are behavior, not just table names. |
-| [`writers.go`](../server/internal/sqlite/writers.go), [`results.go`](../server/internal/application/results.go), [`lifecycle.go`](../server/internal/application/lifecycle.go) | Capacity, one writer/attempt, expected versions, receipts and finalization depend on serialized writes. Finalization commits intent first, then uses a savepoint and durable retry; a replay retains the original response bytes even after completion. |
+| [`sqlstore/writers.go`](../server/internal/sqlstore/writers.go), [`results.go`](../server/internal/application/results.go), [`lifecycle.go`](../server/internal/application/lifecycle.go) | Capacity, one writer/attempt, expected versions, receipts and finalization depend on serialized writes. Finalization commits intent first, then uses a savepoint and durable retry; a replay retains the original response bytes even after completion. |
 | [`background.go`](../server/internal/application/background.go), [`refresh.go`](../server/internal/application/refresh.go) | Existing loops process finalization and dependency refresh/audit, with batches of 32. Due jobs/cursors are durable. They must progress without incoming HTTP traffic. |
-| [`sqlite/operator.go`](../server/internal/sqlite/operator.go), [`captains.go`](../server/internal/sqlite/captains.go), [`flags.go`](../server/internal/sqlite/flags.go), [`scout.go`](../server/internal/sqlite/scout.go) | SQLite JSON functions, scalar `max`, boolean sums, `rowid` precedence and dynamic operator filter SQL require actual translation. Replacing `?` with `$1` is insufficient. |
+| [`sqlstore/operator.go`](../server/internal/sqlstore/operator.go), [`captains.go`](../server/internal/sqlstore/captains.go), [`flags.go`](../server/internal/sqlstore/flags.go), [`scout.go`](../server/internal/sqlstore/scout.go) | Shared queries retain explicit dialect fragments for JSON functions, scalar `max`, boolean aggregation, insertion-order precedence and dynamic operator filters. Replacing `?` with `$1` alone is insufficient. |
 | [`server_admin.py`](../phalanx/server_admin.py), [`store.py`](../phalanx/store.py), [`deployment.py`](../phalanx/deployment.py) | Python offline initialize/backup/restore currently operate only on SQLite. Go package selection and local supervisor ownership remain supported; clients/reconciler do not gain SQL access. |
 
 The Go application remains the sole production state machine. Python remains
