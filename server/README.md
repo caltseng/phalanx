@@ -93,8 +93,7 @@ shared session lock, so a read issues at most five statements.
 Connections with uncertain COMMIT/rollback/unlock are discarded.
 
 The admin command does not start HTTP or replace canonical Python SQLite
-administration. Python offline admin explicitly selects the backend and verifies
-the selected native admin executable's SHA-256 and pinned build identity.
+administration; run it directly for PostgreSQL.
 See the [import/recovery procedure](../docs/recovery.md#local-postgresql-offline-recovery).
 The [disposable container workflow](containers/README.md) provides pinned
 non-root read-only Linux/amd64 images, explicit migration, isolated Compose and

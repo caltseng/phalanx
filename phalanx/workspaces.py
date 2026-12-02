@@ -111,22 +111,19 @@ def _file_lock(path: Path):
 
 
 @contextmanager
-def any_file_lock(paths):
-    """Hold the first free lock among `paths` and yield its path, or yield None if all are held."""
-    for path in paths:
-        try:
-            handle = path.open("a+b")
-        except OSError as exc:
-            raise WorkspaceError(f"Cannot open lock at {path}: {exc}") from exc
+def try_file_lock(path):
+    """Hold the lock at `path` without waiting; yield whether it was acquired."""
+    try:
+        handle = path.open("a+b")
+    except OSError as exc:
+        raise WorkspaceError(f"Cannot open lock at {path}: {exc}") from exc
+    with handle:
         try:
             _lock(handle)
         except OSError:
-            handle.close()
-            continue
-        with handle:
-            yield path
-        return
-    yield None
+            yield False
+            return
+        yield True
 
 
 class WorkspaceManager:
@@ -275,11 +272,6 @@ class WorkspaceManager:
         """Verify once, fetch and pin the origin branch, then prepare the item worktree."""
         common = self._verify_checkout()
         base = self._resolve_origin_base(branch, fetch=True)
-        return self._prepare(item_id, base=base, common=common)
-
-    def prepare(self, item_id: str, *, base: str) -> Workspace:
-        """Create from a local base ref, or return the existing checkout as found."""
-        common = self._verify_checkout()
         return self._prepare(item_id, base=base, common=common)
 
     def _prepare(self, item_id: str, *, base: str, common: Path) -> Workspace:

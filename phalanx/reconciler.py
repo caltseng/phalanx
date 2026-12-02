@@ -15,9 +15,9 @@ import subprocess
 import sys
 import threading
 import time
-from urllib.parse import quote, urlencode
+from urllib.parse import urlencode
 
-from .api_client import APIClient, APIError
+from .api_client import APIClient, APIError, quote_segment
 from .git import run_git
 from .github import GitHubClient, GitHubError, github_repository, merge_method
 from .github_checks import collect_github_checks
@@ -28,7 +28,7 @@ from .priority import foreground_priority
 from .transitions import item_branch
 from .validation import Phase, PreOutcome
 from .validation_policy import ValidationPolicyError, load_validation_policy
-from .workspaces import WorkspaceError, WorkspaceManager, any_file_lock
+from .workspaces import WorkspaceError, WorkspaceManager, try_file_lock
 
 PASS_SECONDS = 120
 HEARTBEAT_SECONDS = 60
@@ -113,7 +113,7 @@ class Reconciler:
     def heartbeat(self, force=False):
         now = self.clock()
         if force or self.last_heartbeat is None or now - self.last_heartbeat >= HEARTBEAT_SECONDS:
-            self.api.call(f"/v1/reconcilers/{quote(self.config['reconciler_id'], safe='')}/heartbeat", {
+            self.api.call(f"/v1/reconcilers/{quote_segment(self.config['reconciler_id'])}/heartbeat", {
                 "deployment_checks": {repo: mapping.get("post_merge_check")
                                       for repo, mapping in self.config.get("repositories", {}).items()},
             })
@@ -238,7 +238,7 @@ class Reconciler:
                 if policy is not None:
                     checks = policy.local_checks or ()
                 body["feedback"] = [_clip(text) for _, text in self.feedback(github, pull.number)[:50]]
-        execution_path = f"/v1/items/{quote(item_id, safe='')}/executions/{quote(execution['id'], safe='')}"
+        execution_path = f"/v1/items/{quote_segment(item_id)}/executions/{quote_segment(execution['id'])}"
         result = self.api.call(execution_path + "/github-observation", body)
         if not checks or result["local_checks_recorded"]:
             return 1, None
@@ -360,10 +360,10 @@ class Reconciler:
         with ExitStack() as stack:
             try:
                 self.state.mkdir(parents=True, exist_ok=True)
-                held = stack.enter_context(any_file_lock([self.state / "reconciler.lock"]))
+                held = stack.enter_context(try_file_lock(self.state / "reconciler.lock"))
             except (OSError, WorkspaceError) as error:
                 raise ReconcilerError(f"Cannot lock the reconciler state directory: {error}") from None
-            if held is None:
+            if not held:
                 raise ReconcilerError(f"Another reconciler is using {self.state}")
             return self._run(stop, interval, once)
 
@@ -401,9 +401,9 @@ def add_reconcile_command(commands):
 
 
 def run_reconcile(args):
-    if args.config is None or getattr(args, "home", None) is not None:
+    if args.config is None or args.home is not None:
         from .muster import direct_config
-        home, args.config = direct_config("reconciler", getattr(args, "home", None))
+        home, args.config = direct_config("reconciler", args.home)
         if args.state is None:
             args.state = home / "reconciler"
     if args.state is None:

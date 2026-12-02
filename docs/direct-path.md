@@ -314,7 +314,7 @@ Captain start/heartbeat publishes a small `pickup` snapshot: charter repository 
 verified checkout readiness and concrete runtime blockers. The API never reads local charter
 files or checkout paths. `shift status --captain ID` exposes `pickup_candidates`, ordered by
 urgent/normal/low priority and FIFO within each, plus each unbound queued item's `pickup`
-decision; `excluded_items` (`out_of_scope_open_items`) are never launch candidates. Scribe
+decision; `excluded_items` are never launch candidates. Scribe
 and operator API reads use the same decision and `wait_reason`. Normal dispatch uses
 `shift launch`, which checks that decision.
 

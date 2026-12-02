@@ -43,8 +43,9 @@ class WorkspaceTests(unittest.TestCase):
         copytree(self.seed, self.checkout)
         self.manager = WorkspaceManager(self.checkout, "git@github.com:owner/repo", self.root)
 
-    def prepare(self, item="item"):
-        return self.manager.prepare(item, base="refs/heads/main")
+    def prepare(self, item="item", base="refs/heads/main", manager=None):
+        manager = manager or self.manager
+        return manager._prepare(item, base=base, common=manager._verify_checkout())
 
     def test_isolation_and_dirty_recovery_at_current_head(self):
         first = self.prepare("../item:α")
@@ -65,7 +66,7 @@ class WorkspaceTests(unittest.TestCase):
         (first.path / "untracked").write_text("untracked\n")
         status = git(first.path, "status", "--porcelain")
         new_manager = WorkspaceManager(self.checkout, "https://github.com/owner/repo", self.root)
-        recovered = new_manager.prepare("../item:α", base="missing-base")
+        recovered = self.prepare("../item:α", base="missing-base", manager=new_manager)
         self.assertEqual((recovered.path, recovered.branch, recovered.head),
                          (first.path, first.branch, head))
         self.assertTrue(recovered.dirty)
@@ -82,9 +83,8 @@ class WorkspaceTests(unittest.TestCase):
         nested = self.checkout / "nested"
         nested.mkdir()
         with self.assertRaisesRegex(WorkspaceError, "worktree root"):
-            WorkspaceManager(nested, "https://github.com/owner/other", self.root).prepare(
-                "item", base="HEAD",
-            )
+            self.prepare(base="HEAD",
+                         manager=WorkspaceManager(nested, "https://github.com/owner/other", self.root))
         self.assertFalse(self.root.exists())
 
     def test_origin_preparation_verifies_checkout_once_and_preserves_existing_work(self):
@@ -216,7 +216,7 @@ class WorkspaceTests(unittest.TestCase):
         git(workspace.path, "commit", "--allow-empty", "-m", "checkpoint")
         head = git(workspace.path, "rev-parse", "HEAD")
         git(self.checkout, "worktree", "remove", str(workspace.path))
-        self.assertEqual(self.manager.prepare("item", base="missing-base").head, head)
+        self.assertEqual(self.prepare(base="missing-base").head, head)
 
     def test_completed_merge_tree_uses_complete_real_commit_objects_not_replacements(self):
         workspace = self.prepare()
@@ -270,7 +270,7 @@ class WorkspaceTests(unittest.TestCase):
             "from phalanx.workspaces import WorkspaceManager; "
             "checkout, root, item = sys.argv[1:]; "
             "manager = WorkspaceManager(Path(checkout), 'git@github.com:owner/repo', Path(root)); "
-            "print(manager.prepare(item, base='refs/heads/main').path.name)"
+            "print(manager._prepare(item, base='refs/heads/main', common=manager._verify_checkout()).path.name)"
         )
 
         def prepare(item):

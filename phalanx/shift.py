@@ -321,7 +321,6 @@ def status(api, charter, captain_id=None):
         "building_writers": capacity["building_writers"],
         "max_building_writers": capacity["max_building_writers"],
         "delivering_writers": capacity["delivering_writers"],
-        "out_of_scope_open_items": excluded,
         **({"captain": api(f"/v1/captains/{_q(captain_id)}")} if captain_id else {}),
     }
 
@@ -476,10 +475,7 @@ def wake(api, charter, captain_id, *, config):
 
     workflow = prompt("captain")
     instructions = prompt("wake")
-    current = api(f"/v1/captains/{_q(captain_id)}")
-    if "reinforcement" not in current:
-        raise ShiftError("The API needs the Captain reinforcement deployment; no wake was recorded")
-    result = heartbeat(api, charter, captain_id, wake=True, config=config, current=current)
+    result = heartbeat(api, charter, captain_id, wake=True, config=config)
     captain = result["captain"]
     result["shift"] = shift_bounds(captain, charter, datetime.fromisoformat(captain["heartbeat_at"]))
     result["instructions"] = instructions
@@ -794,9 +790,10 @@ def _usage_command(api, args):
 
 def _writer_command(api, args):
     body = {"captain_id": args.captain, "writer_id": args.writer}
-    for field in ("session_id", "session_url", "state"):
-        if getattr(args, field) is not None:
-            body[field] = getattr(args, field)
+    for field, value in (("session_id", args.session_id), ("session_url", args.session_url),
+                         ("state", args.state)):
+        if value is not None:
+            body[field] = value
     if args.abandon:
         body["abandon"] = True
     return api(_writer_route(args), body=body, method="PATCH")

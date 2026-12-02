@@ -14,7 +14,7 @@ import sys
 import uuid
 
 from .json_utils import unique_object
-from .workspaces import any_file_lock
+from .workspaces import try_file_lock
 
 
 class OwnershipError(ValueError):
@@ -481,8 +481,8 @@ def supervise(config_path, config, env, *, task, record, go_binary):
         lock_path = database.with_name(database.name + ".service.lock")
         if not lock_path.is_file():
             raise OwnershipError("Existing shared service lock must be present before supervision")
-        with any_file_lock([lock_path]) as acquired:
-            if acquired is None:
+        with try_file_lock(lock_path) as acquired:
+            if not acquired:
                 raise OwnershipError("Existing API still owns the shared service lock; no API launched")
         job = Job(native)
         stack.callback(job.close)
@@ -592,8 +592,8 @@ def stop(config_path, config, env, *, task, record, receipt):
             lock_path = database.with_name(database.name + ".service.lock")
             if not lock_path.is_file():
                 raise OwnershipError("Original shared service lock is missing")
-            with any_file_lock([lock_path]) as acquired:
-                if acquired is None:
+            with try_file_lock(lock_path) as acquired:
+                if not acquired:
                     raise OwnershipError("Shared service lock is still owned")
                 result["shared_lock_released"] = True
                 if native.members(job):

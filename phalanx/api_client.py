@@ -11,9 +11,9 @@ class APIError(ValueError):
     pass
 
 
-def quote_segment(value):
-    """Encode one complete API path segment, including embedded slashes."""
-    return quote(value, safe="")
+def quote_segment(value, safe=""):
+    """Encode one complete path segment, including embedded slashes unless `safe` keeps them."""
+    return quote(value, safe=safe)
 
 
 class NoRedirect(HTTPRedirectHandler):

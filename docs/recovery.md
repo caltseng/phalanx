@@ -116,7 +116,7 @@ from current packages; rollback uses a verified previous Go package. See
 
 ## Local PostgreSQL offline recovery
 
-Select the [verified native admin](configuration.md#postgresql-native-admin),
+Run the [native admin](configuration.md#postgresql-native-admin) directly with
 PostgreSQL 17 tools and a privately configured `PHALANX_POSTGRES_DSN`; unset `PHALANX_DB`.
 SQLite is still the default when `PHALANX_STORAGE` is unset. Conflicting
 backend configuration, missing tooling and incompatible backup ledgers fail
@@ -130,7 +130,7 @@ PostgreSQL 17 databases, never copies of a live muster.
 $env:PHALANX_STORAGE = "postgres"
 Remove-Item Env:\PHALANX_DB -ErrorAction SilentlyContinue
 # PHALANX_POSTGRES_DSN names a NEW empty dedicated database; set it privately.
-python -m phalanx server import-sqlite C:\muster\db\phalanx.sqlite3
+C:\private\phalanx-postgres.exe import-sqlite C:\muster\db\phalanx.sqlite3
 if ($LASTEXITCODE -ne 0) { throw "Import failed; inspect the sanitized verification output" }
 ```
 
@@ -152,10 +152,10 @@ their versions and never passes the DSN or password on the command line.
 
 ```powershell
 $env:PHALANX_PG_BIN = "C:\reviewed-postgresql17\bin"
-python -m phalanx server backup C:\muster\backups\new-pg-backup
+C:\private\phalanx-postgres.exe backup C:\muster\backups\new-pg-backup
 if ($LASTEXITCODE -ne 0) { throw "Backup failed" }
 # Privately point PHALANX_POSTGRES_DSN at another NEW EMPTY database.
-python -m phalanx server restore C:\muster\backups\new-pg-backup
+C:\private\phalanx-postgres.exe restore C:\muster\backups\new-pg-backup
 if ($LASTEXITCODE -ne 0) { throw "Restore failed; the target stays fenced" }
 ```
 

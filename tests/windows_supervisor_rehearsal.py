@@ -26,7 +26,7 @@ sys.path.insert(0, str(ROOT))
 from phalanx import deployment
 from phalanx.store import initialize, write_transaction
 from phalanx import windows_supervisor as w
-from phalanx.workspaces import any_file_lock
+from phalanx.workspaces import try_file_lock
 
 OWNER = "o" * 32
 RUNNER = "r" * 32
@@ -266,8 +266,8 @@ def task_rehearsal(args):
                     native.close(root_handle)
             finally:
                 supervisor.close()
-            with any_file_lock([lock_path]) as acquired:
-                assert acquired is None, "API did not retain the shared lock"
+            with try_file_lock(lock_path) as acquired:
+                assert not acquired, "API did not retain the shared lock"
             return owned
 
         with patch.dict(os.environ, fixture_env, clear=True):
@@ -309,8 +309,8 @@ def task_rehearsal(args):
         assert second_receipt["stopped"]
         assert w.task_control("inspect", task=unrelated_name)["task"] == unrelated
         assert receipt_rows(database) == receipts
-        with any_file_lock([lock_path]) as acquired:
-            assert acquired is not None, "Shared lock was not released"
+        with try_file_lock(lock_path) as acquired:
+            assert acquired, "Shared lock was not released"
         shutil.move(record, args.output / "second-ownership.json")
         with closing(sqlite3.connect(database)) as store:
             assert store.execute("PRAGMA integrity_check").fetchone()[0] == "ok"

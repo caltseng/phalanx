@@ -20,7 +20,7 @@ from urllib.request import Request, urlopen
 from phalanx import deployment, shift
 from phalanx.__main__ import main
 from phalanx.muster import MusterError
-from phalanx.workspaces import any_file_lock
+from phalanx.workspaces import try_file_lock
 from timing import WAIT_SECONDS
 
 
@@ -373,8 +373,8 @@ class DeploymentTest(unittest.TestCase):
                 log.seek(0)
                 self.assertNotIn("server failed", log.read())
                 self.assertEqual(process.returncode, 0)
-                with any_file_lock([home / "db" / "phalanx.sqlite3.service.lock"]) as locked:
-                    self.assertIsNotNone(locked, "Stopped deployment retained its service lock")
+                with try_file_lock(home / "db" / "phalanx.sqlite3.service.lock") as locked:
+                    self.assertTrue(locked, "Stopped deployment retained its service lock")
         self.assertTrue((home / "db" / "phalanx.sqlite3").is_file())
 
 
