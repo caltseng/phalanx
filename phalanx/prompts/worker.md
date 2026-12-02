@@ -56,6 +56,7 @@ Checks environment (interpreter or command prefix): $checks_environment
 Append repository check arguments to that environment, not the Phalanx command. Never
 install packages or borrow another checkout's environment. If missing/unusable, report
 the validation gap and request the correct environment with `$work question`.
+Unreachable package registry: use Phalanx `docs/registry-fallback.md`.
 
 1. Run `$work status`; if `writer.attempt_id` is null, run `$work next`.
    Follow persisted `state.stage`; capacity waits require confirmed allocation before work.

@@ -80,7 +80,9 @@ the API's configured home identity, live Captains, registered open writers, each
 last heartbeat/age/staleness (15 minutes), and dispatch pause. `muster status` reads this API,
 prints JSON, and fails nonzero if it is unavailable or its home identity differs. An empty
 reconciler list means none has recorded a heartbeat. Writer presence reports registration
-state; inspect native sessions separately to verify process liveness.
+state; inspect native sessions separately to verify process liveness. Its `registries`
+field, also printed by `onboard`, reports this host's HTTPS reachability of the npm, PyPI
+and Go module registries; it never gates work. See the [registry fallback](registry-fallback.md).
 
 Use the [deployment entrypoints](deployment.md#new-installation) to start services explicitly
 and runtime schedules to wake Captain/keeper sessions. Existing installs can keep explicit
