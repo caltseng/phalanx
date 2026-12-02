@@ -1,0 +1,210 @@
+# PostgreSQL schema administration (conversion preview)
+
+PG-02 owns the physical PostgreSQL 17 schema and explicit administration only.
+HTTP still selects SQLite; PostgreSQL HTTP/query support belongs to PG-03,
+Python verified-executable dispatch/import/backup to PG-04, packaged local
+containers to PG-05, and integrated supported-operation acceptance to PG-07.
+This directory is not a second application state machine.
+
+## Explicit native command
+
+Build `go -C server build -o <private-output> ./cmd/phalanx-postgres`.
+Run that exact reviewed binary with one argument: `initialize`, `migrate` or
+`version`. All require an explicit `PHALANX_POSTGRES_DSN` URL. For example, on
+an **already prepared, disposable local PostgreSQL 17 database**, set the URL
+privately to `postgres://<user>:<password>@127.0.0.1:<port>/<database>?sslmode=disable`.
+Do not put credentials in command arguments, screenshots, tracked files or logs.
+Unix sockets use an empty URL authority host plus URL-encoded `host=/socket/path`;
+the URL still specifies user and database. TCP outside literal loopback/localhost
+requires `sslmode=verify-full` and an appropriate root certificate.
+
+The URL must name user, database, one host and TLS policy explicitly. Ambient
+`PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE`, `PGPASSWORD`, passfile password and
+`PGOPTIONS` cannot substitute for that selection. Conflicting URL host or service/
+identity overrides are refused. `PHALANX_DB` must be unset; `PHALANX_STORAGE`
+must be `postgres` or unset. There is no fallback, discovery or HTTP listener.
+Errors omit connection strings, SQL, arguments and server diagnostic text;
+SQLSTATE, operation and safe recovery guidance remain visible. Successful
+JSON reports backend, physical migration version, logical SQLite schema26 and
+compatibility, never server/user/database identity.
+
+Each invocation caps itself at **two physical connections**, with a four-second
+connection timeout, a thirty-second total operation deadline and two-second
+DDL lock timeout. `initialize` requires a dedicated empty UTF-8 PostgreSQL 17
+database: foreign objects in any non-system schema, user types/functions/
+extensions, an existing `phalanx` schema, and repeat initialization are refused.
+It never drops, clears, adopts or repairs an existing database.
+
+`schema_migrations` records ordered versions, embedded file names and SHA-256
+of exact LF SQL bytes (`server/.gitattributes` pins LF). Version 1 is the
+schema26 logical baseline. A missing/empty ledger, gaps, unknown versions and
+name/checksum drift fail visibly. `migrate` validates the complete recorded
+prefix, then applies only newer embedded versions in the same transaction.
+Never edit a released migration; append a new one and its ordered entry in
+`migrationSet`. Initialization, all DDL, seeds and ledger entries commit together.
+Interruption rolls back; a missing COMMIT acknowledgement is explicitly unknown.
+Reconnect and inspect `version` with the same binary before retrying.
+
+No automatic destructive down-migration exists. Roll back to a binary explicitly
+compatible with the current ledger, or restore a verified backup to a **new**
+disposable database using PG-04 tooling. Old SQLite data cannot recover later
+PostgreSQL writes. No source merge authorizes live migration or deployment.
+
+## Schema and role lock contract
+
+The stable schema advisory key is signed bigint **`0x50484c5800000001`**
+(`PHLX`, discriminator 1). Administrators use
+`pg_try_advisory_xact_lock(key)` and refuse concurrent migrators or active shared
+operations instead of hiding a wait. Version inspection takes the shared
+transaction counterpart under READ COMMITTED before reading the ledger.
+Migration transactions contain no application state-machine work.
+
+PG-03 runtime MUST use this sequence, including health:
+
+1. Acquire/pin **one connection from the existing bounded runtime pool** within
+   four seconds. Set a two-second lock timeout on that connection.
+2. Take `pg_advisory_lock_shared(key)` as a **session lock before BEGIN**.
+   No domain read or snapshot may precede it. Do not take a transaction-shared
+   lock after BEGIN REPEATABLE READ: a pre-wait snapshot can miss the migration.
+3. Begin READ ONLY REPEATABLE READ for reads, or READ COMMITTED for writes;
+   verify the exact supported ledger/checksums. Writes then take the separate
+   global write-admission transaction lock before any domain read. PG-03 owns
+   that distinct key and its transaction implementation.
+4. Commit/rollback and finish transaction cleanup while still holding the schema
+   lock. With an independent bounded cleanup context, unlock via
+   `pg_advisory_unlock_shared(key)` on **that same pinned connection** and check
+   that it returns true. Reset connection-local settings before releasing it.
+5. On uncertain transaction cleanup, connection loss, cancellation during lock
+   acquisition, failed/false unlock or unknown COMMIT, discard the physical
+   connection (`sql.Conn.Raw` returning `driver.ErrBadConn`), not just its pool
+   handle. Never return a possibly session-locked connection to the pool.
+
+The shared session lock blocks DDL until all runtime snapshots/cleanup finish;
+the exclusive transaction lock prevents new shared admissions. Connection loss
+releases server locks and aborts unfinished work together. No extra lock pool,
+unbounded health connection, superuser runtime or HTTP initialization is allowed.
+This contract is specified here, **not enabled in HTTP by PG-02**.
+
+The **admin owner** owns the database/schema/tables/functions. It needs ordinary
+database CREATE/schema ownership, not superuser. The operator separately creates
+a runtime role (no CREATEDB/CREATEROLE, no ownership/membership in admin). As the
+owner, grant:
+
+```sql
+GRANT USAGE ON SCHEMA phalanx TO runtime_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA phalanx TO runtime_role;
+REVOKE INSERT, UPDATE, DELETE ON phalanx.schema_migrations FROM runtime_role;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA phalanx TO runtime_role;
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA phalanx TO runtime_role;
+```
+
+Do not grant CREATE, TRUNCATE, REFERENCES, TRIGGER, ledger writes or admin role
+membership. Reapply explicit grants when a future migration adds objects; do
+not use blanket default privileges that accidentally grant ledger mutation.
+Functions use invoker authority and controlled `search_path`, not SECURITY
+DEFINER. PUBLIC schema/function permissions are revoked by initialization.
+The database owner controls CONNECT and other database-level grants separately.
+No role/credential provisioning command is included.
+
+## Exhaustive schema26 logical mapping
+
+[`001_schema26.sql`](migrations/001_schema26.sql) is the field-by-field map:
+**every named source column exists under the identical table/column name and
+logical order**. `TestPostgresSchemaInventory` compares all 30 source tables,
+all named/hidden generated columns in ordinal order, and all explicit indexes
+against the canonical Go SQLite fixture; that fixture is checked against Python
+canonical initialization by the existing suite.
+
+All SQLite `TEXT`, including identifiers, timestamps, reports, digests, opaque
+tokens, arbitrary strings and raw JSON, maps to **bytea containing original
+UTF-8 bytes**; SQL NULL remains SQL NULL. There is no varchar length/collation,
+JSONB conversion, Unicode normalization, NUL stripping or reserialization.
+Go queries must bind/scan `[]byte` and convert UTF-8 bytes to/from Go strings,
+not cast unrestricted bytea through PostgreSQL text. Bytea lexicographic
+comparison preserves UTF-8/BINARY identifier/timestamp ordering. Search/filter
+semantics require the PG-03 typed adapter, not PostgreSQL locale defaults.
+
+Every declared SQLite INTEGER maps to **bigint**, including milliseconds,
+nanosecond scheduling, counters, revisions, issue numbers and Boolean 0/1
+columns. Existing range/Boolean checks remain explicit; no int32 time/counter
+truncation. Existing unconstrained columns are not silently tightened.
+
+| Tables (all original fields preserved) | Logical behavior / order |
+| --- | --- |
+| `repositories`, `work_items` | Remote uniqueness/nonblank; repository FK; raw request JSON; generated label. |
+| `executions` | Item/previous/queue repository FKs, same-item previous chain uniqueness, positive version, required stage/status, terminal/final-output presence/type, partial one-open-execution; queue/retry/dependency fields and handoff head. |
+| `attempts`, `transition_history` | One open attempt; execution/stage and history composite version keys/FKs; immutable event/state payload bytes by existing application behavior. |
+| `report_drafts`, `reports`, `report_finalizations` | Nonblank report bytes; exact revision and history/intent FK; persisted failures/due time. |
+| `request_receipts` | Composite scope/key uniqueness, historical digest and exact JSON response bytes. **Captain-removal evidence is the `captain-removal` receipt, not a missing extra table.** |
+| `dispatch_settings` | Singleton id=1; paused 0/1, positive Total/Building; seed `(1,0,10,5)`. |
+| `captains`, `writers` | Parent/replacement/attempt/item/execution/Captain FKs, state checks, nonce/token uniqueness, one open writer, capacity/reinforcement/compaction/progress/session/end evidence. |
+| `flags`, `writer_usage`, `reconciler_heartbeats`, `captain_actions` | Original compound keys, owner/recovery reasons, usage sequence/raw snapshots/failures and heartbeat/action history. |
+| `github_observations`, `local_check_results` | WITHOUT ROWID composite-key ordering, exact observation/failure bytes, original version/head/digest and checked/observed times. |
+| `work_dependencies` | WITHOUT ROWID item/upstream key, both FKs, no self-edge and milestone enumeration; reverse index. |
+| `dependency_refresh_jobs`, `dependency_audit` | Durable cursor, int64 schedule; audit seed `(1,NULL)`. |
+| `issue_scout_settings`, `issue_scout_passes`, `issue_sources`, `issue_scout_decisions` | Settings seed/defaults, one active pass, lease/claim/retry/failure/cursor/count fields, issue/Captain/item FKs, decision history and owner inbox index. |
+| `operator_progress`, `operator_pr`, `operator_change` | Transactional progress/revision, latest PR/check projection and change token; initial opaque token seed. |
+| `session_archives`, `item_titles` | Archive outcome enum and unresolved index; revision-fenced owner-only title history, including nullable cleared title. |
+
+Every source rowid table gets **`insertion_order bigint GENERATED BY DEFAULT AS
+IDENTITY UNIQUE NOT NULL`**, appended logically outside the source columns.
+Import must explicitly supply original per-table rowid order and advance each
+sequence above its maximum before new writes. PG-03 queries replacing rowid
+must use this identity, especially Captains, writers, actions and scout passes.
+The three WITHOUT ROWID tables (`work_dependencies`, `github_observations`,
+`local_check_results`) retain composite-key ordering, no invented source rowid.
+The observation projection explicitly breaks equal timestamp ties by its source
+composite key; it never relies on PostgreSQL heap/index coincidence.
+
+Source label/stage/status virtual columns become stored generated bytea columns.
+Outcome is computed/overwritten by a BEFORE trigger (PostgreSQL generated columns
+cannot reference other generated columns): failed/cancelled, nonterminal NULL,
+present report reference **including JSON null**, text merge commit, draft true/1,
+then ready. Missing final_output differs from JSON null; the original checks
+enforce it. Typeless `operator_pr` values are bytea: strings decode losslessly,
+numbers/booleans/objects retain JSON spelling; the adapter parses typed numeric/
+Boolean projections rather than comparing them as SQLite integers.
+
+Raw JSON validity uses PostgreSQL **json, not jsonb**, only as an ephemeral cast.
+PostgreSQL path functions reject escaped NUL even for json results. The small
+validated-token navigator `json_raw` locates object members without that
+de-escaping; `json_string_bytes` decodes JSON escapes/surrogate pairs directly
+to UTF-8 bytea, including zero bytes. Duplicate object members use the first
+match, matching SQLite projections. It does not redefine or rewrite payload
+bytes/canonical request digests. Literal `\\u0000` remains distinct from NUL.
+Only fixed object paths used by schema projections are supported; this is not
+a general query language or an application JSON implementation.
+
+Source trigger effects stay inside their mutation transaction:
+
+| SQLite triggers | PostgreSQL implementation |
+| --- | --- |
+| `operator_progress_insert` | AFTER INSERT creates progress at created time and wait time when non-null. |
+| `operator_progress_update`, `operator_revision_round` | AFTER state JSON UPDATE updates advancement/wait and increments round only on entry into development/report_drafting from another stage. |
+| `operator_pr_insert`, `operator_pr_update` | AFTER observation INSERT / last-observed UPDATE recomputes latest projection with deterministic source-key tie-break. |
+| Thirty `operator_change_<table>_<event>` triggers | Same ten source tables/events, row-level invalidation; rolled-back mutations cannot persist a token. |
+| `operator_change_item_titles` | AFTER INSERT invalidation; no UPDATE/DELETE behavior added. |
+
+All source explicit indexes/partial predicates, inline unique constraints/FKs/
+checks and four seeds are in migration 1. Operator tokens remain opaque uppercase
+hex UUID values, with no crypto extension or superuser requirement. Receipt,
+title and removal immutability remains enforced by application operations as in
+SQLite; do not invent destructive maintenance SQL.
+
+## Real PostgreSQL verification
+
+Use an explicitly prepared **synthetic, disposable PostgreSQL 17 cluster**,
+loopback-only with isolated test credentials. Never point tests at a live server.
+`PHALANX_TEST_POSTGRES_DSN` selects its test control connection; the harness
+creates/drops uniquely named `phalanx_pg02_test_*` databases. Control needs
+CREATEDB and CREATEROLE for the isolated least-privilege test; neither application
+nor schema administrator needs those cluster-level test permissions.
+
+Set `PHALANX_REQUIRE_POSTGRES_TESTS=1` to fail rather than skip without the DSN,
+then run `go -C server test -count=1 -v ./internal/postgres ./cmd/phalanx-postgres`
+through the prepared repository checks environment. Tests cover the complete
+column/index inventory, foreign/partial/repeat refusal, unknown version/checksum
+drift, concurrent migrator refusal, transactional DDL rollback, NUL/Unicode/
+numeric spelling/null/absent/exact receipts, equal timestamps, projection/
+progress invalidation, constraints and nonsuperuser admin/runtime separation.
+This is not the PG-06 multi-process HTTP/fault suite or PG-07 adoption evidence.

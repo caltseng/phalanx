@@ -1,9 +1,34 @@
 {
-  "manifest_version": 1,
+  "manifest_version": 2,
   "plan_item_id": "46c6ea6414164f1582ab1be0229aa2a0",
   "plan_document": "docs/postgresql-conversion.md",
   "baseline_main": "4418fc84b8f9bfe6cdea4d271903dadc94e256e9",
-  "intake_instructions": "Resolve prerequisites in order to actual item IDs, replace intake.dependencies with those upstream_id/milestone pairs, then POST only intake to /v1/items with the stable idempotency_key using ordinary owner-authenticated intake. Preserve exact request/receipt mappings; do not submit this wrapper, invent IDs or create duplicate executions.",
+  "intake_instructions": "Items are already admitted. Preserve original v1 intake bodies, idempotency keys, actual item IDs and request/receipt mappings; intake below is historical, not a request to POST again. Current prerequisites reflect amendment 2. Apply any outstanding changes through ordinary version-fenced steering/dependency amendments on existing items. Never re-POST changed intake, create replacement executions or mutate original receipts.",
+  "amendments": [
+    {
+      "revision": 2,
+      "approved_at_date_utc": "2026-12-02",
+      "authority": "Owner-approved parallelism revision relayed in PG-02 assignment",
+      "original_manifest_version": 1,
+      "preserve_original_intake_and_receipts": true,
+      "changes": [
+        {
+          "logical_key": "PG-02",
+          "item_id": "2a14020c3b894ffa96f136d90a4398d8",
+          "previous_prerequisites": [{"logical_key": "PG-01", "milestone": "checked_in"}],
+          "prerequisites": [{"item_id": "46c6ea6414164f1582ab1be0229aa2a0", "milestone": "checked_in"}],
+          "scope_amendment": "Develop and deliver schema/native admin independently alongside PG-01, without unmerged runtime dependencies, duplicate state machines or PostgreSQL HTTP selection; supersedes original criterion requiring merge after PG-01. Update this plan/manifest graph and coordinate shared documentation/entrypoints."
+        },
+        {
+          "logical_key": "PG-03",
+          "previous_prerequisites": [{"logical_key": "PG-02", "milestone": "checked_in"}],
+          "prerequisites": [{"logical_key": "PG-01", "milestone": "checked_in"}, {"logical_key": "PG-02", "milestone": "checked_in"}],
+          "scope_amendment": "Join both actual PG-01 and PG-02 checked_in results before implementation; published/ready outputs do not satisfy the join."
+        }
+      ],
+      "unchanged": "PG-01 depends on completed plan; PG-04/05/06 parallel fork after PG-03 and PG-07 join remain unchanged."
+    }
+  ],
   "items": [
     {
       "logical_key": "PG-01",
@@ -41,7 +66,7 @@
       "idempotency_key": "postgresql-conversion-46c6ea6414164f1582ab1be0229aa2a0-PG-02-v1",
       "prerequisites": [
         {
-          "logical_key": "PG-01",
+          "item_id": "46c6ea6414164f1582ab1be0229aa2a0",
           "milestone": "checked_in"
         }
       ],
@@ -72,6 +97,10 @@
       "logical_key": "PG-03",
       "idempotency_key": "postgresql-conversion-46c6ea6414164f1582ab1be0229aa2a0-PG-03-v1",
       "prerequisites": [
+        {
+          "logical_key": "PG-01",
+          "milestone": "checked_in"
+        },
         {
           "logical_key": "PG-02",
           "milestone": "checked_in"
