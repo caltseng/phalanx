@@ -83,7 +83,9 @@ The HTTP executable can explicitly open an existing compatible PostgreSQL store
 with `PHALANX_STORAGE=postgres`, `PHALANX_POSTGRES_DSN` privately configured and
 `PHALANX_DB` unset. Keep the existing loopback host/port/assets arguments. No
 local database lock is acquired; independent API processes serialize mutations
-with a PostgreSQL advisory transaction lock. One bounded pool serves all reads,
+with a PostgreSQL advisory transaction lock. A deployment-managed launch
+(`python -m phalanx deploy run server`) additionally holds a deployment-scoped file
+lock, so one deployment starts one API. One bounded pool serves all reads,
 writes, health and jobs. Acquisition is bounded by four seconds and lock waits
 by two seconds. Reads are read-only repeatable snapshots; writes are READ
 COMMITTED and acquire global admission before domain reads. The PostgreSQL 17

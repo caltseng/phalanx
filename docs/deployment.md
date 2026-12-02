@@ -6,8 +6,7 @@ Keep revisions and private rollout receipts in the operator's runbook.
 See [ownership](architecture.md#deployment-and-recovery-boundaries).
 
 Use [Go package verification](go-server-release.md) and
-[local backend setup](configuration.md#local-storage-modes); these SQLite templates
-do not configure PostgreSQL or authorize hosting.
+[local backend setup](configuration.md#local-storage-modes); templates default to SQLite.
 
 ## Standing authority for compatible upgrades
 
@@ -107,8 +106,9 @@ Never persist initialization. `server initialize` exclusively creates a new cano
 store at absolute `PHALANX_DB` under the service lock, without HTTP. Existing files are
 refused; Go refuses missing stores. `--initialize-database` is refused with guidance
 to the explicit offline initializer.
-Only the Go HTTP server and explicit offline admin open storage. The Go child holds the
-database-adjacent OS lock throughout its lifetime; reconciler scratch locks are separate.
+Only the Go HTTP server and explicit offline admin open storage. The SQLite Go child
+holds the database-adjacent OS lock; with [PostgreSQL](configuration.md#local-storage-modes)
+`deploy run server` holds `deployment.json.service.lock`. Reconciler scratch locks are separate.
 
 Configure **one** supervisor per foreground service (Windows service/task, systemd or
 launchd): absolute installed interpreter, fixed working directory outside repositories,
@@ -146,7 +146,7 @@ admission or writer continuity; verify affected authenticated operations under c
 
 `environment_file` accepts literal `KEY=VALUE` syntax or an existing `.json` object of
 supported string settings: owner/runner/GitHub tokens, `PHALANX_DB`, `PHALANX_API_URL`,
-`PHALANX_HOME`, `PHALANX_SHIFT_CONFIG`. Server-only settings such as
+`PHALANX_HOME`, `PHALANX_SHIFT_CONFIG` and API-only PostgreSQL settings. Server-only settings such as
 `PHALANX_LOCAL_BOARD` belong in the owning supervisor's inherited environment.
 Unknown/duplicate keys
 and empty values fail without printing values. No shell is evaluated. Inherited settings

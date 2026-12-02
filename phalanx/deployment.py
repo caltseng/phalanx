@@ -4,12 +4,13 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
 from .api_client import validate_api_url
 from .json_utils import print_json, unique_object, write_json
-from .muster import read_environment, resolve_home
+from .muster import SERVER_ONLY_SETTINGS, read_environment, resolve_home
 from .shift import SHIFT_DEFAULTS
 
 DEFAULT_HOME = ".phalanx_muster"
@@ -135,7 +136,44 @@ def configuration(path):
     return config, env
 
 
-def run_service(config, env, service, *, initialize_database=False, once=False,
+def server_backend(config_path, env):
+    """Validate the selected server store without opening it; return (storage, lock, identity).
+
+    SQLite keeps the Go server's `<db>.service.lock`. PostgreSQL takes no file lock in Go,
+    so deployment entrypoints fence one API per deployment.json with its own lock.
+    """
+    storage = env.get("PHALANX_STORAGE") or "sqlite"
+    if storage == "sqlite":
+        if env.get("PHALANX_POSTGRES_DSN") or env.get("PHALANX_PG_MAX_CONNECTIONS"):
+            raise ValueError("PostgreSQL settings conflict with SQLite storage selection")
+        database = env.get("PHALANX_DB", "")
+        if not database or not Path(database).is_absolute():
+            raise ValueError("Server requires an explicit absolute PHALANX_DB")
+        path = Path(database).resolve()
+        return storage, path.with_name(path.name + ".service.lock"), str(path)
+    if storage != "postgres":
+        raise ValueError("PHALANX_STORAGE must be sqlite or postgres")
+    if env.get("PHALANX_DB"):
+        raise ValueError("PHALANX_DB conflicts with PostgreSQL storage selection; unset it")
+    if not env.get("PHALANX_POSTGRES_DSN"):
+        raise ValueError("PostgreSQL storage requires a privately configured PHALANX_POSTGRES_DSN")
+    maximum = env.get("PHALANX_PG_MAX_CONNECTIONS")
+    if maximum is not None and (not re.fullmatch(r"\+?[0-9]+", maximum) or int(maximum) < 1):
+        raise ValueError("PHALANX_PG_MAX_CONNECTIONS must be a positive integer")
+    if env.get("PHALANX_LISTEN_MODE", "local") not in ("", "local"):
+        raise ValueError("Deployment-managed servers use local loopback listen mode")
+    path = Path(config_path).resolve()
+    lock = path.with_name(path.name + ".service.lock")
+    return storage, lock, str(lock)
+
+
+def client_environment(env):
+    # PHALANX_STORAGE stays so SQLite-only admin commands refuse a PostgreSQL deployment.
+    return {key: value for key, value in env.items()
+            if key == "PHALANX_STORAGE" or key not in SERVER_ONLY_SETTINGS}
+
+
+def run_service(config_path, config, env, service, *, initialize_database=False, once=False,
                 go_binary=None):
     if go_binary is not None and service != "server":
         raise ValueError("--go-binary applies only to the server")
@@ -144,31 +182,43 @@ def run_service(config, env, service, *, initialize_database=False, once=False,
                    "--config", config["reconciler_config"], "--state", config["reconciler_state"]]
         if once:
             command.append("--once")
-        return subprocess.call(command, env=env)
+        return subprocess.call(command, env=client_environment(env))
     if go_binary is None:
         go_binary = config["server"].get("go_binary")
-    database = env.get("PHALANX_DB", "")
-    if not database or not Path(database).is_absolute():
-        raise ValueError("Server requires an explicit absolute PHALANX_DB")
-    path = Path(database).resolve()
-    if not path.is_file() and not initialize_database:
-        raise ValueError("Recorded database is missing; refuse to create a replacement. "
-                         "For a new install only, run python -m phalanx server initialize")
-    if path.exists() and initialize_database:
-        raise ValueError("--initialize-database is only for a new database")
-    if initialize_database:
-        raise ValueError("Go requires an existing database; for a new install only, "
-                         "run python -m phalanx server initialize first")
+    storage, lock, _ = server_backend(config_path, env)
+    if storage == "postgres":
+        if initialize_database:
+            raise ValueError("--initialize-database is SQLite-only; initialize or import PostgreSQL "
+                             "offline with the verified native admin first")
+    else:
+        path = Path(env["PHALANX_DB"]).resolve()
+        if not path.is_file() and not initialize_database:
+            raise ValueError("Recorded database is missing; refuse to create a replacement. "
+                             "For a new install only, run python -m phalanx server initialize")
+        if path.exists() and initialize_database:
+            raise ValueError("--initialize-database is only for a new database")
+        if initialize_database:
+            raise ValueError("Go requires an existing database; for a new install only, "
+                             "run python -m phalanx server initialize first")
     if go_binary is None or not Path(go_binary).is_absolute() or not Path(go_binary).is_file():
         raise ValueError("Go requires an absolute packaged --go-binary or server.go_binary")
     binary = Path(go_binary).resolve()
-    # The Go child owns the same OS lock; acquiring it here would fence our child.
+    command = [str(binary), "--host", config["server"]["host"],
+               "--port", str(config["server"]["port"]),
+               "--assets", str(binary.parent / "assets")]
     from .priority import foreground_priority
 
-    foreground_priority()
-    return subprocess.call([str(binary), "--host", config["server"]["host"],
-                            "--port", str(config["server"]["port"]),
-                            "--assets", str(binary.parent / "assets")], env=env)
+    if storage == "sqlite":
+        # The Go child owns the same OS lock; acquiring it here would fence our child.
+        foreground_priority()
+        return subprocess.call(command, env=env)
+    from .workspaces import try_file_lock
+
+    with try_file_lock(lock) as acquired:
+        if not acquired:
+            raise ValueError("Another API already serves this deployment; no API launched")
+        foreground_priority()
+        return subprocess.call(command, env=env)
 
 
 def add_deploy_command(commands):
@@ -219,8 +269,8 @@ def run_deploy(args):
         print_json(result)
         return 0
     if args.deploy_command == "check":
-        database = env.get("PHALANX_DB", "")
-        if not database or not Path(database).is_absolute() or not Path(database).is_file():
+        storage, _, _ = server_backend(path, env)
+        if storage == "sqlite" and not Path(env["PHALANX_DB"]).is_file():
             raise ValueError("Recorded absolute PHALANX_DB must exist; check never initializes it")
         for name in ("shift_config", "reconciler_config"):
             if not Path(config[name]).is_file():
@@ -234,11 +284,12 @@ def run_deploy(args):
         arguments = args.arguments
         if arguments[:1] == ["--"]:
             arguments = arguments[1:]
-        return subprocess.call([sys.executable, "-P", "-m", "phalanx", *arguments], env=env)
+        return subprocess.call([sys.executable, "-P", "-m", "phalanx", *arguments],
+                               env=client_environment(env))
     if args.initialize_database and args.service != "server":
         raise ValueError("--initialize-database applies only to the server")
     if args.once and args.service != "reconciler":
         raise ValueError("--once applies only to the reconciler")
-    return run_service(config, env, args.service,
+    return run_service(path, config, env, args.service,
                        initialize_database=args.initialize_database, once=args.once,
                        go_binary=args.go_binary)

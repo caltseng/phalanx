@@ -426,6 +426,15 @@ def _write_new(path, value):
             temporary.unlink()
 
 
+def _backend(config_path, env):
+    from .deployment import server_backend
+
+    try:
+        return server_backend(config_path, env)
+    except ValueError as error:
+        raise OwnershipError(str(error)) from None
+
+
 def supervise(config_path, config, env, *, task, record, go_binary):
     native = _native()
     if not record.is_absolute():
@@ -437,8 +446,8 @@ def supervise(config_path, config, env, *, task, record, go_binary):
             "the authorized operator must establish safe recovery before selecting a "
             "new unused absolute path in an operator-private directory. "
             "See docs/windows-api-supervisor.md#bootstrap-and-recovery-boundary")
-    database = Path(env.get("PHALANX_DB", ""))
-    if not database.is_absolute() or not database.is_file():
+    storage, lock_path, backend = _backend(config_path, env)
+    if storage == "sqlite" and not Path(backend).is_file():
         raise OwnershipError("Supervision requires the existing absolute database")
     # No automatic task registration, action update, settings change or live adoption.
     initial = task_control("inspect", task=task)
@@ -478,8 +487,8 @@ def supervise(config_path, config, env, *, task, record, go_binary):
         preflight = task_control("excluded", task=task, port=config["server"]["port"])
         if preflight["listeners"]:
             raise OwnershipError("Configured listener is already in use; no API launched")
-        lock_path = database.with_name(database.name + ".service.lock")
-        if not lock_path.is_file():
+        # Go creates the SQLite lock; the PostgreSQL deployment lock is created on first use.
+        if storage == "sqlite" and not lock_path.is_file():
             raise OwnershipError("Existing shared service lock must be present before supervision")
         with try_file_lock(lock_path) as acquired:
             if not acquired:
@@ -498,7 +507,7 @@ def supervise(config_path, config, env, *, task, record, go_binary):
                             "root_handle": job.root, "root": job.root_identity,
                             "root_pid": root_pid,
                             "config_hash": digest(str(config_path)),
-                            "database_path_hash": digest(str(database.resolve())),
+                            "storage": storage, "database_path_hash": digest(backend),
                             "port": config["server"]["port"], "stop_authorized": False,
                             "scope": "owned-from-suspended-launch; not uninstrumented adoption"})
         returncode = job.wait_empty()
@@ -518,10 +527,11 @@ def stop(config_path, config, env, *, task, record, receipt):
             owned = json.loads(record.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
         except (OSError, ValueError, UnicodeError):
             raise OwnershipError("No valid original containment record; uninstrumented task unsupported") from None
-        database = Path(env.get("PHALANX_DB", "")).resolve()
+        storage, lock_path, backend = _backend(config_path, env)
         if (owned.get("format") != 1 or owned.get("task_path") != task
                 or owned.get("config_hash") != digest(str(config_path))
-                or owned.get("database_path_hash") != digest(str(database))
+                or owned.get("storage", "sqlite") != storage
+                or owned.get("database_path_hash") != digest(backend)
                 or owned.get("port") != config["server"]["port"]):
             raise OwnershipError("Ownership record does not match the explicit deployment")
         proof = task_control("inspect", task=task)["task"]
@@ -589,7 +599,6 @@ def stop(config_path, config, env, *, task, record, receipt):
             if not after["task_excluded"] or after["listeners"]:
                 raise OwnershipError("Task/listener exclusion is not proven; do not start another API")
             result["listener_excluded"] = True
-            lock_path = database.with_name(database.name + ".service.lock")
             if not lock_path.is_file():
                 raise OwnershipError("Original shared service lock is missing")
             with try_file_lock(lock_path) as acquired:

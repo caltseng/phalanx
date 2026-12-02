@@ -47,7 +47,10 @@ mappings, should be absolute.
 
 `private.env` holds literal `KEY=VALUE` lines for `PHALANX_RUNNER_TOKEN`,
 `PHALANX_GITHUB_TOKEN`, optionally `PHALANX_OWNER_TOKEN`, `PHALANX_DB`,
-`PHALANX_API_URL`, `PHALANX_HOME` and `PHALANX_SHIFT_CONFIG`.
+`PHALANX_API_URL`, `PHALANX_HOME` and `PHALANX_SHIFT_CONFIG`, plus server/admin-only
+PostgreSQL settings (`PHALANX_STORAGE`, `PHALANX_POSTGRES_DSN`,
+`PHALANX_PG_MAX_CONNECTIONS`, `PHALANX_PG_BIN`) that direct clients do not export
+and `deploy cli`/reconciler children do not receive (except non-secret `PHALANX_STORAGE`).
 Blank lines and whole-line `#` comments are allowed; matching outer single/double
 quotes are removed, without escapes, interpolation, inline comments or shell execution.
 Duplicate/unknown keys and empty values fail. Protect this file with your OS's private-file
@@ -126,9 +129,26 @@ only a new empty target with the [native admin](#postgresql-native-admin)
 `phalanx-postgres initialize` before starting HTTP. Import and restore
 targets must not be initialized first; see [recovery](recovery.md#local-postgresql-offline-recovery).
 
+A deployment-managed API selects PostgreSQL with `PHALANX_STORAGE=postgres` and a
+private `PHALANX_POSTGRES_DSN` (optionally `PHALANX_PG_MAX_CONNECTIONS`) in
+`private.env` or the supervisor environment, with `PHALANX_DB` unset; only `local`
+listen mode is supported. `deploy run server` and the
+[Windows supervisor](windows-api-supervisor.md) then hold
+`deployment.json.service.lock`, so one deployment runs one API; conflicting or
+incomplete selections fail before launch without printing the DSN. Initialize or
+import offline with the verified native admin first; `--initialize-database` stays
+SQLite-only. Selecting PostgreSQL never migrates an existing SQLite installation.
+
+To adopt this on an existing deployment, install one reviewed revision for the API
+package, `deploy`/supervisor tooling, clients and the verified native admin, and
+confirm each reports it before switching. Remove obsolete `--engine` arguments and
+saved `server.engine` keys from task actions and `deployment.json`; the current
+tooling rejects them and does not launch. Nothing rewrites installed configuration.
+
 Server/admin PostgreSQL settings do not belong in client configuration:
-the `private.env` allowlist and current deployment supervisor are unchanged.
-Clients retain only HTTP URLs and their existing role/scoped bearer credentials.
+`deploy run` gives the DSN only to the API, never the reconciler, and direct clients
+never export these settings. Clients retain only HTTP URLs and their existing role/scoped
+bearer credentials.
 Budget overlap explicitly: two runtime pools of eight plus two admin connections
 and six reserved slots require 24 database connections. Do not treat an eight-slot
 per-process limit as a whole-installation cap.

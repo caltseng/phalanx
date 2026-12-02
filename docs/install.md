@@ -60,8 +60,8 @@ an existing Linux-container Docker Engine and Compose, not Google tooling.
 Its state directory/volume must be new; never mount an existing muster.
 For a prepared native PostgreSQL database, select the
 [foreground configuration and verified offline admin](configuration.md#local-storage-modes)
-instead. Existing deployment templates and the client `private.env` allowlist
-remain SQLite-oriented; they do not configure PostgreSQL automatically.
+instead. Deployment templates default to SQLite; select PostgreSQL explicitly in
+`private.env` as described there. Nothing converts an existing store.
 
 Generate the owner and runner tokens **once** and store them privately where your runbook says. In PowerShell:
 
