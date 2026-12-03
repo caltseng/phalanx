@@ -992,7 +992,7 @@
         .filter(Boolean).join("\n");
       health.replaceChildren(h("span", { class: "dot", "aria-hidden": "true" }), h("strong", { text: fresh.text }),
         h("span", { class: "faint health-note", text: fresh.note }),
-        endpoint && h("span", { class: "health-endpoint", text: endpoint.text }));
+        ...(endpoint ? [h("span", { class: "health-endpoint", text: endpoint.text })] : []));
       const message = fresh.kind === "live" ? "Connected." : fresh.kind === "down"
         ? "Disconnected. Previously loaded data may be stale." : fresh.kind === "stale"
           ? "Previously loaded data may be stale." : "";
