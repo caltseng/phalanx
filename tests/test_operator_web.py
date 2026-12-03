@@ -24,10 +24,10 @@ class EndpointIndicatorTest(unittest.TestCase):
             "http://127.0.0.1:8000/operator/": ("http://127.0.0.1:8000", "Local"),
             "http://localhost:8000/operator/queue": ("http://localhost:8000", "Local"),
             "http://[::1]:8000/operator/": ("http://[::1]:8000", "Local"),
-            "https://phalanx-pilot-f840-625996288294.us-east1.run.app/operator/":
-                ("https://phalanx-pilot-f840-625996288294.us-east1.run.app", "Cloud"),
-            "https://phalanx-pilot-f840-nnv3l3xjoa-ue.a.run.app/operator/history?q=x":
-                ("https://phalanx-pilot-f840-nnv3l3xjoa-ue.a.run.app", "Cloud"),
+            "https://scribe-123456789.us-east1.run.app/operator/":
+                ("https://scribe-123456789.us-east1.run.app", "Cloud"),
+            "https://scribe-abc123xyz-ue.a.run.app/operator/history?q=x":
+                ("https://scribe-abc123xyz-ue.a.run.app", "Cloud"),
             "https://scribe.example.com/operator/": ("https://scribe.example.com", None),
             "https://run.app.example.com/operator/": ("https://run.app.example.com", None),
             "http://127.0.0.1.example.com/operator/": ("http://127.0.0.1.example.com", None),
