@@ -51,7 +51,9 @@ stops only through the exact task instance and duplicated original kernel handle
 Uninstrumented existing trees remain unsupported without a separately proven
 operator bootstrap boundary. Stop receipts require original-handle, full Job,
 listener and shared-lock exclusion; hard-stop caller outcomes remain transport-
-unknown until original-key/current-data reconciliation. No task settings, service
+unknown until original-key/current-data reconciliation. Stop disables the exact
+owned task before stopping its instance so triggers cannot relaunch it, and leaves
+it disabled for the operator's explicit restart. No other task settings, service
 timeouts, new daemon or API route are implied; see the
 [explicit invocation and recovery contract](docs/windows-api-supervisor.md).
 On Windows the API and reconciler entrypoints normalize their own inherited Idle/BelowNormal CPU priority

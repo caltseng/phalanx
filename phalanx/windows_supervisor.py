@@ -514,13 +514,16 @@ def supervise(config_path, config, env, *, task, record, go_binary):
     return returncode
 
 
+_TASK_MATCHES = ("original", "disabled-original")
+
+
 def stop(config_path, config, env, *, task, record, receipt):
     native = _native()
     if not receipt.is_absolute() or receipt.exists():
         raise OwnershipError("Use a new absolute stop receipt path")
     result = {"format": 1, "stopped": False, "request_outcomes": "transport-unknown",
               "recovery": "Reconcile current data and original request keys; never restore an old database",
-              "nodes": [], "task_stopped": False, "job_empty": False,
+              "nodes": [], "task_disabled": False, "task_stopped": False, "job_empty": False,
               "listener_excluded": False, "shared_lock_released": False}
     try:
         try:
@@ -534,10 +537,12 @@ def stop(config_path, config, env, *, task, record, receipt):
                 or owned.get("database_path_hash") != digest(backend)
                 or owned.get("port") != config["server"]["port"]):
             raise OwnershipError("Ownership record does not match the explicit deployment")
-        proof = task_control("inspect", task=task)["task"]
-        if proof != owned["task"]:
+        inspected = task_control("inspect", task=task, expected=owned["task"])
+        if inspected.get("match") not in _TASK_MATCHES:
             raise OwnershipError("Original task definition or instance changed")
+        proof = inspected["task"]
         result["task"] = proof
+        result["task_match"] = inspected["match"]
         with ExitStack() as stack:
             originals = []
             supervisor = Original.capture(native, owned["supervisor"]["pid"], _query,
@@ -579,11 +584,19 @@ def stop(config_path, config, env, *, task, record, receipt):
                 result["nodes"].append(diagnostic)
                 if diagnostic["classification"] not in ("active-match", "original-exit-proven"):
                     raise OwnershipError("Active original identity changed or unavailable; stop refused")
-            if task_control("inspect", task=task)["task"] != proof:
+            before = task_control("inspect", task=task, expected=owned["task"])
+            if before.get("match") not in _TASK_MATCHES or before["task"] != proof:
                 raise OwnershipError("Task changed before stop")
+            # Disable first so no trigger can launch a replacement between the exact
+            # instance stop and the exclusion proof. Only this Settings flag may change.
+            disabled = task_control("disable", task=task, expected=owned["task"])
+            if disabled.get("task_disabled") is not True:
+                raise OwnershipError("Task disable is not proven; stop refused")
+            result["task_disabled"] = True
+            result["disabled_task"] = disabled["task"]
             # Retaining the duplicate Job prevents task-root exit from dropping our
             # containment proof. Task control never targets its shared engine.
-            task_control("stop", task=task, expected=proof)
+            task_control("stop", task=task, expected=disabled["task"])
             result["task_stopped"] = True
             # Stop only the Job created before this root could execute. Future ordinary
             # CreateProcess descendants remain owned even if their parents exit first.
@@ -595,9 +608,12 @@ def stop(config_path, config, env, *, task, record, receipt):
             result["job_empty"] = True
             for original in originals[:len(owned["lineage"])]:
                 native.wait(original.handle)
-            after = task_control("excluded", task=task, port=config["server"]["port"])
+            after = task_control("excluded", task=task, port=config["server"]["port"],
+                                 expected=disabled["task"])
             if not after["task_excluded"] or after["listeners"]:
                 raise OwnershipError("Task/listener exclusion is not proven; do not start another API")
+            if after.get("task_disabled_unchanged") is not True:
+                raise OwnershipError("Task was re-enabled or changed after stop; do not start another API")
             result["listener_excluded"] = True
             if not lock_path.is_file():
                 raise OwnershipError("Original shared service lock is missing")
