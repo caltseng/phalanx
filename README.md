@@ -46,8 +46,8 @@ run in your configured runtime on an execution host with the required checkouts.
 
 | Component | Responsibility |
 | --- | --- |
-| **Backend: Go HTTP API and SQLite or local PostgreSQL** | Authenticated persistence for work state, fenced attempts, history and outputs; queue mutations stay server-owned. |
-| **Scribe dashboard** | Browser work board at `/operator/`: create work, follow timelines, answer questions and inspect flags and dispatch settings. |
+| **Backend: Go HTTP API with SQLite or PostgreSQL 17** | Authenticated persistence for work state, fenced attempts, history and outputs; queue mutations stay server-owned. Runs on the operator machine or hosted on Google Cloud Run + Cloud SQL ([storage and deployment modes](#storage-and-deployment-modes)). |
+| **Scribe dashboard** | Browser work board at `/operator/`: create work, follow timelines, answer questions and inspect flags and dispatch settings. Its **Endpoint** indicator shows the API origin in use, labelled Local or Cloud ([Home](DASHBOARD.md#home)). |
 | **Local Captain chat** | Native session in your agent runtime that reads the charter and runtime inventory, prepares worktrees, registers writers and coordinates recovery. |
 | **Writer sessions** | Visible, steerable native sessions that implement, check, self-review, publish and fix their primary PR through delivery. |
 | **Execution host** | Holds local checkouts, isolated item worktrees, prepared checks environments and private Git and scoped writer credentials. |
@@ -59,13 +59,31 @@ checks environments and private credentials; each writer has its own scoped cred
 Operator-owned Building and Total limits apply across Captains and repositories, with
 waiting writers retaining Total. See [configuration](docs/configuration.md) for capacity
 settings and [architecture](docs/architecture.md) for code ownership, diagrams and recovery
-boundaries. Hosted operation requires HTTPS, persistent storage, authentication and backups.
+boundaries.
 
-**Multi-device aspiration:** host the backend so the same durable work queue and
-dashboard can be accessed across devices, while Captain and writer sessions remain
-in each device's agent runtime and credentials stay on its execution host. The API
-boundary is designed for hosting, but the supported starting point is a local server;
-multi-device execution and handoff remain roadmap work, not a current capability.
+### Storage and deployment modes
+
+The same Go server, state machine and HTTP clients serve every mode; only the
+storage selection and where the API runs differ.
+
+| Mode | Storage selection | Where it runs |
+| --- | --- | --- |
+| **Local SQLite (default)** | `PHALANX_STORAGE` unset or `sqlite`, with an initialized `PHALANX_DB` file. | Loopback Go server on the operator machine: the [quickstart](#quickstart-local-source-preview), [install](docs/install.md) and [deployment tooling](docs/deployment.md). |
+| **Local PostgreSQL 17** | `PHALANX_STORAGE=postgres` and a private `PHALANX_POSTGRES_DSN`, with `PHALANX_DB` unset. | Loopback Go server, `deploy run server` or the [Windows supervisor](docs/windows-api-supervisor.md); see the [local PostgreSQL alternative](#local-postgresql-alternative). |
+| **Hosted** | PostgreSQL 17 on Google Cloud SQL. | The Go server in container listen mode on Google Cloud Run, over HTTPS. |
+
+In hosted operation only the API, Scribe and database move. Captains, writers, the
+reconciler and the CLI stay on the operator's execution host with its checkouts and Git
+credentials, and reach the API at its HTTPS URL (`PHALANX_API_URL` in the private
+environment file or `--api-url`) with their existing owner, runner or scoped writer
+bearer tokens. Keep the URL, tokens and connection settings in private configuration.
+See [container hosting requirements](server/containers/README.md#future-hosting-boundary-not-authorized-here)
+for instance CPU, minimum instances and connection budgeting.
+
+Selecting a backend never converts data. Import an existing SQLite store into a new
+PostgreSQL database offline, and back up or restore either backend, with the
+[recovery procedures](docs/recovery.md#back-up-and-restore-sqlite).
+Multi-device execution and handoff, and Google sign-in, remain [roadmap](ROADMAP.md) work.
 
 PR work follows `development -> self_review -> publication -> delivery`, with review
 bound to the candidate commit. Publication records one primary PR; it is not completion.
@@ -134,7 +152,10 @@ Linux/amd64 containers, generated private credentials, an explicit migrator and
 retained-volume restart instructions for PowerShell and POSIX shells.
 See [local acceptance evidence](docs/pilots/postgresql-local.md) and
 [configuration](docs/configuration.md#local-storage-modes) before selecting it.
-This does not convert an existing muster or deploy Cloud Run/Cloud SQL.
+The native [`phalanx-postgres` admin](server/internal/postgres/README.md) initializes,
+migrates, imports SQLite (including retained schema-26 stores), backs up and restores;
+it never starts HTTP. The Compose workflow does not convert an existing muster or
+deploy Cloud Run/Cloud SQL.
 
 ## Resume an existing install
 
@@ -151,7 +172,10 @@ checks and shared fixtures, use [Develop Phalanx](docs/development.md).
 
 - [Install Phalanx](docs/install.md): first-time setup, credentials and repository trust.
 - [Deployment tooling](docs/deployment.md): templates, service ownership and reviewed rollout.
-- [Windows API supervision](docs/windows-api-supervisor.md): opt-in foreground ownership and stop receipts.
+- [Windows API supervision](docs/windows-api-supervisor.md): opt-in foreground ownership, stop receipts and restartable generation records.
+- [Go server](server/README.md): server environment, local PostgreSQL runtime and contributor checks.
+- [PostgreSQL admin](server/internal/postgres/README.md): schema, roles, read-only backup role and SQLite import mapping.
+- [PostgreSQL containers](server/containers/README.md): disposable Compose workflow and container lifecycle.
 - [Go server releases](docs/go-server-release.md): package verification, cutover and current-data rollback.
 - [Resume an existing install](docs/resume.md): restart order and existing-state recovery.
 - [Configuration](docs/configuration.md): environment, muster discovery, capacity and reconciler settings.
@@ -159,7 +183,7 @@ checks and shared fixtures, use [Develop Phalanx](docs/development.md).
 - [Direct path](docs/direct-path.md): Captain shifts, schedules, scouting and GitHub observation.
 - [Direct sessions](docs/direct-sessions.md): runtime-neutral session and dispatch contracts.
 - [Writer operations](docs/writer-operations.md): publication, validation flags and delivery.
-- [Recovery](docs/recovery.md): writer replacement, troubleshooting, backup and restore.
+- [Recovery](docs/recovery.md): writer replacement, troubleshooting, SQLite/PostgreSQL backup and restore, and SQLite import.
 - [Architecture](docs/architecture.md): implementation map and ownership diagrams.
 - [HTTP runtime decision](docs/python-server-deprecation.md): supported components and archived migration history.
 - [API reference](docs/api.md): routes, scoped attempts and correlated timelines.
@@ -171,6 +195,7 @@ checks and shared fixtures, use [Develop Phalanx](docs/development.md).
 
 Design references: [spec](SPEC.md), [state machine](STATE_MACHINE.md),
 [roadmap](ROADMAP.md) and [implementation plan](IMPLEMENTATION_PLAN.md).
-Historical [pilot reports](docs/pilots/) and the [HTTP migration archive](docs/archive/README.md)
+Historical [pilot reports](docs/pilots/), the [HTTP migration archive](docs/archive/README.md)
+and the finished [PostgreSQL conversion plan](docs/archive/postgresql-conversion.md)
 are evidence, not current setup instructions. Open [state-machine.html](state-machine.html)
 locally for the hand-maintained lifecycle diagram.
