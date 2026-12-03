@@ -174,12 +174,20 @@
     };
     doc.write(shell);
     doc.close();
+    const endpointShown = () => {
+      const node = doc.querySelector("#operator-endpoint");
+      const expected = win.PhalanxOperatorHelpers.endpoint(win.location.href);
+      return node && node.getClientRects().length > 0 &&
+        node.textContent === "Endpoint: " + (expected.kind ? expected.kind + " · " : "") + win.location.origin;
+    };
     if (ownerMode) {
       await until(() => doc.querySelector("#operator-connect")?.hidden === false);
+      assert(endpointShown(), "Connect screen shows the API endpoint");
       doc.querySelector("#operator-token").value = "o".repeat(32);
       doc.querySelector("#operator-connect").requestSubmit();
     }
     await until(() => doc.querySelector(".new-item"));
+    assert(endpointShown(), "Connected board shows the API endpoint");
     const button = doc.querySelector(".new-item");
     const modal = doc.querySelector("#operator-create");
     const form = doc.querySelector("#operator-create-form");

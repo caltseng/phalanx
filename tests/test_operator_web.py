@@ -1,6 +1,9 @@
 from datetime import UTC, datetime, timedelta
 from concurrent.futures import ThreadPoolExecutor
+import json
 from pathlib import Path
+import shutil
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from urllib.request import urlopen
@@ -9,6 +12,39 @@ from urllib.request import urlopen
 from phalanx.store import write_transaction
 
 from test_bootstrap import OWNER, REQUEST_TIMEOUT, RUNNER, ServerFixture
+
+STATIC = Path(__file__).resolve().parents[1] / "phalanx" / "static"
+
+
+@unittest.skipUnless(shutil.which("node"), "Node.js runs the browser helper")
+class EndpointIndicatorTest(unittest.TestCase):
+
+    def test_endpoint_labels_local_cloud_run_and_unknown_hosts(self):
+        cases = {
+            "http://127.0.0.1:8000/operator/": ("http://127.0.0.1:8000", "Local"),
+            "http://localhost:8000/operator/queue": ("http://localhost:8000", "Local"),
+            "http://[::1]:8000/operator/": ("http://[::1]:8000", "Local"),
+            "https://phalanx-pilot-f840-625996288294.us-east1.run.app/operator/":
+                ("https://phalanx-pilot-f840-625996288294.us-east1.run.app", "Cloud"),
+            "https://phalanx-pilot-f840-nnv3l3xjoa-ue.a.run.app/operator/history?q=x":
+                ("https://phalanx-pilot-f840-nnv3l3xjoa-ue.a.run.app", "Cloud"),
+            "https://scribe.example.com/operator/": ("https://scribe.example.com", None),
+            "https://run.app.example.com/operator/": ("https://run.app.example.com", None),
+            "http://127.0.0.1.example.com/operator/": ("http://127.0.0.1.example.com", None),
+        }
+        script = (
+            "globalThis.window = globalThis; globalThis.document = {};"
+            "require('vm').runInThisContext(require('fs').readFileSync(process.argv[1], 'utf8'));"
+            "const urls = JSON.parse(process.argv[2]);"
+            "console.log(JSON.stringify(urls.map(u => window.PhalanxOperatorHelpers.endpoint(u))));"
+        )
+        output = subprocess.run(
+            ["node", "-e", script, str(STATIC / "operator-helpers.js"), json.dumps(list(cases))],
+            capture_output=True, text=True, check=True, timeout=REQUEST_TIMEOUT,
+        ).stdout
+        for (url, (origin, kind)), result in zip(cases.items(), json.loads(output), strict=True):
+            with self.subTest(url=url):
+                self.assertEqual((result["origin"], result["kind"]), (origin, kind))
 
 
 class OperatorWebTest(ServerFixture, unittest.TestCase):
@@ -280,6 +316,7 @@ class OperatorWebTest(ServerFixture, unittest.TestCase):
                 self.assertEqual(response.headers["Referrer-Policy"], "no-referrer")
                 shell = response.read().decode("utf-8")
         self.assertEqual(self.get("/operator/items/invalid")[0], 422)
+        self.assertIn('<p id="operator-endpoint"></p>', shell)
         self.assertEqual(self.get("/operator/executions/invalid")[0], 422)
         self.assertEqual(self.get("/operator/runners")[0], 404)
         for asset, marker in (

@@ -258,6 +258,9 @@
   const dialog = document.querySelector("#operator-report");
   const reportStatus = document.querySelector("#operator-report-status");
   const reportContent = document.querySelector("#operator-report-content");
+  const endpoint = window.PhalanxOperatorHelpers.endpoint(location.href);
+  const endpointNode = document.querySelector("#operator-endpoint");
+  endpointNode.textContent = "Endpoint: " + (endpoint.kind ? endpoint.kind + " · " : "") + endpoint.origin;
   let unmount;
   let clearCreate;
   let clearSettings;

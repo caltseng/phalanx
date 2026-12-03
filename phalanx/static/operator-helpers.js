@@ -83,5 +83,15 @@
       ". Starts on the next Captain wake after it is due.";
   }
 
-  window.PhalanxOperatorHelpers = { h, svg, safeUrl, readSignal, copyText, scoutTiming };
+  // Scribe calls its API with root-relative paths, so the page origin is the endpoint in use.
+  function endpoint(href) {
+    const url = new URL(href);
+    const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    const kind = host === "localhost" || host.endsWith(".localhost") || host === "::1" ||
+      /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host) ? "Local"
+      : host.endsWith(".run.app") ? "Cloud" : null;
+    return { origin: url.origin, host: url.host, kind };
+  }
+
+  window.PhalanxOperatorHelpers = { h, svg, safeUrl, readSignal, copyText, scoutTiming, endpoint };
 })();
