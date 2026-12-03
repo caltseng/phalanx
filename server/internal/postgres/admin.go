@@ -157,6 +157,8 @@ type Version struct {
 	SQLite     int    `json:"logical_sqlite_schema"`
 }
 
+const revokePublic = "REVOKE ALL ON SCHEMA phalanx FROM PUBLIC; REVOKE ALL ON ALL FUNCTIONS IN SCHEMA phalanx FROM PUBLIC"
+
 func lock(ctx context.Context, tx *sql.Tx, exclusive bool) error {
 	query := "SELECT pg_try_advisory_xact_lock_shared($1)"
 	if exclusive {
@@ -297,7 +299,7 @@ func administer(ctx context.Context, tx *sql.Tx, command string) (result Version
 			return result, Diagnostic("record PostgreSQL migration", err)
 		}
 		// Newly created functions are not callable by unrelated database roles.
-		if _, err := tx.ExecContext(ctx, "REVOKE ALL ON SCHEMA phalanx FROM PUBLIC; REVOKE ALL ON ALL FUNCTIONS IN SCHEMA phalanx FROM PUBLIC"); err != nil {
+		if _, err := tx.ExecContext(ctx, revokePublic); err != nil {
 			return result, Diagnostic("restrict PostgreSQL schema access", err)
 		}
 	}

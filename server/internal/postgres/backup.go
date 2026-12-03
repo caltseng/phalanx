@@ -230,6 +230,14 @@ func Backup(ctx context.Context, db *sql.DB, dsn, destination, directory, revisi
 	if err != nil || !version.Compatible {
 		return result, errors.New("backup requires a compatible verified PostgreSQL ledger and no recovery fence")
 	}
+	// Partial-index predicates call phalanx.bytes during planning, even for count(*).
+	var callable bool
+	if err := tx.QueryRowContext(ctx, "SELECT has_function_privilege('phalanx.bytes(text)', 'EXECUTE')").Scan(&callable); err != nil {
+		return result, Diagnostic("inspect backup role privileges", err)
+	}
+	if !callable {
+		return result, errors.New("backup role lacks EXECUTE on phalanx.bytes(text); as the schema owner run GRANT EXECUTE ON FUNCTION phalanx.bytes(text) TO <backup role>")
+	}
 	for _, migration := range set {
 		result.Migrations[migration.name] = migration.checksum
 	}
@@ -388,6 +396,10 @@ func Restore(ctx context.Context, db *sql.DB, dsn, source, directory string) (re
 	}
 	if !reflect.DeepEqual(heads, result.Sequences) {
 		return result, errors.New("restored sequence heads differ; runtime remains fenced; use a new destination")
+	}
+	// --no-acl recreates functions with default PUBLIC EXECUTE; match initialization.
+	if _, err := verify.ExecContext(ctx, revokePublic); err != nil {
+		return result, Diagnostic("restrict restored PostgreSQL schema access", err)
 	}
 	if err := verify.Commit(); err != nil {
 		return result, errors.New("restore verification COMMIT outcome unknown; inspect version/fence before starting runtime")

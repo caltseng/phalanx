@@ -180,6 +180,46 @@ a verified restore. Inspect unknown COMMIT outcomes offline with the same binary
 Verify health, authenticated state, exact receipts and the post-backup/restart
 boundary before any separately authorized service adoption.
 
+Restore does not carry grants (`--no-acl`). As the owner, reapply the runtime
+grants and the backup role's `GRANT EXECUTE ON FUNCTION phalanx.bytes(text)`,
+then verify them as described in the
+[backup-role contract](../server/internal/postgres/README.md#read-only-backup-role).
+Do the same after any `migrate` that recreates `phalanx.bytes`. Backup refuses
+with that exact GRANT if the helper EXECUTE is missing.
+
+#### Restore PostgreSQL 17 roles onto a different bootstrap superuser
+
+Roles, memberships and password verifiers live in a separately protected
+`pg_dumpall --globals-only` artifact, which is as sensitive as credentials:
+never print, paste or log it. Replaying it verbatim fails on a cluster whose
+bootstrap superuser differs from the origin's: PG17 writes
+`GRANT pg_read_all_data TO backup_role ... GRANTED BY <origin bootstrap>`, and
+the destination refuses to grant as that role. Even on a matching bootstrap
+under `ON_ERROR_STOP`, the archived `CREATE ROLE <bootstrap>` fails because the
+role exists; tolerating errors is not a verified restore. Instead:
+
+1. Verify the artifact's independently recorded SHA-256. Never edit it.
+2. In a new private reviewed file, equally protected, copy only the Phalanx
+   roles' verbatim `CREATE ROLE <role>;` and `ALTER ROLE <role> WITH ...` lines
+   (never the origin bootstrap or other unrelated roles). Restate each needed
+   membership without `GRANTED BY`, keeping its archived options, for example
+   `GRANT pg_read_all_data TO backup_role WITH INHERIT TRUE;`.
+3. Apply it atomically as a destination **superuser**: PG17 refuses the
+   archived `NOSUPERUSER`, `NOREPLICATION` and `NOBYPASSRLS` clauses from a
+   non-superuser role administrator, so a CREATEROLE role cannot replay them:
+   `psql -X -v ON_ERROR_STOP=1 --single-transaction --file <reviewed file>`,
+   with the connection supplied through the PG environment, not argv.
+4. Verify `pg_roles` attributes (superuser, inherit, createrole, createdb,
+   login, replication, bypassrls, connection limit, valid until) and
+   `pg_auth_members` admin/inherit/set options match the origin. Only the
+   grantor differs. Confirm each role logs in with its archived password.
+5. Create the new empty database owned by the owner role, run `restore` as the
+   owner, then reapply and verify grants as above. Recheck the artifact hash,
+   then delete the reviewed file securely.
+
+`TestPostgresGlobalsRestoreDifferentBootstrap` exercises this procedure on two
+synthetic disposable clusters.
+
 An API/process crash does not itself call for restore. Restart against the same
 compatible PostgreSQL database and reconcile original receipts/current state;
 durable finalization and dependency cursors resume without incoming HTTP work.
