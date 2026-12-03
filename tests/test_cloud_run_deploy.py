@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import os
 from contextlib import redirect_stderr, redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -10,6 +11,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 root = Path(__file__).resolve().parents[1]
 deploy = runpy.run_path(str(root / "scripts" / "cloud_run_deploy.py"))
@@ -118,6 +120,121 @@ class TrafficAndConfigTest(unittest.TestCase):
             with redirect_stderr(io.StringIO()):
                 self.assertEqual(deploy["main"](["digest", "--manifest", str(raw),
                                                  "--image", "registry/image"]), 1)
+
+
+class GoogleDeclarationTest(unittest.TestCase):
+    service = {"status": {"url": "https://phalanx-abc.a.run.app"}}
+    variables = {"PHALANX_DEPLOY_GOOGLE_CLIENT_ID": "client.apps.googleusercontent.com",
+                 "PHALANX_DEPLOY_GOOGLE_ALLOWED_EMAILS": "owner@example.com, second@example.com"}
+
+    def test_unset_variables_declare_nothing_and_keep_todays_comparison(self):
+        declaration = deploy["google_declaration"]({"UNRELATED": "x"}, self.service)
+        self.assertEqual(declaration, {"env": {}, "secrets": {}})
+        self.assertEqual(deploy["declaration_flags"](declaration), [])
+        before = revision("registry/old@sha256:1")
+        reordered = revision("registry/new@sha256:2")
+        reordered["spec"]["containers"][0]["env"].insert(0, {"name": "A", "value": "1"})
+        self.assertEqual(deploy["config_drift"](before, revision("registry/new@sha256:2"), declaration), [])
+        self.assertEqual(deploy["config_drift"](before, reordered, declaration), ["spec:containers"])
+
+    def test_declares_values_and_secret_manager_references_only(self):
+        declaration = deploy["google_declaration"](self.variables, self.service)
+        self.assertEqual(declaration["env"], {
+            "PHALANX_GOOGLE_CLIENT_ID": "client.apps.googleusercontent.com",
+            "PHALANX_GOOGLE_REDIRECT_URL": "https://phalanx-abc.a.run.app/operator/auth/google/callback",
+            "PHALANX_GOOGLE_ALLOWED_EMAILS": "owner@example.com,second@example.com"})
+        self.assertEqual(declaration["secrets"], {
+            "PHALANX_GOOGLE_CLIENT_SECRET": {"name": "phalanx-google-client-secret", "version": "latest"},
+            "PHALANX_SESSION_SECRET": {"name": "phalanx-session-secret", "version": "latest"}})
+        self.assertEqual(deploy["declaration_flags"](declaration), [
+            "--update-env-vars=^|^PHALANX_GOOGLE_CLIENT_ID=client.apps.googleusercontent.com"
+            "|PHALANX_GOOGLE_REDIRECT_URL=https://phalanx-abc.a.run.app/operator/auth/google/callback"
+            "|PHALANX_GOOGLE_ALLOWED_EMAILS=owner@example.com,second@example.com",
+            "--update-secrets=PHALANX_GOOGLE_CLIENT_SECRET=phalanx-google-client-secret:latest,"
+            "PHALANX_SESSION_SECRET=phalanx-session-secret:latest"])
+        custom = dict(self.variables, PHALANX_DEPLOY_GOOGLE_REDIRECT_URL="https://scribe.example/operator/auth/google/callback",
+                      PHALANX_DEPLOY_SESSION_SECRET_NAME="other-session")
+        declaration = deploy["google_declaration"](custom, {})
+        self.assertEqual(declaration["env"]["PHALANX_GOOGLE_REDIRECT_URL"],
+                         "https://scribe.example/operator/auth/google/callback")
+        self.assertEqual(declaration["secrets"]["PHALANX_SESSION_SECRET"]["name"], "other-session")
+
+    def test_refuses_partial_or_invalid_declarations_without_printing_values(self):
+        cases = [{"PHALANX_DEPLOY_SESSION_SECRET_NAME": "custom-session-name"},
+                 {"PHALANX_DEPLOY_GOOGLE_CLIENT_ID": "client-only"},
+                 dict(self.variables, PHALANX_DEPLOY_GOOGLE_ALLOWED_EMAILS="not-an-email"),
+                 dict(self.variables, PHALANX_DEPLOY_GOOGLE_REDIRECT_URL="http://scribe.example/operator/auth/google/callback"),
+                 dict(self.variables, PHALANX_DEPLOY_GOOGLE_CLIENT_SECRET_NAME="secret value/with:chars")]
+        for environ in cases:
+            with self.subTest(environ=environ), self.assertRaises(Refusal) as raised:
+                deploy["google_declaration"](environ, self.service)
+            for value in environ.values():
+                self.assertNotIn(value, str(raised.exception))
+        with self.assertRaisesRegex(Refusal, "REDIRECT_URL"):
+            deploy["google_declaration"](self.variables, {})
+
+    def test_config_accepts_exactly_the_declared_settings(self):
+        declaration = deploy["google_declaration"](self.variables, self.service)
+        before = revision("registry/old@sha256:1")
+        before["spec"]["containers"][0]["env"].append({"name": "PHALANX_GOOGLE_CLIENT_ID", "value": "stale"})
+        after = revision("registry/new@sha256:2")
+        # gcloud records env in its own order; secrets become Secret Manager references.
+        after["spec"]["containers"][0]["env"] = [
+            {"name": "PHALANX_GOOGLE_ALLOWED_EMAILS", "value": "owner@example.com,second@example.com"},
+            {"name": "PHALANX_GOOGLE_CLIENT_ID", "value": "client.apps.googleusercontent.com"},
+            {"name": "PHALANX_GOOGLE_CLIENT_SECRET", "valueFrom": {"secretKeyRef": {
+                "key": "latest", "name": "phalanx-google-client-secret"}}},
+            {"name": "PHALANX_GOOGLE_REDIRECT_URL",
+             "value": "https://phalanx-abc.a.run.app/operator/auth/google/callback"},
+            {"name": "PHALANX_SESSION_SECRET", "valueFrom": {"secretKeyRef": {
+                "key": "latest", "name": "phalanx-session-secret"}}},
+            {"name": "PHALANX_STORAGE", "value": "postgres"}]
+        self.assertEqual(deploy["config_drift"](before, after, declaration), [])
+        # Without the declaration the same revision is drift.
+        self.assertEqual(deploy["config_drift"](before, after), ["spec:containers"])
+        drifted = []
+        for change in ("extra", "secret-version", "missing", "account"):
+            changed = json.loads(json.dumps(after))
+            env = changed["spec"]["containers"][0]["env"]
+            if change == "extra":
+                env.append({"name": "OTHER", "value": "x"})
+            elif change == "secret-version":
+                env[2]["valueFrom"]["secretKeyRef"]["key"] = "3"
+            elif change == "missing":
+                del env[4]
+            else:
+                changed["spec"]["serviceAccountName"] = "other@example"
+            drifted.append(deploy["config_drift"](before, changed, declaration))
+        self.assertEqual(drifted, [["spec:containers"]] * 3 + [["spec:serviceAccountName"]])
+
+    def test_declare_and_config_commands_round_trip_through_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            service, declared, flags, before, after = (
+                Path(directory, name) for name in ("s.json", "d.json", "f", "b.json", "a.json"))
+            service.write_text(json.dumps(self.service), encoding="utf-8")
+            for environ, expected in (({}, "google=unmanaged"), (self.variables, "google=declared")):
+                stdout = io.StringIO()
+                with self.subTest(expected=expected), redirect_stdout(stdout), \
+                        mock.patch.dict(os.environ, environ, clear=False):
+                    for name in deploy["GOOGLE_VARIABLES"]:
+                        if name not in environ:
+                            os.environ.pop(name, None)
+                    self.assertEqual(deploy["main"](["declare", "--service", str(service), "--output",
+                                                     str(declared), "--flags", str(flags)]), 0)
+                self.assertEqual(stdout.getvalue().strip(), expected)
+            arguments = flags.read_bytes().split(b"\0")
+            self.assertEqual(arguments[-1], b"")
+            self.assertEqual([argument.split(b"=", 1)[0] for argument in arguments[:-1]],
+                             [b"--update-env-vars", b"--update-secrets"])
+            before.write_text(json.dumps(revision("registry/old@sha256:1")), encoding="utf-8")
+            applied = deploy["declared_revision"](revision("registry/new@sha256:2"),
+                                                  json.loads(declared.read_text(encoding="utf-8")))
+            after.write_text(json.dumps(applied), encoding="utf-8")
+            command = ["config", "--before", str(before), "--after", str(after),
+                       "--image", "registry/new@sha256:2"]
+            self.assertEqual(deploy["main"](command + ["--declared", str(declared)]), 0)
+            with redirect_stderr(io.StringIO()):
+                self.assertEqual(deploy["main"](command), 1)
 
 
 class PlanTest(unittest.TestCase):
@@ -255,6 +372,15 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn('docker buildx imagetools inspect --raw "$ref"', text)
         self.assertNotIn("RepoDigests", text)
         self.assertEqual(text.count("DIGEST: ${{ steps.image.outputs.digest }}"), 2)
+        # Declared Google sign-in settings: variables in, Secret Manager names only, same declaration
+        # for the deploy flags and the configuration check.
+        self.assertIn('--output "$RUNNER_TEMP/declared.json" --flags "$RUNNER_TEMP/declared-flags"', text)
+        self.assertIn('mapfile -d \'\' -t declared < "$RUNNER_TEMP/declared-flags"', text)
+        self.assertIn('--quiet "${declared[@]}"', text)
+        self.assertIn('--declared "$RUNNER_TEMP/declared.json"', text)
+        for name in deploy["GOOGLE_VARIABLES"]:
+            with self.subTest(variable=name):
+                self.assertIn(f"{name}: ${{{{ vars.{name} }}}}", text)
 
 
 if __name__ == "__main__":

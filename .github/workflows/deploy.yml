@@ -111,6 +111,19 @@ jobs:
             echo "::notice::Deployment skipped; see the plan reason above."
           fi
 
+      - name: Declare Google sign-in settings
+        if: steps.plan.outputs.action == 'deploy'
+        env:
+          PHALANX_DEPLOY_GOOGLE_CLIENT_ID: ${{ vars.PHALANX_DEPLOY_GOOGLE_CLIENT_ID }}
+          PHALANX_DEPLOY_GOOGLE_ALLOWED_EMAILS: ${{ vars.PHALANX_DEPLOY_GOOGLE_ALLOWED_EMAILS }}
+          PHALANX_DEPLOY_GOOGLE_REDIRECT_URL: ${{ vars.PHALANX_DEPLOY_GOOGLE_REDIRECT_URL }}
+          PHALANX_DEPLOY_GOOGLE_CLIENT_SECRET_NAME: ${{ vars.PHALANX_DEPLOY_GOOGLE_CLIENT_SECRET_NAME }}
+          PHALANX_DEPLOY_SESSION_SECRET_NAME: ${{ vars.PHALANX_DEPLOY_SESSION_SECRET_NAME }}
+        # Non-secret values from repository variables; secrets only as Secret Manager names.
+        run: >-
+          python3 scripts/cloud_run_deploy.py declare --service "$RUNNER_TEMP/service-before.json"
+          --output "$RUNNER_TEMP/declared.json" --flags "$RUNNER_TEMP/declared-flags"
+
       - name: Build and push the server image
         id: image
         if: steps.plan.outputs.action == 'deploy'
@@ -151,8 +164,9 @@ jobs:
         env:
           DIGEST: ${{ steps.image.outputs.digest }}
         run: |
+          mapfile -d '' -t declared < "$RUNNER_TEMP/declared-flags"
           gcloud run deploy "$SERVICE" --project "$PROJECT" --region "$REGION" \
-            --image "$DIGEST" --no-traffic --tag "$TAG" --quiet
+            --image "$DIGEST" --no-traffic --tag "$TAG" --quiet "${declared[@]}"
           gcloud run services describe "$SERVICE" --project "$PROJECT" --region "$REGION" \
             --format json > "$RUNNER_TEMP/service-after.json"
           revision=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["status"]["latestCreatedRevisionName"])' \
@@ -170,7 +184,7 @@ jobs:
         run: >-
           python3 scripts/cloud_run_deploy.py config
           --before "$RUNNER_TEMP/revision-before.json" --after "$RUNNER_TEMP/revision-after.json"
-          --image "$DIGEST"
+          --image "$DIGEST" --declared "$RUNNER_TEMP/declared.json"
 
       - name: Fetch the probe credential
         if: steps.plan.outputs.action == 'deploy' && env.PROBE_SECRET != ''

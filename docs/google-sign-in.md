@@ -14,8 +14,13 @@ form stays available as a fallback.
 3. Store the client secret and a new random session secret (at least 32 URL-safe characters,
    for example `python -c "import secrets; print(secrets.token_urlsafe(48))"`) in Secret
    Manager, and grant the Cloud Run runtime account `roles/secretmanager.secretAccessor` on both.
-4. Configure the service once, outside the image pipeline (the [deploy pipeline](deployment.md#automatic-cloud-run-deployment) refuses
-   configuration drift in its own deploys and keeps whatever the service already has):
+4. Configure the service. For the Cloud Run [deploy pipeline](deployment.md#automatic-cloud-run-deployment),
+   set the [declared Google sign-in variables](deployment.md#declared-google-sign-in-settings)
+   (at least `PHALANX_DEPLOY_GOOGLE_CLIENT_ID` and `PHALANX_DEPLOY_GOOGLE_ALLOWED_EMAILS`;
+   the secrets above default to `phalanx-google-client-secret` and `phalanx-session-secret`)
+   and the next deploy applies them. Never put the secret values in GitHub. Without the
+   pipeline, or to configure it once by hand while those variables stay unset (the pipeline
+   refuses other configuration drift in its own deploys and keeps what the service has):
 
    ```powershell
    gcloud run services update <service> --region <region> `
@@ -35,4 +40,4 @@ allowlist, so removing an email ends its sessions immediately; rotating the sess
 ends all sessions. Sessions last 12 hours. The ID token comes directly from Google's token
 endpoint over TLS, which OpenID Connect Core 3.1.3.7 accepts in place of signature checks;
 issuer, audience, expiry, nonce and `email_verified` are validated. To disable Google
-sign-in, remove all five settings.
+sign-in, unset the pipeline variables (if used), then remove all five settings from the service.
