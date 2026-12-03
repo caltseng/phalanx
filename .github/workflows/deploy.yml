@@ -116,11 +116,15 @@ jobs:
         if: steps.plan.outputs.action == 'deploy'
         run: |
           ref="$IMAGE:$CANDIDATE"
+          # No attestations, so the push is one image manifest rather than an index.
           docker build --file server/Dockerfile --target api --platform linux/amd64 \
+            --provenance=false --sbom=false \
             --build-arg REVISION="$CANDIDATE" --tag "$ref" .
           docker push "$ref"
-          digest=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$ref" \
-            | grep -F "$IMAGE@sha256:" | head -n 1)
+          # Pin the linux/amd64 manifest digest the registry serves, which Cloud Run records.
+          docker buildx imagetools inspect --raw "$ref" > "$RUNNER_TEMP/manifest.json"
+          digest=$(python3 scripts/cloud_run_deploy.py digest --manifest "$RUNNER_TEMP/manifest.json" \
+            --image "$IMAGE" | cut -d= -f2-)
           test -n "$digest"
           revision=$(docker run --rm "$digest" --version \
             | python3 -c 'import json, sys; print(json.load(sys.stdin)["revision"])')
@@ -224,6 +228,19 @@ jobs:
         run: >-
           gcloud run services update-traffic "$SERVICE" --project "$PROJECT" --region "$REGION"
           --remove-tags "$TAG" --quiet
+
+      # A refused run deletes its never-promoted revision so they don't accumulate.
+      # Cloud Run refuses to delete a revision that serves traffic.
+      - name: Delete the unpromoted revision
+        if: >-
+          always() && steps.deploy.outputs.revision != ''
+          && steps.deploy.outputs.revision != steps.before.outputs.revision
+          && steps.promote.outcome != 'success'
+        env:
+          REVISION: ${{ steps.deploy.outputs.revision }}
+        run: |
+          gcloud run revisions delete "$REVISION" --project "$PROJECT" --region "$REGION" --quiet \
+            || echo "::warning::Could not delete unpromoted revision $REVISION; delete it manually"
 
       - name: Discard the probe credential
         if: always()

@@ -70,8 +70,9 @@ superseded by a serving descendant are skipped. Each deploy:
    `--version`. It refuses when that commit is unknown or the candidate's PostgreSQL
    migrations, ledger list or logical schema differ. It never migrates: apply schema
    changes through the upgrade procedure above. Runtime startup also refuses mismatches.
-3. Builds the `api` image from that commit, pushes it to Artifact Registry and checks the
-   pushed digest reports that commit.
+3. Builds the `api` image from that commit without attestations, pushes it to Artifact
+   Registry, pins the registry's linux/amd64 image manifest digest (the one Cloud Run
+   records) and checks that digest reports that commit.
 4. Takes an on-demand Cloud SQL backup and requires `SUCCESSFUL`. These backups persist
    until an operator deletes them.
 5. Deploys a revision pinned to the digest with no traffic and a `deploy-candidate` tag,
@@ -79,7 +80,8 @@ superseded by a serving descendant are skipped. Each deploy:
 6. Checks `/health`, a 401 for unauthenticated owner status and, when configured, a
    non-owner Secret Manager credential that must read `/v1/flags` and get 403 for owner status.
 7. Moves all traffic to the new revision and repeats the checks; on failure it restores all
-   traffic to the previous revision. It always removes the tag. Revisions are retained.
+   traffic to the previous revision. It always removes the tag. Promoted revisions are
+   retained; a run that refuses before promotion deletes its new revision.
 
 Repository variables configure it: `PHALANX_DEPLOY_WIF_PROVIDER`,
 `PHALANX_DEPLOY_SERVICE_ACCOUNT`, `PHALANX_DEPLOY_PROJECT`, `PHALANX_DEPLOY_REGION`,

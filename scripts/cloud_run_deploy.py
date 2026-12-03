@@ -7,6 +7,7 @@ environment values, and exits nonzero with an error when deploying is unsafe.
 """
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -25,6 +26,10 @@ VOLATILE_ANNOTATIONS = {
 CONFIG_ANNOTATION_PREFIXES = ("autoscaling.knative.dev/", "run.googleapis.com/")
 SYSTEM_LABEL_PREFIXES = ("serving.knative.dev/", "cloud.googleapis.com/", "run.googleapis.com/",
                          "client.knative.dev/")
+IMAGE_MANIFESTS = {"application/vnd.oci.image.manifest.v1+json",
+                   "application/vnd.docker.distribution.manifest.v2+json"}
+IMAGE_INDEXES = {"application/vnd.oci.image.index.v1+json",
+                 "application/vnd.docker.distribution.manifest.list.v2+json"}
 
 
 class Refusal(Exception):
@@ -47,6 +52,27 @@ def tag_url(service: dict, tag: str, revision: str) -> str:
                 raise Refusal(f"Tag {tag} does not address revision {revision}")
             return entry["url"]
     raise Refusal(f"Tag {tag} is missing from the service")
+
+
+def image_digest(raw: bytes, image: str, platform: tuple[str, str] = ("linux", "amd64")) -> str:
+    """The pushed image manifest digest that Cloud Run records for a revision.
+
+    `raw` is the registry's exact manifest for the pushed tag. Cloud Run pins the
+    platform image manifest, not an index wrapping it with attestations.
+    """
+    manifest = json.loads(raw)
+    media_type = manifest.get("mediaType", "")
+    if media_type in IMAGE_MANIFESTS:
+        return f"{image}@sha256:{hashlib.sha256(raw).hexdigest()}"
+    if media_type not in IMAGE_INDEXES:
+        raise Refusal(f"The pushed tag has an unsupported manifest type: {media_type or 'missing'}")
+    matches = [entry.get("digest", "") for entry in manifest.get("manifests", [])
+               if entry.get("mediaType") in IMAGE_MANIFESTS
+               and (entry.get("platform", {}).get("os"),
+                    entry.get("platform", {}).get("architecture")) == platform]
+    if len(matches) != 1 or not re.fullmatch(r"sha256:[0-9a-f]{64}", matches[0]):
+        raise Refusal(f"The pushed index has no single {'/'.join(platform)} image manifest")
+    return f"{image}@{matches[0]}"
 
 
 def revision_config(revision: dict) -> dict:
@@ -164,6 +190,9 @@ def main(argv=None) -> int:
     decide.add_argument("--repo", default=".")
     decide.add_argument("--deployed-build", required=True, help="the serving image's --version JSON")
     decide.add_argument("--candidate", required=True)
+    digest = commands.add_parser("digest")
+    digest.add_argument("--manifest", required=True, help="the pushed tag's raw registry manifest")
+    digest.add_argument("--image", required=True)
     config = commands.add_parser("config")
     config.add_argument("--before", required=True)
     config.add_argument("--after", required=True)
@@ -185,6 +214,12 @@ def main(argv=None) -> int:
             action, reason = plan(args.repo, deployed, args.candidate)
             print(f"action={action}")
             print(f"reason={reason}")
+        elif args.command == "digest":
+            try:
+                raw = Path(args.manifest).read_bytes()
+                print(f"digest={image_digest(raw, args.image)}")
+            except (OSError, ValueError, AttributeError) as error:
+                raise Refusal(f"The pushed manifest is unreadable: {type(error).__name__}") from error
         elif args.command == "config":
             after = load(args.after)
             if after.get("status", {}).get("imageDigest") != args.image:
