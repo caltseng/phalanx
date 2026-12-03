@@ -395,6 +395,15 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual(closed["state"]["status"], "cancelled")
         self.assertIn("No stages claimed", self.get(route + "/report", OWNER)[1])
 
+    def test_keyed_cancel_replays_the_finalized_response(self):
+        _, _, _, route = self.create()
+        body = {"expected_version": 1, "reason": "Withdrawn"}
+        status, closed = self.submit(route + "/cancel", body, key="cancel")
+        self.assertEqual(status, 200, closed)
+        self.assertEqual(closed["state"]["status"], "cancelled")
+        self.assertIsNotNone(closed["state"]["final_output"])
+        for _ in range(2):
+            self.assertEqual(self.submit(route + "/cancel", body, key="cancel"), (200, closed))
     def test_input_wait_reply_survives_restart_and_queues_same_stage_once(self):
         item, _, _, route = self.create()
         claim = self.claim(item, item["execution"])
@@ -534,8 +543,9 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
                 "SELECT response_json FROM request_receipts WHERE scope=? AND idempotency_key=?",
                 (f"cancel:{item['id']}:{execution_id}", "cancel"),
             ).fetchone()[0]
+        self.assertEqual(json.loads(receipt), pending)
         self.assertEqual(self.submit(route + "/cancel", body, key="cancel"),
-                         (200, json.loads(receipt)))
+                         (200, pending))
         self.assertEqual(self.get(base, OWNER)[1]["execution"], closed)
         self.assertIn("Withdrawn during outage", self.get(route + "/report", OWNER)[1])
         with connect(self.path, mode="ro") as db:

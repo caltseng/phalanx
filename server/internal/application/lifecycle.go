@@ -219,6 +219,7 @@ func replay(tx storage.Tx, scope string, key *string, payload any, perform func(
 	if err := tx.SaveReceipt(scope, *key, contract.Digest(material), string(response.JSON)); err != nil {
 		return nil, err
 	}
+	response.receipt = &receiptRef{scope, *key, string(response.JSON)}
 	return response, nil
 }
 
@@ -300,12 +301,14 @@ func (a *App) RetryFinalization(ctx context.Context, itemID, executionID string,
 
 func (a *App) finishResponse(ctx context.Context, result any) (any, error) {
 	var execution storage.Execution
+	var receipt *receiptRef
 	switch value := result.(type) {
 	case EncodedResponse:
 		if value.execution == nil {
 			return result, nil
 		}
 		execution = *value.execution
+		receipt = value.receipt
 	case storage.Execution:
 		execution = value
 	case writerBinding:
@@ -323,7 +326,7 @@ func (a *App) finishResponse(ctx context.Context, result any) (any, error) {
 	if a.afterIntent != nil {
 		a.afterIntent()
 	}
-	finished, err := a.FinalizeAttempt(ctx, execution.ID)
+	finished, response, err := a.finalize(ctx, execution.ID, receipt)
 	if err != nil {
 		var unknown *storage.UnknownCommit
 		if storage.IsBusy(err) || storage.IsFailure(err) || errors.As(err, &unknown) {
@@ -338,12 +341,49 @@ func (a *App) finishResponse(ctx context.Context, result any) (any, error) {
 	if finished == nil {
 		return result, nil
 	}
+	if response != nil {
+		return *response, nil
+	}
 	return finished, nil
 }
 
 func (a *App) FinalizeAttempt(ctx context.Context, executionID string) (*storage.Execution, error) {
+	result, _, err := a.finalize(ctx, executionID, nil)
+	return result, err
+}
+
+// finalize runs phase two. For a fresh keyed request it replaces the pending
+// receipt in the same transaction, so the response returned now and every
+// later replay are the same bytes.
+func (a *App) finalize(ctx context.Context, executionID string, receipt *receiptRef) (*storage.Execution, *EncodedResponse, error) {
 	var result *storage.Execution
+	var response *EncodedResponse
 	err := a.Store.Write(ctx, func(tx storage.Tx) error {
+		var err error
+		response = nil
+		result, err = a.finalizeIn(tx, executionID)
+		if err != nil {
+			return err
+		}
+		if receipt == nil || result == nil {
+			return nil
+		}
+		encoded, err := encodeResponse(*result)
+		if err != nil {
+			return err
+		}
+		if err := tx.ReplaceReceiptResponse(receipt.scope, receipt.key, receipt.response, string(encoded.JSON)); err != nil {
+			return err
+		}
+		response = &EncodedResponse{JSON: encoded.JSON}
+		return nil
+	})
+	return result, response, err
+}
+
+func (a *App) finalizeIn(tx storage.Tx, executionID string) (*storage.Execution, error) {
+	var result *storage.Execution
+	err := func() error {
 		itemID, err := tx.ExecutionItem(executionID)
 		if err == storage.ErrNotFound {
 			return nil
@@ -414,7 +454,7 @@ func (a *App) FinalizeAttempt(ctx context.Context, executionID string) (*storage
 			result = &updated
 		}
 		return nil
-	})
+	}()
 	return result, err
 }
 

@@ -118,6 +118,24 @@ func TestSharedQueriesPreserveStorageContract(t *testing.T) {
 			if !storage.IsFailure(err) || callbackFailure == nil {
 				t.Fatal("constraint failure lost at transaction boundary", err)
 			}
+			replaced := `{"finalized":"<exact>"}`
+			if err := store.Write(ctx, func(tx storage.Tx) error {
+				if err := tx.ReplaceReceiptResponse("scope", "key", "{}", replaced); err == nil {
+					t.Fatal("stale receipt response was replaced")
+				}
+				return tx.ReplaceReceiptResponse("scope", "key", "{ \"exact\" : 1e0 }", replaced)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Read(ctx, func(tx storage.Tx) error {
+				receipt, err := tx.Receipt("scope", "key")
+				if err != nil || receipt.Response != replaced || receipt.Digest != "digest" {
+					t.Fatal("receipt response was not replaced exactly", receipt, err)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
 		})
 	}
 }

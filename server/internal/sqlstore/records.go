@@ -2,6 +2,7 @@ package sqlstore
 
 import (
 	"encoding/json"
+	"fmt"
 
 	"github.com/caltseng/phalanx/server/internal/storage"
 )
@@ -45,6 +46,22 @@ func (tx *Tx) Receipt(scope, key string) (storage.Receipt, error) {
 func (tx *Tx) SaveReceipt(scope, key, digest, response string) error {
 	_, err := tx.conn.ExecContext(tx.ctx, `INSERT INTO request_receipts (scope,idempotency_key,request_digest,response_json) VALUES (?, ?, ?, ?)`, scope, key, digest, response)
 	return err
+}
+
+func (tx *Tx) ReplaceReceiptResponse(scope, key, previous, response string) error {
+	result, err := tx.conn.ExecContext(tx.ctx, `UPDATE request_receipts SET response_json=?
+		WHERE scope=? AND idempotency_key=? AND response_json=?`, response, scope, key, previous)
+	if err != nil {
+		return err
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if changed != 1 {
+		return fmt.Errorf("receipt %s/%s no longer holds the expected response", scope, key)
+	}
+	return nil
 }
 
 func (tx *Tx) Item(id string) (storage.Item, error) {
