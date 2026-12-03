@@ -203,6 +203,10 @@ class WorkflowTest(unittest.TestCase):
             with self.subTest(action=action):
                 self.assertRegex(action, r"@[0-9a-f]{40}$")
         self.assertIn("cancel-in-progress: false", text)
+        # Pipefail (explicit bash) and deploy-only serialization.
+        self.assertRegex(text, r"defaults:\n  run:\n    shell: bash\n")
+        self.assertIn("\n    concurrency:\n      group: deploy-cloud-run\n", text.split("\n  deploy:\n", 1)[1])
+        self.assertNotRegex(text, r"(?m)^concurrency:")
         self.assertIn("workflows: [CI]", text)
         self.assertIn("github.event.workflow_run.conclusion == 'success'", text)
         self.assertIn("id-token: write", text)
