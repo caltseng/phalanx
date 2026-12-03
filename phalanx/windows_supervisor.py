@@ -14,7 +14,7 @@ import sys
 import uuid
 
 from .json_utils import unique_object
-from .workspaces import try_file_lock
+from .workspaces import WorkspaceError, try_file_lock
 
 
 class OwnershipError(ValueError):
@@ -131,6 +131,20 @@ class Native:
     def open(self, pid, *, duplicate=False):
         return self.check(self.api.OpenProcess(0x100000 | 0x1000 | (0x40 if duplicate else 0), False, pid),
                           "Retain original process")
+
+    def retired(self, pid, created):
+        """Prove a recorded process has exited; refuse rather than guess."""
+        handle = self.api.OpenProcess(0x100000 | 0x1000, False, pid)
+        if not handle:
+            error = ctypes.get_last_error()
+            if error == 87:  # ERROR_INVALID_PARAMETER: no process object has this PID.
+                return True
+            raise OwnershipError(f"Predecessor process state unavailable (Windows error {error})")
+        try:
+            # A different creation FILETIME is PID reuse: the recorded process is gone.
+            return self.created(handle) != created or self.exited(handle)
+        finally:
+            self.close(handle)
 
     def duplicate(self, source_process, source_handle):
         handle = wintypes.HANDLE()
@@ -435,8 +449,122 @@ def _backend(config_path, env):
         raise OwnershipError(str(error)) from None
 
 
-def supervise(config_path, config, env, *, task, record, go_binary):
+_GENERATION = re.compile(r"generation-(\d{8})\.json")
+# `_write_new` removes its temporary file, except when the writer is killed mid-write.
+_PENDING = re.compile(r"\.generation-\d{8}\.json\.[0-9a-f]{32}\.tmp")
+_DIRECTORY_LOCK = "supervisor.lock"
+_RECOVERY = "See docs/windows-api-supervisor.md#bootstrap-and-recovery-boundary"
+# Instance and engine identities change per run; everything else must stay authorized.
+_TASK_AUTHORITY = ("definition_hash", "security_hash", "action_executable_hash", "action_arguments_hash")
+
+
+def _record_directory(directory):
+    if directory is None or not directory.is_absolute():
+        raise OwnershipError("Use an existing absolute operator-private generation record directory")
+    if not directory.is_dir():
+        raise OwnershipError("Generation record directory must already exist; " + _RECOVERY)
+
+
+def _generations(directory):
+    """Return the contiguous generation numbers; anything unexpected fails closed."""
+    numbers = []
+    try:
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                match = _GENERATION.fullmatch(entry.name)
+                regular = entry.is_file(follow_symlinks=False)
+                if match and regular:
+                    numbers.append(int(match[1]))
+                elif not regular or (entry.name != _DIRECTORY_LOCK and not _PENDING.fullmatch(entry.name)):
+                    raise OwnershipError("Unexpected entry in generation record directory; preserve it. "
+                                         + _RECOVERY)
+    except OSError:
+        raise OwnershipError("Generation record directory is unavailable") from None
+    numbers.sort()
+    if numbers != list(range(1, len(numbers) + 1)):
+        raise OwnershipError("Generation records are not contiguous; preserve them. " + _RECOVERY)
+    return numbers
+
+
+def _generation_path(directory, number):
+    return directory / f"generation-{number:08d}.json"
+
+
+def _load(path):
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
+    except (OSError, ValueError, UnicodeError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _deployment_mismatch(owned, task, config_path, storage, backend, port):
+    return (owned.get("format") != 1 or owned.get("task_path") != task
+            or owned.get("config_hash") != digest(str(config_path))
+            or owned.get("storage", "sqlite") != storage
+            or owned.get("database_path_hash") != digest(backend)
+            or owned.get("port") != port)
+
+
+def _identity(value):
+    if (not isinstance(value, dict) or type(value.get("pid")) is not int
+            or not 1 <= value["pid"] <= 0xFFFFFFFF or type(value.get("created")) is not int
+            or value["created"] < 1):
+        raise OwnershipError("Predecessor process identity is incomplete; " + _RECOVERY)
+    return value["pid"], value["created"]
+
+
+def _predecessor(native, directory, number, *, task, inspected, config_path, storage, backend, port):
+    """Prove generation `number` is quiescent before allocating its successor."""
+    if inspected.get("task_enabled") is False:
+        raise OwnershipError("Task is disabled; an intentional stop stays stopped until the "
+                             "authorized operator re-enables it. No API launched")
+    if number == 0:
+        return None
+    proof = inspected["task"]
+    path = _generation_path(directory, number)
+    owned = _load(path)
+    if owned is None or owned.get("generation") != number:
+        raise OwnershipError("Predecessor generation record is unreadable; preserve it. " + _RECOVERY)
+    if _deployment_mismatch(owned, task, config_path, storage, backend, port):
+        raise OwnershipError("Predecessor generation belongs to a different deployment; " + _RECOVERY)
+    previous = owned.get("task")
+    authority = inspected.get("authority_hash")
+    # Re-enabling after the stop-time disable may serialize the enable flag differently
+    # from the original; the flag-normalized definition must then still match exactly.
+    flag_only = authority is not None and owned.get("task_authority_hash") == authority
+    fields = [name for name in _TASK_AUTHORITY if not (flag_only and name == "definition_hash")]
+    if not isinstance(previous, dict) or any(previous.get(name) != proof.get(name) for name in fields):
+        raise OwnershipError("Task definition, principal or action changed since the predecessor; "
+                             "the authorized operator must re-establish ownership. " + _RECOVERY)
+    supervisor, root = _identity(owned.get("supervisor")), _identity(owned.get("root"))
+    for pid, created in (supervisor, root):
+        if not native.retired(pid, created):
+            raise OwnershipError("Predecessor supervisor or API root is still running; no API launched")
+    return {"generation": number, "record_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "supervisor_exited": True, "root_exited": True}
+
+
+def _hold_directory(stack, directory):
+    try:
+        acquired = stack.enter_context(try_file_lock(directory / _DIRECTORY_LOCK))
+    except (OSError, WorkspaceError):  # WorkspaceError would echo the private path.
+        raise OwnershipError("Generation record directory lock is unavailable") from None
+    if not acquired:
+        raise OwnershipError("Another supervisor holds this generation record directory; no API launched")
+
+
+def supervise(config_path, config, env, *, task, record=None, record_dir=None, go_binary):
     native = _native()
+    if (record is None) == (record_dir is None):
+        raise OwnershipError("Use exactly one of an ownership record or a generation record directory")
+    if record_dir is not None:
+        _record_directory(record_dir)
+        with ExitStack() as held:
+            # Held for this supervisor's whole life; Windows releases it if the process dies.
+            _hold_directory(held, record_dir)
+            return _supervise(native, config_path, config, env, task=task, record_dir=record_dir,
+                              go_binary=go_binary)
     if not record.is_absolute():
         raise OwnershipError("Use a new absolute ownership record in an operator-private directory")
     if record.exists():
@@ -446,12 +574,26 @@ def supervise(config_path, config, env, *, task, record, go_binary):
             "the authorized operator must establish safe recovery before selecting a "
             "new unused absolute path in an operator-private directory. "
             "See docs/windows-api-supervisor.md#bootstrap-and-recovery-boundary")
+    return _supervise(native, config_path, config, env, task=task, record=record, go_binary=go_binary)
+
+
+def _supervise(native, config_path, config, env, *, task, record=None, record_dir=None, go_binary):
     storage, lock_path, backend = _backend(config_path, env)
     if storage == "sqlite" and not Path(backend).is_file():
         raise OwnershipError("Supervision requires the existing absolute database")
     # No automatic task registration, action update, settings change or live adoption.
     initial = task_control("inspect", task=task)
     proof = initial["task"]
+    generation = {}
+    if record_dir is not None:
+        latest = (_generations(record_dir) or [0])[-1]
+        predecessor = _predecessor(native, record_dir, latest, task=task, inspected=initial,
+                                   config_path=config_path, storage=storage, backend=backend,
+                                   port=config["server"]["port"])
+        # Never reuse or replace a record: a racing allocator loses the exclusive link.
+        record = _generation_path(record_dir, latest + 1)
+        generation = {"generation": latest + 1, "predecessor": predecessor,
+                      "task_authority_hash": initial.get("authority_hash")}
     with ExitStack() as stack:
         supervisor = Original.capture(native, os.getpid(), _query)
         stack.callback(supervisor.close)
@@ -509,7 +651,8 @@ def supervise(config_path, config, env, *, task, record, go_binary):
                             "config_hash": digest(str(config_path)),
                             "storage": storage, "database_path_hash": digest(backend),
                             "port": config["server"]["port"], "stop_authorized": False,
-                            "scope": "owned-from-suspended-launch; not uninstrumented adoption"})
+                            "scope": "owned-from-suspended-launch; not uninstrumented adoption",
+                            **generation})
         returncode = job.wait_empty()
     return returncode
 
@@ -517,7 +660,7 @@ def supervise(config_path, config, env, *, task, record, go_binary):
 _TASK_MATCHES = ("original", "disabled-original")
 
 
-def stop(config_path, config, env, *, task, record, receipt):
+def stop(config_path, config, env, *, task, record=None, record_dir=None, receipt):
     native = _native()
     if not receipt.is_absolute() or receipt.exists():
         raise OwnershipError("Use a new absolute stop receipt path")
@@ -526,16 +669,22 @@ def stop(config_path, config, env, *, task, record, receipt):
               "nodes": [], "task_disabled": False, "task_stopped": False, "job_empty": False,
               "listener_excluded": False, "shared_lock_released": False}
     try:
+        if (record is None) == (record_dir is None):
+            raise OwnershipError("Use exactly one of an ownership record or a generation record directory")
+        if record_dir is not None:
+            _record_directory(record_dir)
+            # Only the newest generation can be running: its predecessors were proven exited.
+            latest = (_generations(record_dir) or [0])[-1]
+            record = _generation_path(record_dir, latest)
+            result["generation"] = latest
         try:
             owned = json.loads(record.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
         except (OSError, ValueError, UnicodeError):
             raise OwnershipError("No valid original containment record; uninstrumented task unsupported") from None
         storage, lock_path, backend = _backend(config_path, env)
-        if (owned.get("format") != 1 or owned.get("task_path") != task
-                or owned.get("config_hash") != digest(str(config_path))
-                or owned.get("storage", "sqlite") != storage
-                or owned.get("database_path_hash") != digest(backend)
-                or owned.get("port") != config["server"]["port"]):
+        if (not isinstance(owned, dict)
+                or (record_dir is not None and owned.get("generation") != result["generation"])
+                or _deployment_mismatch(owned, task, config_path, storage, backend, config["server"]["port"])):
             raise OwnershipError("Ownership record does not match the explicit deployment")
         inspected = task_control("inspect", task=task, expected=owned["task"])
         if inspected.get("match") not in _TASK_MATCHES:

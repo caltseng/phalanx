@@ -21,17 +21,60 @@ settings, triggers, working directory and existing deployment configuration:
 
 ```powershell
 python -P -m phalanx deploy supervise --config D:\muster\deployment.json `
-  --task '\ExistingApiTask' --record D:\muster\private\api-ownership.json `
+  --task '\ExistingApiTask' --record-dir D:\muster\private\api-generations `
   --go-binary D:\packages\reviewed\phalanx-server.exe
 ```
 
-`--record` is single-invocation evidence, **not a persistent service locator**.
-The example path must be unused for that invocation. Any existing file, including
+### Restartable generation records
+
+`--record-dir` names an **existing** absolute operator-private directory (create it
+and set its private ACL before configuring the action; the supervisor never creates
+it). Each supervisor holds that directory's exclusive `supervisor.lock` for its whole
+life, so a Parallel or IgnoreNew trigger, or a manual second run, refuses before task
+inspection while another supervisor is alive. Windows releases the lock when the
+holder exits or crashes.
+
+Each start allocates the next contiguous `generation-NNNNNNNN.json` record, which
+records its `predecessor`. Records are never deleted, replaced or reused: a racing
+allocator loses the exclusive link and fails closed. Before allocating, the supervisor
+must **prove the newest predecessor quiescent**:
+
+- its supervisor and API root are retired by native PID **and** creation FILETIME
+  (an exited process or a reused PID with a different creation time); an alive or
+  unqueryable identity (for example access denied) refuses;
+- the task is enabled, and its definition, security and action hashes equal the
+  predecessor's. The only tolerated difference is the serialization of the task-level
+  `Settings/Enabled` flag after a stop-time disable and operator re-enable (an
+  enable-flag-normalized definition hash must still match exactly);
+- the configured listener is free and the shared service lock can be acquired;
+- the record matches this deployment's configuration, storage, backend identity and port.
+
+So the unchanged task action restarts automatically after a proven-clean crash, logon
+or reboot (on its next trigger, such as the 5-minute schedule), without a hand-minted
+path. Each generation gets a new kill-on-close Job: a crashed supervisor's Job closes
+and terminates its tree. A crash between launch and record write leaves no new record;
+the next start reuses that number only after the listener and shared-lock checks prove
+the earlier tree gone.
+
+These fail closed with the directory untouched and no API launched: any unexpected
+entry (other files, subdirectories, links), a numbering gap, a malformed or foreign
+predecessor, a changed task definition/principal/action/security, a disabled task, an
+alive or unprovable predecessor, an occupied listener/lock, or a held directory lock.
+Preserve the evidence and follow the [recovery boundary](#bootstrap-and-recovery-boundary).
+Residual: another process holding a duplicated handle to the crashed generation's Job
+would keep its tree alive; only the listener and shared-lock checks detect that tree.
+
+### Single-invocation records
+
+`--record` (mutually exclusive with `--record-dir`) remains single-invocation
+evidence, **not a persistent service locator**.
+The path must be unused for that invocation. Any existing file, including
 malformed or empty evidence, refuses launch before task inspection or Job launch;
 repeated retries leave its bytes untouched. A relative path is separately rejected.
 A task action with one fixed `--record` path therefore cannot provide automatic
 recovery after that file exists, even if the API crashes: unchanged scheduled
-retries fail closed. Do not delete or reuse the old marker to make retries work.
+retries fail closed. Do not delete or reuse the old marker to make retries work;
+use `--record-dir` for automatic restart.
 See the [operator recovery boundary](#bootstrap-and-recovery-boundary).
 
 Use the installed, pinned interpreter/package, not an incidental checkout import.
@@ -65,9 +108,12 @@ An authorized operator explicitly stops that exact recorded task/owner:
 
 ```powershell
 python -P -m phalanx deploy stop --config D:\muster\deployment.json `
-  --task '\ExistingApiTask' --record D:\muster\private\api-ownership.json `
+  --task '\ExistingApiTask' --record-dir D:\muster\private\api-generations `
   --receipt D:\muster\private\stop-20261127-01.json
 ```
+
+With `--record-dir`, stop targets the newest generation record (reported as the
+receipt's `generation`); with `--record` it targets that exact file.
 
 The record and receipt require operator-private directories/ACLs; do not publish
 production copies. The record is a handle-coordinate handoff from the currently
@@ -114,10 +160,11 @@ fails its exclusion with a visible receipt. The disable is not rolled back on
 failure: leaving the task disabled is the fail-safe state. A rerun after the
 original instance already stopped remains unsupported because its handles are gone.
 
-After a successful stop the task **remains disabled**. Restart is the authorized
-operator's explicit re-enable of the same logical task together with a new unused
-`--record` path (see [recovery](#bootstrap-and-recovery-boundary)); nothing
-re-enables it automatically.
+After a successful stop the task **remains disabled**, so an intentional stop stays
+stopped across every trigger. Restart is the authorized operator's explicit re-enable
+of the same logical task: with `--record-dir` the unchanged action then allocates the
+next generation; with `--record` it also needs a new unused path (see
+[recovery](#bootstrap-and-recovery-boundary)). Nothing re-enables it automatically.
 
 The JSON receipt includes `stopped`, `task_match`, `task_disabled`, the disabled
 task proof, task definition/security/action hashes and
@@ -154,12 +201,13 @@ processes or invent permission. Preserve task security/settings and all prior
 negative operational evidence; the historical mismatched node/field/cause remains
 **UNKNOWN**.
 
-After a fully proven stop, preserve the prior ownership record and stop receipt
-privately at their original paths. The authorized operator must explicitly select
-a new unused absolute per-run path in an operator-private directory for the next
-start of the **same logical task**, retaining the pinned package, configuration,
-security and settings, and explicitly re-enable that task which stop left disabled;
-this is not permission for a writer to edit the task action.
+After a fully proven stop, preserve the prior ownership records and stop receipt
+privately at their original paths. With `--record-dir`, the next start of the **same
+logical task** needs only the operator's explicit re-enable of the task which stop left
+disabled. With `--record`, the authorized operator must also explicitly select
+a new unused absolute per-run path in an operator-private directory, retaining the
+pinned package, configuration, security and settings; this is not permission for a
+writer to edit the task action.
 Do not delete, overwrite or reuse old evidence. Restart on the evolved current
 database and retained credentials/configuration. Replay accepted and transport-unknown original keys,
 verify unchanged durable identities/settings/Building/Total and fresh reconciler
@@ -167,12 +215,25 @@ continuity. Never restore an old database over active work or run a second API.
 The reconciler, clients, native writers and schedules remain untouched. Follow
 the [deployment gates](deployment.md#standing-authority-for-compatible-upgrades).
 
-Safe automatic per-run allocation **and** trusted current-generation discovery/stop
-authorization require a separate explicit owner design decision. Neither feature
-nor authority is granted here; there is no alias, directory discovery or allocator.
-Never infer termination authority from a PID, process name, port or empty listener.
-This recovery guidance does not solve automatic restart or the unresolved native
-SQLite access-violation crash.
+When `--record-dir` refuses a start, it changed nothing. Preserve the directory and
+resolve the named cause: wait for or stop the still-running predecessor; investigate
+an unprovable or occupied listener/lock; or, after an authorized task definition,
+principal, action or security change, or unexpected/gapped/malformed contents,
+re-establish ownership by pointing the action at a **new empty** operator-private
+directory once quiescence is positively verified. Never edit, renumber or delete
+generation records to make a start succeed.
+
+**Migrating from a `--record` action.** After a fully proven `deploy stop` of the
+running generation (which leaves the task disabled), the authorized operator changes
+the action's `--record <file>` argument once to `--record-dir <new existing empty
+private directory>`, keeping every other setting, then re-enables the task. That edit
+changes the definition, which is why it starts from an empty directory. The old record
+and receipt remain preserved evidence.
+
+There is no alias or discovery outside the configured directory. Never infer
+termination authority from a PID, process name, port or empty listener.
+This recovery guidance does not solve the unresolved native SQLite
+access-violation crash; it only lets a proven-clean crash restart.
 
 ## Synthetic evidence boundary
 
@@ -181,7 +242,8 @@ cases. The existing isolated Windows CI job additionally runs
 `tests/windows_supervisor_rehearsal.py`, with an explicit isolation environment
 marker. It registers only unique disposable fixture tasks, exercises real
 cmd-root-before-deploy/Go exit, stop/exclusion and accepted/unknown replay after
-restart on evolved synthetic data, and preserves an unrelated task. Missing
+re-enable restart on evolved synthetic data, a crash restart of the same
+`--record-dir` action, and preserves an unrelated task. Missing
 Windows/Task Scheduler isolation is an explicit environment gap, not a skipped
 PASS. Synthetic PASS does not authorize or explain production recovery. Qualified
 independent approval of the exact final source head and required CI remain

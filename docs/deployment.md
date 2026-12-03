@@ -116,9 +116,9 @@ service-account environment, restart backoff and private logs. Stop its exact ow
 before replacement; never stack watchdogs/restart loops. Inventory and retire old
 Python launchers with their owner; the current package cannot start them.
 
-Windows `--record`: single-invocation evidence, not a locator.
-Occupied fixed-path retries fail; preserve markers.
-[Operator-only recovery](windows-api-supervisor.md#bootstrap-and-recovery-boundary).
+Windows `--record-dir`: contiguous generation records; restarts only after a proven-quiescent
+predecessor. `--record`: single-invocation evidence, not a locator; occupied retries fail.
+[Restart and operator-only recovery](windows-api-supervisor.md#restartable-generation-records).
 
 ### Windows critical-service scheduling under host load
 
