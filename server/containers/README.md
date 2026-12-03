@@ -143,18 +143,23 @@ Linux/amd64 platform. Refresh to maintained patch images in a reviewed PR;
 resolve public registry digests, retain the major/toolchain contract and rerun
 the entire container acceptance job. No automatic mutable-tag refresh is used.
 
-## Future hosting boundary (not authorized here)
+## Hosting boundary
 
-The existing background loops need **instance-based CPU and at least one minimum
-instance**. Request-only CPU or scale-to-zero cannot guarantee idle completion.
-Cloud Run/Cloud SQL attachment, IAM, secrets, billing, rollout and production
-data remain future separately authorized work, not validated by this harness.
+The maintainer's production API runs on Google Cloud Run with Cloud SQL
+PostgreSQL 17, operator-managed since the 2026-12-03 cutover
+([storage and deployment modes](../../README.md#storage-and-deployment-modes)).
+This harness neither provisions nor validates that deployment: Cloud Run/Cloud SQL
+attachment, IAM, secrets, billing, rollout and production data are managed by the
+operator outside this repository.
+
+Any hosted deployment's background loops need **instance-based CPU and at least
+one minimum instance**. Request-only CPU or scale-to-zero cannot guarantee idle
+completion.
 
 Budget database connections across **overlapping revisions**, not only steady
 instances: `overlapping instances * runtime cap + admin connections + reserve`
 must fit the database limit. The local example is `2 * 8 + 2 + 6 = 24`; each API
 has one eight-connection pool including health/background traffic, the explicit
-admin has at most two connections, and PostgreSQL caps at 24. This does not set
-a future Cloud SQL tier, autoscaling limit, or price. Minimum instances and
-instance CPU may exceed the eventual hosting budget; current prices
-and an actual hosting budget are unverified and require a later decision.
+admin has at most two connections, and PostgreSQL caps at 24. This example does
+not set or verify a Cloud SQL tier, autoscaling limit, instance count or price;
+those are operator hosting choices recorded outside this repository.
