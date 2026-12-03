@@ -80,7 +80,7 @@ owner, runner or scoped writer bearer tokens. Keep the URL, tokens and connectio
 settings in private configuration. This repository does not yet ship hosting tooling,
 a hosting runbook or validated Cloud Run/Cloud SQL provisioning (IAM, secrets, rollout);
 the supported setup path remains the local server. See the
-[container hosting boundary](server/containers/README.md#future-hosting-boundary-not-authorized-here)
+[container hosting boundary](server/containers/README.md#hosting-boundary)
 for instance and connection-budget requirements, and roadmap stage 3, Hosted for one user,
 in the [roadmap](ROADMAP.md) for Google sign-in and multi-device work.
 
