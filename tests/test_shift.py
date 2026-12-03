@@ -64,17 +64,30 @@ class WakeBackoffTest(unittest.TestCase):
                 "pickup": {"eligible": eligible, "captain_ids": ["captain"]}}
 
     def test_idle_wakes_back_off_through_owner_steps_and_stay_at_two_hours(self):
-        # Reinforcement is just past, so its next interval does not bound the first steps.
-        observed, previous = [], None
+        # Reinforcement is just past, so its next interval bounds only the scheduled 120-minute step.
+        steps, scheduled, previous = [], [], None
         for _ in range(4):
-            previous = self.recommend(previous)["seconds"]
-            observed.append(previous)
-        self.assertEqual(observed, [600, 1800, 3600, 5340])
+            result = self.recommend(previous)
+            previous = result["step_seconds"]
+            steps.append(previous)
+            scheduled.append(result["seconds"])
+        self.assertEqual(steps, [600, 1800, 3600, 7200])
+        self.assertEqual(scheduled, [600, 1800, 3600, 5340])
         unbounded = shift.REINFORCEMENT_SECONDS * 2
         with mock.patch.object(shift, "REINFORCEMENT_SECONDS", unbounded):
             self.assertEqual(self.recommend(3600)["seconds"], 7200)
             self.assertEqual(self.recommend(7200)["seconds"], 7200)
         self.assertTrue(self.recommend(7200)["idle"])
+
+    def test_bounded_wakes_keep_the_ladder_across_reinforcement_boundaries(self):
+        age, previous, scheduled = timedelta(minutes=1), None, []
+        for _ in range(8):
+            result = self.recommend(previous, age=age)
+            previous = result["step_seconds"]
+            scheduled.append(result["seconds"] // 60)
+            age += timedelta(seconds=result["seconds"])
+        self.assertEqual(scheduled, [10, 30, 49, 90, 90, 90, 90, 90])
+        self.assertEqual(previous, 7200)
 
     def test_work_signals_reset_to_five_minutes(self):
         old = (self.NOW - timedelta(hours=1)).isoformat()
@@ -562,7 +575,7 @@ class CharterTest(unittest.TestCase):
                    "reinforcement": {"due": False}}
         api = mock.Mock(return_value=captain)
         with (mock.patch.object(shift, "heartbeat", return_value={"captain": captain, "charter": charter}),
-              mock.patch.object(shift, "next_wake", return_value={"seconds": 300}),
+              mock.patch.object(shift, "next_wake", return_value={"seconds": 300, "step_seconds": 300}),
               mock.patch("phalanx.issue_scout_client.scout", return_value={"state": "disabled"})):
             result = shift.wake(api, charter, "captain", config=self.config)
         self.assertEqual(result["shift"]["handoff_due"], ["shift age reached 24 h"])
@@ -1297,9 +1310,9 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         captain = shift.start(self.api, self.charter, "reinforced-session", config=self.config)["captain"]
         captain_id = captain["id"]
         first = shift.wake(self.api, self.charter, captain_id, config=self.config)
-        self.assertEqual(first["captain"]["next_wake_seconds"], first["next_wake"]["seconds"])
+        self.assertEqual(first["captain"]["next_wake_seconds"], first["next_wake"]["step_seconds"])
         declared = datetime.fromisoformat(first["captain"]["heartbeat_at"]) + timedelta(
-            seconds=max(15 * 60, first["next_wake"]["seconds"] + 10 * 60))
+            seconds=max(15 * 60, first["next_wake"]["step_seconds"] + 10 * 60))
         self.assertEqual(datetime.fromisoformat(first["captain"]["stale_at"]), declared)
         self.assertFalse(first["reinforcement"]["due"])
         self.assertNotIn("workflow", first["reinforcement"])

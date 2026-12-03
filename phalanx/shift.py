@@ -517,16 +517,18 @@ def next_wake(api, charter, captain, now=None):
     if any(_since(flag["first_seen"], now) < elapsed for flag in api("/v1/flags")["flags"]):
         signals.append("new flags")
     if signals:
-        seconds = first
+        step = first
     else:
         previous = captain.get("next_wake_seconds") or first
-        seconds = next((step for step in WAKE_STEPS_SECONDS if step > previous), WAKE_STEPS_SECONDS[-1])
+        step = next((value for value in WAKE_STEPS_SECONDS if value > previous), WAKE_STEPS_SECONDS[-1])
     age = _since(captain["created_at"], now)
     timed = [REINFORCEMENT_SECONDS - age % REINFORCEMENT_SECONDS,
              charter["shift"]["max_hours"] * 3600 - age]
-    seconds = min([seconds, *(due for due in timed if due > 0)])
+    seconds = min([step, *(due for due in timed if due > 0)])
     seconds = max(60, int(seconds) // 60 * 60)
-    return {"seconds": seconds, "minutes": seconds // 60, "idle": not signals,
+    # The declared step keeps the ladder's position across bounded wakes and only widens
+    # liveness up to the step, never past the two-hour cap.
+    return {"seconds": seconds, "minutes": seconds // 60, "step_seconds": step, "idle": not signals,
             "reason": ", ".join(signals) or "no work signal since the previous heartbeat"}
 
 
@@ -538,7 +540,7 @@ def wake(api, charter, captain_id, *, config):
     current = api(f"/v1/captains/{_q(captain_id)}")
     upcoming = next_wake(api, charter, current)
     result = heartbeat(api, charter, captain_id, wake=True, config=config, current=current,
-                       next_wake_seconds=upcoming["seconds"])
+                       next_wake_seconds=upcoming["step_seconds"])
     captain = result["captain"]
     result["next_wake"] = upcoming
     result["shift"] = shift_bounds(captain, charter, datetime.fromisoformat(captain["heartbeat_at"]))
