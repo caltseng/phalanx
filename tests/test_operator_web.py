@@ -47,6 +47,69 @@ class EndpointIndicatorTest(unittest.TestCase):
                 self.assertEqual((result["origin"], result["kind"]), (origin, kind))
 
 
+@unittest.skipUnless(shutil.which("node"), "Node.js runs the browser helper")
+class RememberedTokenTest(unittest.TestCase):
+
+    def test_remembered_token_survives_reload_and_clears_on_sign_out_or_rejection(self):
+        script = r"""
+globalThis.window = globalThis; globalThis.document = {};
+const vm = require('vm'), fs = require('fs');
+const load = () => { for (const f of process.argv.slice(1)) vm.runInThisContext(fs.readFileSync(f, 'utf8')); };
+const data = new Map();
+globalThis.localStorage = {
+  getItem: k => data.has(k) ? data.get(k) : null,
+  setItem: (k, v) => data.set(k, String(v)), removeItem: k => data.delete(k)
+};
+const token = 'o'.repeat(32), out = {};
+load();
+let store = window.PhalanxOperatorHttp.credentials();
+out.empty = store.load();
+out.saved = store.save(token);
+load();  // a refresh reloads the scripts against the same browser storage
+store = window.PhalanxOperatorHttp.credentials();
+out.reloaded = store.load();
+out.signOut = store.forget();
+out.afterSignOut = store.load();
+out.signOutAgain = store.forget();
+data.set('phalanx-scribe-owner-token', 'not a token');
+out.invalid = store.load();
+out.invalidKept = data.has('phalanx-scribe-owner-token');
+store.save(token);
+let rejected = 0, sent;
+const statuses = [403, 401];
+globalThis.fetch = async (path, options) => {
+  sent = options; return { status: statuses.shift(), ok: false, headers: new Map() };
+};
+const source = window.PhalanxOperatorHttp.client(token, {
+  rejected() { rejected++; if (store.load() === token) store.forget(); }
+});
+source.write('/operator/api/dispatch/settings', {}).then(response => {
+  out.policy = [response.status, rejected, store.load() === token];
+  return source.read('/operator/api/board', undefined);
+}).catch(e => {
+  out.error = e.message; out.rejected = rejected; out.afterReject = store.load();
+  out.credentials = sent.credentials; out.auth = sent.headers.Authorization === 'Bearer ' + token;
+  let blocked = window.PhalanxOperatorHttp.credentials({
+    getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); },
+    removeItem() { throw new Error('denied'); }
+  });
+  out.blocked = [blocked.load(), blocked.save(token), blocked.forget()];
+  console.log(JSON.stringify(out));
+});
+"""
+        output = subprocess.run(
+            ["node", "-e", script, str(STATIC / "operator-helpers.js"), str(STATIC / "operator-http.js")],
+            capture_output=True, text=True, check=True, timeout=REQUEST_TIMEOUT,
+        ).stdout
+        self.assertEqual(json.loads(output), {
+            "empty": None, "saved": True, "reloaded": "o" * 32,
+            "signOut": True, "afterSignOut": None, "signOutAgain": False,
+            "invalid": None, "invalidKept": False, "policy": [403, 0, True],
+            "error": "The server rejected the owner token.", "rejected": 1, "afterReject": None,
+            "credentials": "omit", "auth": True, "blocked": [None, False, False],
+        })
+
+
 class OperatorWebTest(ServerFixture, unittest.TestCase):
 
     def test_local_dashboard_settings_share_authority_and_canonical_validation(self):

@@ -12,8 +12,8 @@
   const page = route ? "detail" : location.pathname === "/operator/queue" ? "queue"
     : location.pathname === "/operator/history" ? "history" : "home";
 
-  function client(token) {
-    const transport = window.PhalanxOperatorHttp.client(token);
+  function client(token, options) {
+    const transport = window.PhalanxOperatorHttp.client(token, options);
     const { read } = transport;
     const projections = new WeakMap();
     async function projected(path, signal, project) {
@@ -251,6 +251,8 @@
 
   const form = document.querySelector("#operator-connect");
   const input = document.querySelector("#operator-token");
+  const remember = document.querySelector("#operator-remember");
+  const remembered = window.PhalanxOperatorHttp.credentials();
   const connect = form.querySelector("button");
   const disconnect = document.querySelector("#operator-disconnect");
   const status = document.querySelector("#operator-session-status");
@@ -262,6 +264,7 @@
   const endpointNode = document.querySelector("#operator-endpoint");
   endpointNode.textContent = "Endpoint: " + (endpoint.kind ? endpoint.kind + " · " : "") + endpoint.origin;
   let unmount;
+  let current;
   let clearCreate;
   let clearSettings;
   let reportRead;
@@ -599,6 +602,7 @@
   }
 
   function show(source) {
+    current = source;
     source.openReport = output => openReport(source, output);
     clearCreate = newItem(source);
     clearSettings = settings(source);
@@ -625,6 +629,56 @@
     heading.focus();
   }
 
+  function end(message) {
+    current = undefined;
+    if (dialog.open) dialog.close();
+    clearReport();
+    clearCreate?.();
+    clearSettings?.();
+    unmount?.();
+    unmount = undefined;
+    board.hidden = true;
+    disconnect.hidden = true;
+    form.hidden = false;
+    status.textContent = message;
+    input.focus();
+  }
+
+  // A 401 for an owner token forgets it if remembered and returns to the connect form.
+  function ownerClient(token) {
+    const source = client(token, {
+      rejected() {
+        if (remembered.load() === token) remembered.forget();
+        if (current === source) end("The server rejected the owner token. Enter a current token.");
+      }
+    });
+    return source;
+  }
+
+  async function signIn(token) {
+    const source = ownerClient(token);
+    let access;
+    try {
+      access = await source.owner(readSignal());
+    } catch (error) {
+      // /v1/owner/status has no origin policy, so a 403 here means the token lacks owner access.
+      if (error.message === "The server rejected the owner token." && remembered.load() === token) {
+        remembered.forget();
+      }
+      throw error;
+    }
+    if (access.role !== "owner") {
+      if (remembered.load() === token) remembered.forget();
+      throw new Error("Owner access required.");
+    }
+    return source;
+  }
+
+  function connected(source) {
+    show(source);
+    disconnect.hidden = false;
+  }
+
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (connect.disabled) return;
@@ -635,25 +689,47 @@
       input.focus();
       return;
     }
+    const keep = remember.checked;
     connect.disabled = true;
     input.disabled = true;
+    remember.disabled = true;
     status.textContent = "Checking owner access…";
     try {
-      const source = client(token);
-      const access = await source.owner(readSignal());
-      if (access.role !== "owner") throw new Error("Owner access required.");
-      show(source);
-      disconnect.hidden = false;
+      const source = await signIn(token);
+      const saved = keep ? remembered.save(token) : (remembered.forget(), true);
+      connected(source);
+      if (!saved) status.textContent = "Connected, but this browser could not remember the token.";
     } catch {
       status.textContent = "Could not verify owner access. Check the token and server, then try again.";
     } finally {
       connect.disabled = false;
       input.disabled = false;
+      remember.disabled = false;
       if (!form.hidden) input.focus();
     }
   });
 
   (async () => {
+    const saved = remembered.load();
+    let note = "";
+    if (saved) {
+      status.textContent = "Connecting with the owner token remembered on this device…";
+      try {
+        connected(await signIn(saved));
+        return;
+      } catch (error) {
+        if (remembered.load() === saved) {
+          // Not a rejection: keep the token so a later refresh can retry.
+          form.hidden = false;
+          remember.checked = true;
+          status.textContent = "Could not verify the remembered owner token (" + error.message +
+            "). Refresh to retry, or sign in again.";
+          input.focus();
+          return;
+        }
+        note = "The server rejected the remembered owner token. Enter a current token.";
+      }
+    }
     // A local board opens without a token; otherwise the server returns 401 and the form appears.
     const source = client(null);
     try {
@@ -662,22 +738,12 @@
     } catch (error) {
       form.hidden = false;
       status.textContent = error.message === "The server requires an owner token."
-        ? "" : "Could not load the board without a token: " + error.message;
+        ? note : "Could not load the board without a token: " + error.message;
       input.focus();
     }
   })();
 
   disconnect.addEventListener("click", () => {
-    if (dialog.open) dialog.close();
-    clearReport();
-    clearCreate?.();
-    clearSettings?.();
-    unmount?.();
-    unmount = undefined;
-    board.hidden = true;
-    disconnect.hidden = true;
-    form.hidden = false;
-    status.textContent = "Disconnected.";
-    input.focus();
+    end(remembered.forget() ? "Signed out. This device no longer remembers the owner token." : "Signed out.");
   });
 })();

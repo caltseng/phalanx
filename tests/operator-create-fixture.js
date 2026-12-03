@@ -98,6 +98,9 @@
     let maximum = 5;
     let buildingMaximum = 2;
     let lostResponse;
+    let revoked = false;
+    const rememberedKey = "phalanx-scribe-owner-token";
+    if (ownerMode) win.localStorage.removeItem(rememberedKey);
     let saved;
     const now = new Date().toISOString();
     const rows = Array.from({ length: 60 }, (_, index) => ({
@@ -110,6 +113,7 @@
       const json = (body, status = 200) => new Response(JSON.stringify(body), {
         status, headers: { "content-type": "application/json" }
       });
+      if (revoked && options.headers?.Authorization) return json({ detail: "Token revoked" }, 401);
       if (path === "/v1/owner/status") {
         return options.headers.Authorization === "Bearer " + "o".repeat(32)
           ? json({ role: "owner" }) : json({ detail: "Owner token required" }, 403);
@@ -331,6 +335,28 @@
       await until(() => !settings.hidden && capacityInput.value === "7");
       assert(doc.querySelector("#operator-settings") === settings,
         "Reconnect reuses the same authoritative settings form");
+      const sessionStatus = doc.querySelector("#operator-session-status");
+      assert(win.localStorage.getItem(rememberedKey) === null, "Token is not remembered without opt-in");
+      doc.querySelector("#operator-disconnect").click();
+      assert(sessionStatus.textContent === "Signed out.", "Sign out without memory is plain");
+      doc.querySelector("#operator-remember").checked = true;
+      doc.querySelector("#operator-token").value = "o".repeat(32);
+      doc.querySelector("#operator-connect").requestSubmit();
+      await until(() => !settings.hidden);
+      assert(win.localStorage.getItem(rememberedKey) === "o".repeat(32), "Opt-in remembers the verified token");
+      doc.querySelector("#operator-disconnect").click();
+      assert(win.localStorage.getItem(rememberedKey) === null &&
+        sessionStatus.textContent.includes("no longer remembers"), "Sign out forgets the remembered token");
+      doc.querySelector("#operator-remember").checked = true;
+      doc.querySelector("#operator-token").value = "o".repeat(32);
+      doc.querySelector("#operator-connect").requestSubmit();
+      await until(() => !settings.hidden && win.localStorage.getItem(rememberedKey));
+      revoked = true;
+      doc.querySelector("#operator-settings-refresh").click();
+      await until(() => doc.querySelector("#operator-connect").hidden === false);
+      assert(win.localStorage.getItem(rememberedKey) === null &&
+        sessionStatus.textContent.includes("rejected the owner token"), "A 401 forgets the remembered token");
+      revoked = false;
     }
     result.textContent = "PASS: owner authorization, inline validation, double submit, lost-response retry, queued row, focus and scroll";
     document.documentElement.dataset.result = "passed";
