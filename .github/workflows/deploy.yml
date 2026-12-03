@@ -116,11 +116,15 @@ jobs:
         if: steps.plan.outputs.action == 'deploy'
         run: |
           ref="$IMAGE:$CANDIDATE"
+          # No attestations, so the push is one image manifest rather than an index.
           docker build --file server/Dockerfile --target api --platform linux/amd64 \
+            --provenance=false --sbom=false \
             --build-arg REVISION="$CANDIDATE" --tag "$ref" .
           docker push "$ref"
-          digest=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$ref" \
-            | grep -F "$IMAGE@sha256:" | head -n 1)
+          # Pin the linux/amd64 manifest digest the registry serves, which Cloud Run records.
+          docker buildx imagetools inspect --raw "$ref" > "$RUNNER_TEMP/manifest.json"
+          digest=$(python3 scripts/cloud_run_deploy.py digest --manifest "$RUNNER_TEMP/manifest.json" \
+            --image "$IMAGE" | cut -d= -f2-)
           test -n "$digest"
           revision=$(docker run --rm "$digest" --version \
             | python3 -c 'import json, sys; print(json.load(sys.stdin)["revision"])')

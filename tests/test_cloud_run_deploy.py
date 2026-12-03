@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 from contextlib import redirect_stderr, redirect_stdout
@@ -79,6 +80,44 @@ class TrafficAndConfigTest(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn(expected, stderr.getvalue())
                 self.assertNotIn("private-value", stderr.getvalue())
+
+    def test_digest_pins_the_platform_manifest_cloud_run_records(self):
+        manifest = json.dumps({"schemaVersion": 2,
+                               "mediaType": "application/vnd.oci.image.manifest.v1+json"}).encode()
+        child = "sha256:" + "d5" * 32
+        index = json.dumps({"mediaType": "application/vnd.oci.image.index.v1+json", "manifests": [
+            {"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": child,
+             "platform": {"os": "linux", "architecture": "amd64"}},
+            {"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": "sha256:" + "ab" * 32,
+             "platform": {"os": "unknown", "architecture": "unknown"},
+             "annotations": {"vnd.docker.reference.type": "attestation-manifest"}}]}).encode()
+        pushed = "registry/image@sha256:" + hashlib.sha256(manifest).hexdigest()
+        self.assertEqual(deploy["image_digest"](manifest, "registry/image"), pushed)
+        # Cloud Run records the amd64 child, not the attestation index (deploy run 47142189366).
+        self.assertEqual(deploy["image_digest"](index, "registry/image"), f"registry/image@{child}")
+        self.assertNotEqual(deploy["image_digest"](index, "registry/image"),
+                            "registry/image@sha256:" + hashlib.sha256(index).hexdigest())
+        ambiguous = json.loads(index)
+        ambiguous["manifests"][1]["platform"] = {"os": "linux", "architecture": "amd64"}
+        for raw in (json.dumps(ambiguous).encode(), b'{"mediaType": "text/plain"}'):
+            with self.subTest(raw=raw), self.assertRaises(Refusal):
+                deploy["image_digest"](raw, "registry/image")
+        with tempfile.TemporaryDirectory() as directory:
+            raw, before, after = (Path(directory, name) for name in ("m.json", "b.json", "a.json"))
+            raw.write_bytes(index)
+            stdout = io.StringIO()
+            with redirect_stdout(stdout):
+                self.assertEqual(deploy["main"](["digest", "--manifest", str(raw),
+                                                 "--image", "registry/image"]), 0)
+            digest = stdout.getvalue().strip().split("=", 1)[1]
+            before.write_text(json.dumps(revision("registry/image@sha256:1")), encoding="utf-8")
+            after.write_text(json.dumps(revision(digest)), encoding="utf-8")
+            self.assertEqual(deploy["main"](["config", "--before", str(before), "--after", str(after),
+                                             "--image", digest]), 0)
+            raw.write_bytes(b"not json")
+            with redirect_stderr(io.StringIO()):
+                self.assertEqual(deploy["main"](["digest", "--manifest", str(raw),
+                                                 "--image", "registry/image"]), 1)
 
 
 class PlanTest(unittest.TestCase):
@@ -211,6 +250,11 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("github.event.workflow_run.conclusion == 'success'", text)
         self.assertIn("id-token: write", text)
         self.assertNotRegex(text, r"secrets\.|credentials_json|OWNER_TOKEN")
+        # Deploy, the commit check and the config comparison share the registry-resolved digest.
+        self.assertIn("--provenance=false --sbom=false", text)
+        self.assertIn('docker buildx imagetools inspect --raw "$ref"', text)
+        self.assertNotIn("RepoDigests", text)
+        self.assertEqual(text.count("DIGEST: ${{ steps.image.outputs.digest }}"), 2)
 
 
 if __name__ == "__main__":
