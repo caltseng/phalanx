@@ -77,8 +77,10 @@ and database move: Captains, writers, the reconciler and the CLI stay on the ope
 execution host with its checkouts and Git credentials, and reach the API at its HTTPS URL
 (`PHALANX_API_URL` in the private environment file or `--api-url`) with their existing
 owner, runner or scoped writer bearer tokens. Keep the URL, tokens and connection
-settings in private configuration. This repository does not yet ship hosting tooling,
-a hosting runbook or validated Cloud Run/Cloud SQL provisioning (IAM, secrets, rollout);
+settings in private configuration. Main commits roll out to Cloud Run through the
+[deploy workflow](docs/deployment.md#automatic-cloud-run-deployment) once an operator
+configures it. This repository does not ship Cloud Run/Cloud SQL provisioning (IAM,
+secrets, networking) or a hosting runbook;
 the supported setup path remains the local server. See the
 [container hosting boundary](server/containers/README.md#hosting-boundary)
 for instance and connection-budget requirements, and roadmap stage 3, Hosted for one user,

@@ -58,6 +58,43 @@ and eligible-capacity refill; this grants no capacity increase.
 Dispatch overdue is a loaded 60-minute API constant; verify adoption through the reviewed
 upgrade, never monkeypatch. Backlog/pickup warnings and holds remain 30 minutes.
 
+## Automatic Cloud Run deployment
+
+[`deploy.yml`](../.github/workflows/deploy.yml) deploys each `main` push after the CI
+workflow succeeds for that exact commit. Runs are serialized: a running deploy is never
+cancelled, a newer queued run replaces an older queued one, and commits already serving or
+superseded by a serving descendant are skipped. Each deploy:
+
+1. Authenticates through Workload Identity Federation; GitHub holds no keys or tokens.
+2. Requires one revision with all traffic, then reads its commit from the image's
+   `--version`. It refuses when that commit is unknown or the candidate's PostgreSQL
+   migrations, ledger list or logical schema differ. It never migrates: apply schema
+   changes through the upgrade procedure above. Runtime startup also refuses mismatches.
+3. Builds the `api` image from that commit, pushes it to Artifact Registry and checks the
+   pushed digest reports that commit.
+4. Takes an on-demand Cloud SQL backup and requires `SUCCESSFUL`. These backups persist
+   until an operator deletes them.
+5. Deploys a revision pinned to the digest with no traffic and a `deploy-candidate` tag,
+   and refuses any change other than the image to its settings, secrets, account or scaling.
+6. Checks `/health`, a 401 for unauthenticated owner status and, when configured, a
+   non-owner Secret Manager credential that must read `/v1/flags` and get 403 for owner status.
+7. Moves all traffic to the new revision and repeats the checks; on failure it restores all
+   traffic to the previous revision. It always removes the tag. Revisions are retained.
+
+Repository variables configure it: `PHALANX_DEPLOY_WIF_PROVIDER`,
+`PHALANX_DEPLOY_SERVICE_ACCOUNT`, `PHALANX_DEPLOY_PROJECT`, `PHALANX_DEPLOY_REGION`,
+`PHALANX_DEPLOY_SERVICE`, `PHALANX_DEPLOY_IMAGE` (repository path without tag),
+`PHALANX_DEPLOY_SQL_INSTANCE` and optional `PHALANX_DEPLOY_PROBE_SECRET`. Without the first
+two the workflow skips. The deploy account needs Cloud Run deploy and traffic rights,
+act-as on the runtime account, Artifact Registry write, Cloud SQL backup creation and
+access to the probe secret only.
+
+**Pause** by setting `PHALANX_DEPLOY_PAUSED` to `true` or disabling the workflow; later
+runs then skip. **Roll back** by pausing, then
+`gcloud run services update-traffic <service> --region <region> --to-revisions <previous>=100`
+with a revision from `gcloud run revisions list`. Pipeline revisions share their
+predecessor's schema; restoring a backup is a destructive owner decision.
+
 For intake's retired default-null field, follow the [receipt contract](../SPEC.md#intake-receipt-fingerprints)
 and disposable bidirectional rollback rehearsals; unchanged older packages cannot replay
 intermediate null-omitting receipts.

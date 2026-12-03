@@ -149,8 +149,9 @@ The maintainer's production API runs on Google Cloud Run with Cloud SQL
 PostgreSQL 17, operator-managed since the 2026-12-03 cutover
 ([storage and deployment modes](../../README.md#storage-and-deployment-modes)).
 This harness neither provisions nor validates that deployment: Cloud Run/Cloud SQL
-attachment, IAM, secrets, billing, rollout and production data are managed by the
-operator outside this repository.
+attachment, IAM, secrets, billing and production data are managed by the
+operator outside this repository; main commits roll out through the
+[deploy workflow](../../docs/deployment.md#automatic-cloud-run-deployment).
 
 Any hosted deployment's background loops need **instance-based CPU and at least
 one minimum instance**. Request-only CPU or scale-to-zero cannot guarantee idle
