@@ -1,14 +1,17 @@
 """Decisions for the Cloud Run deploy workflow (.github/workflows/deploy.yml).
 
 The workflow runs gcloud and docker; this script only reads their JSON output,
-the repository's Git history and the deployed HTTP API, and prints
-`key=value` lines for `$GITHUB_OUTPUT`. It never prints credentials or
-environment values, and exits nonzero with an error when deploying is unsafe.
+the repository's Git history, the deployed HTTP API and the declared Google
+sign-in repository variables, and prints `key=value` lines for `$GITHUB_OUTPUT`.
+It never prints credentials or environment values (declared non-secret values go
+only to files the workflow passes to gcloud), and exits nonzero with an error
+when deploying is unsafe.
 """
 
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -30,6 +33,14 @@ IMAGE_MANIFESTS = {"application/vnd.oci.image.manifest.v1+json",
                    "application/vnd.docker.distribution.manifest.v2+json"}
 IMAGE_INDEXES = {"application/vnd.oci.image.index.v1+json",
                  "application/vnd.docker.distribution.manifest.list.v2+json"}
+# Repository variables that declare Google sign-in for the deployed service. Secrets are
+# Secret Manager names only; their values never pass through GitHub.
+GOOGLE_VARIABLES = ("PHALANX_DEPLOY_GOOGLE_CLIENT_ID", "PHALANX_DEPLOY_GOOGLE_ALLOWED_EMAILS",
+                    "PHALANX_DEPLOY_GOOGLE_REDIRECT_URL",
+                    "PHALANX_DEPLOY_GOOGLE_CLIENT_SECRET_NAME", "PHALANX_DEPLOY_SESSION_SECRET_NAME")
+GOOGLE_CALLBACK = "/operator/auth/google/callback"
+SECRET_NAME = re.compile(r"[A-Za-z0-9_-]{1,255}")
+ENV_DELIMITERS = ("|", "~", "#", "!", "%")
 
 
 class Refusal(Exception):
@@ -87,9 +98,20 @@ def revision_config(revision: dict) -> dict:
     return {"spec": spec, "annotations": annotations, "labels": labels}
 
 
-def config_drift(before: dict, after: dict) -> list[str]:
-    """Names (never values) of settings that differ apart from the image."""
-    old, new = revision_config(before), revision_config(after)
+def config_drift(before: dict, after: dict, declaration: dict | None = None) -> list[str]:
+    """Names (never values) of settings that differ apart from the image.
+
+    `declaration` (from `google_declaration`) lists the env settings this deploy applies;
+    the new revision must equal the previous one with exactly those settings applied.
+    """
+    expected = declared_revision(before, declaration or {})
+    old, new = revision_config(expected), revision_config(after)
+    if (declaration or {}).get("env") or (declaration or {}).get("secrets"):
+        # gcloud may reorder env entries when it updates some of them.
+        for config in (old, new):
+            for container in config["spec"].get("containers", []):
+                if isinstance(container.get("env"), list):
+                    container["env"].sort(key=lambda entry: str(entry.get("name", "")))
     drift = []
     for section in ("annotations", "labels"):
         for key in sorted(set(old[section]) | set(new[section])):
@@ -99,6 +121,87 @@ def config_drift(before: dict, after: dict) -> list[str]:
         if old["spec"].get(key) != new["spec"].get(key):
             drift.append(f"spec:{key}")
     return drift
+
+
+def google_declaration(environ: dict, service: dict) -> dict:
+    """The Google sign-in env settings the repository variables declare, or none.
+
+    With every variable unset the deploy declares nothing and keeps the service's
+    existing settings. Otherwise the client ID and allowed emails are required; the
+    redirect URL defaults to the service URL's callback and the secret names to the
+    documented Secret Manager names. Errors name variables, never values.
+    """
+    values = {name: environ.get(name, "").strip() for name in GOOGLE_VARIABLES}
+    if not any(values.values()):
+        return {"env": {}, "secrets": {}}
+    client_id = values["PHALANX_DEPLOY_GOOGLE_CLIENT_ID"]
+    emails = values["PHALANX_DEPLOY_GOOGLE_ALLOWED_EMAILS"]
+    if not client_id or not emails:
+        raise Refusal("Google sign-in needs both PHALANX_DEPLOY_GOOGLE_CLIENT_ID and "
+                      "PHALANX_DEPLOY_GOOGLE_ALLOWED_EMAILS; unset every PHALANX_DEPLOY_GOOGLE_* "
+                      "and PHALANX_DEPLOY_SESSION_SECRET_NAME variable to leave it unmanaged")
+    if re.search(r"[\s,]", client_id):
+        raise Refusal("PHALANX_DEPLOY_GOOGLE_CLIENT_ID must be one client ID")
+    addresses = [address.strip() for address in emails.split(",")]
+    if not all(re.fullmatch(r"[^\s@,]+@[^\s@,]+", address) for address in addresses):
+        raise Refusal("PHALANX_DEPLOY_GOOGLE_ALLOWED_EMAILS must be comma-separated email addresses")
+    redirect = values["PHALANX_DEPLOY_GOOGLE_REDIRECT_URL"]
+    if not redirect:
+        service_url = str(service.get("status", {}).get("url", "")).rstrip("/")
+        if not service_url:
+            raise Refusal("The service has no URL; set PHALANX_DEPLOY_GOOGLE_REDIRECT_URL")
+        redirect = service_url + GOOGLE_CALLBACK
+    if not re.fullmatch(r"https://[^\s/?#]+" + re.escape(GOOGLE_CALLBACK), redirect):
+        raise Refusal(f"PHALANX_DEPLOY_GOOGLE_REDIRECT_URL must be an https URL ending in {GOOGLE_CALLBACK}")
+    secrets = {}
+    for setting, variable, default in (
+            ("PHALANX_GOOGLE_CLIENT_SECRET", "PHALANX_DEPLOY_GOOGLE_CLIENT_SECRET_NAME",
+             "phalanx-google-client-secret"),
+            ("PHALANX_SESSION_SECRET", "PHALANX_DEPLOY_SESSION_SECRET_NAME", "phalanx-session-secret")):
+        name = values[variable] or default
+        if not SECRET_NAME.fullmatch(name):
+            raise Refusal(f"{variable} must be a Secret Manager secret name, not a secret value")
+        secrets[setting] = {"name": name, "version": "latest"}
+    return {"env": {"PHALANX_GOOGLE_CLIENT_ID": client_id,
+                    "PHALANX_GOOGLE_REDIRECT_URL": redirect,
+                    "PHALANX_GOOGLE_ALLOWED_EMAILS": ",".join(addresses)},
+            "secrets": secrets}
+
+
+def declaration_flags(declaration: dict) -> list[str]:
+    """gcloud run deploy arguments that apply a declaration; none when it is empty."""
+    flags = []
+    env = declaration.get("env", {})
+    if env:
+        text = "".join(f"{name}={value}" for name, value in env.items())
+        delimiter = next((d for d in ENV_DELIMITERS if d not in text), None)
+        if delimiter is None or "\n" in text:
+            raise Refusal("The declared settings cannot be passed to gcloud safely")
+        flags.append(f"--update-env-vars=^{delimiter}^"
+                     + delimiter.join(f"{name}={value}" for name, value in env.items()))
+    secrets = declaration.get("secrets", {})
+    if secrets:
+        flags.append("--update-secrets=" + ",".join(
+            f"{name}={ref['name']}:{ref['version']}" for name, ref in secrets.items()))
+    return flags
+
+
+def declared_revision(revision: dict, declaration: dict) -> dict:
+    """`revision` with the declared env settings applied, as Cloud Run records them."""
+    env, secrets = declaration.get("env", {}), declaration.get("secrets", {})
+    if not env and not secrets:
+        return revision
+    result = json.loads(json.dumps(revision))
+    containers = result.get("spec", {}).get("containers", [])
+    if len(containers) != 1:
+        raise Refusal("Declared settings need a service with exactly one container")
+    declared = set(env) | set(secrets)
+    entries = [entry for entry in containers[0].get("env", []) if entry.get("name") not in declared]
+    entries += [{"name": name, "value": value} for name, value in env.items()]
+    entries += [{"name": name, "valueFrom": {"secretKeyRef": {"key": ref["version"], "name": ref["name"]}}}
+                for name, ref in secrets.items()]
+    containers[0]["env"] = entries
+    return result
 
 
 def git(repo: str, *args: str) -> str:
@@ -197,6 +300,12 @@ def main(argv=None) -> int:
     config.add_argument("--before", required=True)
     config.add_argument("--after", required=True)
     config.add_argument("--image", required=True)
+    config.add_argument("--declared", help="the declaration file written by `declare`")
+    declare = commands.add_parser("declare")
+    declare.add_argument("--service", required=True, help="the service JSON before deploying")
+    declare.add_argument("--output", required=True, help="where to write the declaration JSON")
+    declare.add_argument("--flags", required=True,
+                         help="where to write NUL-separated gcloud run deploy arguments")
     check = commands.add_parser("probe")
     check.add_argument("--url", required=True)
     check.add_argument("--token-file")
@@ -224,9 +333,15 @@ def main(argv=None) -> int:
             after = load(args.after)
             if after.get("status", {}).get("imageDigest") != args.image:
                 raise Refusal("The new revision does not run the pushed image digest")
-            drift = config_drift(load(args.before), after)
+            drift = config_drift(load(args.before), after, load(args.declared) if args.declared else None)
             if drift:
                 raise Refusal("The new revision changed configuration: " + ", ".join(drift))
+        elif args.command == "declare":
+            declaration = google_declaration(dict(os.environ), load(args.service))
+            flags = declaration_flags(declaration)
+            Path(args.output).write_text(json.dumps(declaration), encoding="utf-8")
+            Path(args.flags).write_bytes(b"".join(flag.encode() + b"\0" for flag in flags))
+            print(f"google={'declared' if flags else 'unmanaged'}")
         else:
             token = Path(args.token_file).read_text(encoding="utf-8").strip() if args.token_file else None
             probe(args.url, token or None)
