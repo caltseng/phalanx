@@ -115,6 +115,9 @@ type Tx interface {
 	Repositories() ([]Repository, error)
 	Receipt(scope, key string) (Receipt, error)
 	SaveReceipt(scope, key, digest, response string) error
+	// ReplaceReceiptResponse swaps a receipt's response only while it still
+	// holds previous; any other state is an error.
+	ReplaceReceiptResponse(scope, key, previous, response string) error
 	Item(id string) (Item, error)
 	InsertItem(item Item) error
 	CurrentExecution(id string) (Execution, error)

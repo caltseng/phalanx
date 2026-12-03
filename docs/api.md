@@ -39,8 +39,11 @@ decimal integers, not whitespace/underscore/decimal-point coercions.
 Historical receipt canonicalization, including numeric and timestamp spelling,
 is retained separately from request parsing so old receipts still replay.
 Receipt response bytes are returned verbatim, without decoding or re-encoding.
-A receipt captured before report finalization remains that pending snapshot;
-read current execution state to observe subsequent finalization.
+When a keyed mutation finalizes its report inline, the receipt records the
+finalized response, so the original response and every replay are identical.
+If inline finalization cannot reach the store, the original response and its
+receipt both remain the committed pending snapshot; read current execution
+state to observe subsequent finalization.
 
 ## Direct muster status
 

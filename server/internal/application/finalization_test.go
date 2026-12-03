@@ -77,8 +77,9 @@ func TestKeyedStopFinalizesFreshIntentAndReplaysStoredSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	original := string(responseJSON(t, result))
 	var row storage.Execution
-	if err := json.Unmarshal(responseJSON(t, result), &row); err != nil {
+	if err := json.Unmarshal([]byte(original), &row); err != nil {
 		t.Fatal(err)
 	}
 	state, err := readState(row.State)
@@ -89,9 +90,50 @@ func TestKeyedStopFinalizesFreshIntentAndReplaysStoredSnapshot(t *testing.T) {
 	if err := db.QueryRow("SELECT response_json FROM request_receipts WHERE scope='cancel:up:stop' AND idempotency_key=?", key).Scan(&snapshot); err != nil {
 		t.Fatal(err)
 	}
+	if snapshot != original {
+		t.Fatal("stored receipt differs from the original finalized response", snapshot, original)
+	}
 	app.afterIntent = func() { t.Fatal("receipt replay attempted finalization") }
-	result, err = app.RequestStop(ctx, "up", "stop", request, Cancel, &key)
-	if err != nil || string(responseJSON(t, result)) != snapshot {
-		t.Fatal("replay did not preserve the committed receipt snapshot", err)
+	for range 2 {
+		result, err = app.RequestStop(ctx, "up", "stop", request, Cancel, &key)
+		if err != nil || string(responseJSON(t, result)) != original {
+			t.Fatal("replay did not return the original response", err)
+		}
+	}
+}
+
+func TestKeyedStopWithUnavailableFinalizerReplaysOriginalPendingSnapshot(t *testing.T) {
+	store, db := dependencyStore(t)
+	putDependencyState(t, db, "stop", nil, Start(MergedTarget, ReadyMode))
+	app := New(store)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	holder, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Close()
+	app.afterIntent = func() {
+		if _, err := holder.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key := "stop-pending-receipt"
+	request := contract.Cancellation{ExpectedVersion: "1", Reason: "Durable stop"}
+	result, err := app.RequestStop(ctx, "up", "stop", request, Cancel, &key)
+	if _, release := holder.ExecContext(context.Background(), "ROLLBACK"); release != nil {
+		t.Fatal(release)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := string(responseJSON(t, result))
+	app.afterIntent = nil
+	if finished, err := app.FinalizeAttempt(context.Background(), "stop"); err != nil || finished == nil || finished.Version != 3 {
+		t.Fatal("pending finalization did not resume", finished, err)
+	}
+	result, err = app.RequestStop(context.Background(), "up", "stop", request, Cancel, &key)
+	if err != nil || string(responseJSON(t, result)) != original {
+		t.Fatal("replay did not return the original pending response", err)
 	}
 }

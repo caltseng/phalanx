@@ -61,6 +61,13 @@ type EncodedResponse struct {
 	JSON []byte
 	// Only fresh mutations may trigger phase-two finalization.
 	execution *storage.Execution
+	// Set only for a freshly saved idempotency receipt, so phase two can
+	// record the response it actually returns.
+	receipt *receiptRef
+}
+
+type receiptRef struct {
+	scope, key, response string
 }
 
 func encodeResponse(value any) (EncodedResponse, error) {
