@@ -124,6 +124,54 @@ DEFINER. PUBLIC schema/function permissions are revoked by initialization.
 The database owner controls CONNECT and other database-level grants separately.
 No role/credential provisioning command is included.
 
+### Read-only backup role
+
+A separate **backup role** may run `phalanx-postgres backup`. It is LOGIN,
+NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOREPLICATION, NOBYPASSRLS, INHERIT,
+not a member of the owner or runtime role, and holds exactly:
+
+```sql
+-- As a role holding ADMIN on pg_read_all_data:
+GRANT pg_read_all_data TO backup_role;
+-- As the schema owner (no WITH GRANT OPTION):
+GRANT EXECUTE ON FUNCTION phalanx.bytes(text) TO backup_role;
+-- As the database owner: PostgreSQL grants TEMPORARY to PUBLIC by default.
+REVOKE TEMPORARY ON DATABASE phalanx_db FROM PUBLIC;
+```
+
+`pg_read_all_data` supplies SELECT on every table/sequence and schema USAGE,
+but no function EXECUTE. Partial indexes on `executions` and `session_archives`
+call `phalanx.bytes(text)` in their predicates, and the planner folds those
+predicates for any query on those tables, so without the helper grant even
+`SELECT count(*)` fails with SQLSTATE 42501. Backup checks
+`has_function_privilege('phalanx.bytes(text)', 'EXECUTE')` first and refuses
+with the corrective GRANT rather than failing midway. No other function
+EXECUTE is needed.
+
+The role stays denied INSERT/UPDATE/DELETE/TRUNCATE, CREATE in `phalanx`,
+temporary tables (after the REVOKE above), `nextval`/`setval`, EXECUTE on
+every other `phalanx` function, and onward grants (it holds no grant option).
+Verify the exact helper ACL as the owner:
+
+```sql
+SELECT a.grantee::regrole, a.is_grantable
+FROM pg_proc p, aclexplode(p.proacl) a
+WHERE p.oid = 'phalanx.bytes(text)'::regprocedure AND a.grantee <> p.proowner;
+-- expected: exactly one row, backup_role, false
+SELECT has_function_privilege('backup_role', 'phalanx.bytes(text)', 'EXECUTE');
+```
+
+**Reapply after restore or migration.** Restore uses `--no-acl` and recreates
+every function, so all explicit grants (runtime and backup) are absent on the
+restored database; restore revokes the resulting PUBLIC schema/function access.
+A migration that drops and recreates a function also discards its grants.
+After every `restore`, and after any `migrate` that touches `phalanx.bytes`,
+reapply the GRANTs above as the owner and rerun the verification queries before
+the next scheduled backup. Globals (roles, memberships and passwords) are not
+part of a Phalanx backup; see
+[Back up and restore PostgreSQL](../../../docs/recovery.md#back-up-and-restore-postgresql)
+for the tested PG17 globals procedure.
+
 ## Exhaustive schema26 logical mapping
 
 [`001_schema26.sql`](migrations/001_schema26.sql) is the field-by-field map:
@@ -252,8 +300,12 @@ Use an explicitly prepared **synthetic, disposable PostgreSQL 17 cluster**,
 loopback-only with isolated test credentials. Never point tests at a live server.
 `PHALANX_TEST_POSTGRES_DSN` selects its test control connection; the harness
 creates/drops uniquely named `phalanx_pg02_test_*` databases. Control needs
-CREATEDB and CREATEROLE for the isolated least-privilege test; neither application
-nor schema administrator needs those cluster-level test permissions.
+CREATEDB and CREATEROLE for the isolated least-privilege test, and ADMIN on
+`pg_read_all_data` for the backup-role test (a superuser control in the
+acceptance harness); neither application nor schema administrator needs those
+cluster-level test permissions. With `PHALANX_PG_BIN` set,
+`TestPostgresGlobalsRestoreDifferentBootstrap` also starts two private
+synthetic clusters with different bootstrap superusers.
 
 Set `PHALANX_REQUIRE_POSTGRES_TESTS=1` to fail rather than skip without the DSN,
 then run `go -C server test -count=1 -v ./internal/postgres ./cmd/phalanx-postgres`
@@ -263,7 +315,11 @@ drift, concurrent migrator refusal, transactional DDL rollback, NUL/Unicode/
 numeric spelling/null/absent/exact receipts, equal timestamps, projection/
 progress invalidation, constraints, large incompressible indexed strings,
 forced hash collisions/concurrent/stale-snapshot uniqueness and nonsuperuser
-admin/runtime separation. Backend termination verifies server-side rollback
+admin/runtime separation. The backup-role test proves the helper grant is
+required, sufficient for a verified backup and lost on restore, and that every
+denied right above stays denied; the globals test proves verbatim replay fails
+atomically and the documented adaptation restores identical role attributes
+and membership options. Backend termination verifies server-side rollback
 and waits for the terminated session's cleanup before retrying initialization.
 The shared query layer has focused storage-contract tests on SQLite and real
 PostgreSQL for callback-visible failures, optional lookups, lossless strings,
