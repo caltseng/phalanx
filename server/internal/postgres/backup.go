@@ -397,7 +397,7 @@ func Restore(ctx context.Context, db *sql.DB, dsn, source, directory string) (re
 	if !reflect.DeepEqual(heads, result.Sequences) {
 		return result, errors.New("restored sequence heads differ; runtime remains fenced; use a new destination")
 	}
-	// --no-acl recreates functions with default PUBLIC EXECUTE; restore the initialized lock.
+	// --no-acl recreates functions with default PUBLIC EXECUTE; match initialization.
 	if _, err := verify.ExecContext(ctx, revokePublic); err != nil {
 		return result, Diagnostic("restrict restored PostgreSQL schema access", err)
 	}
