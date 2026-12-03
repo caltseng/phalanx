@@ -29,7 +29,15 @@ type Captain struct {
 	WakeCount, ReinforcedInterval                                  int64
 	CompactionCount                                                *int64
 	RegistryRemovalJSON                                            *string
+	// WakeJSON is the idle wake declared with the current heartbeat, if any.
+	WakeJSON *string
 }
+
+// CaptainWakeScope receipts bind a declared idle wake to the exact heartbeat that carried it.
+const CaptainWakeScope = "captain-wake"
+
+// CaptainWakeKey identifies the captain-wake receipt for one heartbeat.
+func CaptainWakeKey(id, heartbeatAt string) string { return id + "@" + heartbeatAt }
 
 type CaptainIntent struct {
 	WriterID    string `json:"writer_id"`

@@ -9,7 +9,8 @@ import (
 func (tx *Tx) captainColumns() string {
 	return `id,session_ref,charter_revision,state,created_at,heartbeat_at,
 	pickup_json,focus_json,sessions_json,parent_id,handoff_note,ending_at,wake_count,reinforced_interval,compaction_count,
-	(SELECT response_json FROM request_receipts WHERE scope=` + tx.text("captain-removal") + ` AND idempotency_key=captains.id)`
+	(SELECT response_json FROM request_receipts WHERE scope=` + tx.text("captain-removal") + ` AND idempotency_key=captains.id),
+	(SELECT response_json FROM request_receipts WHERE scope=` + tx.text(storage.CaptainWakeScope) + ` AND idempotency_key=captains.id||` + tx.text("@") + `||captains.heartbeat_at)`
 }
 
 func (tx *Tx) registeredCaptain() string {
@@ -20,7 +21,7 @@ func scanCaptain(row scanner) (storage.Captain, error) {
 	var result storage.Captain
 	err := row.Scan(&result.ID, &result.SessionRef, &result.CharterRevision, &result.State, &result.CreatedAt,
 		&result.HeartbeatAt, &result.PickupJSON, &result.FocusJSON, &result.SessionsJSON,
-		&result.ParentID, &result.HandoffNote, &result.EndingAt, &result.WakeCount, &result.ReinforcedInterval, &result.CompactionCount, &result.RegistryRemovalJSON)
+		&result.ParentID, &result.HandoffNote, &result.EndingAt, &result.WakeCount, &result.ReinforcedInterval, &result.CompactionCount, &result.RegistryRemovalJSON, &result.WakeJSON)
 	return result, err
 }
 

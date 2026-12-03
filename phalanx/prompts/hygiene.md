@@ -1,6 +1,6 @@
 # Captain resource hygiene
 
-Use the existing five-minute wake, not a new timer, service or polling loop. Coalesce queued
+Use the existing scheduled Captain wake, not a new timer, service or polling loop. Coalesce queued
 wakes: do not repeat hygiene within five elapsed minutes of the last recorded sample. Read that
 timestamp from existing Captain conversation/handoff evidence; if unknown, take one sample,
 never replay missed intervals. Carry the last sample timestamp and unresolved skips into handoff.

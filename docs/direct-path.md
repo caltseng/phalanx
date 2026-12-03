@@ -81,7 +81,7 @@ full pass. Scribe's **Settings > GitHub issue scout frequency** saves only the c
 preserving identity, scope, enabled state and any pass in progress; configure identity and
 scope through the owner API first. Refresh settings after a conflict or uncertain save.
 
-Each existing five-minute Captain wake advances at most one 30-entry created-order page
+Each existing scheduled Captain wake advances at most one 30-entry created-order page
 (closed issues included for reconciliation, PRs excluded), so large backlogs span several
 wakes. The live Captain must cover the full configured repository scope; no separate scout
 session runs and scouting uses no writer capacity. Claims are server-fenced for ten minutes,
@@ -276,7 +276,8 @@ owns recovery startup. Print them with `shift prompt captain` / `shift prompt ke
 Pilot reports and decisions are historical evidence, not alternative operating policy.
 
 Server contracts: Captain states advance `active -> ending -> ended`; `ending_at` is set
-once. Fifteen minutes without heartbeat, or thirty minutes in `ending`, is stale.
+once. Fifteen minutes without heartbeat, or thirty minutes in `ending`, is stale; a declared
+`next_wake_seconds` (≤7200 s; 300 with open writers) extends that to the wake plus ten minutes.
 Reinforcement stores the greatest acknowledged 90-minute interval; non-wake heartbeats do
 not consume it. The [execution warning](../SPEC.md#execution-status-and-recovery) is a
 separate read-time projection. See [deployment adoption](deployment.md#coordination-policy-adoption-boundary)

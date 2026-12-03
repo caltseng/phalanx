@@ -109,7 +109,8 @@ class DeploymentTest(unittest.TestCase):
                 "Source merge is not a deployed result",
                 "Queued wake prompts do not refresh liveness during long turns",
                 "heartbeats between bounded coordination batches before staleness",
-                "five-minute reconciliation, 90-minute reinforcement and 24-hour handoff"):
+                "scheduled-wake reconciliation (five minutes, idle backoff to 120 minutes)",
+                "90-minute reinforcement and 24-hour handoff"):
             with self.subTest(requirement=requirement):
                 self.assertIn(requirement, notes)
         self.assertIn("merging checked_in PRs under repository rules", charter["allowed_actions"][0])
