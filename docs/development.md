@@ -113,7 +113,11 @@ Operator tests seed only the rows they need, keeping the large keyset-paging dat
 in the deep-paging case.
 
 `tests/operator-create-fixture.html` exercises the real shell/client with mocked transport,
-including owner connections (`?owner`) and tokenless local mode. The production Go
+including owner connections (`?owner`) and tokenless local mode. The board, routes and
+create browser fixtures run headless on the Windows CI runner through
+`python tests/browser_fixtures.py` (standard library plus a local Chrome, Chromium or
+Edge; `PHALANX_CHROME` overrides discovery); pass fixture file names to run a subset.
+Their layout checks assume Windows (Segoe UI) font metrics. The production Go
 route/asset flows are covered by `test_operator_web.py` and native Scribe tests
 on disposable loopback stores. There is no Python fixture mount or production
 `/fixtures` route. Never run fixture writes on a production muster; no browser
