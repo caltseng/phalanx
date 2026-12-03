@@ -238,15 +238,21 @@ func scheme(r *http.Request) string {
 	return "http"
 }
 
-func sameOrigin(r *http.Request) bool {
+// sameOrigin also accepts the operator-configured public origin, so a TLS-terminating
+// proxy (e.g. Cloud Run) works without trusting forwarded scheme headers.
+func sameOrigin(r *http.Request, public string) bool {
 	origin, present := r.Header["Origin"]
 	site, sitePresent := r.Header["Sec-Fetch-Site"]
 	value := ""
 	if len(origin) > 0 {
 		value = origin[0]
 	}
-	return (!present || value == scheme(r)+"://"+r.Host) &&
+	return (!present || originMatches(r, value, public)) &&
 		(!sitePresent || (len(site) > 0 && site[0] == "same-origin" && present))
+}
+
+func originMatches(r *http.Request, origin, public string) bool {
+	return origin == scheme(r)+"://"+r.Host || (public != "" && origin == public)
 }
 
 func missingBody() []contract.Issue {

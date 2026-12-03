@@ -52,6 +52,7 @@ func (p accessPolicy) refusal(role string) string {
 
 func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, q *requestState) bool {
 	var err error
+	q.publicOrigin = h.Google.publicOrigin()
 	if q.route.policy.localAuthority() && h.localBoardAuthority(r) {
 		q.role = "local"
 	} else if _, bearer := r.Header["Authorization"]; !bearer && h.Google.sessionEmail(r) != "" {
@@ -88,10 +89,10 @@ func (q *requestState) refusal(r *http.Request) string {
 	if message := q.route.policy.refusal(q.role); message != "" {
 		return message
 	}
-	if q.session && r.Method != "GET" && r.Method != "HEAD" && !strictSameOrigin(r) {
+	if q.session && r.Method != "GET" && r.Method != "HEAD" && !strictSameOrigin(r, q.publicOrigin) {
 		return "Browser session writes require a same-origin request"
 	}
-	if (origin == browserOrigin || origin == browserAndLocalOrigin) && !sameOrigin(r) {
+	if (origin == browserOrigin || origin == browserAndLocalOrigin) && !sameOrigin(r, q.publicOrigin) {
 		return "Browser writes require a same-origin request"
 	}
 	return ""

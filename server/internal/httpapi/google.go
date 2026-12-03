@@ -195,7 +195,7 @@ func (h *Handler) serveGoogleCallback(w http.ResponseWriter, r *http.Request, q 
 
 func (h *Handler) serveSignOut(w http.ResponseWriter, r *http.Request, q *requestState) {
 	noStore(w)
-	if !strictSameOrigin(r) {
+	if !strictSameOrigin(r, h.Google.publicOrigin()) {
 		writeJSON(w, 403, map[string]any{"detail": "Browser writes require a same-origin request"})
 		return
 	}
@@ -203,11 +203,25 @@ func (h *Handler) serveSignOut(w http.ResponseWriter, r *http.Request, q *reques
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// strictSameOrigin requires an Origin header naming this server, as browsers send on
-// every non-GET fetch. Cookie-authenticated writes use it so no cross-site form can act.
-func strictSameOrigin(r *http.Request) bool {
+// strictSameOrigin requires an Origin header naming this server (or its configured public
+// origin), as browsers send on every non-GET fetch. Cookie-authenticated writes use it so
+// no cross-site form can act.
+func strictSameOrigin(r *http.Request, public string) bool {
 	origins := r.Header.Values("Origin")
-	return len(origins) == 1 && origins[0] == scheme(r)+"://"+r.Host && sameOrigin(r)
+	return len(origins) == 1 && originMatches(r, origins[0], public) && sameOrigin(r, public)
+}
+
+// publicOrigin is the browser origin of the configured redirect URL, or "" when
+// Google sign-in is disabled.
+func (g *GoogleSignIn) publicOrigin() string {
+	if g == nil {
+		return ""
+	}
+	u, err := url.Parse(g.RedirectURL)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
 }
 
 var errSignIn = errors.New("invalid Google token response")

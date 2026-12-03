@@ -353,6 +353,8 @@ the session additionally require an `Origin` naming the server and no cross-site
 | `GET /operator/auth/google/callback` | Public. Validates state against that cookie, exchanges the code, validates ID-token issuer, audience, expiry, nonce and verified email, then redirects to `/operator/?signin=<outcome>` with outcome `ok`, `refused`, `failed`, `expired` or `cancelled`. Only `ok` sets the session cookie. |
 | `POST /operator/auth/signout` | Clears the session cookie (204). Requires a same-origin `Origin`. |
 
+With Google sign-in configured, browser same-origin checks also accept the origin of `PHALANX_GOOGLE_REDIRECT_URL`, so a TLS-terminating proxy such as Cloud Run works without trusting forwarded scheme headers. Any other origin is still refused.
+
 ## Operator board data
 
 Both owner and runner tokens can call these routes. With `PHALANX_LOCAL_BOARD=1`, loopback requests can read them without a token.
