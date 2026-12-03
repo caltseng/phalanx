@@ -9,6 +9,7 @@
   const STALE_MS = 45000;
   const CHANGED_MS = 2400;
   const THEME_KEY = "phalanx-board-theme";
+  const FILTER_NAMES = ["repository", "label", "status", "stage", "outcome", "closed_after", "q"];
   const STAGES = ["development", "self_review", "publication", "delivery",
     "report_drafting", "report_review", "report_storage"];
   const GLYPH = { attn: "!", ok: "✓", fail: "✕", muted: "–" };
@@ -143,7 +144,8 @@
     auto: ["0 0 16 16", ["M8 2a6 6 0 1 0 0 12 6 6 0 0 0 0-12Zm0 0v12M8 5h4M8 8h6M8 11h4", TOOL]],
     settings: ["0 0 16 16", ["M6 2h4l.5 2 2 .5 1.5 3.5-1.5 1.5.5 2-3 2-2-1-2 1-3-2 .5-2L2 8l1.5-3.5 2-.5ZM10 8a2 2 0 1 1-4 0 2 2 0 0 1 4 0", TOOL]],
     refresh: ["0 0 16 16", ["M13 6a5.5 5.5 0 1 0 .4 4M13 2v4H9", TOOL]],
-    create: ["0 0 16 16", ["M8 2v12M2 8h12", TOOL]]
+    create: ["0 0 16 16", ["M8 2v12M2 8h12", TOOL]],
+    account: ["0 0 16 16", ["M8 8.5a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM2.5 14.5c.6-2.8 2.8-4.3 5.5-4.3s4.9 1.5 5.5 4.3", TOOL]]
   };
 
   function icon(kind, size, props = {}) {
@@ -258,8 +260,7 @@
       h("button", { type: "submit", text: "Search" }));
     const actions = h("div", { class: "actions", role: "group", "aria-label": "Board controls" }, create);
     const header = h("header", { class: "bar" },
-      brand(),
-      health, navigation, actions, counts);
+      brand(), navigation, h("div", { class: "bar-end" }, health, actions), counts);
     const disclosures = [];
     const popovers = [];
     function closePopover(popover, focus = false) {
@@ -340,7 +341,21 @@
       actions.append(concurrency);
     }
     actions.append(theme, refresh);
-    const applied = Object.entries(options.filters || {}).filter(([, value]) => value);
+    const account = source.accountControl;
+    if (account) {
+      account.classList.add("toolbar-account");
+      const summary = account.querySelector("summary");
+      summary.classList.add("tool-button");
+      summary.dataset.action = "account";
+      describeTool(summary, "Account");
+      summary.replaceChildren(toolbarIcon("account"));
+      const popover = { panel: account, trigger: summary };
+      popovers.push(popover);
+      disclosures.push(popover);
+      actions.append(account);
+    }
+    const applied = Object.entries(options.filters || {})
+      .filter(([name, value]) => value && FILTER_NAMES.includes(name));
     if (applied.length) {
       header.append(h("div", { class: "toolbar-applied", "aria-label": "Applied search and filters" },
         applied.map(([name, value]) => h("span", { title: label(name) + ": " + value,
@@ -965,12 +980,19 @@
     }
 
     let lastAnnounced = "";
+    const endpoint = options.endpoint?.origin ? {
+      text: options.endpoint.kind || new URL(options.endpoint.origin).host,
+      title: "Endpoint: " + (options.endpoint.kind ? options.endpoint.kind + " · " : "") + options.endpoint.origin
+    } : null;
     function renderHealth() {
       const fresh = freshness();
       health.className = "health h-" + fresh.kind;
       syncClock(health);
+      health.title = [endpoint?.title, fresh.oldest ? "Oldest displayed update " + stamp(fresh.oldest) : ""]
+        .filter(Boolean).join("\n");
       health.replaceChildren(h("span", { class: "dot", "aria-hidden": "true" }), h("strong", { text: fresh.text }),
-        h("span", { class: "faint", title: fresh.oldest ? "Oldest displayed update " + stamp(fresh.oldest) : "", text: fresh.note }));
+        h("span", { class: "faint health-note", text: fresh.note }),
+        ...(endpoint ? [h("span", { class: "health-endpoint", text: endpoint.text })] : []));
       const message = fresh.kind === "live" ? "Connected." : fresh.kind === "down"
         ? "Disconnected. Previously loaded data may be stale." : fresh.kind === "stale"
           ? "Previously loaded data may be stale." : "";

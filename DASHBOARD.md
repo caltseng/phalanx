@@ -127,28 +127,39 @@ pages with continuation retain More. Heading counts describe loaded pages; globa
 overview counts ignore page/filter. Search on Home covers open/closed goal/title text,
 item/execution IDs and observed PR number/URL. A filter limiting one kind hides the other.
 
-The sticky wrapping toolbar includes brand, freshness, navigation/current-page marker,
-**+ New**, search/filter disclosures, theme/refresh and counts. Icon buttons have
+The sticky toolbar is one row on wide screens: brand on the left, Home/Queue/History
+navigation with its current-page marker in the center, then a freshness chip and compact
+controls (**+ New**, search/filter disclosures, settings, theme, refresh and, when signed
+in, an account menu) on the right, with global counts below. Below 1100px navigation
+moves to its own row; at phone widths the chip shares the brand row and the controls
+wrap onto the next. Icon buttons have
 accessible names and hover/focus descriptions. One nonmodal panel opens at a time,
 focuses its first control, and Escape restores trigger focus (dropdown first).
 Applied state remains visible in text/badges; unapplied edits survive panel closure.
+Only search and filter fields appear as applied state; cursors and the Google sign-in
+outcome parameter do not.
 Filter triggers show value/Any and expose existing exact-match text fields.
 Writer settings reparent the host's same native disclosure, never duplicate its write path.
+The account menu likewise reparents the host's disclosure, which shows the signed-in
+Google email (or the owner token) and **Sign out**; the tokenless local board has none.
 Actions dock to the right edge and wrap without changing their order. Desktop fine-pointer
 controls use 36px targets with reduced padding; mobile/coarse-pointer controls retain 44px targets.
 The toolbar retains top clearance for the upward rim break while removing bottom
-padding, row spacing and the inline-heading baseline gap. Its complete default header
-keeps the 100px budget at 1280px without scaling the shield or engraved typography.
+padding and the inline-heading baseline gap. Its complete default header keeps the 100px
+budget at 1280px; the bar uses a 44px shield, shrinking to 36px at phone widths. The
+heading takes focus after sign-in for screen readers without drawing a focus outline.
 This source contract does not certify live adoption or overall D1 acceptance.
 
 ### Home
 
-Above the connect form and the board, **Endpoint** always shows the page origin, which is
-the API base every root-relative Scribe request uses, labelled **Local** for loopback/
-`localhost` hosts or **Cloud** for Cloud Run `*.run.app` hosts. Other hosts show only the
-origin. It never shows tokens or server configuration.
+The sign-in card's footer shows the page origin, which is the API base every
+root-relative Scribe request uses, labelled **Local** for loopback/`localhost` hosts or
+**Cloud** for Cloud Run `*.run.app` hosts. Other hosts show only the origin. On the board,
+the freshness chip shows that label (or the host) with the full origin on hover. It never
+shows tokens or server configuration.
 
-On nonlocal boards the connect form asks for an owner token. **Remember on this device**
+On nonlocal boards a centered sign-in card asks for an owner token, and shows status
+and errors inside the card. **Remember on this device**
 is off by default; when checked, a verified owner token is kept in this browser's
 `localStorage` so refreshes and browser restarts reconnect without re-entry. **Sign out**
 disconnects and forgets it. A 401 for that token, or a 403 from the owner-access check,
@@ -159,9 +170,10 @@ text nodes with http(s)-only links. Remember the token only on a trusted device;
 with access to that browser profile can read it.
 
 When the server configures [Google sign-in](docs/google-sign-in.md),
-the connect form also offers **Sign in with Google**. Only the configured verified owner
-email addresses are accepted; other accounts return to the form with a refusal. A
-successful sign-in sets a 12-hour HttpOnly, Secure, SameSite=Strict session cookie that
+the card leads with a full-width **Sign in with Google** button above an "or" divider and
+the owner-token section. Only the configured verified owner
+email addresses are accepted; other accounts return to the card with a refusal. A
+successful sign-in opens the board without a status message. It sets a 12-hour HttpOnly, Secure, SameSite=Strict session cookie that
 scripts cannot read, so nothing is stored in localStorage. The session acts as the owner
 for browser requests only; session writes require a same-origin Origin. **Sign out** ends
 it. The owner-token form remains as a fallback.

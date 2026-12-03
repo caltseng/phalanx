@@ -487,7 +487,7 @@
     const settingsSummary = concurrency.querySelector("summary");
     const settingsInput = concurrency.querySelector("input");
     assert(root.querySelector(".actions #operator-settings") === concurrency &&
-      settingsSummary.getAttribute("aria-label") === "Writer concurrency settings",
+      settingsSummary.getAttribute("aria-label") === "Settings",
     "Toolbar reparents the canonical settings node instead of duplicating settings");
     settingsSummary.click();
     await tick();
