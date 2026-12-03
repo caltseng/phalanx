@@ -115,6 +115,7 @@ class Native:
             "GetQueuedCompletionStatus": ([wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD),
                                            ctypes.POINTER(ctypes.c_size_t),
                                            ctypes.POINTER(ctypes.c_void_p), wintypes.DWORD], wintypes.BOOL),
+            "GetTickCount64": ([], ctypes.c_uint64),
         }
         for name, (arguments, result) in definitions.items():
             function = getattr(self.api, name)
@@ -131,6 +132,10 @@ class Native:
     def open(self, pid, *, duplicate=False):
         return self.check(self.api.OpenProcess(0x100000 | 0x1000 | (0x40 if duplicate else 0), False, pid),
                           "Retain original process")
+
+    def uptime(self):
+        """Milliseconds since boot; monotonic within one boot, independent of the wall clock."""
+        return int(self.api.GetTickCount64())
 
     def retired(self, pid, created):
         """Prove a recorded process has exited; refuse rather than guess."""
@@ -538,11 +543,16 @@ def _predecessor(native, directory, number, *, task, inspected, config_path, sto
         raise OwnershipError("Task definition, principal or action changed since the predecessor; "
                              "the authorized operator must re-establish ownership. " + _RECOVERY)
     supervisor, root = _identity(owned.get("supervisor")), _identity(owned.get("root"))
-    for pid, created in (supervisor, root):
-        if not native.retired(pid, created):
-            raise OwnershipError("Predecessor supervisor or API root is still running; no API launched")
+    # Uptime below the value recorded while both processes lived proves a reboot ended them,
+    # even when their PIDs now belong to processes this principal cannot open.
+    recorded = owned.get("uptime_ms")
+    rebooted = type(recorded) is int and native.uptime() < recorded
+    if not rebooted:
+        for pid, created in (supervisor, root):
+            if not native.retired(pid, created):
+                raise OwnershipError("Predecessor supervisor or API root is still running; no API launched")
     return {"generation": number, "record_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-            "supervisor_exited": True, "root_exited": True}
+            "supervisor_exited": True, "root_exited": True, "rebooted": rebooted}
 
 
 def _hold_directory(stack, directory):
@@ -642,6 +652,8 @@ def _supervise(native, config_path, config, env, *, task, record=None, record_di
         if go_binary is not None:
             command.extend(["--go-binary", str(go_binary)])
         root_pid = job.launch(command, env, Path.cwd())
+        if record_dir is not None:
+            generation["uptime_ms"] = native.uptime()
         _write_new(record, {"format": 1, "task_path": task, "task": proof,
                             "supervisor": supervisor.expected, "lineage": lineage,
                             "engine": {"identity": task_engine.expected, "handle": task_engine.handle},

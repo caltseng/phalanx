@@ -41,7 +41,10 @@ must **prove the newest predecessor quiescent**:
 
 - its supervisor and API root are retired by native PID **and** creation FILETIME
   (an exited process or a reused PID with a different creation time); an alive or
-  unqueryable identity (for example access denied) refuses;
+  unqueryable identity (for example access denied) refuses, unless the record's
+  boot-relative `uptime_ms` (monotonic `GetTickCount64`, not the wall clock) exceeds
+  current uptime, which proves a reboot ended both, even when their PIDs now belong to
+  processes this account cannot open;
 - the task is enabled, and its definition, security and action hashes equal the
   predecessor's. The only tolerated difference is the serialization of the task-level
   `Settings/Enabled` flag after a stop-time disable and operator re-enable (an
@@ -63,6 +66,8 @@ alive or unprovable predecessor, an occupied listener/lock, or a held directory 
 Preserve the evidence and follow the [recovery boundary](#bootstrap-and-recovery-boundary).
 Residual: another process holding a duplicated handle to the crashed generation's Job
 would keep its tree alive; only the listener and shared-lock checks detect that tree.
+Hibernate or fast-startup resume does not reset uptime, so a reused, unopenable PID
+after such a resume still refuses and needs the recovery boundary.
 
 ### Single-invocation records
 

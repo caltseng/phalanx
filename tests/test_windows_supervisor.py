@@ -767,6 +767,7 @@ class GenerationRestartTest(StopHarness, unittest.TestCase):
         self.directory.mkdir()
         self.native = Mock()
         self.native.retired.return_value = True
+        self.native.uptime.return_value = 10 ** 9
         self.pid = 500
 
     def supervise(self, scheduler, env=None, directory=None, record=None, listener=False):
@@ -832,7 +833,8 @@ class GenerationRestartTest(StopHarness, unittest.TestCase):
                 digest = hashlib.sha256(
                     (self.directory / "generation-00000001.json").read_bytes()).hexdigest()
                 self.assertEqual(second["predecessor"], {"generation": 1, "record_sha256": digest,
-                                                         "supervisor_exited": True, "root_exited": True})
+                                                         "supervisor_exited": True, "root_exited": True,
+                                                         "rebooted": False})
                 self.native.retired.assert_any_call(first["supervisor"]["pid"], first["supervisor"]["created"])
                 self.native.retired.assert_any_call(first["root"]["pid"], first["root"]["created"])
                 self.assertEqual(self.generation(1), first, "Predecessor evidence is never rewritten")
@@ -861,6 +863,40 @@ class GenerationRestartTest(StopHarness, unittest.TestCase):
             self.refused("still owns the shared service lock", scheduler)
         self.supervise(scheduler)
         self.assertEqual(self.generation(2)["predecessor"]["generation"], 1)
+
+    def test_reboot_proof_survives_unopenable_reused_pids_but_never_skips_same_boot_proof(self):
+        scheduler = FakeScheduler()
+        self.supervise(scheduler)
+        self.assertEqual(self.generation(1)["uptime_ms"], 10 ** 9)
+        denied = w.OwnershipError("Predecessor process state unavailable (Windows error 5)")
+        self.native.retired.side_effect = denied
+        # Same boot (uptime not lower, e.g. fast startup): access denied still refuses.
+        self.native.uptime.return_value = 10 ** 9 + 1
+        self.refused("state unavailable", scheduler)
+        # Lower uptime proves a reboot ended both recorded processes despite reused PIDs.
+        self.native.uptime.return_value = 60_000
+        self.native.retired.reset_mock()
+        self.supervise(scheduler)
+        self.native.retired.assert_not_called()
+        self.assertTrue(self.generation(2)["predecessor"]["rebooted"])
+        self.assertEqual(self.generation(2)["uptime_ms"], 60_000)
+        # A record without a trustworthy integer uptime gets no reboot shortcut.
+        for forged in (None, True, "1"):
+            with self.subTest(uptime=forged):
+                for path in self.directory.iterdir():
+                    if path.name != "supervisor.lock":
+                        path.unlink()
+                self.native.uptime.return_value = 10 ** 9
+                self.native.retired.side_effect = None
+                self.supervise(scheduler)
+                path = self.directory / "generation-00000001.json"
+                value = json.loads(path.read_text())
+                value["uptime_ms"] = forged
+                path.unlink()
+                path.write_text(json.dumps(value))
+                self.native.uptime.return_value = 1
+                self.native.retired.side_effect = denied
+                self.refused("state unavailable", scheduler)
 
     def test_parallel_or_ignorenew_instance_cannot_share_the_directory(self):
         scheduler = FakeScheduler(policy="Parallel")
@@ -1006,6 +1042,10 @@ class WindowsJobTest(unittest.TestCase):
             self.native.close(handle)
         # Once no handle keeps it, the exited process object is gone (or its PID reused).
         self.assertTrue(self.native.retired(child.pid, child_created))
+        first = self.native.uptime()
+        self.assertIs(type(first), int)
+        self.assertGreater(first, 0)
+        self.assertGreaterEqual(self.native.uptime(), first)
 
     def wait_file(self, path):
         deadline = time.monotonic() + WAIT_SECONDS
