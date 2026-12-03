@@ -143,6 +143,11 @@ This source contract does not certify live adoption or overall D1 acceptance.
 
 ### Home
 
+Above the connect form and the board, **Endpoint** always shows the page origin, which is
+the API base every root-relative Scribe request uses, labelled **Local** for loopback/
+`localhost` hosts or **Cloud** for Cloud Run `*.run.app` hosts. Other hosts show only the
+origin. It never shows tokens or server configuration.
+
 Sections are Needs you, Flags, Captains, Active, Queued and waiting, Recently closed.
 Each heading describes its page count; empty sections do not claim the whole queue empty.
 The top bar retains rows when reads fail and shows Live/Partial/Stale/Disconnected with

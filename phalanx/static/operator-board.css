@@ -377,6 +377,7 @@ body { margin: 0; }
 
 /* Token form and report dialog. */
 #operator-session { padding-bottom: 0; }
+#operator-endpoint { margin: .5rem 0 0; color: var(--muted); overflow-wrap: anywhere; }
 #operator-session-status { margin: .5rem 0; }
 #operator-session-status:empty { display: none; }
 #operator-disconnect { float: right; margin-top: .5rem; }
