@@ -8,7 +8,12 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
 class APIError(ValueError):
-    pass
+    """An API failure; `status` is the HTTP status, or None when no response arrived."""
+
+    def __init__(self, message, status=None, detail=None):
+        super().__init__(message)
+        self.status = status
+        self.detail = detail
 
 
 def quote_segment(value, safe=""):
@@ -60,7 +65,8 @@ class APIClient:
         except HTTPError as exc:
             with exc:
                 detail = exc.read().decode("utf-8", errors="replace")
-            raise APIError(f"Phalanx API returned HTTP {exc.code}: {detail} (for {route})") from exc
+            raise APIError(f"Phalanx API returned HTTP {exc.code}: {detail} (for {route})",
+                           exc.code, detail) from exc
         except (OSError, HTTPException, ValueError) as exc:
             raise APIError(
                 f"Phalanx API unavailable for {route}: {exc}. "
