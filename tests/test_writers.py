@@ -10,7 +10,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 
 from phalanx import shift, store, work_cli
-from phalanx.api_client import APIClient
+from phalanx.api_client import APIClient, APIError
 from phalanx.store import connect, initialize, write_transaction
 from phalanx.transitions import item_branch
 
@@ -602,6 +602,23 @@ class WriterTest(WriterFixture, SharedServerFixture, unittest.TestCase):
         current = self.ok("/v1/writer", token)
         self.assertEqual((current["version"], current["writer"]["attempt_id"]),
                          (binding["version"], binding["writer"]["attempt_id"]))
+
+    def test_conflict_after_resend_keeps_earlier_acceptance_unknown(self):
+        binding = {"id": "e", "item_id": "i", "version": 3, "writer": {"attempt_id": "a"},
+                   "state": {"stage": "development", "status": "running"}}
+        outcomes = iter([APIError("lost", None), APIError("HTTP 409", 409, "version changed")])
+        keys = []
+
+        def api(route, body=None, key=None):
+            if route == "/v1/writer":
+                return binding
+            keys.append(key)
+            raise next(outcomes)
+
+        with patch.object(work_cli, "RESULT_RESEND_DELAYS", (0, 0)):
+            with self.assertRaisesRegex(ValueError, "earlier send's acceptance is unknown. Do not resend"):
+                work_cli.post_result(api, "a", {"outcome": "succeeded", "candidate": HEAD})
+        self.assertEqual(keys, ["a-result", "a-result"])
 
     def test_retired_writer_stops_cleanly_without_calling_the_api_again(self):
         item_id, execution_id = self.item()

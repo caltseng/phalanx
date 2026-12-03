@@ -123,10 +123,16 @@ def post_result(api, attempt, payload, key=None):
              f"/executions/{quote_segment(binding['id'])}/result")
     default_key = f"{attempt}-result" if attempt else f"{binding['id']}-question-{binding['version']}"
     key = key or default_key
+    resent = False
     for delay in (*RESULT_RESEND_DELAYS, None):
         try:
             return api(route, body=body, key=key)
         except APIError as error:
+            if error.status == 409 and resent:
+                raise ValueError(
+                    f"Resent result rejected with HTTP 409: {error.detail}. An earlier send's acceptance "
+                    "is unknown. Do not resend: run `work status` and reconcile before acting."
+                ) from error
             if error.status == 409:
                 raise ValueError(
                     f"Result rejected with HTTP 409: {error.detail} (stage {body['stage']}, "
@@ -138,6 +144,7 @@ def post_result(api, attempt, payload, key=None):
             if delay is None or not (error.status is None or error.status >= 500):
                 raise
         time.sleep(delay)
+        resent = True
 
 
 def add_work_command(commands):
