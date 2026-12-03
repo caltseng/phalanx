@@ -46,7 +46,7 @@ run in your configured runtime on an execution host with the required checkouts.
 
 | Component | Responsibility |
 | --- | --- |
-| **Backend: Go HTTP API with SQLite or PostgreSQL 17** | Authenticated persistence for work state, fenced attempts, history and outputs; queue mutations stay server-owned. Runs on the operator machine or hosted on Google Cloud Run + Cloud SQL ([storage and deployment modes](#storage-and-deployment-modes)). |
+| **Backend: Go HTTP API with SQLite or PostgreSQL 17** | Authenticated persistence for work state, fenced attempts, history and outputs; queue mutations stay server-owned. Runs on the operator machine; the maintainer's instance is operator-hosted on Google Cloud Run + Cloud SQL ([storage and deployment modes](#storage-and-deployment-modes)). |
 | **Scribe dashboard** | Browser work board at `/operator/`: create work, follow timelines, answer questions and inspect flags and dispatch settings. Its **Endpoint** indicator shows the API origin in use, labelled Local or Cloud ([Home](DASHBOARD.md#home)). |
 | **Local Captain chat** | Native session in your agent runtime that reads the charter and runtime inventory, prepares worktrees, registers writers and coordinates recovery. |
 | **Writer sessions** | Visible, steerable native sessions that implement, check, self-review, publish and fix their primary PR through delivery. |
@@ -70,20 +70,24 @@ storage selection and where the API runs differ.
 | --- | --- | --- |
 | **Local SQLite (default)** | `PHALANX_STORAGE` unset or `sqlite`, with an initialized `PHALANX_DB` file. | Loopback Go server on the operator machine: the [quickstart](#quickstart-local-source-preview), [install](docs/install.md) and [deployment tooling](docs/deployment.md). |
 | **Local PostgreSQL 17** | `PHALANX_STORAGE=postgres` and a private `PHALANX_POSTGRES_DSN`, with `PHALANX_DB` unset. | Loopback Go server, `deploy run server` or the [Windows supervisor](docs/windows-api-supervisor.md); see the [local PostgreSQL alternative](#local-postgresql-alternative). |
-| **Hosted** | PostgreSQL 17 on Google Cloud SQL. | The Go server in container listen mode on Google Cloud Run, over HTTPS. |
+| **Hosted (operator-managed)** | PostgreSQL 17 on Google Cloud SQL. | The Go server in container listen mode on Google Cloud Run, over HTTPS with Phalanx bearer-token auth. |
 
-In hosted operation only the API, Scribe and database move. Captains, writers, the
-reconciler and the CLI stay on the operator's execution host with its checkouts and Git
-credentials, and reach the API at its HTTPS URL (`PHALANX_API_URL` in the private
-environment file or `--api-url`) with their existing owner, runner or scoped writer
-bearer tokens. Keep the URL, tokens and connection settings in private configuration.
-See [container hosting requirements](server/containers/README.md#future-hosting-boundary-not-authorized-here)
-for instance CPU, minimum instances and connection budgeting.
+The maintainer's production API currently runs in the hosted mode. Only the API, Scribe
+and database move: Captains, writers, the reconciler and the CLI stay on the operator's
+execution host with its checkouts and Git credentials, and reach the API at its HTTPS URL
+(`PHALANX_API_URL` in the private environment file or `--api-url`) with their existing
+owner, runner or scoped writer bearer tokens. Keep the URL, tokens and connection
+settings in private configuration. This repository does not yet ship hosting tooling,
+a hosting runbook or validated Cloud Run/Cloud SQL provisioning (IAM, secrets, rollout);
+the supported setup path remains the local server. See the
+[container hosting boundary](server/containers/README.md#future-hosting-boundary-not-authorized-here)
+for instance and connection-budget requirements, and roadmap stage 3, Hosted for one user,
+in the [roadmap](ROADMAP.md) for Google sign-in and multi-device work.
 
-Selecting a backend never converts data. Import an existing SQLite store into a new
-PostgreSQL database offline, and back up or restore either backend, with the
-[recovery procedures](docs/recovery.md#back-up-and-restore-sqlite).
-Multi-device execution and handoff, and Google sign-in, remain [roadmap](ROADMAP.md) work.
+Selecting a backend never converts data. Back up and restore SQLite with
+[SQLite recovery](docs/recovery.md#back-up-and-restore-sqlite); import an existing
+SQLite store into a new PostgreSQL database offline, and back up or restore PostgreSQL,
+with [PostgreSQL recovery](docs/recovery.md#local-postgresql-offline-recovery).
 
 PR work follows `development -> self_review -> publication -> delivery`, with review
 bound to the candidate commit. Publication records one primary PR; it is not completion.
