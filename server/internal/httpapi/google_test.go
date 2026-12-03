@@ -311,6 +311,10 @@ func TestGoogleSessionAcceptsConfiguredPublicOriginBehindProxy(t *testing.T) {
 			t.Errorf("sign-out from %q: %d, want %d", origin, response.Code, want)
 		}
 	}
+	f.google.RedirectURL = "https://PHALANX.example:443/operator/auth/google/callback"
+	if got := f.google.publicOrigin(); got != "https://phalanx.example" {
+		t.Errorf("normalized public origin %q", got)
+	}
 	// Without Google sign-in configured there is no public origin to accept.
 	f.handler.Google = nil
 	response := httptest.NewRecorder()
