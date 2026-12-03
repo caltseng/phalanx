@@ -120,7 +120,9 @@ if ($request.operation -eq 'register') {
     $null=$folder.GetTask($request.name).Run($null)
 } elseif ($request.operation -eq 'try-run') {
     # A trigger/on-demand start attempt against a disabled task must not create an instance.
-    try { $null=$folder.GetTask($request.name).Run($null) } catch { }
+    $refused=$false
+    try { $null=$folder.GetTask($request.name).Run($null) } catch { $refused=$true }
+    @{refused=$refused} | ConvertTo-Json -Compress
 } elseif ($request.operation -eq 'enable' -or $request.operation -eq 'disable') {
     $folder.GetTask($request.name).Enabled=($request.operation -eq 'enable')
 } elseif ($request.operation -eq 'remove') {
@@ -300,7 +302,7 @@ def task_rehearsal(args):
         assert first_receipt["task_match"] == "original" and first_receipt["task_disabled"], first_receipt
         assert (first_receipt["disabled_task"]["definition_hash"]
                 != first_receipt["task"]["definition_hash"]), first_receipt
-        powershell(TASK_FIXTURE, {"operation": "try-run", "name": name})
+        json.loads(powershell(TASK_FIXTURE, {"operation": "try-run", "name": name}))
         time.sleep(2)  # Give a wrongly accepted start time to appear; the proof is its absence.
         status = json.loads(powershell(TASK_FIXTURE, {"operation": "status", "name": name}))
         assert not status["enabled"] and not status["instances"], status
