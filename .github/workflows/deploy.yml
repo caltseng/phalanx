@@ -1,0 +1,225 @@
+name: Deploy
+
+# Deploys each main commit to Cloud Run after CI passes for that exact commit.
+# See docs/deployment.md#automatic-cloud-run-deployment.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+# One deploy at a time; a running deploy is never cancelled. A newer queued run
+# replaces an older queued one, and the plan step skips commits already superseded.
+concurrency:
+  group: deploy-cloud-run
+  cancel-in-progress: false
+
+jobs:
+  not-configured:
+    name: Deployment not configured or paused
+    if: >-
+      github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.event == 'push'
+      && github.event.workflow_run.head_branch == 'main'
+      && (vars.PHALANX_DEPLOY_WIF_PROVIDER == '' || vars.PHALANX_DEPLOY_SERVICE_ACCOUNT == ''
+          || vars.PHALANX_DEPLOY_PAUSED == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Skip deployment
+        run: echo "::notice::Cloud Run deployment skipped; the Workload Identity Federation variables are unset or PHALANX_DEPLOY_PAUSED is true."
+
+  deploy:
+    name: Deploy to Cloud Run
+    if: >-
+      github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.event == 'push'
+      && github.event.workflow_run.head_branch == 'main'
+      && vars.PHALANX_DEPLOY_WIF_PROVIDER != '' && vars.PHALANX_DEPLOY_SERVICE_ACCOUNT != ''
+      && vars.PHALANX_DEPLOY_PAUSED != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CANDIDATE: ${{ github.event.workflow_run.head_sha }}
+      PROJECT: ${{ vars.PHALANX_DEPLOY_PROJECT }}
+      REGION: ${{ vars.PHALANX_DEPLOY_REGION }}
+      SERVICE: ${{ vars.PHALANX_DEPLOY_SERVICE }}
+      IMAGE: ${{ vars.PHALANX_DEPLOY_IMAGE }}
+      SQL_INSTANCE: ${{ vars.PHALANX_DEPLOY_SQL_INSTANCE }}
+      PROBE_SECRET: ${{ vars.PHALANX_DEPLOY_PROBE_SECRET }}
+      TAG: deploy-candidate
+    steps:
+      - name: Require complete deployment configuration
+        run: |
+          missing=""
+          for name in PROJECT REGION SERVICE IMAGE SQL_INSTANCE; do
+            [ -n "${!name}" ] || missing="$missing PHALANX_DEPLOY_$name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository variables:$missing"
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require the candidate on main
+        run: git merge-base --is-ancestor "$CANDIDATE" origin/main
+
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.PHALANX_DEPLOY_WIF_PROVIDER }}
+          service_account: ${{ vars.PHALANX_DEPLOY_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+
+      - name: Identify the serving revision and its commit
+        id: before
+        run: |
+          gcloud run services describe "$SERVICE" --project "$PROJECT" --region "$REGION" \
+            --format json > "$RUNNER_TEMP/service-before.json"
+          revision=$(python3 scripts/cloud_run_deploy.py serving --service "$RUNNER_TEMP/service-before.json" | cut -d= -f2-)
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          gcloud run revisions describe "$revision" --project "$PROJECT" --region "$REGION" \
+            --format json > "$RUNNER_TEMP/revision-before.json"
+          image=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["status"]["imageDigest"])' \
+            "$RUNNER_TEMP/revision-before.json")
+          gcloud auth configure-docker "${image%%/*},${IMAGE%%/*}" --quiet
+          docker run --rm "$image" --version > "$RUNNER_TEMP/deployed-build.json" || true
+          echo "Serving $revision ($image)"
+
+      - name: Plan the deployment
+        id: plan
+        run: |
+          python3 scripts/cloud_run_deploy.py plan --deployed-build "$RUNNER_TEMP/deployed-build.json" \
+            --candidate "$CANDIDATE" | tee -a "$GITHUB_OUTPUT"
+          if ! grep -qx 'action=deploy' "$GITHUB_OUTPUT"; then
+            echo "::notice::Deployment skipped; see the plan reason above."
+          fi
+
+      - name: Build and push the server image
+        id: image
+        if: steps.plan.outputs.action == 'deploy'
+        run: |
+          ref="$IMAGE:$CANDIDATE"
+          docker build --file server/Dockerfile --target api --platform linux/amd64 \
+            --build-arg REVISION="$CANDIDATE" --tag "$ref" .
+          docker push "$ref"
+          digest=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$ref" \
+            | grep -F "$IMAGE@sha256:" | head -n 1)
+          test -n "$digest"
+          revision=$(docker run --rm "$digest" --version \
+            | python3 -c 'import json, sys; print(json.load(sys.stdin)["revision"])')
+          test "$revision" = "$CANDIDATE"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "Pushed $digest"
+
+      - name: Back up Cloud SQL and wait for success
+        if: steps.plan.outputs.action == 'deploy'
+        run: |
+          description="phalanx deploy ${CANDIDATE:0:12} run $GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT"
+          gcloud sql backups create --instance "$SQL_INSTANCE" --project "$PROJECT" \
+            --description "$description"
+          status=$(gcloud sql backups list --instance "$SQL_INSTANCE" --project "$PROJECT" \
+            --filter "description='$description'" --format 'value(status)')
+          if [ "$status" != SUCCESSFUL ]; then
+            echo "::error::Pre-deploy backup status: ${status:-missing}"
+            exit 1
+          fi
+
+      - name: Deploy a revision without traffic
+        id: deploy
+        if: steps.plan.outputs.action == 'deploy'
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          gcloud run deploy "$SERVICE" --project "$PROJECT" --region "$REGION" \
+            --image "$DIGEST" --no-traffic --tag "$TAG" --quiet
+          gcloud run services describe "$SERVICE" --project "$PROJECT" --region "$REGION" \
+            --format json > "$RUNNER_TEMP/service-after.json"
+          revision=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["status"]["latestCreatedRevisionName"])' \
+            "$RUNNER_TEMP/service-after.json")
+          gcloud run revisions describe "$revision" --project "$PROJECT" --region "$REGION" \
+            --format json > "$RUNNER_TEMP/revision-after.json"
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          python3 scripts/cloud_run_deploy.py tag-url --service "$RUNNER_TEMP/service-after.json" \
+            --tag "$TAG" --revision "$revision" >> "$GITHUB_OUTPUT"
+
+      - name: Require unchanged configuration
+        if: steps.plan.outputs.action == 'deploy'
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: >-
+          python3 scripts/cloud_run_deploy.py config
+          --before "$RUNNER_TEMP/revision-before.json" --after "$RUNNER_TEMP/revision-after.json"
+          --image "$DIGEST"
+
+      - name: Fetch the probe credential
+        if: steps.plan.outputs.action == 'deploy' && env.PROBE_SECRET != ''
+        run: |
+          umask 077
+          token=$(gcloud secrets versions access latest --secret "$PROBE_SECRET" --project "$PROJECT")
+          echo "::add-mask::$token"
+          printf '%s' "$token" > "$RUNNER_TEMP/probe-token"
+
+      - name: Check the new revision before it receives traffic
+        if: steps.plan.outputs.action == 'deploy'
+        env:
+          URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          token=()
+          [ -s "$RUNNER_TEMP/probe-token" ] && token=(--token-file "$RUNNER_TEMP/probe-token")
+          python3 scripts/cloud_run_deploy.py probe --url "$URL" "${token[@]}"
+
+      - name: Move all traffic to the new revision
+        id: promote
+        if: steps.plan.outputs.action == 'deploy'
+        env:
+          REVISION: ${{ steps.deploy.outputs.revision }}
+        run: >-
+          gcloud run services update-traffic "$SERVICE" --project "$PROJECT" --region "$REGION"
+          --to-revisions "$REVISION=100" --quiet
+
+      - name: Check the live service
+        id: live
+        if: steps.plan.outputs.action == 'deploy'
+        run: |
+          url=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["status"]["url"])' \
+            "$RUNNER_TEMP/service-after.json")
+          token=()
+          [ -s "$RUNNER_TEMP/probe-token" ] && token=(--token-file "$RUNNER_TEMP/probe-token")
+          python3 scripts/cloud_run_deploy.py probe --url "$url" "${token[@]}"
+
+      - name: Restore traffic to the previous revision
+        if: >-
+          always() && steps.promote.outcome != 'skipped' && steps.promote.outcome != ''
+          && steps.live.outcome != 'success'
+        env:
+          PREVIOUS: ${{ steps.before.outputs.revision }}
+        run: |
+          gcloud run services update-traffic "$SERVICE" --project "$PROJECT" --region "$REGION" \
+            --to-revisions "$PREVIOUS=100" --quiet
+          echo "::error::The new revision failed live checks; restored all traffic to $PREVIOUS"
+          url=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["status"]["url"])' \
+            "$RUNNER_TEMP/service-before.json")
+          python3 scripts/cloud_run_deploy.py probe --url "$url"
+          exit 1
+
+      - name: Remove the candidate tag
+        if: always() && steps.deploy.outcome != 'skipped' && steps.deploy.outcome != ''
+        run: >-
+          gcloud run services update-traffic "$SERVICE" --project "$PROJECT" --region "$REGION"
+          --remove-tags "$TAG" --quiet
+
+      - name: Discard the probe credential
+        if: always()
+        run: rm -f "$RUNNER_TEMP/probe-token"

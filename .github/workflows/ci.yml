@@ -251,10 +251,29 @@ jobs:
           path: ${{ runner.temp }}/postgres-proof
           if-no-files-found: error
 
+  workflow-lint:
+    name: Workflow lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.27.4"
+          cache: false
+
+      - name: Lint workflows with pinned actionlint and shellcheck
+        run: |
+          shellcheck --version
+          go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -color
+
   tests:
     name: Tests
     if: always()
-    needs: [test, envelope, go-foundation, go-runtime-safety, container-lifecycle, postgres]
+    needs: [test, envelope, go-foundation, go-runtime-safety, container-lifecycle, postgres, workflow-lint]
     runs-on: ubuntu-latest
     steps:
       - name: Require every test shard and native safety check to pass

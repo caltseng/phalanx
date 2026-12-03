@@ -26,8 +26,9 @@ native binary on the server host, never to runners
 [local acceptance record](pilots/postgresql-local.md) covers integrated clients,
 two-process concurrency, import and current-state recovery. SQLite ownership
 and supervisor behavior are unchanged. Local container evidence does not validate
-the hosted deployment; production cut over to Cloud Run + Cloud SQL on 2026-12-03,
-operator-managed outside this repository
+the hosted deployment; production cut over to Cloud Run + Cloud SQL on 2026-12-03.
+Provisioning stays operator-managed outside this repository; main commits roll out through
+the [deploy workflow](deployment.md#automatic-cloud-run-deployment)
 ([storage and deployment modes](../README.md#storage-and-deployment-modes)).
 The finished conversion plan is [archived](archive/README.md).
 
