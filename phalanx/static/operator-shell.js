@@ -255,6 +255,7 @@
   const remembered = window.PhalanxOperatorHttp.credentials();
   const connect = form.querySelector("button");
   const disconnect = document.querySelector("#operator-disconnect");
+  const google = document.querySelector("#operator-google");
   const status = document.querySelector("#operator-session-status");
   const board = document.querySelector("#operator-board");
   const dialog = document.querySelector("#operator-report");
@@ -265,6 +266,7 @@
   endpointNode.textContent = "Endpoint: " + (endpoint.kind ? endpoint.kind + " · " : "") + endpoint.origin;
   let unmount;
   let current;
+  let googleSession = false;
   let clearCreate;
   let clearSettings;
   let reportRead;
@@ -709,9 +711,57 @@
     }
   });
 
+  const signInOutcomes = {
+    refused: "That Google account is not allowed to operate this Phalanx server.",
+    failed: "Google sign-in failed. Try again, or connect with the owner token.",
+    expired: "The Google sign-in expired or came from another browser. Try again.",
+    cancelled: "Google sign-in was cancelled."
+  };
+
+  // A Google browser session is an HttpOnly cookie; /operator/auth/session reports it.
+  async function googleSignIn() {
+    const outcome = new URL(location.href).searchParams.get("signin");
+    if (outcome !== null) {
+      const url = new URL(location.href);
+      url.searchParams.delete("signin");
+      history.replaceState(null, "", url);
+    }
+    let state = { google: false, email: null };
+    try {
+      const response = await fetch("/operator/auth/session", {
+        redirect: "error", cache: "no-store", credentials: "same-origin", signal: readSignal(),
+        headers: { Accept: "application/json" }
+      });
+      if (response.ok) state = await response.json();
+    } catch { /* Older servers or network errors fall back to the owner token. */ }
+    google.hidden = state.google !== true;
+    const note = Object.hasOwn(signInOutcomes, outcome) ? signInOutcomes[outcome] : "";
+    if (typeof state.email !== "string") return { note };
+    const source = client(null, {
+      session: true,
+      rejected() {
+        googleSession = false;
+        if (current === source) end("Your Google session ended. Sign in again.");
+      }
+    });
+    try {
+      const access = await source.owner(readSignal());
+      if (access.role === "owner") {
+        googleSession = true;
+        return { source };
+      }
+    } catch { /* Fall through to the token form. */ }
+    return { note: "Could not verify the Google session. Sign in again." };
+  }
+
   (async () => {
+    const session = await googleSignIn();
+    if (session.source) {
+      connected(session.source);
+      return;
+    }
     const saved = remembered.load();
-    let note = "";
+    let note = session.note;
     if (saved) {
       status.textContent = "Connecting with the owner token remembered on this device…";
       try {
@@ -743,7 +793,19 @@
     }
   })();
 
-  disconnect.addEventListener("click", () => {
+  disconnect.addEventListener("click", async () => {
+    if (googleSession) {
+      googleSession = false;
+      let signedOut = false;
+      try {
+        const response = await fetch("/operator/auth/signout", {
+          method: "POST", redirect: "error", cache: "no-store", credentials: "same-origin", signal: readSignal()
+        });
+        signedOut = response.ok;
+      } catch { /* Reported below. */ }
+      end(signedOut ? "Signed out of Google." : "Could not end the Google session on the server. Refresh to retry sign-out.");
+      return;
+    }
     end(remembered.forget() ? "Signed out. This device no longer remembers the owner token." : "Signed out.");
   });
 })();

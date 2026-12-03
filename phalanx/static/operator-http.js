@@ -33,18 +33,19 @@
     };
   }
 
-  // rejected() runs when the server does not accept this client's token (401). A 403 means a
-  // valid token was refused by policy (for example a same-origin write check), so it is kept.
-  function client(token, { rejected } = {}) {
+  // rejected() runs when the server does not accept this client's token or Google session (401).
+  // A 403 means valid access was refused by policy (for example a same-origin write check).
+  // Bearer requests omit cookies; tokenless requests send the same-origin session cookie.
+  function client(token, { rejected, session = false } = {}) {
     const snapshots = new Map();
 
     async function request(path, { headers = {}, ...options } = {}) {
       const response = await fetch(path, {
-        redirect: "error", cache: "no-store", credentials: "omit",
+        redirect: "error", cache: "no-store", credentials: token ? "omit" : "same-origin",
         ...options,
         headers: { ...headers, ...(token ? { Authorization: "Bearer " + token } : {}) }
       });
-      if (token && response.status === 401) rejected?.();
+      if ((token || session) && response.status === 401) rejected?.();
       return response;
     }
 
@@ -59,7 +60,8 @@
       }
       if (!response.ok) {
         if (response.status === 401 || response.status === 403) {
-          throw new Error(token ? "The server rejected the owner token." : "The server requires an owner token.");
+          throw new Error(token ? "The server rejected the owner token."
+            : session ? "The server rejected the Google session." : "The server requires an owner token.");
         }
         if (response.status === 404) {
           throw new Error("This resource is unavailable on the server.");

@@ -158,6 +158,14 @@ because Scribe's CSP forbids inline/external script and it renders server conten
 text nodes with http(s)-only links. Remember the token only on a trusted device; anyone
 with access to that browser profile can read it.
 
+When the server configures [Google sign-in](docs/deployment.md#google-sign-in-for-scribe),
+the connect form also offers **Sign in with Google**. Only the configured verified owner
+email addresses are accepted; other accounts return to the form with a refusal. A
+successful sign-in sets a 12-hour HttpOnly, Secure, SameSite=Strict session cookie that
+scripts cannot read, so nothing is stored in localStorage. The session acts as the owner
+for browser requests only; session writes require a same-origin Origin. **Sign out** ends
+it. The owner-token form remains as a fallback.
+
 Sections are Needs you, Flags, Captains, Active, Queued and waiting, Recently closed.
 Each heading describes its page count; empty sections do not claim the whole queue empty.
 The top bar retains rows when reads fail and shows Live/Partial/Stale/Disconnected with
