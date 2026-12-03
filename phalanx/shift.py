@@ -33,6 +33,9 @@ from .transitions import item_branch
 CHARTER_LISTS = ("repositories", "allowed_actions", "escalate", "stop_when")
 # Elapsed-time rotation. Actual degradation remains an independent reason to hand off.
 SHIFT_DEFAULTS = {"max_hours": 24}
+# Owner-set idle wake backoff (decisions.md); any work signal returns to the first step.
+WAKE_STEPS_SECONDS = (300, 600, 1800, 3600, 7200)
+REINFORCEMENT_SECONDS = 90 * 60
 # A launch's staged intent. It becomes the live credential once the server accepts its nonce.
 PENDING = "phalanx-writer.pending.json"
 
@@ -239,8 +242,12 @@ def start(api, charter, session_ref, parent_id=None, *, runtime=None, config=Non
 
 def heartbeat(api, charter, captain_id, *, wake=False, state=None, focus=None, sessions=None,
               handoff_note=None, compaction_count=None, config=None, repository_blocks=(), repository_ready=(),
-              current=None):
-    """Post a heartbeat with the charter's current revision. Omitted fields keep their last value."""
+              current=None, next_wake_seconds=None):
+    """Post a heartbeat with the charter's current revision. Omitted fields keep their last value.
+
+    That includes the declared `next_wake_seconds`, which extends the server's staleness window;
+    the server holds a Captain with open writers to five minutes.
+    """
     if current is None:
         current = api(f"/v1/captains/{_q(captain_id)}")
     if sessions is None:
@@ -270,6 +277,10 @@ def heartbeat(api, charter, captain_id, *, wake=False, state=None, focus=None, s
         body["pickup"]["repositories"][repository] = f"Runtime blocked: {reason}"
     if compaction_count is not None:
         body["compaction_count"] = compaction_count
+    if next_wake_seconds is None:
+        next_wake_seconds = current.get("next_wake_seconds")
+    if next_wake_seconds is not None:
+        body["next_wake_seconds"] = next_wake_seconds
     captain = api(f"/v1/captains/{_q(captain_id)}", body=body, method="PUT")
     return {"captain": captain, "charter": charter, "shift": shift_bounds(captain, charter)}
 
@@ -470,13 +481,68 @@ def prompt(name):
     return text
 
 
+def _since(timestamp, now):
+    return (now - datetime.fromisoformat(timestamp)).total_seconds()
+
+
+def next_wake(api, charter, captain, now=None):
+    """Recommend the next self-wake: back off while idle, return to five minutes on any work signal.
+
+    Work signals are writers in flight, pickup candidates for this Captain, and owner questions or
+    flags that appeared since its previous heartbeat. Reinforcement and rotation are never passed.
+    """
+    now = now or datetime.now(UTC)
+    first = WAKE_STEPS_SECONDS[0]
+    elapsed = _since(captain["heartbeat_at"], now)
+    scope = set(charter["repositories"])
+    items, cursor = [], None
+    while True:
+        page = api("/v1/operator/executions?" + urlencode(
+            {"kind": "open", "limit": 100, **({"cursor": cursor} if cursor else {})}))
+        items.extend(item for item in page["items"] if item["repository_id"] in scope)
+        cursor = page["next_cursor"]
+        if not cursor:
+            break
+    signals = []
+    if captain["state"] != "active":
+        signals.append(f"Captain is {captain['state']}")
+    if any(item["writer"] and item["writer"]["state"] != "ended" for item in items):
+        signals.append("writers in flight")
+    if any(item["pickup"] and item["pickup"]["eligible"] and captain["id"] in item["pickup"]["captain_ids"]
+           for item in items):
+        signals.append("pickup candidates")
+    if any(item["status"] == "waiting_for_input" and item["wait_age_seconds"] is not None
+           and item["wait_age_seconds"] < elapsed for item in items):
+        signals.append("new owner questions")
+    if any(_since(flag["first_seen"], now) < elapsed for flag in api("/v1/flags")["flags"]):
+        signals.append("new flags")
+    if signals:
+        step = first
+    else:
+        previous = captain.get("next_wake_seconds") or first
+        step = next((value for value in WAKE_STEPS_SECONDS if value > previous), WAKE_STEPS_SECONDS[-1])
+    age = _since(captain["created_at"], now)
+    timed = [REINFORCEMENT_SECONDS - age % REINFORCEMENT_SECONDS,
+             charter["shift"]["max_hours"] * 3600 - age]
+    seconds = min([step, *(due for due in timed if due > 0)])
+    seconds = max(60, int(seconds) // 60 * 60)
+    # The declared step keeps the ladder's position across bounded wakes and only widens
+    # liveness up to the step, never past the two-hour cap.
+    return {"seconds": seconds, "minutes": seconds // 60, "step_seconds": step, "idle": not signals,
+            "reason": ", ".join(signals) or "no work signal since the previous heartbeat"}
+
+
 def wake(api, charter, captain_id, *, config):
     from .issue_scout_client import scout
 
     workflow = prompt("captain")
     instructions = prompt("wake")
-    result = heartbeat(api, charter, captain_id, wake=True, config=config)
+    current = api(f"/v1/captains/{_q(captain_id)}")
+    upcoming = next_wake(api, charter, current)
+    result = heartbeat(api, charter, captain_id, wake=True, config=config, current=current,
+                       next_wake_seconds=upcoming["step_seconds"])
     captain = result["captain"]
+    result["next_wake"] = upcoming
     result["shift"] = shift_bounds(captain, charter, datetime.fromisoformat(captain["heartbeat_at"]))
     result["instructions"] = instructions
     result["reinforcement"] = {**captain["reinforcement"]}

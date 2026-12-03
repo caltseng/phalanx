@@ -34,7 +34,11 @@ type CaptainHeartbeat struct {
 	Sessions        []NativeSession
 	HandoffNote     *string
 	Pickup          *Pickup
+	NextWakeSeconds *json.Number
 }
+
+// MaxCaptainWakeSeconds caps a declared idle backoff at one wake every two hours.
+const MaxCaptainWakeSeconds = 7200
 
 type CaptainAction struct {
 	CaptainID string `json:"captain_id"`
@@ -234,7 +238,15 @@ func ValidateCaptainHeartbeat(value any, keys []string) (CaptainHeartbeat, []Iss
 		pickup := v.pickup(value, location(prefix, "pickup"))
 		result.Pickup = &pickup
 	}
-	v.extras(keys, []string{"charter_revision", "wake_count", "compaction_count", "state", "focus", "sessions", "handoff_note", "pickup"}, prefix)
+	if value, exists := body["next_wake_seconds"]; exists && value != nil {
+		at := location(prefix, "next_wake_seconds")
+		number := v.strictInteger(value, at, 1)
+		if integer, ok := new(big.Int).SetString(string(number), 10); ok && integer.Cmp(big.NewInt(MaxCaptainWakeSeconds)) > 0 {
+			v.issue(fmt.Sprintf("Input should be less than or equal to %d", MaxCaptainWakeSeconds), at)
+		}
+		result.NextWakeSeconds = &number
+	}
+	v.extras(keys, []string{"charter_revision", "wake_count", "compaction_count", "state", "focus", "sessions", "handoff_note", "pickup", "next_wake_seconds"}, prefix)
 	return result, v.issues
 }
 

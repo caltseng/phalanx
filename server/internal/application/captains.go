@@ -16,6 +16,8 @@ import (
 
 const (
 	captainHeartbeatTimeout      = 15 * time.Minute
+	captainWakeGrace             = 10 * time.Minute
+	captainBusyWakeSeconds       = 300
 	captainHandoffGrace          = 30 * time.Minute
 	captainReinforcementInterval = 90 * time.Minute
 	captainHoldDuration          = 30 * time.Minute
@@ -123,6 +125,24 @@ func storedSessions(raw string) ([]observedSession, error) {
 	return sessions, nil
 }
 
+type captainWake struct {
+	NextWakeSeconds int64 `json:"next_wake_seconds"`
+}
+
+// captainTimeout is the staleness window after the current heartbeat. A declared idle
+// wake extends it to that wake plus grace, never past the two-hour cap plus grace.
+func captainTimeout(row storage.Captain) (time.Duration, error) {
+	if row.WakeJSON == nil {
+		return captainHeartbeatTimeout, nil
+	}
+	var wake captainWake
+	if err := json.Unmarshal([]byte(*row.WakeJSON), &wake); err != nil {
+		return 0, err
+	}
+	seconds := min(max(wake.NextWakeSeconds, 0), contract.MaxCaptainWakeSeconds)
+	return max(captainHeartbeatTimeout, time.Duration(seconds)*time.Second+captainWakeGrace), nil
+}
+
 func captainGone(row storage.Captain) (time.Time, error) {
 	heartbeat, err := time.Parse(time.RFC3339Nano, row.HeartbeatAt)
 	if err != nil {
@@ -131,7 +151,11 @@ func captainGone(row storage.Captain) (time.Time, error) {
 	if row.State == "ended" {
 		return heartbeat, nil
 	}
-	gone := heartbeat.Add(captainHeartbeatTimeout)
+	timeout, err := captainTimeout(row)
+	if err != nil {
+		return time.Time{}, err
+	}
+	gone := heartbeat.Add(timeout)
 	if row.EndingAt != nil {
 		ending, err := time.Parse(time.RFC3339Nano, *row.EndingAt)
 		if err != nil {
@@ -298,6 +322,8 @@ type CaptainView struct {
 	CreatedAt           string            `json:"created_at"`
 	HeartbeatAt         string            `json:"heartbeat_at"`
 	EndingAt            *string           `json:"ending_at"`
+	NextWakeSeconds     *int64            `json:"next_wake_seconds"`
+	StaleAt             string            `json:"stale_at"`
 	Live                bool              `json:"live"`
 	Stale               bool              `json:"stale"`
 	storage.CaptainDetails
@@ -317,12 +343,25 @@ func captainViewWithContext(row storage.Captain, now time.Time, live bool, repor
 	if len(short) > 8 {
 		short = short[:8]
 	}
+	gone, err := captainGone(row)
+	if err != nil {
+		return CaptainView{}, err
+	}
+	var declared *int64
+	if row.WakeJSON != nil {
+		var wake captainWake
+		if err := json.Unmarshal([]byte(*row.WakeJSON), &wake); err != nil {
+			return CaptainView{}, err
+		}
+		declared = &wake.NextWakeSeconds
+	}
 	return CaptainView{
 		ID: row.ID, SessionRef: row.SessionRef, CharterRevision: row.CharterRevision, Pickup: json.RawMessage(row.PickupJSON),
 		SessionAvailability: observed, SessionLink: sessionTarget(row.SessionRef, "", "", observed, false),
 		ParentID: row.ParentID, State: row.State, WakeCount: row.WakeCount, CompactionCount: row.CompactionCount,
 		Reinforcement: reinforced, Focus: json.RawMessage(row.FocusJSON), Sessions: json.RawMessage(row.SessionsJSON), HandoffNote: row.HandoffNote,
 		CreatedAt: row.CreatedAt, HeartbeatAt: row.HeartbeatAt, EndingAt: row.EndingAt,
+		NextWakeSeconds: declared, StaleAt: timestamp(gone),
 		Live: live, Stale: row.State != "ended" && !live, CaptainDetails: details,
 		SuccessorName: "phx captain " + short,
 	}, nil
@@ -469,6 +508,11 @@ func (a *App) CaptainHeartbeat(ctx context.Context, id string, request contract.
 			request.HandoffNote, ending, compaction); err != nil {
 			return err
 		}
+		if request.NextWakeSeconds != nil && request.State == "active" {
+			if err := declareCaptainWake(tx, id, now, *request.NextWakeSeconds); err != nil {
+				return err
+			}
+		}
 		if err := a.parkUncoveredQueue(tx, a.Clock()); err != nil {
 			return err
 		}
@@ -480,6 +524,31 @@ func (a *App) CaptainHeartbeat(ctx context.Context, id string, request contract.
 		return err
 	})
 	return result, err
+}
+
+// declareCaptainWake records the idle wake carried by one heartbeat. Captains with open
+// writers or launch intents keep the five-minute cadence, so their window never relaxes.
+func declareCaptainWake(tx storage.Tx, id, heartbeatAt string, declared json.Number) error {
+	seconds, err := declared.Int64()
+	if err != nil {
+		return err
+	}
+	open, err := tx.CaptainHasOpenWriters(id)
+	if err != nil {
+		return err
+	}
+	if open {
+		seconds = min(seconds, captainBusyWakeSeconds)
+	}
+	key := storage.CaptainWakeKey(id, heartbeatAt)
+	if _, err := tx.Receipt(storage.CaptainWakeScope, key); err == nil {
+		return nil // A same-instant heartbeat already declared its wake.
+	}
+	body, err := contract.Canonical(captainWake{NextWakeSeconds: seconds})
+	if err != nil {
+		return err
+	}
+	return tx.SaveReceipt(storage.CaptainWakeScope, key, contract.Digest(body), body)
 }
 
 func (a *App) CaptainReinforcement(ctx context.Context, id string, request contract.Reinforcement) (any, error) {

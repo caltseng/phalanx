@@ -163,6 +163,86 @@ func TestCaptainLivenessBoundariesAgreeAcrossViews(t *testing.T) {
 	}
 }
 
+func TestDeclaredIdleWakeBoundsCaptainLiveness(t *testing.T) {
+	app, _ := writerStore(t, 2, 1)
+	ctx := context.Background()
+	start := time.Now().UTC().Truncate(time.Microsecond)
+	now := start
+	app.Clock = func() time.Time { return now }
+	beat := func(seconds *json.Number) CaptainView {
+		t.Helper()
+		raw, err := app.CaptainHeartbeat(ctx, "captain", contract.CaptainHeartbeat{CharterRevision: "synthetic-charter",
+			WakeCount: "1", State: "active", Focus: []string{}, Sessions: []contract.NativeSession{}, NextWakeSeconds: seconds})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var view CaptainView
+		if err := json.Unmarshal(responseJSON(t, raw), &view); err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	routed := func(at time.Time) bool {
+		t.Helper()
+		now = at
+		raw, err := app.CurrentCaptain(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var current struct {
+			Captain *struct{} `json:"captain"`
+		}
+		if err := json.Unmarshal(responseJSON(t, raw), &current); err != nil {
+			t.Fatal(err)
+		}
+		live := false
+		if err := app.Store.Read(ctx, func(tx storage.Tx) error {
+			snapshot, err := pickupSnapshot(tx, at)
+			_, live = snapshot.Live["captain"]
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if live != (current.Captain != nil) {
+			t.Fatal("pickup and routing liveness disagree", live)
+		}
+		return live
+	}
+	capped := json.Number("7200")
+	view := beat(&capped)
+	limit := 2*time.Hour + captainWakeGrace
+	if view.NextWakeSeconds == nil || *view.NextWakeSeconds != 7200 || view.StaleAt != timestamp(start.Add(limit)) {
+		t.Fatal("declared wake not projected", view.NextWakeSeconds, view.StaleAt)
+	}
+	if !routed(start.Add(limit-time.Microsecond)) || routed(start.Add(limit)) {
+		t.Fatal("idle Captain liveness did not track its declared wake")
+	}
+
+	// A lost Captain still goes stale once its declaration lapses, and an undeclared
+	// heartbeat restores the 15-minute window.
+	start = start.Add(3 * time.Hour)
+	now = start
+	if view := beat(nil); view.NextWakeSeconds != nil || view.StaleAt != timestamp(start.Add(captainHeartbeatTimeout)) {
+		t.Fatal("undeclared heartbeat kept an old declaration", view.NextWakeSeconds, view.StaleAt)
+	}
+	if !routed(start.Add(captainHeartbeatTimeout-time.Microsecond)) || routed(start.Add(captainHeartbeatTimeout)) {
+		t.Fatal("undeclared Captain did not keep the 15-minute window")
+	}
+
+	// Open writers keep a busy Captain on the five-minute cadence.
+	start = start.Add(time.Hour)
+	now = start
+	beat(nil)
+	if _, err := app.RegisterWriter(ctx, "up", "execution", contract.WriterRegistration{ExpectedVersion: "1",
+		CaptainID: "captain", Runtime: "synthetic-runtime", Nonce: "idle-wake-nonce-01", TokenDigest: contract.Digest("idle-wake")}); err != nil {
+		t.Fatal(err)
+	}
+	if view := beat(&capped); view.NextWakeSeconds == nil || *view.NextWakeSeconds != captainBusyWakeSeconds ||
+		view.StaleAt != timestamp(start.Add(captainHeartbeatTimeout)) {
+		t.Fatal("busy Captain relaxed its liveness", view.NextWakeSeconds, view.StaleAt)
+	}
+}
+
 func TestArchiveStatusRetainsReplacementAndCaptainBlockers(t *testing.T) {
 	app, db := writerStore(t, 2, 1)
 	ctx := context.Background()

@@ -147,7 +147,8 @@ Only the owner grants trust; a Captain or worker never edits it. The Captain ins
 With the server up, start the [reconciler and Captain](direct-path.md). Configure the shift
 charter, shared worktrees workspace and per-repository checks environment. Start a native
 Captain chat using the text printed by `python -m phalanx shift prompt captain`; the CLI
-prints instructions, it does not create that chat. Attach its five-minute wake and the
+prints instructions, it does not create that chat. Attach its five-minute wake, which backs off
+to at most two hours while idle, and the
 keeper's thirty-minute schedule through the runtime. The Captain launches registered
 native writers. The [architecture map](architecture.md) distinguishes these sessions
 from the API service and independent reconciler.
