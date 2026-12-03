@@ -54,6 +54,7 @@ class TrafficAndConfigTest(unittest.TestCase):
         after = revision("registry/new@sha256:2")
         after["metadata"]["annotations"]["run.googleapis.com/operation-id"] = "two"
         after["metadata"]["labels"]["serving.knative.dev/revision"] = "y"
+        after["metadata"]["labels"]["client.knative.dev/nonce"] = "abc"
         self.assertEqual(deploy["config_drift"](before, after), [])
         changed = revision("registry/new@sha256:2", spec__serviceAccountName="other@example")
         changed["metadata"]["annotations"]["autoscaling.knative.dev/maxScale"] = "3"

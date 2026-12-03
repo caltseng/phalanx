@@ -23,7 +23,8 @@ VOLATILE_ANNOTATIONS = {
     "run.googleapis.com/client-version",
 }
 CONFIG_ANNOTATION_PREFIXES = ("autoscaling.knative.dev/", "run.googleapis.com/")
-SYSTEM_LABEL_PREFIXES = ("serving.knative.dev/", "cloud.googleapis.com/", "run.googleapis.com/")
+SYSTEM_LABEL_PREFIXES = ("serving.knative.dev/", "cloud.googleapis.com/", "run.googleapis.com/",
+                         "client.knative.dev/")
 
 
 class Refusal(Exception):
