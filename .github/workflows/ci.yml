@@ -251,6 +251,18 @@ jobs:
           path: ${{ runner.temp }}/postgres-proof
           if-no-files-found: error
 
+  browser-fixtures:
+    name: Browser fixtures
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Run operator browser fixtures in headless Chrome
+        run: python3 tests/browser_fixtures.py
+
   workflow-lint:
     name: Workflow lint
     runs-on: ubuntu-latest
@@ -273,7 +285,7 @@ jobs:
   tests:
     name: Tests
     if: always()
-    needs: [test, envelope, go-foundation, go-runtime-safety, container-lifecycle, postgres, workflow-lint]
+    needs: [test, envelope, go-foundation, go-runtime-safety, container-lifecycle, postgres, browser-fixtures, workflow-lint]
     runs-on: ubuntu-latest
     steps:
       - name: Require every test shard and native safety check to pass

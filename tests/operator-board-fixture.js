@@ -344,6 +344,9 @@
     releaseOpen();
     await tick();
     assert(root.querySelector(".h-live"), "Live appears after all enabled reads succeed");
+    const listCalls = () => calls.filter(call => call[0] === "open" || call[0] === "closed");
+    assert(listCalls().length === 2 && listCalls().every(call => call[2] > 0 && call[2] <= 100),
+      "Initial reads are two bounded lists");
     const scoutTiming = window.PhalanxOperatorHelpers.scoutTiming;
     const clock = Date.parse("2026-11-30T19:00:00Z");
     const future = "2026-11-30T19:30:00Z";
@@ -562,8 +565,7 @@
     result.click();
     assert(!concurrency.open && settingsInput.value === "7",
       "Outside click closes the shared settings popover without clearing its form");
-    const lists = calls.filter(call => call[0] === "open" || call[0] === "closed");
-    assert(lists.length === 2 && lists.every(call => call[2] > 0 && call[2] <= 100), "Initial reads are bounded lists");
+    assert(listCalls().every(call => call[2] > 0 && call[2] <= 100), "Refreshed reads remain bounded lists");
     assert(section("needs").contains(item("wait")) && section("needs").textContent.includes(waiting.waitReason), "Input wait needs the owner");
     assert(section("needs").textContent.includes("no live captain"), "Owner-notify flag without an item needs the owner");
     assert(section("active").contains(item("run")) && section("queued").contains(item("queue")), "Active and queued split");
