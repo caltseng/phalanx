@@ -76,13 +76,17 @@ out.invalid = store.load();
 out.invalidKept = data.has('phalanx-scribe-owner-token');
 store.save(token);
 let rejected = 0, sent;
+const statuses = [403, 401];
 globalThis.fetch = async (path, options) => {
-  sent = options; return { status: 401, ok: false, headers: new Map() };
+  sent = options; return { status: statuses.shift(), ok: false, headers: new Map() };
 };
 const source = window.PhalanxOperatorHttp.client(token, {
   rejected() { rejected++; if (store.load() === token) store.forget(); }
 });
-source.read('/operator/api/board', undefined).catch(e => {
+source.write('/operator/api/dispatch/settings', {}).then(response => {
+  out.policy = [response.status, rejected, store.load() === token];
+  return source.read('/operator/api/board', undefined);
+}).catch(e => {
   out.error = e.message; out.rejected = rejected; out.afterReject = store.load();
   out.credentials = sent.credentials; out.auth = sent.headers.Authorization === 'Bearer ' + token;
   let blocked = window.PhalanxOperatorHttp.credentials({
@@ -100,7 +104,7 @@ source.read('/operator/api/board', undefined).catch(e => {
         self.assertEqual(json.loads(output), {
             "empty": None, "saved": True, "reloaded": "o" * 32,
             "signOut": True, "afterSignOut": None, "signOutAgain": False,
-            "invalid": None, "invalidKept": False,
+            "invalid": None, "invalidKept": False, "policy": [403, 0, True],
             "error": "The server rejected the owner token.", "rejected": 1, "afterReject": None,
             "credentials": "omit", "auth": True, "blocked": [None, False, False],
         })

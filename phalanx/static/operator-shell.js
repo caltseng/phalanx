@@ -644,7 +644,7 @@
     input.focus();
   }
 
-  // Any 401/403 for an owner token forgets it if remembered and returns to the connect form.
+  // A 401 for an owner token forgets it if remembered and returns to the connect form.
   function ownerClient(token) {
     const source = client(token, {
       rejected() {
@@ -657,7 +657,16 @@
 
   async function signIn(token) {
     const source = ownerClient(token);
-    const access = await source.owner(readSignal());
+    let access;
+    try {
+      access = await source.owner(readSignal());
+    } catch (error) {
+      // /v1/owner/status has no origin policy, so a 403 here means the token lacks owner access.
+      if (error.message === "The server rejected the owner token." && remembered.load() === token) {
+        remembered.forget();
+      }
+      throw error;
+    }
     if (access.role !== "owner") {
       if (remembered.load() === token) remembered.forget();
       throw new Error("Owner access required.");

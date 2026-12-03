@@ -151,8 +151,9 @@ origin. It never shows tokens or server configuration.
 On nonlocal boards the connect form asks for an owner token. **Remember on this device**
 is off by default; when checked, a verified owner token is kept in this browser's
 `localStorage` so refreshes and browser restarts reconnect without re-entry. **Sign out**
-disconnects and forgets it. Any 401/403 for that token also forgets it and returns to the
-connect form; network errors keep it so a later refresh can retry. Storage is acceptable
+disconnects and forgets it. A 401 for that token, or a 403 from the owner-access check,
+also forgets it and returns to the connect form; a policy 403 on a write (such as the
+same-origin check) and network errors keep it. Storage is acceptable
 because Scribe's CSP forbids inline/external script and it renders server content only as
 text nodes with http(s)-only links. Remember the token only on a trusted device; anyone
 with access to that browser profile can read it.

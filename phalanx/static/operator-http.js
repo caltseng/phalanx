@@ -33,7 +33,8 @@
     };
   }
 
-  // rejected() runs when the server refuses this client's token (401/403).
+  // rejected() runs when the server does not accept this client's token (401). A 403 means a
+  // valid token was refused by policy (for example a same-origin write check), so it is kept.
   function client(token, { rejected } = {}) {
     const snapshots = new Map();
 
@@ -43,7 +44,7 @@
         ...options,
         headers: { ...headers, ...(token ? { Authorization: "Bearer " + token } : {}) }
       });
-      if (token && (response.status === 401 || response.status === 403)) rejected?.();
+      if (token && response.status === 401) rejected?.();
       return response;
     }
 
