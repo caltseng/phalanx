@@ -181,8 +181,14 @@ class CharterTest(unittest.TestCase):
         policy = " ".join(shift.prompt("intake").split())
         for required in ("not proof of a particular human message", "runtime-owned delivery metadata",
                          "not a new owner grant", "Do not require per-task original-user proof",
-                         "never writer credentials", "Changed payload under that identity conflicts",
-                         "--existing-item", "do not bounce CLI intake back"):
+                         "never writer credentials",
+                         "Changed payload under an existing key or request identity conflicts",
+                         "--existing-item", "do not bounce CLI intake back",
+                         "unique current live Captain, admit work yourself with `phx intake`",
+                         "owner asks directly in your Captain chat", "blocking follow-up you identify",
+                         "Use your configured owner credential", "stable `--key`",
+                         "No `[[intake_delegations]]` entry is needed",
+                         "No entry means no delegation for that sender"):
             self.assertIn(required, policy)
 
     def test_review_projection_refuses_missing_or_stale_charter_revision_before_reserving(self):

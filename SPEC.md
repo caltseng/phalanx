@@ -126,13 +126,18 @@ absent refs or refresh a reconciler observation; unrelated items continue throug
 
 ### Intake receipt fingerprints
 
-An optional external charter `intake_delegations` table array records owner standing
-authority for named native coordinator sessions, constrained by repository, target,
-publication mode, branch and written scope. The current Captain's `shift intake` client
+The unique current live Captain may also admit work itself through ordinary owner-authenticated
+`/v1/items` intake (`phx intake`) when the owner asks directly in its chat or for a blocking
+follow-up it identifies, using its owner credential (never writer credentials), a stable
+idempotency key and the recorded source, within charter repositories, targets, modes and
+branches; no delegation entry is needed. An optional external charter `intake_delegations`
+table array records owner standing authority for relays from other named native coordinator
+sessions, constrained by repository, target, publication mode, branch and written scope.
+The current Captain's `shift intake` client
 checks structured scope and uses ordinary owner-authenticated `/v1/items` intake with a
 stable source/request idempotency key. Runtime identity and semantic scope are Captain
 checks, not properties authenticated by command arguments or bearer possession.
-See [the workflow](docs/direct-path.md#delegated-coordinating-session-intake)
+See [the workflow](docs/direct-path.md#captain-and-delegated-intake)
 and [canonical intake policy](phalanx/prompts/intake.md). No server role, schema or App
 provenance restriction changes; existing-item reconciliation never starts a second execution.
 
