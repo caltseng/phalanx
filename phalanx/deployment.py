@@ -234,7 +234,10 @@ def add_deploy_command(commands):
         action.add_argument("--home", help="existing home; otherwise PHALANX_HOME or locator")
         if name in ("supervise", "stop"):
             action.add_argument("--task", required=True, help="exact existing Windows task path")
-            action.add_argument("--record", type=Path, required=True, help="private containment ownership record")
+            records = action.add_mutually_exclusive_group(required=True)
+            records.add_argument("--record", type=Path, help="private single-invocation ownership record")
+            records.add_argument("--record-dir", type=Path,
+                                 help="existing private directory of restartable generation records")
             if name == "stop":
                 action.add_argument("--receipt", type=Path, required=True, help="new private stop receipt")
             else:
@@ -263,9 +266,10 @@ def run_deploy(args):
         if args.deploy_command == "supervise":
             return windows_supervisor.supervise(
                 path.resolve(), config, env, task=args.task, record=args.record,
-                go_binary=args.go_binary)
+                record_dir=args.record_dir, go_binary=args.go_binary)
         result = windows_supervisor.stop(
-            path.resolve(), config, env, task=args.task, record=args.record, receipt=args.receipt)
+            path.resolve(), config, env, task=args.task, record=args.record,
+            record_dir=args.record_dir, receipt=args.receipt)
         print_json(result)
         return 0
     if args.deploy_command == "check":

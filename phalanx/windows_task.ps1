@@ -101,6 +101,19 @@ function Get-TaskMatch($Task, $Proof, $Expected) {
     return 'changed'
 }
 
+function Get-AuthorityHash($Task) {
+    # The definition with the task-level enable flag removed: stable across the stop-time
+    # disable and the operator's re-enable however Task Scheduler serializes that flag.
+    $settings = [regex]::Matches($Task.Xml, '(?s)<Settings>.*?</Settings>')
+    if ($settings.Count -ne 1) { return $null }
+    $flag = '\s*<Enabled>(?:true|false)</Enabled>'
+    if ([regex]::Matches($settings[0].Value, $flag).Count -gt 1) { return $null }
+    $normalized = $Task.Xml.Substring(0, $settings[0].Index) +
+        [regex]::Replace($settings[0].Value, $flag, '') +
+        $Task.Xml.Substring($settings[0].Index + $settings[0].Length)
+    return Get-Hash $normalized
+}
+
 try {
     $request = [Console]::In.ReadToEnd() | ConvertFrom-Json
     $result = @{}
@@ -149,6 +162,10 @@ try {
             $proof = Get-TaskProof $task $instances
             if ($null -ne $request.expected -and $request.operation -eq 'inspect') {
                 $result.match = Get-TaskMatch $task $proof $request.expected
+            }
+            if ($request.operation -eq 'inspect') {
+                $result.authority_hash = Get-AuthorityHash $task
+                $result.task_enabled = [bool] $task.Enabled
             }
             if ($request.operation -eq 'stop') {
                 foreach ($name in $proof.Keys) {

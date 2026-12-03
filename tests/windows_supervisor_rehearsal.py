@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import socket
 import sqlite3
 import subprocess
@@ -86,7 +87,8 @@ def fixture_supervise(args):
     original_launch = w.Job.launch
 
     def cmd_launch(job, command, environment, cwd):
-        batch = args.record.with_suffix(".cmd")
+        # Outside the generation directory, which admits only generation records.
+        batch = args.record_dir.parent / "fixture-launch.cmd"
         # This is deliberately not the production launcher: reproduce a cmd root
         # that exits while the actual deploy/Python/Go descendants keep serving.
         batch.write_text('@echo off\nstart "" /b ' + subprocess.list2cmdline(command)
@@ -94,7 +96,7 @@ def fixture_supervise(args):
         return original_launch(job, [os.environ["ComSpec"], "/d", "/c", str(batch)], environment, cwd)
 
     with patch.object(w.Job, "launch", cmd_launch):
-        return w.supervise(args.config, config, env, task=args.task, record=args.record,
+        return w.supervise(args.config, config, env, task=args.task, record_dir=args.record_dir,
                            go_binary=args.binary)
 
 
@@ -210,9 +212,11 @@ def task_rehearsal(args):
         fixture_env = {key: value for key, value in os.environ.items() if not key.startswith("PHALANX_")}
         fixture_env["PYTHONPATH"] = str(ROOT)
         name = "\\PhalanxSynthetic-" + uuid.uuid4().hex
-        record = home / "ownership.json"
+        records = home / "generations"
+        records.mkdir()
+        failure = home / "fixture-failure.json"
         command = [sys.executable, "-P", str(Path(__file__).resolve()), "--fixture-supervise",
-                   "--config", str(config_path), "--record", str(record),
+                   "--config", str(config_path), "--record-dir", str(records),
                    "--task", name, "--binary", str(args.binary)]
         task_xml = xml_action(command, ROOT)
         powershell(TASK_FIXTURE, {"operation": "register", "name": name, "xml": task_xml})
@@ -237,9 +241,9 @@ def task_rehearsal(args):
             except OSError:
                 return False
 
-        def start():
+        def start(generation):
+            record = records / f"generation-{generation:08d}.json"
             powershell(TASK_FIXTURE, {"operation": "run", "name": name})
-            failure = record.with_suffix(".failure.json")
 
             def recorded():
                 if failure.is_file():
@@ -279,7 +283,7 @@ def task_rehearsal(args):
 
         with patch.dict(os.environ, fixture_env, clear=True):
             config, env = deployment.configuration(config_path)
-        first = start()
+        first = start(1)
         accepted, accepted_body, accepted_headers = mutation(url, "accepted-before-stop", "Accepted synthetic work")
         assert accepted["status"] == 201, accepted
         unknown_body = json.dumps({"repository_id": "fixture", "goal": "Unknown caller outcome"})
@@ -296,9 +300,10 @@ def task_rehearsal(args):
             wait_for(lambda: len(receipt_rows(database)) > len(before_unknown), "unknown request durability witness")
         identities = durable_identities(database)
         receipts = receipt_rows(database)
-        first_receipt = w.stop(config_path, config, env, task=name, record=record,
+        first_receipt = w.stop(config_path, config, env, task=name, record_dir=records,
                                receipt=args.output / "first-stop.json")
         assert first_receipt["stopped"] and first_receipt["root_exit_before_child"], first_receipt
+        assert first_receipt["generation"] == 1, first_receipt
         assert first_receipt["task_match"] == "original" and first_receipt["task_disabled"], first_receipt
         assert (first_receipt["disabled_task"]["definition_hash"]
                 != first_receipt["task"]["definition_hash"]), first_receipt
@@ -306,33 +311,43 @@ def task_rehearsal(args):
         time.sleep(2)  # Give a wrongly accepted start time to appear; the proof is its absence.
         status = json.loads(powershell(TASK_FIXTURE, {"operation": "status", "name": name}))
         assert not status["enabled"] and not status["instances"], status
-        assert not record.with_suffix(".failure.json").exists(), "Disabled task started a worker"
+        assert not failure.exists(), "Disabled task started a worker"
         assert w.task_control("inspect", task=unrelated_name)["task"] == unrelated
         assert not healthy(), "Original API still serving"
         assert receipt_rows(database) == receipts, "Stopping changed durable receipts"
-        shutil.move(record, args.output / "first-ownership.json")
-        # Restart is the operator's explicit re-enable together with a new record path.
+        # Restart is only the operator's re-enable: the unchanged action allocates generation 2.
         powershell(TASK_FIXTURE, {"operation": "enable", "name": name})
-        second = start()
+        second = start(2)
         assert first["containment_id"] != second["containment_id"], "Restart reused containment"
+        assert second["predecessor"]["generation"] == 1, second
         replay = wire(url, "POST", "/v1/items", accepted_headers, accepted_body)
         assert replay == accepted, "Accepted original-key replay changed"
         reconciled = wire(url, "POST", "/v1/items", unknown_headers, unknown_body)
         assert reconciled["status"] == 201, reconciled
         assert receipt_rows(database) == receipts, "Original-key reconciliation duplicated a write"
         assert durable_identities(database) == identities, "Restart/replay changed durable identities"
+        # A crashed supervisor's Job closes; the next trigger proves it retired and restarts.
+        os.kill(second["supervisor"]["pid"], signal.SIGTERM)
+        wait_for(lambda: not healthy(), "crashed supervisor containment exit")
+        wait_for(lambda: not json.loads(powershell(TASK_FIXTURE, {"operation": "status", "name": name}))[
+            "instances"], "crashed task instance exit")
+        third = start(3)
+        assert third["predecessor"]["generation"] == 2, third
+        assert third["containment_id"] != second["containment_id"], "Crash restart reused containment"
+        assert receipt_rows(database) == receipts
         # The operator may disable the exact original first; stop accepts only that change.
         powershell(TASK_FIXTURE, {"operation": "disable", "name": name})
-        second_receipt = w.stop(config_path, config, env, task=name, record=record,
+        second_receipt = w.stop(config_path, config, env, task=name, record_dir=records,
                                 receipt=args.output / "second-stop.json")
-        assert second_receipt["stopped"]
+        assert second_receipt["stopped"] and second_receipt["generation"] == 3, second_receipt
         assert second_receipt["task_match"] == "disabled-original", second_receipt
         assert second_receipt["disabled_task"] == second_receipt["task"], second_receipt
         assert w.task_control("inspect", task=unrelated_name)["task"] == unrelated
         assert receipt_rows(database) == receipts
         with try_file_lock(lock_path) as acquired:
             assert acquired, "Shared lock was not released"
-        shutil.move(record, args.output / "second-ownership.json")
+        for record in sorted(records.glob("generation-*.json")):
+            shutil.copy(record, args.output / record.name)
         with closing(sqlite3.connect(database)) as store:
             assert store.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         (args.output / "proof.json").write_text(json.dumps({
@@ -344,6 +359,7 @@ def task_rehearsal(args):
             "unrelated_task_preserved": True, "database_rollback": False,
             "disabled_before_instance_stop": True, "disabled_task_not_restartable": True,
             "operator_predisabled_original_accepted": True,
+            "reenable_restart_without_new_record_path": True, "crash_restart_generation": 3,
             "historical_mismatch_cause": "UNKNOWN",
         }, indent=2), encoding="utf-8")
 
@@ -354,7 +370,7 @@ def main():
     parser.add_argument("--output", type=Path)
     parser.add_argument("--fixture-supervise", action="store_true")
     parser.add_argument("--config", type=Path)
-    parser.add_argument("--record", type=Path)
+    parser.add_argument("--record-dir", type=Path)
     parser.add_argument("--task")
     args = parser.parse_args()
     if args.fixture_supervise:
@@ -374,7 +390,7 @@ def main():
             details = {"error": str(error), "type": type(error).__name__,
                        "diagnostic": getattr(error, "diagnostic", None),
                        "traceback": traceback.format_exc(), "historical_cause": "UNKNOWN"}
-            args.record.with_suffix(".failure.json").write_text(
+            (args.record_dir.parent / "fixture-failure.json").write_text(
                 json.dumps(details, indent=2), encoding="utf-8")
             raise
     task_rehearsal(args)

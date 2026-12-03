@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 import ctypes
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -496,9 +497,11 @@ class FakeScheduler:
         self.operations = []
         self.listener = True
         self.on = {}
+        # Task Scheduler may serialize a re-enabled flag differently from the original XML.
+        self.flag_style = "omitted"
 
     def definition_hash(self, enabled=None):
-        return w.digest(f"{self.base}|enabled={self.enabled if enabled is None else enabled}")
+        return w.digest(f"{self.base}|enabled={self.enabled if enabled is None else enabled}|{self.flag_style}")
 
     def proof(self):
         if len(self.instances) != 1:
@@ -529,7 +532,8 @@ class FakeScheduler:
             self.on.pop(operation)()
         expected = arguments.get("expected")
         if operation == "inspect":
-            result = {"task": self.proof()}
+            result = {"task": self.proof(), "authority_hash": w.digest(self.base),
+                      "task_enabled": self.enabled}
             if expected is not None:
                 result["match"] = self.match(expected)
         elif operation == "disable":
@@ -557,8 +561,8 @@ class FakeScheduler:
         return result
 
 
-class TriggerRaceStopTest(unittest.TestCase):
-    """Stop disables the exact task before stopping its instance so triggers cannot relaunch it."""
+class StopHarness:
+    """Synthetic deployment, Win32 and scheduler doubles shared by stop/restart tests."""
 
     def setUp(self):
         stack = ExitStack()
@@ -585,7 +589,7 @@ class TriggerRaceStopTest(unittest.TestCase):
             "database_path_hash": w.digest(backend), "port": 12345}))
         return path
 
-    def stop(self, scheduler, record, env=None):
+    def stop(self, scheduler, record, env=None, record_dir=None):
         state = {"terminated": False}
         native = Mock()
         native.exited.side_effect = lambda handle: state["terminated"]
@@ -610,7 +614,8 @@ class TriggerRaceStopTest(unittest.TestCase):
                 patch.object(w, "task_control", side_effect=scheduler):
             try:
                 result = w.stop(self.config_path, {"server": {"port": 12345}}, env or self.env,
-                                task="\\synthetic", record=record, receipt=receipt)
+                                task="\\synthetic", record=record, record_dir=record_dir,
+                                receipt=receipt)
             except w.OwnershipError as error:
                 result = json.loads(receipt.read_text())
                 self.assertFalse(result["stopped"])
@@ -618,6 +623,10 @@ class TriggerRaceStopTest(unittest.TestCase):
                 return result
         self.assertEqual(json.loads(receipt.read_text()), result)
         return result
+
+
+class TriggerRaceStopTest(StopHarness, unittest.TestCase):
+    """Stop disables the exact task before stopping its instance so triggers cannot relaunch it."""
 
     def test_trigger_after_instance_stop_cannot_relaunch_the_disabled_task(self):
         for fire_after in (("inspect",), ("disable",), ("stop",), ("disable", "stop", "excluded")):
@@ -746,6 +755,264 @@ class TriggerRaceStopTest(unittest.TestCase):
                 self.assertFalse(result["shared_lock_released"])
 
 
+class GenerationRestartTest(StopHarness, unittest.TestCase):
+    """The unchanged task action restarts from a record directory, never by hand-minting a record."""
+
+    POSTGRES = {"PHALANX_STORAGE": "postgres",
+                "PHALANX_POSTGRES_DSN": "postgres://u:private-marker@127.0.0.1/p"}
+
+    def setUp(self):
+        super().setUp()
+        self.directory = self.root / "generations"
+        self.directory.mkdir()
+        self.native = Mock()
+        self.native.retired.return_value = True
+        self.native.uptime.return_value = 10 ** 9
+        self.pid = 500
+
+    def supervise(self, scheduler, env=None, directory=None, record=None, listener=False):
+        """Run one task-action invocation; the fake supervisor/engine lineage matches the task proof."""
+        scheduler.listener = listener
+        self.pid += 1
+        identity = {"pid": self.pid, "parent": 3, "created": self.pid,
+                    "executable_hash": w.digest("python.exe"), "arguments_hash": w.digest("-m")}
+        supervisor = Mock(pid=self.pid, handle=900, created=self.pid, expected=identity)
+        engine = Mock(pid=3, handle=899, created=1, expected=dict(identity, pid=3, parent=1))
+        job = Mock(handle=901, root=902, identity="owned-fixture",
+                   root_identity=dict(identity, pid=self.pid + 1000))
+        job.launch.return_value = self.pid + 1000
+        job.wait_empty.return_value = 0
+        with patch.object(w, "_native", return_value=self.native), \
+                patch.object(w.Original, "capture", side_effect=[supervisor, engine]), \
+                patch.object(w, "Job", return_value=job) as created, \
+                patch.object(w, "task_control", side_effect=scheduler):
+            try:
+                return w.supervise(self.config_path, {"server": {"port": 12345}}, env or self.env,
+                                   task="\\synthetic", record=record,
+                                   record_dir=self.directory if directory is None else directory,
+                                   go_binary=None)
+            finally:
+                self.launched = created.called
+
+    def records(self):
+        return sorted(path.name for path in self.directory.iterdir() if path.name != "supervisor.lock")
+
+    def generation(self, number):
+        return json.loads((self.directory / f"generation-{number:08d}.json").read_text())
+
+    def evidence(self):
+        return {path.name: path.read_bytes() for path in self.directory.iterdir()
+                if path.is_file() and path.name != "supervisor.lock"}
+
+    def refused(self, pattern, scheduler, **options):
+        before = self.evidence()
+        with self.assertRaisesRegex(w.OwnershipError, pattern) as caught:
+            self.supervise(scheduler, **options)
+        self.assertFalse(self.launched, "No API is launched on refusal")
+        self.assertEqual(self.evidence(), before, "Existing evidence is preserved and nothing new is allocated")
+        message = str(caught.exception)
+        self.assertNotIn(str(self.root), message)
+        self.assertNotIn("private-marker", message)
+        return message
+
+    def test_crash_logon_and_reboot_restart_allocates_successor_generations(self):
+        for storage, env in (("sqlite", None), ("postgres", self.POSTGRES)):
+            with self.subTest(storage=storage):
+                for path in self.directory.iterdir():
+                    path.unlink()
+                self.config_path.with_name(self.config_path.name + ".service.lock").touch()
+                scheduler = FakeScheduler()
+                self.assertEqual(self.supervise(scheduler, env), 0)
+                first = self.generation(1)
+                self.assertEqual((first["generation"], first["predecessor"]), (1, None))
+                self.assertEqual(first["storage"], storage)
+                # The same unchanged action runs again after a crash, logon or reboot trigger.
+                scheduler.instances = ["instance-2"]
+                self.assertEqual(self.supervise(scheduler, env), 0)
+                second = self.generation(2)
+                digest = hashlib.sha256(
+                    (self.directory / "generation-00000001.json").read_bytes()).hexdigest()
+                self.assertEqual(second["predecessor"], {"generation": 1, "record_sha256": digest,
+                                                         "supervisor_exited": True, "root_exited": True,
+                                                         "rebooted": False})
+                self.native.retired.assert_any_call(first["supervisor"]["pid"], first["supervisor"]["created"])
+                self.native.retired.assert_any_call(first["root"]["pid"], first["root"]["created"])
+                self.assertEqual(self.generation(1), first, "Predecessor evidence is never rewritten")
+                self.assertEqual(self.records(), ["generation-00000001.json", "generation-00000002.json"])
+                self.assertNotIn("private-marker", json.dumps(second))
+
+    def test_running_or_unprovable_predecessor_refuses_without_launch(self):
+        scheduler = FakeScheduler()
+        self.supervise(scheduler)
+        self.native.retired.return_value = False
+        self.refused("still running", scheduler)
+        self.native.retired.side_effect = [True, False]
+        self.refused("still running", scheduler)
+        self.native.retired.side_effect = w.OwnershipError(
+            "Predecessor process state unavailable (Windows error 5)")
+        self.refused("state unavailable", scheduler)
+        self.native.retired.side_effect = None
+        self.native.retired.return_value = True
+        self.refused("listener is already in use", scheduler, listener=True)
+
+        @contextmanager
+        def held(path):
+            yield path.name != "synthetic.sqlite3.service.lock"
+
+        with patch.object(w, "try_file_lock", held):
+            self.refused("still owns the shared service lock", scheduler)
+        self.supervise(scheduler)
+        self.assertEqual(self.generation(2)["predecessor"]["generation"], 1)
+
+    def test_reboot_proof_survives_unopenable_reused_pids_but_never_skips_same_boot_proof(self):
+        scheduler = FakeScheduler()
+        self.supervise(scheduler)
+        self.assertEqual(self.generation(1)["uptime_ms"], 10 ** 9)
+        denied = w.OwnershipError("Predecessor process state unavailable (Windows error 5)")
+        self.native.retired.side_effect = denied
+        # Same boot (uptime not lower, e.g. fast startup): access denied still refuses.
+        self.native.uptime.return_value = 10 ** 9 + 1
+        self.refused("state unavailable", scheduler)
+        # Lower uptime proves a reboot ended both recorded processes despite reused PIDs.
+        self.native.uptime.return_value = 60_000
+        self.native.retired.reset_mock()
+        self.supervise(scheduler)
+        self.native.retired.assert_not_called()
+        self.assertTrue(self.generation(2)["predecessor"]["rebooted"])
+        self.assertEqual(self.generation(2)["uptime_ms"], 60_000)
+        # A record without a trustworthy integer uptime gets no reboot shortcut.
+        for forged in (None, True, "1"):
+            with self.subTest(uptime=forged):
+                for path in self.directory.iterdir():
+                    if path.name != "supervisor.lock":
+                        path.unlink()
+                self.native.uptime.return_value = 10 ** 9
+                self.native.retired.side_effect = None
+                self.supervise(scheduler)
+                path = self.directory / "generation-00000001.json"
+                value = json.loads(path.read_text())
+                value["uptime_ms"] = forged
+                path.unlink()
+                path.write_text(json.dumps(value))
+                self.native.uptime.return_value = 1
+                self.native.retired.side_effect = denied
+                self.refused("state unavailable", scheduler)
+
+    def test_parallel_or_ignorenew_instance_cannot_share_the_directory(self):
+        scheduler = FakeScheduler(policy="Parallel")
+        with w.try_file_lock(self.directory / "supervisor.lock") as acquired:
+            self.assertTrue(acquired)
+            with patch.object(w, "task_control") as task, patch.object(w.Original, "capture") as capture:
+                message = self.refused("Another supervisor holds", scheduler)
+                task.assert_not_called()
+                capture.assert_not_called()
+        self.assertIn("no API launched", message)
+        self.assertEqual(self.records(), [])
+
+    def test_unexpected_gap_malformed_or_foreign_directory_contents_fail_closed(self):
+        scheduler = FakeScheduler()
+        cases = {
+            "Unexpected entry": lambda: (self.directory / "private-marker.txt").write_text("x"),
+            "not contiguous": lambda: (self.directory / "generation-00000002.json").write_text("{}"),
+            "unreadable": lambda: (self.directory / "generation-00000001.json").write_text(
+                '{"private-marker": '),
+            "different deployment": lambda: (self.directory / "generation-00000001.json").write_text(
+                json.dumps(dict(self.generation_fixture(scheduler), port=1))),
+        }
+        for pattern, arrange in cases.items():
+            with self.subTest(case=pattern):
+                for path in self.directory.iterdir():
+                    path.unlink()
+                arrange()
+                message = self.refused(pattern, scheduler)
+                self.assertIn("docs/windows-api-supervisor.md", message)
+        for path in self.directory.iterdir():
+            path.unlink()
+        (self.directory / "nested").mkdir()
+        self.refused("Unexpected entry", scheduler)
+
+    def generation_fixture(self, scheduler):
+        self.supervise(scheduler)
+        value = self.generation(1)
+        (self.directory / "generation-00000001.json").unlink()
+        return value
+
+    def test_changed_task_authority_requires_operator_reestablishment(self):
+        mutations = {
+            "definition": lambda s: setattr(s, "base", s.base + "<Hidden/>"),
+            "security": lambda s: setattr(s, "security", "everyone"),
+        }
+        for name, mutate in mutations.items():
+            with self.subTest(mutation=name):
+                for path in self.directory.iterdir():
+                    path.unlink()
+                scheduler = FakeScheduler()
+                self.supervise(scheduler)
+                mutate(scheduler)
+                scheduler.flag_style = "explicit"  # A flag-only difference never excuses a change.
+                self.assertIn("re-establish ownership", self.refused("changed since the predecessor", scheduler))
+        with self.subTest(mutation="disabled-by-stop"):
+            for path in self.directory.iterdir():
+                path.unlink()
+            scheduler = FakeScheduler()
+            self.supervise(scheduler)
+            scheduler.enabled = False
+            self.refused("stays stopped until", scheduler)
+
+    def test_stop_targets_newest_generation_and_reenable_restarts_without_new_path(self):
+        scheduler = FakeScheduler()
+        self.supervise(scheduler)
+        scheduler.instances = ["instance-2"]
+        self.supervise(scheduler)
+        scheduler.listener = True
+        scheduler.fire_after = {"stop"}
+        result = self.stop(scheduler, None, record_dir=self.directory)
+        self.assertTrue(result["stopped"], result)
+        self.assertEqual(result["generation"], 2)
+        self.assertFalse(scheduler.enabled, "Intentional stop stays stopped across triggers")
+        self.assertEqual(scheduler.instances, [])
+        self.assertNotIn(str(self.root), json.dumps(result))
+        # Re-enabling restores the authorized definition even when Task Scheduler now serializes
+        # the enable flag explicitly; the same action needs no new record path.
+        scheduler.enabled = True
+        scheduler.flag_style = "explicit"
+        scheduler.fire_after = set()
+        scheduler.trigger()
+        self.assertEqual(self.supervise(scheduler), 0)
+        self.assertEqual(self.generation(3)["predecessor"]["generation"], 2)
+
+    def test_record_selection_is_exact_and_explicit(self):
+        scheduler = FakeScheduler()
+        for options, pattern in (({"record": self.root / "single.json"}, "exactly one"),
+                                 ({"directory": Path("private-marker")}, "existing absolute"),
+                                 ({"directory": self.root / "private-marker"}, "must already exist")):
+            with self.subTest(options=sorted(options)), patch.object(w, "task_control") as task:
+                with self.assertRaisesRegex(w.OwnershipError, pattern) as caught:
+                    self.supervise(scheduler, **options)
+                self.assertNotIn("private-marker", str(caught.exception))
+                task.assert_not_called()
+        self.assertFalse((self.root / "private-marker").exists())
+        for options in ({"record": None, "record_dir": None},
+                        {"record": self.root / "single.json", "record_dir": self.directory}):
+            receipt = self.root / f"receipt-{len(str(options))}.json"
+            with self.subTest(stop=sorted(k for k, v in options.items() if v)), \
+                    patch.object(w, "_native"), patch.object(w, "task_control") as task:
+                with self.assertRaisesRegex(w.OwnershipError, "exactly one"):
+                    w.stop(self.config_path, {"server": {"port": 12345}}, self.env, task="\\synthetic",
+                           receipt=receipt, **options)
+                task.assert_not_called()
+        import argparse
+        from phalanx import deployment
+        parser = argparse.ArgumentParser()
+        deployment.add_deploy_command(parser.add_subparsers(dest="command"))
+        base = ["deploy", "supervise", "--task", "\\synthetic"]
+        parsed = parser.parse_args(base + ["--record-dir", str(self.directory)])
+        self.assertEqual((parsed.record, parsed.record_dir), (None, self.directory))
+        for arguments in (["--record", str(self.root / "a.json"), "--record-dir", str(self.directory)], []):
+            with self.subTest(cli=len(arguments)), self.assertRaises(SystemExit), patch("sys.stderr"):
+                parser.parse_args(base + arguments)
+
+
 @unittest.skipUnless(os.name == "nt", "Win32 native-handle fixtures run in Windows CI")
 class WindowsJobTest(unittest.TestCase):
     def setUp(self):
@@ -758,6 +1025,27 @@ class WindowsJobTest(unittest.TestCase):
         job = w.Job(self.native)
         self.stack.callback(job.close)
         return job
+
+    def test_retired_distinguishes_live_exited_and_reused_process_identities(self):
+        current = self.native.open(os.getpid())
+        self.stack.callback(self.native.close, current)
+        created = self.native.created(current)
+        self.assertFalse(self.native.retired(os.getpid(), created))
+        self.assertTrue(self.native.retired(os.getpid(), created + 1), "Different FILETIME is PID reuse")
+        child = subprocess.Popen([sys.executable, "-c", "pass"])
+        handle = self.native.open(child.pid)
+        try:
+            child_created = self.native.created(handle)
+            child.wait()
+            self.assertTrue(self.native.retired(child.pid, child_created))
+        finally:
+            self.native.close(handle)
+        # Once no handle keeps it, the exited process object is gone (or its PID reused).
+        self.assertTrue(self.native.retired(child.pid, child_created))
+        first = self.native.uptime()
+        self.assertIs(type(first), int)
+        self.assertGreater(first, 0)
+        self.assertGreaterEqual(self.native.uptime(), first)
 
     def wait_file(self, path):
         deadline = time.monotonic() + WAIT_SECONDS
