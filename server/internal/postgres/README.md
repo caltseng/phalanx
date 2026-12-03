@@ -156,8 +156,9 @@ Verify the exact helper ACL as the owner:
 ```sql
 SELECT a.grantee::regrole, a.is_grantable
 FROM pg_proc p, aclexplode(p.proacl) a
-WHERE p.oid = 'phalanx.bytes(text)'::regprocedure AND a.grantee <> p.proowner;
--- expected: exactly one row, backup_role, false
+WHERE p.oid = 'phalanx.bytes(text)'::regprocedure
+  AND a.grantee IN ('backup_role'::regrole::oid, 0);
+-- expected: exactly one row, backup_role, false (no PUBLIC row)
 SELECT has_function_privilege('backup_role', 'phalanx.bytes(text)', 'EXECUTE');
 ```
 

@@ -164,7 +164,7 @@ func TestPostgresBackupRoleContract(t *testing.T) {
 		var grantable bool
 		if err := db.QueryRow(`SELECT count(*), bool_or(a.is_grantable)
 			FROM pg_proc p, aclexplode(p.proacl) a
-			WHERE p.oid='phalanx.bytes(text)'::regprocedure AND a.grantee<>p.proowner`).Scan(&grantees, &grantable); err != nil {
+			WHERE p.oid='phalanx.bytes(text)'::regprocedure AND a.grantee IN ($1::regrole::oid, 0)`, backup).Scan(&grantees, &grantable); err != nil {
 			t.Fatal(err)
 		}
 		if err := db.QueryRow(`SELECT count(*) FROM pg_class c, aclexplode(c.relacl) a

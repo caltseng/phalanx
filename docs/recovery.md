@@ -204,7 +204,9 @@ role exists; tolerating errors is not a verified restore. Instead:
    (never the origin bootstrap or other unrelated roles). Restate each needed
    membership without `GRANTED BY`, keeping its archived options, for example
    `GRANT pg_read_all_data TO backup_role WITH INHERIT TRUE;`.
-3. Apply it atomically as the destination's authorized role administrator:
+3. Apply it atomically as a destination **superuser**: PG17 refuses the
+   archived `NOSUPERUSER`, `NOREPLICATION` and `NOBYPASSRLS` clauses from a
+   non-superuser role administrator, so a CREATEROLE role cannot replay them:
    `psql -X -v ON_ERROR_STOP=1 --single-transaction --file <reviewed file>`,
    with the connection supplied through the PG environment, not argv.
 4. Verify `pg_roles` attributes (superuser, inherit, createrole, createdb,
