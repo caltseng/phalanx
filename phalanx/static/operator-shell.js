@@ -7,6 +7,13 @@
   const { safeUrl, readSignal } = window.PhalanxOperatorHelpers;
 
   const filters = new URLSearchParams(location.search);
+  // The board applies the saved theme once mounted; apply it earlier so sign-in matches.
+  try {
+    const theme = localStorage.getItem("phalanx-board-theme");
+    if (theme === "dark" || theme === "light") document.documentElement.dataset.theme = theme;
+  } catch { /* Storage may be unavailable. */ }
+  // The Google callback outcome is not a board filter; googleSignIn() reports refusals itself.
+  filters.delete("signin");
   const FILTERS = ["repository", "label", "status", "stage", "outcome", "q", "closed_after"];
   const route = /^\/operator\/(items|executions)\/([0-9a-f]{32})$/.exec(location.pathname);
   const page = route ? "detail" : location.pathname === "/operator/queue" ? "queue"
@@ -255,6 +262,10 @@
   const remembered = window.PhalanxOperatorHttp.credentials();
   const connect = form.querySelector("button");
   const disconnect = document.querySelector("#operator-disconnect");
+  const account = document.querySelector("#operator-account");
+  const accountHome = account.parentElement;
+  const accountLabel = document.querySelector("#operator-account-label");
+  const accountName = document.querySelector("#operator-account-name");
   const google = document.querySelector("#operator-google");
   const status = document.querySelector("#operator-session-status");
   const board = document.querySelector("#operator-board");
@@ -263,7 +274,8 @@
   const reportContent = document.querySelector("#operator-report-content");
   const endpoint = window.PhalanxOperatorHelpers.endpoint(location.href);
   const endpointNode = document.querySelector("#operator-endpoint");
-  endpointNode.textContent = "Endpoint: " + (endpoint.kind ? endpoint.kind + " · " : "") + endpoint.origin;
+  endpointNode.textContent = (endpoint.kind ? endpoint.kind + " · " : "") + endpoint.origin;
+  endpointNode.title = "Scribe endpoint";
   let unmount;
   let current;
   let googleSession = false;
@@ -611,6 +623,7 @@
     const cursorName = kind => page === "home" ? kind + "_cursor" : "cursor";
     unmount = window.PhalanxOperatorBoard.mount(board, source, {
       page,
+      endpoint,
       itemId: route?.[1] === "items" ? route[2] : null,
       executionId: route?.[1] === "executions" ? route[2] : null,
       filters: Object.fromEntries(filters),
@@ -640,7 +653,9 @@
     unmount?.();
     unmount = undefined;
     board.hidden = true;
-    disconnect.hidden = true;
+    account.open = false;
+    account.hidden = true;
+    accountHome.append(account);
     form.hidden = false;
     status.textContent = message;
     input.focus();
@@ -676,9 +691,12 @@
     return source;
   }
 
-  function connected(source) {
+  function connected(source, email) {
+    accountLabel.textContent = email ? "Signed in with Google as" : "Signed in with";
+    accountName.textContent = email || "Owner token";
+    account.hidden = false;
+    source.accountControl = account;
     show(source);
-    disconnect.hidden = false;
   }
 
   form.addEventListener("submit", async event => {
@@ -748,7 +766,7 @@
       const access = await source.owner(readSignal());
       if (access.role === "owner") {
         googleSession = true;
-        return { source };
+        return { source, email: state.email };
       }
     } catch { /* Fall through to the token form. */ }
     return { note: "Could not verify the Google session. Sign in again." };
@@ -757,7 +775,7 @@
   (async () => {
     const session = await googleSignIn();
     if (session.source) {
-      connected(session.source);
+      connected(session.source, session.email);
       return;
     }
     const saved = remembered.load();

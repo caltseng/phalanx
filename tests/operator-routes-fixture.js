@@ -217,6 +217,13 @@
     app.doc.querySelector('button[aria-label="Next history page"]').click();
     await until(() => calls.some(path => path.includes("cursor=history_cursor")));
 
+    app = await load("/operator/?signin=ok");
+    assert(!app.doc.querySelector(".toolbar-applied") &&
+      app.doc.querySelector('[data-action="search"]').getAttribute("aria-label") === "Search all work" &&
+      !app.doc.querySelector("#operator-session-status").textContent &&
+      !app.win.location.search.includes("signin"),
+    "A successful sign-in outcome is neither echoed as status nor shown as an applied filter");
+
     app = await load("/operator/executions/" + execution);
     await until(() => app.doc.querySelector(".detail-links"));
     assertBrief();

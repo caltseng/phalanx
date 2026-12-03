@@ -178,20 +178,43 @@
     };
     doc.write(shell);
     doc.close();
-    const endpointShown = () => {
-      const node = doc.querySelector("#operator-endpoint");
+    const endpointShown = connected => {
       const expected = win.PhalanxOperatorHelpers.endpoint(win.location.href);
-      return node && node.getClientRects().length > 0 &&
-        node.textContent === "Endpoint: " + (expected.kind ? expected.kind + " · " : "") + win.location.origin;
+      const card = doc.querySelector("#operator-endpoint");
+      if (!connected) {
+        return card && card.getClientRects().length > 0 &&
+          card.textContent === (expected.kind ? expected.kind + " · " : "") + win.location.origin;
+      }
+      const chip = doc.querySelector(".bar .health");
+      return chip?.querySelector(".health-endpoint")?.textContent === (expected.kind || win.location.host) &&
+        chip.title.includes("Endpoint: ") && chip.title.includes(win.location.origin) &&
+        !card.getClientRects().length && !doc.querySelector(".bar").textContent.includes("Endpoint:");
     };
     if (ownerMode) {
       await until(() => doc.querySelector("#operator-connect")?.hidden === false);
-      assert(endpointShown(), "Connect screen shows the API endpoint");
+      assert(endpointShown(false), "Connect card shows the API endpoint");
+      doc.querySelector("#operator-token").value = "not a token";
+      doc.querySelector("#operator-connect").requestSubmit();
+      assert(doc.querySelector("#operator-session-status").textContent === "Enter a valid Phalanx owner token.",
+        "Invalid token is refused before any request");
+      const card = doc.querySelector(".connect-card").getBoundingClientRect();
+      for (const node of ["#operator-session-status", "#operator-token", "#operator-connect button[type=submit]"]) {
+        const box = doc.querySelector(node).getBoundingClientRect();
+        assert(box.left >= card.left && box.right <= card.right && box.top >= card.top && box.bottom <= card.bottom,
+          node + " sits inside the sign-in card");
+      }
       doc.querySelector("#operator-token").value = "o".repeat(32);
       doc.querySelector("#operator-connect").requestSubmit();
     }
     await until(() => doc.querySelector(".new-item"));
-    assert(endpointShown(), "Connected board shows the API endpoint");
+    await until(() => endpointShown(true));
+    const account = doc.querySelector("#operator-account");
+    assert(ownerMode ? doc.querySelector(".actions > #operator-account") === account && !account.hidden &&
+      doc.querySelector("#operator-account-name").textContent === "Owner token" &&
+      account.querySelector("summary").getAttribute("aria-label") === "Account" &&
+      account.contains(doc.querySelector("#operator-disconnect"))
+      : account.hidden && !doc.querySelector(".actions #operator-account"),
+    "Owner sessions get an account menu with Sign out; the tokenless local board has none");
     const button = doc.querySelector(".new-item");
     const modal = doc.querySelector("#operator-create");
     const form = doc.querySelector("#operator-create-form");
