@@ -80,8 +80,9 @@ superseded by a serving descendant are skipped. Each deploy:
 6. Checks `/health`, a 401 for unauthenticated owner status and, when configured, a
    non-owner Secret Manager credential that must read `/v1/flags` and get 403 for owner status.
 7. Moves all traffic to the new revision and repeats the checks; on failure it restores all
-   traffic to the previous revision. It always removes the tag. Promoted revisions are
-   retained; a run that refuses before promotion deletes its new revision.
+   traffic to the previous revision. It always removes the tag. Revisions are retained:
+   Cloud Run cannot delete a service's latest revision, so a refused run's no-traffic
+   revision stays until a later deploy supersedes it and an operator deletes it.
 
 Repository variables configure it: `PHALANX_DEPLOY_WIF_PROVIDER`,
 `PHALANX_DEPLOY_SERVICE_ACCOUNT`, `PHALANX_DEPLOY_PROJECT`, `PHALANX_DEPLOY_REGION`,

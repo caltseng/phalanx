@@ -229,19 +229,6 @@ jobs:
           gcloud run services update-traffic "$SERVICE" --project "$PROJECT" --region "$REGION"
           --remove-tags "$TAG" --quiet
 
-      # A refused run deletes its never-promoted revision so they don't accumulate.
-      # Cloud Run refuses to delete a revision that serves traffic.
-      - name: Delete the unpromoted revision
-        if: >-
-          always() && steps.deploy.outputs.revision != ''
-          && steps.deploy.outputs.revision != steps.before.outputs.revision
-          && steps.promote.outcome != 'success'
-        env:
-          REVISION: ${{ steps.deploy.outputs.revision }}
-        run: |
-          gcloud run revisions delete "$REVISION" --project "$PROJECT" --region "$REGION" --quiet \
-            || echo "::warning::Could not delete unpromoted revision $REVISION; delete it manually"
-
       - name: Discard the probe credential
         if: always()
         run: rm -f "$RUNNER_TEMP/probe-token"

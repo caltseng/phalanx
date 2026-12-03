@@ -255,11 +255,6 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn('docker buildx imagetools inspect --raw "$ref"', text)
         self.assertNotIn("RepoDigests", text)
         self.assertEqual(text.count("DIGEST: ${{ steps.image.outputs.digest }}"), 2)
-        cleanup = text.split("- name: Delete the unpromoted revision", 1)[1].split("- name:", 1)[0]
-        self.assertIn("steps.promote.outcome != 'success'", cleanup)
-        self.assertIn("steps.deploy.outputs.revision != steps.before.outputs.revision", cleanup)
-        self.assertLess(text.index("- name: Remove the candidate tag"),
-                        text.index("- name: Delete the unpromoted revision"))
 
 
 if __name__ == "__main__":
