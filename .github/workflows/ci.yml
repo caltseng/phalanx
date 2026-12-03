@@ -253,7 +253,9 @@ jobs:
 
   browser-fixtures:
     name: Browser fixtures
-    runs-on: ubuntu-latest
+    # The fixtures assert layout with the board's system-ui/Segoe UI metrics;
+    # Linux runners fall back to wider fonts and fail width checks.
+    runs-on: windows-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -261,7 +263,7 @@ jobs:
           persist-credentials: false
 
       - name: Run operator browser fixtures in headless Chrome
-        run: python3 tests/browser_fixtures.py
+        run: python tests/browser_fixtures.py
 
   workflow-lint:
     name: Workflow lint
