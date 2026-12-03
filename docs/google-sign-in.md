@@ -14,13 +14,11 @@ form stays available as a fallback.
 3. Store the client secret and a new random session secret (at least 32 URL-safe characters,
    for example `python -c "import secrets; print(secrets.token_urlsafe(48))"`) in Secret
    Manager, and grant the Cloud Run runtime account `roles/secretmanager.secretAccessor` on both.
-4. Configure the service. For the Cloud Run [deploy pipeline](deployment.md#automatic-cloud-run-deployment),
-   set the [declared Google sign-in variables](deployment.md#declared-google-sign-in-settings)
-   (at least `PHALANX_DEPLOY_GOOGLE_CLIENT_ID` and `PHALANX_DEPLOY_GOOGLE_ALLOWED_EMAILS`;
-   the secrets above default to `phalanx-google-client-secret` and `phalanx-session-secret`)
-   and the next deploy applies them. Never put the secret values in GitHub. Without the
-   pipeline, or to configure it once by hand while those variables stay unset (the pipeline
-   refuses other configuration drift in its own deploys and keeps what the service has):
+4. Configure the service. With the Cloud Run [deploy pipeline](deployment.md#automatic-cloud-run-deployment),
+   set the [pipeline variables](#deploy-pipeline-settings) and the next deploy applies them;
+   never put the secret values in GitHub. Otherwise, or while those variables stay unset
+   (the pipeline then refuses configuration drift in its own deploys and keeps what the
+   service has), configure it once by hand:
 
    ```powershell
    gcloud run services update <service> --region <region> `
@@ -41,3 +39,25 @@ ends all sessions. Sessions last 12 hours. The ID token comes directly from Goog
 endpoint over TLS, which OpenID Connect Core 3.1.3.7 accepts in place of signature checks;
 issuer, audience, expiry, nonce and `email_verified` are validated. To disable Google
 sign-in, unset the pipeline variables (if used), then remove all five settings from the service.
+
+## Deploy pipeline settings
+
+The [deploy pipeline](deployment.md#automatic-cloud-run-deployment) manages these settings
+when repository variables declare them. With all of them unset it leaves whatever the
+service has, as before.
+
+| Variable | Server setting |
+| --- | --- |
+| `PHALANX_DEPLOY_GOOGLE_CLIENT_ID` (required) | `PHALANX_GOOGLE_CLIENT_ID` |
+| `PHALANX_DEPLOY_GOOGLE_ALLOWED_EMAILS` (required, comma-separated) | `PHALANX_GOOGLE_ALLOWED_EMAILS` |
+| `PHALANX_DEPLOY_GOOGLE_REDIRECT_URL` (default: the service URL plus `/operator/auth/google/callback`) | `PHALANX_GOOGLE_REDIRECT_URL` |
+| `PHALANX_DEPLOY_GOOGLE_CLIENT_SECRET_NAME` (default `phalanx-google-client-secret`) | `PHALANX_GOOGLE_CLIENT_SECRET` from that Secret Manager secret, version `latest` |
+| `PHALANX_DEPLOY_SESSION_SECRET_NAME` (default `phalanx-session-secret`) | `PHALANX_SESSION_SECRET` from that Secret Manager secret, version `latest` |
+
+Setting any of them without both required variables, an invalid email list, a non-https
+redirect or a secret-name variable that is not a Secret Manager name stops the deploy
+before it builds. Values go to `--update-env-vars` and secrets to `--update-secrets`
+references, so secret values never reach GitHub. The configuration check then requires
+the new revision to equal the previous one with exactly these five settings applied; any
+other difference is still refused. Unsetting the variables stops managing sign-in; the
+service keeps its last settings until an operator removes them.

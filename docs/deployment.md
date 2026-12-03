@@ -75,7 +75,7 @@ superseded by a serving descendant are skipped. Each deploy:
 4. Takes an on-demand Cloud SQL backup and requires `SUCCESSFUL`. These backups persist
    until an operator deletes them.
 5. Deploys a revision pinned to the digest with no traffic and a `deploy-candidate` tag,
-   applying only the [declared Google sign-in settings](#declared-google-sign-in-settings),
+   applies only [declared Google sign-in](google-sign-in.md#deploy-pipeline-settings) settings
    and refuses any other change to its settings, secrets, account or scaling.
 6. Checks `/health`, a 401 for unauthenticated owner status and, when configured, a
    non-owner Secret Manager credential that must read `/v1/flags` and get 403 for owner status.
@@ -90,27 +90,6 @@ Repository variables configure it: `PHALANX_DEPLOY_WIF_PROVIDER`,
 two the workflow skips. The deploy account needs Cloud Run deploy and traffic rights,
 act-as on the runtime account, Artifact Registry write, Cloud SQL backup creation and
 access to the probe secret only.
-
-### Declared Google sign-in settings
-
-The pipeline manages [Google sign-in for Scribe](google-sign-in.md) when repository
-variables declare it. With all of them unset it leaves whatever the service has, as before.
-
-| Variable | Server setting |
-| --- | --- |
-| `PHALANX_DEPLOY_GOOGLE_CLIENT_ID` (required) | `PHALANX_GOOGLE_CLIENT_ID` |
-| `PHALANX_DEPLOY_GOOGLE_ALLOWED_EMAILS` (required, comma-separated) | `PHALANX_GOOGLE_ALLOWED_EMAILS` |
-| `PHALANX_DEPLOY_GOOGLE_REDIRECT_URL` (default: the service URL plus `/operator/auth/google/callback`) | `PHALANX_GOOGLE_REDIRECT_URL` |
-| `PHALANX_DEPLOY_GOOGLE_CLIENT_SECRET_NAME` (default `phalanx-google-client-secret`) | `PHALANX_GOOGLE_CLIENT_SECRET` from that Secret Manager secret, version `latest` |
-| `PHALANX_DEPLOY_SESSION_SECRET_NAME` (default `phalanx-session-secret`) | `PHALANX_SESSION_SECRET` from that Secret Manager secret, version `latest` |
-
-Setting any of them without both required variables, an invalid email list, a non-https
-redirect or a secret-name variable that is not a Secret Manager name stops the deploy
-before it builds. The values are passed as `--update-env-vars` and the secrets as
-`--update-secrets` references, so secret values never reach GitHub. The configuration
-check then requires the new revision to equal the previous one with exactly these five
-settings applied; any other difference is still refused. To stop managing sign-in, unset
-the variables; the service keeps its last settings until an operator removes them.
 
 **Pause** by setting `PHALANX_DEPLOY_PAUSED` to `true` or disabling the workflow; later
 runs then skip. **Roll back** by pausing, then
