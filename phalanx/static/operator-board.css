@@ -45,11 +45,12 @@ body { margin: 0; }
 .faint { color: var(--faint); }
 .pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 
-.phalanx-board button, #operator-report button {
+.phalanx-board button, #operator-report button, .phalanx-board a.button {
   font: inherit; color: var(--ink); background: var(--surface);
   border: 1px solid var(--line-strong); border-radius: 6px; padding: .2rem .6rem; cursor: pointer;
 }
-.phalanx-board button:hover:not(:disabled) { background: var(--hover); }
+.phalanx-board a.button { display: inline-flex; align-items: center; min-height: 44px; box-sizing: border-box; text-decoration: none; }
+.phalanx-board button:hover:not(:disabled), .phalanx-board a.button:hover { background: var(--hover); }
 .phalanx-board button.ghost { border-color: transparent; background: transparent; color: var(--muted); }
 .phalanx-board button.ghost:hover { color: var(--ink); background: var(--hover); }
 .phalanx-board button.link { border: 0; background: none; padding: 0; color: var(--run); }

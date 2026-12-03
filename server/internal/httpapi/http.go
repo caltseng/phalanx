@@ -25,6 +25,7 @@ type Handler struct {
 	Home            *string
 	LocalBoard      bool
 	AssetsDirectory string
+	Google          *GoogleSignIn   // nil disables browser Google sign-in
 	Operations      context.Context // nil preserves the local unbounded drain
 	Admission       context.Context
 	dispatch        func() // test-only barrier at mutation dispatch, never wire/config input

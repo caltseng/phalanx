@@ -15,6 +15,10 @@ GET /health
 GET /operator/
 GET /operator/queue
 GET /operator/history
+GET /operator/auth/session
+GET /operator/auth/google/start
+GET /operator/auth/google/callback
+POST /operator/auth/signout
 GET /operator/items/{itemID}
 GET /operator/executions/{executionID}
 GET /operator/assets/app.js

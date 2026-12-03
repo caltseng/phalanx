@@ -10,12 +10,14 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -38,6 +40,59 @@ type configuration struct {
 	storage, postgresDSN                  string
 	pgMaxConnections                      int
 	container                             bool
+	google                                *httpapi.GoogleSignIn
+}
+
+var googleSettings = []string{"PHALANX_GOOGLE_CLIENT_ID", "PHALANX_GOOGLE_CLIENT_SECRET",
+	"PHALANX_GOOGLE_REDIRECT_URL", "PHALANX_GOOGLE_ALLOWED_EMAILS", "PHALANX_SESSION_SECRET"}
+
+// configureGoogle enables Scribe Google sign-in only when every setting is present.
+func configureGoogle(getenv func(string) string, validToken *regexp.Regexp, tokens ...string) (*httpapi.GoogleSignIn, error) {
+	present := 0
+	for _, name := range googleSettings {
+		if getenv(name) != "" {
+			present++
+		}
+	}
+	if present == 0 {
+		return nil, nil
+	}
+	if present != len(googleSettings) {
+		return nil, errors.New("Google sign-in requires all of " + strings.Join(googleSettings, ", "))
+	}
+	redirect, err := url.Parse(getenv("PHALANX_GOOGLE_REDIRECT_URL"))
+	loopback := err == nil && redirect.Scheme == "http" && (redirect.Hostname() == "localhost" ||
+		net.ParseIP(redirect.Hostname()) != nil && net.ParseIP(redirect.Hostname()).IsLoopback())
+	if err != nil || (redirect.Scheme != "https" && !loopback) || redirect.Host == "" ||
+		redirect.Path != "/operator/auth/google/callback" || redirect.RawQuery != "" || redirect.Fragment != "" || redirect.User != nil {
+		return nil, errors.New("PHALANX_GOOGLE_REDIRECT_URL must be an https (or loopback http) URL ending in /operator/auth/google/callback")
+	}
+	secret := getenv("PHALANX_SESSION_SECRET")
+	if !validToken.MatchString(secret) {
+		return nil, errors.New("PHALANX_SESSION_SECRET requires at least 32 URL-safe characters")
+	}
+	for _, token := range tokens {
+		if secret == token {
+			return nil, errors.New("PHALANX_SESSION_SECRET must differ from the owner and runner tokens")
+		}
+	}
+	allowed := map[string]bool{}
+	for _, raw := range strings.Split(getenv("PHALANX_GOOGLE_ALLOWED_EMAILS"), ",") {
+		email := strings.ToLower(strings.TrimSpace(raw))
+		if email == "" {
+			continue
+		}
+		if local, domain, found := strings.Cut(email, "@"); !found || local == "" || domain == "" || strings.ContainsAny(email, " \t\n") {
+			return nil, errors.New("PHALANX_GOOGLE_ALLOWED_EMAILS must be comma-separated email addresses")
+		}
+		allowed[email] = true
+	}
+	if len(allowed) == 0 {
+		return nil, errors.New("PHALANX_GOOGLE_ALLOWED_EMAILS must name at least one email address")
+	}
+	return &httpapi.GoogleSignIn{ClientID: getenv("PHALANX_GOOGLE_CLIENT_ID"),
+		ClientSecret: getenv("PHALANX_GOOGLE_CLIENT_SECRET"), RedirectURL: redirect.String(),
+		Allowed: allowed, SessionSecret: []byte(secret)}, nil
 }
 
 func configure(host string, port int, assets string, lookup func(string) (string, bool)) (configuration, error) {
@@ -114,6 +169,10 @@ func configure(host string, port int, assets string, lookup func(string) (string
 	}
 	if config.owner == config.runner {
 		return config, errors.New("Owner and runner tokens must be distinct")
+	}
+	var googleErr error
+	if config.google, googleErr = configureGoogle(getenv, validToken, config.owner, config.runner); googleErr != nil {
+		return config, googleErr
 	}
 	switch getenv("PHALANX_LOCAL_BOARD") {
 	case "", "0":
@@ -232,7 +291,7 @@ func serve(ctx context.Context, config configuration) (result error) {
 		return err
 	}
 	handler := &httpapi.Handler{App: app, Owner: config.owner, Runner: config.runner,
-		Logger: slog.Default(), Home: config.home, LocalBoard: config.localBoard, AssetsDirectory: config.assets}
+		Logger: slog.Default(), Home: config.home, LocalBoard: config.localBoard, AssetsDirectory: config.assets, Google: config.google}
 	server := &http.Server{
 		Handler:           httpapi.ProxyHeaders(handler, config.forwardedAllowIPs),
 		ReadHeaderTimeout: 10 * time.Second,

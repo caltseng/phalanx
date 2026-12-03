@@ -54,6 +54,9 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, q *requestSt
 	var err error
 	if q.route.policy.localAuthority() && h.localBoardAuthority(r) {
 		q.role = "local"
+	} else if _, bearer := r.Header["Authorization"]; !bearer && h.Google.sessionEmail(r) != "" {
+		// A Google browser session acts as the owner; any Authorization header keeps machine auth.
+		q.role, q.session = "owner", true
 	} else {
 		q.role, q.writerID, err = h.authenticate(q.ctx, r, q.route.itemID, q.route.executionID)
 	}
@@ -84,6 +87,9 @@ func (q *requestState) refusal(r *http.Request) string {
 	}
 	if message := q.route.policy.refusal(q.role); message != "" {
 		return message
+	}
+	if q.session && r.Method != "GET" && r.Method != "HEAD" && !strictSameOrigin(r) {
+		return "Browser session writes require a same-origin request"
 	}
 	if (origin == browserOrigin || origin == browserAndLocalOrigin) && !sameOrigin(r) {
 		return "Browser writes require a same-origin request"

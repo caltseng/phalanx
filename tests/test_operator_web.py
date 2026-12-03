@@ -109,6 +109,34 @@ source.write('/operator/api/dispatch/settings', {}).then(response => {
             "credentials": "omit", "auth": True, "blocked": [None, False, False],
         })
 
+    def test_google_session_client_sends_cookie_without_bearer_and_ends_on_rejection(self):
+        script = r"""
+globalThis.window = globalThis; globalThis.document = {};
+const vm = require('vm'), fs = require('fs');
+for (const f of process.argv.slice(1)) vm.runInThisContext(fs.readFileSync(f, 'utf8'));
+const sent = [];
+const statuses = [200, 401];
+globalThis.fetch = async (path, options) => {
+  sent.push(options); const status = statuses.shift();
+  return { status, ok: status === 200, headers: new Map([['content-type', 'application/json']]),
+           json: async () => ({ role: 'owner' }) };
+};
+let rejected = 0;
+const source = window.PhalanxOperatorHttp.client(null, { session: true, rejected() { rejected++; } });
+source.read('/v1/owner/status', undefined).then(first => source.read('/v1/flags', undefined).catch(e => {
+  console.log(JSON.stringify({ first, error: e.message, rejected,
+    credentials: sent.map(o => o.credentials), bearer: sent.some(o => 'Authorization' in o.headers) }));
+}));
+"""
+        output = subprocess.run(
+            ["node", "-e", script, str(STATIC / "operator-helpers.js"), str(STATIC / "operator-http.js")],
+            capture_output=True, text=True, check=True, timeout=REQUEST_TIMEOUT,
+        ).stdout
+        self.assertEqual(json.loads(output), {
+            "first": {"role": "owner"}, "error": "The server rejected the Google session.", "rejected": 1,
+            "credentials": ["same-origin", "same-origin"], "bearer": False,
+        })
+
 
 class OperatorWebTest(ServerFixture, unittest.TestCase):
 

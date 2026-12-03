@@ -3,8 +3,11 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/caltseng/phalanx/server/internal/httpapi"
 )
 
 func TestConfigurationPreservesExplicitSettingsAndRefusesUnsafeStartup(t *testing.T) {
@@ -47,5 +50,55 @@ func TestConfigurationPreservesExplicitSettingsAndRefusesUnsafeStartup(t *testin
 	}
 	if _, err := configure("127.0.0.1", 8765, t.TempDir(), func(key string) (string, bool) { value, ok := env[key]; return value, ok }); err == nil {
 		t.Fatal("Missing packaged Scribe accepted")
+	}
+}
+
+func TestGoogleSignInIsOptionalAndValidated(t *testing.T) {
+	valid := map[string]string{"PHALANX_GOOGLE_CLIENT_ID": "client.apps.googleusercontent.com",
+		"PHALANX_GOOGLE_CLIENT_SECRET":  "client-secret",
+		"PHALANX_GOOGLE_REDIRECT_URL":   "https://phalanx.example/operator/auth/google/callback",
+		"PHALANX_GOOGLE_ALLOWED_EMAILS": " Owner@Example.com, second@example.com ,",
+		"PHALANX_SESSION_SECRET":        strings.Repeat("s", 32)}
+	owner, runner := strings.Repeat("o", 32), strings.Repeat("r", 32)
+	token := regexp.MustCompile(`^[A-Za-z0-9_-]{32,}$`)
+	run := func(values map[string]string) (*httpapi.GoogleSignIn, error) {
+		return configureGoogle(func(key string) string { return values[key] }, token, owner, runner)
+	}
+	if google, err := run(map[string]string{}); google != nil || err != nil {
+		t.Fatalf("Unconfigured sign-in enabled: %v %v", google, err)
+	}
+	google, err := run(valid)
+	if err != nil || !google.Allowed["owner@example.com"] || !google.Allowed["second@example.com"] || len(google.Allowed) != 2 ||
+		google.RedirectURL != valid["PHALANX_GOOGLE_REDIRECT_URL"] {
+		t.Fatalf("Valid sign-in refused or changed: %+v %v", google, err)
+	}
+	loopback := map[string]string{}
+	for key, value := range valid {
+		loopback[key] = value
+	}
+	loopback["PHALANX_GOOGLE_REDIRECT_URL"] = "http://127.0.0.1:8765/operator/auth/google/callback"
+	if _, err := run(loopback); err != nil {
+		t.Fatalf("Loopback redirect refused: %v", err)
+	}
+	for _, test := range []struct{ key, value string }{
+		{"PHALANX_GOOGLE_CLIENT_SECRET", ""},
+		{"PHALANX_GOOGLE_REDIRECT_URL", "http://phalanx.example/operator/auth/google/callback"},
+		{"PHALANX_GOOGLE_REDIRECT_URL", "https://phalanx.example/elsewhere"},
+		{"PHALANX_GOOGLE_REDIRECT_URL", "https://phalanx.example/operator/auth/google/callback?next=x"},
+		{"PHALANX_GOOGLE_ALLOWED_EMAILS", ","},
+		{"PHALANX_GOOGLE_ALLOWED_EMAILS", "owner"},
+		{"PHALANX_SESSION_SECRET", "short"},
+		{"PHALANX_SESSION_SECRET", owner},
+	} {
+		t.Run(test.key+"="+test.value, func(t *testing.T) {
+			values := map[string]string{}
+			for key, value := range valid {
+				values[key] = value
+			}
+			values[test.key] = test.value
+			if google, err := run(values); err == nil {
+				t.Fatalf("Unsafe sign-in settings accepted: %+v", google)
+			}
+		})
 	}
 }

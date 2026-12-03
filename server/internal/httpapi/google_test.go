@@ -1,0 +1,284 @@
+package httpapi
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+)
+
+type googleFixture struct {
+	t        *testing.T
+	handler  *Handler
+	google   *GoogleSignIn
+	claims   map[string]any
+	exchange url.Values
+	calls    int
+	now      time.Time
+}
+
+func newGoogleFixture(t *testing.T) *googleFixture {
+	f := &googleFixture{t: t, now: time.Unix(1_800_000_000, 0)}
+	token := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.calls++
+		r.ParseForm()
+		f.exchange = r.PostForm
+		encode := func(value any) string {
+			data, _ := json.Marshal(value)
+			return base64.RawURLEncoding.EncodeToString(data)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"access_token": "unused",
+			"id_token": encode(map[string]any{"alg": "RS256"}) + "." + encode(f.claims) + ".c2lnbmF0dXJl"})
+	}))
+	t.Cleanup(token.Close)
+	f.google = &GoogleSignIn{ClientID: "client.apps.googleusercontent.com", ClientSecret: "client-secret",
+		RedirectURL: "https://phalanx.example/operator/auth/google/callback",
+		Allowed:     map[string]bool{"owner@example.com": true}, SessionSecret: []byte(strings.Repeat("s", 32)),
+		AuthURL: "https://accounts.example/auth", TokenURL: token.URL, Client: token.Client(),
+		Now: func() time.Time { return f.now }}
+	f.handler = &Handler{Owner: strings.Repeat("o", 32), Runner: strings.Repeat("r", 32), Google: f.google}
+	return f
+}
+
+func (f *googleFixture) serve(method, path string, cookies []*http.Cookie, headers map[string]string) *httptest.ResponseRecorder {
+	request := httptest.NewRequest(method, "https://phalanx.example"+path, nil)
+	for _, cookie := range cookies {
+		request.AddCookie(cookie)
+	}
+	for name, value := range headers {
+		request.Header.Set(name, value)
+	}
+	response := httptest.NewRecorder()
+	f.handler.ServeHTTP(response, request)
+	return response
+}
+
+func cookieNamed(response *httptest.ResponseRecorder, name string) *http.Cookie {
+	for _, cookie := range response.Result().Cookies() {
+		if cookie.Name == name {
+			return cookie
+		}
+	}
+	return nil
+}
+
+// start begins sign-in and returns the sign-in cookie and Google authorization query.
+func (f *googleFixture) start() (*http.Cookie, url.Values) {
+	response := f.serve("GET", "/operator/auth/google/start", nil, nil)
+	if response.Code != http.StatusFound {
+		f.t.Fatalf("start status %d", response.Code)
+	}
+	cookie := cookieNamed(response, signInCookie)
+	if cookie == nil || !cookie.HttpOnly || !cookie.Secure || cookie.SameSite != http.SameSiteLaxMode || cookie.Path != "/" {
+		f.t.Fatalf("unsafe sign-in cookie %+v", cookie)
+	}
+	location, _ := url.Parse(response.Header().Get("Location"))
+	query := location.Query()
+	f.claims = map[string]any{"iss": "https://accounts.google.com", "aud": f.google.ClientID,
+		"exp": f.now.Add(time.Hour).Unix(), "nonce": query.Get("nonce"), "email": "Owner@Example.com", "email_verified": true}
+	return cookie, query
+}
+
+func (f *googleFixture) callback(cookie *http.Cookie, query string) (*httptest.ResponseRecorder, string) {
+	var cookies []*http.Cookie
+	if cookie != nil {
+		cookies = append(cookies, cookie)
+	}
+	response := f.serve("GET", "/operator/auth/google/callback?"+query, cookies, nil)
+	location := response.Header().Get("Location")
+	if response.Code != http.StatusFound || !strings.HasPrefix(location, "/operator/?signin=") {
+		f.t.Fatalf("callback status %d location %q", response.Code, location)
+	}
+	return response, strings.TrimPrefix(location, "/operator/?signin=")
+}
+
+func (f *googleFixture) signIn() *http.Cookie {
+	cookie, query := f.start()
+	response, outcome := f.callback(cookie, url.Values{"state": {query.Get("state")}, "code": {"code"}}.Encode())
+	session := cookieNamed(response, sessionCookie)
+	if outcome != "ok" || session == nil {
+		f.t.Fatalf("sign-in outcome %q", outcome)
+	}
+	return session
+}
+
+func TestGoogleSignInIssuesSecureOwnerSession(t *testing.T) {
+	f := newGoogleFixture(t)
+	cookie, query := f.start()
+	for name, want := range map[string]string{"client_id": f.google.ClientID, "redirect_uri": f.google.RedirectURL,
+		"response_type": "code", "scope": "openid email", "code_challenge_method": "S256"} {
+		if query.Get(name) != want {
+			t.Errorf("%s = %q, want %q", name, query.Get(name), want)
+		}
+	}
+	if query.Get("state") == "" || query.Get("nonce") == "" || query.Get("state") == query.Get("nonce") {
+		t.Fatalf("state/nonce not independent random values: %v", query)
+	}
+	response, outcome := f.callback(cookie, url.Values{"state": {query.Get("state")}, "code": {"the-code"}}.Encode())
+	if outcome != "ok" {
+		t.Fatalf("outcome %q", outcome)
+	}
+	challenge := sha256.Sum256([]byte(f.exchange.Get("code_verifier")))
+	if f.exchange.Get("code") != "the-code" || f.exchange.Get("client_secret") != "client-secret" ||
+		f.exchange.Get("redirect_uri") != f.google.RedirectURL ||
+		base64.RawURLEncoding.EncodeToString(challenge[:]) != query.Get("code_challenge") {
+		t.Fatalf("token exchange did not prove PKCE or client: %v", f.exchange)
+	}
+	session := cookieNamed(response, sessionCookie)
+	if session == nil || !session.HttpOnly || !session.Secure || session.SameSite != http.SameSiteStrictMode ||
+		session.Path != "/" || session.MaxAge != int(sessionLifetime/time.Second) {
+		t.Fatalf("unsafe session cookie %+v", session)
+	}
+	if cleared := cookieNamed(response, signInCookie); cleared == nil || cleared.MaxAge >= 0 {
+		t.Fatalf("sign-in cookie not cleared: %+v", cleared)
+	}
+	state := f.serve("GET", "/operator/auth/session", []*http.Cookie{session}, nil)
+	if state.Body.String() != `{"email":"owner@example.com","google":true}` || state.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("session state %s", state.Body)
+	}
+	owner := f.serve("GET", "/v1/owner/status", []*http.Cookie{session}, nil)
+	if owner.Code != 200 || owner.Body.String() != `{"role":"owner"}` {
+		t.Fatalf("session owner status %d %s", owner.Code, owner.Body)
+	}
+}
+
+func TestGoogleSignInRefusesUnlistedAndInvalidCallbacks(t *testing.T) {
+	tests := []struct {
+		name, want string
+		change     func(f *googleFixture, cookie **http.Cookie, query url.Values)
+	}{
+		{"unlisted account", "refused", func(f *googleFixture, _ **http.Cookie, _ url.Values) { f.claims["email"] = "other@example.com" }},
+		{"state mismatch", "expired", func(_ *googleFixture, _ **http.Cookie, query url.Values) { query.Set("state", "forged") }},
+		{"missing sign-in cookie", "expired", func(_ *googleFixture, cookie **http.Cookie, _ url.Values) { *cookie = nil }},
+		{"tampered sign-in cookie", "expired", func(_ *googleFixture, cookie **http.Cookie, _ url.Values) {
+			(*cookie).Value = "x" + (*cookie).Value
+		}},
+		{"expired sign-in", "expired", func(f *googleFixture, _ **http.Cookie, _ url.Values) { f.now = f.now.Add(signInLifetime) }},
+		{"provider error", "cancelled", func(_ *googleFixture, _ **http.Cookie, query url.Values) {
+			query.Del("code")
+			query.Set("error", "access_denied")
+		}},
+		{"nonce mismatch", "failed", func(f *googleFixture, _ **http.Cookie, _ url.Values) { f.claims["nonce"] = "replayed" }},
+		{"wrong audience", "failed", func(f *googleFixture, _ **http.Cookie, _ url.Values) { f.claims["aud"] = "other-client" }},
+		{"wrong issuer", "failed", func(f *googleFixture, _ **http.Cookie, _ url.Values) { f.claims["iss"] = "https://evil.example" }},
+		{"expired token", "failed", func(f *googleFixture, _ **http.Cookie, _ url.Values) { f.claims["exp"] = f.now.Unix() }},
+		{"unverified email", "failed", func(f *googleFixture, _ **http.Cookie, _ url.Values) { f.claims["email_verified"] = false }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newGoogleFixture(t)
+			cookie, authorization := f.start()
+			query := url.Values{"state": {authorization.Get("state")}, "code": {"code"}}
+			tt.change(f, &cookie, query)
+			response, outcome := f.callback(cookie, query.Encode())
+			if outcome != tt.want {
+				t.Fatalf("outcome %q, want %q", outcome, tt.want)
+			}
+			if session := cookieNamed(response, sessionCookie); session != nil {
+				t.Fatalf("refused sign-in issued a session: %+v", session)
+			}
+			if tt.want == "expired" && f.calls != 0 {
+				t.Fatal("token endpoint called without a validated state")
+			}
+		})
+	}
+}
+
+func TestGoogleSessionValidationAndBearerPrecedence(t *testing.T) {
+	f := newGoogleFixture(t)
+	session := f.signIn()
+	status := func(cookie *http.Cookie, headers map[string]string) int {
+		var cookies []*http.Cookie
+		if cookie != nil {
+			cookies = append(cookies, cookie)
+		}
+		return f.serve("GET", "/v1/owner/status", cookies, headers).Code
+	}
+	if code := status(nil, nil); code != 401 {
+		t.Fatalf("no session: %d", code)
+	}
+	// Any Authorization header keeps machine authentication; the cookie never upgrades it.
+	if code := status(session, map[string]string{"Authorization": "Bearer " + f.handler.Runner}); code != 403 {
+		t.Fatalf("runner bearer with owner session: %d", code)
+	}
+	if code := status(session, map[string]string{"Authorization": "Basic x"}); code != 401 {
+		t.Fatalf("malformed Authorization with owner session: %d", code)
+	}
+	tampered := *session
+	tampered.Value = strings.Replace(session.Value, ".", "A.", 1)
+	if code := status(&tampered, nil); code != 401 {
+		t.Fatalf("tampered session: %d", code)
+	}
+	other := *f.google
+	other.SessionSecret = []byte(strings.Repeat("t", 32))
+	f.handler.Google = &other
+	if code := status(session, nil); code != 401 {
+		t.Fatalf("rotated secret kept session: %d", code)
+	}
+	f.handler.Google = f.google
+	f.google.Allowed = map[string]bool{"second@example.com": true}
+	if code := status(session, nil); code != 401 {
+		t.Fatalf("removed allowlist entry kept session: %d", code)
+	}
+	f.google.Allowed = map[string]bool{"owner@example.com": true}
+	f.now = f.now.Add(sessionLifetime)
+	if code := status(session, nil); code != 401 {
+		t.Fatalf("expired session: %d", code)
+	}
+	f.handler.Google = nil
+	f.now = f.now.Add(-sessionLifetime)
+	if code := status(session, nil); code != 401 {
+		t.Fatalf("disabled sign-in kept session: %d", code)
+	}
+	for _, path := range []string{"/operator/auth/google/start", "/operator/auth/google/callback"} {
+		if code := f.serve("GET", path, nil, nil).Code; code != 404 {
+			t.Fatalf("%s while disabled: %d", path, code)
+		}
+	}
+	if body := f.serve("GET", "/operator/auth/session", nil, nil).Body.String(); body != `{"email":null,"google":false}` {
+		t.Fatalf("disabled session state %s", body)
+	}
+}
+
+func TestGoogleSessionWritesAndSignOutRequireSameOrigin(t *testing.T) {
+	target, _ := match("/v1/items/"+strings.Repeat("a", 32)+"/executions/"+strings.Repeat("a", 32)+"/cancel", "POST")
+	for _, tt := range []struct {
+		origin, site, want string
+	}{
+		{"", "", "Browser session writes require a same-origin request"},
+		{"https://evil.example", "", "Browser session writes require a same-origin request"},
+		{"https://phalanx.example", "cross-site", "Browser session writes require a same-origin request"},
+		{"https://phalanx.example", "same-origin", ""},
+	} {
+		request := httptest.NewRequest("POST", "https://phalanx.example/v1/items", nil)
+		if tt.origin != "" {
+			request.Header.Set("Origin", tt.origin)
+		}
+		if tt.site != "" {
+			request.Header.Set("Sec-Fetch-Site", tt.site)
+		}
+		q := requestState{route: target, role: "owner", session: true}
+		if got := q.refusal(request); got != tt.want {
+			t.Errorf("origin %q site %q: refusal %q, want %q", tt.origin, tt.site, got, tt.want)
+		}
+		q.session = false
+		if got := q.refusal(request); got != "" {
+			t.Errorf("bearer owner write refused: %q", got)
+		}
+	}
+	f := newGoogleFixture(t)
+	session := f.signIn()
+	if code := f.serve("POST", "/operator/auth/signout", []*http.Cookie{session}, map[string]string{"Origin": "https://evil.example"}).Code; code != 403 {
+		t.Fatalf("cross-site sign-out: %d", code)
+	}
+	response := f.serve("POST", "/operator/auth/signout", []*http.Cookie{session}, map[string]string{"Origin": "https://phalanx.example"})
+	if cleared := cookieNamed(response, sessionCookie); response.Code != 204 || cleared == nil || cleared.MaxAge >= 0 || !cleared.Secure || !cleared.HttpOnly {
+		t.Fatalf("sign-out %d cookie %+v", response.Code, cleared)
+	}
+}

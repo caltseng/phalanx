@@ -35,6 +35,7 @@ type requestState struct {
 	key            *string
 	bodyPresent    bool
 	role, writerID string
+	session        bool // owner role from a Google browser session cookie
 	pathIssues     []contract.Issue
 	pathNumber     json.Number
 }
@@ -66,6 +67,10 @@ var routes = []routeSpec{
 	{"/operator/", "GET", "operatorShell", public, noOrigin, false, (*Handler).serveOperatorShell},
 	{"/operator/queue", "GET", "operatorShell", public, noOrigin, false, (*Handler).serveOperatorShell},
 	{"/operator/history", "GET", "operatorShell", public, noOrigin, false, (*Handler).serveOperatorShell},
+	{"/operator/auth/session", "GET", "signInState", public, noOrigin, false, (*Handler).serveSignInState},
+	{"/operator/auth/google/start", "GET", "googleStart", public, noOrigin, false, (*Handler).serveGoogleStart},
+	{"/operator/auth/google/callback", "GET", "googleCallback", public, noOrigin, false, (*Handler).serveGoogleCallback},
+	{"/operator/auth/signout", "POST", "signOut", public, noOrigin, false, (*Handler).serveSignOut},
 	{"/openapi.json", "GET", "documentation", public, noOrigin, false, (*Handler).serveDocumentationRoute},
 	{"/openapi.json", "HEAD", "documentation", public, noOrigin, false, (*Handler).serveDocumentationRoute},
 	{"/docs", "GET", "documentation", public, noOrigin, false, (*Handler).serveDocumentationRoute},
