@@ -282,3 +282,44 @@ func TestGoogleSessionWritesAndSignOutRequireSameOrigin(t *testing.T) {
 		t.Fatalf("sign-out %d cookie %+v", response.Code, cleared)
 	}
 }
+
+// Cloud Run terminates TLS and forwards plain HTTP; without trusted proxy headers the
+// server sees http while the browser Origin is the configured https public origin.
+func TestGoogleSessionAcceptsConfiguredPublicOriginBehindProxy(t *testing.T) {
+	f := newGoogleFixture(t)
+	session := f.signIn()
+	proxied := func(path, origin string) *http.Request {
+		request := httptest.NewRequest("POST", "http://phalanx.example"+path, nil)
+		request.AddCookie(session)
+		request.Header.Set("Origin", origin)
+		request.Header.Set("Sec-Fetch-Site", "same-origin")
+		request.Header.Set("X-Forwarded-Proto", "https")
+		return request
+	}
+	cancel := "/v1/items/" + strings.Repeat("a", 32) + "/executions/" + strings.Repeat("a", 32) + "/cancel"
+	target, _ := match(cancel, "POST")
+	for origin, allowed := range map[string]bool{"https://phalanx.example": true,
+		"https://evil.example": false, "http://evil.example": false, "https://phalanx.example:8443": false} {
+		q := requestState{route: target}
+		response := httptest.NewRecorder()
+		if got := f.handler.authorize(response, proxied(cancel, origin), &q); got != allowed || !q.session {
+			t.Errorf("session write from %q: authorized %v session %v (%d %s)", origin, got, q.session, response.Code, response.Body)
+		}
+		response = httptest.NewRecorder()
+		f.handler.ServeHTTP(response, proxied("/operator/auth/signout", origin))
+		if want := map[bool]int{true: 204, false: 403}[allowed]; response.Code != want {
+			t.Errorf("sign-out from %q: %d, want %d", origin, response.Code, want)
+		}
+	}
+	f.google.RedirectURL = "https://PHALANX.example:443/operator/auth/google/callback"
+	if got := f.google.publicOrigin(); got != "https://phalanx.example" {
+		t.Errorf("normalized public origin %q", got)
+	}
+	// Without Google sign-in configured there is no public origin to accept.
+	f.handler.Google = nil
+	response := httptest.NewRecorder()
+	f.handler.ServeHTTP(response, proxied("/operator/auth/signout", "https://phalanx.example"))
+	if response.Code != 403 {
+		t.Errorf("unconfigured server accepted proxied https sign-out: %d", response.Code)
+	}
+}

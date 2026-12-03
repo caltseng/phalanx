@@ -35,7 +35,8 @@ type requestState struct {
 	key            *string
 	bodyPresent    bool
 	role, writerID string
-	session        bool // owner role from a Google browser session cookie
+	session        bool   // owner role from a Google browser session cookie
+	publicOrigin   string // operator-configured public origin also accepted as same-origin
 	pathIssues     []contract.Issue
 	pathNumber     json.Number
 }
