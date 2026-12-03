@@ -195,12 +195,13 @@ and never installs, updates the environment or edits the hash; the operator repr
 When `node_modules` is absent, the wrapper creates an untracked junction to the shared
 `node_modules` without replacing existing paths; keep it ignored and out of commits.
 
-### Delegated coordinating-session intake
+### Captain and delegated intake
 
-[`shift prompt intake`](../phalanx/prompts/intake.md) is the canonical policy, including
-sender verification, scope assessment, retries and existing-item reuse. This is a local
-Captain client workflow over the authenticated intake API, not a server role or provenance
-verifier. An authorized operator records a narrow standing delegation in the charter:
+[`shift prompt intake`](../phalanx/prompts/intake.md) is the canonical policy. The live
+Captain files work itself with `phx intake` when the owner asks in its chat or a blocking
+follow-up needs it; no delegation is needed. Relays from other sessions use
+`shift intake`, a local Captain client workflow, not a server role or provenance verifier,
+under a narrow charter delegation:
 
 ```toml
 [[intake_delegations]]
@@ -214,12 +215,11 @@ target_branches = ["main"]
 
 All six fields are required; lists are nonempty, repositories must be in the charter, and
 each canonical `session_ref` must be unique. Bare native UUIDs for a known configured runtime
-are canonicalized as for Captain registration. There are no wildcards or implicit peer trust;
-omission disables delegated intake. Removing an entry revokes it from the next invocation
-without cancelling admitted work.
+are canonicalized as for Captain registration. No wildcards or implicit peer trust.
+Removing an entry revokes it for later invocations without cancelling admitted work.
 
-The current Captain saves an ordinary `/v1/items` payload to a private JSON file and runs,
-with owner **and** runner credentials:
+The Captain saves a private `/v1/items` JSON payload and runs, with owner **and** runner
+credentials:
 
 ```text
 phx shift intake --captain CAPTAIN --source-session SOURCE --request-id REQUEST --file payload.json

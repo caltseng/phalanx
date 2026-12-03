@@ -114,6 +114,12 @@ class DeploymentTest(unittest.TestCase):
             with self.subTest(requirement=requirement):
                 self.assertIn(requirement, notes)
         self.assertIn("merging checked_in PRs under repository rules", charter["allowed_actions"][0])
+        intake = " ".join(charter["allowed_actions"][2].split())
+        for requirement in ("unique current live Captain", "owner-authenticated intake API",
+                            "never writer credentials", "owner asks directly", "blocking follow-up",
+                            "stable idempotency key", "source recorded"):
+            with self.subTest(intake=requirement):
+                self.assertIn(requirement, intake)
         now = shift.datetime.now(shift.UTC)
         captain = {"created_at": now.isoformat(), "wake_count": 1000}
         for count in (4, 5, 6):
