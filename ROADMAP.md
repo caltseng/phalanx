@@ -2,9 +2,10 @@
 
 This is the order of the big steps. Each stage links to the specs that define it and the [implementation plan](IMPLEMENTATION_PLAN.md) rows that deliver it. Decisions are logged in [docs/decisions.md](docs/decisions.md).
 
-**v1 comes first.** No hosting or multi-user work starts until v1 is done, validated,
-polished and running smoothly (decision 51). Decision 57 explicitly allows the local
-dashboard during stage 2; hosting/sign-in remain later work.
+**v1 comes first.** No multi-user work, and no further hosting work beyond the
+2026-12-03 API and Scribe cutover, starts until v1 is done, validated, polished and
+running smoothly (decision 51). Decision 57 explicitly allows the local dashboard
+during stage 2; Google sign-in and PH-20's remaining acceptance remain later work.
 
 The HTTP runtime is Go, with Python clients and offline admin retained
 ([decision 98](docs/decisions.md)). PH-25's full-stack port proposal is retired;

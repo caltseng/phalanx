@@ -25,8 +25,10 @@ native binary on the server host, never to runners
 ([recovery](recovery.md#local-postgresql-offline-recovery)). The
 [local acceptance record](pilots/postgresql-local.md) covers integrated clients,
 two-process concurrency, import and current-state recovery. SQLite ownership
-and supervisor behavior are unchanged. Cloud compatibility has only local
-evidence; hosting and installation cutover require separate authority.
+and supervisor behavior are unchanged. Local container evidence does not validate
+the hosted deployment; production cut over to Cloud Run + Cloud SQL on 2026-12-03,
+operator-managed outside this repository
+([storage and deployment modes](../README.md#storage-and-deployment-modes)).
 The finished conversion plan is [archived](archive/README.md).
 
 The [native Go server](../server/README.md) implements the public
