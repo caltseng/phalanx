@@ -339,7 +339,7 @@ alone authorizes replacement.
 
 ## Scribe Google sign-in
 
-When [configured](deployment.md#google-sign-in-for-scribe), a Google browser session acts
+When [configured](google-sign-in.md), a Google browser session acts
 as the owner for requests that carry **no** `Authorization` header; any bearer header,
 valid or not, is authenticated exactly as before. Non-GET/HEAD requests authenticated by
 the session additionally require an `Origin` naming the server and no cross-site

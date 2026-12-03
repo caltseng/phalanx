@@ -158,7 +158,7 @@ because Scribe's CSP forbids inline/external script and it renders server conten
 text nodes with http(s)-only links. Remember the token only on a trusted device; anyone
 with access to that browser profile can read it.
 
-When the server configures [Google sign-in](docs/deployment.md#google-sign-in-for-scribe),
+When the server configures [Google sign-in](docs/google-sign-in.md),
 the connect form also offers **Sign in with Google**. Only the configured verified owner
 email addresses are accepted; other accounts return to the form with a refusal. A
 successful sign-in sets a 12-hour HttpOnly, Secure, SameSite=Strict session cookie that
