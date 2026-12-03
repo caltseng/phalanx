@@ -29,6 +29,14 @@ Capacity transitions are fenced by writer identity/allocation revision, not leas
 The CLI records a publication handoff revision; a superseding head surfaces `head_drift`.
 See [the state machine](../STATE_MACHINE.md) for server predicates.
 
+A writer credential stops authenticating once its writer ends or its execution closes.
+The first HTTP 401, or a result response showing a closed execution, makes the CLI record
+`phalanx-writer-retired.json` (the credential's digest) beside the credential; later `work`
+commands with that credential stop locally with a terminal message instead of calling the
+API. A new registration's credential is unaffected. `work result` resends only an unknown
+outcome (no response or HTTP 5xx), twice at most, with the identical body and idempotency
+key so an accepted first send replays its receipt. A 409 recorded nothing and is never resent.
+
 ## Control-plane outages
 
 Apply the canonical [outage protocol](../phalanx/prompts/worker.md#control-plane-outages).

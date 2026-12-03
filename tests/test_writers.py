@@ -533,7 +533,8 @@ class WriterTest(WriterFixture, SharedServerFixture, unittest.TestCase):
                 raise TimeoutError("reply lost after acceptance")
             return response
 
-        with patch.object(api.opener, "open", side_effect=lose_reply):
+        with patch.object(api.opener, "open", side_effect=lose_reply), \
+                patch.object(work_cli, "RESULT_RESEND_DELAYS", (0, 0)):
             with self.assertRaisesRegex(ValueError, "acceptance is unknown"):
                 work_cli.post_result(api.call, attempt, payload)
         current = self.ok("/v1/writer", token)
@@ -550,6 +551,97 @@ class WriterTest(WriterFixture, SharedServerFixture, unittest.TestCase):
                          (current["state"], current["version"], current["writer"]))
         self.ok(route, token, {**body, "report_markdown": "Different mutation"}, 409, headers=headers)
         self.assertEqual(self.ok("/v1/writer", token)["version"], current["version"])
+
+    def test_result_resend_after_lost_reply_replays_the_original_key(self):
+        item_id, execution_id = self.item()
+        binding, token, _ = self.register(item_id, execution_id)
+        attempt = binding["writer"]["attempt_id"]
+        api = APIClient(self.url, token)
+        original = api.opener.open
+        sent = []
+
+        def lose_first_reply(request, *args, **options):
+            response = original(request, *args, **options)
+            if request.full_url.endswith("/result"):
+                sent.append((request.headers.get("Idempotency-key"), request.data))
+                if len(sent) == 1:
+                    response.close()
+                    raise TimeoutError("reply lost after acceptance")
+            return response
+
+        with patch.object(api.opener, "open", side_effect=lose_first_reply), \
+                patch.object(work_cli, "RESULT_RESEND_DELAYS", (0, 0)):
+            accepted = work_cli.post_result(api.call, attempt, {"outcome": "succeeded", "report_markdown": "# R\n"})
+        self.assertEqual(len(sent), 2)
+        self.assertEqual(sent[0], sent[1])
+        self.assertEqual(sent[0][0], f"{attempt}-result")
+        current = self.ok("/v1/writer", token)
+        self.assertEqual(current["state"]["stage"], "report_review")
+        self.assertEqual((accepted["version"], accepted["state"]), (current["version"], current["state"]))
+        with connect(self.path) as db:
+            results = db.execute("SELECT COUNT(*) FROM transition_history WHERE execution_id=? AND event='result'",
+                                 (execution_id,)).fetchone()[0]
+        self.assertEqual(results, 1)
+
+    def test_rejected_result_is_reported_once_and_never_resent(self):
+        item_id, execution_id = self.item()
+        binding, token, _ = self.register(item_id, execution_id)
+        client = APIClient(self.url, token)
+        routes = []
+
+        def api(route, **options):
+            routes.append(route)
+            return client.call(route, **options)
+
+        result_route = f"/v1/items/{item_id}/executions/{execution_id}/result"
+        with patch.object(work_cli, "RESULT_RESEND_DELAYS", (0, 0)):
+            with self.assertRaisesRegex(ValueError, "HTTP 409.*Nothing was recorded. Do not resend it unchanged"):
+                work_cli.post_result(api, binding["writer"]["attempt_id"],
+                                     {"outcome": "changes_required", "report_review_notes": "Too soon"})
+        self.assertEqual(routes, ["/v1/writer", result_route])
+        current = self.ok("/v1/writer", token)
+        self.assertEqual((current["version"], current["writer"]["attempt_id"]),
+                         (binding["version"], binding["writer"]["attempt_id"]))
+
+    def test_retired_writer_stops_cleanly_without_calling_the_api_again(self):
+        item_id, execution_id = self.item()
+        binding, token, _ = self.register(item_id, execution_id)
+        drafted = self.submit(token, binding, report_markdown="# Report\n")
+        reviewed = self.submit(token, drafted, report_revision=drafted["state"]["report_draft"])
+        marker = self.path.parent / "git-dir"
+        marker.mkdir()
+        result = self.path.parent / "storage.json"
+        result.write_text(json.dumps({"outcome": "succeeded",
+                                      "report_revision": reviewed["state"]["report_draft"]}), encoding="utf-8")
+        status, progress = Namespace(work_command="status"), Namespace(work_command="progress", note="Done")
+
+        def work(arguments, current=token):
+            (marker / work_cli.CREDENTIAL).write_text(json.dumps({"token": current, "base_url": self.url}),
+                                                      encoding="utf-8")
+            with patch.object(work_cli, "git_path", side_effect=lambda cwd, name: marker / name), \
+                    patch("builtins.print") as output:
+                work_cli.run_work(arguments)
+            return json.loads(output.call_args.args[0])
+
+        done = work(Namespace(work_command="result", attempt=reviewed["writer"]["attempt_id"], file=result, key=None))
+        self.assertEqual(done["state"]["status"], "completed")
+        with patch.object(work_cli.APIClient, "call") as call:
+            for arguments in (status, progress):
+                with self.subTest(command=arguments.work_command), \
+                        self.assertRaisesRegex(work_cli.WriterRetired, "execution completed.*Stop: make no further"):
+                    work(arguments)
+            call.assert_not_called()
+        (marker / work_cli.RETIRED).unlink()
+        with self.assertRaisesRegex(work_cli.WriterRetired, r"HTTP 401 for /v1/writer\b.*Stop"):
+            work(status)
+        with patch.object(work_cli.APIClient, "call") as call:
+            with self.assertRaisesRegex(work_cli.WriterRetired, r"HTTP 401 for /v1/writer \(recorded"):
+                work(progress)
+            call.assert_not_called()
+        rerun = self.ok(f"/v1/items/{item_id}/executions/{execution_id}/rerun", OWNER,
+                        {"expected_version": done["version"], "target": "report"})
+        _, replacement, _ = self.register(item_id, rerun["id"])
+        self.assertEqual(work(status, replacement)["id"], rerun["id"])
 
     def test_writer_replies_are_isolated_by_item_and_execution(self):
         item_id, execution_id = self.item()
