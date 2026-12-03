@@ -148,6 +148,15 @@ the API base every root-relative Scribe request uses, labelled **Local** for loo
 `localhost` hosts or **Cloud** for Cloud Run `*.run.app` hosts. Other hosts show only the
 origin. It never shows tokens or server configuration.
 
+On nonlocal boards the connect form asks for an owner token. **Remember on this device**
+is off by default; when checked, a verified owner token is kept in this browser's
+`localStorage` so refreshes and browser restarts reconnect without re-entry. **Sign out**
+disconnects and forgets it. Any 401/403 for that token also forgets it and returns to the
+connect form; network errors keep it so a later refresh can retry. Storage is acceptable
+because Scribe's CSP forbids inline/external script and it renders server content only as
+text nodes with http(s)-only links. Remember the token only on a trusted device; anyone
+with access to that browser profile can read it.
+
 Sections are Needs you, Flags, Captains, Active, Queued and waiting, Recently closed.
 Each heading describes its page count; empty sections do not claim the whole queue empty.
 The top bar retains rows when reads fail and shows Live/Partial/Stale/Disconnected with
@@ -186,8 +195,9 @@ return focus to `+` support phone, keyboard and screen readers.
 `/operator/api/items` adapts canonical intake validation/idempotency.
 Explicit `PHALANX_LOCAL_BOARD=1`, direct loopback peer and local Host permit repository
 reads and narrow intake without unlock/token. Nonlocal boards reuse an owner connection's
-in-memory bearer credential. `/v1` retains its bearer roles; never inject/store server
-credentials, put them in URLs/cookies, grant CORS or infer authority from forwarding.
+bearer credential (in memory, or browser storage if the owner opted to remember it). `/v1`
+retains its bearer roles; never inject server credentials, put them in URLs/cookies, grant
+CORS or infer authority from forwarding.
 Tokenless writes require exact same Origin (scheme/host/port) and, if supplied,
 `Sec-Fetch-Site: same-origin`. Reject opaque/cross-site/same-site-but-different-origin.
 Non-browser bearer clients without browser headers remain supported.

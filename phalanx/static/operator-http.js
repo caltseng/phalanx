@@ -2,17 +2,49 @@
   "use strict";
 
   const TOKEN = /^[A-Za-z0-9_-]{32,}$/;
+  const REMEMBERED = "phalanx-scribe-owner-token";
   const { readSignal } = window.PhalanxOperatorHelpers;
 
-  function client(token) {
+  // Opt-in device memory for the owner token. Scribe renders untrusted content only as
+  // text nodes and the server sends a CSP without inline script, so storage has no XSS sink.
+  function credentials(storage) {
+    const store = () => {
+      try { return storage ?? window.localStorage; } catch { return null; }
+    };
+    return {
+      load() {
+        try {
+          const token = store()?.getItem(REMEMBERED) ?? null;
+          if (token === null || TOKEN.test(token)) return token;
+          store().removeItem(REMEMBERED);
+        } catch { /* Storage may be unavailable. */ }
+        return null;
+      },
+      save(token) {
+        try { store()?.setItem(REMEMBERED, token); return true; } catch { return false; }
+      },
+      forget() {
+        try {
+          const saved = store()?.getItem(REMEMBERED) != null;
+          store()?.removeItem(REMEMBERED);
+          return saved;
+        } catch { return false; }
+      }
+    };
+  }
+
+  // rejected() runs when the server refuses this client's token (401/403).
+  function client(token, { rejected } = {}) {
     const snapshots = new Map();
 
-    function request(path, { headers = {}, ...options } = {}) {
-      return fetch(path, {
+    async function request(path, { headers = {}, ...options } = {}) {
+      const response = await fetch(path, {
         redirect: "error", cache: "no-store", credentials: "omit",
         ...options,
         headers: { ...headers, ...(token ? { Authorization: "Bearer " + token } : {}) }
       });
+      if (token && (response.status === 401 || response.status === 403)) rejected?.();
+      return response;
     }
 
     async function read(path, signal, accept = "application/json") {
@@ -57,5 +89,5 @@
     return { read, write };
   }
 
-  window.PhalanxOperatorHttp = { client, validToken: token => TOKEN.test(token) };
+  window.PhalanxOperatorHttp = { client, credentials, validToken: token => TOKEN.test(token) };
 })();

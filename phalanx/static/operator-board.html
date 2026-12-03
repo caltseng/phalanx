@@ -19,9 +19,12 @@
       <p>Push forward</p>
       <label for="operator-token">Owner token</label>
       <input id="operator-token" type="password" autocomplete="off" required>
+      <label class="remember"><input id="operator-remember" type="checkbox"> Remember on this device</label>
       <button type="submit">Connect</button>
+      <p class="remember-help">Keeps the token in this browser until you sign out or the server rejects it.
+        Use only on a device you trust.</p>
     </form>
-    <button id="operator-disconnect" type="button" hidden>Disconnect</button>
+    <button id="operator-disconnect" type="button" hidden>Sign out</button>
     <p id="operator-session-status" role="status">Loading…</p>
     <details id="operator-settings" hidden>
       <summary>Settings</summary>

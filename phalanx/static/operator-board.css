@@ -387,6 +387,9 @@ body { margin: 0; }
 }
 #operator-connect h1 { flex-basis: 100%; margin: 0 0 .25rem; font-size: 15px; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); }
 #operator-connect[hidden] { display: none; }
+#operator-connect .remember { display: inline-flex; align-items: center; gap: .35rem; min-height: 44px; }
+#operator-connect .remember input { min-width: 0; min-height: 0; margin: 0; }
+#operator-connect .remember-help { flex-basis: 100%; margin: 0; color: var(--muted); font-size: .9em; }
 #operator-report {
   box-sizing: border-box; width: min(52rem, calc(100vw - 1rem)); max-height: 84dvh;
   overflow: hidden; color: var(--ink); background: var(--surface);
