@@ -103,12 +103,13 @@ intermediate null-omitting receipts.
 
 ## New installation
 
-Install the package and locked dependencies as in [Install Phalanx](install.md), then run:
+After [installing Phalanx](install.md), run:
 
-```powershell
+```text
 python -m phalanx deploy init
-# Or select a new absolute directory and another port:
+# Or a new absolute home and port (Windows, then POSIX):
 python -m phalanx deploy init --home D:\.phalanx_muster --port 8765
+python -m phalanx deploy init --home /srv/phalanx_muster --port 8765
 ```
 
 Home precedence: `--home`, `PHALANX_HOME`, then `~/.phalanx_muster` on every OS.
@@ -129,13 +130,14 @@ Concurrency uses persisted owner dispatch settings, not the charter. New install
 default to Building 5 and Total 10; configure the pair in Scribe or the dispatch settings API.
 Never put credentials in JSON configs. Discovery is optional: use `--home`, `PHALANX_HOME`
 or the existing `~/.phalanx/muster.json` locator. See [direct-path configuration](direct-path.md).
+macOS/Linux use a POSIX home, `--home /srv/phalanx_muster`:
 
-```powershell
+```text
 # Only for a NEW installation, after configuring private.env:
 python -m phalanx deploy cli --home D:\.phalanx_muster -- server initialize
 # After setting server.go_binary to the reviewed package:
 python -m phalanx deploy run --home D:\.phalanx_muster server
-# In a second shell, after health/authentication and repository setup:
+# Second shell, after health/authentication and repository setup:
 python -m phalanx deploy run --home D:\.phalanx_muster reconciler --once
 python -m phalanx deploy run --home D:\.phalanx_muster reconciler
 python -m phalanx deploy cli --home D:\.phalanx_muster -- shift status
@@ -186,7 +188,7 @@ admission or writer continuity; verify affected authenticated operations under c
 `environment_file` accepts literal `KEY=VALUE` syntax or an existing `.json` object of
 supported string settings: owner/runner/GitHub tokens, `PHALANX_DB`, `PHALANX_API_URL`,
 `PHALANX_HOME`, `PHALANX_SHIFT_CONFIG` and API-only PostgreSQL settings. Server-only settings such as
-`PHALANX_LOCAL_BOARD` belong in the owning supervisor's inherited environment.
+`PHALANX_LOCAL_BOARD` belong in the owning supervisor's environment.
 Unknown/duplicate keys
 and empty values fail without printing values. No shell is evaluated. Inherited settings
 take precedence; audit them on the service account. `shift_config` supplies
@@ -196,12 +198,17 @@ Git/GitHub credentials and noninteractive credential helpers belong to the servi
 not shell injection. The reconciler uses `PHALANX_GITHUB_TOKEN` for provider reads and
 sanitizes inherited `GIT_*` overrides; configure the normal Git credential helper separately.
 
-No wrapper is required. Any retained local shim should only delegate:
+Shims are optional and should only delegate:
 
 ```powershell
-# Machine-local phx.ps1; paths supplied by the operator:
+# Machine-local phx.ps1 (operator-supplied paths):
 & $env:PHALANX_PYTHON -P -m phalanx deploy cli --config $env:PHALANX_DEPLOYMENT -- @args
 exit $LASTEXITCODE
+```
+
+```sh
+# macOS/Linux:
+exec "$PHALANX_PYTHON" -P -m phalanx deploy cli --config "$PHALANX_DEPLOYMENT" -- "$@"
 ```
 
 Service tasks call `deploy run --config <absolute deployment.json> server` or `reconciler`
@@ -215,9 +222,8 @@ Reconciler remains Python and rejects HTTP-only CLI options.
 
 For prepared Windows npm environments, retain dependencies, browsers and `lock.sha256`
 externally. Any shim delegates to pinned `scripts/checks.ps1 -EnvironmentRoot $PSScriptRoot`
-with `@args`. See [prepared checks environments](direct-path.md#prepared-checks-environments)
-for lock normalization, junction behavior and operator-only provisioning. Other platforms
-use their repository's prepared checks prefix, not this Windows helper.
+with `@args`; see [prepared checks environments](direct-path.md#prepared-checks-environments).
+macOS/Linux use a prepared POSIX prefix instead.
 
 ## Existing runtime: reviewed adoption, not a rename
 
