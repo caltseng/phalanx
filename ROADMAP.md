@@ -31,4 +31,4 @@ Rules for every stage:
   Stage 1's historical acceptance report remains in Git history; retired operating
   paths are not current instructions.
 - New architecture still follows [AGENTS.md](AGENTS.md) from the start, including building for many users, so later stages don't need rework.
-- The Captain may reorder rows within a stage. Moving work between stages needs Caleb.
+- The Captain may reorder rows within a stage. Moving work between stages needs the Owner (currently Caleb).
