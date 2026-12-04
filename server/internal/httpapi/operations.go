@@ -99,6 +99,7 @@ func (h *Handler) serveScout(w http.ResponseWriter, r *http.Request, q *requestS
 		result, err = h.App.ScoutStatus(q.ctx)
 	case "scoutSettings":
 		request, bodyIssues := contract.ValidateScoutSettings(q.input, q.keys)
+		request.Actor = q.actor
 		issues = append(q.pathIssues, bodyIssues...)
 		if len(issues) == 0 {
 			result, err = h.App.ConfigureScout(q.ctx, request)
@@ -241,6 +242,7 @@ func (h *Handler) serveWriter(w http.ResponseWriter, r *http.Request, q *request
 
 func (h *Handler) serveReply(w http.ResponseWriter, r *http.Request, q *requestState) {
 	request, bodyIssues := contract.ValidateReply(q.input, q.keys)
+	request.Actor = q.actor
 	issues := append(q.pathIssues, bodyIssues...)
 	if len(issues) > 0 {
 		writeValidationError(w, issues)
@@ -256,6 +258,7 @@ func (h *Handler) serveSteering(w http.ResponseWriter, r *http.Request, q *reque
 	issues := q.pathIssues
 	if q.route.name == "steer" {
 		request, bodyIssues := contract.ValidateSteering(q.input, q.keys)
+		request.Actor = q.actor
 		issues = append(issues, bodyIssues...)
 		if len(issues) > 0 {
 			writeValidationError(w, issues)
@@ -264,6 +267,7 @@ func (h *Handler) serveSteering(w http.ResponseWriter, r *http.Request, q *reque
 		result, err = h.App.Steer(q.ctx, q.route.itemID, q.route.executionID, request, q.key)
 	} else {
 		request, bodyIssues := contract.ValidateRerun(q.input, q.keys)
+		request.Actor = q.actor
 		issues = append(issues, bodyIssues...)
 		if len(issues) > 0 {
 			writeValidationError(w, issues)
@@ -401,6 +405,7 @@ func (h *Handler) serveStopRequest(w http.ResponseWriter, r *http.Request, q *re
 
 func (h *Handler) serveIntake(w http.ResponseWriter, r *http.Request, q *requestState) {
 	request, bodyIssues := contract.ValidateIntake(q.input, q.keys)
+	request.Actor = q.actor
 	issues := append(q.pathIssues, bodyIssues...)
 	if len(issues) > 0 {
 		writeValidationError(w, issues)

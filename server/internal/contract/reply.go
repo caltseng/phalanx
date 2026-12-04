@@ -6,6 +6,8 @@ type Reply struct {
 	ExpectedVersion json.Number `json:"expected_version"`
 	Answer          string      `json:"answer"`
 	AnsweredBy      string      `json:"answered_by"`
+	// Actor is the authenticated principal set by the HTTP layer, never the request body.
+	Actor string `json:"-"`
 }
 
 func ValidateReply(value any, keys []string) (Reply, []Issue) {

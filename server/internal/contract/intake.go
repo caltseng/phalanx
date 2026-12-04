@@ -49,6 +49,8 @@ type Intake struct {
 	Label              *string        `json:"label"`
 	Dependencies       []Prerequisite `json:"dependencies"`
 	PublicationMode    string         `json:"publication_mode"`
+	// Actor is the authenticated principal set by the HTTP layer, never the request body.
+	Actor string `json:"-"`
 }
 
 type Registration struct {

@@ -162,7 +162,11 @@ func (a *App) Steer(ctx context.Context, itemID, executionID string, request con
 			if err := tx.SteerItem(itemID, bodyJSON, executionID, row.Version+1, stateJSON, now, priority); err != nil {
 				return nil, err
 			}
-			details, err := contract.Canonical(map[string]any{"before": previous, "after": request.Edits, "steered_by": request.SteeredBy})
+			record := map[string]any{"before": previous, "after": request.Edits, "steered_by": request.SteeredBy}
+			if request.Actor != "" {
+				record["actor"] = request.Actor
+			}
+			details, err := contract.Canonical(record)
 			if err != nil {
 				return nil, err
 			}
@@ -213,7 +217,7 @@ func (a *App) Rerun(ctx context.Context, itemID, executionID string, request con
 			if err != nil {
 				return nil, err
 			}
-			id, err := a.createExecution(tx, itemID, item.RepositoryID, Target(request.Target), mode, priority, &executionID)
+			id, err := a.createExecution(tx, itemID, item.RepositoryID, Target(request.Target), mode, priority, &executionID, request.Actor)
 			if err != nil {
 				return nil, err
 			}

@@ -42,15 +42,15 @@ func (tx *Tx) ScoutPass(id string) (*storage.ScoutPass, error) {
 		"SELECT "+scoutPassColumns+" FROM issue_scout_passes WHERE id=?", id))
 }
 
-func (tx *Tx) ConfigureScout(enabled bool, cadence int64, author string, authorID int64, repositories, now string, preservePass bool) error {
+func (tx *Tx) ConfigureScout(enabled bool, cadence int64, author string, authorID int64, repositories, changedBy, now string, preservePass bool) error {
 	if preservePass {
 		_, err := tx.conn.ExecContext(tx.ctx, `UPDATE issue_scout_settings SET cadence_minutes=?,
-			revision=revision+1,changed_by=`+tx.text("owner")+`,updated_at=? WHERE id=1`, cadence, now)
+			revision=revision+1,changed_by=?,updated_at=? WHERE id=1`, cadence, changedBy, now)
 		return err
 	}
 	_, err := tx.conn.ExecContext(tx.ctx, `UPDATE issue_scout_settings SET enabled=?,cadence_minutes=?,author_login=?,
-		author_id=?,repositories_json=?,revision=revision+1,due_at=?,changed_by=`+tx.text("owner")+`,updated_at=? WHERE id=1`,
-		enabled, cadence, author, authorID, repositories, now, now)
+		author_id=?,repositories_json=?,revision=revision+1,due_at=?,changed_by=?,updated_at=? WHERE id=1`,
+		enabled, cadence, author, authorID, repositories, now, changedBy, now)
 	if err != nil {
 		return err
 	}

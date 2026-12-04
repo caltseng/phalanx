@@ -1080,7 +1080,8 @@ class WriterTest(WriterFixture, SharedServerFixture, unittest.TestCase):
             timeline = self.ok(f"/v1/items/{binding['item_id']}/executions/{binding['id']}/timeline", OWNER)
             self.assertEqual(timeline[-1]["event"], "steer")
             self.assertEqual(timeline[-1]["details"],
-                             {"before": {"target": before}, "after": {"target": target}, "steered_by": actor})
+                             {"before": {"target": before}, "after": {"target": target}, "steered_by": actor,
+                              "actor": "owner"})
         done = dict(self.observe(binding), item_id=binding["item_id"])
         self.assertEqual(done["state"]["status"], "completed")
         self.steer(done, "checked_in", code=409)
@@ -1122,7 +1123,8 @@ class WriterTest(WriterFixture, SharedServerFixture, unittest.TestCase):
                 self.assertEqual(timeline[-1]["event"], "steer")
                 self.assertEqual(timeline[-1]["details"], {
                     "before": {"acceptance_criteria": original},
-                    "after": {"acceptance_criteria": criteria}, "steered_by": "captain"})
+                    "after": {"acceptance_criteria": criteria}, "steered_by": "captain",
+                    "actor": "owner"})
 
     def test_ordinary_missed_target_records_matched_evidence_and_delivers_after_budget(self):
         criteria = ["Ordinary aspirational latency target: 2 seconds; two optimization rounds",

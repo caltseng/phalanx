@@ -16,6 +16,8 @@ type ScoutSettings struct {
 	AuthorLogin      string      `json:"author_login"`
 	AuthorID         json.Number `json:"author_id"`
 	Repositories     []string    `json:"repositories"`
+	// Actor is the authenticated principal set by the HTTP layer, never the request body.
+	Actor string `json:"-"`
 }
 
 type ScoutClaim struct {

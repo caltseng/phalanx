@@ -250,7 +250,7 @@ func (a *App) create(tx storage.Tx, request contract.Intake) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	executionID, err := a.createExecution(tx, itemID, request.RepositoryID, Target(request.Target), PublicationMode(request.PublicationMode), priority, nil)
+	executionID, err := a.createExecution(tx, itemID, request.RepositoryID, Target(request.Target), PublicationMode(request.PublicationMode), priority, nil, request.Actor)
 	if err != nil {
 		return nil, err
 	}
@@ -276,7 +276,7 @@ func (a *App) create(tx storage.Tx, request contract.Intake) (any, error) {
 	return view, nil
 }
 
-func (a *App) createExecution(tx storage.Tx, itemID, repositoryID string, target Target, mode PublicationMode, priority int, previousID *string) (string, error) {
+func (a *App) createExecution(tx storage.Tx, itemID, repositoryID string, target Target, mode PublicationMode, priority int, previousID *string, actor string) (string, error) {
 	executionID, err := a.ID()
 	if err != nil {
 		return "", err
@@ -285,8 +285,16 @@ func (a *App) createExecution(tx storage.Tx, itemID, repositoryID string, target
 	if err != nil {
 		return "", err
 	}
+	record := map[string]any{}
+	if actor != "" {
+		record["actor"] = actor
+	}
+	details, err := contract.Canonical(record)
+	if err != nil {
+		return "", err
+	}
 	now := a.Clock()
-	if err := tx.InsertExecution(executionID, itemID, state, timestamp(now), repositoryID, priority, now.UnixMilli(), previousID); err != nil {
+	if err := tx.InsertExecution(executionID, itemID, state, details, timestamp(now), repositoryID, priority, now.UnixMilli(), previousID); err != nil {
 		return "", err
 	}
 	if err := refreshWait(tx, itemID, executionID, now.UnixMilli()); err != nil {
