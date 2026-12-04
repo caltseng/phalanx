@@ -48,7 +48,8 @@ never waive a safety/SLO/resource contract or claim a numeric miss passed.
 
 ### Acceptance repositories
 
-Use the public scratch repositories below for remaining live drills, following their
+Use the public scratch repositories below (the maintainer's examples; substitute your
+own owner and repositories) for remaining live drills, following their
 own current instructions and protections. [Pilot validation policy](docs/pilots/validation-policies.md)
 records their policy; fresh GitHub facts govern execution. Neither requires a preview.
 
