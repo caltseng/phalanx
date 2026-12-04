@@ -87,9 +87,9 @@ Repository variables configure it: `PHALANX_DEPLOY_WIF_PROVIDER`,
 `PHALANX_DEPLOY_SERVICE_ACCOUNT`, `PHALANX_DEPLOY_PROJECT`, `PHALANX_DEPLOY_REGION`,
 `PHALANX_DEPLOY_SERVICE`, `PHALANX_DEPLOY_IMAGE` (repository path without tag),
 `PHALANX_DEPLOY_SQL_INSTANCE` and optional `PHALANX_DEPLOY_PROBE_SECRET`. Without the first
-two the workflow skips. The deploy account needs Cloud Run deploy and traffic rights,
-act-as on the runtime account, Artifact Registry write, Cloud SQL backup creation and
-access to the probe secret only.
+two the workflow skips. The pipeline is Google Cloud-specific and needs an existing service:
+[first-time bootstrap](cloud-run-bootstrap.md) creates it, the database, least-privilege
+accounts and Workload Identity Federation.
 
 **Pause** by setting `PHALANX_DEPLOY_PAUSED` to `true` or disabling the workflow; later
 runs then skip. **Roll back** by pausing, then

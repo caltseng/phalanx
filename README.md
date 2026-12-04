@@ -79,8 +79,9 @@ execution host with its checkouts and Git credentials, and reach the API at its 
 owner, runner or scoped writer bearer tokens. Keep the URL, tokens and connection
 settings in private configuration. Main commits roll out to Cloud Run through the
 [deploy workflow](docs/deployment.md#automatic-cloud-run-deployment) once an operator
-configures it. This repository does not ship Cloud Run/Cloud SQL provisioning (IAM,
-secrets, networking) or a hosting runbook;
+configures it. This repository does not automate Cloud Run/Cloud SQL provisioning (IAM,
+secrets, networking); the one-time operator setup is the
+[first-time Cloud Run bootstrap](docs/cloud-run-bootstrap.md), and
 the supported setup path remains the local server. See the
 [container hosting boundary](server/containers/README.md#hosting-boundary)
 for instance and connection-budget requirements, and roadmap stage 3, Hosted for one user,
