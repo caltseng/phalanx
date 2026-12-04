@@ -2,6 +2,8 @@
 
 This guide sets up a **new** install: it creates tokens, a database, client configuration and repository trust. To restart or resume an install that already exists, follow [Resume an existing install](resume.md) instead. Running these steps again against an existing install would replace its credentials or database.
 
+[Run your own Phalanx](self-host.md) lists every per-owner value this setup asks you to supply.
+
 ## Choose and record your muster directory
 
 The server reads `PHALANX_DB` and its tokens from the environment. Direct `shift` and

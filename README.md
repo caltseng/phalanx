@@ -177,6 +177,7 @@ checks and shared fixtures, use [Develop Phalanx](docs/development.md).
 ## Documentation
 
 - [Install Phalanx](docs/install.md): first-time setup, credentials and repository trust.
+- [Run your own Phalanx](docs/self-host.md): checklist of every per-owner value a new self-hoster supplies.
 - [Deployment tooling](docs/deployment.md): templates, service ownership and reviewed rollout.
 - [Windows API supervision](docs/windows-api-supervisor.md): opt-in foreground ownership, stop receipts and restartable generation records.
 - [Go server](server/README.md): server environment, local PostgreSQL runtime and contributor checks.
