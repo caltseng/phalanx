@@ -1,8 +1,9 @@
 # Acceptance repository validation policy
 
-The reconciler validation policy, based on the PH-14a live runs on
-[phalanx-pilot-py](https://github.com/caltseng/phalanx-pilot-py) and
-[phalanx-pilot-web](https://github.com/caltseng/phalanx-pilot-web). The format
+The reconciler validation policy, based on the PH-14a live runs on the maintainer's
+example repositories [phalanx-pilot-py](https://github.com/caltseng/phalanx-pilot-py)
+and [phalanx-pilot-web](https://github.com/caltseng/phalanx-pilot-web); substitute
+your own owner and repositories. The format
 is described in [validation-policy.md](../validation-policy.md).
 This is an example derived from those historical runs, not an inventory of today's
 installation. Verify repository workflow/check names and prepared interpreters before
@@ -53,7 +54,7 @@ and set `"validation_policy"` in the reconciler config to that path. Before use:
 
 Each entry comes from the repository's `AGENTS.md`, `.github/workflows/ci.yml`
 and its `main` ruleset. Verify current check runs on the intended revision with
-`gh api repos/caltseng/REPO/commits/SHA/check-runs`.
+`gh api repos/OWNER/REPO/commits/SHA/check-runs`.
 
 - **Local checks.** pilot-py runs `python -m unittest discover -s tests -v`
   (Python 3.12+, standard library only). pilot-web documents `npm ci` and
