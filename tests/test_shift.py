@@ -1776,6 +1776,45 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         self.assertIsNone(self.api("/v1/captains/current")["captain"])
         self.assertEqual(self.request("/v1/captains/current")[0], 401)
 
+    def test_current_captain_distinguishes_stale_from_absent_and_recovers_on_heartbeat(self):
+        absent = self.api("/v1/captains/current")
+        self.assertEqual((absent["captain"], absent["status"], absent["candidates"], absent["stale"]),
+                         (None, "absent", [], []))
+        captain = shift.start(self.api, self.charter, "busy-chat")["captain"]["id"]
+        heartbeat_at = "2000-01-01T00:00:00+00:00"
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE captains SET heartbeat_at=? WHERE id=?", (heartbeat_at, captain))
+        stale = self.api("/v1/captains/current")
+        self.assertIsNone(stale["captain"])
+        self.assertEqual((stale["status"], stale["candidates"]), ("stale", []))
+        self.assertEqual([(entry["id"], entry["session_ref"]) for entry in stale["stale"]],
+                         [(captain, "busy-chat")])
+        self.assertEqual(datetime.fromisoformat(stale["stale"][0]["heartbeat_at"]),
+                         datetime.fromisoformat(heartbeat_at))
+        self.assertGreater(datetime.fromisoformat(stale["stale"][0]["stale_at"]),
+                           datetime.fromisoformat(heartbeat_at))
+        self.assertIn("No live active Captain", stale["reason"])
+        self.assertIn("missed the heartbeat window", stale["reason"])
+        Path(self.config["charter"]).write_text(CHARTER + DELEGATION, encoding="utf-8")
+        delegation = shift.load_charter(self.config)
+        owner = mock.Mock(wraps=APIClient(self.url, OWNER).call)
+        with self.assertRaisesRegex(shift.ShiftError, "missed the heartbeat window"):
+            shift.delegated_intake(self.api, owner, self.config, delegation, captain, "coordinator-session",
+                                   "request", {"repository_id": "repo", "goal": "Implement player"})
+        owner.assert_not_called()
+        shift.heartbeat(self.api, self.charter, captain)
+        recovered = self.api("/v1/captains/current")
+        self.assertEqual((recovered["captain"], recovered["status"], recovered["stale"]),
+                         ({"id": captain, "session_ref": "busy-chat"}, "routable", []))
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE captains SET heartbeat_at=? WHERE id=?", (heartbeat_at, captain))
+        successor = shift.start(self.api, self.charter, "successor-chat", captain)["captain"]["id"]
+        superseded = self.api("/v1/captains/current")
+        self.assertEqual((superseded["captain"]["id"], superseded["status"], superseded["stale"]),
+                         (successor, "routable", []))
+        shift.heartbeat(self.api, self.charter, successor, state="ended")
+        self.assertEqual(self.api("/v1/captains/current")["status"], "absent")
+
     def test_current_captain_is_not_limited_to_recent_history(self):
         current = shift.start(self.api, self.charter, "active-chat")["captain"]["id"]
         now = datetime.now(UTC).isoformat(timespec="microseconds")

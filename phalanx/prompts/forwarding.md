@@ -14,7 +14,7 @@ Do not resume coordination/dispatch off shift.
 An active but stale registration is unverified: apply Captain's *Shared API/control-plane
 outages* recovery, then re-read `phx shift current` before coordinating.
 
-1. Null `captain`: report reason/candidate IDs. API/auth failure is unavailable lookup, not absence.
+1. Null `captain`: report `status`/reason/candidate/`stale` IDs. API/auth failure is unavailable lookup, not absence.
    Never choose among live candidates or launch/dispatch duplicates; use keeper recovery.
 2. Resolve `session_ref` with its runtime/provider: verify exact non-archived conversation/returned
    URL. Keep IDs provider-scoped; no name inference/workspace substitution/hardcoded chat/constructed

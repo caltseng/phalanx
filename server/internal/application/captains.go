@@ -617,20 +617,63 @@ func (a *App) CurrentCaptain(ctx context.Context) (any, error) {
 				candidates = append(candidates, candidate{ID: row.ID, SessionRef: row.SessionRef})
 			}
 		}
+		// Stale active registrations are diagnostics only: they are never routing destinations,
+		// but reporting them keeps a missed heartbeat distinguishable from no Captain at all.
+		type staleRegistration struct {
+			ID          string `json:"id"`
+			SessionRef  string `json:"session_ref"`
+			HeartbeatAt string `json:"heartbeat_at"`
+			StaleAt     string `json:"stale_at"`
+		}
+		superseded := map[string]bool{}
+		for _, row := range rows {
+			if row.ParentID != nil {
+				superseded[*row.ParentID] = true
+			}
+		}
+		stale := []staleRegistration{}
+		for _, row := range rows {
+			if _, ok := current[row.ID]; ok || row.State != "active" || superseded[row.ID] {
+				continue
+			}
+			gone, err := captainGone(row)
+			if err != nil {
+				return err
+			}
+			stale = append(stale, staleRegistration{ID: row.ID, SessionRef: row.SessionRef,
+				HeartbeatAt: row.HeartbeatAt, StaleAt: timestamp(gone)})
+		}
+		sort.Slice(stale, func(i, j int) bool {
+			if stale[i].HeartbeatAt != stale[j].HeartbeatAt {
+				return stale[i].HeartbeatAt > stale[j].HeartbeatAt
+			}
+			return stale[i].ID < stale[j].ID
+		})
 		var captain *candidate
-		reason := "No live active Captain; ending, ended and stale registrations are not routing destinations"
+		status := "absent"
+		reason := "No live active Captain and no stale active registration; ending and ended registrations are not routing destinations"
 		if len(candidates) > 1 {
+			status = "ambiguous"
 			reason = fmt.Sprintf("%d live active Captains; no unique routing destination", len(candidates))
 		} else if len(candidates) == 1 {
 			reference := candidates[0].SessionRef
 			if strings.TrimFunc(reference, func(r rune) bool { return unicode.IsSpace(r) || r >= 0x1c && r <= 0x1f }) == "" {
+				status = "unbound"
 				reason = "The live active Captain has no native session binding"
 			} else {
+				status = "routable"
 				captain = &candidates[0]
 				reason = "Unique live active registration; verify its session_ref and conversation link in the runtime"
 			}
+		} else if len(stale) > 0 {
+			status = "stale"
+			reason = fmt.Sprintf("No live active Captain; %d unsuperseded active registration(s) missed the heartbeat window "+
+				"(latest heartbeat %s, stale since %s) and are unverified, not routing destinations; "+
+				"a fresh heartbeat from the same registration restores routing, otherwise apply keeper recovery",
+				len(stale), stale[0].HeartbeatAt, stale[0].StaleAt)
 		}
-		result = map[string]any{"captain": captain, "candidates": candidates, "reason": reason, "observed_at": timestamp(now)}
+		result = map[string]any{"captain": captain, "status": status, "candidates": candidates, "stale": stale,
+			"reason": reason, "observed_at": timestamp(now)}
 		return nil
 	})
 	return result, err
