@@ -1,0 +1,25 @@
+WEBVTT
+
+1
+00:00.000 --> 00:01.798
+Four work items arrive in the queue; capacity allows three Building writers.
+
+2
+00:01.798 --> 00:04.819
+The Captain launches one isolated writer per item, each in its own worktree.
+
+3
+00:04.819 --> 00:07.824
+Writers commit a candidate and self-review it.
+
+4
+00:07.824 --> 00:09.331
+Self-review passes: the PR is published and the freed slot starts queued work.
+
+5
+00:09.331 --> 00:12.341
+Delivery waits on CI and an independent exact-head review.
+
+6
+00:12.341 --> 00:15.345
+Gates pass: the PR merges and the item closes as Merged.

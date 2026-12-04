@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Phalanx — Delegate outcomes, not repeated prompts</title>
+  <meta name="description" content="Phalanx keeps a queue of AI agent work moving across your repositories: isolated writers implement, self-review, pass CI and independent review, and deliver merged pull requests or stored reports.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#8b1e24">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Phalanx">
+  <meta property="og:title" content="Phalanx — Delegate outcomes, not repeated prompts">
+  <meta property="og:description" content="A durable queue for agent work: isolated writers, independent review, green CI and verified merges across your repositories.">
+  <meta property="og:image" content="/operator/assets/landing/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Phalanx: intake, Captain, isolated writers, review and CI flowing to a merged pull request.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="/operator/assets/landing/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/operator/assets/landing.css">
+  <script defer src="/operator/assets/landing.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <svg class="defs" aria-hidden="true" focusable="false">
+    <symbol id="shield" viewBox="0 0 64 64">
+      <use href="/operator/assets/phalanx-brand.svg#field"></use>
+      <use href="/operator/assets/phalanx-brand.svg#rim"></use>
+      <use href="/operator/assets/phalanx-brand.svg#rim-cap"></use>
+      <use href="/operator/assets/phalanx-brand.svg#chevron"></use>
+    </symbol>
+  </svg>
+
+  <header class="top">
+    <div class="wrap top-inner">
+      <a class="brand" href="/" aria-label="Phalanx home">
+        <svg class="brand-mark" aria-hidden="true" focusable="false"><use href="#shield"></use></svg>
+        <span class="brand-name">Phalanx</span>
+      </a>
+      <nav class="top-nav" aria-label="Sections">
+        <a href="#how">How it works</a>
+        <a href="#demos">Demos</a>
+        <a href="#features">Features</a>
+        <a href="/docs">API</a>
+        <a href="https://github.com/caltseng/phalanx" rel="noopener">GitHub</a>
+      </nav>
+      <a class="button primary small" href="/operator/" data-dashboard>Sign in</a>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="wrap hero-grid">
+        <div class="hero-copy">
+          <p class="eyebrow">Agent work, delivered</p>
+          <h1 id="hero-title">Delegate outcomes,<br><span class="accent">not repeated prompts.</span></h1>
+          <p class="lede">Phalanx keeps a queue of AI agent work moving across your repositories. Each item gets
+            its own isolated writer that implements, self-reviews, passes CI and independent review, and finishes
+            as a <strong>merged pull request</strong> or a <strong>stored report</strong> — while you only answer
+            the questions that actually need you.</p>
+          <div class="cta-row">
+            <a class="button primary" href="/operator/" data-dashboard>Sign in</a>
+            <a class="button ghost" href="#how">How it works <span aria-hidden="true">↓</span></a>
+          </div>
+          <p class="hint" data-dashboard-hint>Already using Phalanx? Sign in to open your Scribe dashboard.</p>
+        </div>
+        <div class="hero-art" aria-hidden="true">
+          <div class="phalanx-rows">
+            <div class="lane"><span class="pill dev">development</span><span class="pill rev">self review</span><span class="pill pub">publication</span><span class="pill del">delivery</span><span class="pill ok">merged ✓</span></div>
+            <div class="lane"><span class="pill dev">development</span><span class="pill rev">self review</span><span class="pill pub">publication</span><span class="pill del">delivery</span><span class="pill ok">merged ✓</span></div>
+            <div class="lane"><span class="pill dev">development</span><span class="pill rev">self review</span><span class="pill pub">publication</span><span class="pill del">delivery</span><span class="pill ok">merged ✓</span></div>
+          </div>
+          <svg class="hero-shield"><use href="#shield"></use></svg>
+        </div>
+      </div>
+      <ul class="wrap proof" aria-label="Highlights">
+        <li><strong>1 writer</strong> per item, in its own worktree</li>
+        <li><strong>Exact-head</strong> independent review</li>
+        <li><strong>Verified</strong> merge or stored report, every time</li>
+        <li><strong>Any runtime</strong> with visible agent sessions</li>
+      </ul>
+    </section>
+
+    <section id="how" class="band" aria-labelledby="how-title">
+      <div class="wrap">
+        <p class="eyebrow">How it works</p>
+        <h2 id="how-title">From a goal to a merged PR, without babysitting</h2>
+        <p class="section-lede">You describe the outcome. A Captain coordinates; writers do the work in parallel;
+          gates decide when it ships. Every step is durable, visible and resumable.</p>
+
+        <div class="flow" data-flow>
+          <figure class="flow-figure" tabindex="0" aria-label="Delivery flow diagram">
+            <svg class="flow-svg" viewBox="0 0 960 420" role="img" aria-labelledby="flow-title flow-desc">
+              <title id="flow-title">Phalanx delivery flow</title>
+              <desc id="flow-desc">Owner intake from the dashboard, API or GitHub issue scouting enters the queue. A Captain
+                launches one isolated writer per item, up to capacity. Each writer moves through development, self-review,
+                publication and delivery. Delivery waits for CI and independent exact-head review, then the PR merges or a
+                report is stored. The reconciler observes GitHub throughout; merged main commits roll out through the deploy pipeline.</desc>
+              <defs>
+                <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M0 0 L10 5 L0 10 z" class="arrow-head"></path>
+                </marker>
+              </defs>
+              <g class="edges">
+                <path class="edge" d="M150 210 H203" marker-end="url(#arrow)"></path>
+                <path class="edge" d="M325 210 H378" marker-end="url(#arrow)"></path>
+                <path class="edge" d="M490 210 C520 210 520 110 548 110" marker-end="url(#arrow)"></path>
+                <path class="edge" d="M490 210 H548" marker-end="url(#arrow)"></path>
+                <path class="edge" d="M490 210 C520 210 520 310 548 310" marker-end="url(#arrow)"></path>
+                <path class="edge" d="M760 110 C780 110 780 190 798 190" marker-end="url(#arrow)"></path>
+                <path class="edge" d="M760 210 H798" marker-end="url(#arrow)"></path>
+                <path class="edge" d="M760 310 C780 310 780 230 798 230" marker-end="url(#arrow)"></path>
+                <path class="edge" d="M870 250 V338" marker-end="url(#arrow)"></path>
+                <path class="edge" d="M800 377 H762" marker-end="url(#arrow)"></path>
+                <path class="edge dashed" d="M490 362 C525 362 525 335 548 335" marker-end="url(#arrow)"></path>
+              </g>
+              <g class="node" data-node="1">
+                <rect x="20" y="150" width="130" height="120" rx="14"></rect>
+                <text x="85" y="185" class="node-title">Intake</text>
+                <text x="85" y="210" class="node-sub">Dashboard</text>
+                <text x="85" y="230" class="node-sub">API · CLI</text>
+                <text x="85" y="250" class="node-sub">Issue scout</text>
+              </g>
+              <g class="node" data-node="2">
+                <rect x="205" y="160" width="120" height="100" rx="14"></rect>
+                <text x="265" y="200" class="node-title">Queue</text>
+                <text x="265" y="225" class="node-sub">priority · age</text>
+                <text x="265" y="243" class="node-sub">dependencies</text>
+              </g>
+              <g class="node" data-node="3">
+                <rect x="380" y="160" width="110" height="100" rx="14"></rect>
+                <text x="435" y="200" class="node-title">Captain</text>
+                <text x="435" y="225" class="node-sub">charter</text>
+                <text x="435" y="243" class="node-sub">capacity</text>
+              </g>
+              <g class="node writers" data-node="4">
+                <g class="writer wA"><rect x="550" y="80" width="210" height="60" rx="12"></rect>
+                  <text x="565" y="104" class="writer-title">Writer · worktree A</text>
+                  <g transform="translate(565 116)"><rect class="st s1" width="40" height="12" rx="6"></rect><rect class="st s2" x="45" width="40" height="12" rx="6"></rect><rect class="st s3" x="90" width="40" height="12" rx="6"></rect><rect class="st s4" x="135" width="40" height="12" rx="6"></rect></g></g>                <g class="writer wB"><rect x="550" y="180" width="210" height="60" rx="12"></rect>
+                  <text x="565" y="204" class="writer-title">Writer · worktree B</text>
+                  <g transform="translate(565 216)"><rect class="st s1" width="40" height="12" rx="6"></rect><rect class="st s2" x="45" width="40" height="12" rx="6"></rect><rect class="st s3" x="90" width="40" height="12" rx="6"></rect><rect class="st s4" x="135" width="40" height="12" rx="6"></rect></g></g>                <g class="writer wC"><rect x="550" y="280" width="210" height="60" rx="12"></rect>
+                  <text x="565" y="304" class="writer-title">Writer · worktree C</text>
+                  <g transform="translate(565 316)"><rect class="st s1" width="40" height="12" rx="6"></rect><rect class="st s2" x="45" width="40" height="12" rx="6"></rect><rect class="st s3" x="90" width="40" height="12" rx="6"></rect><rect class="st s4" x="135" width="40" height="12" rx="6"></rect></g></g>              </g>
+              <g class="node" data-node="5">
+                <rect x="800" y="150" width="140" height="100" rx="14"></rect>
+                <text x="870" y="183" class="node-title">Gates</text>
+                <text x="870" y="207" class="node-sub">CI on exact head</text>
+                <text x="870" y="227" class="node-sub">independent review</text>
+              </g>
+              <g class="node done" data-node="6">
+                <rect x="800" y="340" width="140" height="64" rx="14"></rect>
+                <text x="870" y="368" class="node-title">Merged ✓</text>
+                <text x="870" y="389" class="node-sub">or stored report</text>
+              </g>
+              <g class="node" data-node="7">
+                <rect x="620" y="350" width="140" height="54" rx="14"></rect>
+                <text x="690" y="373" class="node-title">Deploy</text>
+                <text x="690" y="392" class="node-sub">CI-green main</text>
+              </g>
+              <g class="node observer" data-node="8">
+                <rect x="205" y="330" width="285" height="64" rx="14"></rect>
+                <text x="347" y="358" class="node-title">Reconciler</text>
+                <text x="347" y="379" class="node-sub">observes GitHub · raises flags</text>
+              </g>
+              <g class="packets" aria-hidden="true">
+                <path id="route-a" class="route" d="M150 210 H490 C520 210 520 110 550 110 H760 C780 110 780 190 800 190 H870 V372"></path>
+                <path id="route-b" class="route" d="M150 210 H870 V372"></path>
+                <path id="route-c" class="route" d="M150 210 H490 C520 210 520 310 550 310 H760 C780 310 780 230 800 230 H870 V372"></path>
+                <circle class="packet" r="6" visibility="hidden"><set attributeName="visibility" to="visible" begin="0s"></set><animateMotion dur="7s" repeatCount="indefinite" begin="0s" calcMode="linear"><mpath href="#route-a"></mpath></animateMotion></circle>
+                <circle class="packet" r="6" visibility="hidden"><set attributeName="visibility" to="visible" begin="2.3s"></set><animateMotion dur="7s" repeatCount="indefinite" begin="2.3s" calcMode="linear"><mpath href="#route-b"></mpath></animateMotion></circle>
+                <circle class="packet" r="6" visibility="hidden"><set attributeName="visibility" to="visible" begin="4.6s"></set><animateMotion dur="7s" repeatCount="indefinite" begin="4.6s" calcMode="linear"><mpath href="#route-c"></mpath></animateMotion></circle>
+              </g>
+            </svg>
+          </figure>
+
+          <ol class="steps" aria-label="Delivery steps">
+            <li data-step="1"><button type="button" aria-pressed="false"><span class="num">1</span><span class="step-text"><strong>Describe the outcome.</strong> Queue a goal with acceptance criteria from the
+              Scribe dashboard, the API or CLI. An issue scout can import GitHub issues: your configured identity's issues
+              queue automatically; others wait for your approval.</span></button></li>
+            <li data-step="2"><button type="button" aria-pressed="false"><span class="num">2</span><span class="step-text"><strong>The queue ranks it.</strong> Work is ordered by priority, then age, and waits for
+              declared dependencies. Every waiting item shows a concrete reason.</span></button></li>
+            <li data-step="3"><button type="button" aria-pressed="false"><span class="num">3</span><span class="step-text"><strong>A Captain dispatches.</strong> A Captain session in your agent app reads your
+              charter and launches one visible writer per item, within workspace-wide <em>Building</em> and
+              <em>Total</em> capacity limits.</span></button></li>
+            <li data-step="4"><button type="button" aria-pressed="false"><span class="num">4</span><span class="step-text"><strong>Writers work in isolation.</strong> Each writer has its own worktree and scoped
+              credential, and moves through development, self-review, publication and delivery. You can switch
+              to its session and steer it like any chat.</span></button></li>
+            <li data-step="5"><button type="button" aria-pressed="false"><span class="num">5</span><span class="step-text"><strong>Gates decide.</strong> Review is bound to the exact candidate commit. Required CI
+              and approval from a reviewer independent of the author must pass on the final head, with no admin bypass.</span></button></li>
+            <li data-step="6"><button type="button" aria-pressed="false"><span class="num">6</span><span class="step-text"><strong>Verified delivery.</strong> The PR merges (or stays ready for you to merge, or
+              becomes a stored Markdown report). Every closed execution records exactly one verified PR or report.</span></button></li>
+            <li data-step="7"><button type="button" aria-pressed="false"><span class="num">7</span><span class="step-text"><strong>Deploys roll forward safely.</strong> When configured, each CI-green main commit
+              deploys through a pipeline that backs up, health-checks a tagged revision, then shifts traffic — or rolls back.</span></button></li>
+            <li data-step="8"><button type="button" aria-pressed="false"><span class="num">8</span><span class="step-text"><strong>Nothing fails silently.</strong> A reconciler follows GitHub and raises flags for
+              drift, failed checks and stalls; questions land in <em>Needs you</em> and work resumes with full context.</span></button></li>
+          </ol>
+        </div>
+        <div class="flow-controls">
+          <button type="button" class="button ghost small" data-flow-toggle aria-pressed="false">Pause animation</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="demos" class="band alt" aria-labelledby="demos-title">
+      <div class="wrap">
+        <p class="eyebrow">See it run</p>
+        <h2 id="demos-title">Watch the Scribe dashboard</h2>
+        <p class="section-lede">Short clips recorded from the real Scribe dashboard code, driven by fictional demo data —
+          no real repositories, people or credentials.</p>
+        <div class="demos">
+          <figure class="demo">
+            <video muted playsinline loop controls preload="none" width="1280" height="640"
+                   poster="/operator/assets/landing/flow.webp" aria-describedby="demo-flow-caption">
+              <source src="/operator/assets/landing/flow.mp4" type="video/mp4">
+              <source src="/operator/assets/landing/flow.webm" type="video/webm">
+              <track kind="captions" src="/operator/assets/landing/flow.vtt" srclang="en" label="English" default>
+            </video>
+            <figcaption id="demo-flow-caption"><strong>Parallel delivery.</strong> Four items arrive; three writers start
+              in parallel within capacity, move through self-review and publication, and the first PR merges.</figcaption>
+          </figure>
+          <figure class="demo">
+            <video muted playsinline loop controls preload="none" width="1280" height="640"
+                   poster="/operator/assets/landing/question.webp" aria-describedby="demo-question-caption">
+              <source src="/operator/assets/landing/question.mp4" type="video/mp4">
+              <source src="/operator/assets/landing/question.webm" type="video/webm">
+              <track kind="captions" src="/operator/assets/landing/question.vtt" srclang="en" label="English" default>
+            </video>
+            <figcaption id="demo-question-caption"><strong>Needs you.</strong> A writer asks instead of guessing: the
+              question, options and a proposed default appear under Needs you, and the same writer resumes after your reply.</figcaption>
+          </figure>
+          <figure class="demo">
+            <video muted playsinline loop controls preload="none" width="1280" height="640"
+                   poster="/operator/assets/landing/delivery.webp" aria-describedby="demo-delivery-caption">
+              <source src="/operator/assets/landing/delivery.mp4" type="video/mp4">
+              <source src="/operator/assets/landing/delivery.webm" type="video/webm">
+              <track kind="captions" src="/operator/assets/landing/delivery.vtt" srclang="en" label="English" default>
+            </video>
+            <figcaption id="demo-delivery-caption"><strong>Evidence-backed merges.</strong> The timeline shows CI on the
+              exact head and an independent approval before the merge is recorded.</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="band" aria-labelledby="features-title">
+      <div class="wrap">
+        <p class="eyebrow">Why teams trust it</p>
+        <h2 id="features-title">Autonomy with the safety rails on</h2>
+        <div class="features">
+          <article class="feature">
+            <div class="icon" aria-hidden="true">🛡️</div>
+            <h3>Safety gates</h3>
+            <p>Merges need green required checks, resolved feedback and your repository's protections on the
+              exact final head. Draft and ready-only ceilings are never promoted.</p>
+          </article>
+          <article class="feature">
+            <div class="icon" aria-hidden="true">🔍</div>
+            <h3>Independent review</h3>
+            <p>Self-review is bound to the candidate commit, and a reviewer independent of the author approves the
+              final head. New commits need fresh approval.</p>
+          </article>
+          <article class="feature">
+            <div class="icon" aria-hidden="true">🚀</div>
+            <h3>Deterministic deploys</h3>
+            <p>An optional pipeline deploys CI-green main commits one at a time: pinned image digest, database
+              backup, tagged health checks, then traffic — with automatic rollback.</p>
+          </article>
+          <article class="feature">
+            <div class="icon" aria-hidden="true">⏱️</div>
+            <h3>Scheduling and backoff</h3>
+            <p>Priority and age order pickup. Building and Total limits share capacity across Captains and
+              repositories; retries back off and every wait shows its resume trigger.</p>
+          </article>
+          <article class="feature">
+            <div class="icon" aria-hidden="true">🗂️</div>
+            <h3>Many repositories, one board</h3>
+            <p>Run independent work in parallel across repositories — even within one — with isolated worktrees,
+              explicit dependencies and per-repository rules.</p>
+          </article>
+          <article class="feature">
+            <div class="icon" aria-hidden="true">🙋</div>
+            <h3>Questions, not guesses</h3>
+            <p>When judgment matters, writers ask with concrete options and a proposed default. Your reply resumes
+              the same writer with its context intact.</p>
+          </article>
+          <article class="feature">
+            <div class="icon" aria-hidden="true">🔁</div>
+            <h3>Durable and resumable</h3>
+            <p>Work state lives behind the API, not in a chat. When a session ends, a Captain changes or CI fails,
+              work resumes from recorded evidence.</p>
+          </article>
+          <article class="feature">
+            <div class="icon" aria-hidden="true">🧩</div>
+            <h3>Runtime-neutral</h3>
+            <p>Works inside the agent app you already use — GitHub Copilot, Codex, Claude Code or any runtime with
+              visible sessions — on Windows, macOS and Linux.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="band alt" aria-labelledby="targets-title">
+      <div class="wrap">
+        <p class="eyebrow">Choose the finish line</p>
+        <h2 id="targets-title">Every item ends in a verified output</h2>
+        <div class="targets">
+          <div class="target"><h3>Merged</h3><p>The writer merges once every gate passes; the reconciler verifies the merge.</p></div>
+          <div class="target"><h3>Ready for check-in</h3><p>A ready PR with checks satisfied and feedback addressed; you press merge.</p></div>
+          <div class="target"><h3>Draft only</h3><p>A reviewable draft at the self-reviewed candidate — never promoted.</p></div>
+          <div class="target"><h3>Report</h3><p>A drafted, reviewed and durably stored Markdown field report.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="closing" aria-labelledby="closing-title">
+      <div class="wrap closing-inner">
+        <svg class="closing-shield" aria-hidden="true" focusable="false"><use href="#shield"></use></svg>
+        <h2 id="closing-title">Push forward.</h2>
+        <p>Queue the work, answer what matters, and watch it land.</p>
+        <div class="cta-row center">
+          <a class="button primary" href="/operator/" data-dashboard>Sign in</a>
+          <a class="button ghost" href="https://github.com/caltseng/phalanx#quickstart-local-source-preview" rel="noopener">Run your own</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap foot-inner">
+      <span>Phalanx — durable delivery for agent work.</span>
+      <nav aria-label="Footer">
+        <a href="/operator/" data-dashboard-plain>Dashboard</a>
+        <a href="/docs">API reference</a>
+        <a href="https://github.com/caltseng/phalanx" rel="noopener">Source</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

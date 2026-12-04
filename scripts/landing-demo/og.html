@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Phalanx social card</title>
+<style>
+  html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; }
+  body { background: #f6f4ef; font: 28px/1.4 "Segoe UI", system-ui, sans-serif; color: #1f1a14;
+    display: grid; grid-template-columns: 1fr 380px; align-items: center; gap: 40px; padding: 0 80px; box-sizing: border-box;
+    background-image: radial-gradient(circle at 92% 10%, rgba(139, 30, 36, .14), transparent 45%); }
+  .mark { display: flex; align-items: center; gap: 18px; color: #8b1e24;
+    font: 700 34px "Palatino Linotype", Palatino, Georgia, serif; letter-spacing: .2em; }
+  h1 { font: 700 68px/1.05 "Palatino Linotype", Palatino, Georgia, serif; margin: 28px 0 18px; }
+  h1 span { color: #8b1e24; }
+  p { color: #5f574b; margin: 0; }
+  .lanes { display: grid; gap: 18px; padding: 28px; background: #fffdf9; border: 1px solid #e2dbcd; border-radius: 24px;
+    box-shadow: 0 24px 60px -30px rgba(60, 30, 10, .45); }
+  .lane { display: flex; gap: 8px; }
+  .lane span { flex: 1; height: 26px; border-radius: 13px; background: #efebe2; border: 2px solid #e2dbcd; }
+  .lane span.on { border-color: currentColor; background: color-mix(in srgb, currentColor 14%, #fff); }
+  .a { color: #1d5fbf; } .b { color: #007477; } .c { color: #85611d; } .d { color: #187345; }
+</style>
+</head>
+<body>
+  <div>
+    <div class="mark"><svg width="64" height="64" viewBox="0 0 64 64"><circle cx="32" cy="32" r="29" fill="#8b1e24"/><circle cx="32" cy="32" r="29" fill="none" stroke="#b8923a" stroke-width="5"/><path d="M20 46 L32 17 L44 46" fill="none" stroke="#fbf7ee" stroke-width="6" stroke-linecap="square"/></svg>PHALANX</div>
+    <h1>Delegate outcomes,<br><span>not repeated prompts.</span></h1>
+    <p>Isolated writers · independent review · verified merges</p>
+  </div>
+  <div class="lanes">
+    <div class="lane"><span class="on a"></span><span class="on b"></span><span class="on c"></span><span class="on d"></span></div>
+    <div class="lane"><span class="on a"></span><span class="on b"></span><span class="on c"></span><span></span></div>
+    <div class="lane"><span class="on a"></span><span class="on b"></span><span></span><span></span></div>
+    <div class="lane"><span class="on a"></span><span></span><span></span><span></span></div>
+  </div>
+</body>
+</html>

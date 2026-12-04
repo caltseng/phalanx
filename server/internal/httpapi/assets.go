@@ -14,11 +14,24 @@ import (
 const scribeCSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
 	"connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
 
+// The public landing page additionally plays same-origin demo clips and caption tracks.
+const landingCSP = scribeCSP + "; media-src 'self'"
+
+// Media types the landing page needs even where the host has no system MIME table.
+var assetTypes = map[string]string{
+	".mp4": "video/mp4", ".webm": "video/webm", ".vtt": "text/vtt; charset=utf-8", ".webp": "image/webp",
+	".png": "image/png", ".svg": "image/svg+xml",
+}
+
 func (h *Handler) serveAsset(w http.ResponseWriter, r *http.Request, shell bool) {
 	name := "operator-board.html"
 	if !shell {
 		name = strings.TrimPrefix(r.URL.Path, "/operator/assets/")
 	}
+	h.serveNamedAsset(w, r, name, shell, scribeCSP)
+}
+
+func (h *Handler) serveNamedAsset(w http.ResponseWriter, r *http.Request, name string, shell bool, csp string) {
 	if !filepath.IsLocal(name) || strings.ContainsRune(name, 0) {
 		writeJSON(w, 404, map[string]any{"detail": "Not Found"})
 		return
@@ -83,13 +96,16 @@ func (h *Handler) serveAsset(w http.ResponseWriter, r *http.Request, shell bool)
 		writeJSON(w, 404, map[string]any{"detail": "Not Found"})
 		return
 	}
-	contentType := mime.TypeByExtension(filepath.Ext(name))
+	contentType := assetTypes[strings.ToLower(filepath.Ext(name))]
+	if contentType == "" {
+		contentType = mime.TypeByExtension(filepath.Ext(name))
+	}
 	if contentType == "" {
 		contentType = "text/plain; charset=utf-8"
 	}
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("ETag", fmt.Sprintf(`"%x-%x"`, info.ModTime().UnixNano(), info.Size()))
-	w.Header().Set("Content-Security-Policy", scribeCSP)
+	w.Header().Set("Content-Security-Policy", csp)
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	http.ServeContent(w, r, name, info.ModTime(), file)

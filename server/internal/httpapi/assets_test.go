@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -69,5 +70,50 @@ func TestScribeAssetsServeRepositoryBytesAndSafeBoundaries(t *testing.T) {
 		if w.Code != 404 {
 			t.Fatal("asset boundary", path, w.Code, w.Body.String())
 		}
+	}
+}
+
+func TestLandingPageServesPublicShellAndMedia(t *testing.T) {
+	root := filepath.Join("..", "..", "..", "phalanx", "static")
+	h := &Handler{AssetsDirectory: root}
+	expected, err := os.ReadFile(filepath.Join(root, "landing.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+	if w.Code != 200 || !bytes.Equal(w.Body.Bytes(), expected) ||
+		!strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") ||
+		w.Header().Get("Content-Security-Policy") != landingCSP ||
+		w.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatal("landing page", w.Code, w.Header())
+	}
+	head := httptest.NewRecorder()
+	h.ServeHTTP(head, httptest.NewRequest("HEAD", "/", nil))
+	if head.Code != 200 || head.Body.Len() != 0 {
+		t.Fatal("landing HEAD", head.Code)
+	}
+	post := httptest.NewRecorder()
+	h.ServeHTTP(post, httptest.NewRequest("POST", "/", nil))
+	if post.Code != 405 || post.Header().Get("Allow") != "GET, HEAD" {
+		t.Fatal("landing POST", post.Code, post.Header())
+	}
+	// Every same-origin asset the page references exists, with a type browsers accept for its element.
+	types := map[string]string{".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml",
+		".webp": "image/webp", ".png": "image/png", ".mp4": "video/mp4", ".webm": "video/webm", ".vtt": "text/vtt"}
+	references := regexp.MustCompile(`(?:href|src|poster|content)="(/operator/assets/[^"#]+)`).FindAllStringSubmatch(string(expected), -1)
+	if len(references) < 15 {
+		t.Fatal("landing references", references)
+	}
+	for _, match := range references {
+		asset := httptest.NewRecorder()
+		h.ServeHTTP(asset, httptest.NewRequest("GET", match[1], nil))
+		want := types[filepath.Ext(match[1])]
+		if asset.Code != 200 || want == "" || !strings.HasPrefix(asset.Header().Get("Content-Type"), want) {
+			t.Fatal("landing asset", match[1], asset.Code, asset.Header().Get("Content-Type"))
+		}
+	}
+	if strings.Contains(string(expected), "<script>") || strings.Contains(string(expected), " style=") {
+		t.Fatal("landing page needs inline script or style, which its CSP refuses")
 	}
 }
