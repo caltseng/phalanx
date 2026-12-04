@@ -37,7 +37,7 @@ func TestDependencyHalfBatchRecoveryAndPeerSafeStartup(t *testing.T) {
 		if err := tx.InsertItem(storage.Item{ID: "upstream", RepositoryID: "repo", Request: queryRequest, CreatedAt: queryTime}); err != nil {
 			return err
 		}
-		if err := tx.InsertExecution("up", "upstream", string(state), queryTime, "repo", 0, 0, nil); err != nil {
+		if err := tx.InsertExecution("up", "upstream", string(state), "{}", queryTime, "repo", 0, 0, nil); err != nil {
 			return err
 		}
 		for i := 0; i < 67; i++ {
@@ -45,7 +45,7 @@ func TestDependencyHalfBatchRecoveryAndPeerSafeStartup(t *testing.T) {
 			if err := tx.InsertItem(storage.Item{ID: item, RepositoryID: "repo", Request: queryRequest, CreatedAt: queryTime}); err != nil {
 				return err
 			}
-			if err := tx.InsertExecution(item, item, queryState, queryTime, "repo", 0, 0, nil); err != nil {
+			if err := tx.InsertExecution(item, item, queryState, "{}", queryTime, "repo", 0, 0, nil); err != nil {
 				return err
 			}
 			if err := tx.InsertLink(item, storage.Link{UpstreamID: "upstream", Milestone: "checked_in"}); err != nil {

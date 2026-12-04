@@ -271,6 +271,11 @@ and its GitHub wait. Switching to or from `report` is refused. A completed ready
 `rerun`. A target change does not itself call GitHub; the writer reconciles auto-merge with the
 latest target on its next delivery pass.
 
+`steered_by` and a reply's `answered_by` are declared roles. The server separately records the
+authenticated principal as `actor` in the intake, rerun, steer and reply timeline details, and as
+issue-scout settings `changed_by`: `google:<email>` for a Google browser session, otherwise the
+authenticated role (`owner` for the owner token, `local` for the local Scribe). Clients cannot set it.
+
 An acceptance-criteria-only patch is also allowed during `delivery`/`waiting_for_external`
 when no attempt is open, including a retained writer's GitHub wait. It uses the same owner
 authentication, `expected_version`, optional `Idempotency-Key` and `steered_by` audit attribution.

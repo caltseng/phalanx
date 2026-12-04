@@ -462,7 +462,8 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
         resumed = claim_stage(self, item["id"], "y" * 32)
         self.assertEqual(resumed["execution"]["state"]["stage"], waiting["state"]["stage"])
         self.assertEqual(resumed["input_reply"], {
-            "answer": answer["answer"], "answered_by": "owner", "wait_version": waiting["version"],
+            "answer": answer["answer"], "actor": "owner", "answered_by": "owner",
+            "wait_version": waiting["version"],
             "question": question,
         })
         self.assertEqual([entry["event"] for entry in self.get(route + "/timeline", OWNER)[1]],
@@ -503,7 +504,8 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
         resumed = claim_stage(self, item["id"], "y" * 32)
         self.assertEqual(resumed["execution"]["state"]["stage"], waiting["state"]["stage"])
         self.assertEqual(resumed["input_reply"], {
-            "answer": "unittest", "answered_by": "captain", "wait_version": waiting["version"],
+            "answer": "unittest", "actor": "owner", "answered_by": "captain",
+            "wait_version": waiting["version"],
             "question": question,
         })
 

@@ -140,7 +140,11 @@ func (a *App) ConfigureScout(ctx context.Context, request contract.ScoutSettings
 		}
 		preservePass := current.Enabled == request.Enabled && sameText(current.AuthorLogin, &request.AuthorLogin) &&
 			current.AuthorID != nil && *current.AuthorID == authorID && current.RepositoriesJSON == text
-		if err := tx.ConfigureScout(request.Enabled, request.CadenceMinutes, request.AuthorLogin, authorID, text, timestamp(a.Clock()), preservePass); err != nil {
+		changedBy := request.Actor
+		if changedBy == "" {
+			changedBy = "owner"
+		}
+		if err := tx.ConfigureScout(request.Enabled, request.CadenceMinutes, request.AuthorLogin, authorID, text, changedBy, timestamp(a.Clock()), preservePass); err != nil {
 			return err
 		}
 		view, err := scoutStatus(tx, a.Clock().UTC())

@@ -17,15 +17,17 @@ func seedQueries(tx storage.Tx) error {
 		func() error {
 			return tx.InsertItem(storage.Item{ID: "upstream", RepositoryID: "repo", Request: queryRequest, CreatedAt: queryTime})
 		},
-		func() error { return tx.InsertExecution("execution", "item", queryState, queryTime, "repo", 0, 0, nil) },
 		func() error {
-			return tx.InsertExecution("up-execution", "upstream", queryState, queryTime, "repo", 0, 0, nil)
+			return tx.InsertExecution("execution", "item", queryState, "{}", queryTime, "repo", 0, 0, nil)
+		},
+		func() error {
+			return tx.InsertExecution("up-execution", "upstream", queryState, "{}", queryTime, "repo", 0, 0, nil)
 		},
 		func() error {
 			return tx.InsertItem(storage.Item{ID: "closed-item", RepositoryID: "repo", Request: queryRequest, CreatedAt: queryTime})
 		},
 		func() error {
-			return tx.InsertExecution("closed-execution", "closed-item", closedQueryState, queryTime, "repo", 0, 0, nil)
+			return tx.InsertExecution("closed-execution", "closed-item", closedQueryState, "{}", queryTime, "repo", 0, 0, nil)
 		},
 		func() error {
 			return tx.InsertLink("item", storage.Link{UpstreamID: "upstream", Milestone: "checked_in"})

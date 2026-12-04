@@ -7,11 +7,15 @@ type Steering struct {
 	SteeredBy       string
 	Edits           map[string]any
 	Payload         map[string]any
+	// Actor is the authenticated principal set by the HTTP layer, never the request body.
+	Actor string
 }
 
 type Rerun struct {
 	ExpectedVersion json.Number `json:"expected_version"`
 	Target          string      `json:"target"`
+	// Actor is the authenticated principal set by the HTTP layer, never the request body.
+	Actor string `json:"-"`
 }
 
 func (v *validator) prerequisites(value any, loc []any) []Prerequisite {

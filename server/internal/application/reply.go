@@ -27,10 +27,14 @@ func (a *App) Reply(ctx context.Context, itemID, executionID string, request con
 			if err := json.Unmarshal([]byte(waiting), &details); err != nil {
 				return nil, err
 			}
-			view, err := a.apply(tx, itemID, row, state, ReplyEvent, map[string]any{
+			event := map[string]any{
 				"answer": request.Answer, "answered_by": request.AnsweredBy,
 				"wait_version": row.Version, "question": details.Question,
-			}, DecisionOptions{}, nil, nil)
+			}
+			if request.Actor != "" {
+				event["actor"] = request.Actor
+			}
+			view, err := a.apply(tx, itemID, row, state, ReplyEvent, event, DecisionOptions{}, nil, nil)
 			if err != nil {
 				return nil, err
 			}

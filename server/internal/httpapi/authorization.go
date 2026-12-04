@@ -58,8 +58,12 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, q *requestSt
 	} else if _, bearer := r.Header["Authorization"]; !bearer && h.Google.sessionEmail(r) != "" {
 		// A Google browser session acts as the owner; any Authorization header keeps machine auth.
 		q.role, q.session = "owner", true
+		q.actor = "google:" + h.Google.sessionEmail(r)
 	} else {
 		q.role, q.writerID, err = h.authenticate(q.ctx, r, q.route.itemID, q.route.executionID)
+	}
+	if q.actor == "" {
+		q.actor = q.role
 	}
 	if err != nil {
 		h.failure(w, err)

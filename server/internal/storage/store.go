@@ -121,7 +121,7 @@ type Tx interface {
 	Item(id string) (Item, error)
 	InsertItem(item Item) error
 	CurrentExecution(id string) (Execution, error)
-	InsertExecution(id, itemID, state, now, repository string, priority int, readySince int64, previousID *string) error
+	InsertExecution(id, itemID, state, details, now, repository string, priority int, readySince int64, previousID *string) error
 	Links(itemID string) ([]Link, error)
 	InsertLink(itemID string, link Link) error
 	Cycle(upstream, itemID string) (bool, error)
@@ -135,7 +135,7 @@ type Tx interface {
 	LatestScoutPass() (*ScoutPass, error)
 	OpenScoutPass() (*ScoutPass, error)
 	ScoutPass(id string) (*ScoutPass, error)
-	ConfigureScout(enabled bool, cadence int64, author string, authorID int64, repositories, now string, preservePass bool) error
+	ConfigureScout(enabled bool, cadence int64, author string, authorID int64, repositories, changedBy, now string, preservePass bool) error
 	ScoutSourceCounts(repositories string) (map[string]int64, error)
 	InsertScoutPass(id string, revision int64, now string) error
 	ExpiredScoutPage(id string) error

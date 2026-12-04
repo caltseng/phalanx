@@ -81,7 +81,7 @@ func (tx *Tx) CurrentExecution(id string) (storage.Execution, error) {
 	return scanExecution(row)
 }
 
-func (tx *Tx) InsertExecution(id, itemID, state, now, repository string, priority int, readySince int64, previousID *string) error {
+func (tx *Tx) InsertExecution(id, itemID, state, details, now, repository string, priority int, readySince int64, previousID *string) error {
 	_, err := tx.conn.ExecContext(tx.ctx, `INSERT INTO executions
 		(id, item_id, previous_id, version, state_json, created_at, updated_at, queue_repository, queue_priority, ready_since)
 		VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`, id, itemID, previousID, state, now, now, repository, priority, readySince)
@@ -92,7 +92,7 @@ func (tx *Tx) InsertExecution(id, itemID, state, now, repository string, priorit
 	if previousID != nil {
 		event = "rerun"
 	}
-	_, err = tx.conn.ExecContext(tx.ctx, `INSERT INTO transition_history (execution_id,version,attempt_id,event,details_json,state_json,created_at) VALUES (?, 1, NULL, ?, '{}', ?, ?)`, id, event, state, now)
+	_, err = tx.conn.ExecContext(tx.ctx, `INSERT INTO transition_history (execution_id,version,attempt_id,event,details_json,state_json,created_at) VALUES (?, 1, NULL, ?, ?, ?, ?)`, id, event, details, state, now)
 	return err
 }
 
