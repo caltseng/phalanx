@@ -57,7 +57,7 @@ func TestGoogleSignInIsOptionalAndValidated(t *testing.T) {
 	valid := map[string]string{"PHALANX_GOOGLE_CLIENT_ID": "client.apps.googleusercontent.com",
 		"PHALANX_GOOGLE_CLIENT_SECRET":  "client-secret",
 		"PHALANX_GOOGLE_REDIRECT_URL":   "https://phalanx.example/operator/auth/google/callback",
-		"PHALANX_GOOGLE_ALLOWED_EMAILS": " Owner@Example.com, second@example.com ,",
+		"PHALANX_GOOGLE_ALLOWED_EMAILS": " Owner@Example.com=AbC123, second@example.com ,",
 		"PHALANX_SESSION_SECRET":        strings.Repeat("s", 32)}
 	owner, runner := strings.Repeat("o", 32), strings.Repeat("r", 32)
 	token := regexp.MustCompile(`^[A-Za-z0-9_-]{32,}$`)
@@ -69,6 +69,7 @@ func TestGoogleSignInIsOptionalAndValidated(t *testing.T) {
 	}
 	google, err := run(valid)
 	if err != nil || !google.Allowed["owner@example.com"] || !google.Allowed["second@example.com"] || len(google.Allowed) != 2 ||
+		len(google.Subjects) != 1 || google.Subjects["owner@example.com"] != "AbC123" ||
 		google.RedirectURL != valid["PHALANX_GOOGLE_REDIRECT_URL"] {
 		t.Fatalf("Valid sign-in refused or changed: %+v %v", google, err)
 	}
@@ -87,6 +88,8 @@ func TestGoogleSignInIsOptionalAndValidated(t *testing.T) {
 		{"PHALANX_GOOGLE_REDIRECT_URL", "https://phalanx.example/operator/auth/google/callback?next=x"},
 		{"PHALANX_GOOGLE_ALLOWED_EMAILS", ","},
 		{"PHALANX_GOOGLE_ALLOWED_EMAILS", "owner"},
+		{"PHALANX_GOOGLE_ALLOWED_EMAILS", "owner@example.com="},
+		{"PHALANX_GOOGLE_ALLOWED_EMAILS", "owner@example.com=1 2"},
 		{"PHALANX_SESSION_SECRET", "short"},
 		{"PHALANX_SESSION_SECRET", owner},
 	} {

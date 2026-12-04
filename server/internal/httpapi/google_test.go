@@ -141,7 +141,7 @@ func TestGoogleSignInIssuesSecureOwnerSession(t *testing.T) {
 		t.Fatalf("sign-in cookie not cleared: %+v", cleared)
 	}
 	state := f.serve("GET", "/operator/auth/session", []*http.Cookie{session}, nil)
-	if state.Body.String() != `{"email":"owner@example.com","google":true}` || state.Header().Get("Cache-Control") != "no-store" {
+	if state.Body.String() != `{"email":"owner@example.com","google":true,"subject":"110169484474386276334"}` || state.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("session state %s", state.Body)
 	}
 	owner := f.serve("GET", "/v1/owner/status", []*http.Cookie{session}, nil)
@@ -245,7 +245,7 @@ func TestGoogleSessionValidationAndBearerPrecedence(t *testing.T) {
 			t.Fatalf("%s while disabled: %d", path, code)
 		}
 	}
-	if body := f.serve("GET", "/operator/auth/session", nil, nil).Body.String(); body != `{"email":null,"google":false}` {
+	if body := f.serve("GET", "/operator/auth/session", nil, nil).Body.String(); body != `{"email":null,"google":false,"subject":null}` {
 		t.Fatalf("disabled session state %s", body)
 	}
 }
@@ -295,6 +295,30 @@ func TestGoogleSessionsAreBoundToTheProviderSubject(t *testing.T) {
 		return outcome
 	}(); outcome != "ok" {
 		t.Fatalf("bound subject sign-in: %q", outcome)
+	}
+}
+
+// A configured pin holds on every instance and across restarts, unlike first-seen binding.
+func TestGooglePinnedSubjectRefusesOtherAccountsForTheEmail(t *testing.T) {
+	f := newGoogleFixture(t)
+	pinned := f.subject
+	f.google.Subjects = map[string]string{"owner@example.com": pinned}
+	f.subject = "209876543210987654321"
+	cookie, query := f.start()
+	response, outcome := f.callback(cookie, url.Values{"state": {query.Get("state")}, "code": {"code"}}.Encode())
+	if outcome != "refused" || cookieNamed(response, sessionCookie) != nil {
+		t.Fatalf("unpinned subject on a fresh process: outcome %q", outcome)
+	}
+	f.google.Subjects = nil
+	other := f.signIn()
+	f.google.Subjects = map[string]string{"owner@example.com": pinned}
+	f.google.subjects = nil
+	if code := f.serve("GET", "/v1/owner/status", []*http.Cookie{other}, nil).Code; code != 401 {
+		t.Fatalf("session for an unpinned subject: %d", code)
+	}
+	f.subject = pinned
+	if code := f.serve("GET", "/v1/owner/status", []*http.Cookie{f.signIn()}, nil).Code; code != 200 {
+		t.Fatalf("pinned subject session: %d", code)
 	}
 }
 

@@ -33,7 +33,9 @@ const (
 type GoogleSignIn struct {
 	ClientID, ClientSecret, RedirectURL string
 	// Allowed holds lower-case verified email addresses that act as the owner.
-	Allowed       map[string]bool
+	Allowed map[string]bool
+	// Subjects pins allowlisted emails to their Google subject on every instance.
+	Subjects      map[string]string
 	SessionSecret []byte
 	// Endpoint and clock overrides are for tests only.
 	AuthURL, TokenURL string
@@ -41,13 +43,17 @@ type GoogleSignIn struct {
 	Now               func() time.Time
 
 	mu sync.Mutex
-	// subjects binds each allowlisted email to the first verified Google subject this
-	// process sees for it; a different subject for the same email is refused.
+	// subjects binds each unpinned allowlisted email to the first verified Google subject
+	// this process sees for it; a different subject for the same email is refused.
 	subjects map[string]string
 }
 
-// bind records or checks the Google subject for an allowlisted email.
+// bind checks the Google subject for an allowlisted email against its configured pin,
+// or else records or checks this process's first-seen subject.
 func (g *GoogleSignIn) bind(email, subject string) bool {
+	if pinned, ok := g.Subjects[email]; ok {
+		return subtle.ConstantTimeCompare([]byte(pinned), []byte(subject)) == 1
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if bound, ok := g.subjects[email]; ok {
@@ -108,21 +114,26 @@ func (g *GoogleSignIn) issue(kind string, lifetime time.Duration, fields ...stri
 	return g.sign(kind, strings.Join(append([]string{expires}, fields...), "\n"))
 }
 
-// sessionEmail returns the signed-in owner email, rechecking the current allowlist and
-// the email's bound Google subject.
-func (g *GoogleSignIn) sessionEmail(r *http.Request) string {
+// session returns the signed-in owner email and Google subject, rechecking the current
+// allowlist and the email's bound subject.
+func (g *GoogleSignIn) session(r *http.Request) (string, string) {
 	if g == nil {
-		return ""
+		return "", ""
 	}
 	cookie, err := r.Cookie(sessionCookie)
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	fields, ok := g.open("session", cookie.Value, 4)
-	if !ok || !g.Allowed[fields[0]] || !validSubject(fields[1]) || !g.bind(fields[0], fields[1]) {
-		return ""
+	if !ok || !g.Allowed[fields[0]] || !ValidSubject(fields[1]) || !g.bind(fields[0], fields[1]) {
+		return "", ""
 	}
-	return fields[0]
+	return fields[0], fields[1]
+}
+
+func (g *GoogleSignIn) sessionEmail(r *http.Request) string {
+	email, _ := g.session(r)
+	return email
 }
 
 func setCookie(w http.ResponseWriter, name, value string, lifetime time.Duration, sameSite http.SameSite) {
@@ -141,11 +152,11 @@ func noStore(w http.ResponseWriter) {
 
 func (h *Handler) serveSignInState(w http.ResponseWriter, r *http.Request, q *requestState) {
 	noStore(w)
-	var email any
-	if value := h.Google.sessionEmail(r); value != "" {
-		email = value
+	var email, subject any
+	if value, sub := h.Google.session(r); value != "" {
+		email, subject = value, sub
 	}
-	writeJSON(w, 200, map[string]any{"google": h.Google != nil, "email": email})
+	writeJSON(w, 200, map[string]any{"google": h.Google != nil, "email": email, "subject": subject})
 }
 
 func (h *Handler) serveGoogleStart(w http.ResponseWriter, r *http.Request, q *requestState) {
@@ -252,9 +263,9 @@ func (g *GoogleSignIn) publicOrigin() string {
 
 var errSignIn = errors.New("invalid Google token response")
 
-// validSubject accepts an OpenID Connect sub of 1-255 printable ASCII characters
+// ValidSubject accepts an OpenID Connect sub of 1-255 printable ASCII characters
 // (Google's are numeric). Excluding whitespace keeps it safe in the signed payload.
-func validSubject(subject string) bool {
+func ValidSubject(subject string) bool {
 	if subject == "" || len(subject) > 255 {
 		return false
 	}
@@ -339,7 +350,7 @@ func (g *GoogleSignIn) exchange(ctx context.Context, code, nonce, verifier strin
 		return "", "", errors.New("expired ID token")
 	case subtle.ConstantTimeCompare([]byte(claims.Nonce), []byte(nonce)) != 1:
 		return "", "", errors.New("nonce mismatch")
-	case !validSubject(claims.Subject):
+	case !ValidSubject(claims.Subject):
 		return "", "", errors.New("invalid subject")
 	case claims.EmailVerified != true && claims.EmailVerified != "true":
 		return "", "", errors.New("email not verified")

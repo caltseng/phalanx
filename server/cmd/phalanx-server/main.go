@@ -76,23 +76,35 @@ func configureGoogle(getenv func(string) string, validToken *regexp.Regexp, toke
 			return nil, errors.New("PHALANX_SESSION_SECRET must differ from the owner and runner tokens")
 		}
 	}
-	allowed := map[string]bool{}
+	allowed, subjects := map[string]bool{}, map[string]string{}
 	for _, raw := range strings.Split(getenv("PHALANX_GOOGLE_ALLOWED_EMAILS"), ",") {
-		email := strings.ToLower(strings.TrimSpace(raw))
-		if email == "" {
+		entry := strings.TrimSpace(raw)
+		if entry == "" {
 			continue
 		}
-		if local, domain, found := strings.Cut(email, "@"); !found || local == "" || domain == "" || strings.ContainsAny(email, " \t\n") {
-			return nil, errors.New("PHALANX_GOOGLE_ALLOWED_EMAILS must be comma-separated email addresses")
+		// An entry may pin the account's Google subject as email=sub; domains never contain '='.
+		email, subject, pinned := entry, "", false
+		if at := strings.Index(entry, "@"); at >= 0 {
+			if eq := strings.Index(entry[at:], "="); eq >= 0 {
+				email, subject, pinned = entry[:at+eq], entry[at+eq+1:], true
+			}
+		}
+		email = strings.ToLower(email)
+		if local, domain, found := strings.Cut(email, "@"); !found || local == "" || domain == "" || strings.ContainsAny(email, " \t\n") ||
+			pinned && !httpapi.ValidSubject(subject) {
+			return nil, errors.New("PHALANX_GOOGLE_ALLOWED_EMAILS must be comma-separated email addresses, each optionally email=google-subject")
 		}
 		allowed[email] = true
+		if pinned {
+			subjects[email] = subject
+		}
 	}
 	if len(allowed) == 0 {
 		return nil, errors.New("PHALANX_GOOGLE_ALLOWED_EMAILS must name at least one email address")
 	}
 	return &httpapi.GoogleSignIn{ClientID: getenv("PHALANX_GOOGLE_CLIENT_ID"),
 		ClientSecret: getenv("PHALANX_GOOGLE_CLIENT_SECRET"), RedirectURL: redirect.String(),
-		Allowed: allowed, SessionSecret: []byte(secret)}, nil
+		Allowed: allowed, Subjects: subjects, SessionSecret: []byte(secret)}, nil
 }
 
 func configure(host string, port int, assets string, lookup func(string) (string, bool)) (configuration, error) {

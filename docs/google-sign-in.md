@@ -31,15 +31,20 @@ form stays available as a fallback.
    `http://127.0.0.1:<port>/operator/auth/google/callback` redirect is accepted.
 5. Open `/operator/`, choose **Sign in with Google**, and confirm an allowlisted account
    reaches the board and another account is refused.
+6. Pin each allowlisted account to its Google subject: read `subject` from
+   `/operator/auth/session` while signed in, then change its allowlist entry to
+   `email=subject` (for example `owner@example.com=110169484474386276334`). A pinned email
+   accepts only that Google account on every instance and across restarts, so a recreated or
+   reassigned account with the same address is refused.
 
 Sessions are HMAC-signed with `PHALANX_SESSION_SECRET` and carry no data beyond the email,
 Google subject (`sub`) and expiry; they need no database and work across instances. Each
 request rechecks the allowlist, so removing an email ends its sessions immediately; rotating
-the session secret ends all sessions. Each server process binds an allowlisted email to the
-first verified Google subject it sees for it, from a sign-in or a valid session, and refuses
-sign-ins and sessions carrying a different subject for that email, such as a reassigned or
-recreated account. The binding is in memory, so a restart relearns it. Sessions last 12 hours.
-The ID token comes directly from Google's token
+the session secret ends all sessions. Sign-ins and sessions whose subject differs from an
+email's pin are refused. An unpinned email is bound only in memory to the first verified
+subject each server process sees for it, which protects a running process but is relearned
+after every restart and separately on each instance; pin accounts for durable protection.
+Sessions last 12 hours. The ID token comes directly from Google's token
 endpoint over TLS, which OpenID Connect Core 3.1.3.7 accepts in place of signature checks;
 issuer, audience, expiry, nonce, `sub` and `email_verified` are validated. To disable Google
 sign-in, unset the pipeline variables (if used), then remove all five settings from the service.
@@ -53,7 +58,7 @@ service has, as before.
 | Variable | Server setting |
 | --- | --- |
 | `PHALANX_DEPLOY_GOOGLE_CLIENT_ID` (required) | `PHALANX_GOOGLE_CLIENT_ID` |
-| `PHALANX_DEPLOY_GOOGLE_ALLOWED_EMAILS` (required, comma-separated) | `PHALANX_GOOGLE_ALLOWED_EMAILS` |
+| `PHALANX_DEPLOY_GOOGLE_ALLOWED_EMAILS` (required, comma-separated `email` or pinned `email=subject` entries) | `PHALANX_GOOGLE_ALLOWED_EMAILS` |
 | `PHALANX_DEPLOY_GOOGLE_REDIRECT_URL` (default: the service URL plus `/operator/auth/google/callback`) | `PHALANX_GOOGLE_REDIRECT_URL` |
 | `PHALANX_DEPLOY_GOOGLE_CLIENT_SECRET_NAME` (default `phalanx-google-client-secret`) | `PHALANX_GOOGLE_CLIENT_SECRET` from that Secret Manager secret, version `latest` |
 | `PHALANX_DEPLOY_SESSION_SECRET_NAME` (default `phalanx-session-secret`) | `PHALANX_SESSION_SECRET` from that Secret Manager secret, version `latest` |
