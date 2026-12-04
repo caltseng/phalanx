@@ -5,7 +5,7 @@
   const REMEMBERED = "phalanx-scribe-owner-token";
   const { readSignal } = window.PhalanxOperatorHelpers;
 
-  // Opt-in device memory for the owner token. Scribe renders untrusted content only as
+  // Opt-in device memory for the access token. Scribe renders untrusted content only as
   // text nodes and the server sends a CSP without inline script, so storage has no XSS sink.
   function credentials(storage) {
     const store = () => {
@@ -60,8 +60,8 @@
       }
       if (!response.ok) {
         if (response.status === 401 || response.status === 403) {
-          throw new Error(token ? "The server rejected the owner token."
-            : session ? "The server rejected the Google session." : "The server requires an owner token.");
+          throw new Error(token ? "The server rejected the access token."
+            : session ? "The server rejected the Google session." : "The server requires sign-in.");
         }
         if (response.status === 404) {
           throw new Error("This resource is unavailable on the server.");

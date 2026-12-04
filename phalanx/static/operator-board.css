@@ -162,7 +162,8 @@ body { margin: 0; }
 .toolbar-settings:not([open]) > .toolbar-settings-panel, .toolbar-account:not([open]) > .account-panel { display: none; }
 .toolbar-account .account-panel { width: min(18rem, calc(100vw - 2rem)); }
 #operator-account-label { margin: 0; font-size: 12px; }
-#operator-account-name { margin: .15rem 0 .75rem; font-weight: 600; overflow-wrap: anywhere; }
+#operator-account-name { margin: .15rem 0 0; font-weight: 600; overflow-wrap: anywhere; }
+#operator-account-role { margin: .15rem 0 .75rem; font-size: 12px; }
 .account-panel button { width: 100%; min-height: 44px; }
 .toolbar-settings-panel label { display: grid; gap: .25rem; }
 .toolbar-settings-panel input, .toolbar-settings-panel select, .toolbar-settings-panel button { min-width: 44px; min-height: 44px; max-width: 100%; box-sizing: border-box; }
@@ -461,7 +462,7 @@ body { margin: 0; }
 .phalanx-board .connect-token button[type="submit"] {
   width: 100%; min-height: 44px; margin-top: .25rem; border-radius: 8px; font-weight: 600;
 }
-/* Without Google, the owner token is the primary path. */
+/* Without Google, the access token is the primary path. */
 #operator-connect:has(#operator-google[hidden]) .connect-token button[type="submit"] {
   color: light-dark(#fffdf9, #1a1917); background: var(--accent); border-color: var(--accent);
 }

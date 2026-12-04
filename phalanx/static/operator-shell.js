@@ -266,6 +266,9 @@
   const accountHome = account.parentElement;
   const accountLabel = document.querySelector("#operator-account-label");
   const accountName = document.querySelector("#operator-account-name");
+  const accountRole = document.querySelector("#operator-account-role");
+  const roleNames = { owner: "Owner", viewer: "Viewer (read-only)" };
+  const roleName = role => roleNames[role] || (typeof role === "string" && role ? role : "unknown");
   const google = document.querySelector("#operator-google");
   const status = document.querySelector("#operator-session-status");
   const board = document.querySelector("#operator-board");
@@ -662,40 +665,42 @@
     input.focus();
   }
 
-  // A 401 for an owner token forgets it if remembered and returns to the connect form.
-  function ownerClient(token) {
+  // A 401 for an access token forgets it if remembered and returns to the connect form.
+  function tokenClient(token) {
     const source = client(token, {
       rejected() {
         if (remembered.load() === token) remembered.forget();
-        if (current === source) end("The server rejected the owner token. Enter a current token.");
+        if (current === source) end("The server rejected the access token. Enter a current token.");
       }
     });
     return source;
   }
 
   async function signIn(token) {
-    const source = ownerClient(token);
+    const source = tokenClient(token);
     let access;
     try {
       access = await source.owner(readSignal());
     } catch (error) {
-      // /v1/owner/status has no origin policy, so a 403 here means the token lacks owner access.
-      if (error.message === "The server rejected the owner token." && remembered.load() === token) {
+      // /v1/owner/status has no origin policy, so a 403 here means the token's role cannot operate Scribe.
+      if (error.message === "The server rejected the access token." && remembered.load() === token) {
         remembered.forget();
       }
       throw error;
     }
     if (access.role !== "owner") {
       if (remembered.load() === token) remembered.forget();
-      throw new Error("Owner access required.");
+      throw new Error("This token's role (" + roleName(access.role) + ") cannot operate Scribe.");
     }
-    return source;
+    return { source, role: access.role };
   }
 
-  function connected(source, email) {
+  // identity: { email?, role } from the verified owner status or Google session.
+  function connected(source, { email, role }) {
     accountLabel.textContent = !email ? "Signed in with"
       : source.readOnly ? "Viewing read-only with Google as" : "Signed in with Google as";
-    accountName.textContent = email || "Owner token";
+    accountName.textContent = email || "Access token";
+    accountRole.textContent = "Role: " + roleName(role);
     account.hidden = false;
     source.accountControl = account;
     show(source);
@@ -707,7 +712,7 @@
     const token = input.value.trim();
     input.value = "";
     if (!window.PhalanxOperatorHttp.validToken(token)) {
-      status.textContent = "Enter a valid Phalanx owner token.";
+      status.textContent = "Enter a valid Phalanx access token.";
       input.focus();
       return;
     }
@@ -715,14 +720,14 @@
     connect.disabled = true;
     input.disabled = true;
     remember.disabled = true;
-    status.textContent = "Checking owner access…";
+    status.textContent = "Checking access…";
     try {
-      const source = await signIn(token);
+      const identity = await signIn(token);
       const saved = keep ? remembered.save(token) : (remembered.forget(), true);
-      connected(source);
+      connected(identity.source, identity);
       if (!saved) status.textContent = "Connected, but this browser could not remember the token.";
-    } catch {
-      status.textContent = "Could not verify owner access. Check the token and server, then try again.";
+    } catch (error) {
+      status.textContent = "Could not verify access (" + error.message + "). Check the token and server, then try again.";
     } finally {
       connect.disabled = false;
       input.disabled = false;
@@ -733,7 +738,7 @@
 
   const signInOutcomes = {
     refused: "That Google account is not allowed to operate this Phalanx server.",
-    failed: "Google sign-in failed. Try again, or connect with the owner token.",
+    failed: "Google sign-in failed. Try again, or connect with an access token.",
     expired: "The Google sign-in expired or came from another browser. Try again.",
     cancelled: "Google sign-in was cancelled."
   };
@@ -753,7 +758,7 @@
         headers: { Accept: "application/json" }
       });
       if (response.ok) state = await response.json();
-    } catch { /* Older servers or network errors fall back to the owner token. */ }
+    } catch { /* Older servers or network errors fall back to the token form. */ }
     google.hidden = state.google !== true;
     const note = Object.hasOwn(signInOutcomes, outcome) ? signInOutcomes[outcome] : "";
     if (typeof state.email !== "string") return { note };
@@ -769,12 +774,12 @@
         // Viewers have no owner status; confirm board read access instead.
         await source.boardAccess(readSignal());
         googleSession = true;
-        return { source: window.PhalanxOperatorHelpers.readOnly(source), email: state.email };
+        return { source: window.PhalanxOperatorHelpers.readOnly(source), email: state.email, role: "viewer" };
       }
       const access = await source.owner(readSignal());
       if (access.role === "owner") {
         googleSession = true;
-        return { source, email: state.email };
+        return { source, email: state.email, role: access.role };
       }
     } catch { /* Fall through to the token form. */ }
     return { note: "Could not verify the Google session. Sign in again." };
@@ -783,27 +788,28 @@
   (async () => {
     const session = await googleSignIn();
     if (session.source) {
-      connected(session.source, session.email);
+      connected(session.source, session);
       return;
     }
     const saved = remembered.load();
     let note = session.note;
     if (saved) {
-      status.textContent = "Connecting with the owner token remembered on this device…";
+      status.textContent = "Connecting with the access token remembered on this device…";
       try {
-        connected(await signIn(saved));
+        const identity = await signIn(saved);
+        connected(identity.source, identity);
         return;
       } catch (error) {
         if (remembered.load() === saved) {
           // Not a rejection: keep the token so a later refresh can retry.
           form.hidden = false;
           remember.checked = true;
-          status.textContent = "Could not verify the remembered owner token (" + error.message +
+          status.textContent = "Could not verify the remembered access token (" + error.message +
             "). Refresh to retry, or sign in again.";
           input.focus();
           return;
         }
-        note = "The server rejected the remembered owner token. Enter a current token.";
+        note = "The server rejected the remembered access token. Enter a current token.";
       }
     }
     // A local board opens without a token; otherwise the server returns 401 and the form appears.
@@ -813,7 +819,7 @@
       show(source);
     } catch (error) {
       form.hidden = false;
-      status.textContent = error.message === "The server requires an owner token."
+      status.textContent = error.message === "The server requires sign-in."
         ? note : "Could not load the board without a token: " + error.message;
       input.focus();
     }
@@ -832,6 +838,6 @@
       end(signedOut ? "Signed out of Google." : "Could not end the Google session on the server. Refresh to retry sign-out.");
       return;
     }
-    end(remembered.forget() ? "Signed out. This device no longer remembers the owner token." : "Signed out.");
+    end(remembered.forget() ? "Signed out. This device no longer remembers the access token." : "Signed out.");
   });
 })();

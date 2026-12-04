@@ -142,7 +142,8 @@ outcome parameter do not.
 Filter triggers show value/Any and expose existing exact-match text fields.
 Writer settings reparent the host's same native disclosure, never duplicate its write path.
 The account menu likewise reparents the host's disclosure, which shows the signed-in
-Google email (or the owner token) and **Sign out**; the tokenless local board has none.
+identity (Google email, or **Access token**), its verified role (**Owner** or **Viewer
+(read-only)**) and **Sign out**; the tokenless local board has none.
 Actions dock to the right edge and wrap without changing their order. Desktop fine-pointer
 controls use 36px targets with reduced padding; mobile/coarse-pointer controls retain 44px targets.
 The toolbar retains top clearance for the upward rim break while removing bottom
@@ -159,11 +160,12 @@ root-relative Scribe request uses, labelled **Local** for loopback/`localhost` h
 the freshness chip shows that label (or the host) with the full origin on hover. It never
 shows tokens or server configuration.
 
-On nonlocal boards a centered sign-in card asks for an owner token, and shows status
-and errors inside the card. **Remember on this device**
-is off by default; when checked, a verified owner token is kept in this browser's
+On nonlocal boards a centered sign-in card asks for an **Access token**, and shows status
+and errors inside the card. A token whose role cannot operate Scribe is refused with that
+role named. **Remember on this device**
+is off by default; when checked, a verified access token is kept in this browser's
 `localStorage` so refreshes and browser restarts reconnect without re-entry. **Sign out**
-disconnects and forgets it. A 401 for that token, or a 403 from the owner-access check,
+disconnects and forgets it. A 401 for that token, or a 403 from the access check,
 also forgets it and returns to the connect form; a policy 403 on a write (such as the
 same-origin check) and network errors keep it. Storage is acceptable
 because Scribe's CSP forbids inline/external script and it renders server content only as
