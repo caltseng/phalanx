@@ -4,9 +4,9 @@ These are design calls for Phalanx. The Captain records best guesses for the rep
 owner's review; the owner may override them. The **Decided by** column records the actual
 decision-maker, not a required operator identity. Historical entries retain their attribution:
 
-- **Caleb**: Caleb made the call explicitly. Agents don't change it without asking him.
-- **Captain**: an agent's best guess, open to Caleb's override.
-- **Captain; confirmed, approved or amended by Caleb**: the agent proposed it and Caleb explicitly accepted or changed it.
+- **Caleb**: the Owner (currently Caleb) made the call explicitly. Agents don't change it without asking the Owner.
+- **Captain**: an agent's best guess, open to the Owner's override.
+- **Captain; confirmed, approved or amended by Caleb**: the agent proposed it and the Owner (currently Caleb) explicitly accepted or changed it.
 
 Attribute an owner decision only to the owner who explicitly made it. Agents do not change
 explicit owner decisions without asking the owner. For an owner override, edit the row,
