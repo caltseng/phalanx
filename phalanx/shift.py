@@ -38,6 +38,8 @@ WAKE_STEPS_SECONDS = (300, 600, 1800, 3600, 7200)
 REINFORCEMENT_SECONDS = 90 * 60
 # A launch's staged intent. It becomes the live credential once the server accepts its nonce.
 PENDING = "phalanx-writer.pending.json"
+# The canonical project link in the worker PR-description footer; `pr_footer_url` overrides it.
+DEFAULT_PR_FOOTER_URL = "https://github.com/caltseng/phalanx"
 
 
 class ShiftError(ValueError):
@@ -72,6 +74,10 @@ def load_config(path, *, home=None):
             environment = mapping["checks_environment"]
             if not isinstance(environment, str) or not environment.strip():
                 raise ShiftError(f"Repository {repository} checks_environment must be non-empty text")
+    if "pr_footer_url" in config and not (
+            isinstance(config["pr_footer_url"], str)
+            and re.fullmatch(r"https?://[^\s()<>\[\]`]+", config["pr_footer_url"])):
+        raise ShiftError("Shift config pr_footer_url must be an http(s) URL without spaces or Markdown delimiters")
     return config
 
 
@@ -349,7 +355,8 @@ def _read_credential(path):
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
 
-def kickoff(item, worktree, nonce, work_command, base, checks_environment=None, *, writer_authority=None):
+def kickoff(item, worktree, nonce, work_command, base, checks_environment=None, *, writer_authority=None,
+            pr_footer_url=DEFAULT_PR_FOOTER_URL):
     criteria = item.get("acceptance_criteria") or []
     mode = item["execution"]["state"]["publication_mode"]
     if mode == "draft":
@@ -374,6 +381,7 @@ def kickoff(item, worktree, nonce, work_command, base, checks_environment=None, 
         item_id=item["id"], execution_id=item["execution"]["id"], repository=item["repository_id"],
         target=item["execution"]["state"]["target"], goal=item["goal"], worktree=worktree, nonce=nonce, work=work_command,
         base=base, branch=item_branch(item["id"]), publication=publication, publication_mode=mode,
+        pr_footer_url=pr_footer_url,
         checks_environment=(f"`{checks_environment}`" if checks_environment is not None
                             else "Not configured. Do not guess an interpreter or command prefix."),
         criteria="\n".join(f"- {entry}" for entry in criteria) or "- None beyond the goal",
@@ -471,7 +479,8 @@ def launch(api, config, charter, captain_id, item_id, *, replaces=None,
         "session_identity": {"item_id": item_id, "writer_id": binding["writer"]["id"], "writer_nonce": nonce},
         "writer_authority": writer_authority,
         "kickoff": kickoff(item, workspace.path, nonce, config.get("work_command", "python -m phalanx work"),
-                           base, mapping.get("checks_environment"), writer_authority=writer_authority),
+                           base, mapping.get("checks_environment"), writer_authority=writer_authority,
+                           pr_footer_url=config.get("pr_footer_url", DEFAULT_PR_FOOTER_URL)),
     }
 
 

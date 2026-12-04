@@ -180,7 +180,8 @@ automatic actual Codex App export remains unverified, not assumed from CLI/app-s
 | Spearheaded by Phalanx | Footer on every PR Phalanx creates. |
 
 End each created PR description with
-`Spearheaded by [Phalanx](https://github.com/caltseng/phalanx)`, exactly once.
+`Spearheaded by [Phalanx](https://github.com/caltseng/phalanx)`, exactly once. The shift
+config's optional `pr_footer_url` replaces that default link.
 
 1. Authenticated owner intake files the item. Missing prerequisites keep it queued with
    a visible reason. Normal intake in a charter repository is eligible by default without

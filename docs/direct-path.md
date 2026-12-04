@@ -144,11 +144,12 @@ macOS/Linux use POSIX paths, like `/srv/phalanx/shift.json` and
 `/srv/phalanx/checks/phalanx-pilot-py/bin/python`.
 
 - `repositories` maps registered IDs to verified checkouts and base branches, as in the reconciler config.
-- Each repository may also set `checks_environment`, a non-empty string naming its prepared checks interpreter or command prefix, with any quoting or shell syntax the writer needs. Use an absolute interpreter path or a prefix that runs from the item's worktree (for example `uv run --no-sync python` in a prepared environment). Writers append the repository's test or check arguments. This is separate from `work_command`: it supplies the project's check dependencies, not the Phalanx CLI.
+- Each repository may also set `checks_environment`, a non-empty string naming its prepared checks interpreter or command prefix, with any quoting or shell syntax the writer needs. Use an absolute interpreter path or a prefix that runs from the item's worktree (for example `uv run --no-sync python` in a prepared environment). Writers append check arguments. This is separate from `work_command`: it supplies check dependencies, not the Phalanx CLI.
 - `worktrees` is the root for item worktrees, separate from reconciler scratch worktrees.
-- `work_command` is how a worker session runs `phx work` from its worktree. The default is `python -m phalanx work`.
-- `shift_command` is the concrete `phx shift` command, including its config and anything that loads the runner token, which `shift handoff` names in the successor's kickoff. The default is `python -m phalanx shift --config <this config's path>`.
+- `work_command` is how a worker session runs `phx work` from its worktree. Default: `python -m phalanx work`.
+- `shift_command` is the concrete `phx shift` command, including its config and anything that loads the runner token, which `shift handoff` names in the successor's kickoff. Default: `python -m phalanx shift --config <this config's path>`.
 - `session_workspace` is the runtime's workspace for the `worktrees` folder, where every worker session opens. Phalanx treats it as an opaque string. See [Runtime capabilities](#runtime-capabilities) for what to use in each runtime.
+- Optional `pr_footer_url` (`http(s)`) overrides the PR footer link, default `https://github.com/caltseng/phalanx`.
 
 For `copilot-app` and `codex`, `shift start` records a UUID native session reference as
 `ghapp://sessions/<UUID>` or `codex://threads/<UUID>` so Scribe can link to the right app;
