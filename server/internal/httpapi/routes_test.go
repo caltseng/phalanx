@@ -11,6 +11,8 @@ var roleMatrix = []struct {
 	endpoints, allowed, refusal string
 }{
 	{`
+GET /
+HEAD /
 GET /health
 GET /operator/
 GET /operator/queue

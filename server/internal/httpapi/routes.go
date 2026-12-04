@@ -43,6 +43,8 @@ type requestState struct {
 
 // Ordering selects the path fallback and the order of methods in Allow.
 var routes = []routeSpec{
+	{"/", "GET", "landing", public, noOrigin, false, (*Handler).serveLanding},
+	{"/", "HEAD", "landing", public, noOrigin, false, (*Handler).serveLanding},
 	{"/health", "GET", "health", public, noOrigin, false, (*Handler).serveHealth},
 	{"/v1/owner/status", "GET", "owner", ownerOnly, noOrigin, false, (*Handler).serveRole},
 	{"/v1/runner/status", "GET", "runner", runnerOnly, noOrigin, false, (*Handler).serveRole},

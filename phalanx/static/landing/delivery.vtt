@@ -1,0 +1,17 @@
+WEBVTT
+
+1
+00:00.000 --> 00:04.757
+A writer's PR is in delivery; open it to follow the timeline.
+
+2
+00:04.757 --> 00:06.163
+CI passes on the exact candidate commit.
+
+3
+00:06.163 --> 00:07.969
+A reviewer independent of the author approves that exact head.
+
+4
+00:07.969 --> 00:11.389
+The merge is observed and recorded as verified delivery.

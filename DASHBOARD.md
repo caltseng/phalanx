@@ -110,6 +110,7 @@ or relative ages. Live refreshes preserve the disclosure's open state and keyboa
 
 | Route | Current page |
 | --- | --- |
+| `/` | Public landing page (static `landing.html`; reads no credentials or work state) |
 | `/operator/` | Home |
 | `/operator/items/{item_id}` | Current execution, previous executions linked |
 | `/operator/executions/{execution_id}` | Exact execution, including before a rerun |

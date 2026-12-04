@@ -123,6 +123,15 @@ on disposable loopback stores. There is no Python fixture mount or production
 `/fixtures` route. Never run fixture writes on a production muster; no browser
 visual/layout recertification is inferred from HTTP tests.
 
+The public landing page at `/` (`phalanx/static/landing.*`) only links to `/operator/`.
+Its script checks for a remembered owner token or a Google session via
+`/operator/auth/session` and only relabels the sign-in button; it never sends either.
+Its demo clips under `phalanx/static/landing/` are recorded from the real board code
+with fictional data by `python scripts/landing-demo/record.py` (headless Chrome encodes
+WebM and MP4; no ffmpeg), which also writes WebP posters and WebVTT captions.
+`python scripts/landing-demo/record.py og` renders the social card. Re-record when the
+board UI changes noticeably, and keep demo data fictional.
+
 ## Route permissions and transactions
 
 ### Native Go server

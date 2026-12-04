@@ -42,6 +42,11 @@ func (h *Handler) serveOperatorAsset(w http.ResponseWriter, r *http.Request, q *
 	h.serveAsset(w, r, false)
 }
 
+// serveLanding serves the public product page at the site root; it reads no credentials or state.
+func (h *Handler) serveLanding(w http.ResponseWriter, r *http.Request, q *requestState) {
+	h.serveNamedAsset(w, r, "landing.html", true, landingCSP)
+}
+
 func (h *Handler) serveDocumentationRoute(w http.ResponseWriter, r *http.Request, q *requestState) {
 	h.serveDocumentation(w, r)
 }
