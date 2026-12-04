@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -32,12 +33,37 @@ const (
 type GoogleSignIn struct {
 	ClientID, ClientSecret, RedirectURL string
 	// Allowed holds lower-case verified email addresses that act as the owner.
-	Allowed       map[string]bool
+	Allowed map[string]bool
+	// Subjects pins allowlisted emails to their Google subject on every instance.
+	Subjects      map[string]string
 	SessionSecret []byte
 	// Endpoint and clock overrides are for tests only.
 	AuthURL, TokenURL string
 	Client            *http.Client
 	Now               func() time.Time
+
+	mu sync.Mutex
+	// subjects binds each unpinned allowlisted email to the first verified Google subject
+	// this process sees for it; a different subject for the same email is refused.
+	subjects map[string]string
+}
+
+// bind checks the Google subject for an allowlisted email against its configured pin,
+// or else records or checks this process's first-seen subject.
+func (g *GoogleSignIn) bind(email, subject string) bool {
+	if pinned, ok := g.Subjects[email]; ok {
+		return subtle.ConstantTimeCompare([]byte(pinned), []byte(subject)) == 1
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if bound, ok := g.subjects[email]; ok {
+		return subtle.ConstantTimeCompare([]byte(bound), []byte(subject)) == 1
+	}
+	if g.subjects == nil {
+		g.subjects = map[string]string{}
+	}
+	g.subjects[email] = subject
+	return true
 }
 
 func (g *GoogleSignIn) now() time.Time {
@@ -88,20 +114,26 @@ func (g *GoogleSignIn) issue(kind string, lifetime time.Duration, fields ...stri
 	return g.sign(kind, strings.Join(append([]string{expires}, fields...), "\n"))
 }
 
-// sessionEmail returns the signed-in owner email, rechecking the current allowlist.
-func (g *GoogleSignIn) sessionEmail(r *http.Request) string {
+// session returns the signed-in owner email and Google subject, rechecking the current
+// allowlist and the email's bound subject.
+func (g *GoogleSignIn) session(r *http.Request) (string, string) {
 	if g == nil {
-		return ""
+		return "", ""
 	}
 	cookie, err := r.Cookie(sessionCookie)
 	if err != nil {
-		return ""
+		return "", ""
 	}
-	fields, ok := g.open("session", cookie.Value, 3)
-	if !ok || !g.Allowed[fields[0]] {
-		return ""
+	fields, ok := g.open("session", cookie.Value, 4)
+	if !ok || !g.Allowed[fields[0]] || !ValidSubject(fields[1]) || !g.bind(fields[0], fields[1]) {
+		return "", ""
 	}
-	return fields[0]
+	return fields[0], fields[1]
+}
+
+func (g *GoogleSignIn) sessionEmail(r *http.Request) string {
+	email, _ := g.session(r)
+	return email
 }
 
 func setCookie(w http.ResponseWriter, name, value string, lifetime time.Duration, sameSite http.SameSite) {
@@ -120,11 +152,11 @@ func noStore(w http.ResponseWriter) {
 
 func (h *Handler) serveSignInState(w http.ResponseWriter, r *http.Request, q *requestState) {
 	noStore(w)
-	var email any
-	if value := h.Google.sessionEmail(r); value != "" {
-		email = value
+	var email, subject any
+	if value, sub := h.Google.session(r); value != "" {
+		email, subject = value, sub
 	}
-	writeJSON(w, 200, map[string]any{"google": h.Google != nil, "email": email})
+	writeJSON(w, 200, map[string]any{"google": h.Google != nil, "email": email, "subject": subject})
 }
 
 func (h *Handler) serveGoogleStart(w http.ResponseWriter, r *http.Request, q *requestState) {
@@ -176,7 +208,7 @@ func (h *Handler) serveGoogleCallback(w http.ResponseWriter, r *http.Request, q 
 		finish("cancelled")
 		return
 	}
-	email, err := g.exchange(q.ctx, values.Get("code"), fields[1], fields[2])
+	email, subject, err := g.exchange(q.ctx, values.Get("code"), fields[1], fields[2])
 	if err != nil {
 		if h.Logger != nil {
 			// Never log codes, tokens or claims.
@@ -185,11 +217,11 @@ func (h *Handler) serveGoogleCallback(w http.ResponseWriter, r *http.Request, q 
 		finish("failed")
 		return
 	}
-	if !g.Allowed[email] {
+	if !g.Allowed[email] || !g.bind(email, subject) {
 		finish("refused")
 		return
 	}
-	setCookie(w, sessionCookie, g.issue("session", sessionLifetime, email, randomValue()), sessionLifetime, http.SameSiteStrictMode)
+	setCookie(w, sessionCookie, g.issue("session", sessionLifetime, email, subject, randomValue()), sessionLifetime, http.SameSiteStrictMode)
 	finish("ok")
 }
 
@@ -231,10 +263,25 @@ func (g *GoogleSignIn) publicOrigin() string {
 
 var errSignIn = errors.New("invalid Google token response")
 
+// ValidSubject accepts an OpenID Connect sub of 1-255 printable ASCII characters
+// (Google's are numeric). Excluding whitespace keeps it safe in the signed payload.
+func ValidSubject(subject string) bool {
+	if subject == "" || len(subject) > 255 {
+		return false
+	}
+	for i := 0; i < len(subject); i++ {
+		if subject[i] <= ' ' || subject[i] > '~' {
+			return false
+		}
+	}
+	return true
+}
+
 // exchange redeems the code directly with Google's token endpoint over TLS and
-// validates the returned ID token's claims. OpenID Connect Core 3.1.3.7 permits TLS
-// server validation in place of the token signature for this direct exchange.
-func (g *GoogleSignIn) exchange(ctx context.Context, code, nonce, verifier string) (string, error) {
+// validates the returned ID token's claims, returning its email and subject. OpenID
+// Connect Core 3.1.3.7 permits TLS server validation in place of the token signature
+// for this direct exchange.
+func (g *GoogleSignIn) exchange(ctx context.Context, code, nonce, verifier string) (string, string, error) {
 	endpoint := g.TokenURL
 	if endpoint == "" {
 		endpoint = googleTokenURL
@@ -247,63 +294,66 @@ func (g *GoogleSignIn) exchange(ctx context.Context, code, nonce, verifier strin
 		"redirect_uri": {g.RedirectURL}, "grant_type": {"authorization_code"}, "code_verifier": {verifier}}
 	request, err := http.NewRequestWithContext(ctx, "POST", endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	request.Header.Set("Accept", "application/json")
 	response, err := client.Do(request)
 	if err != nil {
-		return "", errors.New("token endpoint unreachable")
+		return "", "", errors.New("token endpoint unreachable")
 	}
 	defer response.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 	if err != nil || response.StatusCode != 200 {
-		return "", errors.New("token endpoint returned HTTP " + strconv.Itoa(response.StatusCode))
+		return "", "", errors.New("token endpoint returned HTTP " + strconv.Itoa(response.StatusCode))
 	}
 	var body struct {
 		IDToken string `json:"id_token"`
 	}
 	if json.Unmarshal(data, &body) != nil {
-		return "", errSignIn
+		return "", "", errSignIn
 	}
 	parts := strings.Split(body.IDToken, ".")
 	if len(parts) != 3 {
-		return "", errSignIn
+		return "", "", errSignIn
 	}
 	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
-		return "", errSignIn
+		return "", "", errSignIn
 	}
 	var claims struct {
 		Issuer        string          `json:"iss"`
 		Audience      json.RawMessage `json:"aud"`
 		Expires       int64           `json:"exp"`
 		Nonce         string          `json:"nonce"`
+		Subject       string          `json:"sub"`
 		Email         string          `json:"email"`
 		EmailVerified any             `json:"email_verified"`
 	}
 	if json.Unmarshal(payload, &claims) != nil {
-		return "", errSignIn
+		return "", "", errSignIn
 	}
 	var audiences []string
 	if json.Unmarshal(claims.Audience, &audiences) != nil {
 		var single string
 		if json.Unmarshal(claims.Audience, &single) != nil {
-			return "", errSignIn
+			return "", "", errSignIn
 		}
 		audiences = []string{single}
 	}
 	switch {
 	case claims.Issuer != googleIssuer && claims.Issuer != "accounts.google.com":
-		return "", errors.New("unexpected issuer")
+		return "", "", errors.New("unexpected issuer")
 	case len(audiences) != 1 || audiences[0] != g.ClientID:
-		return "", errors.New("unexpected audience")
+		return "", "", errors.New("unexpected audience")
 	case g.now().Unix() >= claims.Expires:
-		return "", errors.New("expired ID token")
+		return "", "", errors.New("expired ID token")
 	case subtle.ConstantTimeCompare([]byte(claims.Nonce), []byte(nonce)) != 1:
-		return "", errors.New("nonce mismatch")
+		return "", "", errors.New("nonce mismatch")
+	case !ValidSubject(claims.Subject):
+		return "", "", errors.New("invalid subject")
 	case claims.EmailVerified != true && claims.EmailVerified != "true":
-		return "", errors.New("email not verified")
+		return "", "", errors.New("email not verified")
 	}
-	return strings.ToLower(claims.Email), nil
+	return strings.ToLower(claims.Email), claims.Subject, nil
 }

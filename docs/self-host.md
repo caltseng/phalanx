@@ -55,7 +55,7 @@ Set all five or none ([Google sign-in](google-sign-in.md)):
 
 - [ ] `PHALANX_GOOGLE_CLIENT_ID` and `PHALANX_GOOGLE_CLIENT_SECRET`: from your own Google Cloud OAuth web client.
 - [ ] `PHALANX_GOOGLE_REDIRECT_URL`: your Scribe origin plus `/operator/auth/google/callback`.
-- [ ] `PHALANX_GOOGLE_ALLOWED_EMAILS`: your allowlisted Google accounts.
+- [ ] `PHALANX_GOOGLE_ALLOWED_EMAILS`: your allowlisted Google accounts, each pinned as `email=subject` after its first sign-in ([pinning](google-sign-in.md)).
 - [ ] `PHALANX_SESSION_SECRET`: a new random secret of at least 32 URL-safe characters.
 
 ## Hosted Cloud Run deployment (optional)
