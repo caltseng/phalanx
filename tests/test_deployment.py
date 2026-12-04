@@ -77,6 +77,12 @@ class DeploymentTest(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             self.assertEqual(deployment.run_deploy(args), 0)
         path = home / "charter.toml"
+        header = " ".join(line.lstrip("# ") for line in path.read_text(encoding="utf-8").splitlines()
+                          if line.startswith("#"))
+        for label in ("editable owner policy", "default PR target", "review and merge gates",
+                      "optimization budget"):
+            with self.subTest(label=label):
+                self.assertIn(label, header)
         path.write_text(path.read_text(encoding="utf-8").replace(
             "repositories = []", 'repositories = ["repo"]'), encoding="utf-8")
         config = json.loads((home / "shift.json").read_text(encoding="utf-8"))
