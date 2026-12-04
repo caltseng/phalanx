@@ -105,7 +105,7 @@ source.write('/operator/api/dispatch/settings', {}).then(response => {
             "empty": None, "saved": True, "reloaded": "o" * 32,
             "signOut": True, "afterSignOut": None, "signOutAgain": False,
             "invalid": None, "invalidKept": False, "policy": [403, 0, True],
-            "error": "The server rejected the owner token.", "rejected": 1, "afterReject": None,
+            "error": "The server rejected the access token.", "rejected": 1, "afterReject": None,
             "credentials": "omit", "auth": True, "blocked": [None, False, False],
         })
 

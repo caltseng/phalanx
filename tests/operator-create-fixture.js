@@ -115,6 +115,7 @@
       });
       if (revoked && options.headers?.Authorization) return json({ detail: "Token revoked" }, 401);
       if (path === "/v1/owner/status") {
+        if (options.headers.Authorization === "Bearer " + "l".repeat(32)) return json({ role: "local" });
         return options.headers.Authorization === "Bearer " + "o".repeat(32)
           ? json({ role: "owner" }) : json({ detail: "Owner token required" }, 403);
       }
@@ -195,7 +196,7 @@
       assert(endpointShown(false), "Connect card shows the API endpoint");
       doc.querySelector("#operator-token").value = "not a token";
       doc.querySelector("#operator-connect").requestSubmit();
-      assert(doc.querySelector("#operator-session-status").textContent === "Enter a valid Phalanx owner token.",
+      assert(doc.querySelector("#operator-session-status").textContent === "Enter a valid Phalanx access token.",
         "Invalid token is refused before any request");
       const card = doc.querySelector(".connect-card").getBoundingClientRect();
       for (const node of ["#operator-session-status", "#operator-token", "#operator-connect button[type=submit]"]) {
@@ -203,6 +204,11 @@
         assert(box.left >= card.left && box.right <= card.right && box.top >= card.top && box.bottom <= card.bottom,
           node + " sits inside the sign-in card");
       }
+      doc.querySelector("#operator-token").value = "l".repeat(32);
+      doc.querySelector("#operator-connect").requestSubmit();
+      await until(() => doc.querySelector("#operator-session-status").textContent.startsWith("Could not verify access"));
+      assert(doc.querySelector("#operator-session-status").textContent.includes("role (local) cannot operate Scribe") &&
+        doc.querySelector("#operator-connect").hidden === false, "A non-owner token role is named, not called an owner token");
       doc.querySelector("#operator-token").value = "o".repeat(32);
       doc.querySelector("#operator-connect").requestSubmit();
     }
@@ -210,11 +216,12 @@
     await until(() => endpointShown(true));
     const account = doc.querySelector("#operator-account");
     assert(ownerMode ? doc.querySelector(".actions > #operator-account") === account && !account.hidden &&
-      doc.querySelector("#operator-account-name").textContent === "Owner token" &&
+      doc.querySelector("#operator-account-name").textContent === "Access token" &&
+      doc.querySelector("#operator-account-role").textContent === "Role: Owner" &&
       account.querySelector("summary").getAttribute("aria-label") === "Account" &&
       account.contains(doc.querySelector("#operator-disconnect"))
       : account.hidden && !doc.querySelector(".actions #operator-account"),
-    "Owner sessions get an account menu with Sign out; the tokenless local board has none");
+    "Token sessions show identity and role with Sign out; the tokenless local board has none");
     const button = doc.querySelector(".new-item");
     const modal = doc.querySelector("#operator-create");
     const form = doc.querySelector("#operator-create-form");
@@ -378,7 +385,7 @@
       doc.querySelector("#operator-settings-refresh").click();
       await until(() => doc.querySelector("#operator-connect").hidden === false);
       assert(win.localStorage.getItem(rememberedKey) === null &&
-        sessionStatus.textContent.includes("rejected the owner token"), "A 401 forgets the remembered token");
+        sessionStatus.textContent.includes("rejected the access token"), "A 401 forgets the remembered token");
       revoked = false;
     }
     result.textContent = "PASS: owner authorization, inline validation, double submit, lost-response retry, queued row, focus and scroll";
