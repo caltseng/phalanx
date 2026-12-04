@@ -618,8 +618,9 @@
   function show(source) {
     current = source;
     source.openReport = output => openReport(source, output);
-    clearCreate = newItem(source);
-    clearSettings = settings(source);
+    // Viewers get a read-only board without intake or settings.
+    clearCreate = source.readOnly ? undefined : newItem(source);
+    clearSettings = source.readOnly ? undefined : settings(source);
     const cursorName = kind => page === "home" ? kind + "_cursor" : "cursor";
     unmount = window.PhalanxOperatorBoard.mount(board, source, {
       page,
@@ -692,7 +693,8 @@
   }
 
   function connected(source, email) {
-    accountLabel.textContent = email ? "Signed in with Google as" : "Signed in with";
+    accountLabel.textContent = !email ? "Signed in with"
+      : source.readOnly ? "Viewing read-only with Google as" : "Signed in with Google as";
     accountName.textContent = email || "Owner token";
     account.hidden = false;
     source.accountControl = account;
@@ -763,6 +765,12 @@
       }
     });
     try {
+      if (state.role === "viewer") {
+        // Viewers have no owner status; confirm board read access instead.
+        await source.boardAccess(readSignal());
+        googleSession = true;
+        return { source: window.PhalanxOperatorHelpers.readOnly(source), email: state.email };
+      }
       const access = await source.owner(readSignal());
       if (access.role === "owner") {
         googleSession = true;

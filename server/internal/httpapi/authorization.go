@@ -29,6 +29,10 @@ func (p accessPolicy) localAuthority() bool {
 }
 
 func (p accessPolicy) refusal(role string) string {
+	// A Google viewer session may only read the board.
+	if role == "viewer" && p != public && p != boardReader {
+		return "Read-only viewer access"
+	}
 	switch p {
 	case ownerOnly, boardOwner:
 		if role != "owner" && !(p == boardOwner && role == "local") {
@@ -53,12 +57,19 @@ func (p accessPolicy) refusal(role string) string {
 func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, q *requestState) bool {
 	var err error
 	q.publicOrigin = h.Google.publicOrigin()
-	if q.route.policy.localAuthority() && h.localBoardAuthority(r) {
+	_, bearer := r.Header["Authorization"]
+	local := q.route.policy.localAuthority() && h.localBoardAuthority(r)
+	sessionEmail, sessionRole := "", ""
+	if !local && !bearer {
+		sessionEmail, _, sessionRole = h.Google.session(r)
+	}
+	if local {
 		q.role = "local"
-	} else if _, bearer := r.Header["Authorization"]; !bearer && h.Google.sessionEmail(r) != "" {
-		// A Google browser session acts as the owner; any Authorization header keeps machine auth.
-		q.role, q.session = "owner", true
-		q.actor = "google:" + h.Google.sessionEmail(r)
+	} else if sessionRole != "" {
+		// A Google browser session acts as the owner or a read-only viewer; any Authorization
+		// header keeps machine auth.
+		q.role, q.session = sessionRole, true
+		q.actor = "google:" + sessionEmail
 	} else {
 		q.role, q.writerID, err = h.authenticate(q.ctx, r, q.route.itemID, q.route.executionID)
 	}

@@ -198,6 +198,7 @@
    * Events are newest first: {at, event?, fromStage?, stage, status, reason?}. Dates are ISO strings.
    * source.openReport?(output) opens a stored report in the host. Reject failed reads.
    * source.openNewItem?(trigger, created) opens host intake; call created(item) on acknowledgment.
+   * source.decideScout?(issue, decision) records a scout decision; without it decision controls are hidden.
    * source.concurrencyControl? is the host's authoritative settings disclosure; the host restores it on cleanup.
    * Reads reuse the same result object for unchanged snapshots; changed snapshots return new objects.
    * options selects home/queue/history/detail, URL filters/cursors and an itemId or executionId.
@@ -1063,7 +1064,7 @@
             h("p", { text: "Author: " + (issue.author_login || "deleted user") + ". " + issue.reason }));
           const message = h("p", { role: "status" });
           const controls = [];
-          for (const decision of ["approved", "declined"]) {
+          for (const decision of source.decideScout ? ["approved", "declined"] : []) {
             const button = h("button", { type: "button", text: decision === "approved" ? "Approve intake" : "Decline",
               "data-scout": decision, "data-focus": "scout:" + issue.repository_id + ":" + issue.number + ":" + decision });
             scoutIssues.set(button, { issue, controls, message });

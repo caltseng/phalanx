@@ -32,7 +32,7 @@ HEAD /docs
 GET /docs/oauth2-redirect
 HEAD /docs/oauth2-redirect
 GET /redoc
-HEAD /redoc`, "owner runner writer local", ""},
+HEAD /redoc`, "owner runner writer local viewer", ""},
 	{`
 GET /v1/owner/status
 GET /v1/owner/inbox
@@ -100,7 +100,7 @@ GET /v1/operator/items/{itemID}
 GET /v1/operator/groups/{label}
 GET /v1/operator/executions/{executionID}/timeline
 GET /v1/items/{itemID}/executions/{executionID}/report
-GET /v1/captains/{captainID}`, "owner runner writer local", ""},
+GET /v1/captains/{captainID}`, "owner runner writer local viewer", ""},
 	{`
 GET /v1/repositories
 GET /v1/items/{itemID}
@@ -121,7 +121,7 @@ func TestRouteRoleMatrix(t *testing.T) {
 					t.Fatal("route missing")
 				}
 				covered[target.routeSpec] = true
-				for _, role := range strings.Fields("owner runner writer local") {
+				for _, role := range strings.Fields("owner runner writer local viewer") {
 					// Local identity is only available to explicitly opted-in routes.
 					if role == "local" && target.policy != public && !target.policy.localAuthority() {
 						continue
@@ -130,6 +130,9 @@ func TestRouteRoleMatrix(t *testing.T) {
 					request.Header.Set("Origin", "http://localhost")
 					q := requestState{route: target, role: role}
 					want := tt.refusal
+					if role == "viewer" {
+						want = "Read-only viewer access"
+					}
 					if strings.Contains(" "+tt.allowed+" ", " "+role+" ") {
 						want = ""
 					}

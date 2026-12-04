@@ -3,7 +3,8 @@
 The HTTP API is the only path to queue state. Owner routes use the owner bearer token,
 Captain/reconciler routes use the trusted runner token, and writer routes use a scoped writer
 bearer token. All routes below are under `/v1` unless shown in full. Scribe can also act as
-the owner through an optional [Google browser session](#scribe-google-sign-in).
+the owner through an optional [Google browser session](#scribe-google-sign-in), or give
+listed viewers read-only board access.
 
 SQLite and explicitly selected local PostgreSQL serve this same contract through
 Go; no backend selector or SQL credential is added to HTTP clients. Readiness
@@ -352,14 +353,19 @@ alone authorizes replacement.
 
 When [configured](google-sign-in.md), a Google browser session acts
 as the owner for requests that carry **no** `Authorization` header; any bearer header,
-valid or not, is authenticated exactly as before. Non-GET/HEAD requests authenticated by
+valid or not, is authenticated exactly as before. A session for an email listed only in the
+optional `PHALANX_GOOGLE_VIEWER_EMAILS` gets the `viewer` role instead: it may call public
+routes and the board read routes (those open to every authenticated role, such as
+`/v1/operator/*`, `/v1/flags`, `/v1/captains` and stored reports), and every other route,
+including `/v1/owner/status`, returns 403 `Read-only viewer access`. The role follows the
+current lists on each request. Non-GET/HEAD requests authenticated by
 the session additionally require an `Origin` naming the server and no cross-site
 `Sec-Fetch-Site`, or return 403. Removing an email from the allowlist or rotating
 `PHALANX_SESSION_SECRET` invalidates its sessions at once.
 
 | Route | Contract |
 | --- | --- |
-| `GET /operator/auth/session` | Public. `{"google": <configured>, "email": <signed-in owner email or null>, "subject": <that account's Google subject or null>}`; never cached. |
+| `GET /operator/auth/session` | Public. `{"google": <configured>, "email": <signed-in email or null>, "subject": <that account's Google subject or null>, "role": <"owner", "viewer" or null>}`; never cached. |
 | `GET /operator/auth/google/start` | Public. Sets a 10-minute signed sign-in cookie and redirects to Google with state, nonce and PKCE; 404 when unconfigured. |
 | `GET /operator/auth/google/callback` | Public. Validates state against that cookie, exchanges the code, validates ID-token issuer, audience, expiry, nonce, subject and verified email, then redirects to `/operator/?signin=<outcome>` with outcome `ok`, `refused`, `failed`, `expired` or `cancelled`. `refused` covers an unlisted email or a subject other than the email's pinned or bound one. Only `ok` sets the session cookie. |
 | `POST /operator/auth/signout` | Clears the session cookie (204). Requires a same-origin `Origin`. |

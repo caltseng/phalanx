@@ -28,13 +28,16 @@ const (
 	signInLifetime  = 10 * time.Minute
 )
 
-// GoogleSignIn is optional owner sign-in for the Scribe browser UI. It never
+// GoogleSignIn is optional owner or read-only viewer sign-in for the Scribe browser UI. It never
 // applies to Authorization-header (machine) requests.
 type GoogleSignIn struct {
 	ClientID, ClientSecret, RedirectURL string
 	// Allowed holds lower-case verified email addresses that act as the owner.
 	Allowed map[string]bool
-	// Subjects pins allowlisted emails to their Google subject on every instance.
+	// Viewers holds lower-case verified email addresses with read-only board access.
+	// It is disjoint from Allowed.
+	Viewers map[string]bool
+	// Subjects pins allowlisted or viewer emails to their Google subject on every instance.
 	Subjects      map[string]string
 	SessionSecret []byte
 	// Endpoint and clock overrides are for tests only.
@@ -114,26 +117,37 @@ func (g *GoogleSignIn) issue(kind string, lifetime time.Duration, fields ...stri
 	return g.sign(kind, strings.Join(append([]string{expires}, fields...), "\n"))
 }
 
-// session returns the signed-in owner email and Google subject, rechecking the current
-// allowlist and the email's bound subject.
-func (g *GoogleSignIn) session(r *http.Request) (string, string) {
+// role is the browser role the current configuration grants an email: "owner",
+// "viewer" or "" when it is not listed.
+func (g *GoogleSignIn) role(email string) string {
+	switch {
+	case g.Allowed[email]:
+		return "owner"
+	case g.Viewers[email]:
+		return "viewer"
+	}
+	return ""
+}
+
+// session returns the signed-in email, Google subject and role, rechecking the current
+// allowlists and the email's bound subject.
+func (g *GoogleSignIn) session(r *http.Request) (string, string, string) {
 	if g == nil {
-		return "", ""
+		return "", "", ""
 	}
 	cookie, err := r.Cookie(sessionCookie)
 	if err != nil {
-		return "", ""
+		return "", "", ""
 	}
 	fields, ok := g.open("session", cookie.Value, 4)
-	if !ok || !g.Allowed[fields[0]] || !ValidSubject(fields[1]) || !g.bind(fields[0], fields[1]) {
-		return "", ""
+	if !ok {
+		return "", "", ""
 	}
-	return fields[0], fields[1]
-}
-
-func (g *GoogleSignIn) sessionEmail(r *http.Request) string {
-	email, _ := g.session(r)
-	return email
+	role := g.role(fields[0])
+	if role == "" || !ValidSubject(fields[1]) || !g.bind(fields[0], fields[1]) {
+		return "", "", ""
+	}
+	return fields[0], fields[1], role
 }
 
 func setCookie(w http.ResponseWriter, name, value string, lifetime time.Duration, sameSite http.SameSite) {
@@ -152,11 +166,11 @@ func noStore(w http.ResponseWriter) {
 
 func (h *Handler) serveSignInState(w http.ResponseWriter, r *http.Request, q *requestState) {
 	noStore(w)
-	var email, subject any
-	if value, sub := h.Google.session(r); value != "" {
-		email, subject = value, sub
+	var email, subject, role any
+	if value, sub, granted := h.Google.session(r); value != "" {
+		email, subject, role = value, sub, granted
 	}
-	writeJSON(w, 200, map[string]any{"google": h.Google != nil, "email": email, "subject": subject})
+	writeJSON(w, 200, map[string]any{"google": h.Google != nil, "email": email, "subject": subject, "role": role})
 }
 
 func (h *Handler) serveGoogleStart(w http.ResponseWriter, r *http.Request, q *requestState) {
@@ -217,7 +231,7 @@ func (h *Handler) serveGoogleCallback(w http.ResponseWriter, r *http.Request, q 
 		finish("failed")
 		return
 	}
-	if !g.Allowed[email] || !g.bind(email, subject) {
+	if g.role(email) == "" || !g.bind(email, subject) {
 		finish("refused")
 		return
 	}
