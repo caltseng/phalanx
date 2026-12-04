@@ -20,10 +20,11 @@ type googleFixture struct {
 	exchange url.Values
 	calls    int
 	now      time.Time
+	subject  string
 }
 
 func newGoogleFixture(t *testing.T) *googleFixture {
-	f := &googleFixture{t: t, now: time.Unix(1_800_000_000, 0)}
+	f := &googleFixture{t: t, now: time.Unix(1_800_000_000, 0), subject: "110169484474386276334"}
 	token := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.calls++
 		r.ParseForm()
@@ -81,7 +82,8 @@ func (f *googleFixture) start() (*http.Cookie, url.Values) {
 	location, _ := url.Parse(response.Header().Get("Location"))
 	query := location.Query()
 	f.claims = map[string]any{"iss": "https://accounts.google.com", "aud": f.google.ClientID,
-		"exp": f.now.Add(time.Hour).Unix(), "nonce": query.Get("nonce"), "email": "Owner@Example.com", "email_verified": true}
+		"exp": f.now.Add(time.Hour).Unix(), "nonce": query.Get("nonce"), "sub": f.subject,
+		"email": "Owner@Example.com", "email_verified": true}
 	return cookie, query
 }
 
@@ -169,6 +171,9 @@ func TestGoogleSignInRefusesUnlistedAndInvalidCallbacks(t *testing.T) {
 		{"wrong issuer", "failed", func(f *googleFixture, _ **http.Cookie, _ url.Values) { f.claims["iss"] = "https://evil.example" }},
 		{"expired token", "failed", func(f *googleFixture, _ **http.Cookie, _ url.Values) { f.claims["exp"] = f.now.Unix() }},
 		{"unverified email", "failed", func(f *googleFixture, _ **http.Cookie, _ url.Values) { f.claims["email_verified"] = false }},
+		{"missing subject", "failed", func(f *googleFixture, _ **http.Cookie, _ url.Values) { delete(f.claims, "sub") }},
+		{"subject with separator", "failed", func(f *googleFixture, _ **http.Cookie, _ url.Values) { f.claims["sub"] = "1\nforged" }},
+		{"overlong subject", "failed", func(f *googleFixture, _ **http.Cookie, _ url.Values) { f.claims["sub"] = strings.Repeat("1", 256) }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -215,9 +220,8 @@ func TestGoogleSessionValidationAndBearerPrecedence(t *testing.T) {
 	if code := status(&tampered, nil); code != 401 {
 		t.Fatalf("tampered session: %d", code)
 	}
-	other := *f.google
-	other.SessionSecret = []byte(strings.Repeat("t", 32))
-	f.handler.Google = &other
+	f.handler.Google = &GoogleSignIn{ClientID: f.google.ClientID, RedirectURL: f.google.RedirectURL,
+		Allowed: f.google.Allowed, SessionSecret: []byte(strings.Repeat("t", 32)), Now: f.google.Now}
 	if code := status(session, nil); code != 401 {
 		t.Fatalf("rotated secret kept session: %d", code)
 	}
@@ -243,6 +247,54 @@ func TestGoogleSessionValidationAndBearerPrecedence(t *testing.T) {
 	}
 	if body := f.serve("GET", "/operator/auth/session", nil, nil).Body.String(); body != `{"email":null,"google":false}` {
 		t.Fatalf("disabled session state %s", body)
+	}
+}
+
+func TestGoogleSessionsAreBoundToTheProviderSubject(t *testing.T) {
+	f := newGoogleFixture(t)
+	status := func(session *http.Cookie) int {
+		return f.serve("GET", "/v1/owner/status", []*http.Cookie{session}, nil).Code
+	}
+	first := f.signIn()
+	if code := status(first); code != 200 {
+		t.Fatalf("bound session: %d", code)
+	}
+	// A different Google account now holding the same verified email is refused.
+	original := f.subject
+	f.subject = "209876543210987654321"
+	cookie, query := f.start()
+	response, outcome := f.callback(cookie, url.Values{"state": {query.Get("state")}, "code": {"code"}}.Encode())
+	if outcome != "refused" || cookieNamed(response, sessionCookie) != nil {
+		t.Fatalf("changed subject for the same email: outcome %q", outcome)
+	}
+	if code := status(first); code != 200 {
+		t.Fatalf("original session after refused takeover: %d", code)
+	}
+	// After a restart the first verified subject binds again; sessions minted for
+	// another subject of the same email are then rejected.
+	f.google.subjects = nil
+	second := f.signIn()
+	if code := status(second); code != 200 {
+		t.Fatalf("new subject after restart: %d", code)
+	}
+	if code := status(first); code != 401 {
+		t.Fatalf("session whose subject changed for the same email: %d", code)
+	}
+	// A valid session presented first after a restart rebinds its own subject.
+	f.google.subjects = nil
+	if code := status(first); code != 200 {
+		t.Fatalf("valid session after restart: %d", code)
+	}
+	if code := status(second); code != 401 {
+		t.Fatalf("other subject after session rebind: %d", code)
+	}
+	f.subject = original
+	if outcome := func() string {
+		cookie, query := f.start()
+		_, outcome := f.callback(cookie, url.Values{"state": {query.Get("state")}, "code": {"code"}}.Encode())
+		return outcome
+	}(); outcome != "ok" {
+		t.Fatalf("bound subject sign-in: %q", outcome)
 	}
 }
 

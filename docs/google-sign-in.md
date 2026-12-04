@@ -32,12 +32,16 @@ form stays available as a fallback.
 5. Open `/operator/`, choose **Sign in with Google**, and confirm an allowlisted account
    reaches the board and another account is refused.
 
-Sessions are HMAC-signed with `PHALANX_SESSION_SECRET` and carry no data beyond the email
-and expiry; they need no database and work across instances. Each request rechecks the
-allowlist, so removing an email ends its sessions immediately; rotating the session secret
-ends all sessions. Sessions last 12 hours. The ID token comes directly from Google's token
+Sessions are HMAC-signed with `PHALANX_SESSION_SECRET` and carry no data beyond the email,
+Google subject (`sub`) and expiry; they need no database and work across instances. Each
+request rechecks the allowlist, so removing an email ends its sessions immediately; rotating
+the session secret ends all sessions. Each server process binds an allowlisted email to the
+first verified Google subject it sees for it, from a sign-in or a valid session, and refuses
+sign-ins and sessions carrying a different subject for that email, such as a reassigned or
+recreated account. The binding is in memory, so a restart relearns it. Sessions last 12 hours.
+The ID token comes directly from Google's token
 endpoint over TLS, which OpenID Connect Core 3.1.3.7 accepts in place of signature checks;
-issuer, audience, expiry, nonce and `email_verified` are validated. To disable Google
+issuer, audience, expiry, nonce, `sub` and `email_verified` are validated. To disable Google
 sign-in, unset the pipeline variables (if used), then remove all five settings from the service.
 
 ## Deploy pipeline settings
