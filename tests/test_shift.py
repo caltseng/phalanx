@@ -241,6 +241,24 @@ class CharterTest(unittest.TestCase):
         path.write_text(json.dumps(self.config), encoding="utf-8")
         self.assertEqual(shift.load_config(path), self.config)
 
+    def test_pr_footer_url_defaults_to_the_project_and_follows_the_shift_config(self):
+        item = {"id": "item", "repository_id": "repo", "target": "checked_in", "goal": "Footer",
+                "execution": {"id": "execution", "state": {"publication_mode": "ready", "target": "checked_in"}}}
+        default = shift.kickoff(item, "worktree", "nonce", "phx work", "main")
+        self.assertIn("`Spearheaded by [Phalanx](https://github.com/caltseng/phalanx)`", default)
+        custom = shift.kickoff(item, "worktree", "nonce", "phx work", "main",
+                               pr_footer_url="https://example.com/fork/phalanx")
+        self.assertIn("`Spearheaded by [Phalanx](https://example.com/fork/phalanx)`", custom)
+        self.assertNotIn("caltseng/phalanx)`", custom)
+        path = self.root / "shift.json"
+        for value in ("", "example.com", "https://x.test/a b", "https://x.test/a)", None, 1):
+            with self.subTest(value=value):
+                path.write_text(json.dumps({**self.config, "pr_footer_url": value}), encoding="utf-8")
+                with self.assertRaisesRegex(shift.ShiftError, "pr_footer_url"):
+                    shift.load_config(path)
+        path.write_text(json.dumps({**self.config, "pr_footer_url": "https://example.com/p"}), encoding="utf-8")
+        self.assertEqual(shift.load_config(path)["pr_footer_url"], "https://example.com/p")
+
     def test_overdue_guidance_is_in_ordinary_wakes_and_canonical_reinforcement(self):
         for name in ("captain",):
             text = " ".join(shift.prompt(name).split())
@@ -1694,6 +1712,9 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
                 self.assertIn("python -m phalanx work question", prompt)
                 self.assertIn("Append repository check arguments to that environment, not the Phalanx command.",
                               " ".join(prompt.split()))
+        self.config["pr_footer_url"] = "https://example.com/fork"
+        prompt = shift.launch(self.api, self.config, self.charter, captain, item["id"])["kickoff"]
+        self.assertIn("`Spearheaded by [Phalanx](https://example.com/fork)`", prompt)
 
     def test_refused_launch_leaves_the_live_credential_untouched(self):
         first = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]

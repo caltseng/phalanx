@@ -204,7 +204,7 @@ retry next pass; cosmetic failures never block stages or change delivery gates.
   `{"outcome": "changes_required", "candidate": "<SHA>", "review_notes": "<findings>"}`.
 - `publication`: push to `origin` and $publication
   Never reuse a previous execution's merged PR/create a second open PR. Follow repository
-  rules; end description with `Spearheaded by [Phalanx](https://github.com/caltseng/phalanx)`.
+  rules; end description with `Spearheaded by [Phalanx]($pr_footer_url)`.
   Submit `{"outcome": "succeeded", "pr_url": "https://github.com/<owner>/<repo>/pull/<number>"}`.
 - `delivery`: inspect status/GitHub at least every 30 minutes; act on flags under Merge
   decision. Ready fixes use the same branch/writer without attempt/result. If queued, resume
