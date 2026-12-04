@@ -57,6 +57,9 @@ def initialize(home=None, *, api_url=None, port=8000):
         "# PHALANX_OWNER_TOKEN=\n# PHALANX_RUNNER_TOKEN=\n# PHALANX_GITHUB_TOKEN=\n",
         encoding="utf-8")
     (root / "charter.toml").write_text(
+        '# Starter owner policy: the defaults below are editable owner policy, not fixed Phalanx\n'
+        '# requirements. Review and change them for your deployment, including the default PR\n'
+        '# target, review and merge gates, and the optimization budget in notes.\n'
         '# Normal owner intake in these repositories is eligible without listing item IDs.\n'
         '# Notes may order or constrain work; they are not an intake allow-list.\n'
         '# PR intake defaults to checked_in (merged on the owner\'s behalf).\n'
