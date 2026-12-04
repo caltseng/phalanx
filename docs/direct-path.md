@@ -13,8 +13,10 @@ blocking unrelated work.
 
 The server derives flags from the latest observation of each open execution: `head_drift`, `pr_closed`, `merge_conflict`, `wrong_base` (the PR's base isn't the item's target branch), `checks_failed`, `review_feedback`, `unpublished_branch_merged` (item branch reachable from its base with no PR) and `pre_pr_checks_failed`. An observation older than 15 minutes keeps its flags, marked with when it was seen, and adds `observation_stale`. While the observed head differs from the execution's recorded candidate, only `head_drift` reports it: `merge_conflict`, `checks_failed` and `pre_pr_checks_failed` describe that superseded head, so they wait for an observation of the candidate. Each reconciler with no heartbeat for 15 minutes raises its own `reconciler_stale`. An incomplete GitHub read posts nothing, so earlier flags stand, and backs that repository off until a later pass.
 
-```powershell
+```text
 python -m phalanx reconcile --config reconciler.json --state C:\phalanx-reconciler
+# macOS/Linux:
+python -m phalanx reconcile --config reconciler.json --state /srv/phalanx-reconciler
 ```
 
 It needs `PHALANX_RUNNER_TOKEN` and `PHALANX_GITHUB_TOKEN`, and a minimal
@@ -25,30 +27,30 @@ and optional `notify_command`. It never reads an execution-runner config.
 - With a validation policy, it reports each open PR's configured GitHub checks and runs the trusted local checks once per PR head, one at a time, in a scratch worktree under `--state`, heartbeating while they run. Results go to their own `local-checks` route, so they never re-assert an older PR snapshot. Failures raise a flag; they never gate the item.
 - Only one reconciler can use a `--state` directory at a time.
 - A checkout whose configured `origin` URL isn't the registered remote is refused.
-- Owner-notify flags are sent once each to `notify_command`.
-- Each pass prints one JSON line; `--once` runs a single pass and exits nonzero on any error.
+- Owner-notify flags go once each to `notify_command`.
+- Each pass prints one JSON line; `--once` runs one pass and exits nonzero on any error.
 
 For an existing installation, use the [service-owner adoption procedure](deployment.md#existing-runtime-reviewed-adoption-not-a-rename),
 preserving reconciler identity, scratch path, credentials and active writers.
 
 ### Post-merge deployment status
 
-For a repository that deploys from its base branch, optionally set `"post_merge_check": "deploy"` in its reconciler mapping. Use the exact check-run name of the post-merge deployment job (for example your GitHub Pages deploy job), not a PR build check. The reconciler then also polls recent executions checked into the mapping's `base_branch` and reads that check on each PR's **merge commit**, never its PR head or the latest base tip.
+For a repository that deploys from its base branch, optionally set `"post_merge_check": "deploy"` in its reconciler mapping. Use the exact check-run name of the post-merge deployment job, not a PR build check. The reconciler then also polls recent executions checked into the mapping's `base_branch` and reads that check on each PR's **merge commit**, never its PR head or the latest base tip.
 
 - During the 24-hour window after check-in, the board shows a derived `deployment_pending`, `deployment_failed` or `deployed` flag; only a successful completed run (the newest when rerun) means deployed, and skipped or cancelled mean failed.
-- Polling stops on success or at the window's end.
+- Polling stops on success or at window end.
 - After the window, successful flags disappear, failed flags remain, and a still-pending deployment becomes one owner-notifying `deployment_missing` flag.
 - Removing `post_merge_check` retires the repository's deployment signals without GitHub reads.
 
-Unconfigured repositories keep the existing behavior. This is GitHub observation only: check-in still completes on merge and no deployment stage is added. The design is in [direct-session reconciliation](direct-sessions.md#github-reconciliation).
+Unconfigured repositories are unchanged. This is GitHub observation only: check-in completes on merge without a deployment stage. See [direct-session reconciliation](direct-sessions.md#github-reconciliation).
 
 ## Captain resource hygiene
 
 The existing Captain wake also drives [resource hygiene and stale-preview
 cleanup](../phalanx/prompts/captain.md#resource-hygiene-and-stale-previews), which owns
-cadence, ownership proof, targeting, verification and error reporting. It uses native
-host tools; no background process killer or scheduler is installed. Unsupported
-inspection or disposal is an explicit skip, never permission for process-name termination.
+its policy. It uses native host tools; no background process killer or scheduler is
+installed. Unsupported inspection or disposal is an explicit skip, never permission for
+process-name termination.
 
 ## Periodic GitHub issue scouting
 
@@ -117,7 +119,7 @@ The Captain's commands are `python -m phalanx shift ...`. They need `PHALANX_RUN
 Each Captain command reads repository registrations once and checks checkout readiness
 against current Git state.
 
-Example explicit shift config:
+Example shift config:
 
 ```json
 {
@@ -138,8 +140,11 @@ Example explicit shift config:
 }
 ```
 
+macOS/Linux use POSIX paths, like `/srv/phalanx/shift.json` and
+`/srv/phalanx/checks/phalanx-pilot-py/bin/python`.
+
 - `repositories` maps registered IDs to verified checkouts and base branches, as in the reconciler config.
-- Each repository may also set `checks_environment`, a non-empty string naming its prepared checks interpreter or command prefix, with any quoting or shell invocation syntax the writer needs. Use an absolute interpreter path or a prefix that runs from the item's worktree (for example `uv run --no-sync python` with an already prepared environment). Writers append the repository's test or check arguments. This is separate from `work_command`: it supplies the project's check dependencies, not the Phalanx CLI.
+- Each repository may also set `checks_environment`, a non-empty string naming its prepared checks interpreter or command prefix, with any quoting or shell syntax the writer needs. Use an absolute interpreter path or a prefix that runs from the item's worktree (for example `uv run --no-sync python` in a prepared environment). Writers append the repository's test or check arguments. This is separate from `work_command`: it supplies the project's check dependencies, not the Phalanx CLI.
 - `worktrees` is the root for item worktrees, separate from reconciler scratch worktrees.
 - `work_command` is how a worker session runs `phx work` from its worktree. The default is `python -m phalanx work`.
 - `shift_command` is the concrete `phx shift` command, including its config and anything that loads the runner token, which `shift handoff` names in the successor's kickoff. The default is `python -m phalanx shift --config <this config's path>`.
@@ -179,6 +184,8 @@ Writers invoke it **from their item worktree**:
 The script preserves the working directory and exit code, verifies dependencies and sets
 `PLAYWRIGHT_BROWSERS_PATH` to the environment's `ms-playwright` directory. Keep paths and
 installed versions in the private runbook.
+`checks.ps1` is Windows-only; macOS/Linux use a POSIX prefix:
+`/srv/muster/envs/example/run npm run ci`.
 
 The **operator**, not a writer, provisions or refreshes it:
 
@@ -252,8 +259,7 @@ Interpret charter authority under the [Captain workflow](../phalanx/prompts/capt
 and execution delivery under the [worker policy](../phalanx/prompts/worker.md#merge-decision-publication-and-delivery).
 
 `shift charter` validates the file and returns its SHA-256 revision; each heartbeat
-re-reads it. `[shift]` accepts only a positive integer `max_hours`; unsupported keys receive
-the same validation error. Configure persisted Building/Total
+re-reads it. `[shift]` accepts only a positive integer `max_hours`; other keys fail validation. Configure persisted Building/Total
 limits through Scribe or the owner dispatch settings API. See [dispatch settings](../SPEC.md#settings-and-dispatch-gates)
 and [writer capacity operations](writer-operations.md). Capacity exhaustion is a normal wait,
 not authority to raise limits, stop writers or infer Building from spare Total.
