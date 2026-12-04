@@ -126,7 +126,7 @@
           { writer: writer(), activeStartedAt: new Date().toISOString() });
       });
       poster();
-      say("Delivery waits on CI and an independent exact-head review.");
+      say("Delivery waits on required CI and, where required, independent exact-head review.");
       await step(() => advance("search", "delivery", "waiting_for_external", "PR open; waiting on CI and independent review",
         { nextAction: "Waiting for required checks and exact-head review" }));
       await step(() => advance("billing", "publication", "running", "Self-review passed", { primaryPrUrl: "https://github.com/acme/api/pull/88" }));

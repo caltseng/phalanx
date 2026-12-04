@@ -108,8 +108,12 @@ func TestLandingPageServesPublicShellAndMedia(t *testing.T) {
 	for _, match := range references {
 		asset := httptest.NewRecorder()
 		h.ServeHTTP(asset, httptest.NewRequest("GET", match[1], nil))
-		want := types[filepath.Ext(match[1])]
-		if asset.Code != 200 || want == "" || !strings.HasPrefix(asset.Header().Get("Content-Type"), want) {
+		want, got := types[filepath.Ext(match[1])], asset.Header().Get("Content-Type")
+		// Windows registries may map .js to application/javascript; browsers accept either.
+		if want == "text/javascript" && strings.HasPrefix(got, "application/javascript") {
+			want = "application/javascript"
+		}
+		if asset.Code != 200 || want == "" || !strings.HasPrefix(got, want) {
 			t.Fatal("landing asset", match[1], asset.Code, asset.Header().Get("Content-Type"))
 		}
 	}

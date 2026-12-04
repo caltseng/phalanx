@@ -238,4 +238,4 @@ h3 { font-size: 1.1rem; }
   .reveal { opacity: 1; transform: none; }
 }
 .flow.is-paused .packets { display: none; }
-.flow.is-paused .st, .flow.is-paused .lane .pill { animation-play-state: paused; }
+.flow.is-paused .st, .motion-paused .lane .pill, .motion-paused .hero-shield { animation-play-state: paused; }

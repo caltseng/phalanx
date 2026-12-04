@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Phalanx — Delegate outcomes, not repeated prompts</title>
-  <meta name="description" content="Phalanx keeps a queue of AI agent work moving across your repositories: isolated writers implement, self-review, pass CI and independent review, and deliver merged pull requests or stored reports.">
+  <meta name="description" content="Phalanx keeps a queue of AI agent work moving across your repositories: isolated writers implement, self-review, pass CI and your review gates, and deliver merged pull requests or stored reports.">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#8b1e24">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Phalanx">
   <meta property="og:title" content="Phalanx — Delegate outcomes, not repeated prompts">
-  <meta property="og:description" content="A durable queue for agent work: isolated writers, independent review, green CI and verified merges across your repositories.">
+  <meta property="og:description" content="A durable queue for agent work: isolated writers, exact-head review gates, green CI and verified merges across your repositories.">
   <meta property="og:image" content="/operator/assets/landing/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
@@ -55,7 +55,7 @@
           <p class="eyebrow">Agent work, delivered</p>
           <h1 id="hero-title">Delegate outcomes,<br><span class="accent">not repeated prompts.</span></h1>
           <p class="lede">Phalanx keeps a queue of AI agent work moving across your repositories. Each item gets
-            its own isolated writer that implements, self-reviews, passes CI and independent review, and finishes
+            its own isolated writer that implements, self-reviews, passes CI and the review your repository requires, and finishes
             as a <strong>merged pull request</strong> or a <strong>stored report</strong> — while you only answer
             the questions that actually need you.</p>
           <div class="cta-row">
@@ -75,7 +75,7 @@
       </div>
       <ul class="wrap proof" aria-label="Highlights">
         <li><strong>1 writer</strong> per item, in its own worktree</li>
-        <li><strong>Exact-head</strong> independent review</li>
+        <li><strong>Exact-head</strong> self-review, CI and optional independent review</li>
         <li><strong>Verified</strong> merge or stored report, every time</li>
         <li><strong>Any runtime</strong> with visible agent sessions</li>
       </ul>
@@ -94,7 +94,7 @@
               <title id="flow-title">Phalanx delivery flow</title>
               <desc id="flow-desc">Owner intake from the dashboard, API or GitHub issue scouting enters the queue. A Captain
                 launches one isolated writer per item, up to capacity. Each writer moves through development, self-review,
-                publication and delivery. Delivery waits for CI and independent exact-head review, then the PR merges or a
+                publication and delivery. Delivery waits for required CI and, where required, independent exact-head review, then the PR merges or a
                 report is stored. The reconciler observes GitHub throughout; merged main commits roll out through the deploy pipeline.</desc>
               <defs>
                 <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
@@ -145,7 +145,7 @@
                 <rect x="800" y="150" width="140" height="100" rx="14"></rect>
                 <text x="870" y="183" class="node-title">Gates</text>
                 <text x="870" y="207" class="node-sub">CI on exact head</text>
-                <text x="870" y="227" class="node-sub">independent review</text>
+                <text x="870" y="227" class="node-sub">required review</text>
               </g>
               <g class="node done" data-node="6">
                 <rect x="800" y="340" width="140" height="64" rx="14"></rect>
@@ -185,8 +185,9 @@
             <li data-step="4"><button type="button" aria-pressed="false"><span class="num">4</span><span class="step-text"><strong>Writers work in isolation.</strong> Each writer has its own worktree and scoped
               credential, and moves through development, self-review, publication and delivery. You can switch
               to its session and steer it like any chat.</span></button></li>
-            <li data-step="5"><button type="button" aria-pressed="false"><span class="num">5</span><span class="step-text"><strong>Gates decide.</strong> Review is bound to the exact candidate commit. Required CI
-              and approval from a reviewer independent of the author must pass on the final head, with no admin bypass.</span></button></li>
+            <li data-step="5"><button type="button" aria-pressed="false"><span class="num">5</span><span class="step-text"><strong>Gates decide.</strong> Self-review is bound to the exact candidate commit. Required CI
+              and your protections must pass on the final head, plus approval from a reviewer independent of the author
+              when your repository or charter requires it. No admin bypass.</span></button></li>
             <li data-step="6"><button type="button" aria-pressed="false"><span class="num">6</span><span class="step-text"><strong>Verified delivery.</strong> The PR merges (or stays ready for you to merge, or
               becomes a stored Markdown report). Every closed execution records exactly one verified PR or report.</span></button></li>
             <li data-step="7"><button type="button" aria-pressed="false"><span class="num">7</span><span class="step-text"><strong>Deploys roll forward safely.</strong> When configured, each CI-green main commit
@@ -196,7 +197,7 @@
           </ol>
         </div>
         <div class="flow-controls">
-          <button type="button" class="button ghost small" data-flow-toggle aria-pressed="false">Pause animation</button>
+          <button type="button" class="button ghost small" data-flow-toggle aria-pressed="false">Pause animations</button>
         </div>
       </div>
     </section>
@@ -235,8 +236,9 @@
               <source src="/operator/assets/landing/delivery.webm" type="video/webm">
               <track kind="captions" src="/operator/assets/landing/delivery.vtt" srclang="en" label="English" default>
             </video>
-            <figcaption id="demo-delivery-caption"><strong>Evidence-backed merges.</strong> The timeline shows CI on the
-              exact head and an independent approval before the merge is recorded.</figcaption>
+            <figcaption id="demo-delivery-caption"><strong>Evidence-backed merges.</strong> In this example repository,
+              which requires independent review, the timeline shows CI on the exact head and an independent approval
+              before the merge is recorded.</figcaption>
           </figure>
         </div>
       </div>
@@ -256,8 +258,8 @@
           <article class="feature">
             <div class="icon" aria-hidden="true">🔍</div>
             <h3>Independent review</h3>
-            <p>Self-review is bound to the candidate commit, and a reviewer independent of the author approves the
-              final head. New commits need fresh approval.</p>
+            <p>Self-review is bound to the candidate commit. When your repository or charter requires it, a reviewer
+              independent of the author approves the final head, and new commits need fresh approval.</p>
           </article>
           <article class="feature">
             <div class="icon" aria-hidden="true">🚀</div>

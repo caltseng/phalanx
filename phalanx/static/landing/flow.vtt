@@ -18,7 +18,7 @@ Self-review passes: the PR is published and the freed slot starts queued work.
 
 5
 00:09.331 --> 00:12.341
-Delivery waits on CI and an independent exact-head review.
+Delivery waits on required CI and, where required, independent exact-head review.
 
 6
 00:12.341 --> 00:15.345

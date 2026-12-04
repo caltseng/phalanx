@@ -44,8 +44,9 @@
     function setPaused(value) {
       paused = value;
       root.classList.toggle("is-paused", paused);
+      document.body.classList.toggle("motion-paused", paused);
       if (paused) svg.pauseAnimations?.(); else svg.unpauseAnimations?.();
-      toggle.textContent = paused ? "Play animation" : "Pause animation";
+      toggle.textContent = paused ? "Play animations" : "Pause animations";
       toggle.setAttribute("aria-pressed", String(paused));
       schedule();
     }
