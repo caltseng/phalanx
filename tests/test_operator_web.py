@@ -137,6 +137,24 @@ source.read('/v1/owner/status', undefined).then(first => source.read('/v1/flags'
             "credentials": ["same-origin", "same-origin"], "bearer": False,
         })
 
+    def test_viewer_source_keeps_board_reads_and_drops_every_write(self):
+        script = r"""
+globalThis.window = globalThis; globalThis.document = {};
+require('vm').runInThisContext(require('fs').readFileSync(process.argv[1], 'utf8'));
+const names = ['overview', 'list', 'detail', 'report', 'flags', 'captains', 'boardAccess', 'scoutSettings',
+  'create', 'repositories', 'capacity', 'saveCapacity', 'saveScoutSettings', 'decideScout'];
+const source = Object.fromEntries(names.map(name => [name, () => name]));
+const viewer = window.PhalanxOperatorHelpers.readOnly(source);
+console.log(JSON.stringify({ same: viewer === source, readOnly: viewer.readOnly,
+  kept: names.filter(name => typeof viewer[name] === 'function') }));
+"""
+        output = subprocess.run(
+            ["node", "-e", script, str(STATIC / "operator-helpers.js")],
+            capture_output=True, text=True, check=True, timeout=REQUEST_TIMEOUT,
+        ).stdout
+        self.assertEqual(json.loads(output), {"same": True, "readOnly": True, "kept": [
+            "overview", "list", "detail", "report", "flags", "captains", "boardAccess", "scoutSettings"]})
+
 
 class OperatorWebTest(ServerFixture, unittest.TestCase):
 

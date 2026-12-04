@@ -141,7 +141,7 @@ func TestGoogleSignInIssuesSecureOwnerSession(t *testing.T) {
 		t.Fatalf("sign-in cookie not cleared: %+v", cleared)
 	}
 	state := f.serve("GET", "/operator/auth/session", []*http.Cookie{session}, nil)
-	if state.Body.String() != `{"email":"owner@example.com","google":true,"subject":"110169484474386276334"}` || state.Header().Get("Cache-Control") != "no-store" {
+	if state.Body.String() != `{"email":"owner@example.com","google":true,"role":"owner","subject":"110169484474386276334"}` || state.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("session state %s", state.Body)
 	}
 	owner := f.serve("GET", "/v1/owner/status", []*http.Cookie{session}, nil)
@@ -245,8 +245,63 @@ func TestGoogleSessionValidationAndBearerPrecedence(t *testing.T) {
 			t.Fatalf("%s while disabled: %d", path, code)
 		}
 	}
-	if body := f.serve("GET", "/operator/auth/session", nil, nil).Body.String(); body != `{"email":null,"google":false,"subject":null}` {
+	if body := f.serve("GET", "/operator/auth/session", nil, nil).Body.String(); body != `{"email":null,"google":false,"role":null,"subject":null}` {
 		t.Fatalf("disabled session state %s", body)
+	}
+}
+
+// A viewer session reads the board but every owner, runner and writer route refuses it,
+// and the role follows the current allowlists rather than the cookie.
+func TestGoogleViewerSessionIsBoardReadOnly(t *testing.T) {
+	f := newGoogleFixture(t)
+	f.google.Allowed = map[string]bool{"second@example.com": true}
+	f.google.Viewers = map[string]bool{"owner@example.com": true}
+	session := f.signIn()
+	state := f.serve("GET", "/operator/auth/session", []*http.Cookie{session}, nil)
+	if state.Body.String() != `{"email":"owner@example.com","google":true,"role":"viewer","subject":"110169484474386276334"}` {
+		t.Fatalf("viewer session state %s", state.Body)
+	}
+	owner := f.serve("GET", "/v1/owner/status", []*http.Cookie{session}, nil)
+	if owner.Code != 403 || !strings.Contains(owner.Body.String(), "Read-only viewer access") {
+		t.Fatalf("viewer owner status %d %s", owner.Code, owner.Body)
+	}
+	authorize := func(method, path string) (bool, string) {
+		target, _ := match(path, method)
+		request := httptest.NewRequest(method, "https://phalanx.example"+path, nil)
+		request.AddCookie(session)
+		request.Header.Set("Origin", "https://phalanx.example")
+		request.Header.Set("Sec-Fetch-Site", "same-origin")
+		q := requestState{route: target}
+		response := httptest.NewRecorder()
+		allowed := f.handler.authorize(response, request, &q)
+		return allowed, q.role
+	}
+	id := strings.Repeat("a", 32)
+	for _, read := range []string{"/v1/operator/executions", "/v1/operator/overview", "/v1/flags",
+		"/v1/captains", "/v1/items/" + id + "/executions/" + id + "/report"} {
+		if allowed, role := authorize("GET", read); !allowed || role != "viewer" {
+			t.Errorf("viewer read %s: allowed %v role %q", read, allowed, role)
+		}
+	}
+	for _, write := range []struct{ method, path string }{
+		{"POST", "/v1/items"}, {"POST", "/operator/api/items"}, {"PUT", "/operator/api/dispatch/settings"},
+		{"PUT", "/operator/api/issue-scout/settings"}, {"POST", "/v1/items/" + id + "/executions/" + id + "/cancel"},
+		{"POST", "/v1/items/" + id + "/executions/" + id + "/reply"}, {"GET", "/v1/owner/inbox"},
+		{"GET", "/v1/items/" + id}, {"GET", "/operator/api/repositories"},
+	} {
+		if allowed, _ := authorize(write.method, write.path); allowed {
+			t.Errorf("viewer allowed %s %s", write.method, write.path)
+		}
+	}
+	// Promoting the email to the owner list upgrades the same session; removing it ends it.
+	f.google.Allowed["owner@example.com"] = true
+	if code := f.serve("GET", "/v1/owner/status", []*http.Cookie{session}, nil).Code; code != 200 {
+		t.Fatalf("promoted viewer owner status %d", code)
+	}
+	delete(f.google.Allowed, "owner@example.com")
+	f.google.Viewers = nil
+	if code := f.serve("GET", "/v1/owner/status", []*http.Cookie{session}, nil).Code; code != 401 {
+		t.Fatalf("removed viewer kept session: %d", code)
 	}
 }
 

@@ -55,6 +55,9 @@ func configureGoogle(getenv func(string) string, validToken *regexp.Regexp, toke
 		}
 	}
 	if present == 0 {
+		if getenv("PHALANX_GOOGLE_VIEWER_EMAILS") != "" {
+			return nil, errors.New("PHALANX_GOOGLE_VIEWER_EMAILS requires Google sign-in: set all of " + strings.Join(googleSettings, ", "))
+		}
 		return nil, nil
 	}
 	if present != len(googleSettings) {
@@ -77,7 +80,30 @@ func configureGoogle(getenv func(string) string, validToken *regexp.Regexp, toke
 		}
 	}
 	allowed, subjects := map[string]bool{}, map[string]string{}
-	for _, raw := range strings.Split(getenv("PHALANX_GOOGLE_ALLOWED_EMAILS"), ",") {
+	if err := parseGoogleEmails(getenv("PHALANX_GOOGLE_ALLOWED_EMAILS"), "PHALANX_GOOGLE_ALLOWED_EMAILS", allowed, subjects); err != nil {
+		return nil, err
+	}
+	if len(allowed) == 0 {
+		return nil, errors.New("PHALANX_GOOGLE_ALLOWED_EMAILS must name at least one email address")
+	}
+	viewers := map[string]bool{}
+	if err := parseGoogleEmails(getenv("PHALANX_GOOGLE_VIEWER_EMAILS"), "PHALANX_GOOGLE_VIEWER_EMAILS", viewers, subjects); err != nil {
+		return nil, err
+	}
+	for email := range viewers {
+		if allowed[email] {
+			return nil, errors.New("PHALANX_GOOGLE_VIEWER_EMAILS must not repeat an email from PHALANX_GOOGLE_ALLOWED_EMAILS")
+		}
+	}
+	return &httpapi.GoogleSignIn{ClientID: getenv("PHALANX_GOOGLE_CLIENT_ID"),
+		ClientSecret: getenv("PHALANX_GOOGLE_CLIENT_SECRET"), RedirectURL: redirect.String(),
+		Allowed: allowed, Viewers: viewers, Subjects: subjects, SessionSecret: []byte(secret)}, nil
+}
+
+// parseGoogleEmails adds comma-separated email or email=google-subject entries to emails
+// and their pins to subjects.
+func parseGoogleEmails(value, name string, emails map[string]bool, subjects map[string]string) error {
+	for _, raw := range strings.Split(value, ",") {
 		entry := strings.TrimSpace(raw)
 		if entry == "" {
 			continue
@@ -92,19 +118,14 @@ func configureGoogle(getenv func(string) string, validToken *regexp.Regexp, toke
 		email = strings.ToLower(email)
 		if local, domain, found := strings.Cut(email, "@"); !found || local == "" || domain == "" || strings.ContainsAny(email, " \t\n") ||
 			pinned && !httpapi.ValidSubject(subject) {
-			return nil, errors.New("PHALANX_GOOGLE_ALLOWED_EMAILS must be comma-separated email addresses, each optionally email=google-subject")
+			return errors.New(name + " must be comma-separated email addresses, each optionally email=google-subject")
 		}
-		allowed[email] = true
+		emails[email] = true
 		if pinned {
 			subjects[email] = subject
 		}
 	}
-	if len(allowed) == 0 {
-		return nil, errors.New("PHALANX_GOOGLE_ALLOWED_EMAILS must name at least one email address")
-	}
-	return &httpapi.GoogleSignIn{ClientID: getenv("PHALANX_GOOGLE_CLIENT_ID"),
-		ClientSecret: getenv("PHALANX_GOOGLE_CLIENT_SECRET"), RedirectURL: redirect.String(),
-		Allowed: allowed, Subjects: subjects, SessionSecret: []byte(secret)}, nil
+	return nil
 }
 
 func configure(host string, port int, assets string, lookup func(string) (string, bool)) (configuration, error) {

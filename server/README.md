@@ -43,6 +43,7 @@ CLI Python selections fail with migration guidance; there is no fallback.
 | `PHALANX_PG_MAX_CONNECTIONS` | PostgreSQL only: positive integer, default 8 physical connections total per process, including health and durable jobs. |
 | `PHALANX_OWNER_TOKEN`, `PHALANX_RUNNER_TOKEN` | Distinct stored credentials, each at least 32 URL-safe characters; never commit or print them. |
 | `PHALANX_GOOGLE_CLIENT_ID`, `PHALANX_GOOGLE_CLIENT_SECRET`, `PHALANX_GOOGLE_REDIRECT_URL`, `PHALANX_GOOGLE_ALLOWED_EMAILS`, `PHALANX_SESSION_SECRET` | Optional Scribe Google sign-in; all five or none, or startup fails. See [Google sign-in for Scribe](../docs/google-sign-in.md). |
+| `PHALANX_GOOGLE_VIEWER_EMAILS` | Optional read-only Scribe viewers; requires Google sign-in. See [read-only viewers](../docs/google-sign-in.md#read-only-viewers). |
 | `PHALANX_HOME` | Existing muster location for client identity. Expanded absolute paths are filesystem-resolved; unset or relative values report no home. |
 | `PHALANX_LOCAL_BOARD` | Unset or `0` by default. `1` enables the directly accessed loopback-only board; never enable behind a proxy or tunnel. |
 | `FORWARDED_ALLOW_IPS` | Trusted proxy peers, default `127.0.0.1`; an explicit empty value trusts none. Forwarding never grants anonymous board access or bearer authority. |

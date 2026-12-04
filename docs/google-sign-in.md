@@ -49,6 +49,29 @@ endpoint over TLS, which OpenID Connect Core 3.1.3.7 accepts in place of signatu
 issuer, audience, expiry, nonce, `sub` and `email_verified` are validated. To disable Google
 sign-in, unset the pipeline variables (if used), then remove all five settings from the service.
 
+## Read-only viewers
+
+Optionally set `PHALANX_GOOGLE_VIEWER_EMAILS` to comma-separated Google accounts that may
+see the board but not operate it. It uses the same `email` or pinned `email=subject` entries
+as the owner allowlist (pin viewers too), requires the five settings above, and must not
+repeat an owner email; any violation fails startup. A viewer session gets the `viewer` role:
+it reads the board, flags, Captains and stored reports, while every owner write, intake,
+settings change, scout decision and owner-only read such as `/v1/owner/status` returns 403.
+Scribe shows viewers a read-only board without the create, settings or scout decision
+controls. `/operator/auth/session` reports the `role`. Each request rechecks both lists, so
+moving an email between them or removing it takes effect at once.
+
+The deploy pipeline does not manage this setting. Its `--update-env-vars` deploys keep a
+value set on the service by hand, for example:
+
+```powershell
+gcloud run services update <service> --region <region> `
+  --update-env-vars "^;^PHALANX_GOOGLE_VIEWER_EMAILS=viewer@example.com=<subject>,other@example.com"
+```
+
+Viewers partially mitigate the risk of handing out owner access just to share visibility;
+anyone in the owner allowlist still acts as the owner.
+
 ## Deploy pipeline settings
 
 The [deploy pipeline](deployment.md#automatic-cloud-run-deployment) manages these settings

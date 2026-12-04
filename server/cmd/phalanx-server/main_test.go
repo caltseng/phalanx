@@ -81,7 +81,21 @@ func TestGoogleSignInIsOptionalAndValidated(t *testing.T) {
 	if _, err := run(loopback); err != nil {
 		t.Fatalf("Loopback redirect refused: %v", err)
 	}
+	viewing := map[string]string{"PHALANX_GOOGLE_VIEWER_EMAILS": " Viewer@Example.com=V1, reader@example.com"}
+	for key, value := range valid {
+		viewing[key] = value
+	}
+	if google, err := run(viewing); err != nil || len(google.Viewers) != 2 || !google.Viewers["viewer@example.com"] ||
+		!google.Viewers["reader@example.com"] || google.Subjects["viewer@example.com"] != "V1" || len(google.Allowed) != 2 {
+		t.Fatalf("Viewer allowlist refused or changed: %+v %v", google, err)
+	}
+	if google, err := run(map[string]string{"PHALANX_GOOGLE_VIEWER_EMAILS": "viewer@example.com"}); err == nil {
+		t.Fatalf("Viewer allowlist accepted without Google sign-in: %+v", google)
+	}
 	for _, test := range []struct{ key, value string }{
+		{"PHALANX_GOOGLE_VIEWER_EMAILS", "viewer"},
+		{"PHALANX_GOOGLE_VIEWER_EMAILS", "viewer@example.com="},
+		{"PHALANX_GOOGLE_VIEWER_EMAILS", "OWNER@example.com"},
 		{"PHALANX_GOOGLE_CLIENT_SECRET", ""},
 		{"PHALANX_GOOGLE_REDIRECT_URL", "http://phalanx.example/operator/auth/google/callback"},
 		{"PHALANX_GOOGLE_REDIRECT_URL", "https://phalanx.example/elsewhere"},

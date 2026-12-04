@@ -93,5 +93,15 @@
     return { origin: url.origin, host: url.host, kind };
   }
 
-  window.PhalanxOperatorHelpers = { h, svg, safeUrl, readSignal, copyText, scoutTiming, endpoint };
+  // A Google viewer session may only read the board: drop every write and owner-only read
+  // from the board source so the shell and board hide their controls.
+  function readOnly(source) {
+    for (const name of ["create", "repositories", "capacity", "saveCapacity", "saveScoutSettings", "decideScout"]) {
+      delete source[name];
+    }
+    source.readOnly = true;
+    return source;
+  }
+
+  window.PhalanxOperatorHelpers = { h, svg, safeUrl, readSignal, copyText, scoutTiming, endpoint, readOnly };
 })();
