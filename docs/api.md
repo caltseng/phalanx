@@ -60,8 +60,14 @@ contains no credentials and performs no local client database reads. See
 `GET /captains/current` uses the same board-read authentication as Captain detail/list reads.
 It resolves across all registrations, independent of the recent-history page limit, and returns
 `observed_at`, `candidates` (live `active` registrations as `{id, session_ref}`), `captain` (the
-unique candidate, or null), and an explicit `reason`. Ending, ended and stale registrations
-are excluded; multiple active candidates or an absent native binding cannot yield a destination.
+unique candidate, or null), `status`, `stale` and an explicit `reason`. Ending, ended and stale
+registrations are excluded; multiple active candidates or an absent native binding cannot yield a
+destination. `status` is `routable` (unique bound candidate), `ambiguous` (several candidates),
+`unbound` (unique candidate without a native binding), `stale` (no candidate, but an unsuperseded
+`active` registration missed its heartbeat window) or `absent` (none of these). `stale` lists those
+unsuperseded stale `active` registrations as `{id, session_ref, heartbeat_at, stale_at}`, newest
+heartbeat first, whatever `status` is. They are unverified diagnostics, never destinations: only a
+fresh heartbeat from that same registration restores routing; otherwise use keeper recovery.
 This is a routing snapshot, not an exclusive Captain lease or a native link verifier. The caller
 must freshly inspect the exact `session_ref` in its native provider, obtain its conversation URL
 there, and re-read this snapshot before forwarding. No URL is synthesized by the API.

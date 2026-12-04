@@ -162,7 +162,8 @@ def delegated_intake(api, owner_api, config, charter, captain_id, source, reques
     current = api("/v1/captains/current")
     captain = current.get("captain")
     if not captain or captain["id"] != captain_id:
-        raise ShiftError("Delegated intake requires the unique current live Captain; resolve shift current")
+        raise ShiftError("Delegated intake requires the unique current live Captain; resolve shift current: "
+                         + current.get("reason", "no reason returned"))
     owner_api("/v1/owner/status")
     key = "delegated-intake-" + hashlib.sha256(f"{source}\0{request_id}".encode()).hexdigest()
     if existing_item:
