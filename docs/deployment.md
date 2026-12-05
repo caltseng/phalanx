@@ -95,7 +95,8 @@ accounts and Workload Identity Federation.
 runs then skip. **Roll back** by pausing, then
 `gcloud run services update-traffic <service> --region <region> --to-revisions <previous>=100`
 with a revision from `gcloud run revisions list`. Pipeline revisions share their
-predecessor's schema; restoring a backup is a destructive owner decision.
+predecessor's schema; restoring a backup is a destructive owner decision. See
+[custom domain](cloud-run-bootstrap.md#custom-domain).
 
 For intake's retired default-null field, follow the [receipt contract](../SPEC.md#intake-receipt-fingerprints)
 and disposable bidirectional rollback rehearsals; unchanged older packages cannot replay
