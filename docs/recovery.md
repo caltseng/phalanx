@@ -66,7 +66,7 @@ was never accepted. Keep the same writer and allocations; retry with the origina
 attempt, expected version and idempotency key after reading current state. Progress and
 heartbeats are safe to repeat; never fabricate a successful capacity acquisition. A
 known stop or 401 still ends the writer's authority. See
-[contention boundaries](architecture.md#sqlite-contention-and-request-threads).
+[transaction guidance](development.md#route-permissions-and-transactions).
 
 The service owner adopts the reviewed source through the existing
 [deployment procedure](deployment.md#standing-authority-for-compatible-upgrades), not by

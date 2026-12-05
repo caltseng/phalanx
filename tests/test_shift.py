@@ -495,13 +495,11 @@ class CharterTest(unittest.TestCase):
     def test_operating_docs_stay_concise_and_history_free(self):
         root = Path(__file__).resolve().parents[1]
         for name, limit in (("writer-operations.md", 2300), ("deployment.md", 2150),
-                            ("direct-path.md", 5000), ("api.md", 1800)):
+                            ("direct-path.md", 5000), ("api.md", 1800),
+                            ("architecture.md", 1500)):
             with self.subTest(document=name):
                 text = (root / "docs" / name).read_text(encoding="utf-8")
                 self.assertLessEqual(len(text.split()), limit)
-        architecture = (root / "docs" / "architecture.md").read_text(encoding="utf-8")
-        sqlite_section = architecture.split("### SQLite contention and request threads\n", 1)[1]
-        self.assertLessEqual(len(sqlite_section.split("\n## ", 1)[0].split()), 150)
         documents = sorted((root / "docs").rglob("*.md")) + sorted(root.glob("*.md"))
         continuity_sections = []
         for path in documents:
