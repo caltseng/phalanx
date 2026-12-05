@@ -179,6 +179,16 @@ func (h *Handler) serveGoogleStart(w http.ResponseWriter, r *http.Request, q *re
 		writeJSON(w, 404, map[string]any{"detail": "Google sign-in is not configured"})
 		return
 	}
+	// The sign-in cookie must be set on the host Google redirects back to, so a start on
+	// another host (e.g. the run.app URL behind a custom domain) moves to the public origin
+	// first. The marker stops a loop behind a proxy that rewrites Host.
+	public := g.publicOrigin()
+	if host := strings.TrimPrefix(strings.TrimPrefix(public, "https://"), "http://"); public != "" &&
+		!strings.EqualFold(r.Host, host) && r.URL.Query().Get("canonical") == "" {
+		noStore(w)
+		http.Redirect(w, r, public+"/operator/auth/google/start?canonical=1", http.StatusFound)
+		return
+	}
 	state, nonce, verifier := randomValue(), randomValue(), randomValue()
 	// Lax: the callback is a top-level cross-site navigation from Google.
 	setCookie(w, signInCookie, g.issue("signin", signInLifetime, state, nonce, verifier), signInLifetime, http.SameSiteLaxMode)

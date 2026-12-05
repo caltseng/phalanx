@@ -9,8 +9,10 @@ form stays available as a fallback.
    (internal or external; scopes `openid` and `email` only).
 2. Create an OAuth client ID of type **Web application**. Add exactly one authorized redirect
    URI: the public Scribe origin plus `/operator/auth/google/callback`, for example
-   `https://phalanx-api-<hash>.<region>.run.app/operator/auth/google/callback`. No JavaScript
-   origins are needed.
+   `https://phalanx-api-<hash>.<region>.run.app/operator/auth/google/callback`, or your
+   [custom domain](cloud-run-bootstrap.md#custom-domain). No JavaScript origins are needed. Sign-in
+   started on any other host redirects to this origin first, and behind a TLS-terminating
+   proxy such as Cloud Run browser writes are accepted only from it, so use the dashboard there.
 3. Store the client secret and a new random session secret (at least 32 URL-safe characters,
    for example `python -c "import secrets; print(secrets.token_urlsafe(48))"`) in Secret
    Manager, and grant the Cloud Run runtime account `roles/secretmanager.secretAccessor` on both.

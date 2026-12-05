@@ -83,3 +83,18 @@ Secret Manager only. Commands are bash. Choose a commit on `main` as `<commit>` 
 9. **Enable the pipeline.** Set `PHALANX_DEPLOY_PAUSED` to `true`, then the
    [repository variables](deployment.md#automatic-cloud-run-deployment). Unset the pause
    when the first deploy is wanted; the next CI-green `main` push then deploys.
+
+## Custom domain
+
+A Cloud Run domain mapping serves the service on your own subdomain with a Google-managed
+certificate; the `run.app` URL keeps working. The pipeline does not manage the mapping.
+Once per domain, as a verified owner of the parent domain (`gcloud domains verify <domain>`):
+
+1. `gcloud beta run domain-mappings create --service <service> --domain <host> --region <region> --project <project>`.
+2. At your DNS provider add the CNAME record it prints for `<host>` (`ghs.googlehosted.com.`).
+   `gcloud beta run domain-mappings describe --domain <host> --region <region>` reports
+   `Ready` once DNS resolves and the certificate is issued, usually within an hour.
+3. With Google sign-in, add `https://<host>/operator/auth/google/callback` as an authorized
+   redirect URI on the OAuth client, then set `PHALANX_DEPLOY_GOOGLE_REDIRECT_URL` to it;
+   the next deploy applies it. Browser sign-in started on another host, such as `run.app`,
+   then moves to `<host>`; bearer clients may use either URL.

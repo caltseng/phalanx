@@ -454,3 +454,29 @@ func TestGoogleSessionAcceptsConfiguredPublicOriginBehindProxy(t *testing.T) {
 		t.Errorf("unconfigured server accepted proxied https sign-out: %d", response.Code)
 	}
 }
+
+// A custom domain fronts the service while its run.app URL keeps serving: sign-in started
+// on another host moves to the public origin, so the callback finds its sign-in cookie.
+func TestGoogleStartMovesToThePublicOrigin(t *testing.T) {
+	f := newGoogleFixture(t)
+	start := func(target string) *httptest.ResponseRecorder {
+		response := httptest.NewRecorder()
+		f.handler.ServeHTTP(response, httptest.NewRequest("GET", target, nil))
+		return response
+	}
+	response := start("https://phalanx-abc-ue.a.run.app/operator/auth/google/start")
+	if response.Code != http.StatusFound || cookieNamed(response, signInCookie) != nil ||
+		response.Header().Get("Location") != "https://phalanx.example/operator/auth/google/start?canonical=1" {
+		t.Fatalf("other host: %d %q", response.Code, response.Header().Get("Location"))
+	}
+	// A proxy that rewrites Host must not loop: the marked request signs in where it lands.
+	for _, target := range []string{"https://PHALANX.example/operator/auth/google/start",
+		"http://internal:8080/operator/auth/google/start?canonical=1"} {
+		response = start(target)
+		location, _ := url.Parse(response.Header().Get("Location"))
+		if response.Code != http.StatusFound || cookieNamed(response, signInCookie) == nil ||
+			location.Host != "accounts.example" {
+			t.Errorf("%s: %d %q", target, response.Code, location)
+		}
+	}
+}
