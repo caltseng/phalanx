@@ -234,7 +234,7 @@ local shorthand, not a separately installed executable.
   `deploy init` separately creates new-install templates; neither is a process watchdog.
 
 See [installation](install.md), [work items](work-items.md), [writer operations](writer-operations.md)
-and [API reference](api.md) for executable examples and authentication.
+and [API reference](api.md) for executable examples and the API contract.
 
 Direct clients share no-redirect HTTP and API URL validation in `api_client.py`,
 checkout-confined Git execution in `git.py`, and JSON decoding/atomic writes in `json_utils.py`.
