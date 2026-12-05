@@ -439,7 +439,7 @@ unknown remains null. Distinguish draft, ready and checked-in outcomes.
 Use bounded queries, labels/groups, filters, conditional weak ETags and on-demand timeline
 pages. Show freshness/disconnection. Ticking ages alone do not invalidate ETags; transitions
 and temporal boundaries do. Records/reports remain available offline from the writer.
-See [DASHBOARD.md](DASHBOARD.md#api-additions) for hosted UI proposals.
+See [DASHBOARD.md](DASHBOARD.md#hosting-and-security) for hosted UI proposals.
 
 ## First milestone
 
