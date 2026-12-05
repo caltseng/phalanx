@@ -25,7 +25,7 @@
 
 ## Architecture
 
-- Run a standalone HTTP API server locally first. Keep its contract usable when hosted. Captain, writer, reconciler and CLI clients use a configurable base URL and credentials and reach queue storage only through the API, so hosting does not require re-architecture.
+- Run one standalone HTTP API server: production is Cloud Run with Cloud SQL PostgreSQL, and local servers default to SQLite. Captain, writer, reconciler and CLI clients use a configurable base URL and credentials and reach queue storage only through the API.
 - Keep queue state, attempts, work history and reports behind the API. Keep checkout mappings and Git credentials local. Captains register native writers; each writer uses its scoped credential from the item's Git directory, never the Captain's runner token.
 - Stay runtime-neutral. Phalanx must work with any agent runtime that can run visible worker sessions, such as Codex, GitHub Copilot CLI or the GitHub Copilot app, and Claude Code. Don't encode a preferred runtime, or one runtime's tools, names or behavior, in the core, specs, plan, branch names or tests. Captains use their runtime's native session tools and the shared writer registration and result contracts. Preserve enough handoff context to resume with a fresh agent after a reply or interruption.
 - Stay platform-neutral on the client side. The CLI, Captain sessions, reconciler and local checks must work on Windows, macOS, and Linux. Use portable paths, processes, signals, file locking and shells, and keep OS-specific behavior behind small, tested branches. CI must cover each supported OS. The server only needs to run where it is hosted.

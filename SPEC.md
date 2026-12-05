@@ -16,8 +16,8 @@ and deployment boundaries. The relay's removal did not remove the HTTP API or Sc
 
 The HTTP runtime is the versioned Go server ([runtime decision](docs/python-server-deprecation.md),
 [package selection](docs/configuration.md#http-package-selection), [release](docs/go-server-release.md));
-SQLite is the default store and PostgreSQL 17 an explicit local backend ([contract](server/internal/postgres/README.md),
-[offline recovery](docs/recovery.md#local-postgresql-offline-recovery)).
+SQLite is the local default store; production runs on Cloud Run with Cloud SQL PostgreSQL 17
+([contract](server/internal/postgres/README.md), [deployment](docs/deployment.md)).
 
 Operational policy lives in the [worker prompt](phalanx/prompts/worker.md) and
 [Captain prompt](phalanx/prompts/captain.md); this spec defines persisted contracts.
@@ -367,9 +367,8 @@ writer credentials fence item work.
 
 Use existing `MIGRATIONS` for one-time schema changes; decision 67 permits the appended
 drop-only change for the retired tables, not new migration machinery or live-data resets.
-Keep storage-specific code localized. Hosted deployment adds HTTPS, persistent storage,
-authentication and backups. Clients initiate outbound requests, so their repos need not be
-exposed. Phone intake will use the same authenticated create endpoint.
+Keep storage-specific code localized. Clients initiate outbound requests, so their repos need
+not be exposed. Phone intake will use the same authenticated create endpoint.
 
 ## Users and workspaces
 
@@ -380,7 +379,7 @@ static owner/runner credentials; ship multi-user features in separate slices.
   questions and reports. Future queries/writes must scope to caller workspace and prove
   isolation in tests; introducing tenancy preserves existing data in a default workspace.
 - **Users/roles:** provider identity and subject with verified email for display/invitations;
-  start with Google (PH-27). Owners manage membership/repos/runners/dispatch, members file
+  Google ([sign-in](docs/google-sign-in.md)) already grants owner or viewer. Owners manage membership/repos/runners/dispatch, members file
   work/reply/act, viewers read. Add finer permissions only for a concrete need.
 - **Attribution:** record requester, reply author, steering actor and Captain decisions.
   Questions go to requester and workspace owners; "Needs you" means the current user.
@@ -407,7 +406,7 @@ item shows its Captain wait; do not infer capacity or rank-position blockers.
   reads both open and closed lists using the existing item/execution ID, observed PR number/
   URL and goal/title text filter. Lists remain bounded, and missing/failed detail reads are
   visible. `GET /v1/operator/items/{item_id}` resolves the current summary under existing
-  board-read authentication. No hosting, sign-in, runners or capacity view is introduced.
+  board-read authentication.
   Stored reports render a safe local Markdown subset using generated DOM only: strip raw
   HTML, render code literally, allow only credential-free HTTP(S) links and omit external
   images. The plain-text report API and strict CSP are unchanged.
@@ -452,7 +451,6 @@ is in [the direct pilot](docs/pilots/direct-sessions.md).
 
 | Decision | Starting proposal |
 | --- | --- |
-| Hosted service/storage | Local first; choose hosting from durability/concurrency/maintenance evidence. |
 | User notifications | API inbox first, then one channel per user linking the item. |
 | Intake authority | Many users/workspaces with owner/member/viewer roles; implicit workspace first. |
 | Report storage | Small immutable reports in the backend; revisit for large artifacts. |
