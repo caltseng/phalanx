@@ -8,10 +8,50 @@ and a merged pull request or stored Markdown report. Durable ownership preserves
 when a chat ends, a Captain changes, CI fails or a decision blocks progress; the board
 shows what's moving, what's blocked and what needs you.
 
+**[Visit the live site](https://phalanx-nnv3l3xjoa-ue.a.run.app/)** ·
+[Sign in to the Scribe dashboard](https://phalanx-nnv3l3xjoa-ue.a.run.app/operator/) ·
+[API reference](https://phalanx-nnv3l3xjoa-ue.a.run.app/docs) ·
+[Run your own](#quickstart-local-source-preview)
+
+<a href="https://phalanx-nnv3l3xjoa-ue.a.run.app/"><img src="phalanx/static/landing/og.png" alt="Phalanx: intake, Captain, isolated writers, review and CI flowing to a merged pull request." width="720"></a>
+
+The live site is the maintainer's hosted instance; its dashboard sign-in is for that
+instance's configured users. To use Phalanx with your own repositories, run your own server.
+
 For one small change, a normal coding chat is simpler. Use Phalanx when coordinating
 several workstreams costs more than writing the code.
 
+- **1 writer** per item, in its own worktree.
+- **Exact-head** self-review, CI and optional independent review.
+- **Verified** merge or stored report, every time.
+- **Any runtime** with visible agent sessions.
+
+## See it run
+
+Short clips recorded from the real Scribe dashboard code, driven by fictional demo
+data: no real repositories, people or credentials. Select a still to play its clip
+on the live site.
+
+<a href="https://phalanx-nnv3l3xjoa-ue.a.run.app/operator/assets/landing/flow.mp4"><img src="phalanx/static/landing/flow.webp" alt="Scribe dashboard: three writers move work items through self-review and publication in parallel" width="640"></a>
+
+**Parallel delivery.** Four items arrive; three writers start in parallel within capacity,
+move through self-review and publication, and the first PR merges.
+
+<a href="https://phalanx-nnv3l3xjoa-ue.a.run.app/operator/assets/landing/question.mp4"><img src="phalanx/static/landing/question.webp" alt="Scribe dashboard: a writer's question with options and a proposed default under Needs you" width="640"></a>
+
+**Needs you.** A writer asks instead of guessing: the question, options and a proposed
+default appear under Needs you, and the same writer resumes after your reply.
+
+<a href="https://phalanx-nnv3l3xjoa-ue.a.run.app/operator/assets/landing/delivery.mp4"><img src="phalanx/static/landing/delivery.webp" alt="Scribe dashboard timeline: CI on the exact head and an independent approval before the recorded merge" width="640"></a>
+
+**Evidence-backed merges.** In this example repository, which requires independent review,
+the timeline shows CI on the exact head and an independent approval before the merge is recorded.
+
 ## How it works
+
+You describe the outcome. A Captain coordinates; writers do the work in parallel;
+gates decide when it ships. Every step is durable, visible and resumable.
+
 
 1. File a work item for a registered repository with a goal, context and acceptance criteria.
 2. Start a **muster**: a Captain selects eligible work under an operator-owned charter
@@ -41,6 +81,18 @@ the app's conversation, visibility and steering experience rather than replacing
 Scribe complements these chats with a durable work board; it does not replace the
 agent app. The backend tracks work across sessions, while the sessions themselves
 run in your configured runtime on an execution host with the required checkouts.
+
+## Autonomy with the safety rails on
+
+| Feature | What it means |
+| --- | --- |
+| **Safety gates** | Merges need green required checks, resolved feedback and your repository's protections on the exact final head. Draft and ready-only ceilings are never promoted. |
+| **Independent review** | Self-review is bound to the candidate commit. When your repository or charter requires it, a reviewer independent of the author approves the final head, and new commits need fresh approval. |
+| **Deterministic deploys** | An optional pipeline deploys CI-green main commits one at a time: pinned image digest, database backup, tagged health checks, then traffic, with automatic rollback. |
+| **Scheduling and backoff** | Priority and age order pickup. Building and Total limits share capacity across Captains and repositories; retries back off and every wait shows its resume trigger. |
+| **Many repositories, one board** | Run independent work in parallel across repositories, even within one, with isolated worktrees, explicit dependencies and per-repository rules. |
+| **Questions, not guesses** | When judgment matters, writers ask with concrete options and a proposed default. Your reply resumes the same writer with its context intact. |
+| **Durable and resumable** | Work state lives behind the API, not in a chat. When a session ends, a Captain changes or CI fails, work resumes from recorded evidence. |
 
 ## Architecture and lifecycle
 
