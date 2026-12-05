@@ -98,7 +98,7 @@ with a revision from `gcloud run revisions list`. Pipeline revisions share their
 predecessor's schema; restoring a backup is a destructive owner decision. See
 [custom domain](cloud-run-bootstrap.md#custom-domain).
 
-For intake's retired default-null field, follow the [receipt contract](../SPEC.md#intake-receipt-fingerprints)
+For intake's retired default-null field, follow the [receipt contract](development.md#existing-store-conversion)
 and disposable bidirectional rollback rehearsals; unchanged older packages cannot replay
 intermediate null-omitting receipts.
 
