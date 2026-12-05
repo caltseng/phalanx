@@ -46,7 +46,9 @@ the session secret ends all sessions. Sign-ins and sessions whose subject differ
 email's pin are refused. An unpinned email is bound only in memory to the first verified
 subject each server process sees for it, which protects a running process but is relearned
 after every restart and separately on each instance; pin accounts for durable protection.
-Sessions last 12 hours. The ID token comes directly from Google's token
+Sessions last 12 hours in an HttpOnly, Secure, SameSite=Strict cookie that scripts
+cannot read; nothing is kept in browser storage, and the session authorizes only browser
+requests. The ID token comes directly from Google's token
 endpoint over TLS, which OpenID Connect Core 3.1.3.7 accepts in place of signature checks;
 issuer, audience, expiry, nonce, `sub` and `email_verified` are validated. To disable Google
 sign-in, unset the pipeline variables (if used), then remove all five settings from the service.
