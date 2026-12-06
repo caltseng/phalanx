@@ -19,8 +19,9 @@ appended forwarding governs owner interactions.
    - is `ended` with a `handoff_note` starting `Stop condition met:` and `charter_revision`
      matching `phx shift charter`'s `revision`: only a changed charter resumes recovery.
 3. Before recovering a stale registration (including an overdue `ending` handoff), inspect its exact
-   `session_ref` through the matching runtime's native tools and re-read its registration/successors;
-   otherwise follow Captain's *Shared API/control-plane outages*. Start recovery only after
+   `session_ref` through the matching runtime's native tools and re-read its registration/successors.
+   Staleness from shared failures follows Captain's *Shared API/control-plane outages*.
+   Start recovery only after
    fresh native evidence confirms the exact Captain is stopped, missing, deleted or locally degraded;
    ambiguous evidence means report unknown and retry next scheduled run.
    Apply this check to all non-ended stale registrations that could still be coordinating, not just
