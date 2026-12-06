@@ -14,8 +14,8 @@ and OS locks, not SQLite queues or publication journals.
 The [implementation map and diagrams](docs/architecture.md) trace current code ownership
 and deployment boundaries.
 
-The HTTP runtime is the versioned Go server ([runtime decision](docs/python-server-deprecation.md),
-[package selection](docs/configuration.md#http-package-selection), [release](docs/go-server-release.md));
+The HTTP runtime is the versioned Go server ([server guide](server/README.md),
+[package selection](docs/configuration.md#http-package-selection));
 SQLite is the local default store; production runs on Cloud Run with Cloud SQL PostgreSQL 17
 ([contract](server/internal/postgres/README.md), [deployment](docs/deployment.md)).
 
@@ -28,7 +28,7 @@ Operational detail lives in its canonical home:
 - [Removing obsolete Captain registrations](docs/api.md#removing-obsolete-captain-registrations)
   and [direct muster discovery](docs/configuration.md#direct-muster-discovery-and-status).
 - [Deployment tooling and `deploy init`](docs/deployment.md), [Windows API supervision](docs/windows-api-supervisor.md),
-  [service scheduling and Git command bounds](docs/deployment.md#windows-critical-service-scheduling-under-host-load).
+  [local self-host services](docs/deployment.md#local-self-host-unsupported-for-production).
 
 ## Work items and repositories
 

@@ -59,7 +59,7 @@ fails acceptance. The Linux container job runs the
 ## Boundary
 
 Reopening original SQLite is a pre-import rollback only; later PostgreSQL writes
-need the verified backup/restore in [recovery](../recovery.md#local-postgresql-offline-recovery).
+need the verified backup/restore in [recovery](../../server/internal/postgres/README.md#offline-recovery).
 Container compatibility is local software evidence only and does not validate the
 hosted deployment. The production Cloud Run + Cloud SQL cutover happened on
 2026-12-03 and is operator-managed outside this repository

@@ -153,5 +153,5 @@ files untouched and never delete live records.
 The historical D1-D8 record and subsequent amendments live in [decisions.md](decisions.md).
 Current writer behavior is specified above and in [writer operations](writer-operations.md);
 current Captain behavior is in the [operating guide](direct-path.md#captain-shifts-and-handoff).
-Existing-store changes follow the [reviewed adoption procedure](deployment.md#existing-runtime-reviewed-adoption-not-a-rename),
+Existing-store changes follow the [reviewed adoption procedure](deployment.md#existing-installations),
 not a retired-path migration checklist.

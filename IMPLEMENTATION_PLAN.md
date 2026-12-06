@@ -15,8 +15,8 @@ verification](docs/deployment.md#standing-authority-for-compatible-upgrades).
 
 **Language decision:** the HTTP server is Go; Python clients and offline admin remain
 supported ([decision 98](docs/decisions.md)). PH-25's full-stack port proposal is retired,
-not remaining integration work. Use the [runtime decision](docs/python-server-deprecation.md)
-and [Go release procedure](docs/go-server-release.md); source delivery is not live adoption.
+not remaining integration work. Use the [server guide](server/README.md); source delivery
+is not live adoption.
 
 ## Remaining v1 integration work
 
@@ -69,7 +69,7 @@ environments before a live muster; never substitute another checkout's environme
 Explicit local PostgreSQL 17 beside default SQLite is delivered and accepted
 ([decision 99](docs/decisions.md)); the finished conversion plan is in Git history. Operator steps live in
 [configuration](docs/configuration.md#local-storage-modes) and
-[recovery](docs/recovery.md#local-postgresql-offline-recovery). Production cut over
+[recovery](server/internal/postgres/README.md#offline-recovery). Production cut over
 to Cloud Run + Cloud SQL PostgreSQL on 2026-12-03 ([deployment](docs/deployment.md)).
 
 ### Remaining roadmap work

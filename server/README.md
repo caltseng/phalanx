@@ -9,10 +9,9 @@ rollback using verified packages and current data.
 
 Use [Install Phalanx](../docs/install.md) for a new installation,
 [Resume an existing install](../docs/resume.md) for retained state, and
-[deployment tooling](../docs/deployment.md) for supervised service ownership.
-[Release and rehearsal](../docs/go-server-release.md) covers package verification,
-backup, cutover and rollback. Never reset an existing database or generate
-replacement credentials to repair startup.
+[deployment](../docs/deployment.md) for upgrades, rollback and supervised service
+ownership. Never reset an existing database or generate replacement credentials to
+repair startup.
 
 The production entrypoint is `cmd/phalanx-server`. A verified package contains
 the executable and its sibling `assets` directory. With the stored environment
@@ -64,6 +63,31 @@ admission, drains dispatched HTTP operations and durable background work, closes
 database connections, then releases ownership. Caller disconnect does not cancel
 accepted work. After forced termination or an unknown commit, reconcile receipts
 and current state before retrying; do not restore an old data snapshot.
+
+### Build a package
+
+From a clean reviewed checkout, record `git rev-parse HEAD`, then from `server` with
+the prepared Go 1.27.4 checks prefix:
+
+```text
+go mod verify
+go build -trimpath -buildvcs=false -ldflags "-X main.revision=<full-revision>" -o <outside-checkout>\phalanx-server.exe ./cmd/phalanx-server
+```
+
+`go mod verify` skips the [patched `golang.org/x/sys` copy](third_party/README.md);
+`go test ./internal/syscallsafety` checks it. From the repository root, with the
+prepared Python checks prefix:
+
+```text
+server\package.py --binary <outside-checkout>\phalanx-server.exe --output <new-outside-checkout-directory>
+server\release.py --package <package.zip> --output <new-outside-checkout-evidence-directory>
+```
+
+Packaging requires an immutable revision, a supported build identity and unchanged
+release sources; the ZIP holds the binary, assets, modules, client/admin lockfile and
+checksums, never databases, configuration or credentials. `release.py` verifies the
+package and runs the Go-backed regressions against the extracted binary. On POSIX,
+omit `.exe` and use native separators.
 
 ## PostgreSQL
 

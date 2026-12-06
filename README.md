@@ -142,7 +142,7 @@ in the [roadmap](ROADMAP.md) for Google sign-in and multi-device work.
 Selecting a backend never converts data. Back up and restore SQLite with
 [SQLite recovery](docs/recovery.md#back-up-and-restore-sqlite); import an existing
 SQLite store into a new PostgreSQL database offline, and back up or restore PostgreSQL,
-with [PostgreSQL recovery](docs/recovery.md#local-postgresql-offline-recovery).
+with [PostgreSQL recovery](server/internal/postgres/README.md#offline-recovery).
 
 PR work follows `development -> self_review -> publication -> delivery`, with review
 bound to the candidate commit. Publication records one primary PR; it is not completion.
@@ -221,7 +221,7 @@ deploy Cloud Run/Cloud SQL.
 Use [Resume an existing install](docs/resume.md) with the recorded muster directory,
 database path and stored tokens. Do not repeat new-install initialization or replace
 credentials. Coordinate service changes through the
-[service-owner rollout](docs/deployment.md#existing-runtime-reviewed-adoption-not-a-rename).
+[service-owner rollout](docs/deployment.md#existing-installations).
 
 [Direct muster discovery and status](docs/configuration.md#direct-muster-discovery-and-status)
 covers locator precedence, private configuration and status commands. For contributor
@@ -233,10 +233,9 @@ checks and shared fixtures, use [Develop Phalanx](docs/development.md).
 - [Run your own Phalanx](docs/self-host.md): checklist of every per-owner value a new self-hoster supplies.
 - [Deployment tooling](docs/deployment.md): templates, service ownership and reviewed rollout.
 - [Windows API supervision](docs/windows-api-supervisor.md): opt-in foreground ownership, stop receipts and restartable generation records.
-- [Go server](server/README.md): server environment, PostgreSQL runtime and contributor checks.
-- [PostgreSQL admin](server/internal/postgres/README.md): schema administration, roles, read-only backup role and SQLite import.
+- [Go server](server/README.md): server environment, package builds, PostgreSQL runtime and contributor checks.
+- [PostgreSQL admin](server/internal/postgres/README.md): schema administration, roles, offline import, backup and restore.
 - [PostgreSQL containers](server/containers/README.md): disposable Compose workflow and connection budget.
-- [Go server releases](docs/go-server-release.md): package verification, cutover and current-data rollback.
 - [Resume an existing install](docs/resume.md): restart order and existing-state recovery.
 - [Configuration](docs/configuration.md): environment, muster discovery, capacity and reconciler settings.
 - [Work items](docs/work-items.md): intake, issue import, questions and the operator board.
@@ -245,7 +244,6 @@ checks and shared fixtures, use [Develop Phalanx](docs/development.md).
 - [Writer operations](docs/writer-operations.md): publication, validation flags and delivery.
 - [Recovery](docs/recovery.md): writer replacement, troubleshooting, SQLite/PostgreSQL backup and restore, and SQLite import.
 - [Architecture](docs/architecture.md): implementation map and ownership diagrams.
-- [HTTP runtime decision](docs/python-server-deprecation.md): supported components and rollback.
 - [API reference](docs/api.md): roles, idempotency and fencing; routes are in the served OpenAPI spec.
 - [Develop Phalanx](docs/development.md): tests, CI, fixtures and transactions.
 - [Validation policy](docs/validation-policy.md): trusted local checks and required GitHub checks.
