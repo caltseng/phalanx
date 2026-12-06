@@ -496,7 +496,8 @@ class CharterTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         for name, limit in (("writer-operations.md", 2300), ("deployment.md", 1200),
                             ("recovery.md", 900), ("direct-path.md", 5000), ("api.md", 1800),
-                            ("architecture.md", 1500), ("configuration.md", 1400)):
+                            ("architecture.md", 1500), ("configuration.md", 1400),
+                            ("validation-policy.md", 300)):
             with self.subTest(document=name):
                 text = (root / "docs" / name).read_text(encoding="utf-8")
                 self.assertLessEqual(len(text.split()), limit)
