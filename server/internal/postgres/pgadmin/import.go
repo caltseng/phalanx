@@ -1,4 +1,4 @@
-package postgres
+package pgadmin
 
 import (
 	"context"
@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/caltseng/phalanx/server/internal/postgres"
 	"github.com/caltseng/phalanx/server/internal/sqlite"
 )
 
@@ -301,7 +302,7 @@ func verifyProjections(ctx context.Context, tx *sql.Tx, tables []sourceTable) er
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM phalanx.executions e
 		LEFT JOIN phalanx.operator_progress p ON e.id=p.execution_id
 		WHERE p.execution_id IS NULL OR p.revision_round<1)`).Scan(&invalid); err != nil {
-		return Diagnostic("validate imported progress coverage", err)
+		return postgres.Diagnostic("validate imported progress coverage", err)
 	}
 	if invalid {
 		return errors.New("source progress projection is incomplete or invalid")
@@ -323,7 +324,7 @@ func verifyProjections(ctx context.Context, tx *sql.Tx, tables []sourceTable) er
 		DELETE FROM phalanx.operator_pr;
 		ALTER TABLE phalanx.github_observations ENABLE TRIGGER operator_pr_update;
 		UPDATE phalanx.github_observations SET last_observed_at=last_observed_at`); err != nil {
-		return Diagnostic("rebuild imported PR projection", err)
+		return postgres.Diagnostic("rebuild imported PR projection", err)
 	}
 	rebuilt, err := scanLogical(ctx, tx, projection, true, nil)
 	if err != nil {
@@ -333,7 +334,7 @@ func verifyProjections(ctx context.Context, tx *sql.Tx, tables []sourceTable) er
 		return errors.New("source PR projection differs from authoritative observations")
 	}
 	if _, err := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT verify_projection; RELEASE SAVEPOINT verify_projection"); err != nil {
-		return Diagnostic("retain verified historical projection order", err)
+		return postgres.Diagnostic("retain verified historical projection order", err)
 	}
 	return nil
 }
@@ -342,7 +343,7 @@ func noPeerSessions(ctx context.Context, tx *sql.Tx) error {
 	var peers int
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity
 		WHERE datname=current_database() AND pid<>pg_backend_pid()`).Scan(&peers); err != nil {
-		return Diagnostic("inspect offline target exclusion", err)
+		return postgres.Diagnostic("inspect offline target exclusion", err)
 	}
 	if peers != 0 {
 		return errors.New("offline administration refused: target has other connections; stop all target services first")
@@ -439,10 +440,10 @@ func importSQLite(ctx context.Context, db *sql.DB, source, revision string, afte
 	result.SourceFingerprint = hex.EncodeToString(fingerprint.Sum(nil))
 	target, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
-		return result, Diagnostic("begin PostgreSQL import", err)
+		return result, postgres.Diagnostic("begin PostgreSQL import", err)
 	}
 	defer target.Rollback()
-	if err := lock(ctx, target, true); err != nil {
+	if err := postgres.LockSchema(ctx, target, true); err != nil {
 		return result, err
 	}
 	if err := noPeerSessions(ctx, target); err != nil {
@@ -450,10 +451,10 @@ func importSQLite(ctx context.Context, db *sql.DB, source, revision string, afte
 	}
 	var receiptExists bool
 	if err := target.QueryRowContext(ctx, "SELECT to_regclass('phalanx.import_receipt') IS NOT NULL").Scan(&receiptExists); err != nil {
-		return result, Diagnostic("inspect import receipt", err)
+		return result, postgres.Diagnostic("inspect import receipt", err)
 	}
 	if receiptExists {
-		if _, err := administer(ctx, target, "version"); err != nil {
+		if _, err := postgres.Administer(ctx, target, "version"); err != nil {
 			return result, err
 		}
 		var previous string
@@ -467,12 +468,11 @@ func importSQLite(ctx context.Context, db *sql.DB, source, revision string, afte
 		}
 		return result, errors.New("import refused: nonempty target or changed source; use a new empty database")
 	}
-	if _, err := administer(ctx, target, "initialize"); err != nil {
+	if _, err := postgres.Administer(ctx, target, "initialize"); err != nil {
 		return result, err
 	}
-	set, _ := migrationSet()
-	for _, migration := range set {
-		result.Migrations[migration.name] = migration.checksum
+	if checksums, err := postgres.MigrationChecksums(); err == nil {
+		result.Migrations = checksums
 	}
 	// Defer FKs, but keep CHECK/unique/outcome/bucket triggers active. Suppress
 	// only derived side effects; historical progress/counters are source data.
@@ -481,40 +481,40 @@ func importSQLite(ctx context.Context, db *sql.DB, source, revision string, afte
 		JOIN pg_class c ON c.oid=k.conrelid JOIN pg_namespace n ON n.oid=c.relnamespace
 		WHERE n.nspname='phalanx' AND k.contype='f'`)
 	if err != nil {
-		return result, Diagnostic("inspect import foreign keys", err)
+		return result, postgres.Diagnostic("inspect import foreign keys", err)
 	}
 	for rows.Next() {
 		var pair [2]string
 		if err := rows.Scan(&pair[0], &pair[1]); err != nil {
 			rows.Close()
-			return result, Diagnostic("decode import foreign keys", err)
+			return result, postgres.Diagnostic("decode import foreign keys", err)
 		}
 		constraints = append(constraints, pair)
 	}
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
-		return result, Diagnostic("read import foreign keys", err)
+		return result, postgres.Diagnostic("read import foreign keys", err)
 	}
 	for _, pair := range constraints {
 		if _, err := target.ExecContext(ctx, "ALTER TABLE phalanx."+quoted(pair[0])+" ALTER CONSTRAINT "+quoted(pair[1])+" DEFERRABLE INITIALLY DEFERRED"); err != nil {
-			return result, Diagnostic("defer import foreign keys", err)
+			return result, postgres.Diagnostic("defer import foreign keys", err)
 		}
 	}
 	for _, table := range tables {
 		if _, err := target.ExecContext(ctx, "ALTER TABLE phalanx."+quoted(table.name)+" DISABLE TRIGGER USER"); err != nil {
-			return result, Diagnostic("suspend import projection triggers", err)
+			return result, postgres.Diagnostic("suspend import projection triggers", err)
 		}
 	}
 	// Re-enable all invariant triggers before inserting unrestricted data.
 	for _, item := range [][2]string{{"repositories", "repositories_remote_unique"}, {"github_observations", "github_observations_key_unique"}, {"executions", "execution_outcome"}} {
 		if _, err := target.ExecContext(ctx, "ALTER TABLE phalanx."+quoted(item[0])+" ENABLE TRIGGER "+quoted(item[1])); err != nil {
-			return result, Diagnostic("enable import invariant trigger", err)
+			return result, postgres.Diagnostic("enable import invariant trigger", err)
 		}
 	}
 	for _, table := range tables {
 		if _, err := target.ExecContext(ctx, "DELETE FROM phalanx."+quoted(table.name)); err != nil {
-			return result, Diagnostic("remove new target seed", err)
+			return result, postgres.Diagnostic("remove new target seed", err)
 		}
 		var columns, placeholders []string
 		if table.rowid {
@@ -546,7 +546,7 @@ func importSQLite(ctx context.Context, db *sql.DB, source, revision string, afte
 				}
 			}
 			if _, err := target.ExecContext(ctx, insert, args...); err != nil {
-				return Diagnostic("import table "+table.name, err)
+				return postgres.Diagnostic("import table "+table.name, err)
 			}
 			for i, column := range table.columns {
 				if column.retained == nil {
@@ -557,7 +557,7 @@ func importSQLite(ctx context.Context, db *sql.DB, source, revision string, afte
 				}
 				preserve := "INSERT INTO phalanx." + quoted(column.retained.table) + "(" + quoted(column.retained.key) + "," + quoted(column.name) + ") VALUES ($1,$2)"
 				if _, err := target.ExecContext(ctx, preserve, values[key+offset], values[i+offset]); err != nil {
-					return Diagnostic("preserve retained column "+table.name+"."+column.name, err)
+					return postgres.Diagnostic("preserve retained column "+table.name+"."+column.name, err)
 				}
 			}
 			return nil
@@ -572,29 +572,29 @@ func importSQLite(ctx context.Context, db *sql.DB, source, revision string, afte
 		}
 	}
 	if _, err := target.ExecContext(ctx, "SET CONSTRAINTS ALL IMMEDIATE"); err != nil {
-		return result, Diagnostic("validate imported foreign keys", err)
+		return result, postgres.Diagnostic("validate imported foreign keys", err)
 	}
 	if err := verifyProjections(ctx, target, tables); err != nil {
 		return result, err
 	}
 	for _, pair := range constraints {
 		if _, err := target.ExecContext(ctx, "ALTER TABLE phalanx."+quoted(pair[0])+" ALTER CONSTRAINT "+quoted(pair[1])+" NOT DEFERRABLE"); err != nil {
-			return result, Diagnostic("restore foreign key contract", err)
+			return result, postgres.Diagnostic("restore foreign key contract", err)
 		}
 	}
 	for _, table := range tables {
 		if _, err := target.ExecContext(ctx, "ALTER TABLE phalanx."+quoted(table.name)+" ENABLE TRIGGER USER"); err != nil {
-			return result, Diagnostic("restore import triggers", err)
+			return result, postgres.Diagnostic("restore import triggers", err)
 		}
 		if table.rowid {
 			// Identity sequences are transactional DDL here: failed imports leave
 			// neither schema nor sequence state behind.
 			var next int64
 			if err := target.QueryRowContext(ctx, "SELECT greatest(coalesce(max(insertion_order),0),0)+1 FROM phalanx."+quoted(table.name)).Scan(&next); err != nil {
-				return result, Diagnostic("inspect imported order", err)
+				return result, postgres.Diagnostic("inspect imported order", err)
 			}
 			if _, err := target.ExecContext(ctx, "ALTER TABLE phalanx."+quoted(table.name)+" ALTER COLUMN insertion_order RESTART WITH "+strconv.FormatInt(next, 10)); err != nil {
-				return result, Diagnostic("advance imported sequence", err)
+				return result, postgres.Diagnostic("advance imported sequence", err)
 			}
 		}
 		digest, err := scanLogical(ctx, target, table, true, nil)
@@ -615,7 +615,7 @@ func importSQLite(ctx context.Context, db *sql.DB, source, revision string, afte
 		return result, errors.New("cannot encode sanitized import manifest")
 	}
 	if _, err := target.ExecContext(ctx, "INSERT INTO phalanx.import_receipt VALUES (1,$1,$2)", result.SourceFingerprint, raw); err != nil {
-		return result, Diagnostic("record exact-source import receipt", err)
+		return result, postgres.Diagnostic("record exact-source import receipt", err)
 	}
 	if err := target.Commit(); err != nil {
 		return result, errors.New("import COMMIT outcome unknown; retry exact unchanged source to reconcile its receipt")

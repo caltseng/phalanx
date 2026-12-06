@@ -1,6 +1,6 @@
 //go:build !windows
 
-package postgres
+package pgadmin
 
 import "os"
 

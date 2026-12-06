@@ -170,7 +170,7 @@ def main():
                 env.update(PHALANX_TEST_SERVER=str(server), PHALANX_TEST_POSTGRES_ADMIN=str(admin))
                 evidence["binary_sha256"] = sha256(server.read_bytes()).hexdigest()
                 evidence["admin_sha256"] = sha256(admin.read_bytes()).hexdigest()
-                run([*go, "test", "-count=1", "-json", "./internal/postgres", "./cmd/phalanx-postgres"],
+                run([*go, "test", "-count=1", "-json", "./internal/postgres/...", "./cmd/phalanx-postgres"],
                     cwd=ROOT / "server", log="native.jsonl", check=False)
                 events = [json.loads(line) for line in
                           (args.output / "native.jsonl").read_text(encoding="utf-8").splitlines()

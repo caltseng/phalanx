@@ -1,4 +1,4 @@
-package postgres
+package pgadmin
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/caltseng/phalanx/server/internal/postgres"
 	"github.com/caltseng/phalanx/server/internal/sqlite"
 	"github.com/caltseng/phalanx/server/internal/storage"
 	"github.com/caltseng/phalanx/server/internal/testdb"
@@ -91,7 +92,7 @@ func populateImportSource(t *testing.T, path string, db *sql.DB, dispatch string
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Write(context.Background(), seedQueries); err != nil {
+	if err := store.Write(context.Background(), testdb.SeedQueries); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Close(); err != nil {
@@ -103,16 +104,16 @@ func populateImportSource(t *testing.T, path string, db *sql.DB, dispatch string
 		`UPDATE transition_history SET details_json='{"question":"Q\u0000🚀","reply":null}' WHERE execution_id='execution' AND version=1`,
 		`INSERT INTO reports VALUES('closed-execution','stored report')`,
 		`INSERT INTO dependency_refresh_jobs VALUES('upstream','cursor',9223372036854775000)`,
-		`INSERT INTO reconciler_heartbeats VALUES('synthetic-runner','` + queryTime + `')`,
-		`INSERT INTO issue_scout_decisions VALUES('repo',1,'fingerprint','ignore','owner','` + queryTime + `')`,
-		`INSERT INTO flags VALUES('synthetic','item','execution','captain','reason','retry',0,'` + queryTime + `','` + queryTime + `')`,
+		`INSERT INTO reconciler_heartbeats VALUES('synthetic-runner','` + testdb.QueryTime + `')`,
+		`INSERT INTO issue_scout_decisions VALUES('repo',1,'fingerprint','ignore','owner','` + testdb.QueryTime + `')`,
+		`INSERT INTO flags VALUES('synthetic','item','execution','captain','reason','retry',0,'` + testdb.QueryTime + `','` + testdb.QueryTime + `')`,
 		`UPDATE operator_progress SET revision_round=17,last_advanced_at='historical',wait_since='historical' WHERE execution_id='execution'`,
-		`INSERT INTO attempts VALUES('ended-attempt','closed-execution','delivery','` + queryTime + `','` + queryTime + `')`,
+		`INSERT INTO attempts VALUES('ended-attempt','closed-execution','delivery','` + testdb.QueryTime + `','` + testdb.QueryTime + `')`,
 		`INSERT INTO writers(id,execution_id,item_id,captain_id,runtime,nonce,token_digest,state,created_at,ended_at,building,capacity_revision)
-		 VALUES('ended-writer','closed-execution','closed-item','captain','test','ended-nonce','ended-token','stopped','` + queryTime + `','` + queryTime + `',0,42)`,
-		`INSERT INTO captains(id,session_ref,charter_revision,state,created_at,heartbeat_at) VALUES('ended-captain','ended-native','revision','ended','` + queryTime + `','` + queryTime + `')`,
-		`INSERT INTO session_archives VALUES('archived-session','archived','verified','owner','` + queryTime + `')`,
-		`INSERT INTO item_titles VALUES('item',2,NULL,'owner','` + queryTime + `')`,
+		 VALUES('ended-writer','closed-execution','closed-item','captain','test','ended-nonce','ended-token','stopped','` + testdb.QueryTime + `','` + testdb.QueryTime + `',0,42)`,
+		`INSERT INTO captains(id,session_ref,charter_revision,state,created_at,heartbeat_at) VALUES('ended-captain','ended-native','revision','ended','` + testdb.QueryTime + `','` + testdb.QueryTime + `')`,
+		`INSERT INTO session_archives VALUES('archived-session','archived','verified','owner','` + testdb.QueryTime + `')`,
+		`INSERT INTO item_titles VALUES('item',2,NULL,'owner','` + testdb.QueryTime + `')`,
 		`INSERT INTO request_receipts VALUES('captain-removal','ended-captain','digest','{ "removed" : true }')`,
 	} {
 		if _, err := db.Exec(statement); err != nil {
@@ -186,7 +187,7 @@ func TestSQLiteImportAtomicReplayAndCurrentDataBackup(t *testing.T) {
 	}
 	// Advance current PostgreSQL state after import, then restore to a NEW
 	// database and prove these writes, exact bytes and sequence heads survive.
-	store, err := Open(ctx, dsn, 2)
+	store, err := postgres.Open(ctx, dsn, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +199,7 @@ func TestSQLiteImportAtomicReplayAndCurrentDataBackup(t *testing.T) {
 	store.Close()
 	exec(t, db, "INSERT INTO phalanx.request_receipts(scope,idempotency_key,request_digest,response_json) VALUES($1,$2,$3,$4)",
 		[]byte("post-import"), []byte("key"), []byte("digest"), []byte("{ \"survived\" : \"\\u0000🚀\" }"))
-	exec(t, db, "INSERT INTO phalanx.repositories(id,remote,created_at) VALUES($1,$2,$3)", []byte("later"), []byte("https://example.invalid/later"), []byte(queryTime))
+	exec(t, db, "INSERT INTO phalanx.repositories(id,remote,created_at) VALUES($1,$2,$3)", []byte("later"), []byte("https://example.invalid/later"), []byte(testdb.QueryTime))
 	directory := os.Getenv("PHALANX_PG_BIN")
 	if directory == "" {
 		t.Fatal("PHALANX_PG_BIN required for disposable backup/restore acceptance")
@@ -213,13 +214,13 @@ func TestSQLiteImportAtomicReplayAndCurrentDataBackup(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(saved, verified) {
 		t.Fatal("current-data restore verification failed", err)
 	}
-	restarted, err := Open(ctx, restoredDSN, 1)
+	restarted, err := postgres.Open(ctx, restoredDSN, 1)
 	if err != nil {
 		t.Fatal("restored runtime cannot restart", err)
 	}
 	restarted.Close()
 	exec(t, restored, "INSERT INTO phalanx.repositories(id,remote,created_at) VALUES($1,$2,$3)",
-		[]byte("after-restore"), []byte("https://example.invalid/after-restore"), []byte(queryTime))
+		[]byte("after-restore"), []byte("https://example.invalid/after-restore"), []byte(testdb.QueryTime))
 	var receipt []byte
 	if err := restored.QueryRow("SELECT response_json FROM phalanx.request_receipts WHERE scope=$1", []byte("post-import")).Scan(&receipt); err != nil ||
 		string(receipt) != "{ \"survived\" : \"\\u0000🚀\" }" {
@@ -276,7 +277,7 @@ func TestImportRefusesNonemptyLiveAndInconsistentProjection(t *testing.T) {
 	if _, err := ImportSQLite(ctx, db, path, "test"); err == nil {
 		t.Fatal("initialized nonempty target accepted")
 	}
-	live, err := Open(ctx, dsn, 1)
+	live, err := postgres.Open(ctx, dsn, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,7 +333,7 @@ func TestRestoreFailureFencesAndBackupVersionRefusal(t *testing.T) {
 	if _, err := Restore(ctx, target, targetDSN, path, directory); err == nil || !strings.Contains(err.Error(), "digests differ") {
 		t.Fatal("restore corruption not fenced", err)
 	}
-	if runtime, err := Open(ctx, targetDSN, 1); err == nil {
+	if runtime, err := postgres.Open(ctx, targetDSN, 1); err == nil {
 		runtime.Close()
 		t.Fatal("runtime opened unverified restored data")
 	}
@@ -430,7 +431,7 @@ func TestRetainedSchema26ImportIsLossless(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(saved, verified) {
 		t.Fatal("retained restore verification failed", err)
 	}
-	restarted, err := Open(ctx, restoredDSN, 1)
+	restarted, err := postgres.Open(ctx, restoredDSN, 1)
 	if err != nil {
 		t.Fatal("restored retained import cannot restart runtime", err)
 	}

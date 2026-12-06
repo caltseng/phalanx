@@ -1,4 +1,5 @@
 // Package postgres owns PostgreSQL storage, transactions and explicit schema administration.
+// Offline SQLite import and backup/restore live in package pgadmin.
 package postgres
 
 import (
@@ -15,7 +16,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/caltseng/phalanx/server/internal/sqlite"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -72,7 +72,7 @@ func Diagnostic(operation string, err error) error {
 // OpenAdmin uses only the explicitly supplied DSN, never ambient PG* selection.
 // Connection details must not be included in callers' diagnostics.
 func OpenAdmin(ctx context.Context, dsn string) (*sql.DB, error) {
-	config, err := connectionConfig(dsn)
+	config, err := ConnectionConfig(dsn)
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +86,7 @@ func OpenAdmin(ctx context.Context, dsn string) (*sql.DB, error) {
 	return db, nil
 }
 
-func connectionConfig(dsn string) (*pgx.ConnConfig, error) {
+func ConnectionConfig(dsn string) (*pgx.ConnConfig, error) {
 	if dsn == "" {
 		return nil, errors.New("PHALANX_POSTGRES_DSN must be explicitly configured")
 	}
@@ -154,12 +154,13 @@ type Version struct {
 	Backend    string `json:"backend"`
 	Version    int    `json:"version"`
 	Compatible bool   `json:"compatible"`
-	SQLite     int    `json:"logical_sqlite_schema"`
+	// SQLite is set by the admin command; the runtime store does not link SQLite.
+	SQLite int `json:"logical_sqlite_schema"`
 }
 
-const revokePublic = "REVOKE ALL ON SCHEMA phalanx FROM PUBLIC; REVOKE ALL ON ALL FUNCTIONS IN SCHEMA phalanx FROM PUBLIC"
+const RevokePublic = "REVOKE ALL ON SCHEMA phalanx FROM PUBLIC; REVOKE ALL ON ALL FUNCTIONS IN SCHEMA phalanx FROM PUBLIC"
 
-func lock(ctx context.Context, tx *sql.Tx, exclusive bool) error {
+func LockSchema(ctx context.Context, tx *sql.Tx, exclusive bool) error {
 	query := "SELECT pg_try_advisory_xact_lock_shared($1)"
 	if exclusive {
 		query = "SELECT pg_try_advisory_xact_lock($1)"
@@ -174,12 +175,12 @@ func lock(ctx context.Context, tx *sql.Tx, exclusive bool) error {
 	return nil
 }
 
-type queryer interface {
+type Queryer interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
-func checkServer(ctx context.Context, tx queryer) error {
+func CheckServer(ctx context.Context, tx Queryer) error {
 	var version int
 	if err := tx.QueryRowContext(ctx, "SHOW server_version_num").Scan(&version); err != nil {
 		return Diagnostic("inspect PostgreSQL server version", err)
@@ -197,8 +198,8 @@ func checkServer(ctx context.Context, tx queryer) error {
 	return nil
 }
 
-func inspect(ctx context.Context, tx queryer, set []migration) (Version, error) {
-	result := Version{Backend: "postgres", SQLite: sqlite.SchemaVersion}
+func inspect(ctx context.Context, tx Queryer, set []migration) (Version, error) {
+	result := Version{Backend: "postgres"}
 	// One round trip reads the recovery fence beside the ledger; a missing
 	// ledger fails with undefined_table and an empty one is refused below.
 	rows, err := tx.QueryContext(ctx, `SELECT to_regclass('public.phalanx_restore_fence') IS NOT NULL, version, name, checksum
@@ -256,7 +257,7 @@ func Admin(ctx context.Context, db *sql.DB, command string) (result Version, ret
 			returned = errors.Join(returned, Diagnostic("rollback PostgreSQL administration", err))
 		}
 	}()
-	result, err = administer(ctx, tx, command)
+	result, err = Administer(ctx, tx, command)
 	if err != nil {
 		return result, err
 	}
@@ -266,22 +267,22 @@ func Admin(ctx context.Context, db *sql.DB, command string) (result Version, ret
 	return result, nil
 }
 
-func administer(ctx context.Context, tx *sql.Tx, command string) (result Version, returned error) {
+func Administer(ctx context.Context, tx *sql.Tx, command string) (result Version, returned error) {
 	set, err := migrationSet()
 	if err != nil {
 		return result, err
 	}
-	if err := lock(ctx, tx, command != "version"); err != nil {
+	if err := LockSchema(ctx, tx, command != "version"); err != nil {
 		return result, err
 	}
-	if err := checkServer(ctx, tx); err != nil {
+	if err := CheckServer(ctx, tx); err != nil {
 		return result, err
 	}
 	if _, err := tx.ExecContext(ctx, "SET LOCAL lock_timeout = '2s'"); err != nil {
 		return result, Diagnostic("set PostgreSQL administration timeout", err)
 	}
 	if command == "initialize" {
-		if err := requireEmpty(ctx, tx); err != nil {
+		if err := RequireEmpty(ctx, tx); err != nil {
 			return result, err
 		}
 		if _, err := tx.ExecContext(ctx, set[0].sql); err != nil {
@@ -299,7 +300,7 @@ func administer(ctx context.Context, tx *sql.Tx, command string) (result Version
 			return result, Diagnostic("record PostgreSQL migration", err)
 		}
 		// Newly created functions are not callable by unrelated database roles.
-		if _, err := tx.ExecContext(ctx, revokePublic); err != nil {
+		if _, err := tx.ExecContext(ctx, RevokePublic); err != nil {
 			return result, Diagnostic("restrict PostgreSQL schema access", err)
 		}
 	}
@@ -328,7 +329,7 @@ func administer(ctx context.Context, tx *sql.Tx, command string) (result Version
 	return result, nil
 }
 
-func requireEmpty(ctx context.Context, tx queryer) error {
+func RequireEmpty(ctx context.Context, tx Queryer) error {
 	// Refuse user objects anywhere in this dedicated database, not just phalanx.
 	var occupied bool
 	err := tx.QueryRowContext(ctx, `SELECT
@@ -348,4 +349,26 @@ func requireEmpty(ctx context.Context, tx queryer) error {
 		return errors.New("initialize refused: PostgreSQL database is foreign, nonempty or partially initialized")
 	}
 	return nil
+}
+
+// Inspect validates the migration ledger against this binary's migrations.
+func Inspect(ctx context.Context, tx Queryer) (Version, error) {
+	set, err := migrationSet()
+	if err != nil {
+		return Version{}, err
+	}
+	return inspect(ctx, tx, set)
+}
+
+// MigrationChecksums maps each embedded migration name to its checksum.
+func MigrationChecksums() (map[string]string, error) {
+	set, err := migrationSet()
+	if err != nil {
+		return nil, err
+	}
+	result := make(map[string]string, len(set))
+	for _, migration := range set {
+		result[migration.name] = migration.checksum
+	}
+	return result, nil
 }

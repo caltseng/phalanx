@@ -42,7 +42,7 @@ func open(ctx context.Context, dsn string, maxConnections int, container bool, t
 	if maxConnections < 1 {
 		return nil, errors.New("PHALANX_PG_MAX_CONNECTIONS must be a positive integer")
 	}
-	config, err := connectionConfig(dsn)
+	config, err := ConnectionConfig(dsn)
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +65,7 @@ func open(ctx context.Context, dsn string, maxConnections int, container bool, t
 	// Server version and encoding are fixed for the pool's lifetime.
 	check, cancel := context.WithTimeout(ctx, AcquisitionTimeout)
 	defer cancel()
-	if err := checkServer(check, db); err != nil {
+	if err := CheckServer(check, db); err != nil {
 		return nil, errors.Join(err, store.Close())
 	}
 	if err := store.Health(ctx); err != nil {
@@ -103,7 +103,8 @@ func newTx(ctx context.Context, conn *sql.Conn) *sqlstore.Tx {
 	return sqlstore.New(ctx, conn, sqlstore.Postgres, func(err error) error { return sqlError("PostgreSQL query", err) })
 }
 
-func discard(conn *sql.Conn) {
+// DiscardConn closes conn's driver connection instead of returning it to the pool.
+func DiscardConn(conn *sql.Conn) {
 	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 }
 
@@ -145,7 +146,7 @@ func (s *Store) transaction(ctx context.Context, write bool, perform func(contex
 			}
 		}
 		if uncertain {
-			discard(conn)
+			DiscardConn(conn)
 		}
 		if err := conn.Close(); err != nil && !errors.Is(err, sql.ErrConnDone) {
 			result = errors.Join(result, Diagnostic("release PostgreSQL connection", err))

@@ -1,7 +1,7 @@
 # PostgreSQL schema administration
 
 This package owns the PostgreSQL 17 schema, its explicit administration and the
-store the Go HTTP server opens with `PHALANX_STORAGE=postgres`. PostgreSQL is the
+store the Go HTTP server opens with `PHALANX_STORAGE=postgres`. Offline SQLite import and\nbackup/restore live in [`pgadmin`](pgadmin), which only the admin command links, so the\nruntime store does not depend on the SQLite backend. PostgreSQL is the
 production backend ([storage and deployment modes](../../../README.md#storage-and-deployment-modes));
 local servers default to SQLite. Import, backup and restore follow the
 [offline recovery procedure](#offline-recovery);
@@ -223,7 +223,7 @@ them, so any lost value rolls back the whole import. Any other DDL drift is refu
 
 ## Tests
 
-Run `go -C server test ./internal/postgres ./cmd/phalanx-postgres` with
+Run `go -C server test ./internal/postgres/... ./cmd/phalanx-postgres` with
 `PHALANX_TEST_POSTGRES_DSN` pointing at a disposable PostgreSQL 17 cluster, never
 a live server; `PHALANX_REQUIRE_POSTGRES_TESTS=1` fails instead of skipping. CI's
 `postgres` job runs [`tests/postgres_acceptance.py`](../../../tests/postgres_acceptance.py),

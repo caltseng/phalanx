@@ -1,4 +1,4 @@
-package postgres
+package pgadmin
 
 import (
 	"context"
@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/caltseng/phalanx/server/internal/postgres"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -51,7 +52,7 @@ func withUser(t *testing.T, dsn, role, secret string) string {
 
 func control(t *testing.T, dsn string, statements ...string) {
 	t.Helper()
-	db, err := OpenAdmin(context.Background(), dsn)
+	db, err := postgres.OpenAdmin(context.Background(), dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,12 +84,12 @@ func TestPostgresBackupRoleContract(t *testing.T) {
 	t.Cleanup(func() { control(t, dsn, `DROP OWNED BY "`+backup+`"`, `DROP ROLE "`+backup+`"`) })
 	if _, err := db.Exec(`GRANT pg_read_all_data TO "` + backup + `"`); err != nil {
 		if os.Getenv("PHALANX_REQUIRE_POSTGRES_TESTS") == "1" {
-			t.Fatal(Diagnostic("grant pg_read_all_data (control needs ADMIN on it)", err))
+			t.Fatal(postgres.Diagnostic("grant pg_read_all_data (control needs ADMIN on it)", err))
 		}
 		t.Skip("test control role cannot grant pg_read_all_data")
 	}
 	readerDSN := withUser(t, dsn, backup, secret)
-	reader, err := OpenAdmin(ctx, readerDSN)
+	reader, err := postgres.OpenAdmin(ctx, readerDSN)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +98,7 @@ func TestPostgresBackupRoleContract(t *testing.T) {
 		"SELECT count(*) FROM phalanx.executions", "EXPLAIN SELECT count(*) FROM phalanx.session_archives",
 	} {
 		if _, err := reader.Exec(query); sqlState(err) != "42501" {
-			t.Fatal("partial-index planning did not require phalanx.bytes EXECUTE", Diagnostic("probe", err))
+			t.Fatal("partial-index planning did not require phalanx.bytes EXECUTE", postgres.Diagnostic("probe", err))
 		}
 	}
 	if err := db.Close(); err != nil {
@@ -128,7 +129,7 @@ func TestPostgresBackupRoleContract(t *testing.T) {
 	for _, name := range names {
 		var rows int64
 		if err := reader.QueryRow(`SELECT count(*) FROM phalanx."` + name + `"`).Scan(&rows); err != nil {
-			t.Fatal(Diagnostic("read "+name, err))
+			t.Fatal(postgres.Diagnostic("read "+name, err))
 		}
 	}
 	var sequence string
@@ -144,7 +145,7 @@ func TestPostgresBackupRoleContract(t *testing.T) {
 		"SELECT phalanx.nonblank('x'::bytea)",
 	} {
 		if _, err := reader.Exec(statement); sqlState(err) != "42501" {
-			t.Fatal("backup role obtained a denied capability", statement, Diagnostic("probe", err))
+			t.Fatal("backup role obtained a denied capability", statement, postgres.Diagnostic("probe", err))
 		}
 	}
 	for _, statement := range []string{
@@ -155,7 +156,7 @@ func TestPostgresBackupRoleContract(t *testing.T) {
 	}
 	verifyACL := func(dsn string) {
 		t.Helper()
-		db, err := OpenAdmin(ctx, dsn)
+		db, err := postgres.OpenAdmin(ctx, dsn)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -211,7 +212,7 @@ func TestPostgresBackupRoleContract(t *testing.T) {
 	}
 	verifyACL(restoredDSN)
 	restoredReaderDSN := withUser(t, restoredDSN, backup, secret)
-	restoredReader, err := OpenAdmin(ctx, restoredReaderDSN)
+	restoredReader, err := postgres.OpenAdmin(ctx, restoredReaderDSN)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +325,7 @@ func roleEvidence(t *testing.T, db *sql.DB, roles []string) (map[string]roleShap
 			rolbypassrls,rolconnlimit,rolvaliduntil FROM pg_roles WHERE rolname=$1`, role).Scan(
 			&shape.Super, &shape.Inherit, &shape.CreateRole, &shape.CreateDB, &shape.Login,
 			&shape.Replication, &shape.BypassRLS, &shape.ConnLimit, &shape.ValidUntil); err != nil {
-			t.Fatal(Diagnostic("inspect restored role "+role, err))
+			t.Fatal(postgres.Diagnostic("inspect restored role "+role, err))
 		}
 		shapes[role] = shape
 	}
@@ -376,7 +377,7 @@ func TestPostgresGlobalsRestoreDifferentBootstrap(t *testing.T) {
 	roles := []string{"synth_owner", "synth_backup"}
 	passwords := map[string]string{"synth_owner": randomSecret(t), "synth_backup": randomSecret(t)}
 	redact := []string{origin.secret, destination.secret, passwords["synth_owner"], passwords["synth_backup"]}
-	source, err := OpenAdmin(ctx, origin.dsn(origin.user, origin.secret))
+	source, err := postgres.OpenAdmin(ctx, origin.dsn(origin.user, origin.secret))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -420,7 +421,7 @@ func TestPostgresGlobalsRestoreDifferentBootstrap(t *testing.T) {
 	if err == nil || !strings.Contains(output, "ADMIN option on role \"pg_read_all_data\"") {
 		t.Fatal("verbatim replay onto a different bootstrap did not fail at the archived grantor", err, output)
 	}
-	target, err := OpenAdmin(ctx, destination.dsn(destination.user, destination.secret))
+	target, err := postgres.OpenAdmin(ctx, destination.dsn(destination.user, destination.secret))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -472,7 +473,7 @@ func TestPostgresGlobalsRestoreDifferentBootstrap(t *testing.T) {
 	if err := target.QueryRow("SELECT EXISTS (SELECT FROM pg_roles WHERE rolname=$1)", origin.user).Scan(&originBootstrap); err != nil || originBootstrap {
 		t.Fatal("procedure recreated the origin bootstrap superuser", err)
 	}
-	restored, err := OpenAdmin(ctx, destination.dsn("synth_backup", passwords["synth_backup"]))
+	restored, err := postgres.OpenAdmin(ctx, destination.dsn("synth_backup", passwords["synth_backup"]))
 	if err != nil {
 		t.Fatal("restored role cannot log in with its archived password verifier", err)
 	}

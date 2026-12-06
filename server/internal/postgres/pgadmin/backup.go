@@ -1,4 +1,4 @@
-package postgres
+package pgadmin
 
 import (
 	"bytes"
@@ -18,6 +18,8 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+
+	"github.com/caltseng/phalanx/server/internal/postgres"
 )
 
 type BackupManifest struct {
@@ -39,27 +41,27 @@ func sequenceHeads(ctx context.Context, tx *sql.Tx) (map[string]SequenceHead, er
 	rows, err := tx.QueryContext(ctx, `SELECT c.relname FROM pg_class c JOIN pg_namespace n
 		ON n.oid=c.relnamespace WHERE n.nspname='phalanx' AND c.relkind='S' ORDER BY c.relname`)
 	if err != nil {
-		return nil, Diagnostic("inspect sequence inventory", err)
+		return nil, postgres.Diagnostic("inspect sequence inventory", err)
 	}
 	var names []string
 	for rows.Next() {
 		var name string
 		if err := rows.Scan(&name); err != nil {
 			rows.Close()
-			return nil, Diagnostic("decode sequence inventory", err)
+			return nil, postgres.Diagnostic("decode sequence inventory", err)
 		}
 		names = append(names, name)
 	}
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
-		return nil, Diagnostic("read sequence inventory", err)
+		return nil, postgres.Diagnostic("read sequence inventory", err)
 	}
 	result := map[string]SequenceHead{}
 	for _, name := range names {
 		var head SequenceHead
 		if err := tx.QueryRowContext(ctx, "SELECT last_value,is_called FROM phalanx."+quoted(name)).Scan(&head.LastValue, &head.Called); err != nil {
-			return nil, Diagnostic("read sequence head", err)
+			return nil, postgres.Diagnostic("read sequence head", err)
 		}
 		result[name] = head
 	}
@@ -84,7 +86,7 @@ func checkedTool(ctx context.Context, directory, name string) (string, error) {
 }
 
 func toolEnvironment(dsn string) ([]string, error) {
-	config, err := connectionConfig(dsn)
+	config, err := postgres.ConnectionConfig(dsn)
 	if err != nil {
 		return nil, err
 	}
@@ -136,14 +138,14 @@ func targetInventory(ctx context.Context, tx *sql.Tx) ([]sourceTable, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT table_name,column_name,data_type FROM information_schema.columns
 		WHERE table_schema='phalanx' ORDER BY table_name,ordinal_position`)
 	if err != nil {
-		return nil, Diagnostic("inspect backup table inventory", err)
+		return nil, postgres.Diagnostic("inspect backup table inventory", err)
 	}
 	defer rows.Close()
 	var result []sourceTable
 	for rows.Next() {
 		var table, column, kind string
 		if err := rows.Scan(&table, &column, &kind); err != nil {
-			return nil, Diagnostic("decode backup table inventory", err)
+			return nil, postgres.Diagnostic("decode backup table inventory", err)
 		}
 		if len(result) == 0 || result[len(result)-1].name != table {
 			result = append(result, sourceTable{name: table})
@@ -159,7 +161,7 @@ func targetInventory(ctx context.Context, tx *sql.Tx) ([]sourceTable, error) {
 		}
 		current.columns = append(current.columns, sourceColumn{name: column, kind: logicalKind})
 	}
-	return result, Diagnostic("read backup table inventory", rows.Err())
+	return result, postgres.Diagnostic("read backup table inventory", rows.Err())
 }
 
 func targetDigests(ctx context.Context, tx *sql.Tx) (map[string]TableDigest, error) {
@@ -213,33 +215,30 @@ func Backup(ctx context.Context, db *sql.DB, dsn, destination, directory, revisi
 	}
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 	if err != nil {
-		return result, Diagnostic("begin PostgreSQL backup snapshot", err)
+		return result, postgres.Diagnostic("begin PostgreSQL backup snapshot", err)
 	}
 	defer tx.Rollback()
-	if err := lock(ctx, tx, true); err != nil {
+	if err := postgres.LockSchema(ctx, tx, true); err != nil {
 		return result, err
 	}
 	if err := noPeerSessions(ctx, tx); err != nil {
 		return result, err
 	}
-	set, err := migrationSet()
-	if err != nil {
-		return result, err
-	}
-	version, err := inspect(ctx, tx, set)
+	version, err := postgres.Inspect(ctx, tx)
 	if err != nil || !version.Compatible {
 		return result, errors.New("backup requires a compatible verified PostgreSQL ledger and no recovery fence")
 	}
 	// Partial-index predicates call phalanx.bytes during planning, even for count(*).
 	var callable bool
 	if err := tx.QueryRowContext(ctx, "SELECT has_function_privilege('phalanx.bytes(text)', 'EXECUTE')").Scan(&callable); err != nil {
-		return result, Diagnostic("inspect backup role privileges", err)
+		return result, postgres.Diagnostic("inspect backup role privileges", err)
 	}
 	if !callable {
 		return result, errors.New("backup role lacks EXECUTE on phalanx.bytes(text); as the schema owner run GRANT EXECUTE ON FUNCTION phalanx.bytes(text) TO <backup role>")
 	}
-	for _, migration := range set {
-		result.Migrations[migration.name] = migration.checksum
+	result.Migrations, err = postgres.MigrationChecksums()
+	if err != nil {
+		return result, err
 	}
 	result.Tables, err = targetDigests(ctx, tx)
 	if err != nil {
@@ -251,7 +250,7 @@ func Backup(ctx context.Context, db *sql.DB, dsn, destination, directory, revisi
 	}
 	var snapshot string
 	if err := tx.QueryRowContext(ctx, "SELECT pg_export_snapshot()").Scan(&snapshot); err != nil {
-		return result, Diagnostic("export PostgreSQL backup snapshot", err)
+		return result, postgres.Diagnostic("export PostgreSQL backup snapshot", err)
 	}
 	dump := filepath.Join(destination, "database.dump")
 	file, err := os.OpenFile(dump, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
@@ -285,7 +284,7 @@ func Backup(ctx context.Context, db *sql.DB, dsn, destination, directory, revisi
 	}
 	// The read-only snapshot is never committed as a domain mutation.
 	if err := tx.Rollback(); err != nil {
-		return result, Diagnostic("finish PostgreSQL backup snapshot", err)
+		return result, postgres.Diagnostic("finish PostgreSQL backup snapshot", err)
 	}
 	return result, nil
 }
@@ -306,13 +305,9 @@ func Restore(ctx context.Context, db *sql.DB, dsn, source, directory string) (re
 	if err != nil || json.Unmarshal(raw, &result) != nil || result.Format != "phalanx-postgres-backup-v1" || result.Postgres != 17 {
 		return result, errors.New("backup format or PostgreSQL major version is incompatible")
 	}
-	set, err := migrationSet()
+	expected, err := postgres.MigrationChecksums()
 	if err != nil {
 		return result, err
-	}
-	expected := map[string]string{}
-	for _, migration := range set {
-		expected[migration.name] = migration.checksum
 	}
 	if !reflect.DeepEqual(expected, result.Migrations) {
 		return result, errors.New("backup migration manifest is incompatible with this binary")
@@ -324,44 +319,44 @@ func Restore(ctx context.Context, db *sql.DB, dsn, source, directory string) (re
 	}
 	conn, err := db.Conn(ctx)
 	if err != nil {
-		return result, Diagnostic("acquire restore connection", err)
+		return result, postgres.Diagnostic("acquire restore connection", err)
 	}
 	defer func() {
 		if err := conn.Close(); err != nil && !errors.Is(err, sql.ErrConnDone) {
-			returned = errors.Join(returned, Diagnostic("release restore connection", err))
+			returned = errors.Join(returned, postgres.Diagnostic("release restore connection", err))
 		}
 	}()
 	// Pin a session-exclusive lock across the external tool and verification.
 	var acquired bool
-	if err := conn.QueryRowContext(ctx, "SELECT pg_try_advisory_lock($1)", SchemaLockKey).Scan(&acquired); err != nil || !acquired {
-		discard(conn)
+	if err := conn.QueryRowContext(ctx, "SELECT pg_try_advisory_lock($1)", postgres.SchemaLockKey).Scan(&acquired); err != nil || !acquired {
+		postgres.DiscardConn(conn)
 		return result, errors.New("cannot acquire exclusive PostgreSQL restore ownership")
 	}
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), AcquisitionTimeout)
+		cleanup, cancel := context.WithTimeout(context.Background(), postgres.AcquisitionTimeout)
 		defer cancel()
 		var released bool
-		if err := conn.QueryRowContext(cleanup, "SELECT pg_advisory_unlock($1)", SchemaLockKey).Scan(&released); err != nil || !released {
-			discard(conn)
+		if err := conn.QueryRowContext(cleanup, "SELECT pg_advisory_unlock($1)", postgres.SchemaLockKey).Scan(&released); err != nil || !released {
+			postgres.DiscardConn(conn)
 			returned = errors.Join(returned, errors.New("restore schema unlock failed; discarded connection; inspect verified target before reuse"))
 		}
 	}()
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
-		return result, Diagnostic("begin PostgreSQL restore exclusion", err)
+		return result, postgres.Diagnostic("begin PostgreSQL restore exclusion", err)
 	}
 	defer tx.Rollback()
 	if err := noPeerSessions(ctx, tx); err != nil {
 		return result, err
 	}
-	if err := checkServer(ctx, tx); err != nil {
+	if err := postgres.CheckServer(ctx, tx); err != nil {
 		return result, err
 	}
-	if err := requireEmpty(ctx, tx); err != nil {
+	if err := postgres.RequireEmpty(ctx, tx); err != nil {
 		return result, err
 	}
 	if _, err := tx.ExecContext(ctx, "CREATE TABLE public.phalanx_restore_fence (incomplete boolean NOT NULL CHECK(incomplete)); INSERT INTO public.phalanx_restore_fence VALUES (true)"); err != nil {
-		return result, Diagnostic("persist PostgreSQL restore fence", err)
+		return result, postgres.Diagnostic("persist PostgreSQL restore fence", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return result, errors.New("restore fence COMMIT outcome unknown; inspect offline; do not start runtime")
@@ -372,14 +367,14 @@ func Restore(ctx context.Context, db *sql.DB, dsn, source, directory string) (re
 	}
 	verify, err := conn.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 	if err != nil {
-		return result, Diagnostic("begin restored data verification", err)
+		return result, postgres.Diagnostic("begin restored data verification", err)
 	}
 	defer verify.Rollback()
 	// Only this successful verification transaction can remove the fence.
 	if _, err := verify.ExecContext(ctx, "DROP TABLE public.phalanx_restore_fence"); err != nil {
-		return result, Diagnostic("stage verified restore admission", err)
+		return result, postgres.Diagnostic("stage verified restore admission", err)
 	}
-	version, err := inspect(ctx, verify, set)
+	version, err := postgres.Inspect(ctx, verify)
 	if err != nil || !version.Compatible {
 		return result, errors.New("restored migration ledger verification failed; runtime remains fenced")
 	}
@@ -398,8 +393,8 @@ func Restore(ctx context.Context, db *sql.DB, dsn, source, directory string) (re
 		return result, errors.New("restored sequence heads differ; runtime remains fenced; use a new destination")
 	}
 	// --no-acl recreates functions with default PUBLIC EXECUTE; match initialization.
-	if _, err := verify.ExecContext(ctx, revokePublic); err != nil {
-		return result, Diagnostic("restrict restored PostgreSQL schema access", err)
+	if _, err := verify.ExecContext(ctx, postgres.RevokePublic); err != nil {
+		return result, postgres.Diagnostic("restrict restored PostgreSQL schema access", err)
 	}
 	if err := verify.Commit(); err != nil {
 		return result, errors.New("restore verification COMMIT outcome unknown; inspect version/fence before starting runtime")
