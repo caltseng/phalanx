@@ -140,10 +140,10 @@ jobs:
       - name: Package reproducibly and exercise the verified Go package
         run: |
           if ((Get-FileHash $env:PHALANX_TEST_SERVER).Hash -ne (Get-FileHash "$env:RUNNER_TEMP\foundation-build\phalanx-server.exe").Hash) { throw "Server build is not reproducible" }
-          python server\package.py --binary $env:PHALANX_TEST_SERVER --output "$env:RUNNER_TEMP\server-package"
+          python scripts\server_package.py --binary $env:PHALANX_TEST_SERVER --output "$env:RUNNER_TEMP\server-package"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $package = (Get-ChildItem "$env:RUNNER_TEMP\server-package" -Filter "*.zip").FullName
-          python server\release.py --package $package --output "$env:RUNNER_TEMP\release-proof"
+          python scripts\server_release.py --package $package --output "$env:RUNNER_TEMP\release-proof"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Preserve versioned server package and native release proof

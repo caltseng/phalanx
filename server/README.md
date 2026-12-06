@@ -79,13 +79,13 @@ go build -trimpath -buildvcs=false -ldflags "-X main.revision=<full-revision>" -
 prepared Python checks prefix:
 
 ```text
-server\package.py --binary <outside-checkout>\phalanx-server.exe --output <new-outside-checkout-directory>
-server\release.py --package <package.zip> --output <new-outside-checkout-evidence-directory>
+scripts\server_package.py --binary <outside-checkout>\phalanx-server.exe --output <new-outside-checkout-directory>
+scripts\server_release.py --package <package.zip> --output <new-outside-checkout-evidence-directory>
 ```
 
 Packaging requires an immutable revision, a supported build identity and unchanged
 release sources; the ZIP holds the binary, assets, modules, client/admin lockfile and
-checksums, never databases, configuration or credentials. `release.py` verifies the
+checksums, never databases, configuration or credentials. `scripts/server_release.py` verifies the
 package and runs the Go-backed regressions against the extracted binary. On POSIX,
 omit `.exe` and use native separators.
 

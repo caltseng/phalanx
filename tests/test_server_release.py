@@ -8,7 +8,7 @@ import zipfile
 
 
 SPEC = importlib.util.spec_from_file_location(
-    "server_release", Path(__file__).resolve().parents[1] / "server" / "release.py")
+    "server_release", Path(__file__).resolve().parents[1] / "scripts" / "server_release.py")
 release = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(release)
 
