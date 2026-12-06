@@ -59,6 +59,8 @@ def intake(**fields):
     """A seeded intake request with the Go server's canonical defaults."""
     return {"target": "checked_in", "context_links": [], "acceptance_criteria": [], "target_branch": None,
             "priority": "normal", "label": None, "dependencies": [], "publication_mode": "ready", **fields}
+
+
 class Stopped(Exception):
     pass
 
