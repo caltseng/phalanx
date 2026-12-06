@@ -199,11 +199,18 @@ the [API reference](docs/api.md#captain-workflow-reinforcement) defines reinforc
   `max_writers` (Total, initially 10 on new installs). Owners edit either or an atomic pair
   in Scribe or the dispatch settings API, with integer bounds 1..2147483647 and Building <=
   Total.
-  Intents and waiting registered writers count toward Total; unregistered queued work counts
-  toward neither. Building is an allocation, not an execution stage: development, self-review,
-  substantial local tests and coding/validation fixes require it.
-- Successful self-review releases Building while the writer retains Total; publication/delivery
-  rework reacquires Building first. See the [capacity rework rules](STATE_MACHINE.md) and
+  Intents and waiting registered writers count toward Total; unregistered queued work and ended
+  writers count toward neither. Building is an allocation, not an execution stage:
+  development, self-review, substantial local tests and coding/validation fixes require it.
+- Registration atomically enforces Total, plus Building for building work, and one open writer
+  per item. Building stages need an allocation before an attempt opens, including recovery
+  from delivery to self-review; a capacity wait retains the writer and Total.
+- Successful self-review releases Building in the stage-result transaction while the writer
+  retains Total; publication and external CI/review consume only Total. Publication/delivery
+  rework reacquires Building first: a full request persists and waits without preemption, and
+  eligible waiting PR fixes precede new development. Fenced `capacity delivering` releases
+  Building and records the reviewed handoff head; a mismatched open head waits visibly, and
+  ending, withdrawing or replacing the writer clears the handoff. See the
   [writer commands](docs/writer-operations.md#writers).
 - Reductions never kill or abandon existing writers; they block affected admissions until usage
   permits them. Owner settings persist across reload/restart; charter concurrency keys are

@@ -27,7 +27,7 @@ python -m phalanx work question "Decision needed" --attempt ATTEMPT --handoff "R
 
 Capacity transitions are fenced by writer identity/allocation revision, not lease expiry.
 The CLI records a publication handoff revision; a superseding head surfaces `head_drift`.
-See [the state machine](../STATE_MACHINE.md) for server predicates.
+See the [capacity settings](../SPEC.md#settings-and-dispatch-gates) for server predicates.
 
 A writer credential stops authenticating once its writer ends or its execution closes.
 The first HTTP 401, or a result response showing a closed execution, makes the CLI record
