@@ -22,4 +22,4 @@ After an uncertain merge, reread the primary PR and verify target, head and resu
 Squash/rebase rewrite identity, so candidate ancestry alone cannot establish delivery.
 Outside pushes, deletions and retargets need reconciliation and refreshed evidence before
 another write. Initial read-only provider observations did not certify live promotion,
-preview races or merge-queue behavior; historical references belong in [decisions](../decisions.md#github-provider-research).
+preview races or merge-queue behavior; historical references are in the [pre-trim decision log](https://github.com/caltseng/phalanx/blob/36de28ec60d69f4c9753ade9664ce97ce12e3ea7/docs/decisions.md#github-provider-research).
