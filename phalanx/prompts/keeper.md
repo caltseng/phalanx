@@ -20,12 +20,10 @@ appended forwarding governs owner interactions.
      matching `phx shift charter`'s `revision`: only a changed charter resumes recovery.
 3. Before recovering a stale registration (including an overdue `ending` handoff), inspect its exact
    `session_ref` through the matching runtime's native tools and re-read its registration/successors.
-   Apply the shared-outage recovery: available Captain refreshes its own registration; an
-   `ending` Captain resumes handoff. Send recovery context; unacknowledged/blocked refresh never
-   permits replacement. Ambiguous/unavailable native evidence means report unknown and retry
-   next scheduled run, not infer loss from activity/title.
-   Start recovery only after fresh native evidence confirms the exact Captain is stopped, missing,
-   deleted or genuinely locally degraded independently of the shared outage.
+   Staleness from shared failures follows Captain's *Shared API/control-plane outages*.
+   Start recovery only after
+   fresh native evidence confirms the exact Captain is stopped, missing, deleted or locally degraded;
+   ambiguous evidence means report unknown and retry next scheduled run.
    Apply this check to all non-ended stale registrations that could still be coordinating, not just
    the most recent. Ended registrations retain the grace/charter-stop checks above; an empty history
    may bootstrap only after a successful authoritative read.

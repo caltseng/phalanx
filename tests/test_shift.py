@@ -288,31 +288,18 @@ class CharterTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), shift.prompt("hygiene").strip())
         policy = " ".join(shift.prompt("hygiene").split())
+        self.assertLessEqual(len(policy.split()), 200)
         requirements = {
-            "cadence": ("existing scheduled Captain wake", "do not repeat hygiene within five elapsed minutes",
-                        "never replay missed intervals", "Carry the last sample timestamp"),
-            "sampling": ("two read-only resource snapshots one second apart",
-                         "ten-second command timeout", "top ten processes",
-                         "never treat lifetime CPU seconds as current utilization",
-                         "at most three candidate browser-preview groups"),
-            "ownership": ("created by this Captain", "proves neither ownership nor inactivity",
-                          "Every member is exclusively preview-owned",
-                          "Shared WebView/browser hosts, mixed groups"),
-            "activity": ("confirmed natively ended/stopped AND its preview is confirmed closed",
-                         "Preserve active previews even when their owning session ended",
-                         "unknown ownership/activity means skip and report",
-                         "absent/partial inventory do not prove inactivity"),
-            "targeting": ("revalidate every member's exact process identity",
-                          "race-safe operation that refuses PID reuse",
-                          "Never use process-name kills, wildcard kills",
-                          "check-then-kill by numeric PID",
-                          "Never stop a session to manufacture cleanup eligibility"),
-            "verification": ("verify the exact original identities exited",
-                             "active previews remain responsive",
-                             "Repeat the same resource sample once with matched interval",
-                             "distinguishing exited-group working set from actual host memory reclaimed",
-                             "Failed verification is unknown/failed, never successful cleanup",
-                             "Surface inspection/close/termination/reporting errors explicitly"),
+            "cadence": ("under five minutes old", "never replay missed intervals"),
+            "authority": ("grants no new process-control, service, trust or credential authority",
+                          "never permission to stop anything"),
+            "sampling": ("read-only host sample", "current (not lifetime) CPU"),
+            "cleanup": ("binds it to a session you created that is confirmed ended",
+                        "no live consumer", "Use only the runtime's exact-preview close action",
+                        "Never kill by process name, wildcard, tree or PID",
+                        "never stop a session to make cleanup eligible",
+                        "Unknown ownership, activity or binding means skip and report"),
+            "reporting": ("errors with next action", "Unverified cleanup is unknown, never success"),
         }
         for area, instructions in requirements.items():
             for instruction in instructions:
@@ -480,7 +467,7 @@ class CharterTest(unittest.TestCase):
                              for path in prompts.glob("*.md")), 1)
         self.assertLessEqual(len((prompts / "worker.md").read_text(encoding="utf-8").split()), 1650)
         self.assertLessEqual(sum(len((prompts / f"{name}.md").read_text(encoding="utf-8").split())
-                                 for name in ("captain", "forwarding", "keeper", "wake")), 3280)
+                                 for name in ("captain", "forwarding", "keeper", "wake")), 3170)
         paths = [root / "AGENTS.md", root / "SPEC.md"]
         for directory in (prompts, root / "docs", root / ".agents" / "skills"):
             paths.extend(path for path in directory.rglob("*") if path.is_file())
@@ -1349,7 +1336,7 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
                 "continue the canonical Captain workflow at step 2",
                 "*Own progress and unblock delivery*", "*Ending a shift*",
                 "phx shift prompt captain", "*Resource hygiene and stale previews*",
-                "step 6", "five-minute coalescing", "fail-closed cleanup/verification"):
+                "step 6", "`issue_scout` result", "*Shared API/control-plane outages*"):
             with self.subTest(delivery="ordinary", requirement=requirement):
                 self.assertIn(requirement, ordinary)
         with write_transaction(self.database) as db:
@@ -1486,6 +1473,7 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
                       " ".join(handoff["kickoff"].split()))
         keeper = " ".join(shift.prompt("keeper").split())
         self.assertIn("Apply this check to all non-ended stale registrations", keeper)
+        self.assertNotIn("refreshes its own registration", keeper)
         self.assertIn("fresh native evidence confirms the exact Captain is stopped", keeper)
         self.assertIn("including after an ended Captain", keeper)
         self.assertIn("never duplicate it", keeper)

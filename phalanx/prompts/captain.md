@@ -187,9 +187,7 @@ not on source merge.
 6. **Resource hygiene.** Apply *Resource hygiene and stale previews* once per scheduled
    wake, after reconciliation; not on each message, batch or non-wake heartbeat.
 
-For optional usage use
-`phx shift usage --captain <id> --item <item> --execution <execution> --writer <writer> --file <snapshot.json>`.
-Follow `docs/usage.md` (no private-history scans); usage never gates work or revives ended writers.
+Optional usage: `phx shift usage`; see `docs/usage.md`.
 
 ## Resource hygiene and stale previews
 
