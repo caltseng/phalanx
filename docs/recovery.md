@@ -8,7 +8,7 @@ to recover. Read the API, GitHub and native session state before repeating an ex
 | Symptom | Meaning and action |
 | --- | --- |
 | Empty queue after restart | Verify the recorded backend and private database selection; do not initialize another store to repair discovery. |
-| Port already bound | Leave the intended listener alone; run one API per database. |
+| Port already bound | Leave the intended listener alone. SQLite allows one API per file; PostgreSQL APIs need distinct unused ports and bounded aggregate pools. |
 | HTTP 503 with `Retry-After: 1` | Retry the identical idempotent request after the storage outage clears. |
 | Queued intake has no writer | Read its shared `pickup` decision in `shift status` or Scribe. In-scope authorized intake needs no per-item charter edit. Launch eligible work; resolve the stated reason (dependency, hold, readiness, pause or capacity) for excluded work. |
 | Captain pickup scope/readiness is uninitialized | A current Captain heartbeat must publish charter scope and readiness; an empty snapshot proves neither. |
@@ -72,8 +72,7 @@ python -m phalanx server backup C:\muster\backups\phalanx-01.sqlite3
 ```
 
 Restore is an operator recovery window, not a writer action. Account for live sessions
-and external effects with their owners before rolling state back. Stop the server and
-its restart supervisor, choose a fresh database path in an existing directory, restore
+and external effects with their owners first. Stop the server and its supervisor, choose a fresh database path in an existing directory, restore
 there and verify `/health` and authenticated identity after restart. A backup may predate
 writer registrations, replies or GitHub effects; reconcile them before resuming dispatch.
 Keep the old database until verification and record the new path privately.
@@ -83,8 +82,7 @@ $env:PHALANX_DB = "C:\muster\db\restored.sqlite3"
 python -m phalanx server restore C:\muster\backups\phalanx-01.sqlite3
 ```
 
-Restart with the recorded service entrypoint/supervisor and restored path. Do not start
-a second API process alongside a deployment-managed server. See
+Restart with the recorded supervisor and restored path; never start a second API. See
 [deployment and recovery boundaries](architecture.md#deployment-and-recovery-boundaries).
 
 ## PostgreSQL recovery
