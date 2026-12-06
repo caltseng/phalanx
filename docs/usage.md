@@ -56,23 +56,10 @@ or Captain observation. Use an increasing observation sequence, not event count 
 identity. Cumulative snapshots replace rather than add event sums. Local/cloud mirrors, SDK
 metrics and per-model partitions must not be added to this authoritative aggregate.
 
-The supported own-session query on 2026-11-25 returned 8 usage records with input 571954,
-output 3831, cache-read 508365 and cache-write 63565 tokens for this implementation's
-confirmed item-exclusive Copilot App writer. This verifies numeric metadata acquisition, not
-credit availability, model partitions, record completeness, SDK parity or a final total.
-Such a capture can be transported through this contract; **no live API ingestion or rollout
-is claimed**. These counters may overlap according to provider definitions; do not add
-cache/reasoning/input/output to manufacture a provider total.
-
-Codex App's public app-server token protocol is not proof of a read-only connection to the
-actually bound Desktop thread. No such App-bound export was available to verify here.
-Automatic Codex App capture therefore remains **unavailable/unverified**, explicitly shown
-in details. A future adapter needs a supported authorized existing App connection/export,
-confirmed thread identity, pinned schema and counter/window semantics. Do not start a new
-app-server, resume a thread, inspect private rollout files or use an unrelated CLI session.
-An authorized manual App UI observation can use the same contract with its actual source
-and estimated basis; this does not establish automatic integration.
-
+Codex App has no verified read-only export for its bound Desktop thread, so automatic Codex
+capture is unavailable. Do not start an app-server, resume a thread, read private rollout
+files or use an unrelated CLI session; a manual App UI observation may use this contract
+with an `estimated` basis.
 ## Snapshot contract
 
 Example shape only; replace placeholders and timestamps with verified source metadata:
@@ -89,9 +76,9 @@ Example shape only; replace placeholders and timestamps with verified source met
   "epoch": "session-created",
   "model": null,
   "sequence": 1,
-  "window_start": "2026-11-25T14:00:00Z",
-  "cutoff": "2026-11-25T14:01:00Z",
-  "observed_at": "2026-11-25T14:01:00Z",
+  "window_start": "<RFC 3339 start>",
+  "cutoff": "<RFC 3339 cutoff>",
+  "observed_at": "<RFC 3339 cutoff>",
   "scope": "item_exclusive",
   "status": "pending_final",
   "reason": "Last native turn and source lag not yet observed",
@@ -101,52 +88,16 @@ Example shape only; replace placeholders and timestamps with verified source met
 }
 ```
 
-Unknown keys are rejected. Counters are optional nonnegative safe integers; optional `total`
-and `reasoning` preserve source-native definitions and are never derived. Subtotals exceeding
-the JavaScript safe-integer range are returned as exact decimal strings. One cumulative
-source/epoch/model aggregate per writer keeps storage bounded. Increasing sequence and
-nondecreasing cutoff/counters prevent replay, rewind, missing fields and out-of-order
-snapshots from inflating/erasing consumption. Identical replay is accepted without adding.
-Source-account/origin/epoch/model/window/scope changes conflict instead of summing incompatible
-series. `work status` includes only this writer's latest `usage.sequence`, retained `snapshot`
-and `acquisition_error` so an interrupted observer can resume without a client journal.
-For a reset/fork/missing baseline, submit an unavailable acquisition with a sanitized
-reason; retained measurements stay visible as partial. Model partitions and baseline-delta
-accounting are deliberately not implemented. Use model null for a whole-session aggregate.
+The API rejects unknown keys, rewinds and non-monotonic sequences, and conflicts instead
+of summing incompatible series; see the [OpenAPI contract](../server/internal/httpapi/contract-docs/openapi.json).
+Submit cumulative snapshots: each replaces the previous one. Statuses are `observed`,
+`partial`, `unavailable` and `pending_final`. For a reset, fork or missing baseline, submit
+`unavailable` with a sanitized reason. Only newly created item-exclusive sessions enter
+subtotals; shared or resumed histories use `session_lifetime` and stay excluded.
 
-Only newly created item-exclusive sessions with a window no earlier than writer allocation
-enter subtotals. Shared/resumed/copied histories without a verified attribution baseline use
-`session_lifetime` and remain visible but excluded. A native ID bound more than once anywhere
-in this server is conservatively excluded from every subtotal, irrespective of origin labels,
-so replacement/rerun reuse cannot count a mirrored lifetime twice. Distinct replacement
-sessions contribute once; failed/stopped writers remain represented. Attempt references are
-not metering identities.
-
-Statuses are `observed` (declared measured scope), `partial`, `unavailable`, `pending_final`.
-Coverage includes field-level session counts. An active writer, or a cutoff before ownership
-ended, cannot display final completeness even if the source calls its snapshot observed.
-An unavailable acquisition contains no invented quantities and preserves the last good
-snapshot and its original window, alongside the latest failure/recovery reason.
-
-Optional `credits`/`money` each require decimal-string `amount`, explicit provider `unit`
-(currency for money), `basis` (`provider_reported` or `estimated`) and `source`, all for the
-snapshot's exact window/account/session. Preserve provider UI estimates. Quantities remain
-per-source rows: no cross-provider credit, currency or estimate totals. Copilot history
-`cost` is a billing-multiplier aggregate, **not verified credits or USD**; context-window fill
-and account-wide quotas are not cumulative writer usage.
+`credits` and `money` are per-source rows, never summed across providers. Copilot history
+`cost` is a billing-multiplier aggregate, **not verified credits or USD**.
 
 A writer credential still ends at delivery. Later in-scope Captain observations may update
-only telemetry and must retain a cutoff within ended ownership. A full-lifetime refresh
-including later unrelated turns is not attributable; do not relabel its cutoff. Without a
-bounded final refresh, leave partial/pending-final coverage. No reopening, capacity retention,
-delivery delay, queue pausing, enforcement, purchases, schedules or daemon are involved.
-
-## Source versus deployment
-
-This source adds `writer_usage` to the canonical direct schema and change-token triggers to
-the canonical dashboard schema, following the repository's no-new-migrations policy.
-It does **not** alter an existing live schema, restart services, install tools, change
-running Captains/writers or activate collection. Fresh test/new-install stores include the
-relation. An existing installation needs a separately coordinated, data-preserving schema
-and source rollout by its service owner before these endpoints/detail projection are used.
-Do not delete/reset live data or treat a source merge as deployment evidence.
+only telemetry, with a cutoff within the ended ownership; otherwise leave coverage partial
+or pending-final. Usage never reopens work, retains capacity or delays delivery.
