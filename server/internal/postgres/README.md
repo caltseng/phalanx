@@ -127,7 +127,7 @@ Do not initialize the import target. The importer holds the SQLite service lock,
 reads one consistent read-only snapshot, and refuses unknown DDL, a failed
 integrity or foreign-key check, or anything other than schema26. Schema26 means
 exactly canonical schema26 or the documented
-[retained-26 variant](../../../docs/archive/go-server-compatibility.md); any other drift is
+[retained-26 variant](#retained-26-import-variant); any other drift is
 refused before writing. A retained-26 source keeps its retired
 `executions.queue_affinity` and `dispatch_settings.aging_seconds` values in the
 migration-5 preservation tables, and the manifest records

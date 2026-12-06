@@ -36,7 +36,7 @@ Numbers are never reused; history is in Git.
 | 84 | Onboarding verifies repository setup but never guesses local checks or grants trust | Captain |
 | 85 | PR intake defaults to `checked_in`; open PR items can be steered between ready and merge targets | Captain |
 | 86 | The reconciler records owner merges of completed ready PRs, releasing dependencies without reopening work | Captain |
-| 87 | One-time PH-DS5 timing exception; see [the envelope report](archive/local-operating-envelope.md) | Captain, at the owner-operator's direction |
+| 87 | One-time PH-DS5 timing exception; the envelope pilot is in Git history | Captain, at the owner-operator's direction |
 | 89 | Dispatch `max_writers` is the only workspace writer limit, owner-editable; charters cannot set one | Owner |
 | 92 | Captains rotate after 24 elapsed hours and reinforce charter and workflow every 90 minutes | Caleb |
 | 93 | Publication may precede merge gates; see the [merge decision](writer-operations.md#merge-decision-before-auto-merge) | Work-item requirement |
@@ -44,10 +44,34 @@ Numbers are never reused; history is in Git.
 | 95 | On Windows the API raises only its own inherited Idle or BelowNormal priority to Normal | Captain |
 | 96 | API outages don't gate authorized writer work; see [control-plane outages](writer-operations.md#control-plane-outages) | Caleb |
 | 97 | API outages never replace Captains; see the [Captain prompt](../phalanx/prompts/captain.md#shared-apicontrol-plane-outages) | Caleb |
-| 98 | Go is the only HTTP server runtime; see the [runtime decision](archive/python-server-deprecation.md) | Work-item requirement |
+| 98 | Go is the only HTTP server runtime; see the [server guide](../server/README.md) | Work-item requirement |
 | 99 | SQLite stays the local default; production runs on Cloud Run with Cloud SQL PostgreSQL 17. See [storage](configuration.md#local-storage-modes) | Caleb |
 | 100 | Measured progress on numeric targets that keeps safeguards is delivered; see the [worker prompt](../phalanx/prompts/worker.md#bounded-optimization-and-decisions) | Caleb |
 | 101 | Idle Captain wakes back off 5, 10, 30, 60 then 120 minutes; see the [Captain prompt](../phalanx/prompts/captain.md#authority-and-shift-lifetime) | Caleb |
 | 102 | Every `main` push deploys to Cloud Run after CI; see [deployment](deployment.md#automatic-cloud-run-deployment) | Caleb |
 | 103 | The live Captain may file work through owner-authenticated intake; see the [intake prompt](../phalanx/prompts/intake.md) | Caleb |
-| 104 | The named Go transport differences approved on 2026-11-27; see the [migration archive](archive/http-server-migration.md#411-separately-approved-named-transport-changes) | Caleb |
+| 104 | The named Go transport differences approved on 2026-11-27; see [approved transport differences](#approved-transport-differences) | Caleb |
+
+## Approved transport differences
+
+Decision 104 (owner reply v12, execution `22f0004de8634d7b9aa8523aa3c62d77`) amends only
+these exact conformance requests. P0/D0 is the pinned Python baseline.
+
+| Exact case | P0/D0 | Approved native Go |
+| --- | --- | --- |
+| `duplicate-host` | HTTP/1.1 400, `Invalid HTTP request received.` | HTTP/1.1 400, `400 Bad Request` |
+| `missing-host` | HTTP/1.1 400, same pinned text | HTTP/1.1 400, `400 Bad Request: missing required Host header` |
+| `invalid-version` | HTTP/1.1 400, same pinned text | HTTP/1.1 400, `400 Bad Request` |
+| `conflicting-content-length` | HTTP/1.1 400, same pinned text | HTTP/1.1 400, `400 Bad Request` |
+| `invalid-header-name` | HTTP/1.1 400, same pinned text | HTTP/1.1 400, `400 Bad Request: invalid header name` |
+| `invalid-method` | HTTP/1.1 400, same pinned text | HTTP/1.1 400, `400 Bad Request` |
+| `invalid-percent-url` | HTTP/1.1 404, `application/json`, `{"detail":"Not Found"}` | HTTP/1.1 400, `text/plain; charset=utf-8`, `400 Bad Request` |
+| `unsupported-transfer-encoding` | HTTP/1.1 400, pinned refusal text | HTTP/1.1 501, `Unsupported transfer encoding` |
+| `http-1.0-without-host` (valid-transport choice) | HTTP/1.1 200, `Connection: close`, `{"status":"ok"}` | HTTP/1.0 200, no explicit Connection header, identical JSON |
+
+The malformed cases reject before routing, auth or storage with `text/plain; charset=utf-8`,
+`Connection: close`, an actual close and zero durable effects. The delivered server kept
+P0/D0 HTTP/1.1 and `Connection: close` for every parsed HTTP/1.0 request, so the
+valid-transport choice is approved but unused. Only generated Date/Server/length/chunking
+differences are transport-only; every other wire, application, auth and durability contract
+still binds.

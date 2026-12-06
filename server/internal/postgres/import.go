@@ -25,7 +25,7 @@ import (
 const sourceSchema26 = "0dcb83756493575e32e7c2daa6aa08bdcf3ec05373a8bb488b07578a1a27e507"
 
 // Exact identity of the documented retained-26 variant (see
-// docs/archive/go-server-compatibility.md): schema26 plus the retired
+// server/internal/postgres/README.md#retained-26-import-variant): schema26 plus the retired
 // executions.queue_affinity and dispatch_settings.aging_seconds columns, their
 // queue indexes, github_observations_latest and an older pickup_json default.
 const sourceSchema26Retained = "e328848b472db4bd7c9122e9148dac15d99b2be101e2dc90378d71a3d90b1f6f"

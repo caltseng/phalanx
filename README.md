@@ -253,7 +253,5 @@ checks and shared fixtures, use [Develop Phalanx](docs/development.md).
 
 Design references: [spec](SPEC.md), [state machine](STATE_MACHINE.md),
 [roadmap](ROADMAP.md) and [implementation plan](IMPLEMENTATION_PLAN.md).
-Historical [pilot reports](docs/pilots/), the [HTTP migration archive](docs/archive/README.md)
-and the finished [PostgreSQL conversion plan](docs/archive/postgresql-conversion.md)
-are evidence, not current setup instructions. Open [state-machine.html](state-machine.html)
+Historical [pilot reports](docs/pilots/) are evidence, not current setup instructions. Open [state-machine.html](state-machine.html)
 locally for the hand-maintained lifecycle diagram.
