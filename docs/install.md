@@ -30,7 +30,7 @@ under running workers. [Resume an existing install](resume.md) uses the recorded
 
 ## Install the package
 
-Use a verified [Go server package](go-server-release.md) with the Python
+Use a verified [Go server package](../server/README.md#build-a-package) with the Python
 CLI/Captain/writer/reconciler and offline admin. Install Python tooling below and extract the reviewed
 Go package with its unchanged `assets` beside the binary. Record both revisions/digests.
 Repository defaults do not prove an existing installation runs that package/revision.

@@ -2,7 +2,7 @@
 
 **Archived 2026-12-02: the plan is finished.** Current operation is in
 [configuration](../configuration.md#local-storage-modes) and
-[recovery](../recovery.md#local-postgresql-offline-recovery); the decision is
+[recovery](../../server/internal/postgres/README.md#offline-recovery); the decision is
 row 99 in [decisions](../decisions.md). Commands and links below record the
 planning and delivery revisions, not current instructions.
 

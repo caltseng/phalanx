@@ -16,7 +16,7 @@ Actual live Go adoption/revision requires the service owner's separate receipts.
 fails. An absolute verified packaged
 binary is required via `--go-binary` or `server.go_binary`; missing/failed Go never
 silently starts Python. Before upgrading a Python task, its owner must complete the
-[Go rehearsal](../go-server-release.md). Supported rollback uses a verified previous Go
+[Go rehearsal](go-server-release.md). Supported rollback uses a verified previous Go
 package on compatible current data, not a Python installation. No command rewrites the config. New-store setup uses
 `server initialize` offline under the service lock; Go never initializes/migrates data.
 
@@ -100,7 +100,7 @@ actual disabled observations, immutable closed state and replay.
 G4 retains native production header/framing/prefix/resource and prompt-disposal tests.
 Original historical corpora remain available at their recorded Git revisions.
 
-Use the [versioned package/rehearsal commands](../go-server-release.md), prepared checks
+Use the [versioned package/rehearsal commands](go-server-release.md), prepared checks
 environment and isolated synthetic stores. Run default/saved/explicit-engine and
 new-store regressions, native identity/header/OS-lock tests, original writer retirement,
 real packaged E2E and unchanged writer/client/reconciler tests.
@@ -112,7 +112,7 @@ then select a retained verified previous Go package and sibling assets on the **
 evolved compatible current database**. Verify new accepted writes, original-key replay,
 auth/bindings/reports/jobs and existing reconciler continuity. Retain previous package,
 configuration, fresh validated backup and earlier evidence; never restore an old snapshot
-over newly accepted work. See [current-data Go rollback](../go-server-release.md#current-data-go-rollback).
+over newly accepted work. See [current-data Go rollback](go-server-release.md#current-data-go-rollback).
 No new supervisor/service/watchdog or automatic fallback is introduced.
 
 Source removal still requires final exact-head independent review, required CI and real

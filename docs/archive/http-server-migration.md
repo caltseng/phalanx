@@ -11,7 +11,7 @@ that Go is unimplemented, blanket parity approval or a live cutover receipt.
 The deprecation guide records the independent audit's exact heads/G1-G4 findings
 and subsequent integrated remediation separately from this original report.
 The historical conformance harness/commands below are retired and available only
-at their recorded Git revisions; use [the current release guide](../go-server-release.md).
+at their recorded Git revisions; use [the current release guide](go-server-release.md).
 
 **Status: substantial draft for collaborative owner review, not authorization to implement or deploy.**
 

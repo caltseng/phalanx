@@ -14,7 +14,7 @@ This setup never renames or upgrades live directories.
 The HTTP server is the packaged Go executable named by an absolute `server.go_binary` in
 `deployment.json` (beside its `assets` directory). `--go-binary` overrides it without
 rewriting configuration. Missing packages fail; there is no fallback or PATH search. The
-reconciler remains Python. Upgrades and rollback follow the [release procedure](go-server-release.md).
+reconciler remains Python. Upgrades and rollback follow the [upgrade procedure](deployment.md#standing-authority-for-compatible-upgrades).
 
 ## Direct muster discovery and status
 

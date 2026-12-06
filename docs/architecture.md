@@ -129,7 +129,7 @@ PostgreSQL; a local API and execution host may be the same machine. The API does
 checkout mappings or GitHub credentials.
 One supervisor owns each service; templates do not install a supervisor, launch sessions
 or deploy themselves. Adopting new code on an existing installation is a reviewed
-[service-owner operation](deployment.md#coordination-policy-adoption-boundary); source merge
+[service-owner operation](deployment.md#standing-authority-for-compatible-upgrades); source merge
 is not installation evidence.
 
 After an API restart, bindings, attempts, replies and outputs survive in the store. After a

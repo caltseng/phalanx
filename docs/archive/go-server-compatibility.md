@@ -11,7 +11,7 @@ Python HTTP is removed from the current package.
 The Python differential harness and its conformance binaries have been retired.
 Paths, commands and Python rollback references below describe historical evidence
 at the recorded revisions, not supported release or recovery instructions.
-Use [the current Go release and rollback guide](../go-server-release.md).
+Use [the current Go release and rollback guide](go-server-release.md).
 Native Go tests retain current receipts, 422 shape, replay, roles and Scribe coverage.
 
 **Supported repository default; not automatically deployed.** The native server implements the
@@ -89,7 +89,7 @@ initial dependency-wait refresh.
 boundary. `internal/instancelock` holds the Python-compatible database-adjacent OS
 lock for the entire server lifetime. The explicitly selected
 `cmd/phalanx-server` and deterministic `package.py` produce a server-only package
-for [operator-owned rehearsal/cutover/rollback](../go-server-release.md).
+for [operator-owned rehearsal/cutover/rollback](go-server-release.md).
 The existing `deploy run` adapter defaults to Go and requires an absolute verified
 package binary through `server.go_binary` or `--go-binary`; it never falls back
 automatically. Explicit Python selection now fails with migration guidance. Go cannot

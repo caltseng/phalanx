@@ -71,7 +71,7 @@ Reuse existing helpers and do not reimplement domain rules in clients.
 
 Use the prepared checks prefix from `server` for `go mod verify`, `go build -trimpath
 -buildvcs=false ./...`, `go vet ./...` and `go test ./...` (`-race` on Unix).
-Release packaging checks are in [the Go server release guide](go-server-release.md).
+Release packaging checks are in [the server guide](../server/README.md#build-a-package).
 
 ### Python offline administration
 

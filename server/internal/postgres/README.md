@@ -4,7 +4,7 @@ This package owns the PostgreSQL 17 schema, its explicit administration and the
 store the Go HTTP server opens with `PHALANX_STORAGE=postgres`. PostgreSQL is the
 production backend ([storage and deployment modes](../../../README.md#storage-and-deployment-modes));
 local servers default to SQLite. Import, backup and restore follow the
-[recovery procedure](../../../docs/recovery.md#local-postgresql-offline-recovery);
+[offline recovery procedure](#offline-recovery);
 disposable local containers are in [containers](../../containers/README.md).
 Locking, timeouts and transaction rules live in the code (`store.go`, `admin.go`).
 
@@ -101,7 +101,116 @@ ACLs, so all runtime and backup grants are absent afterwards; a migration that
 recreates `phalanx.bytes` also drops its grants. After every `restore`, and any
 such `migrate`, reapply the grants above and rerun the verification before the
 next backup. Roles and passwords are not part of a Phalanx backup; see
-[Back up and restore PostgreSQL](../../../docs/recovery.md#back-up-and-restore-postgresql).
+[Restore PostgreSQL 17 roles](#restore-postgresql-17-roles-onto-a-different-bootstrap-superuser).
+
+## Offline recovery
+
+Run the [native admin](#explicit-native-command) directly with
+PostgreSQL 17 tools and a privately configured `PHALANX_POSTGRES_DSN`; unset `PHALANX_DB`.
+SQLite is still the default when `PHALANX_STORAGE` is unset. Conflicting
+backend configuration, missing tooling and incompatible backup ledgers fail
+without fallback. These commands do not change runners or service configuration.
+The [integrated recovery evidence](../../../docs/pilots/postgresql-local.md) uses disposable
+PostgreSQL 17 databases, never copies of a live muster.
+
+### Import an existing SQLite store
+
+```powershell
+$env:PHALANX_STORAGE = "postgres"
+Remove-Item Env:\PHALANX_DB -ErrorAction SilentlyContinue
+# PHALANX_POSTGRES_DSN names a NEW empty dedicated database; set it privately.
+C:\private\phalanx-postgres.exe import-sqlite C:\muster\db\phalanx.sqlite3
+if ($LASTEXITCODE -ne 0) { throw "Import failed; inspect the sanitized verification output" }
+```
+
+Do not initialize the import target. The importer holds the SQLite service lock,
+reads one consistent read-only snapshot, and refuses unknown DDL, a failed
+integrity or foreign-key check, or anything other than schema26. Schema26 means
+exactly canonical schema26 or the documented
+[retained-26 variant](../../../docs/archive/go-server-compatibility.md); any other drift is
+refused before writing. A retained-26 source keeps its retired
+`executions.queue_affinity` and `dispatch_settings.aging_seconds` values in the
+migration-5 preservation tables, and the manifest records
+`"source_variant": "retained-26"`. Schema, all
+rows, sequence heads and one import receipt commit in a single transaction,
+and only after every table's source and target row counts and logical digests
+match. The sanitized manifest omits paths, DSNs, tokens and row contents.
+An interrupted import leaves nothing behind. A retry refuses a nonempty target
+unless it is the same unchanged source, which replays its original receipt;
+treat an unknown COMMIT the same way, by retrying that identical source.
+
+### Back up and restore PostgreSQL
+
+Stop all processes using the selected PostgreSQL database before offline backup
+or restore. Set `PHALANX_PG_BIN` to reviewed PostgreSQL 17 tools; the admin checks
+their versions and never passes the DSN or password on the command line.
+
+```powershell
+$env:PHALANX_PG_BIN = "C:\reviewed-postgresql17\bin"
+C:\private\phalanx-postgres.exe backup C:\muster\backups\new-pg-backup
+if ($LASTEXITCODE -ne 0) { throw "Backup failed" }
+# Privately point PHALANX_POSTGRES_DSN at another NEW EMPTY database.
+C:\private\phalanx-postgres.exe restore C:\muster\backups\new-pg-backup
+if ($LASTEXITCODE -ne 0) { throw "Restore failed; the target stays fenced" }
+```
+
+Backup writes a **new owner-only private directory**, containing `database.dump`
+and a sanitized version/checksum/logical-digest manifest. Restore accepts only a
+trusted matching artifact into a **new empty dedicated database**; adjacent
+checksums detect corruption, not provenance or permission to execute an
+untrusted PostgreSQL archive. Keep independent backup provenance/hash evidence.
+Do not initialize the destination before restore.
+
+Failed or interrupted restore leaves a durable `public.phalanx_restore_fence`.
+The Go runtime refuses a fenced database, even if its migration ledger exists.
+Never delete that fence to recover: correct the reported cause and restore into
+another new disposable destination. A tool failure or logical mismatch is not
+a verified restore. Inspect unknown COMMIT outcomes offline with the same binary.
+Verify health, authenticated state, exact receipts and the post-backup/restart
+boundary before any separately authorized service adoption.
+
+Restore does not carry grants (`--no-acl`). As the owner, reapply the runtime
+grants and the backup role's `GRANT EXECUTE ON FUNCTION phalanx.bytes(text)`,
+then verify them as described in the
+[backup-role contract](#read-only-backup-role).
+Do the same after any `migrate` that recreates `phalanx.bytes`. Backup refuses
+with that exact GRANT if the helper EXECUTE is missing.
+
+#### Restore PostgreSQL 17 roles onto a different bootstrap superuser
+
+Roles, memberships and password verifiers live in a separately protected
+`pg_dumpall --globals-only` artifact, which is as sensitive as credentials:
+never print, paste or log it. Replaying it verbatim fails on a cluster whose
+bootstrap superuser differs from the origin's: PG17 writes
+`GRANT pg_read_all_data TO backup_role ... GRANTED BY <origin bootstrap>`, and
+the destination refuses to grant as that role. Even on a matching bootstrap
+under `ON_ERROR_STOP`, the archived `CREATE ROLE <bootstrap>` fails because the
+role exists; tolerating errors is not a verified restore. Instead:
+
+1. Verify the artifact's independently recorded SHA-256. Never edit it.
+2. In a new private reviewed file, equally protected, copy only the Phalanx
+   roles' verbatim `CREATE ROLE <role>;` and `ALTER ROLE <role> WITH ...` lines
+   (never the origin bootstrap or other unrelated roles). Restate each needed
+   membership without `GRANTED BY`, keeping its archived options, for example
+   `GRANT pg_read_all_data TO backup_role WITH INHERIT TRUE;`.
+3. Apply it atomically as a destination **superuser**: PG17 refuses the
+   archived `NOSUPERUSER`, `NOREPLICATION` and `NOBYPASSRLS` clauses from a
+   non-superuser role administrator, so a CREATEROLE role cannot replay them:
+   `psql -X -v ON_ERROR_STOP=1 --single-transaction --file <reviewed file>`,
+   with the connection supplied through the PG environment, not argv.
+4. Verify `pg_roles` attributes (superuser, inherit, createrole, createdb,
+   login, replication, bypassrls, connection limit, valid until) and
+   `pg_auth_members` admin/inherit/set options match the origin. Only the
+   grantor differs. Confirm each role logs in with its archived password.
+5. Create the new empty database owned by the owner role, run `restore` as the
+   owner, then reapply and verify grants as above. Recheck the artifact hash,
+   then delete the reviewed file securely.
+
+`TestPostgresGlobalsRestoreDifferentBootstrap` exercises this procedure on two
+synthetic disposable clusters.
+
+Reopening the original SQLite file recovers only its pre-import state; it cannot roll
+back later PostgreSQL writes. Use the PostgreSQL backup and verified restore for those.
 
 ## Retained-26 import variant
 
