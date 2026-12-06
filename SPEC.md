@@ -294,8 +294,8 @@ Routes, local-board authorization, form and rendering rules live in [DASHBOARD.m
 
 Demonstrate concurrent visible sessions across repos, report and PR delivery, feedback/conflict
 recovery, authorized merging, interruption/question recovery and backlog visibility. Validate
-the local operating envelope before multi-device handoff. Current native-session evidence
-is in [the direct pilot](docs/pilots/direct-sessions.md).
+the local operating envelope before multi-device handoff. Native-session acceptance
+is in [pilot acceptance](https://github.com/caltseng/phalanx/blob/36de28ec60d69f4c9753ade9664ce97ce12e3ea7/docs/decisions.md#direct-session-pilot-acceptance).
 
 ## Design questions
 

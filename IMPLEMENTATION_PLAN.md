@@ -4,7 +4,7 @@ This is the open implementation and acceptance plan, not a release history.
 [ROADMAP.md](ROADMAP.md) owns stage ordering; [SPEC.md](SPEC.md) and
 [STATE_MACHINE.md](STATE_MACHINE.md) own product and lifecycle contracts.
 Completed work, superseded mechanisms and acceptance limitations remain in
-[decisions](docs/decisions.md), linked [pilot evidence](docs/pilots/direct-sessions.md)
+[decisions](docs/decisions.md), [pilot acceptance](https://github.com/caltseng/phalanx/blob/36de28ec60d69f4c9753ade9664ce97ce12e3ea7/docs/decisions.md#direct-session-pilot-acceptance)
 and Git history. Do not restore retired mechanisms from those records.
 
 The current path is the HTTP API/Scribe server, native Captain chats, registered
@@ -23,7 +23,7 @@ or produced wrong state before rerunning; queue nonblocking improvements separat
 | --- | --- |
 | **PH-V1b Run Phalanx on its own backlog** | Deliver the polish backlog and PH-26 measurement report as ordinary Phalanx items through the live direct muster, with Captains answering routine questions and the owner only watching. Each item must end in a verified PR or stored report without manual state edits. Turn incidents, stuck waits and required raw API calls into fix rows before roadmap stage 3. |
 | **PH-V1m Verify the current-base rule** | Add the remaining direct reconciler regression: advancing `main` after the PR's recorded `base_sha` must not raise a conflict flag; an actual GitHub merge conflict must. Use the target's current tip and GitHub mergeability, not equality with the recorded PR base. Do not audit or resurrect retired runner PR stages. |
-| **PH-V1c Run one clean batch** | After the current-base regression, the owner files about five real backlog items together, mixing PR and report targets and at least one worker question. Captains/direct writers deliver them with the owner only watching. Deliberately lose one writer launch before confirmation, race a second Captain on an already-bound item, replace a stopped writer with uncommitted changes preserved, and merge one PR each by merge commit, squash and rebase. Record every drill in `docs/pilots/direct-sessions.md`. Every drill must pass with no duplicate writer/PR, every item must end as a merged PR or stored report, and `main` CI must stay green. No manual state edits or raw API calls beyond the drills' deliberate steps. The accepted handoff/keeper evidence does not waive these remaining PH-DS5 cases; see [pilot acceptance](https://github.com/caltseng/phalanx/blob/36de28ec60d69f4c9753ade9664ce97ce12e3ea7/docs/decisions.md#direct-session-pilot-acceptance). |
+| **PH-V1c Run one clean batch** | After the current-base regression, the owner files about five real backlog items together, mixing PR and report targets and at least one worker question. Captains/direct writers deliver them with the owner only watching. Deliberately lose one writer launch before confirmation, race a second Captain on an already-bound item, replace a stopped writer with uncommitted changes preserved, and merge one PR each by merge commit, squash and rebase. Record every drill in the execution's report. Every drill must pass with no duplicate writer/PR, every item must end as a merged PR or stored report, and `main` CI must stay green. No manual state edits or raw API calls beyond the drills' deliberate steps. The accepted handoff/keeper evidence does not waive these remaining PH-DS5 cases; see [pilot acceptance](https://github.com/caltseng/phalanx/blob/36de28ec60d69f4c9753ade9664ce97ce12e3ea7/docs/decisions.md#direct-session-pilot-acceptance). |
 
 Dependencies are verified milestones, not publication alone: check in prerequisite
 PRs unless a dependent explicitly consumes a pinned reviewed revision. Independent
@@ -34,8 +34,8 @@ or steering.
 
 Use the public scratch repositories below (the maintainer's examples; substitute your
 own owner and repositories) for remaining live drills, following their
-own current instructions and protections. [Pilot validation policy](docs/pilots/validation-policies.md)
-records their policy; fresh GitHub facts govern execution. Neither requires a preview.
+own current instructions and protections. Derive each [validation policy](docs/validation-policy.md)
+from its CI and `main` ruleset; fresh GitHub facts govern execution. Neither requires a preview.
 
 | Repository | Stack and checks |
 | --- | --- |
