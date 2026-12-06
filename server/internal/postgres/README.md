@@ -12,7 +12,15 @@ This directory is not a second application state machine.
 
 ## Explicit native command
 
-Build `go -C server build -o <private-output> ./cmd/phalanx-postgres`.
+Build it from a clean reviewed revision so `--build-info` reports the pinned commit and schema:
+
+```powershell
+$head = git rev-parse HEAD
+go -C server build -trimpath -buildvcs=false -ldflags "-X main.revision=$head" -o C:\private\phalanx-postgres.exe ./cmd/phalanx-postgres
+if ($LASTEXITCODE -ne 0) { throw "Admin build failed" }
+C:\private\phalanx-postgres.exe --build-info
+```
+
 Run that exact reviewed binary with `initialize`, `migrate`, `version`,
 `import-sqlite SOURCE`, `backup NEW_DIRECTORY` or `restore BACKUP_DIRECTORY`.
 All require an explicit `PHALANX_POSTGRES_DSN` URL. For example, on

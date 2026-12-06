@@ -30,7 +30,7 @@ and rotate them only by replacing the values, restarting the server and updating
 - [ ] `charter.toml`: replace `goal = "SET_GOAL"`, list your `repositories`, and review `notes`, `allowed_actions`, `escalate`, `stop_when` and `[shift]` settings. The generated defaults are editable owner policy, not Phalanx requirements: the default PR target (`checked_in`, merged on your behalf), the independent final exact-head review and merge gates, and the two-round optimization budget. Keep, tighten or relax them to match your own policy. Add `intake_delegations` only for named sessions you trust ([delegated intake](direct-path.md#captain-and-delegated-intake)).
 - [ ] `reconciler.json`: a stable `reconciler_id` of your choosing, `base_url`, optional `validation_policy` and `notify_command` ([reconciler config](configuration.md#reconciler-config)).
 - [ ] Validation policy: your required ready checks and optional local checks, at an absolute path outside every checkout ([validation policy](validation-policy.md)).
-- [ ] Dispatch limits: Building and Total writer concurrency in Scribe or `PUT /v1/dispatch/settings` (new stores default to 5 and 10).
+- [ ] Dispatch limits: Building and Total writer concurrency in Scribe ([settings and dispatch gates](../SPEC.md#settings-and-dispatch-gates)).
 
 ## Repositories and checkouts
 
