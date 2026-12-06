@@ -1,7 +1,7 @@
 # Windows API supervision (operator summary)
 
 `deploy supervise` is an opt-in foreground API action for an **existing** scheduled
-task. It runs Go HTTP inside a kill-on-close Job and records ownership so
+task. It runs Go HTTP in a contained process tree and records ownership so
 `deploy stop` can stop exactly that task. It never registers, edits or starts tasks
 and cannot adopt an already-running, uninstrumented API tree. Proof and receipt
 semantics live in `phalanx/windows_supervisor.py`.
@@ -9,14 +9,14 @@ semantics live in `phalanx/windows_supervisor.py`.
 ```powershell
 python -P -m phalanx deploy supervise --config D:\muster\deployment.json `
   --task '\ExistingApiTask' --record-dir D:\muster\private\api-generations `
-  [--go-binary D:\packages\reviewed\phalanx-server.exe]
+  --go-binary D:\packages\reviewed\phalanx-server.exe
 
 python -P -m phalanx deploy stop --config D:\muster\deployment.json `
   --task '\ExistingApiTask' --record-dir D:\muster\private\api-generations `
   --receipt D:\muster\private\stop-01.json
 ```
 
-Use the installed, pinned interpreter/package. `--go-binary` overrides saved
+Use the installed, pinned interpreter/package. Optional `--go-binary` overrides saved
 `server.go_binary` without rewriting configuration. Rollback follows the
 [release procedure](go-server-release.md#current-data-go-rollback).
 
