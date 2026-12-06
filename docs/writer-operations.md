@@ -29,6 +29,12 @@ Capacity transitions are fenced by writer identity/allocation revision, not leas
 The CLI records a publication handoff revision; a superseding head surfaces `head_drift`.
 See the [capacity settings](../SPEC.md#settings-and-dispatch-gates) for server predicates.
 
+When Git resolves no `user.name` or `user.email` for the mapped checkout, preparing a
+worktree writes the fallback `Phalanx writer <phalanx-writer@localhost.invalid>` to that
+repository's local config so first commits succeed; global config is never changed. Set a
+global or repository identity to override it. `work result` refuses a successful development
+candidate that is still the commit the worktree was prepared from, before posting anything.
+
 A writer credential stops authenticating once its writer ends or its execution closes.
 The first HTTP 401, or a result response showing a closed execution, makes the CLI record
 `phalanx-writer-retired.json` (the credential's digest) beside the credential; later `work`

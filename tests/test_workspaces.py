@@ -9,6 +9,8 @@ import unittest
 from unittest.mock import patch
 
 from phalanx import workspaces
+from phalanx.git import run_git
+from phalanx.work_cli import post_result, refuse_base_candidate
 from phalanx.workspaces import WorkspaceError, WorkspaceManager
 
 from test_bootstrap import git
@@ -177,6 +179,51 @@ class WorkspaceTests(unittest.TestCase):
         with self.assertRaisesRegex(WorkspaceError, "occupied"):
             self.prepare()
         self.assertTrue((workspace.path / "keep").exists())
+
+    def test_fresh_workspace_commits_without_global_identity_and_keeps_configured_identity(self):
+        home = self.directory / "empty-home"
+        home.mkdir()
+        isolated = {"HOME": str(home), "USERPROFILE": str(home), "XDG_CONFIG_HOME": str(home)}
+        with patch.dict(os.environ, isolated):
+            workspace = self.prepare("kept")
+            self.assertEqual(run_git(workspace.path, "config", "user.name").stdout.decode().strip(),
+                             "Phalanx tests")
+            for key in ("user.name", "user.email"):
+                run_git(self.checkout, "config", "--local", "--unset", key)
+            workspace = self.prepare("fresh")
+            (workspace.path / "source").write_text("work\n")
+            run_git(workspace.path, "commit", "-qam", "first writer commit")
+        self.assertEqual(run_git(workspace.path, "log", "-1", "--format=%an <%ae>").stdout.decode().strip(),
+                         "{} <{}>".format(*workspaces.FALLBACK_IDENTITY.values()))
+        self.assertEqual(run_git(self.checkout, "config", "--local", "user.name").stdout.decode().strip(),
+                         workspaces.FALLBACK_IDENTITY["user.name"])
+
+    def test_development_result_refuses_the_unchanged_base_candidate(self):
+        workspace = self.prepare()
+        with self.assertRaisesRegex(ValueError, "unchanged base.*Nothing was posted"):
+            refuse_base_candidate(workspace.head, cwd=workspace.path)
+        (workspace.path / "source").write_text("work\n")
+        git(workspace.path, "commit", "-qam", "work")
+        refuse_base_candidate(git(workspace.path, "rev-parse", "HEAD"), cwd=workspace.path)
+        binding = {"id": "e", "item_id": "i", "version": 1, "writer": {"attempt_id": "a"},
+                   "state": {"stage": "development", "status": "running"}}
+        posted = []
+
+        def api(route, body=None, key=None):
+            if route == "/v1/writer":
+                return binding
+            posted.append(body)
+            return {}
+
+        previous = os.getcwd()
+        os.chdir(workspace.path)
+        try:
+            with self.assertRaisesRegex(ValueError, "unchanged base"):
+                post_result(api, "a", {"outcome": "succeeded", "candidate": workspace.head})
+            post_result(api, "a", {"outcome": "failed", "failure_reason": "x", "candidate": workspace.head})
+        finally:
+            os.chdir(previous)
+        self.assertEqual([body["outcome"] for body in posted], ["failed"])
 
     def test_rejects_branch_changed_or_registered_elsewhere(self):
         workspace = self.prepare()
