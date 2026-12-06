@@ -24,6 +24,7 @@ Apply the [complexity-killer](../complexity-killer/SKILL.md) method at the pinne
 
 - Match the PR to its IMPLEMENTATION_PLAN.md row, but expect no plan edits in feature PRs. Flag extra scope and acceptance claimed without evidence.
 - Behavior changes need a few focused, deterministic tests that would fail without the change. Run the relevant Python modules with `python -m unittest discover -s tests -p test_x.py` (AGENTS.md), and `go -C server test ./...` for `server/` changes ([server/README.md](../../../server/README.md)). The full suite runs in CI.
+
 ## Decide
 
 Rank findings by impact as **blocking** or **follow-up**. Skip style nits. Say explicitly when nothing blocks.
