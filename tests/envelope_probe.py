@@ -42,7 +42,6 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from phalanx.intake_models import Intake  # noqa: E402
 from test_bootstrap import digest, connect, initialize, write_transaction  # noqa: E402
 from uuid import uuid4
 
@@ -54,6 +53,13 @@ LANES = ["urgent-lane", "fanout-source", "fanout", "prereq", "dependent", "throt
          "interrupt"]
 PRIORITY_NAMES = ("low", "normal", "urgent")
 REQUEST_TIMEOUT = 60
+
+
+def intake(**fields):
+    """A seeded intake request with the Go server's canonical defaults."""
+    return {"target": "checked_in", "context_links": [], "acceptance_criteria": [], "target_branch": None,
+            "priority": "normal", "label": None, "dependencies": [], "publication_mode": "ready", **fields}
+
 
 class Stopped(Exception):
     pass
@@ -222,7 +228,7 @@ class Probe:
         for start in range(0, config.executions, 5000):
             with write_transaction(self.path) as db:
                 for index in range(start, min(config.executions, start + 5000)):
-                    item = self.seed_item(db, Intake(
+                    item = self.seed_item(db, intake(
                         repository_id=GENERAL[index % len(GENERAL)], goal=f"Backlog item {index}",
                         target="report", priority=self.rng.choice(PRIORITY_NAMES),
                     ))
@@ -245,15 +251,15 @@ class Probe:
                    WHERE id=?""", ((execution,) for execution in closed))
 
         with write_transaction(self.path) as db:
-            upstream = self.seed_item(db, Intake(repository_id="fanout-source", goal="Shared prerequisite",
+            upstream = self.seed_item(db, intake(repository_id="fanout-source", goal="Shared prerequisite",
                                                 target="report"))
             self.ids["fanout_upstream"] = upstream["id"]
             for index in range(config.fanout):
-                self.seed_item(db, Intake(
+                self.seed_item(db, intake(
                     repository_id="fanout", goal=f"Fan-out dependent {index}", target="report",
                     dependencies=[{"upstream_id": upstream["id"], "milestone": "report"}],
                 ))
-            prerequisite = self.seed_item(db, Intake(repository_id="prereq", goal="Blocked prerequisite",
+            prerequisite = self.seed_item(db, intake(repository_id="prereq", goal="Blocked prerequisite",
                                                     target="report"))
             question = {"prompt": "Which source should the report cite?", "handoff": "Seeded question"}
             execution = prerequisite["execution"]["id"]
@@ -266,14 +272,14 @@ class Probe:
             db.execute("INSERT INTO transition_history VALUES (?, 2, NULL, 'result', ?, ?, ?)",
                        (execution, json.dumps({"outcome": "needs_input", "question": question}), data, stamp))
             self.ids["prerequisite"] = prerequisite["id"]
-            self.ids["dependent"] = self.seed_item(db, Intake(
+            self.ids["dependent"] = self.seed_item(db, intake(
                 repository_id="dependent", goal="Waits on the blocked prerequisite", target="report",
                 priority="urgent", dependencies=[{"upstream_id": prerequisite["id"], "milestone": "report"}],
             ))["id"]
-            self.ids["throttled"] = [self.seed_item(db, Intake(
+            self.ids["throttled"] = [self.seed_item(db, intake(
                 repository_id="throttle", goal=f"Throttled provider call {index}", target="report",
             ))["id"] for index in range(config.throttled)]
-            self.ids["interrupted"] = self.seed_item(db, Intake(
+            self.ids["interrupted"] = self.seed_item(db, intake(
                 repository_id="interrupt", goal="Worker interrupted in review", target="report",
             ))["id"]
         with connect(self.path, mode="ro") as db:
@@ -287,23 +293,23 @@ class Probe:
         """Bulk workload rows only; real transitions run through the Go server."""
         item, execution = uuid4().hex, uuid4().hex
         stamp = datetime.now(UTC).isoformat(timespec="microseconds")
-        request = payload.model_dump(mode="json", exclude={"dependencies"})
+        request = {key: value for key, value in payload.items() if key != "dependencies"}
         state = {"target": "report", "stage": "report_drafting", "status": "queued",
                  "final_output": None, "publication_mode": "ready"}
         data = json.dumps(state)
         db.execute("INSERT INTO work_items VALUES (?, ?, ?, ?)",
-                   (item, payload.repository_id, json.dumps(request), stamp))
+                   (item, payload["repository_id"], json.dumps(request), stamp))
         db.execute("""INSERT INTO executions
             (id, item_id, version, state_json, created_at, updated_at,
              queue_repository, queue_priority, ready_since, dependency_wait_json)
             VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?)""",
-                   (execution, item, data, stamp, stamp, payload.repository_id,
-                    PRIORITY_NAMES.index(payload.priority), int(time.time() * 1000),
-                    "[]" if payload.dependencies else None))
+                   (execution, item, data, stamp, stamp, payload["repository_id"],
+                    PRIORITY_NAMES.index(payload["priority"]), int(time.time() * 1000),
+                    "[]" if payload["dependencies"] else None))
         db.execute("INSERT INTO transition_history VALUES (?, 1, NULL, 'intake', '{}', ?, ?)",
                    (execution, data, stamp))
         db.executemany("INSERT INTO work_dependencies VALUES (?, ?, ?)",
-                       [(item, link.upstream_id, link.milestone) for link in payload.dependencies])
+                       [(item, link["upstream_id"], link["milestone"]) for link in payload["dependencies"]])
         return {"id": item, "execution": {"id": execution}}
 
     def captain_names(self):

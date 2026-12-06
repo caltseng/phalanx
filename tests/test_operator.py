@@ -1,12 +1,36 @@
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 import json
 import unittest
 from urllib.request import Request, urlopen
 
 from phalanx.display_text import short_title
-from phalanx.transitions import Stage, Status, Target, item_branch
+from phalanx.transitions import item_branch
 
 from test_bootstrap import OWNER, RUNNER, SharedServerFixture, connect, write_transaction
+
+
+class Stage(StrEnum):
+    DEVELOPMENT = "development"
+    SELF_REVIEW = "self_review"
+    REPORT_DRAFTING = "report_drafting"
+    REPORT_REVIEW = "report_review"
+    PUBLICATION = "publication"
+    DELIVERY = "delivery"
+
+
+class Status(StrEnum):
+    RUNNING = "running"
+    WAITING_FOR_INPUT = "waiting_for_input"
+    WAITING_FOR_EXTERNAL = "waiting_for_external"
+    COMPLETED = "completed"
+    CANCELLED = "cancelled"
+
+
+class Target(StrEnum):
+    REPORT = "report"
+    READY = "ready_for_check_in"
+    MERGED = "checked_in"
 
 
 BOARD = "/v1/operator/executions"

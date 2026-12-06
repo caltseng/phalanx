@@ -24,7 +24,7 @@ from .work_cli import CREDENTIAL
 from .git import run_git
 from .json_utils import print_json, write_json as _write_credential
 from .muster import direct_config
-from .pr_models import github_repository
+from .github import github_repository
 from .workspaces import WorkspaceError, WorkspaceManager, git, status as workspace_status
 from .display_text import reason_text, short_title
 from .session_links import session_reference

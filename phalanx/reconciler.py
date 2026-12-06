@@ -20,12 +20,11 @@ from urllib.parse import urlencode
 from .api_client import APIClient, APIError, quote_segment
 from .file_lock import try_file_lock
 from .git import run_git
-from .github import GitHubClient, GitHubError, github_repository, merge_method
+from .github import DEPLOYMENT_WINDOW, GitHubClient, GitHubError, github_repository, merge_method
 from .github_checks import collect_github_checks
 from .local_checks import CheckCommandError, run_check
 from .muster import direct_config
 from .json_utils import print_json
-from .pr_models import DEPLOYMENT_WINDOW
 from .priority import foreground_priority
 from .transitions import item_branch
 from .validation import Phase, PreOutcome

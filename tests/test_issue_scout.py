@@ -7,9 +7,8 @@ from unittest.mock import patch
 from urllib.request import Request, urlopen
 
 from phalanx.api_client import APIClient, APIError
-from phalanx.github import GitHubClient, HTTPResponse
+from phalanx.github import GitHubClient, HTTPResponse, github_issue_key
 from phalanx.issue_scout_client import scout
-from phalanx.pr_models import github_issue_key
 
 from test_bootstrap import OWNER, RUNNER, SharedServerFixture, connect, write_transaction
 
