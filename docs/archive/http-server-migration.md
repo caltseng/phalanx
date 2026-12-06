@@ -66,7 +66,7 @@ Read-only remote-main pinning changed no checkout. Evidence/test activity used t
 
 ### 2.3 Historical provenance relevant to the port
 
-The complete original pin/evidence table is retained in the [decision log's HTTP migration historical evidence](../decisions.md#http-migration-historical-evidence). Repository documentation keeps PR history in that historical log, not in operating/design guidance. This relocation preserves every original row and its attribution; it is not a new owner decision.
+The complete original pin/evidence table is retained in the [pre-trim decision log's HTTP migration historical evidence](https://github.com/caltseng/phalanx/blob/36de28ec60d69f4c9753ade9664ce97ce12e3ea7/docs/decisions.md#http-migration-historical-evidence). Repository documentation keeps PR history in Git history, not in operating/design guidance. This relocation preserves every original row and its attribution; it is not a new owner decision.
 
 These are local repository history pins, not deployment receipts or new permissions. Historical PH-19/PH-DS5 numbers and decision 87's unmatched claim mix are not a Go baseline. Measure an identical manifest and successful-claim mix before drawing a performance conclusion.
 

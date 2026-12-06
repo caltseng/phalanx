@@ -3,7 +3,7 @@
 The direct path delivers PRs and reports through native writers. The combined live pilot
 was accepted, but that acceptance does not certify every recovery drill or performance
 target. The concise historical record and source references are in
-[decisions](../decisions.md#direct-session-pilot-acceptance).
+[pre-trim decision log](https://github.com/caltseng/phalanx/blob/36de28ec60d69f4c9753ade9664ce97ce12e3ea7/docs/decisions.md#direct-session-pilot-acceptance).
 
 Future acceptance reports should distinguish independently read API/GitHub facts from
 coordinator-supplied evidence. Bind results to the tested item, execution, writer, exact
