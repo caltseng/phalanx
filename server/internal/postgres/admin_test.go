@@ -30,7 +30,7 @@ func TestConnectionSelection(t *testing.T) {
 	t.Setenv("PGPASSFILE", "must-not-read-this-file")
 	t.Setenv("PGSSLCERT", "must-not-read-this-file")
 	t.Setenv("PGSSLKEY", "must-not-read-this-file")
-	config, err := connectionConfig("postgres://explicit@127.0.0.1/fixture?sslmode=disable")
+	config, err := ConnectionConfig("postgres://explicit@127.0.0.1/fixture?sslmode=disable")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,11 +45,11 @@ func TestConnectionSelection(t *testing.T) {
 		"postgres://u@127.0.0.1/db?sslmode=disable&service=other",
 		"postgres://u@127.0.0.1/db?sslmode=disable&database=foreign",
 	} {
-		if _, err := connectionConfig(dsn); err == nil || strings.Contains(err.Error(), "secret") {
+		if _, err := ConnectionConfig(dsn); err == nil || strings.Contains(err.Error(), "secret") {
 			t.Errorf("unsafe selection accepted or disclosed: %q", dsn)
 		}
 		t.Setenv("PGSERVICE", "must-not-read-this-service")
-		if _, err := connectionConfig("postgres://u@127.0.0.1/db?sslmode=disable"); err == nil {
+		if _, err := ConnectionConfig("postgres://u@127.0.0.1/db?sslmode=disable"); err == nil {
 			t.Fatal("ambient service selection not refused")
 		}
 	}
@@ -276,7 +276,7 @@ func TestPostgresConnectionLossRollsBackMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if err := lock(context.Background(), tx, true); err != nil {
+	if err := LockSchema(context.Background(), tx, true); err != nil {
 		t.Fatal(err)
 	}
 	var pid int

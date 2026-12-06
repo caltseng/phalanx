@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/caltseng/phalanx/server/internal/postgres"
+	"github.com/caltseng/phalanx/server/internal/postgres/pgadmin"
 	"github.com/caltseng/phalanx/server/internal/sqlite"
 )
 
@@ -55,16 +56,19 @@ func run(ctx context.Context, args []string, getenv func(string) string, output 
 	var result any
 	switch operation {
 	case "import-sqlite":
-		result, err = postgres.ImportSQLite(ctx, db, args[1], revision)
+		result, err = pgadmin.ImportSQLite(ctx, db, args[1], revision)
 	case "backup":
-		result, err = postgres.Backup(ctx, db, getenv("PHALANX_POSTGRES_DSN"), args[1], getenv("PHALANX_PG_BIN"), revision)
+		result, err = pgadmin.Backup(ctx, db, getenv("PHALANX_POSTGRES_DSN"), args[1], getenv("PHALANX_PG_BIN"), revision)
 	case "restore":
-		result, err = postgres.Restore(ctx, db, getenv("PHALANX_POSTGRES_DSN"), args[1], getenv("PHALANX_PG_BIN"))
+		result, err = pgadmin.Restore(ctx, db, getenv("PHALANX_POSTGRES_DSN"), args[1], getenv("PHALANX_PG_BIN"))
 	default:
-		result, err = postgres.Admin(ctx, db, operation)
+		var version postgres.Version
+		version, err = postgres.Admin(ctx, db, operation)
+		version.SQLite = sqlite.SchemaVersion
+		result = version
 	}
 	if err != nil {
-		if manifest, ok := result.(postgres.Manifest); ok {
+		if manifest, ok := result.(pgadmin.Manifest); ok {
 			manifest.Verified = false
 			if encodeErr := json.NewEncoder(output).Encode(manifest); encodeErr != nil {
 				return errors.Join(err, errors.New("cannot emit failed import verification manifest"))
