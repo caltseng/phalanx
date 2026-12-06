@@ -233,9 +233,9 @@ checks and shared fixtures, use [Develop Phalanx](docs/development.md).
 - [Run your own Phalanx](docs/self-host.md): checklist of every per-owner value a new self-hoster supplies.
 - [Deployment tooling](docs/deployment.md): templates, service ownership and reviewed rollout.
 - [Windows API supervision](docs/windows-api-supervisor.md): opt-in foreground ownership, stop receipts and restartable generation records.
-- [Go server](server/README.md): server environment, local PostgreSQL runtime and contributor checks.
-- [PostgreSQL admin](server/internal/postgres/README.md): schema, roles, read-only backup role and SQLite import mapping.
-- [PostgreSQL containers](server/containers/README.md): disposable Compose workflow and container lifecycle.
+- [Go server](server/README.md): server environment, PostgreSQL runtime and contributor checks.
+- [PostgreSQL admin](server/internal/postgres/README.md): schema administration, roles, read-only backup role and SQLite import.
+- [PostgreSQL containers](server/containers/README.md): disposable Compose workflow and connection budget.
 - [Go server releases](docs/go-server-release.md): package verification, cutover and current-data rollback.
 - [Resume an existing install](docs/resume.md): restart order and existing-state recovery.
 - [Configuration](docs/configuration.md): environment, muster discovery, capacity and reconciler settings.

@@ -28,7 +28,7 @@ Secret Manager only. Commands are bash. Choose a commit on `main` as `<commit>` 
    `<admin-user>`. Then, as `<admin-user>` in SQL, run `CREATE ROLE <runtime-user> LOGIN
    PASSWORD '<generated>'` (not `gcloud sql users create`, which grants
    `cloudsqlsuperuser`), grant it `CONNECT` on the database and apply the
-   [runtime grants](../server/internal/postgres/README.md#schema-and-role-lock-contract).
+   [runtime grants](../server/internal/postgres/README.md#roles-and-grants).
 4. **Secrets.** Create Secret Manager secrets for `PHALANX_OWNER_TOKEN` and
    `PHALANX_RUNNER_TOKEN` (distinct, at least 32 URL-safe characters each), the optional
    non-owner probe credential, and `PHALANX_POSTGRES_DSN` for the runtime role over the
