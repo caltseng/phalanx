@@ -5,17 +5,22 @@ import json
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import Field, StringConstraints, TypeAdapter, ValidationError, field_validator, model_validator
+from pydantic import (BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError,
+                      field_validator, model_validator)
 
 from .local_checks import LocalCheck
-from .intake_models import Identifier, Payload
 from .json_utils import unique_object
 from .validation import CheckKind, PreCheck, RequiredCheck
 
+Identifier = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,100}$")]
 _IDENTIFIER = TypeAdapter(Identifier)
 _MAX_BYTES = 1024 * 1024
 _NAME = Annotated[str, StringConstraints(strict=True, min_length=1, max_length=255)]
 _ARGUMENT = Annotated[str, StringConstraints(strict=True, pattern=r"^[^\x00]*$")]
+
+
+class Payload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
 
 class ValidationPolicyError(ValueError):

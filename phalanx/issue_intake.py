@@ -2,10 +2,7 @@
 
 import os
 
-from .github import github_repository
-from .github import GitHubClient
-from .intake_models import Intake
-from .pr_models import github_issue_key
+from .github import GitHubClient, github_issue_key, github_repository
 
 
 def ingest_issue(api, repository_id, number, target, *, key=None, publication_mode="ready"):
@@ -25,20 +22,11 @@ def ingest_issue(api, repository_id, number, target, *, key=None, publication_mo
     github = GitHubClient(owner, name, token=token)
     issue = github.get_issue(number)
     goal = f"{issue.title}\n\nGitHub issue: {issue.url}\n\n{issue.body}".rstrip()
-    _check_size(goal)
     for comment in github.issue_comments(number):
         goal += f"\n\n## Comment by @{comment.author}\n{comment.url}\n\n{comment.body}"
-        _check_size(goal)
-    payload = Intake(repository_id=repository_id, goal=goal, target=target,
-                     context_links=[issue.url], publication_mode=publication_mode)
+    # The server owns intake limits: an oversized issue is rejected with HTTP 422 and creates no item.
+    payload = {"repository_id": repository_id, "goal": goal, "target": target,
+               "context_links": [issue.url], "publication_mode": publication_mode}
     # Keep issue edits from silently creating another item after an uncertain POST.
     key = key or github_issue_key(repository_id, repository, number)
-    return api("/v1/items", key=key, body=payload.model_dump(mode="json"))
-
-
-def _check_size(goal):
-    if len(goal) > 16000:
-        raise ValueError(
-            "Issue and comments exceed the 16000-character intake limit; "
-            "file a scoped summary with intake instead. No work item was created."
-        )
+    return api("/v1/items", key=key, body=payload)

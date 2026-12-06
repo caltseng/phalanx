@@ -5,6 +5,8 @@ import json
 import re
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
+from datetime import timedelta
+from hashlib import sha256
 from time import time
 from typing import Any
 from urllib.error import HTTPError
@@ -12,10 +14,25 @@ from urllib.parse import urlencode, urljoin, urlsplit
 from urllib.request import Request, build_opener
 
 from .api_client import NoRedirect, quote_segment
-from .pr_models import github_repository
 
 _SHA = re.compile(r"[0-9a-fA-F]{40}")
 _NEXT_LINK = re.compile(r'<([^>]+)>\s*;\s*rel="next"')
+# Reconciler observation window for post-merge deployments.
+DEPLOYMENT_WINDOW = timedelta(hours=24)
+GITHUB_REMOTE = re.compile(
+    r"(?:https://github\.com/|ssh://git@github\.com/|git@github\.com:)"
+    r"([a-z0-9_.-]+/[a-z0-9_.-]+?)(?:\.git)?/?", re.IGNORECASE | re.ASCII,
+)
+
+
+def github_repository(remote, *, lowercase=True):
+    match = GITHUB_REMOTE.fullmatch(remote)
+    return (match[1].lower() if lowercase else match[1]) if match else None
+
+
+def github_issue_key(repository_id, repository, number):
+    identity = f"{repository_id}:{repository}:{number}"
+    return f"github-issue:{sha256(identity.encode()).hexdigest()}"
 
 
 class GitHubError(Exception):
@@ -299,7 +316,6 @@ class GitHubClient:
                     or row["html_url"].casefold() != self._issue_web_url(row["number"]).casefold()
                     or row["state"] not in ("open", "closed")
                     or not isinstance(row["title"], str) or not row["title"].strip()
-                    or len(row["title"]) > 16000
                     or row["body"] is not None and not isinstance(row["body"], str)
                     or len(row["body"] or "") > 1000000
                     or login is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,92}(?:\[bot\])?", login)

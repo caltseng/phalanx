@@ -192,7 +192,7 @@ class IssueIntakeTest(SharedServerFixture, unittest.TestCase):
             self.ingest()
         del self.issue["pull_request"]
         self.comments[1]["body"] = "x" * 16000
-        with self.assertRaisesRegex(ValueError, "16000-character"):
+        with self.assertRaisesRegex(ValueError, "HTTP 422"):
             self.ingest()
         self.comments[1]["body"] = "Follow-up context"
         with patch.object(self, "github_request", side_effect=[
@@ -213,6 +213,6 @@ class IssueIntakeTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual(len(item["goal"]), 16000)
         self.assertTrue(item["goal"].endswith(self.issue["body"]))
         self.issue["body"] += "x"
-        with self.assertRaisesRegex(ValueError, "16000-character"):
+        with self.assertRaisesRegex(ValueError, "HTTP 422"):
             self.ingest()
         self.assertEqual(self.item_count(), 1)

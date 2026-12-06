@@ -15,6 +15,10 @@ from timing import WAIT_SECONDS
 
 LEASE = "x" * 32
 REMOTE = "https://github.com/example/project.git"
+# The Go server's canonical intake defaults, as fingerprinted in request receipts.
+INTAKE_DEFAULTS = {"target": "checked_in", "context_links": [], "acceptance_criteria": [],
+                   "target_branch": None, "priority": "normal", "label": None, "dependencies": [],
+                   "publication_mode": "ready"}
 
 
 class IntakeTest(SharedServerFixture, unittest.TestCase):
@@ -193,8 +197,7 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
 
     def test_receipt_fingerprints_the_complete_validated_intake(self):
         item, body, _, _ = self.create(target="ready_for_check_in")
-        from phalanx.intake_models import Intake
-        expected = Intake(**body).model_dump(mode="json")
+        expected = {**INTAKE_DEFAULTS, **body}
         with connect(self.path, mode="ro") as db:
             stored, = db.execute("SELECT request_digest FROM request_receipts WHERE idempotency_key='first'"
                                  ).fetchone()
@@ -204,10 +207,8 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual(self.submit("/v1/items", dict(body, publication_mode="draft"), key="first")[0], 409)
 
     def test_retired_null_and_exact_current_receipts_replay_without_rewriting_history(self):
-        from phalanx.intake_models import Intake
-
         item, body, _, _ = self.create()
-        canonical = Intake(**body).model_dump(mode="json")
+        canonical = {**INTAKE_DEFAULTS, **body}
         response_json = encode(item)
         for previous in (canonical, {**canonical, "runner_affinity": None}):
             with self.subTest(previous=previous):
@@ -225,10 +226,8 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
                     self.assertEqual(db.execute("SELECT count(*) FROM work_items").fetchone()[0], 1)
 
     def test_unproven_legacy_receipts_and_invalid_payloads_stay_rejected(self):
-        from phalanx.intake_models import Intake
-
         item, body, _, _ = self.create()
-        canonical = Intake(**body).model_dump(mode="json")
+        canonical = {**INTAKE_DEFAULTS, **body}
         for previous in (
             {**canonical, "runner_affinity": "different-runner"},
             {**canonical, "unknown": None},

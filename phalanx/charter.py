@@ -12,7 +12,6 @@ import tomllib
 
 from .api_client import quote_segment as _q
 from .git import run_git
-from .intake_models import Intake
 from .session_links import session_reference
 
 CHARTER_LISTS = ("repositories", "allowed_actions", "escalate", "stop_when")
@@ -134,9 +133,15 @@ def delegated_intake(api, owner_api, config, charter, captain_id, source, reques
         raise ShiftError("No owner intake delegation for this native source; owner must establish its scope")
     if not request_id.strip():
         raise ShiftError("A stable source request ID is required")
-    body = Intake.model_validate(payload).model_dump(mode="json")
-    repository = body["repository_id"]
-    mapping = config["repositories"].get(repository, {})
+    if not isinstance(payload, dict):
+        raise ShiftError("Delegated intake payload must be a JSON object")
+    # Only scope fields need defaults here; the server validates and normalizes the rest.
+    body = {"target": "checked_in", "publication_mode": "ready", "target_branch": None, **payload}
+    if not isinstance(body.get("context_links", []), list):
+        raise ShiftError("Delegated intake context_links must be a list")
+    body["context_links"] = list(body.get("context_links", []))
+    repository = body.get("repository_id")
+    mapping = config["repositories"].get(repository, {}) if isinstance(repository, str) else {}
     branch = body["target_branch"] or mapping.get("base_branch")
     if (repository not in charter["repositories"] or repository not in delegation["repositories"]
             or body["target"] not in delegation["targets"]
@@ -153,8 +158,8 @@ def delegated_intake(api, owner_api, config, charter, captain_id, source, reques
     if existing_item:
         item = owner_api(f"/v1/items/{_q(existing_item)}")
         state = item["execution"]["state"]
-        if (item["repository_id"] != repository or item["goal"] != body["goal"]
-                or item["acceptance_criteria"] != body["acceptance_criteria"]
+        if (item["repository_id"] != repository or item["goal"] != body.get("goal")
+                or item["acceptance_criteria"] != body.get("acceptance_criteria", [])
                 or state["target"] != body["target"]
                 or state["publication_mode"] != body["publication_mode"]
                 or (item["target_branch"] or mapping.get("base_branch")) != branch):

@@ -1,41 +1,7 @@
-"""Client-facing lifecycle vocabulary; decisions belong to the Go server."""
+"""Client-side revision and branch helpers; lifecycle vocabulary and decisions belong to the Go server."""
 
 from dataclasses import dataclass
-from enum import StrEnum
 import hashlib
-
-
-class Stage(StrEnum):
-    DEVELOPMENT = "development"
-    SELF_REVIEW = "self_review"
-    REPORT_DRAFTING = "report_drafting"
-    REPORT_REVIEW = "report_review"
-    REPORT_STORAGE = "report_storage"
-    # A writer publishes the chosen PR mode after self-review, then the server follows
-    # the reconciler's GitHub observations to delivery.
-    PUBLICATION = "publication"
-    DELIVERY = "delivery"
-
-
-class Status(StrEnum):
-    QUEUED = "queued"
-    RUNNING = "running"
-    WAITING_FOR_INPUT = "waiting_for_input"
-    WAITING_FOR_EXTERNAL = "waiting_for_external"
-    COMPLETED = "completed"
-    FAILED = "failed"
-    CANCELLED = "cancelled"
-
-
-class Target(StrEnum):
-    REPORT = "report"
-    READY = "ready_for_check_in"
-    MERGED = "checked_in"
-
-
-class PublicationMode(StrEnum):
-    READY = "ready"
-    DRAFT = "draft"
 
 
 @dataclass(frozen=True)
