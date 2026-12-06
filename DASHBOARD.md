@@ -214,7 +214,7 @@ Building, Delivering and Total usage and saves one Building <= Total pair.
 
 ## Design questions
 
-Hosting/domain belongs to PH-20. Notification channel selection remains open.
+Notification channel selection remains open.
 Select one channel per user whose messages deep-link to the affected item.
 Captain decisions stay in [decisions.md](docs/decisions.md) until D3 makes reviewable API
 records useful. Default-branch CI must be observed locally, never inferred or fetched with

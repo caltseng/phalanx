@@ -19,9 +19,8 @@ explicitly selected, a dedicated PostgreSQL 17 database
 backends share one typed storage boundary and Go state machine; PostgreSQL adds
 typed queries, a bounded database-serialized transaction engine and an opt-in
 container listener with bounded shutdown
-([container workflow](../server/containers/README.md)). Python offline admin
-delegates PostgreSQL initialize, SQLite import and backup/restore to a verified
-native binary on the server host, never to runners
+([container workflow](../server/containers/README.md)). Python offline admin is
+SQLite-only; PostgreSQL administration uses `phalanx-postgres` directly
 ([recovery](recovery.md#local-postgresql-offline-recovery)). The
 [local acceptance record](pilots/postgresql-local.md) covers integrated clients,
 two-process concurrency, import and current-state recovery. SQLite ownership
@@ -94,7 +93,7 @@ flowchart LR
     Reconciler["Independent reconcile process"] -->|Read PR, checks, feedback and merge facts| GH
     Reconciler -->|Read mapped checkout; serial trusted checks| Scratch["Private reconciler scratch worktree"]
     Reconciler -->|Runner bearer: observations, local-check facts, heartbeat| API
-    API["HTTP API: server-owned transitions"] --> DB[("Server store: SQLite default / explicit local PostgreSQL")]
+    API["HTTP API: server-owned transitions"] --> DB[("Server store: SQLite (local default) or PostgreSQL (Cloud SQL in production)")]
 ```
 
 The arrows name the initiating caller, not an API push channel. Scribe polls the API;
@@ -137,7 +136,7 @@ of current registry projections, so cleanup never waives or invents handoff comp
 Flags share one request-local live-Captain snapshot with pickup and hold decisions;
 native-session archive membership and latest overdue-work actions are also read in batches.
 
-Execution clients never open the queue database. `server initialize`, `server backup` and `server restore`
+Execution clients never open the queue database. SQLite `server initialize`, `server backup` and `server restore`
 are explicit **server-host-only administration**, not an alternative client state path.
 The API and reconciler reuse the storage-free [own-process priority helper](../phalanx/priority.py);
 the reconciler never imports server-host administration or queue storage for scheduling.
@@ -328,10 +327,10 @@ installation, complete schema rehearsal and retained-instruction adoption remain
 ```mermaid
 flowchart TB
     accTitle: API service and execution-host deployment boundaries
-    accDescr: The API service owns persistent SQLite and server administration. The execution host owns native sessions, item worktrees, private credentials and reconciler scratch checks. Clients use authenticated API requests.
+    accDescr: The API service owns its SQLite or PostgreSQL store and server administration. The execution host owns native sessions, item worktrees, private credentials and reconciler scratch checks. Clients use authenticated API requests.
     subgraph Service["API service host"]
         Supervisor["One operator-owned supervisor"] --> Server["One API process plus Scribe assets"]
-        Server --> Store[("Persistent SQLite")]
+        Server --> Store[("SQLite or PostgreSQL")]
         Admin["Server-host backup / restore"] --> Store
     end
     subgraph Host["Execution host"]
@@ -348,11 +347,10 @@ flowchart TB
     Browser["Scribe browser / owner CLI"] -->|HTTP locally; HTTPS when hosted| Server
 ```
 
-These are ownership boundaries, not a claim that multiple hosts are deployed.
-Local first means API and execution host may be the same machine. The API does not
-need checkout mappings or GitHub credentials. Hosting requires HTTPS, persistent
-storage, authentication and backups; multi-user tenancy and multi-device handoff
-remain separate work.
+These are ownership boundaries. Production runs the API on Cloud Run with Cloud SQL
+PostgreSQL; a local API and execution host may be the same machine. The API does not
+need checkout mappings or GitHub credentials. Multi-user tenancy and multi-device
+handoff remain separate work.
 
 [Deployment tooling](deployment.md) provides foreground service entrypoints and a
 database-adjacent OS lock owned by the Go child for `deploy run server`.
