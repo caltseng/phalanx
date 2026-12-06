@@ -280,8 +280,7 @@ SQLite; do not invent destructive maintenance SQL.
 
 `import-sqlite` accepts exactly two source DDL identities: canonical schema26
 and the documented retained-26 variant (identity
-`e328848b472db4bd7c9122e9148dac15d99b2be101e2dc90378d71a3d90b1f6f`; see
-[Go server compatibility](../../../docs/archive/go-server-compatibility.md)).
+`e328848b472db4bd7c9122e9148dac15d99b2be101e2dc90378d71a3d90b1f6f`).
 Retained-26 adds `executions.queue_affinity` and
 `dispatch_settings.aging_seconds`, includes `queue_affinity` in the
 `queue_heads`/`queue_stage_heads` keys, adds index `github_observations_latest`,

@@ -245,7 +245,7 @@ checks and shared fixtures, use [Develop Phalanx](docs/development.md).
 - [Writer operations](docs/writer-operations.md): publication, validation flags and delivery.
 - [Recovery](docs/recovery.md): writer replacement, troubleshooting, SQLite/PostgreSQL backup and restore, and SQLite import.
 - [Architecture](docs/architecture.md): implementation map and ownership diagrams.
-- [HTTP runtime decision](docs/python-server-deprecation.md): supported components and archived migration history.
+- [HTTP runtime decision](docs/python-server-deprecation.md): supported components and rollback.
 - [API reference](docs/api.md): roles, idempotency and fencing; routes are in the served OpenAPI spec.
 - [Develop Phalanx](docs/development.md): tests, CI, fixtures and transactions.
 - [Validation policy](docs/validation-policy.md): trusted local checks and required GitHub checks.
@@ -255,7 +255,5 @@ checks and shared fixtures, use [Develop Phalanx](docs/development.md).
 
 Design references: [spec](SPEC.md), [state machine](STATE_MACHINE.md),
 [roadmap](ROADMAP.md) and [implementation plan](IMPLEMENTATION_PLAN.md).
-Historical [pilot reports](docs/pilots/), the [HTTP migration archive](docs/archive/README.md)
-and the finished [PostgreSQL conversion plan](docs/archive/postgresql-conversion.md)
-are evidence, not current setup instructions. Open [state-machine.html](state-machine.html)
+Historical [pilot reports](docs/pilots/) are evidence, not current setup instructions. Open [state-machine.html](state-machine.html)
 locally for the hand-maintained lifecycle diagram.

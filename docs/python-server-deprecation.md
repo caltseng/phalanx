@@ -17,5 +17,4 @@ Use the [server guide](../server/README.md) for operation and the
 and rollback to a verified previous Go package on compatible current data.
 Source integration does not prove live adoption.
 
-Migration proposals, parity findings, deprecation details and the old Python
-pilot are [archived history](archive/README.md), not current operating instructions.
+Migration proposals, parity findings and the old Python pilot are in Git history.

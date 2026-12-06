@@ -67,8 +67,7 @@ environments before a live muster; never substitute another checkout's environme
 ### Local PostgreSQL backend (done)
 
 Explicit local PostgreSQL 17 beside default SQLite is delivered and accepted
-([decision 99](docs/decisions.md)); the finished conversion plan and its intake
-manifest are [archived](docs/archive/README.md). Operator steps live in
+([decision 99](docs/decisions.md)); the finished conversion plan is in Git history. Operator steps live in
 [configuration](docs/configuration.md#local-storage-modes) and
 [recovery](docs/recovery.md#local-postgresql-offline-recovery). Production cut over
 to Cloud Run + Cloud SQL PostgreSQL on 2026-12-03 ([deployment](docs/deployment.md)).
@@ -81,7 +80,7 @@ retired relay/slot/journal terminology.
 
 | Item | Dependency / ordering | Deliverable and acceptance |
 | --- | --- | --- |
-| **PH-26 Raise local write throughput** | Stage 2 measurement report; simple code optional, not a v1-polish gate | Measure against the original 100 ms claim/renewal p95 and 120 s drain of 10,000 due rechecks. Preserve the historical misses and approved timing exceptions in [decisions](docs/decisions.md#ordinary-performance-case-closeout-decision-94) and [the envelope report](docs/pilots/local-operating-envelope.md#findings). Try bounded batching before considering WAL; WAL requires its reset check. Rerun `tests/envelope_probe.py` before/after on matched workload/environment, retaining test IDs, run windows, faults, fairness, recovery and integrity evidence. Report remaining numeric misses and an accountable next action; merge is not proof a target passed. |
+| **PH-26 Raise local write throughput** | Stage 2 measurement report; simple code optional, not a v1-polish gate | Measure against the original 100 ms claim/renewal p95 and 120 s drain of 10,000 due rechecks. Preserve the historical misses and approved timing exceptions in [decisions](docs/decisions.md#ordinary-performance-case-closeout-decision-94) and the Python-era envelope pilot in Git history. Try bounded batching before considering WAL; WAL requires its reset check. Rerun `tests/envelope_probe.py` before/after on matched workload/environment, retaining test IDs, run windows, faults, fairness, recovery and integrity evidence. Report remaining numeric misses and an accountable next action; merge is not proof a target passed. |
 | **PH-29 Build the dashboard (D1)** | Local parts during stage 2 | Remaining PH-29d acceptance report seeds Phalanx's own PR history and the large synthetic store, measures performance/accessibility, verifies links/reasons and obtains owner/designated-reviewer phone/laptop visual acceptance under [DASHBOARD.md](DASHBOARD.md#phases). Groups and remaining lifecycle/evidence detail are design scope, not accepted implementation by implication. The compact-header source contract is not proof of live adoption or overall D1 acceptance. Scope the board to workspaces when PH-28 lands. |
 | **PH-20 Finish hosted acceptance** | After stage 2 | The API and Scribe already run on Cloud Run + Cloud SQL. Remaining: validate Cloud SQL backup and restore (Cloud SQL backups or `phalanx-postgres`), then repeat the v1 muster with local direct clients pointed at the hosted URL. Keep trusted-local board mode off; test that hosted deployments reject tokenless `/operator/api/` writes. |
 | **PH-21 Add phone intake** | PH-20 | Verify the supported ChatGPT integration and authorization; file an item by phone and return its durable link. |
