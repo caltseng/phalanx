@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 
 	"github.com/caltseng/phalanx/server/internal/testdb"
@@ -22,9 +23,9 @@ func BenchmarkStore(b *testing.B) {
 		}
 	})
 	ctx := context.Background()
-	read := func(tx *Tx) error {
+	read := func(txCtx context.Context, conn *sql.Conn) error {
 		var count int
-		return tx.conn.QueryRowContext(tx.ctx, "SELECT count(*) FROM repositories").Scan(&count)
+		return conn.QueryRowContext(txCtx, "SELECT count(*) FROM repositories").Scan(&count)
 	}
 	for _, workload := range []struct {
 		name string
@@ -33,8 +34,8 @@ func BenchmarkStore(b *testing.B) {
 		{"Health", func() error { return store.Health(ctx) }},
 		{"Read", func() error { return store.readTransaction(ctx, read) }},
 		{"Write", func() error {
-			return store.writeTransaction(ctx, func(tx *Tx) error {
-				_, err := tx.conn.ExecContext(tx.ctx, "UPDATE dispatch_settings SET paused = paused")
+			return store.writeTransaction(ctx, func(txCtx context.Context, conn *sql.Conn) error {
+				_, err := conn.ExecContext(txCtx, "UPDATE dispatch_settings SET paused = paused")
 				return err
 			})
 		}},

@@ -1,7 +1,6 @@
 package sqlstore
 
 import (
-	"encoding/json"
 	"errors"
 	"math"
 	"strconv"
@@ -105,27 +104,17 @@ func (tx *Tx) operatorRows(query string, values []any) ([]storage.OperatorRow, e
 	return result, rows.Err()
 }
 
-func sqlCursor(value any) any {
-	if number, ok := value.(json.Number); ok {
-		integer, err := number.Int64()
-		if err == nil {
-			return integer
-		}
-	}
-	return value
-}
-
-func (tx *Tx) openBucket(selectSQL string, rank int64, after, through []any, where string, parameters []any, limit int) (string, []any) {
+func (tx *Tx) openBucket(selectSQL string, rank int64, after, through *storage.OperatorCursor, where string, parameters []any, limit int) (string, []any) {
 	query := selectSQL + " WHERE execution.status NOT IN " + tx.terminalStatuses() +
 		` AND(CASE execution.status WHEN ` + tx.text("waiting_for_input") + ` THEN 0 ELSE 1 END)=?`
 	values := []any{rank}
-	if after != nil && sqlCursor(after[0]) == rank {
+	if after != nil && cursorRank(after, -1) == rank {
 		query += " AND(execution.created_at,execution.id)>(?,?)"
-		values = append(values, after[1], after[2])
+		values = append(values, after.Stamp, after.ID)
 	}
-	if through != nil && sqlCursor(through[0]) == rank {
+	if through != nil && cursorRank(through, -1) == rank {
 		query += " AND(execution.created_at,execution.id)<=(?,?)"
-		values = append(values, through[1], through[2])
+		values = append(values, through.Stamp, through.ID)
 	}
 	query += where + " ORDER BY execution.created_at,execution.id LIMIT ?"
 	values = append(values, parameters...)
@@ -133,14 +122,14 @@ func (tx *Tx) openBucket(selectSQL string, rank int64, after, through []any, whe
 	return query, values
 }
 
-func cursorRank(key []any, fallback int64) int64 {
-	if key == nil {
+func cursorRank(key *storage.OperatorCursor, fallback int64) int64 {
+	if key == nil || key.Rank == nil {
 		return fallback
 	}
-	return sqlCursor(key[0]).(int64)
+	return *key.Rank
 }
 
-func (tx *Tx) OperatorOpenPage(after, through []any, size int, filter storage.OperatorFilter) ([]storage.OperatorRow, error) {
+func (tx *Tx) OperatorOpenPage(after, through *storage.OperatorCursor, size int, filter storage.OperatorFilter) ([]storage.OperatorRow, error) {
 	where, parameters := tx.operatorFilterSQL(filter)
 
 	result := []storage.OperatorRow{}
@@ -161,12 +150,12 @@ func (tx *Tx) OperatorOpenPage(after, through []any, size int, filter storage.Op
 	return result, nil
 }
 
-func (tx *Tx) OperatorOpenCandidates(after []any, size int) ([][]any, error) {
-	result := [][]any{}
+func (tx *Tx) OperatorOpenCandidates(after *storage.OperatorCursor, size int) ([]storage.OperatorCursor, error) {
+	result := []storage.OperatorCursor{}
 	for rank := cursorRank(after, 0); rank < 2; rank++ {
 		query, values := tx.openBucket("SELECT execution.created_at,execution.id FROM executions execution",
 			rank, after, nil, "", nil, size-len(result))
-		bucket, err := tx.operatorCandidates(query, values, rank)
+		bucket, err := tx.operatorCandidates(query, values, &rank)
 		if err != nil {
 			return nil, err
 		}
@@ -178,18 +167,18 @@ func (tx *Tx) OperatorOpenCandidates(after []any, size int) ([][]any, error) {
 	return result, nil
 }
 
-func (tx *Tx) OperatorClosedPage(after, through []any, size int, filter storage.OperatorFilter) ([]storage.OperatorRow, error) {
+func (tx *Tx) OperatorClosedPage(after, through *storage.OperatorCursor, size int, filter storage.OperatorFilter) ([]storage.OperatorRow, error) {
 	where, parameters := tx.operatorFilterSQL(filter)
 
 	query := tx.operatorSummary() + " WHERE execution.status IN " + tx.terminalStatuses()
 	values := []any{}
 	if after != nil {
 		query += " AND(execution.updated_at,execution.id)<(?,?)"
-		values = append(values, after...)
+		values = append(values, after.Stamp, after.ID)
 	}
 	if through != nil {
 		query += " AND(execution.updated_at,execution.id)>=(?,?)"
-		values = append(values, through...)
+		values = append(values, through.Stamp, through.ID)
 	}
 	query += where + " ORDER BY execution.updated_at DESC,execution.id DESC LIMIT ?"
 	values = append(values, parameters...)
@@ -197,12 +186,12 @@ func (tx *Tx) OperatorClosedPage(after, through []any, size int, filter storage.
 	return tx.operatorRows(query, values)
 }
 
-func (tx *Tx) OperatorClosedCandidates(after []any, floor *string, size int) ([][]any, error) {
+func (tx *Tx) OperatorClosedCandidates(after *storage.OperatorCursor, floor *string, size int) ([]storage.OperatorCursor, error) {
 	query := "SELECT execution.updated_at,execution.id FROM executions execution WHERE status IN " + tx.terminalStatuses()
 	values := []any{}
 	if after != nil {
 		query += " AND(execution.updated_at,execution.id)<(?,?)"
-		values = append(values, after...)
+		values = append(values, after.Stamp, after.ID)
 	}
 	if floor != nil {
 		query += " AND execution.updated_at>?"
@@ -210,23 +199,22 @@ func (tx *Tx) OperatorClosedCandidates(after []any, floor *string, size int) ([]
 	}
 	query += " ORDER BY execution.updated_at DESC,execution.id DESC LIMIT ?"
 	values = append(values, size)
-	return tx.operatorCandidates(query, values)
+	return tx.operatorCandidates(query, values, nil)
 }
 
-func (tx *Tx) operatorCandidates(query string, values []any, prefix ...any) ([][]any, error) {
+func (tx *Tx) operatorCandidates(query string, values []any, rank *int64) ([]storage.OperatorCursor, error) {
 	rows, err := tx.conn.QueryContext(tx.ctx, query, values...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	result := [][]any{}
+	result := []storage.OperatorCursor{}
 	for rows.Next() {
-		var stamp, id string
-		if err := rows.Scan(&stamp, &id); err != nil {
+		key := storage.OperatorCursor{Rank: rank}
+		if err := rows.Scan(&key.Stamp, &key.ID); err != nil {
 			return nil, err
 		}
-		key := append([]any{}, prefix...)
-		result = append(result, append(key, stamp, id))
+		result = append(result, key)
 	}
 	return result, rows.Err()
 }
@@ -246,12 +234,12 @@ func (tx *Tx) OperatorGroupExists(label string) (bool, error) {
 	return exists, err
 }
 
-func (tx *Tx) OperatorGroup(label string, after []any, limit int) ([]storage.OperatorRow, error) {
+func (tx *Tx) OperatorGroup(label string, after *storage.OperatorCursor, limit int) ([]storage.OperatorRow, error) {
 	query := "WITH group_page AS MATERIALIZED(SELECT item.id FROM work_items item WHERE item.label=?"
 	values := []any{label}
 	if after != nil {
 		query += " AND(item.created_at,item.id)>(?,?)"
-		values = append(values, after...)
+		values = append(values, after.Stamp, after.ID)
 	}
 	query += " ORDER BY item.created_at,item.id LIMIT ?) " + tx.operatorSummary() +
 		" WHERE item.id IN(SELECT id FROM group_page) AND NOT EXISTS(SELECT 1 FROM executions later WHERE later.previous_id=execution.id)" +
@@ -268,16 +256,15 @@ func (tx *Tx) OperatorBrief(itemID string) (*string, *string, error) {
 	return criteria, context, err
 }
 
-func (tx *Tx) OperatorDeadlines(nowMS int64, launchCutoff, closedCutoff string) ([]any, error) {
-	var retry, ready *int64
-	var launch, closed *string
+func (tx *Tx) OperatorDeadlines(nowMS int64, launchCutoff, closedCutoff string) (storage.OperatorDeadlines, error) {
+	var result storage.OperatorDeadlines
 	err := tx.conn.QueryRowContext(tx.ctx, `SELECT
 		(SELECT max(retry_at) FROM executions WHERE status NOT IN `+tx.terminalStatuses()+` AND retry_at<=?),
 		(SELECT max(ready_since) FROM executions WHERE status NOT IN `+tx.terminalStatuses()+` AND ready_since<=?),
 		(SELECT `+tx.aggregateText("max", "created_at")+` FROM writers WHERE ended_at IS NULL AND confirmed_at IS NULL AND created_at<=?),
 		(SELECT `+tx.aggregateText("max", "updated_at")+` FROM executions WHERE status IN `+tx.terminalStatuses()+` AND updated_at<?)`,
-		nowMS, nowMS, launchCutoff, closedCutoff).Scan(&retry, &ready, &launch, &closed)
-	return []any{retry, ready, launch, closed}, err
+		nowMS, nowMS, launchCutoff, closedCutoff).Scan(&result.Retry, &result.Ready, &result.Launch, &result.Closed)
+	return result, err
 }
 
 func (tx *Tx) OperatorChangeToken() (string, error) {
@@ -375,7 +362,7 @@ func (tx *Tx) OperatorQuestion(executionID string, version int64) (*string, erro
 	return question, err
 }
 
-func (tx *Tx) OperatorEvents(executionID string, after []any, limit int) ([]storage.OperatorEvent, error) {
+func (tx *Tx) OperatorEvents(executionID string, after *storage.OperatorEventCursor, limit int) ([]storage.OperatorEvent, error) {
 	query := `WITH events AS(
 		SELECT event.version,event.event,event.created_at,event.attempt_id,
 		` + tx.json("event.state_json", "stage") + ` AS stage,` + tx.json("event.state_json", "status") + ` AS status,
@@ -413,7 +400,7 @@ func (tx *Tx) OperatorEvents(executionID string, after []any, limit int) ([]stor
 	values := []any{executionID, executionID, executionID, executionID}
 	if after != nil {
 		query += " WHERE(events.version,events.created_at)<(?,?)"
-		values = append(values, sqlCursor(after[0]), after[1])
+		values = append(values, after.Version, after.Stamp)
 	}
 	query += " ORDER BY events.version DESC,events.created_at DESC,source,k1,k2,k3,ordinal LIMIT ?"
 	values = append(values, limit)
@@ -434,7 +421,7 @@ func (tx *Tx) OperatorEvents(executionID string, after []any, limit int) ([]stor
 	return result, rows.Err()
 }
 
-func (tx *Tx) MusterWriters() ([]map[string]any, error) {
+func (tx *Tx) MusterWriters() ([]storage.MusterWriter, error) {
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT writer.id,writer.item_id,writer.execution_id,writer.captain_id,
 		writer.state,writer.session_id,writer.session_url,writer.last_progress_at
 		FROM writers writer JOIN executions execution ON execution.id=writer.execution_id
@@ -444,15 +431,14 @@ func (tx *Tx) MusterWriters() ([]map[string]any, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	result := []map[string]any{}
+	result := []storage.MusterWriter{}
 	for rows.Next() {
-		var id, item, execution, captain, state string
-		var session, url, progress *string
-		if err := rows.Scan(&id, &item, &execution, &captain, &state, &session, &url, &progress); err != nil {
+		var row storage.MusterWriter
+		if err := rows.Scan(&row.ID, &row.ItemID, &row.ExecutionID, &row.CaptainID, &row.State,
+			&row.SessionID, &row.SessionURL, &row.LastProgressAt); err != nil {
 			return nil, err
 		}
-		result = append(result, map[string]any{"id": id, "item_id": item, "execution_id": execution, "captain_id": captain,
-			"state": state, "session_id": session, "session_url": url, "last_progress_at": progress})
+		result = append(result, row)
 	}
 	return result, rows.Err()
 }

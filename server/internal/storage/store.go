@@ -82,16 +82,16 @@ type Tx interface {
 	InsertReport(executionID, markdown string) error
 	AttemptCounts(executionID string) (string, error)
 	FinalizationSavepoint(perform func() error) error
-	OperatorOpenPage(after, through []any, size int, filter OperatorFilter) ([]OperatorRow, error)
-	OperatorOpenCandidates(after []any, size int) ([][]any, error)
-	OperatorClosedPage(after, through []any, size int, filter OperatorFilter) ([]OperatorRow, error)
-	OperatorClosedCandidates(after []any, floor *string, size int) ([][]any, error)
+	OperatorOpenPage(after, through *OperatorCursor, size int, filter OperatorFilter) ([]OperatorRow, error)
+	OperatorOpenCandidates(after *OperatorCursor, size int) ([]OperatorCursor, error)
+	OperatorClosedPage(after, through *OperatorCursor, size int, filter OperatorFilter) ([]OperatorRow, error)
+	OperatorClosedCandidates(after *OperatorCursor, floor *string, size int) ([]OperatorCursor, error)
 	OperatorCurrentItem(itemID string) (OperatorRow, error)
 	OperatorExecution(executionID string) (OperatorRow, error)
 	OperatorGroupExists(label string) (bool, error)
-	OperatorGroup(label string, after []any, limit int) ([]OperatorRow, error)
+	OperatorGroup(label string, after *OperatorCursor, limit int) ([]OperatorRow, error)
 	OperatorBrief(itemID string) (*string, *string, error)
-	OperatorDeadlines(nowMS int64, launchCutoff, closedCutoff string) ([]any, error)
+	OperatorDeadlines(nowMS int64, launchCutoff, closedCutoff string) (OperatorDeadlines, error)
 	OperatorChangeToken() (string, error)
 	OperatorOpenCounts() ([]OperatorOpenCount, error)
 	OperatorClosedCounts(cutoff string) (map[string]int64, error)
@@ -99,8 +99,8 @@ type Tx interface {
 	OperatorRelatives(executionID string) (*string, *string, error)
 	OperatorPrerequisites(executionID string) ([]OperatorPrerequisite, error)
 	OperatorQuestion(executionID string, version int64) (*string, error)
-	OperatorEvents(executionID string, after []any, limit int) ([]OperatorEvent, error)
-	MusterWriters() ([]map[string]any, error)
+	OperatorEvents(executionID string, after *OperatorEventCursor, limit int) ([]OperatorEvent, error)
+	MusterWriters() ([]MusterWriter, error)
 	LatestObservationTime(executionID string) (*string, error)
 	RecordObservation(executionID, url, head, digest string, version int64, stamp, payload string) (bool, error)
 	HasObservedHead(executionID, head string) (bool, error)
@@ -149,7 +149,7 @@ type Tx interface {
 	ScoutDueAt(due string) error
 	ScoutFailure(id, kind string, status *int64, retry string) error
 	ScoutDecision(repositoryID string, number int64, fingerprint, decision, now string) error
-	ScoutNeedsOwner(repositories string, limit int) ([]map[string]any, error)
+	ScoutNeedsOwner(repositories string, limit int) ([]ScoutNeed, error)
 	ReplaceLinks(itemID string, links []Link) error
 	SteerItem(itemID, request string, executionID string, version int64, state, now string, priority int) error
 	UsageRecord(writerID string) (*UsageRecord, error)

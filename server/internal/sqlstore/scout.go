@@ -196,7 +196,7 @@ func (tx *Tx) ScoutDecision(repositoryID string, number int64, fingerprint, deci
 	return err
 }
 
-func (tx *Tx) ScoutNeedsOwner(repositories string, limit int) ([]map[string]any, error) {
+func (tx *Tx) ScoutNeedsOwner(repositories string, limit int) ([]storage.ScoutNeed, error) {
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT repository_id,number,url,author_login,author_id,fingerprint,reason,
 		decision,decided_by,decided_at,observed_at,resume_trigger FROM issue_sources WHERE state=`+tx.text("needs_owner")+`
 		AND repository_id IN(`+tx.jsonStrings()+`) ORDER BY observed_at,repository_id,number LIMIT ?`,
@@ -205,19 +205,14 @@ func (tx *Tx) ScoutNeedsOwner(repositories string, limit int) ([]map[string]any,
 		return nil, err
 	}
 	defer rows.Close()
-	result := []map[string]any{}
+	result := []storage.ScoutNeed{}
 	for rows.Next() {
-		var repositoryID, url, fingerprint, reason, observed, trigger string
-		var number int64
-		var author, decision, decidedBy, decidedAt *string
-		var authorID *int64
-		if err := rows.Scan(&repositoryID, &number, &url, &author, &authorID, &fingerprint, &reason,
-			&decision, &decidedBy, &decidedAt, &observed, &trigger); err != nil {
+		var row storage.ScoutNeed
+		if err := rows.Scan(&row.RepositoryID, &row.Number, &row.URL, &row.AuthorLogin, &row.AuthorID, &row.Fingerprint,
+			&row.Reason, &row.Decision, &row.DecidedBy, &row.DecidedAt, &row.ObservedAt, &row.ResumeTrigger); err != nil {
 			return nil, err
 		}
-		result = append(result, map[string]any{"repository_id": repositoryID, "number": number, "url": url,
-			"author_login": author, "author_id": authorID, "fingerprint": fingerprint, "reason": reason, "decision": decision,
-			"decided_by": decidedBy, "decided_at": decidedAt, "observed_at": observed, "resume_trigger": trigger})
+		result = append(result, row)
 	}
 	return result, rows.Err()
 }
