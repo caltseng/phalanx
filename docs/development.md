@@ -247,7 +247,7 @@ request, including defaults and nulls; old-format keys can conflict after conver
 Reconcile any uncertain pre-cutover request against its stored response/current state
 before using a new key. There is no general old-digest fallback; intake alone accepts
 the exact current and historical default-null fingerprints defined in
-[SPEC.md](../SPEC.md#intake-receipt-fingerprints), without rewriting receipts.
+[the intake handler](../server/internal/application/application.go), without rewriting receipts.
 
 ## Queue storage
 

@@ -12,7 +12,7 @@ Phalanx owns items, attempts, questions, evidence, flags and observations. Nativ
 are the only execution path. Clients keep configuration, credentials, artifacts, worktrees
 and OS locks, not SQLite queues or publication journals.
 The [implementation map and diagrams](docs/architecture.md) trace current code ownership
-and deployment boundaries. The relay's removal did not remove the HTTP API or Scribe.
+and deployment boundaries.
 
 The HTTP runtime is the versioned Go server ([runtime decision](docs/python-server-deprecation.md),
 [package selection](docs/configuration.md#http-package-selection), [release](docs/go-server-release.md));
@@ -23,46 +23,12 @@ Operational policy lives in the [worker prompt](phalanx/prompts/worker.md) and
 [Captain prompt](phalanx/prompts/captain.md); this spec defines persisted contracts.
 For transport failures use the worker's [outage protocol](phalanx/prompts/worker.md#control-plane-outages).
 
-Owner-authorized removal of obsolete Captain registrations retains historical rows
-with an immutable removal receipt while excluding them from the registry and Scribe.
-It requires an ended registration, no open writers/intents, an unchanged heartbeat,
-and fresh exact-identity non-live evidence from the matching native runtime.
-For legacy bare UUID references, the existing owner attestation must positively
-identify the exact raw ID and a supported runtime in an archived/deleted native
-record; not-found alone cannot resolve a runtime. Resolution is receipt-only and
-never rewrites the original reference or other registration metadata.
-Stale, idle and unknown are not deleted. It never deletes native chats or cascades
-to work; see the [removal contract](docs/api.md#removing-obsolete-captain-registrations).
+Operational detail lives in its canonical home:
 
-Direct clients discover the existing muster via `--home`, `PHALANX_HOME`, then the single
-per-user `~/.phalanx/muster.json` locator. Discovery is read-only: never initialize or migrate
-state to repair discovery. Authenticated `muster status` reads identity, Captains, writers,
-reconciler freshness and pause. See [layout and precedence](docs/configuration.md#direct-muster-discovery-and-status).
-
-Separate, explicit `deploy init` writes credential-free new-install templates under
-`~/.phalanx_muster` by default, refusing an existing directory. Versioned foreground
-service entrypoints preserve explicitly configured existing paths and require an existing
-database unless new-database initialization is explicitly requested. Adoption never moves
-live state or restarts services; the service owner coordinates rollout after review.
-See [deployment tooling and migration](docs/deployment.md).
-Opt-in Windows API supervision retains the same logical task/foreground owner,
-contains a suspended root in a non-breakaway native Job before execution and
-stops only through the exact task instance and duplicated original kernel handles.
-Uninstrumented existing trees remain unsupported without a separately proven
-operator bootstrap boundary. Stop receipts require original-handle, full Job,
-listener and shared-lock exclusion; hard-stop caller outcomes remain transport-
-unknown until original-key/current-data reconciliation. Stop disables the exact
-owned task before stopping its instance so triggers cannot relaunch it, and leaves
-it disabled for the operator's explicit restart. No other task settings, service
-timeouts, new daemon or API route are implied; see the
-[explicit invocation and recovery contract](docs/windows-api-supervisor.md).
-On Windows the API and reconciler entrypoints normalize their own inherited Idle/BelowNormal CPU priority
-to Normal, preserving explicitly higher priorities; supervisor tasks should also use Normal.
-This prevents routine host load from starving API control and writer traffic without changing
-writer capacity, database semantics, other processes or scheduling on other platforms.
-Git commands complete within 60 seconds or raise an explicit caller-specific error, with
-bounded cleanup of their owned process tree. Failed/interrupted ref probes do not count as
-absent refs or refresh a reconciler observation; unrelated items continue through the pass.
+- [Removing obsolete Captain registrations](docs/api.md#removing-obsolete-captain-registrations)
+  and [direct muster discovery](docs/configuration.md#direct-muster-discovery-and-status).
+- [Deployment tooling and `deploy init`](docs/deployment.md), [Windows API supervision](docs/windows-api-supervisor.md),
+  [service scheduling and Git command bounds](docs/deployment.md#windows-critical-service-scheduling-under-host-load).
 
 ## Work items and repositories
 
@@ -72,8 +38,7 @@ absent refs or refresh a reconciler observation; unrelated items continue throug
 - Owners can set a short item display title independently of its immutable work scope.
   An append-only, revision-fenced title audit applies to running and completed work without
   changing execution versions, attempts, writers or outputs; clearing it restores the
-  goal-derived title. Scribe loads stored acceptance criteria and supporting context only
-  for authorized current-item/execution details, not each queue row.
+  goal-derived title.
 - A repository has a stable ID and expected remote. Local mappings verify the checkout and
   base before work. Repository instructions apply. Missing mappings or prepared checks
   environments are visible blockers, not permission to improvise another environment.
@@ -104,19 +69,11 @@ absent refs or refresh a reconciler observation; unrelated items continue throug
   immutable owner-authenticated snapshot. Stable per-repo issue idempotency prevents
   duplicate retry intake; edited snapshots conflict. Issue content cannot grant authority
   or edit config. This manual path remains distinct from optional periodic scouting.
-- Owner-configured periodic GitHub scouting persists enabled state, supported cadence,
-  explicit login **and numeric user ID**, repository scope, due time, pass/cursor, claims,
-  failures and source/decision evidence in the server store. One bounded page runs inside
-  the existing Captain wake, not a second scheduler or replacement Captain. The local
-  GitHub credential must verify both configured identity fields on each page. Only open
-  issues (not PRs) from that identity automatically enter ordinary owner intake; other
-  authors require Scribe **Needs you** approval or decline. Approval binds the content
-  fingerprint and a fresh observation; a message or approval receipt is not queued intake.
-  Stable source identity and historical goal/context links reconcile manual imports and
-  completed/cancelled work without duplicate executions or automatic reruns. Issue edits
-  and closure update source metadata, not existing work. Pauses, dependencies, target
-  defaults, repository readiness and both writer limits remain ordinary intake/dispatch
-  controls. See [safe scouting activation](docs/direct-path.md#periodic-github-issue-scouting).
+- Owner-configured periodic GitHub scouting persists its configuration, verified login and
+  numeric user ID, cursor, claims and decisions in the server store and runs inside the
+  existing Captain wake. Only open issues from that identity enter intake automatically;
+  other authors need Scribe **Needs you** approval bound to the content fingerprint. Issue
+  content never grants authority. See [safe scouting activation](docs/direct-path.md#periodic-github-issue-scouting).
 - Optional `post_merge_check` observes deployment on the delivered merge commit for up to
   24 hours, stopping on success. Pending/failed/deployed/missing are flags, not stages or
   delivery gates. Rechecks replace the latest signal; changed/removed config retires old
@@ -124,52 +81,13 @@ absent refs or refresh a reconciler observation; unrelated items continue throug
 
 ## Dispatch and execution
 
-### Intake receipt fingerprints
+The current Captain may admit owner-requested or delegated work through ordinary
+owner-authenticated intake; see [the workflow](docs/direct-path.md#captain-and-delegated-intake)
+and [intake policy](phalanx/prompts/intake.md); receipt compatibility is in
+[existing-store conversion](docs/development.md#existing-store-conversion). Observed native-session usage is display-only
+and never changes lifecycle, dispatch or capacity; see [the usage contract](docs/usage.md).
 
-The unique current live Captain may also admit work itself through ordinary owner-authenticated
-`/v1/items` intake (`phx intake`) when the owner asks directly in its chat or for a blocking
-follow-up it identifies, using its owner credential (never writer credentials), a stable
-idempotency key and the recorded source, within charter repositories, targets, modes and
-branches; no delegation entry is needed. An optional external charter `intake_delegations`
-table array records owner standing authority for relays from other named native coordinator
-sessions, constrained by repository, target, publication mode, branch and written scope.
-The current Captain's `shift intake` client
-checks structured scope and uses ordinary owner-authenticated `/v1/items` intake with a
-stable source/request idempotency key. Runtime identity and semantic scope are Captain
-checks, not properties authenticated by command arguments or bearer possession.
-See [the workflow](docs/direct-path.md#captain-and-delegated-intake)
-and [canonical intake policy](phalanx/prompts/intake.md). No server role, schema or App
-provenance restriction changes; existing-item reconciliation never starts a second execution.
-
-Owner intake rejects the retired `runner_affinity` field and other unknown public fields.
-Only internal `intake` receipt hash material retains `"runner_affinity": null` alongside
-the complete validated current request. New receipts remain replayable by the previous
-package that supplied this default. Existing receipts may match either that exact hash or
-the exact current-model hash written after field removal. Comparison uses these precise
-request fingerprints, not reconstructed mutable item state or guessed historical bodies.
-No receipt key, digest, response, item or history is rewritten. Changed payloads, retired
-non-null values, unknown historical fields and unverified digests cannot match either form.
-Other receipt scopes are unchanged. Null-omitting intermediate receipts are target-replayable
-but remain incompatible with an unmodified earlier package requiring the null field.
-This narrow transition does not cover other request or schema changes; operators prove the
-complete [upgrade and rollback path](docs/deployment.md#standing-authority-for-compatible-upgrades).
-
-Run `python -m unittest discover -s tests -p test_intake.py` on disposable data.
-Before adoption, the sole operator rehearses old-key replay, target-created-key replay after
-package-only rollback, changed-request conflicts and retained writer results. Verify stored
-response bytes, digests, keys, item counts and bindings in both directions; startup alone
-does not prove compatibility.
-
-### Display-only observed usage
-
-Optional cumulative native-session snapshots live outside lifecycle state. Scribe details
-separate current-execution writer usage from all-executions item subtotals, with source,
-provider/model, window, observation time, covered sessions and explicit unknown/final gaps.
-Credits/money require attributable provider units and basis; tokens never imply a bill.
-Usage cannot change lifecycle versions, dispatch, capacity, outcomes or pauses. Authorized
-late observations do not revive writer credentials. See [the contract and provider capability
-boundaries](docs/usage.md); Copilot App read-only metadata transport is supported, while
-automatic actual Codex App export remains unverified, not assumed from CLI/app-server docs.
+### Dispatch flow
 
 | Term | Meaning |
 | --- | --- |
@@ -202,11 +120,8 @@ config's optional `pr_footer_url` replaces that default link.
 5. The reconciler independently observes GitHub and posts timestamped facts/flags. It
    does not launch/stop sessions, mutate GitHub, or require a worker attempt.
 
-The bound writer may submit a versioned structured `needs_input` result without
-an attempt only during an attempt-free delivery external wait. Existing question history, inbox
-and versioned owner replies apply; no new state store or scheduler exists. A reply queues the
-same stage for the same writer; all ordinary attempt fences and merge safeguards still apply.
-
+During an attempt-free delivery external wait the bound writer may still ask a versioned
+question; see [owner decisions during delivery](docs/writer-operations.md#visible-owner-decisions-during-delivery).
 Event-driven coordination follows the [worker event policy](phalanx/prompts/worker.md#bounded-optimization-and-decisions).
 Deployment and adoption use [the deployment guide](docs/deployment.md#standing-authority-for-compatible-upgrades).
 
@@ -238,42 +153,23 @@ repository checks; GitHub checks, reviews and rulesets gate merging. Provider fa
 no false observations and back off independently by repo.
 
 The reconciler uses its own minimal `reconciler.json`, not an execution-runner config.
-One appended data migration normalizes retired stage names on closed execution snapshots
-to `delivery`. It preserves outputs, versions, timestamps, attempts and immutable history,
-so existing reports, board pages and later owner-merge reconciliation remain readable.
 
 ### Execution status and recovery
 
 - Status is `queued`, `running`, `waiting_for_input`, `waiting_for_external`, `completed`,
   `failed` or `cancelled`, separate from stage. Every open state has an action, resume
   trigger or recovery path. Persist wait reasons; reconciler observations advance delivery waits.
-- `active_overdue` is a read-time warning in existing flags, visible in Scribe, writer status
-  and Captain reconciliation, strictly after 90 elapsed minutes from the execution's first
-  persisted attempt (`min(attempts.started_at)`). Unclaimed queued work and terminal executions
-  are excluded. All stages and input/external/CI/review/delivery waits count; heartbeat,
-  progress, stage changes and retained/replacement writers do not reset age. A rerun has
-  its own execution clock. Reservation starts execution, not proof a native session ran.
-  The warning gives age/stage and timestamped recorded wait, flag, writer/Captain evidence
-  with recovery/assessment actors; unknown blockers remain unknown. Captains verify actual
-  delivery, take the next authorized action and record concrete blocker/actor/resume triggers.
-  Reassess obsolete batch holds; a busy label or green open PR is not completion.
-  This adds no lifecycle gate, deadline, cancellation/replacement, capacity change,
-  auto-merge authorization, scheduler or quota. [Captain continuity](docs/direct-path.md#captain-shifts-and-handoff),
-  exact-head review, CI, trust and explicit output ceilings remain.
+- `active_overdue` is a read-time flag after 90 minutes from the first persisted attempt
+  ([flags.go](server/internal/application/flags.go)); it adds no gate, deadline or cancellation.
 - Results require the current writer binding, attempt, stage and expected version. A
   writer token has no timed expiry. Ended/replaced writers and stale attempts cannot submit.
   Retryable mutations are idempotent; reconcile uncertain remote effects first.
 - Questions save prompt/options/default/handoff. A versioned reply records its author and
   queues the same stage. Captains answer routine questions from scope/repo evidence and
   record `answered_by: captain`; owner is the default.
-- Lost launch response: discover the nonce through complete native session inventory
-  before repeating. Reserve/create/confirm one item before reserving another. Recover
-  each wake: confirm a full-nonce match, or replay the same reservation only after fresh
-  full inventory proves absence and no create is in flight. Otherwise retain the intent
-  and report the exact blocker. The unconfirmed wait and age are visible immediately,
-  distinct from native execution; the existing ten-minute alert notifies the owner.
-  Confirm native ID/link in the registration. Stale/unknown session
-  status is a flag, never proof it stopped.
+- A lost launch response is recovered through the same reservation by full-nonce native
+  inventory, never a second create; see [launch recovery](docs/direct-sessions.md).
+  Stale/unknown session status is a flag, never proof it stopped.
 - Replacement names the current writer and attests the exact session stopped after
   preserving local changes, checkpoints and external effects. Revocation and replacement
   are atomic. Never discard work or start a second writer to repair a lost response.
@@ -285,14 +181,10 @@ so existing reports, board pages and later owner-merge reconciliation remain rea
 
 ## Runner and agent interface
 
-Captains use their runtime's native tools to create visible sessions. The core assumes no
-runtime's tool names or behavior. It records session IDs/links and nonce-based discovery
-evidence. The writer kickoff contains goal, context, acceptance criteria, exact stage/result
-contract, verified workspace/base/topic, dependency output pins, prior handoff and any reply.
-It distinguishes the installed Phalanx control command from the repo's prepared checks
-environment. Missing/unusable checks environments are explicit gaps, not permission to
-borrow another checkout or install packages.
-
+Captains use their runtime's native tools to create visible sessions; the core assumes no
+runtime's tool names or behavior and records session IDs/links and nonce evidence. The
+[kickoff contents](docs/direct-sessions.md) include the stage/result contract and a prepared
+checks environment; a missing one is an explicit gap, not permission to borrow or install.
 Writers submit JSON outcomes: `succeeded` with stage evidence, `changes_required` with
 revision-bound findings, `needs_input` with question/handoff, or `failed` with reason and
 partial artifacts. Only the server applies transitions and closes the execution. Report
@@ -306,17 +198,13 @@ the [API reference](docs/api.md#captain-workflow-reinforcement) defines reinforc
 - Exactly two persisted writer limits: `max_building_writers` (Building, initially 5) and
   `max_writers` (Total, initially 10 on new installs). Owners edit either or an atomic pair
   in Scribe or the dispatch settings API, with integer bounds 1..2147483647 and Building <=
-  Total. Existing installations retain their approved Total until coordinated activation.
+  Total.
   Intents and waiting registered writers count toward Total; unregistered queued work counts
   toward neither. Building is an allocation, not an execution stage: development, self-review,
   substantial local tests and coding/validation fixes require it.
-- Successful self-review handoff into publication releases Building, retaining writer identity
-  and Total. Pure publication and external CI/review waits need only Total. Before rework in
-  publication/delivery, `work capacity building` must grant Building; otherwise the same writer
-  waits. Eligible waiting PR fixes precede new development admissions. After local work completes,
-  `work capacity delivering` releases Building again. Stage resumes reacquire automatically.
-  Replacements atomically transfer the stopped writer's allocation and pending request;
-  ended/revoked writers cannot release another writer's allocation.
+- Successful self-review releases Building while the writer retains Total; publication/delivery
+  rework reacquires Building first. See the [capacity rework rules](STATE_MACHINE.md) and
+  [writer commands](docs/writer-operations.md#writers).
 - Reductions never kill or abandon existing writers; they block affected admissions until usage
   permits them. Owner settings persist across reload/restart; charter concurrency keys are
   rejected. No delivery quota, per-stage limits or alternate authoritative settings exist.
@@ -359,14 +247,12 @@ Campaign planning/decomposition and automated replanning remain later work.
 
 One standalone HTTP API owns the relational queue, attempts, history and reports; clients
 never write its store directly. Local config, checkouts, credentials and worktrees remain
-on their host. The versioned Go HTTP package owns native SQLite, DELETE journal,
-synchronous EXTRA, short serialized writes and fair reads. Python offline admin retains
-standard sqlite3; CPython 3.14 is its deployment baseline and clients support 3.12+.
-Server credentials distinguish owner/runner roles; scoped
+on their host. Storage tuning and Python version support live in [the implementation map](docs/architecture.md)
+and [install guide](docs/install.md). Server credentials distinguish owner/runner roles; scoped
 writer credentials fence item work.
 
-Use existing `MIGRATIONS` for one-time schema changes; decision 67 permits the appended
-drop-only change for the retired tables, not new migration machinery or live-data resets.
+The store creates its schema only on empty databases; schema changes follow
+[AGENTS.md](AGENTS.md#design-priorities), without migration machinery or live-data resets.
 Keep storage-specific code localized. Clients initiate outbound requests, so their repos need
 not be exposed. Phone intake will use the same authenticated create endpoint.
 
@@ -393,52 +279,11 @@ static owner/runner credentials; ship multi-user features in separate slices.
 
 ## Operator view
 
-Paginated local board with read views and explicit dashboard-authorized intake: open work
-first (running/queued/input/external distinct), recently
-closed newest first, full history available. Show stage/status, repo, age, progress, wait
-reason/action, writer/session, PR and flags. Highlight actionable input. Every unbound queued
-item shows its Captain wait; do not infer capacity or rank-position blockers.
-
-- Local Scribe serves `/operator/items/{item_id}` (current execution),
-  `/operator/executions/{execution_id}` (exact execution), `/operator/queue` and
-  `/operator/history`, reusing the existing inline detail. Rerun links navigate adjacent
-  executions. Queue/history filters and opaque keyset cursors live in the URL; global search
-  reads both open and closed lists using the existing item/execution ID, observed PR number/
-  URL and goal/title text filter. Lists remain bounded, and missing/failed detail reads are
-  visible. `GET /v1/operator/items/{item_id}` resolves the current summary under existing
-  board-read authentication.
-  Stored reports render a safe local Markdown subset using generated DOM only: strip raw
-  HTML, render code literally, allow only credential-free HTTP(S) links and omit external
-  images. The plain-text report API and strict CSP are unchanged.
-- Scribe's header `+` (**New work item**) adds intake through narrow `/operator/api/`
-  adapters to the existing `POST /v1/items` contract. The form reads registered
-  repositories, defaults to `checked_in` (displayed as **Merged**), and
-  supports goal, acceptance criteria, target, priority, label, publication mode and dependencies.
-  With explicit server-side `PHALANX_LOCAL_BOARD=1`, a verified direct loopback peer and
-  local Host authorize these dashboard actions without a token prompt. Forwarding headers
-  are rejected; never enable this mode behind a proxy or tunnel. Tokenless writes require
-  an exact matching Origin and reject null origins and non-same-origin Fetch Metadata.
-  Nonlocal boards still require owner authentication; the server never injects its token
-  into browser resources. All `/v1` writes keep their existing bearer authorization. Bearer API
-  clients without browser headers are unchanged. Retain one key and exact payload across an
-  uncertain submission until an idempotent retry settles it. Inline validation and queued-row
-  insertion preserve the current board view. See [the form contract](DASHBOARD.md#new-work-item-local-board).
-- The existing writer-concurrency disclosure uses `/operator/api/dispatch/settings` and the
-  same trusted-local dashboard authorization as creation. It reuses canonical dispatch
-  validation/storage and the toolbar's existing control node, with no second token prompt.
-  Nonlocal boards retain the owner connection; `/v1/dispatch/settings` write permissions
-  remain unchanged.
-
-Timeline events correlate their recorded attempt/worker, stage from/to, PR URL and full SHA,
-never newer evidence. Prefer persisted reasons; otherwise derive bounded (400-character)
-credential-redacted causes from outcome/issue/check failures/revision. Do not copy arbitrary
-task/report/review content. Read PR facts/duplicate counts only from reconciler observations;
-unknown remains null. Distinguish draft, ready and checked-in outcomes.
-
-Use bounded queries, labels/groups, filters, conditional weak ETags and on-demand timeline
-pages. Show freshness/disconnection. Ticking ages alone do not invalidate ETags; transitions
-and temporal boundaries do. Records/reports remain available offline from the writer.
-See [DASHBOARD.md](DASHBOARD.md#hosting-and-security) for hosted UI proposals.
+Scribe is the paginated local board: open work first, then recently closed and full history,
+with stage/status, repo, age, wait reason/action, writer/session, PR, flags, timelines and stored
+reports, plus dashboard-authorized intake and writer-limit settings. Actionable input is highlighted.
+Routes, local-board authorization, form and rendering rules live in [DASHBOARD.md](DASHBOARD.md),
+[the operator work board](docs/work-items.md#operator-work-board) and [the API reference](docs/api.md).
 
 ## First milestone
 
