@@ -25,7 +25,7 @@ and rotate them only by replacing the values, restarting the server and updating
 
 ## Captain, charter and reconciler configuration
 
-- [ ] `deployment.json`: absolute `server.go_binary` for your verified [Go package](go-server-release.md), and host/port ([new installation](deployment.md#new-installation)).
+- [ ] `deployment.json`: absolute `server.go_binary` for your verified [Go package](../server/README.md#build-a-package), and host/port ([new installation](deployment.md#new-installation)).
 - [ ] `shift.json`: `runtime`, `session_workspace` (your runtime's workspace for the worktrees folder), `worktrees`, `work_command`/`shift_command` and per-repository `checks_environment` ([shift config](direct-path.md#run-a-captain-on-the-direct-path)).
 - [ ] `charter.toml`: replace `goal = "SET_GOAL"`, list your `repositories`, and review `notes`, `allowed_actions`, `escalate`, `stop_when` and `[shift]` settings. The generated defaults are editable owner policy, not Phalanx requirements: the default PR target (`checked_in`, merged on your behalf), the independent final exact-head review and merge gates, and the two-round optimization budget. Keep, tighten or relax them to match your own policy. Add `intake_delegations` only for named sessions you trust ([delegated intake](direct-path.md#captain-and-delegated-intake)).
 - [ ] `reconciler.json`: a stable `reconciler_id` of your choosing, `base_url`, optional `validation_policy` and `notify_command` ([reconciler config](configuration.md#reconciler-config)).

@@ -34,18 +34,18 @@ def package(binary, output):
     if actual != revision:
         raise ValueError("Binary revision is not a local immutable commit")
     subprocess.run(["git", "diff", "--exit-code", revision, "--", "server",
-                    "phalanx/deployment.py", "phalanx/static", "requirements.lock",
-                    "docs/go-server-release.md"], cwd=ROOT, check=True, timeout=10,
+                    "phalanx/deployment.py", "phalanx/static", "requirements.lock"],
+                   cwd=ROOT, check=True, timeout=10,
                    stdout=subprocess.DEVNULL)
     if subprocess.check_output(
             ["git", "ls-files", "--others", "--exclude-standard", "--", "server",
-             "phalanx/deployment.py", "phalanx/static", "requirements.lock", "docs/go-server-release.md"],
+             "phalanx/deployment.py", "phalanx/static", "requirements.lock"],
             cwd=ROOT, timeout=10).strip():
         raise ValueError("Untracked release sources cannot be packaged as a pinned revision")
     archive = subprocess.check_output(
         ["git", "-c", "core.autocrlf=false", "archive", "--format=zip", revision,
-         "phalanx/static", "server/go.mod", "server/go.sum", "requirements.lock",
-         "docs/go-server-release.md"], cwd=ROOT, timeout=30)
+         "phalanx/static", "server/go.mod", "server/go.sum", "requirements.lock"],
+        cwd=ROOT, timeout=30)
     files = {}
     with zipfile.ZipFile(io.BytesIO(archive)) as source:
         for name in sorted(source.namelist()):

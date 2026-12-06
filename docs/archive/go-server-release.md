@@ -1,7 +1,11 @@
-# Go server release procedure
+# Go server release procedure (local host, retired)
+
+Historical record of the local package cutover and rollback used before production moved
+to Cloud Run. Current upgrades follow [deployment](../deployment.md); package builds follow
+the [server guide](../../server/README.md#build-a-package).
 
 Source integration, package verification and synthetic checks are not deployment.
-Apply [deployment authority and safeguards](deployment.md#standing-authority-for-compatible-upgrades);
+Apply [deployment authority and safeguards](../deployment.md#standing-authority-for-compatible-upgrades);
 writers use disposable synthetic stores, not private configuration, credentials or data.
 
 ## Build and verify a server-only package
@@ -14,7 +18,7 @@ go mod verify
 go build -trimpath -buildvcs=false -ldflags "-X main.revision=<full-revision>" -o <outside-checkout>\phalanx-server.exe ./cmd/phalanx-server
 ```
 
-`go mod verify` skips the [patched `golang.org/x/sys` copy](../server/third_party/README.md);
+`go mod verify` skips the [patched `golang.org/x/sys` copy](../../server/third_party/README.md);
 `go test ./internal/syscallsafety` checks it against the upstream release.
 Repeat the build outside the checkout and compare SHA-256. From the repository
 root, append to the prepared Python checks prefix:
@@ -33,7 +37,7 @@ databases, configuration or credentials.
 `release.py` verifies inventory, checksums and identity, then runs bootstrap,
 deployment, Go-contract and operator-web regressions against the extracted binary.
 Keep receipts/logs outside the checkout and record binary `--version`.
-See [required CI coverage](development.md#native-go-server).
+See [required CI coverage](../development.md#native-go-server).
 
 ## Rehearse and deploy through the existing service owner
 
@@ -61,7 +65,7 @@ See [required CI coverage](development.md#native-go-server).
    `--go-binary` overrides saved `server.go_binary`, without rewriting config.
    Go requires an existing regular schema26/application-identified
    DELETE-journal database; it never initializes or migrates it.
-   `--initialize-database` is forbidden for Go. See [server settings](../server/README.md#operate).
+   `--initialize-database` is forbidden for Go. See [server settings](../../server/README.md#operate).
 5. Verify one intended API, owner/runner/current-writer continuity, versions,
    receipts/jobs/limits, Scribe URL/assets and fresh reconciler heartbeat. Reconcile
    caller loss using original keys/current state; never revive ended credentials.

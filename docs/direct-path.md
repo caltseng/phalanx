@@ -30,7 +30,7 @@ and optional `notify_command`. It never reads an execution-runner config.
 - Owner-notify flags go once each to `notify_command`.
 - Each pass prints one JSON line; `--once` runs one pass and exits nonzero on any error.
 
-For an existing installation, use the [service-owner adoption procedure](deployment.md#existing-runtime-reviewed-adoption-not-a-rename),
+For an existing installation, use the [service-owner adoption procedure](deployment.md#existing-installations),
 preserving reconciler identity, scratch path, credentials and active writers.
 
 ### Post-merge deployment status
@@ -286,7 +286,7 @@ once. Fifteen minutes without heartbeat, or thirty minutes in `ending`, is stale
 `next_wake_seconds` (≤7200 s; 300 with open writers) extends that to the wake plus ten minutes.
 Reinforcement stores the greatest acknowledged 90-minute interval; non-wake heartbeats do
 not consume it. The [execution warning](../SPEC.md#execution-status-and-recovery) is a
-separate read-time projection. See [deployment adoption](deployment.md#coordination-policy-adoption-boundary)
+separate read-time projection. See [deployment adoption](deployment.md#standing-authority-for-compatible-upgrades)
 for installed-source and instruction-receipt evidence.
 
 ### Commands
@@ -462,6 +462,6 @@ port and path. `shift current` resolves across all Captain history, not just rec
 
 Forwarding is composed into `shift prompt captain`, `shift prompt keeper` and generated
 handoffs. Existing chats don't receive prompt changes automatically; refresh them under the
-[policy adoption boundary](deployment.md#coordination-policy-adoption-boundary).
+[policy adoption boundary](deployment.md#standing-authority-for-compatible-upgrades).
 
 Watch the run on the [operator board](work-items.md#operator-work-board), which shows each item's writer, the live Captains and the flags. `GET /v1/captains` and `GET /v1/flags` return the same data.

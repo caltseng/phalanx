@@ -18,7 +18,7 @@ python -P -m phalanx deploy stop --config D:\muster\deployment.json `
 
 Use the installed, pinned interpreter/package; [package selection](configuration.md#http-package-selection)
 applies unchanged. Rollback follows the
-[release procedure](go-server-release.md#current-data-go-rollback).
+[upgrade procedure](deployment.md#standing-authority-for-compatible-upgrades).
 
 ### Restartable generation records
 

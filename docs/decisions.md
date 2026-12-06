@@ -44,7 +44,7 @@ Numbers are never reused; history is in Git.
 | 95 | On Windows the API raises only its own inherited Idle or BelowNormal priority to Normal | Captain |
 | 96 | API outages don't gate authorized writer work; see [control-plane outages](writer-operations.md#control-plane-outages) | Caleb |
 | 97 | API outages never replace Captains; see the [Captain prompt](../phalanx/prompts/captain.md#shared-apicontrol-plane-outages) | Caleb |
-| 98 | Go is the only HTTP server runtime; see the [runtime decision](python-server-deprecation.md) | Work-item requirement |
+| 98 | Go is the only HTTP server runtime; see the [runtime decision](archive/python-server-deprecation.md) | Work-item requirement |
 | 99 | SQLite stays the local default; production runs on Cloud Run with Cloud SQL PostgreSQL 17. See [storage](configuration.md#local-storage-modes) | Caleb |
 | 100 | Measured progress on numeric targets that keeps safeguards is delivered; see the [worker prompt](../phalanx/prompts/worker.md#bounded-optimization-and-decisions) | Caleb |
 | 101 | Idle Captain wakes back off 5, 10, 30, 60 then 120 minutes; see the [Captain prompt](../phalanx/prompts/captain.md#authority-and-shift-lifetime) | Caleb |
