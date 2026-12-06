@@ -1,8 +1,10 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -146,6 +148,52 @@ func TestRouteRoleMatrix(t *testing.T) {
 	for i := range routes {
 		if !covered[&routes[i]] {
 			t.Errorf("role matrix missing %s %s", routes[i].method, routes[i].pattern)
+		}
+	}
+}
+
+// HTML pages, static assets and the documentation itself are deliberately
+// outside the JSON contract; docs/api.md lists the same set.
+var undocumentedRoutes = strings.Fields(`
+GET / HEAD /
+GET /operator/ GET /operator/queue GET /operator/history
+GET /operator/items/{itemID} GET /operator/executions/{executionID}
+GET /operator/assets/{asset...} HEAD /operator/assets/{asset...}
+GET /openapi.json HEAD /openapi.json GET /docs HEAD /docs
+GET /docs/oauth2-redirect HEAD /docs/oauth2-redirect GET /redoc HEAD /redoc`)
+
+func TestOpenAPIListsEveryContractRoute(t *testing.T) {
+	content, err := contractDocumentation.ReadFile("contract-docs/openapi.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document struct {
+		Paths map[string]map[string]json.RawMessage `json:"paths"`
+	}
+	if err := json.Unmarshal(content, &document); err != nil {
+		t.Fatal(err)
+	}
+	omitted := map[string]bool{}
+	for i := 0; i < len(undocumentedRoutes); i += 2 {
+		omitted[undocumentedRoutes[i]+" "+undocumentedRoutes[i+1]] = true
+	}
+	parameter := regexp.MustCompile(`\{([a-z]+)ID\}`)
+	routed := map[string]bool{}
+	for _, spec := range routes {
+		if omitted[spec.method+" "+spec.pattern] {
+			continue
+		}
+		path := parameter.ReplaceAllString(spec.pattern, "{${1}_id}")
+		routed[strings.ToLower(spec.method)+" "+path] = true
+		if document.Paths[path][strings.ToLower(spec.method)] == nil {
+			t.Errorf("openapi.json missing %s %s", spec.method, path)
+		}
+	}
+	for path, operations := range document.Paths {
+		for method := range operations {
+			if !routed[method+" "+path] {
+				t.Errorf("openapi.json lists unrouted %s %s", method, path)
+			}
 		}
 	}
 }

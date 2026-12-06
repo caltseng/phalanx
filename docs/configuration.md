@@ -90,7 +90,7 @@ and Go module registries; it never gates work. See the [registry fallback](regis
 Use the [deployment entrypoints](deployment.md#new-installation) to start services explicitly
 and runtime schedules to wake Captain/keeper sessions. Existing installs can keep explicit
 config paths and live state locations when adopting the locator. For one item's correlated
-timeline, see the [paginated API example](api.md#read-one-items-correlated-timeline).
+timeline, see [operator board data](api.md#operator-board-data).
 
 ## Environment variables
 

@@ -246,7 +246,7 @@ checks and shared fixtures, use [Develop Phalanx](docs/development.md).
 - [Recovery](docs/recovery.md): writer replacement, troubleshooting, SQLite/PostgreSQL backup and restore, and SQLite import.
 - [Architecture](docs/architecture.md): implementation map and ownership diagrams.
 - [HTTP runtime decision](docs/python-server-deprecation.md): supported components and archived migration history.
-- [API reference](docs/api.md): routes, scoped attempts and correlated timelines.
+- [API reference](docs/api.md): roles, idempotency and fencing; routes are in the served OpenAPI spec.
 - [Develop Phalanx](docs/development.md): tests, CI, fixtures and transactions.
 - [Validation policy](docs/validation-policy.md): trusted local checks and required GitHub checks.
 - [Observed usage](docs/usage.md): optional display-only usage and coverage.
