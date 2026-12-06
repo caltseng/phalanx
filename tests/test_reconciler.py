@@ -19,7 +19,7 @@ from phalanx.github_checks import CheckCollection
 from phalanx.pr_models import DEPLOYMENT_WINDOW
 from phalanx.reconciler import Reconciler, ReconcilerError
 from phalanx.validation import GateResult, GateState
-from phalanx.workspaces import try_file_lock
+from phalanx.file_lock import try_file_lock
 from phalanx.transitions import item_branch
 
 from test_bootstrap import (

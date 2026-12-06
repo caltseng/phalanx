@@ -1,6 +1,5 @@
 """Local Git workspaces prepared by direct Captains; queue authority stays on the server."""
 
-from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
 import hashlib
@@ -8,10 +7,9 @@ import os
 from pathlib import Path
 import re
 import tempfile
-import time
 from urllib.parse import unquote, urlsplit
 
-from .file_lock import lock as _lock
+from .file_lock import wait_file_lock
 from .git import git_text, run_git
 from .transitions import item_branch
 
@@ -104,41 +102,9 @@ def _item_branch(item_id: str) -> str:
     return item_branch(item_id)
 
 
-@contextmanager
-def _file_lock(path: Path):
-    """Serialize an operation across local processes and threads."""
-    try:
-        handle = path.open("a+b")
-    except OSError as exc:
-        raise WorkspaceError(f"Cannot open Git operation lock at {path}: {exc}") from exc
-    with handle:
-        deadline = time.monotonic() + 30
-        while True:
-            try:
-                _lock(handle)
-                break
-            except OSError as exc:
-                if time.monotonic() >= deadline:
-                    raise WorkspaceError(f"Cannot acquire Git operation lock at {path}: {exc}") from exc
-                time.sleep(0.05)
-        yield
-        # Closing the file releases the lock, including on exceptions and process exit.
-
-
-@contextmanager
-def try_file_lock(path):
-    """Hold the lock at `path` without waiting; yield whether it was acquired."""
-    try:
-        handle = path.open("a+b")
-    except OSError as exc:
-        raise WorkspaceError(f"Cannot open lock at {path}: {exc}") from exc
-    with handle:
-        try:
-            _lock(handle)
-        except OSError:
-            yield False
-            return
-        yield True
+def _git_lock(common: Path):
+    """Serialize workspace Git operations for one repository across local processes and threads."""
+    return wait_file_lock(common / "phalanx-workspaces.lock", error=WorkspaceError)
 
 
 class WorkspaceManager:
@@ -238,7 +204,7 @@ class WorkspaceManager:
 
     def _inspect(self, item_id: str, *, completed: tuple[str, str, str | None] | None = None) -> Workspace:
         common = self._verify_checkout()
-        with _file_lock(common / "phalanx-workspaces.lock"):
+        with _git_lock(common):
             path, branch, owner_ref = self._location(common, item_id)
             if completed is not None:
                 branch = completed[0]
@@ -289,7 +255,7 @@ class WorkspaceManager:
         return self._prepare(item_id, base=base, common=common)
 
     def _prepare(self, item_id: str, *, base: str, common: Path) -> Workspace:
-        with _file_lock(common / "phalanx-workspaces.lock"):
+        with _git_lock(common):
             path, branch, owner_ref = self._location(common, item_id)
             registered = self._registered(path, branch)
             branch_ref = f"refs/heads/{branch}"

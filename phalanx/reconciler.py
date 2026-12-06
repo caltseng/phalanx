@@ -18,6 +18,7 @@ import time
 from urllib.parse import urlencode
 
 from .api_client import APIClient, APIError, quote_segment
+from .file_lock import try_file_lock
 from .git import run_git
 from .github import GitHubClient, GitHubError, github_repository, merge_method
 from .github_checks import collect_github_checks
@@ -28,7 +29,7 @@ from .priority import foreground_priority
 from .transitions import item_branch
 from .validation import Phase, PreOutcome
 from .validation_policy import ValidationPolicyError, load_validation_policy
-from .workspaces import WorkspaceError, WorkspaceManager, try_file_lock
+from .workspaces import WorkspaceError, WorkspaceManager
 
 PASS_SECONDS = 120
 HEARTBEAT_SECONDS = 60
@@ -361,7 +362,7 @@ class Reconciler:
             try:
                 self.state.mkdir(parents=True, exist_ok=True)
                 held = stack.enter_context(try_file_lock(self.state / "reconciler.lock"))
-            except (OSError, WorkspaceError) as error:
+            except OSError as error:
                 raise ReconcilerError(f"Cannot lock the reconciler state directory: {error}") from None
             if not held:
                 raise ReconcilerError(f"Another reconciler is using {self.state}")

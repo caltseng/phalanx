@@ -20,7 +20,7 @@ from urllib.request import Request, urlopen
 from phalanx import deployment, muster, shift
 from phalanx.__main__ import main
 from phalanx.muster import MusterError
-from phalanx.workspaces import try_file_lock
+from phalanx.file_lock import try_file_lock
 from timing import WAIT_SECONDS
 
 
@@ -194,11 +194,6 @@ class DeploymentTest(unittest.TestCase):
                 deployment.run_service(home / "deployment.json", config, env, "server")
             call.assert_not_called()
             self.assertFalse(database.parent.exists())
-            database.parent.mkdir()
-            database.write_bytes(b"existing database identity")
-            with self.assertRaisesRegex(ValueError, "only for a new"):
-                deployment.run_service(home / "deployment.json", config, env, "server", initialize_database=True)
-            self.assertEqual(database.read_bytes(), b"existing database identity")
 
     def test_service_and_cli_delegate_arguments_environment_and_exit_code(self):
         home = self.install()
@@ -253,9 +248,7 @@ class DeploymentTest(unittest.TestCase):
                 "--assets", str(binary.parent / "assets")], env=env)
             lock.assert_not_called()
             self.assertEqual(database.read_bytes(), b"existing database")
-        for options in (
-                {}, {"go_binary": Path("relative.exe")},
-                {"go_binary": binary, "initialize_database": True}):
+        for options in ({}, {"go_binary": Path("relative.exe")}):
             with self.subTest(options=options), patch.object(deployment.subprocess, "call") as call:
                 with self.assertRaises(ValueError):
                     deployment.run_service(home / "deployment.json", config, env, "server", **options)
@@ -334,7 +327,6 @@ class DeploymentTest(unittest.TestCase):
             ({**env, "PHALANX_PG_MAX_CONNECTIONS": "0"}, {}, "positive"),
             ({**env, "PHALANX_PG_MAX_CONNECTIONS": "-1"}, {}, "positive"),
             ({**env, "PHALANX_LISTEN_MODE": "container"}, {}, "loopback"),
-            (env, {"initialize_database": True}, "SQLite-only"),
             (sqlite, {}, "conflict with SQLite"),
         )
         for case_env, options, message in cases:

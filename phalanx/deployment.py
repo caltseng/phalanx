@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 from .api_client import validate_api_url
+from .file_lock import try_file_lock
 from .json_utils import unique_object, write_json
 from .muster import SERVER_ONLY_SETTINGS, read_environment, resolve_home
 from .shift import SHIFT_DEFAULTS
@@ -183,8 +184,7 @@ def client_environment(env):
             if key == "PHALANX_STORAGE" or key not in SERVER_ONLY_SETTINGS}
 
 
-def run_service(config_path, config, env, service, *, initialize_database=False, once=False,
-                go_binary=None):
+def run_service(config_path, config, env, service, *, once=False, go_binary=None):
     if go_binary is not None and service != "server":
         raise ValueError("--go-binary applies only to the server")
     if service == "reconciler":
@@ -196,20 +196,9 @@ def run_service(config_path, config, env, service, *, initialize_database=False,
     if go_binary is None:
         go_binary = config["server"].get("go_binary")
     storage, lock, _ = server_backend(config_path, env)
-    if storage == "postgres":
-        if initialize_database:
-            raise ValueError("--initialize-database is SQLite-only; initialize or import PostgreSQL "
-                             "offline with the verified native admin first")
-    else:
-        path = Path(env["PHALANX_DB"]).resolve()
-        if not path.is_file() and not initialize_database:
-            raise ValueError("Recorded database is missing; refuse to create a replacement. "
-                             "For a new install only, run phalanx-server initialize")
-        if path.exists() and initialize_database:
-            raise ValueError("--initialize-database is only for a new database")
-        if initialize_database:
-            raise ValueError("Go requires an existing database; for a new install only, "
-                             "run phalanx-server initialize first")
+    if storage == "sqlite" and not Path(env["PHALANX_DB"]).resolve().is_file():
+        raise ValueError("Recorded database is missing; refuse to create a replacement. "
+                         "For a new install only, run phalanx-server initialize")
     if go_binary is None or not Path(go_binary).is_absolute() or not Path(go_binary).is_file():
         raise ValueError("Go requires an absolute packaged --go-binary or server.go_binary")
     binary = Path(go_binary).resolve()
@@ -222,8 +211,6 @@ def run_service(config_path, config, env, service, *, initialize_database=False,
         # The Go child owns the same OS lock; acquiring it here would fence our child.
         foreground_priority()
         return subprocess.call(command, env=env)
-    from .workspaces import try_file_lock
-
     with try_file_lock(lock) as acquired:
         if not acquired:
             raise ValueError("Another API already serves this deployment; no API launched")
@@ -244,7 +231,6 @@ def add_deploy_command(commands):
         action.add_argument("--home", help="existing home; otherwise PHALANX_HOME or locator")
         if name == "run":
             action.add_argument("service", choices=("server", "reconciler"))
-            action.add_argument("--initialize-database", action="store_true")
             action.add_argument("--once", action="store_true")
             action.add_argument("--go-binary", type=Path, help="absolute versioned Go package binary")
         elif name == "cli":
@@ -278,10 +264,6 @@ def run_deploy(args):
             arguments = arguments[1:]
         return subprocess.call([sys.executable, "-P", "-m", "phalanx", *arguments],
                                env=client_environment(env))
-    if args.initialize_database and args.service != "server":
-        raise ValueError("--initialize-database applies only to the server")
     if args.once and args.service != "reconciler":
         raise ValueError("--once applies only to the reconciler")
-    return run_service(path, config, env, args.service,
-                       initialize_database=args.initialize_database, once=args.once,
-                       go_binary=args.go_binary)
+    return run_service(path, config, env, args.service, once=args.once, go_binary=args.go_binary)
