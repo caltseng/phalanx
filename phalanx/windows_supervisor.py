@@ -1,4 +1,31 @@
-"""Opt-in foreground Windows API containment, never adoption of a running tree."""
+"""Opt-in foreground Windows API containment, never adoption of a running tree.
+
+Operator guide: docs/windows-api-supervisor.md.
+
+Containment: the API root is created suspended and assigned to an unnamed
+kill-on-close Job without breakaway before resuming. Original native root,
+ancestor and task-engine handles are retained; stop duplicates them and never
+opens a Job by name or terminates by PID. Native creation FILETIME is compared
+exactly; CIM microsecond values may differ by at most 10 ticks.
+
+Generation records (--record-dir): a directory lock admits one supervisor.
+A new contiguous record is linked only after the newest predecessor is proven
+quiescent: its supervisor/root are retired by PID and creation time (or its
+GetTickCount64 uptime exceeds current uptime, proving a reboot), the enabled
+task's definition/security/action hashes match (tolerating only the
+Settings/Enabled flag), and the listener and shared service lock are free.
+Records are never replaced, deleted or reused. Records and receipts are published
+by atomically linking a flushed exclusive temporary file.
+
+Stop: verify, disable only the exact owned task, re-verify that only the enabled
+flag changed, stop the instance and Job, then prove exclusion with the task still
+disabled (task_match "disabled-original"). The disable is never rolled back.
+The receipt reports stopped, task_match, task_disabled, hashes, per-node
+identity diagnostics, original-handle exit, Job emptiness, listener/lock
+exclusion and transport-unknown recovery; stopped is true only when every proof
+and handle cleanup succeeds. Raw command lines, task XML and credentials are
+never recorded.
+"""
 
 from contextlib import ExitStack
 import ctypes
