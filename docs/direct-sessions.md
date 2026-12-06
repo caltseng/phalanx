@@ -114,12 +114,13 @@ head. Unrelated heads, wrong-base and closed-unmerged PRs do not enrich completi
 One audited transition updates the output and releases check-in dependents atomically;
 repeated observations do not bump versions. This grants no authority to merge ready-only work.
 
-Optional `post_merge_check` observes the exact delivered **merge commit** for up to 24 hours,
+Optional `post_merge_check` (the exact check-run name of the post-merge deployment job, not
+a PR build check) observes the exact delivered **merge commit** for up to 24 hours,
 stopping on success. Latest runs derive pending/failed/deployed flags; after the window,
 success clears, failure stays and pending becomes owner-notifying `deployment_missing`.
 Changing/removing configuration retires old signals without provider reads. These observations
 match delivered PR/head/merge commit and never change state, output or version. Closed
-executions never raise `observation_stale`. See [deployment signals](direct-path.md#post-merge-deployment-status).
+executions never raise `observation_stale`. Check-in completes on merge without a deployment stage.
 
 ## Deviation flags
 

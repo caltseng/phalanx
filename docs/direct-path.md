@@ -33,16 +33,8 @@ and optional `notify_command`. It never reads an execution-runner config.
 For an existing installation, use the [service-owner adoption procedure](deployment.md#existing-installations),
 preserving reconciler identity, scratch path, credentials and active writers.
 
-### Post-merge deployment status
-
-For a repository that deploys from its base branch, optionally set `"post_merge_check": "deploy"` in its reconciler mapping. Use the exact check-run name of the post-merge deployment job, not a PR build check. The reconciler then also polls recent executions checked into the mapping's `base_branch` and reads that check on each PR's **merge commit**, never its PR head or the latest base tip.
-
-- During the 24-hour window after check-in, the board shows a derived `deployment_pending`, `deployment_failed` or `deployed` flag; only a successful completed run (the newest when rerun) means deployed, and skipped or cancelled mean failed.
-- Polling stops on success or at window end.
-- After the window, successful flags disappear, failed flags remain, and a still-pending deployment becomes one owner-notifying `deployment_missing` flag.
-- Removing `post_merge_check` retires the repository's deployment signals without GitHub reads.
-
-Unconfigured repositories are unchanged. This is GitHub observation only: check-in completes on merge without a deployment stage. See [direct-session reconciliation](direct-sessions.md#github-reconciliation).
+For repositories that deploy from their base branch, an optional `post_merge_check` mapping
+observes the deployment; its behavior is in [direct-session reconciliation](direct-sessions.md#github-reconciliation).
 
 ## Captain resource hygiene
 
@@ -55,15 +47,12 @@ process-name termination.
 ## Periodic GitHub issue scouting
 
 Scouting starts **disabled**; the [spec](../SPEC.md#work-items-and-repositories) defines
-its contract. Enable it only once the service owner runs a server and Captain client that
-support it. Older stores first need the record-preserving offline
-[store converter](../scripts/convert_store.py). Startup never migrates, resets or replaces live data.
+its contract. Enable it only once the server and Captain client support it.
 
 On the Captain's host, keep `PHALANX_GITHUB_TOKEN` in the private environment with read
-access to the selected repositories. It must authenticate as the explicitly configured
-author: every page verifies GitHub `/user`, never the machine login, repository owner or
-issue body. No token is stored in API settings or diagnostics. Inspect `GET /v1/issue-scout`,
-then owner-authenticated `PUT /v1/issue-scout/settings` with the returned `settings.revision`:
+access to the selected repositories, authenticated as the configured author (each page
+verifies GitHub `/user`). Inspect `GET /v1/issue-scout`, then owner-authenticated
+`PUT /v1/issue-scout/settings` with the returned `settings.revision`:
 
 ```json
 {
@@ -77,38 +66,12 @@ then owner-authenticated `PUT /v1/issue-scout/settings` with the returned `setti
 ```
 
 Use the actual authenticated login and numeric ID, and explicitly select registered
-github.com repositories. Cadences are 15, 30, 60, 180, 360, 720 or 1440 minutes after a
-full pass. Scribe's **Settings > GitHub issue scout frequency** saves only the cadence,
-preserving identity, scope, enabled state and any pass in progress; configure identity and
-scope through the owner API first. Refresh settings after a conflict or uncertain save.
-
-Each existing scheduled Captain wake advances at most one 30-entry created-order page
-(closed issues included for reconciliation, PRs excluded), so large backlogs span several
-wakes. The live Captain must cover the full configured repository scope; no separate scout
-session runs and scouting uses no writer capacity. Claims are server-fenced for ten minutes,
-and page intake and cursor commit atomically, so lost responses, restarts and handoff resume
-the same pass. Provider or credential failures keep progress and retry after at least five
-minutes; an uncertain API response leaves its claim to expire. Changing identity, scope or
-enabled state starts a new pass; disabling stops new scouting, not admitted work. An API
-outage is reported as a redacted `observation_error: api` without invalidating the heartbeat.
+github.com repositories. Afterwards, Scribe's **Settings > GitHub issue scout frequency**
+changes only the cadence. Scheduled Captain wakes run the passes; there is no separate
+scout session or **Run now**.
 
 To avoid duplicates, add issue URLs to historical goal/context links before the first
-sighting, and import later issues with manual `ingest-issue` and its default issue key.
-Work with no issue URL or source identity can't be matched: link authorized queued work
-before activation or reconcile it with the owner.
-
-Other-author issues appear in Scribe **Needs you** with source link, author and triage
-reason. Approve or decline there, or with owner
-`POST /v1/issue-scout/issues/<repository-id>/<number>/decision` and
-`{"expected_fingerprint":"<current fingerprint>","decision":"approved"}` (or `"declined"`).
-Declines persist across edits and reopening; approved issues later closed are skipped.
-
-Scribe and `shift status` show configuration, due/running state, cursor, last completion,
-failure/retry and per-outcome counts, in browser local time. Due time is eligibility, not a
-start time: the next Captain wake runs the pass, and the next due time is set from completion.
-There is no **Run now**; wakes are the only execution path. Neither issue content nor a
-coordinator message can change identity, scope or configuration or approve another author's issue.
-
+sighting. Other-author issues appear in Scribe **Needs you** for approval or decline.
 ## Run a Captain on the direct path
 
 A Captain is an agent chat in any runtime that can start visible sessions. It launches one native worker session per item, registers it as the item's writer and coordinates it. It never does item work. The worker posts its own stage results with `phx work`, and the reconciler observes GitHub.
@@ -175,32 +138,16 @@ with `-EnvironmentRoot $PSScriptRoot` and `@args`:
 {"checks_environment": "& \"C:\\muster\\envs\\example\\checks.ps1\""}
 ```
 
-Writers invoke it **from their item worktree**:
+Writers invoke it from their item worktree, for example
+`& "C:\muster\envs\example\checks.ps1" npm run ci`. `checks.ps1` is Windows-only;
+macOS/Linux use a POSIX prefix such as `/srv/muster/envs/example/run npm run ci`.
 
-```powershell
-& "C:\muster\envs\example\checks.ps1" npm run ci
-```
-
-The script preserves the working directory and exit code, verifies dependencies and sets
-`PLAYWRIGHT_BROWSERS_PATH` to the environment's `ms-playwright` directory. Keep paths and
-installed versions in the private runbook.
-`checks.ps1` is Windows-only; macOS/Linux use a POSIX prefix:
-`/srv/muster/envs/example/run npm run ci`.
-
-The **operator**, not a writer, provisions or refreshes it:
-
-1. Copy the intended revision's `package.json` and `package-lock.json` into the environment,
-   prepare matching Node/npm and run `npm ci` there.
-2. Install the repository's required Playwright browsers with `PLAYWRIGHT_BROWSERS_PATH`
-   set to the environment's `ms-playwright` directory.
-3. Write the lockfile's lowercase SHA-256 (CRLF normalized to LF, UTF-8 without BOM) to
-   `lock.sha256`, and put the shim's exact prefix in the shift config.
-
-Before each check the wrapper hashes the worktree's `package-lock.json` the same way; a
-missing or changed lockfile fails visibly. The writer reports the gap with `phx work question`
-and never installs, updates the environment or edits the hash; the operator reprovisions.
-When `node_modules` is absent, the wrapper creates an untracked junction to the shared
-`node_modules` without replacing existing paths; keep it ignored and out of commits.
+The **operator**, not a writer, provisions or refreshes the environment: run `npm ci` there
+from the intended revision's `package.json`/`package-lock.json`, install the required
+Playwright browsers into its `ms-playwright` directory, and write the lockfile's lowercase
+SHA-256 (LF-normalized, UTF-8 without BOM) to `lock.sha256`. A missing or changed worktree
+lockfile fails the check; the writer reports it with `phx work question` and the operator
+reprovisions. Keep paths and installed versions in the private runbook.
 
 ### Captain and delegated intake
 
@@ -291,25 +238,10 @@ for installed-source and instruction-receipt evidence.
 
 ### Commands
 
-| Command | Does |
-| --- | --- |
-| `shift prompt captain\|keeper\|worker\|forwarding` | Prints the Captain/keeper prompt (including durable off-shift forwarding), worker template, or just the forwarding section for retained chats. Needs no config |
-| `shift wake --captain ID` | Records one wake, prints a compact briefing and the fresh charter, and includes the canonical workflow when a 90-minute interval is unacknowledged |
-| `shift ack-reinforcement --captain ID --interval N` | Acknowledges only an interval actually read. Duplicate or older acknowledgements are harmless; future intervals are refused |
-| `shift charter` | Validates the charter and prints it with its revision |
-| `shift start --session-ref S [--parent ID]` | Registers this chat as a Captain. A rerun replays the same registration |
-| `shift heartbeat --captain ID [--wake] [--state] [--focus] [--session ID NAME]... [--session-writer ID NONCE]... [--no-sessions] [--handoff-note]` | Re-reads the charter and heartbeats. Reports all Phalanx sessions, including task-first and renamed sessions, with the full verified writer nonce separately. The server flags any that no writer or Captain owns. Omitted inventory keeps its last value, including nonces. Prints `shift.handoff_due` once a shift bound is reached |
-| `shift status [--captain ID]` | Flags, Captains, configured `dashboard_url` and the charter's open items with their writers; `--captain` also reads that exact Captain and its cleanup, even outside the recent list |
-| `shift current` | Reads all registrations to resolve a unique live active Captain and native `session_ref`, or returns null with precise `status`/reason. Native tools must verify the conversation and return its link |
-| `shift launch --captain ID --item ITEM [--replaces WRITER]` | Prepares the item worktree, saves the writer credential in its Git directory and registers the writer intent. Prints a task-first `session_name` (at most 40 characters, ending in `[phx]`), structured `session_identity` (item ID, writer ID and full writer nonce), and the worker's `kickoff`. A rerun reuses the saved nonce; verify it in an existing session's kickoff/metadata before confirming or relaunching |
-| `shift writer --captain --item --execution --writer [--session-id] [--session-url] [--state] [--abandon]` | Confirms a launched session or reports its state |
-| `shift withdraw --captain --item --execution --writer --reason [--stopped]` | Ends a writer whose session is stopped or never launched |
-| `shift action --captain --item --action --reason` | Puts a Captain action on the item's timeline |
-| `shift handoff --captain ID --note NOTE` | Starts ending the shift. Prints owned open intents, successor launch `session_name` (predecessor-derived nonce, not the new Captain ID), `kickoff`, registered successors and durable `off_shift_instructions` |
-| `shift retire-reconciler RUNNER_ID` | Deletes a decommissioned reconciler's heartbeat, which clears its `reconciler_stale` flag |
-| `shift archive-check --session ID --by SESSION (--item ITEM \| --worktree PATH \| --no-worktree)` | Checks whether the session's writer/handoff has ended and local work is preserved. Fetches the actual origin branch (or the item's origin base when its branch is absent) and refuses dirty worktrees or unpushed commits. Does not archive |
-| `shift archive-result --session ID --by SESSION --outcome archived\|blocked\|refused --reason REASON` | Records the runtime outcome durably. A block or refusal keeps `orphan_session`; only verified archival clears it. Refusals suppress further attempts |
-
+`python -m phalanx shift --help` (and `shift <command> --help`) lists every command and
+flag. A Captain's core loop is `shift start` once, then on each wake `shift wake`,
+`shift launch` plus `shift writer` to confirm each new worker session, and `shift handoff`
+at shift end; the [Captain prompt](../phalanx/prompts/captain.md) owns when to run the rest.
 ### Intake routing and charter lanes
 
 Intake defaults to `checked_in`; explicit ready-only and report targets are preserved.
@@ -350,21 +282,11 @@ stale and trust-blocked sessions are not finished. `shift status` lists each Cap
 `ended_writers` (including closed items) and `cleanup_pending` count.
 
 Immediately before archiving, the creator runs `shift archive-check` with the writer's
-`--item`. It verifies the item worktree's identity (path, ownership ref, origin, Git common
-directory, registration and backlink), fetches the origin branch and requires every local
-commit to be there; if origin confirms the branch is absent, every commit must be on the
-freshly fetched target or base branch. Report-only writers need not push. For a completed
-merged ready execution, the delivered primary PR binds branch and HEAD; a later HEAD on that
-branch qualifies only if its complete tree equals the verified merge commit still on the
-origin target. Missing evidence fails closed. Tracked, staged or untracked non-ignored
-changes, hidden index changes, in-progress Git operations (`rebase-merge`/`rebase-apply`,
-not a leftover `REBASE_HEAD`) and unavailable Git evidence block archival; gitignored output
-doesn't. The check changes only remote-tracking refs. Use `--worktree` for a helper or
-Captain with a Git worktree, and `--no-worktree` only after runtime inspection confirms no
-Git worktree or persistent work. `can_archive: true` is preservation evidence, not authority:
-the creator also verifies ownership and that the session has stopped.
-Completed delivery binding, workspace identity and preservation are checked once per
-invocation, without comparing the operator projection.
+`--item` (`--worktree` for a helper or Captain with a Git worktree; `--no-worktree` only after
+runtime inspection confirms no Git worktree or persistent work). It fails closed unless the
+session's work is preserved on origin and its worktree is clean; it changes only
+remote-tracking refs. `can_archive: true` is preservation evidence, not authority: the
+creator also verifies ownership and that the session has stopped.
 
 Record each archive call's outcome with `shift archive-result`. Refused or uncertain archives
 stay `refused`, are escalated once and keep the durable `orphan_session` flag until verified
