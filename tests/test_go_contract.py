@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from phalanx.transitions import item_branch
-from test_bootstrap import OWNER, RUNNER, ServerFixture
+from fixtures import OWNER, RUNNER, ServerFixture
 
 
 class RetirementContractTest(ServerFixture, unittest.TestCase):

@@ -2,7 +2,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from test_bootstrap import OWNER, RUNNER, ServerFixture, claim_stage
+from fixtures import OWNER, RUNNER, ServerFixture, claim_stage
 
 
 class DependencyDispatchTests(ServerFixture, unittest.TestCase):

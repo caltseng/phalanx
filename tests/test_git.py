@@ -11,7 +11,7 @@ from unittest.mock import patch
 from phalanx.git import run_git
 from phalanx.local_checks import CLEANUP_TIMEOUT_SECONDS, kill_tree
 from phalanx.workspaces import WorkspaceError, WorkspaceManager
-from timing import WAIT_SECONDS
+from fixtures import WAIT_SECONDS
 
 
 class GitExecutionTest(unittest.TestCase):

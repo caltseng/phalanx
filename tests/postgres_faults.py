@@ -5,7 +5,7 @@ import socketserver
 import struct
 import threading
 
-from timing import WAIT_SECONDS
+from fixtures import WAIT_SECONDS
 
 
 def receive(stream, count):

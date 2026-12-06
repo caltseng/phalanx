@@ -21,7 +21,7 @@ from phalanx import deployment, muster, shift
 from phalanx.__main__ import main
 from phalanx.muster import MusterError
 from phalanx.file_lock import try_file_lock
-from timing import WAIT_SECONDS
+from fixtures import WAIT_SECONDS
 
 
 POSTGRES_DSN = "postgres://phalanx:never-print-dsn@127.0.0.1:5432/phalanx"

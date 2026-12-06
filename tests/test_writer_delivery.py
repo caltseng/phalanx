@@ -7,7 +7,7 @@ from unittest.mock import patch
 from phalanx import work_cli
 from phalanx.transitions import item_branch
 
-from test_bootstrap import OWNER, RUNNER, connect
+from fixtures import OWNER, RUNNER, connect
 from test_writers import BASE, HEAD, MERGE, OTHER, PR_URL, WriterBase
 
 

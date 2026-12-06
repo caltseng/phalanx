@@ -8,7 +8,7 @@ from unittest.mock import patch
 from phalanx.api_client import APIClient, APIError, NoRedirect
 from phalanx.github import CommitChecks, GitHubClient
 from phalanx.onboarding import discover_ready_checks, onboard
-from test_bootstrap import OWNER, RUNNER, SharedServerFixture, git
+from fixtures import OWNER, RUNNER, SharedServerFixture, git
 
 
 class OnboardingTests(SharedServerFixture, unittest.TestCase):

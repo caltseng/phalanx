@@ -10,7 +10,7 @@ from phalanx.api_client import APIClient, APIError
 from phalanx.github import GitHubClient, HTTPResponse, github_issue_key
 from phalanx.issue_scout_client import scout
 
-from test_bootstrap import OWNER, RUNNER, SharedServerFixture, connect, write_transaction
+from fixtures import OWNER, RUNNER, SharedServerFixture, connect, write_transaction
 
 
 class IssueScoutTest(SharedServerFixture, unittest.TestCase):

@@ -9,9 +9,7 @@ import subprocess
 import unittest
 
 from postgres_fixture import PostgresFixture
-from test_bootstrap import OWNER, RUNNER, digest
-from timing import WAIT_SECONDS
-from writer_fixture import WriterFixture
+from fixtures import OWNER, RUNNER, WAIT_SECONDS, WriterFixture, digest
 
 
 class PostgresOfflineAdminTest(WriterFixture, PostgresFixture, unittest.TestCase):

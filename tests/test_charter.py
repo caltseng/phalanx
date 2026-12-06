@@ -12,8 +12,7 @@ from unittest import mock
 from phalanx import shift, workspaces
 from phalanx.transitions import item_branch
 
-from cli_runner import run_cli
-from test_bootstrap import OWNER, RUNNER, git
+from fixtures import OWNER, RUNNER, git, run_cli
 from test_shift import CHARTER, DELEGATION
 
 

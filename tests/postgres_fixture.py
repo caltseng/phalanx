@@ -5,8 +5,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, unquote, urlsplit, urlunsplit
 
-from test_bootstrap import ServerFixture
-from timing import WAIT_SECONDS
+from fixtures import WAIT_SECONDS, ServerFixture
 
 
 class PostgresFixture(ServerFixture):
