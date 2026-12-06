@@ -16,8 +16,8 @@ python -P -m phalanx deploy stop --config D:\muster\deployment.json `
   --receipt D:\muster\private\stop-01.json
 ```
 
-Use the installed, pinned interpreter/package. Optional `--go-binary` overrides saved
-`server.go_binary` without rewriting configuration. Rollback follows the
+Use the installed, pinned interpreter/package; [package selection](configuration.md#http-package-selection)
+applies unchanged. Rollback follows the
 [release procedure](go-server-release.md#current-data-go-rollback).
 
 ### Restartable generation records

@@ -23,7 +23,7 @@ Secret Manager only. Commands are bash. Choose a commit on `main` as `<commit>` 
    database and an admin login (`gcloud sql instances create <instance> --database-version
    POSTGRES_17 --region <region> ...`, `gcloud sql databases create <database>`,
    `gcloud sql users create <admin-user>`). Through the Cloud SQL Auth Proxy on loopback, run
-   the [native admin](configuration.md#postgresql-native-admin) built from `<commit>`:
+   the [native admin](../server/internal/postgres/README.md#explicit-native-command) built from `<commit>`:
    `phalanx-postgres initialize` with a private `sslmode=disable` loopback DSN for
    `<admin-user>`. Then, as `<admin-user>` in SQL, run `CREATE ROLE <runtime-user> LOGIN
    PASSWORD '<generated>'` (not `gcloud sql users create`, which grants
