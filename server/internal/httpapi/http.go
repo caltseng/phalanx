@@ -58,7 +58,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		q.validatePath()
-		if !route.body && len(q.pathIssues) > 0 && route.name != "operatorGroup" && route.name != "operatorTimeline" {
+		if !route.readsBody() && !route.has(pathWithQuery) && len(q.pathIssues) > 0 {
 			writeValidationError(w, q.pathIssues)
 			return
 		}
@@ -83,7 +83,7 @@ func (h *Handler) admit(w http.ResponseWriter) bool {
 func (h *Handler) readBody(w http.ResponseWriter, r *http.Request, q *requestState) bool {
 	var data []byte
 	var err error
-	if q.route.body {
+	if q.route.readsBody() {
 		data, err = io.ReadAll(r.Body)
 	} else {
 		// Even ignored bodies must leave no unread request bytes that can
@@ -99,7 +99,7 @@ func (h *Handler) readBody(w http.ResponseWriter, r *http.Request, q *requestSta
 		w.Write([]byte("Invalid HTTP request received."))
 		return false
 	}
-	if q.route.body {
+	if q.route.readsBody() {
 		if len(data) > 0 {
 			q.bodyPresent = true
 			q.input, q.keys, err = contract.Decode(data)
@@ -178,17 +178,15 @@ func requestKey(r *http.Request) (*string, []contract.Issue) {
 }
 
 func (q *requestState) prepareOperation(w http.ResponseWriter, r *http.Request) bool {
-	switch q.route.name {
-	case "captainRegister", "captainAction", "writerResult", "writerStop",
-		"reply", "steer", "rerun", "setTitle", "retryFinalization", "cancel", "closeFailure", "intake":
+	if q.route.has(keyOptional | keyRequired) {
 		var issues []contract.Issue
 		q.key, issues = requestKey(r)
 		q.pathIssues = append(q.pathIssues, issues...)
-		if q.key == nil && (q.route.name == "reply" || q.route.name == "setTitle") {
+		if q.key == nil && q.route.has(keyRequired) {
 			q.pathIssues = append(q.pathIssues, contract.Issue{Loc: []any{"header", "Idempotency-Key"}, Msg: "Field required"})
 		}
 	}
-	if q.route.body && !q.bodyPresent && q.route.name != "reconcilerHeartbeat" {
+	if q.route.has(jsonBody) && !q.bodyPresent {
 		writeValidationError(w, append(q.pathIssues, missingBody()...))
 		return false
 	}

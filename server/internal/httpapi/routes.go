@@ -6,10 +6,30 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/caltseng/phalanx/server/internal/application"
 	"github.com/caltseng/phalanx/server/internal/contract"
 )
 
 type routeHandler func(*Handler, http.ResponseWriter, *http.Request, *requestState)
+
+type routeOptions uint8
+
+const (
+	noOptions routeOptions = 0
+	// jsonBody reads and decodes a JSON body and requires it to be present.
+	jsonBody routeOptions = 1 << iota
+	// optionalBody reads and decodes a JSON body but accepts an empty one.
+	optionalBody
+	// keyOptional accepts and validates an Idempotency-Key header.
+	keyOptional
+	// keyRequired also rejects requests without an Idempotency-Key header.
+	keyRequired
+	// createdStatus answers successful requests with 201 instead of 200.
+	createdStatus
+	// pathWithQuery defers path validation issues to the handler, which reports
+	// them together with query validation issues.
+	pathWithQuery
+)
 
 type routeSpec struct {
 	pattern string
@@ -17,8 +37,19 @@ type routeSpec struct {
 	name    string
 	policy  accessPolicy
 	origin  originRule
-	body    bool
+	options routeOptions
 	serve   routeHandler
+}
+
+func (spec *routeSpec) has(option routeOptions) bool { return spec.options&option != 0 }
+
+func (spec *routeSpec) readsBody() bool { return spec.has(jsonBody | optionalBody) }
+
+func (spec *routeSpec) status() int {
+	if spec.has(createdStatus) {
+		return 201
+	}
+	return 200
 }
 
 type route struct {
@@ -44,95 +75,95 @@ type requestState struct {
 
 // Ordering selects the path fallback and the order of methods in Allow.
 var routes = []routeSpec{
-	{"/", "GET", "landing", public, noOrigin, false, (*Handler).serveLanding},
-	{"/", "HEAD", "landing", public, noOrigin, false, (*Handler).serveLanding},
-	{"/health", "GET", "health", public, noOrigin, false, (*Handler).serveHealth},
-	{"/v1/owner/status", "GET", "owner", ownerOnly, noOrigin, false, (*Handler).serveRole},
-	{"/v1/runner/status", "GET", "runner", runnerOnly, noOrigin, false, (*Handler).serveRole},
-	{"/v1/owner/inbox", "GET", "inbox", ownerOnly, noOrigin, false, (*Handler).serveInbox},
-	{"/v1/writer/attempt", "POST", "writerAttempt", writerOnly, noOrigin, false, (*Handler).serveWriter},
-	{"/v1/writer", "GET", "writerCurrent", writerOnly, noOrigin, false, (*Handler).serveWriterCurrent},
-	{"/v1/writer/progress", "POST", "writerProgress", writerOnly, noOrigin, true, (*Handler).serveWriter},
-	{"/v1/writer/capacity", "POST", "writerCapacity", writerOnly, noOrigin, true, (*Handler).serveWriter},
-	{"/v1/writer/usage", "POST", "writerUsage", writerOnly, noOrigin, true, (*Handler).serveUsage},
-	{"/v1/issue-scout", "GET", "scoutStatus", boardReader, noOrigin, false, (*Handler).serveScout},
-	{"/v1/issue-scout/settings", "PUT", "scoutSettings", ownerOnly, browserOrigin, true, (*Handler).serveScout},
-	{"/v1/issue-scout/claim", "POST", "scoutClaim", ownerRunner, noOrigin, true, (*Handler).serveScout},
-	{"/v1/flags", "PUT", "flagWrite", ownerRunner, noOrigin, true, (*Handler).serveFlagMutation},
-	{"/v1/flags", "GET", "flags", boardReader, noOrigin, false, (*Handler).serveFlags},
-	{"/v1/flags/clear", "POST", "flagClear", ownerRunner, noOrigin, true, (*Handler).serveFlagMutation},
-	{"/v1/operator/executions", "GET", "operatorList", boardReader, noOrigin, false, (*Handler).serveOperatorRead},
-	{"/v1/operator/overview", "GET", "operatorOverview", boardReader, noOrigin, false, (*Handler).serveOperatorRead},
-	{"/v1/muster/status", "GET", "musterStatus", ownerRunner, noOrigin, false, (*Handler).serveMusterStatus},
-	{"/operator/api/repositories", "GET", "repositories", boardOwner, localOrigin, false, (*Handler).serveRepositories},
-	{"/operator/api/items", "POST", "intake", boardOwner, browserAndLocalOrigin, true, (*Handler).serveIntake},
-	{"/operator/api/dispatch/settings", "GET", "dispatch", boardOwner, localOrigin, false, (*Handler).serveDispatch},
-	{"/operator/api/dispatch/settings", "PUT", "setDispatch", boardOwner, browserAndLocalOrigin, true, (*Handler).serveSetDispatch},
-	{"/operator/", "GET", "operatorShell", public, noOrigin, false, (*Handler).serveOperatorShell},
-	{"/operator/queue", "GET", "operatorShell", public, noOrigin, false, (*Handler).serveOperatorShell},
-	{"/operator/history", "GET", "operatorShell", public, noOrigin, false, (*Handler).serveOperatorShell},
-	{"/operator/auth/session", "GET", "signInState", public, noOrigin, false, (*Handler).serveSignInState},
-	{"/operator/auth/google/start", "GET", "googleStart", public, noOrigin, false, (*Handler).serveGoogleStart},
-	{"/operator/auth/google/callback", "GET", "googleCallback", public, noOrigin, false, (*Handler).serveGoogleCallback},
-	{"/operator/auth/signout", "POST", "signOut", public, noOrigin, false, (*Handler).serveSignOut},
-	{"/openapi.json", "GET", "documentation", public, noOrigin, false, (*Handler).serveDocumentationRoute},
-	{"/openapi.json", "HEAD", "documentation", public, noOrigin, false, (*Handler).serveDocumentationRoute},
-	{"/docs", "GET", "documentation", public, noOrigin, false, (*Handler).serveDocumentationRoute},
-	{"/docs", "HEAD", "documentation", public, noOrigin, false, (*Handler).serveDocumentationRoute},
-	{"/docs/oauth2-redirect", "GET", "documentation", public, noOrigin, false, (*Handler).serveDocumentationRoute},
-	{"/docs/oauth2-redirect", "HEAD", "documentation", public, noOrigin, false, (*Handler).serveDocumentationRoute},
-	{"/redoc", "GET", "documentation", public, noOrigin, false, (*Handler).serveDocumentationRoute},
-	{"/redoc", "HEAD", "documentation", public, noOrigin, false, (*Handler).serveDocumentationRoute},
-	{"/v1/dispatch/settings", "GET", "dispatch", boardReader, noOrigin, false, (*Handler).serveDispatch},
-	{"/v1/dispatch/settings", "PUT", "setDispatch", ownerOnly, browserOrigin, true, (*Handler).serveSetDispatch},
-	{"/v1/captains", "GET", "captains", boardReader, noOrigin, false, (*Handler).serveCaptains},
-	{"/v1/captains", "POST", "captainRegister", ownerRunner, noOrigin, true, (*Handler).serveCaptains},
-	{"/v1/captains/current", "GET", "captainCurrent", boardReader, noOrigin, false, (*Handler).serveCaptains},
-	{"/v1/session-archives", "GET", "archiveRead", ownerRunner, noOrigin, false, (*Handler).serveArchiveRead},
-	{"/v1/session-archives", "PUT", "archiveWrite", ownerRunner, noOrigin, true, (*Handler).serveArchiveWrite},
-	{"/v1/repositories", "GET", "repositories", authenticated, noOrigin, false, (*Handler).serveRepositories},
-	{"/v1/repositories", "POST", "register", ownerOnly, noOrigin, true, (*Handler).serveRegister},
-	{"/v1/items", "POST", "intake", ownerOnly, browserOrigin, true, (*Handler).serveIntake},
-	{"/operator/assets/{asset...}", "GET", "operatorAsset", public, noOrigin, false, (*Handler).serveOperatorAsset},
-	{"/operator/assets/{asset...}", "HEAD", "operatorAsset", public, noOrigin, false, (*Handler).serveOperatorAsset},
-	{"/operator/items/{itemID}", "GET", "operatorShell", public, noOrigin, false, (*Handler).serveOperatorShell},
-	{"/operator/executions/{executionID}", "GET", "operatorShell", public, noOrigin, false, (*Handler).serveOperatorShell},
-	{"/operator/api/issue-scout/{repositoryID}/{number}/decision", "POST", "scoutDecision", boardOwner, browserAndLocalOrigin, true, (*Handler).serveScout},
-	{"/operator/api/issue-scout/settings", "PUT", "scoutSettings", boardOwner, browserAndLocalOrigin, true, (*Handler).serveScout},
-	{"/v1/operator/items/{itemID}", "GET", "operatorItem", boardReader, noOrigin, false, (*Handler).serveOperatorRead},
-	{"/v1/operator/groups/{label}", "GET", "operatorGroup", boardReader, noOrigin, false, (*Handler).serveOperatorRead},
-	{"/v1/operator/executions/{executionID}/timeline", "GET", "operatorTimeline", boardReader, noOrigin, false, (*Handler).serveOperatorRead},
-	{"/v1/issue-scout/passes/{passID}/page", "POST", "scoutPage", ownerRunner, noOrigin, true, (*Handler).serveScout},
-	{"/v1/issue-scout/passes/{passID}/failure", "POST", "scoutFailure", ownerRunner, noOrigin, true, (*Handler).serveScout},
-	{"/v1/issue-scout/issues/{repositoryID}/{number}/decision", "POST", "scoutDecision", ownerOnly, browserOrigin, true, (*Handler).serveScout},
-	{"/v1/items/{itemID}", "GET", "inspect", authenticated, noOrigin, false, (*Handler).serveInspect},
-	{"/v1/items/{itemID}/title", "GET", "title", ownerOnly, noOrigin, false, (*Handler).serveTitle},
-	{"/v1/items/{itemID}/title", "PUT", "setTitle", ownerOnly, browserOrigin, true, (*Handler).serveSetTitle},
-	{"/v1/items/{itemID}/executions", "GET", "history", authenticated, noOrigin, false, (*Handler).serveHistory},
-	{"/v1/items/{itemID}/captain-actions", "POST", "captainAction", ownerRunner, noOrigin, true, (*Handler).serveCaptains},
-	{"/v1/items/{itemID}/executions/{executionID}", "PATCH", "steer", ownerOnly, noOrigin, true, (*Handler).serveSteering},
-	{"/v1/items/{itemID}/executions/{executionID}/timeline", "GET", "timeline", authenticated, noOrigin, false, (*Handler).serveTimeline},
-	{"/v1/items/{itemID}/executions/{executionID}/report", "GET", "report", boardReader, noOrigin, false, (*Handler).serveReport},
-	{"/v1/items/{itemID}/executions/{executionID}/github-observation", "POST", "githubObservation", runnerOnly, noOrigin, true, (*Handler).serveReconciliation},
-	{"/v1/items/{itemID}/executions/{executionID}/local-checks", "POST", "localChecks", runnerOnly, noOrigin, true, (*Handler).serveReconciliation},
-	{"/v1/items/{itemID}/executions/{executionID}/cancel", "POST", "cancel", ownerOnly, noOrigin, true, (*Handler).serveStopRequest},
-	{"/v1/items/{itemID}/executions/{executionID}/close-failure", "POST", "closeFailure", ownerOnly, noOrigin, true, (*Handler).serveStopRequest},
-	{"/v1/items/{itemID}/executions/{executionID}/retry-finalization", "POST", "retryFinalization", ownerOnly, noOrigin, true, (*Handler).serveStopRequest},
-	{"/v1/items/{itemID}/executions/{executionID}/writer", "POST", "writerRegister", ownerRunner, noOrigin, true, (*Handler).serveWriter},
-	{"/v1/items/{itemID}/executions/{executionID}/writer", "PATCH", "writerUpdate", ownerRunner, noOrigin, true, (*Handler).serveWriter},
-	{"/v1/items/{itemID}/executions/{executionID}/result", "POST", "writerResult", writerOnly, noOrigin, true, (*Handler).serveWriter},
-	{"/v1/items/{itemID}/executions/{executionID}/stop-confirmed", "POST", "writerStop", writerOnly, noOrigin, true, (*Handler).serveWriter},
-	{"/v1/items/{itemID}/executions/{executionID}/reply", "POST", "reply", ownerOnly, noOrigin, true, (*Handler).serveReply},
-	{"/v1/items/{itemID}/executions/{executionID}/rerun", "POST", "rerun", ownerOnly, noOrigin, true, (*Handler).serveSteering},
-	{"/v1/items/{itemID}/executions/{executionID}/writer/withdraw", "POST", "writerWithdraw", ownerRunner, noOrigin, true, (*Handler).serveWriter},
-	{"/v1/items/{itemID}/executions/{executionID}/drafts/{revision}", "GET", "draft", authenticated, noOrigin, false, (*Handler).serveDraft},
-	{"/v1/items/{itemID}/executions/{executionID}/writers/{writerID}/usage", "POST", "captainUsage", ownerRunner, noOrigin, true, (*Handler).serveUsage},
-	{"/v1/reconcilers/{runnerID}", "DELETE", "reconcilerRetire", ownerRunner, noOrigin, false, (*Handler).serveReconciliation},
-	{"/v1/reconcilers/{runnerID}/heartbeat", "POST", "reconcilerHeartbeat", runnerOnly, noOrigin, true, (*Handler).serveReconciliation},
-	{"/v1/captains/{captainID}", "GET", "captain", boardReader, noOrigin, false, (*Handler).serveCaptains},
-	{"/v1/captains/{captainID}", "PUT", "captainHeartbeat", ownerRunner, noOrigin, true, (*Handler).serveCaptains},
-	{"/v1/captains/{captainID}/reinforcement", "PUT", "captainReinforce", ownerRunner, noOrigin, true, (*Handler).serveCaptains},
-	{"/v1/captains/{captainID}/remove", "POST", "captainRemove", ownerOnly, browserOrigin, true, (*Handler).serveCaptains},
+	{"/", "GET", "landing", public, noOrigin, noOptions, (*Handler).serveLanding},
+	{"/", "HEAD", "landing", public, noOrigin, noOptions, (*Handler).serveLanding},
+	{"/health", "GET", "health", public, noOrigin, noOptions, (*Handler).serveHealth},
+	{"/v1/owner/status", "GET", "owner", ownerOnly, noOrigin, noOptions, (*Handler).serveRole},
+	{"/v1/runner/status", "GET", "runner", runnerOnly, noOrigin, noOptions, (*Handler).serveRole},
+	{"/v1/owner/inbox", "GET", "inbox", ownerOnly, noOrigin, noOptions, (*Handler).serveInbox},
+	{"/v1/writer/attempt", "POST", "writerAttempt", writerOnly, noOrigin, noOptions, (*Handler).serveWriterAttempt},
+	{"/v1/writer", "GET", "writerCurrent", writerOnly, noOrigin, noOptions, (*Handler).serveWriterCurrent},
+	{"/v1/writer/progress", "POST", "writerProgress", writerOnly, noOrigin, jsonBody, serveWriterProgress},
+	{"/v1/writer/capacity", "POST", "writerCapacity", writerOnly, noOrigin, jsonBody, serveWriterCapacity},
+	{"/v1/writer/usage", "POST", "writerUsage", writerOnly, noOrigin, jsonBody, (*Handler).serveWriterUsage},
+	{"/v1/issue-scout", "GET", "scoutStatus", boardReader, noOrigin, noOptions, (*Handler).serveScoutStatus},
+	{"/v1/issue-scout/settings", "PUT", "scoutSettings", ownerOnly, browserOrigin, jsonBody, serveScoutSettings},
+	{"/v1/issue-scout/claim", "POST", "scoutClaim", ownerRunner, noOrigin, jsonBody, serveScoutClaim},
+	{"/v1/flags", "PUT", "flagWrite", ownerRunner, noOrigin, jsonBody, serveFlagWrite},
+	{"/v1/flags", "GET", "flags", boardReader, noOrigin, noOptions, (*Handler).serveFlags},
+	{"/v1/flags/clear", "POST", "flagClear", ownerRunner, noOrigin, jsonBody, serveFlagClear},
+	{"/v1/operator/executions", "GET", "operatorList", boardReader, noOrigin, noOptions, (*Handler).serveOperatorList},
+	{"/v1/operator/overview", "GET", "operatorOverview", boardReader, noOrigin, noOptions, (*Handler).serveOperatorOverview},
+	{"/v1/muster/status", "GET", "musterStatus", ownerRunner, noOrigin, noOptions, (*Handler).serveMusterStatus},
+	{"/operator/api/repositories", "GET", "repositories", boardOwner, localOrigin, noOptions, (*Handler).serveRepositories},
+	{"/operator/api/items", "POST", "intake", boardOwner, browserAndLocalOrigin, jsonBody | keyOptional | createdStatus, serveIntake},
+	{"/operator/api/dispatch/settings", "GET", "dispatch", boardOwner, localOrigin, noOptions, (*Handler).serveDispatch},
+	{"/operator/api/dispatch/settings", "PUT", "setDispatch", boardOwner, browserAndLocalOrigin, jsonBody, serveSetDispatch},
+	{"/operator/", "GET", "operatorShell", public, noOrigin, noOptions, (*Handler).serveOperatorShell},
+	{"/operator/queue", "GET", "operatorShell", public, noOrigin, noOptions, (*Handler).serveOperatorShell},
+	{"/operator/history", "GET", "operatorShell", public, noOrigin, noOptions, (*Handler).serveOperatorShell},
+	{"/operator/auth/session", "GET", "signInState", public, noOrigin, noOptions, (*Handler).serveSignInState},
+	{"/operator/auth/google/start", "GET", "googleStart", public, noOrigin, noOptions, (*Handler).serveGoogleStart},
+	{"/operator/auth/google/callback", "GET", "googleCallback", public, noOrigin, noOptions, (*Handler).serveGoogleCallback},
+	{"/operator/auth/signout", "POST", "signOut", public, noOrigin, noOptions, (*Handler).serveSignOut},
+	{"/openapi.json", "GET", "documentation", public, noOrigin, noOptions, (*Handler).serveDocumentationRoute},
+	{"/openapi.json", "HEAD", "documentation", public, noOrigin, noOptions, (*Handler).serveDocumentationRoute},
+	{"/docs", "GET", "documentation", public, noOrigin, noOptions, (*Handler).serveDocumentationRoute},
+	{"/docs", "HEAD", "documentation", public, noOrigin, noOptions, (*Handler).serveDocumentationRoute},
+	{"/docs/oauth2-redirect", "GET", "documentation", public, noOrigin, noOptions, (*Handler).serveDocumentationRoute},
+	{"/docs/oauth2-redirect", "HEAD", "documentation", public, noOrigin, noOptions, (*Handler).serveDocumentationRoute},
+	{"/redoc", "GET", "documentation", public, noOrigin, noOptions, (*Handler).serveDocumentationRoute},
+	{"/redoc", "HEAD", "documentation", public, noOrigin, noOptions, (*Handler).serveDocumentationRoute},
+	{"/v1/dispatch/settings", "GET", "dispatch", boardReader, noOrigin, noOptions, (*Handler).serveDispatch},
+	{"/v1/dispatch/settings", "PUT", "setDispatch", ownerOnly, browserOrigin, jsonBody, serveSetDispatch},
+	{"/v1/captains", "GET", "captains", boardReader, noOrigin, noOptions, (*Handler).serveCaptains},
+	{"/v1/captains", "POST", "captainRegister", ownerRunner, noOrigin, jsonBody | keyOptional | createdStatus, serveCaptainRegister},
+	{"/v1/captains/current", "GET", "captainCurrent", boardReader, noOrigin, noOptions, (*Handler).serveCaptainCurrent},
+	{"/v1/session-archives", "GET", "archiveRead", ownerRunner, noOrigin, noOptions, (*Handler).serveArchiveRead},
+	{"/v1/session-archives", "PUT", "archiveWrite", ownerRunner, noOrigin, jsonBody, serveArchiveWrite},
+	{"/v1/repositories", "GET", "repositories", authenticated, noOrigin, noOptions, (*Handler).serveRepositories},
+	{"/v1/repositories", "POST", "register", ownerOnly, noOrigin, jsonBody, serveRegister},
+	{"/v1/items", "POST", "intake", ownerOnly, browserOrigin, jsonBody | keyOptional | createdStatus, serveIntake},
+	{"/operator/assets/{asset...}", "GET", "operatorAsset", public, noOrigin, noOptions, (*Handler).serveOperatorAsset},
+	{"/operator/assets/{asset...}", "HEAD", "operatorAsset", public, noOrigin, noOptions, (*Handler).serveOperatorAsset},
+	{"/operator/items/{itemID}", "GET", "operatorShell", public, noOrigin, noOptions, (*Handler).serveOperatorShell},
+	{"/operator/executions/{executionID}", "GET", "operatorShell", public, noOrigin, noOptions, (*Handler).serveOperatorShell},
+	{"/operator/api/issue-scout/{repositoryID}/{number}/decision", "POST", "scoutDecision", boardOwner, browserAndLocalOrigin, jsonBody, serveScoutDecision},
+	{"/operator/api/issue-scout/settings", "PUT", "scoutSettings", boardOwner, browserAndLocalOrigin, jsonBody, serveScoutSettings},
+	{"/v1/operator/items/{itemID}", "GET", "operatorItem", boardReader, noOrigin, noOptions, (*Handler).serveOperatorItem},
+	{"/v1/operator/groups/{label}", "GET", "operatorGroup", boardReader, noOrigin, pathWithQuery, (*Handler).serveOperatorGroup},
+	{"/v1/operator/executions/{executionID}/timeline", "GET", "operatorTimeline", boardReader, noOrigin, pathWithQuery, (*Handler).serveOperatorTimeline},
+	{"/v1/issue-scout/passes/{passID}/page", "POST", "scoutPage", ownerRunner, noOrigin, jsonBody, serveScoutPage},
+	{"/v1/issue-scout/passes/{passID}/failure", "POST", "scoutFailure", ownerRunner, noOrigin, jsonBody, serveScoutFailure},
+	{"/v1/issue-scout/issues/{repositoryID}/{number}/decision", "POST", "scoutDecision", ownerOnly, browserOrigin, jsonBody, serveScoutDecision},
+	{"/v1/items/{itemID}", "GET", "inspect", authenticated, noOrigin, noOptions, (*Handler).serveInspect},
+	{"/v1/items/{itemID}/title", "GET", "title", ownerOnly, noOrigin, noOptions, (*Handler).serveTitle},
+	{"/v1/items/{itemID}/title", "PUT", "setTitle", ownerOnly, browserOrigin, jsonBody | keyRequired, serveSetTitle},
+	{"/v1/items/{itemID}/executions", "GET", "history", authenticated, noOrigin, noOptions, (*Handler).serveHistory},
+	{"/v1/items/{itemID}/captain-actions", "POST", "captainAction", ownerRunner, noOrigin, jsonBody | keyOptional | createdStatus, serveCaptainAction},
+	{"/v1/items/{itemID}/executions/{executionID}", "PATCH", "steer", ownerOnly, noOrigin, jsonBody | keyOptional, serveSteer},
+	{"/v1/items/{itemID}/executions/{executionID}/timeline", "GET", "timeline", authenticated, noOrigin, noOptions, (*Handler).serveTimeline},
+	{"/v1/items/{itemID}/executions/{executionID}/report", "GET", "report", boardReader, noOrigin, noOptions, (*Handler).serveReport},
+	{"/v1/items/{itemID}/executions/{executionID}/github-observation", "POST", "githubObservation", runnerOnly, noOrigin, jsonBody, serveGithubObservation},
+	{"/v1/items/{itemID}/executions/{executionID}/local-checks", "POST", "localChecks", runnerOnly, noOrigin, jsonBody, serveLocalChecks},
+	{"/v1/items/{itemID}/executions/{executionID}/cancel", "POST", "cancel", ownerOnly, noOrigin, jsonBody | keyOptional, stopRequest(application.Cancel)},
+	{"/v1/items/{itemID}/executions/{executionID}/close-failure", "POST", "closeFailure", ownerOnly, noOrigin, jsonBody | keyOptional, stopRequest(application.CloseFailure)},
+	{"/v1/items/{itemID}/executions/{executionID}/retry-finalization", "POST", "retryFinalization", ownerOnly, noOrigin, jsonBody | keyOptional, serveRetryFinalization},
+	{"/v1/items/{itemID}/executions/{executionID}/writer", "POST", "writerRegister", ownerRunner, noOrigin, jsonBody, serveWriterRegister},
+	{"/v1/items/{itemID}/executions/{executionID}/writer", "PATCH", "writerUpdate", ownerRunner, noOrigin, jsonBody, serveWriterUpdate},
+	{"/v1/items/{itemID}/executions/{executionID}/result", "POST", "writerResult", writerOnly, noOrigin, jsonBody | keyOptional, serveWriterResult},
+	{"/v1/items/{itemID}/executions/{executionID}/stop-confirmed", "POST", "writerStop", writerOnly, noOrigin, jsonBody | keyOptional, serveWriterStop},
+	{"/v1/items/{itemID}/executions/{executionID}/reply", "POST", "reply", ownerOnly, noOrigin, jsonBody | keyRequired, serveReply},
+	{"/v1/items/{itemID}/executions/{executionID}/rerun", "POST", "rerun", ownerOnly, noOrigin, jsonBody | keyOptional, serveRerun},
+	{"/v1/items/{itemID}/executions/{executionID}/writer/withdraw", "POST", "writerWithdraw", ownerRunner, noOrigin, jsonBody, serveWriterWithdraw},
+	{"/v1/items/{itemID}/executions/{executionID}/drafts/{revision}", "GET", "draft", authenticated, noOrigin, noOptions, (*Handler).serveDraft},
+	{"/v1/items/{itemID}/executions/{executionID}/writers/{writerID}/usage", "POST", "captainUsage", ownerRunner, noOrigin, jsonBody, (*Handler).serveCaptainUsage},
+	{"/v1/reconcilers/{runnerID}", "DELETE", "reconcilerRetire", ownerRunner, noOrigin, noOptions, (*Handler).serveReconcilerRetire},
+	{"/v1/reconcilers/{runnerID}/heartbeat", "POST", "reconcilerHeartbeat", runnerOnly, noOrigin, optionalBody, (*Handler).serveReconcilerHeartbeat},
+	{"/v1/captains/{captainID}", "GET", "captain", boardReader, noOrigin, noOptions, (*Handler).serveCaptain},
+	{"/v1/captains/{captainID}", "PUT", "captainHeartbeat", ownerRunner, noOrigin, jsonBody, serveCaptainHeartbeat},
+	{"/v1/captains/{captainID}/reinforcement", "PUT", "captainReinforce", ownerRunner, noOrigin, jsonBody, serveCaptainReinforce},
+	{"/v1/captains/{captainID}/remove", "POST", "captainRemove", ownerOnly, browserOrigin, jsonBody, serveCaptainRemove},
 }
 
 func match(path, method string) (route, string) {
