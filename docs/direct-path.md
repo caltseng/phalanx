@@ -56,9 +56,8 @@ process-name termination.
 
 Scouting starts **disabled**; the [spec](../SPEC.md#work-items-and-repositories) defines
 its contract. Enable it only once the service owner runs a server and Captain client that
-support it. Existing deployed schema-24 stores first need the record-preserving
-[offline 24 -> 26 conversion](development.md#existing-store-conversion), which also accepts
-a schema-25 snapshot. Startup never migrates, resets or replaces live data.
+support it. Older stores first need the record-preserving offline
+[store converter](../scripts/convert_store.py). Startup never migrates, resets or replaces live data.
 
 On the Captain's host, keep `PHALANX_GITHUB_TOKEN` in the private environment with read
 access to the selected repositories. It must authenticate as the explicitly configured

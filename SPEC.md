@@ -84,7 +84,7 @@ Operational detail lives in its canonical home:
 The current Captain may admit owner-requested or delegated work through ordinary
 owner-authenticated intake; see [the workflow](docs/direct-path.md#captain-and-delegated-intake)
 and [intake policy](phalanx/prompts/intake.md); receipt compatibility is in
-[existing-store conversion](docs/development.md#existing-store-conversion). Observed native-session usage is display-only
+[the intake handler](server/internal/application/application.go). Observed native-session usage is display-only
 and never changes lifecycle, dispatch or capacity; see [the usage contract](docs/usage.md).
 
 ### Dispatch flow
