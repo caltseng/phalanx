@@ -2,8 +2,8 @@
 
 ## Start here
 
-- Read [README.md](README.md) for the project goal and [SPEC.md](SPEC.md) for the current design. Treat options in the design questions as proposals. Record decisions in the spec as they are made.
-- Implement against the current Markdown spec in small, independently reviewable PRs. Track completed slices and remaining integration in [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
+- Read [README.md](README.md) for the project goal and [SPEC.md](SPEC.md) for the current design. Treat options in the design questions as proposals. Record decisions in [docs/decisions.md](docs/decisions.md) as they are made.
+- Implement against the current Markdown spec in small, independently reviewable PRs. Track remaining work in [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
 - Feature PRs don't edit IMPLEMENTATION_PLAN.md. The Captain or plan session batches status and ordering updates after merges.
 - Branch new work from `main`. Stack only when the code truly depends on an unmerged PR.
 - The Captain answers owner and design questions on Phalanx development with a best guess and logs each in [docs/decisions.md](docs/decisions.md) for the repository owner's review. Record who decided each row, and don't change an explicit owner decision without asking the owner. Ask the owner only for missing authority or credentials.
@@ -20,7 +20,7 @@
 - Put each new operating policy in exactly one canonical prompt; link from other guidance instead of copying it.
 - Deployment authority and live-adoption evidence follow [the deployment guide](docs/deployment.md#standing-authority-for-compatible-upgrades).
 - Keep the muster moving when one item is blocked. Try a different scoped recovery when it can help, isolate the affected work, and continue dispatching unrelated eligible stages within capacity.
-- Never fail silently. Give every wait or failure a visible reason and a recovery path. Notify the owner when a blocker needs their attention. Every closed execution records exactly one verified PR or stored Markdown report, including a failure or cancellation report when the requested deliverable could not be produced.
+- Never fail silently. Give every wait or failure a visible reason and a recovery path. Notify the owner when a blocker needs their attention. Every closed execution records one final output under the [final output guard](STATE_MACHINE.md#final-output-guard).
 - Two PRs are better than zero. Reuse a matching PR when found. After a bounded search, retry uncertain PR creation rather than lose delivery. Record one primary PR and surface any duplicates. Reconcile an uncertain merge before retrying and check in only the verified primary PR.
 
 ## Architecture

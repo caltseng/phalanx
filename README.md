@@ -124,25 +124,12 @@ storage selection and where the API runs differ.
 | **Local PostgreSQL 17** | `PHALANX_STORAGE=postgres` and a private `PHALANX_POSTGRES_DSN`, with `PHALANX_DB` unset. | Loopback Go server, `deploy run server` or the [Windows supervisor](docs/windows-api-supervisor.md); see the [local PostgreSQL alternative](#local-postgresql-alternative). |
 | **Hosted (operator-managed)** | PostgreSQL 17 on Google Cloud SQL. | The Go server in container listen mode on Google Cloud Run, over HTTPS with Phalanx bearer-token auth. |
 
-The maintainer's production API currently runs in the hosted mode. Only the API, Scribe
-and database move: Captains, writers, the reconciler and the CLI stay on the operator's
-execution host with its checkouts and Git credentials, and reach the API at its HTTPS URL
-(`PHALANX_API_URL` in the private environment file or `--api-url`) with their existing
-owner, runner or scoped writer bearer tokens. Keep the URL, tokens and connection
-settings in private configuration. Main commits roll out to Cloud Run through the
-[deploy workflow](docs/deployment.md#automatic-cloud-run-deployment) once an operator
-configures it. This repository does not automate Cloud Run/Cloud SQL provisioning (IAM,
-secrets, networking); the one-time operator setup is the
-[first-time Cloud Run bootstrap](docs/cloud-run-bootstrap.md), and
-the supported setup path remains the local server. See the
-[container hosting boundary](server/containers/README.md#hosting-boundary)
-for instance and connection-budget requirements, and roadmap stage 3, Hosted for one user,
-in the [roadmap](ROADMAP.md) for Google sign-in and multi-device work.
+The maintainer's production API runs hosted; Captains, writers, the reconciler and the CLI
+stay on the execution host and reach it at `PHALANX_API_URL`. Selecting a backend never
+converts data. See [configuration](docs/configuration.md#local-storage-modes),
+[deployment](docs/deployment.md) and [recovery](docs/recovery.md).
 
-Selecting a backend never converts data. Back up and restore SQLite with
-[SQLite recovery](docs/recovery.md#back-up-and-restore-sqlite); import an existing
-SQLite store into a new PostgreSQL database offline, and back up or restore PostgreSQL,
-with [PostgreSQL recovery](server/internal/postgres/README.md#offline-recovery).
+### Work lifecycle
 
 PR work follows `development -> self_review -> publication -> delivery`, with review
 bound to the candidate commit. Publication records one primary PR; it is not completion.
@@ -159,7 +146,7 @@ GitHub's required checks, reviews and merge rules apply. Before merging or enabl
 auto-merge, writers satisfy the [merge decision gates](docs/writer-operations.md#merge-decision-before-auto-merge).
 Publication may proceed with auto-merge off while gates remain outstanding. Questions,
 dependencies and retries preserve context; failure and cancellation reports retain partial
-results and recovery information. Every closed execution records a verified PR or stored report.
+results and recovery information.
 
 ## Quickstart: local source preview
 
@@ -231,27 +218,19 @@ checks and shared fixtures, use [Develop Phalanx](docs/development.md).
 
 - [Install Phalanx](docs/install.md): first-time setup, credentials and repository trust.
 - [Run your own Phalanx](docs/self-host.md): checklist of every per-owner value a new self-hoster supplies.
-- [Deployment tooling](docs/deployment.md): templates, service ownership and reviewed rollout.
-- [Windows API supervision](docs/windows-api-supervisor.md): opt-in foreground ownership, stop receipts and restartable generation records.
-- [Go server](server/README.md): server environment, package builds, PostgreSQL runtime and contributor checks.
-- [PostgreSQL admin](server/internal/postgres/README.md): schema administration, roles, offline import, backup and restore.
-- [PostgreSQL containers](server/containers/README.md): disposable Compose workflow and connection budget.
 - [Resume an existing install](docs/resume.md): restart order and existing-state recovery.
-- [Configuration](docs/configuration.md): environment, muster discovery, capacity and reconciler settings.
+- [Configuration](docs/configuration.md): environment, storage, muster discovery, capacity and reconciler settings.
+- [Deployment tooling](docs/deployment.md): templates, service ownership and reviewed rollout.
 - [Work items](docs/work-items.md): intake, issue import, questions and the operator board.
 - [Direct path](docs/direct-path.md): Captain shifts, schedules, scouting and GitHub observation.
-- [Direct sessions](docs/direct-sessions.md): runtime-neutral session and dispatch contracts.
 - [Writer operations](docs/writer-operations.md): publication, validation flags and delivery.
-- [Recovery](docs/recovery.md): writer replacement, troubleshooting, SQLite/PostgreSQL backup and restore, and SQLite import.
-- [Architecture](docs/architecture.md): implementation map and ownership diagrams.
+- [Recovery](docs/recovery.md): writer replacement, troubleshooting, backup and restore.
+- [Architecture](docs/architecture.md): implementation map, ownership diagrams and links to component guides.
 - [API reference](docs/api.md): roles, idempotency and fencing; routes are in the served OpenAPI spec.
 - [Develop Phalanx](docs/development.md): tests, CI, fixtures and transactions.
-- [Validation policy](docs/validation-policy.md): trusted local checks and required GitHub checks.
-- [Observed usage](docs/usage.md): optional display-only usage and coverage.
-- [Decision log](docs/decisions.md): recorded design and operating decisions.
-- [Dashboard](DASHBOARD.md): Scribe design and interaction reference.
 
 Design references: [spec](SPEC.md), [state machine](STATE_MACHINE.md),
-[roadmap](ROADMAP.md) and [implementation plan](IMPLEMENTATION_PLAN.md).
+[dashboard](DASHBOARD.md), [roadmap](ROADMAP.md), [implementation plan](IMPLEMENTATION_PLAN.md)
+and [decision log](docs/decisions.md).
 Historical [pilot reports](docs/pilots/) are evidence, not current setup instructions. Open [state-machine.html](state-machine.html)
 locally for the hand-maintained lifecycle diagram.
