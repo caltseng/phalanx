@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 from .api_client import APIClient, APIError
+from .charter import load_config
 from .json_utils import print_json, unique_object
 from .registries import check_registries
 
@@ -120,7 +121,6 @@ def add_muster_command(commands):
 
 def run_muster(args):
     home, path = direct_config("shift", args.home)
-    from .shift import load_config
     config = load_config(path, home=home)
     # This client intentionally uses the no-redirect API transport.
     api = APIClient(config["base_url"], os.environ.get("PHALANX_RUNNER_TOKEN"))
