@@ -12,13 +12,36 @@ import (
 	"time"
 
 	"github.com/caltseng/phalanx/server/internal/storage"
-	"github.com/caltseng/phalanx/server/internal/testdb"
 	driver "modernc.org/sqlite"
 )
 
+func newDatabase(t testing.TB) (string, *sql.DB) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "fixture.sqlite3")
+	db := openDatabase(t, path)
+	if _, err := db.Exec(schema); err != nil {
+		t.Fatal(err)
+	}
+	return path, db
+}
+
+func openDatabase(t testing.TB, path string) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return db
+}
+
 func fixture(t *testing.T) *Store {
 	t.Helper()
-	path, db := testdb.New(t)
+	path, db := newDatabase(t)
 	if _, err := db.Exec(`CREATE TABLE parent(id INTEGER PRIMARY KEY);
 		CREATE TABLE child(id INTEGER REFERENCES parent(id));`); err != nil {
 		t.Fatal(err)
@@ -127,7 +150,7 @@ func TestIdentityMissingAndJournalRefusal(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, sqlText := range []string{"PRAGMA user_version=25", "PRAGMA application_id=0", "PRAGMA journal_mode=WAL"} {
-		db := testdb.Open(t, store.path)
+		db := openDatabase(t, store.path)
 		if _, err := db.Exec(sqlText); err != nil {
 			t.Fatal(err)
 		}
@@ -135,7 +158,7 @@ func TestIdentityMissingAndJournalRefusal(t *testing.T) {
 		if _, err := Open(store.path); err == nil {
 			t.Fatal("accepted unsupported database", sqlText)
 		}
-		db = testdb.Open(t, store.path)
+		db = openDatabase(t, store.path)
 		_, err := db.Exec("PRAGMA application_id=1346915416; PRAGMA user_version=26; PRAGMA journal_mode=DELETE")
 		db.Close()
 		if err != nil {

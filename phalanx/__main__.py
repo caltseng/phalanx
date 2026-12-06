@@ -1,7 +1,6 @@
 import argparse
 import os
 from pathlib import Path
-import sqlite3
 from urllib.parse import urlencode
 
 from .api_client import APIClient, quote_segment
@@ -34,14 +33,6 @@ def build_parser():
     parser = argparse.ArgumentParser(prog="python -m phalanx")
     parser.add_argument("--api-url", default=os.environ.get("PHALANX_API_URL", "http://127.0.0.1:8000"))
     commands = parser.add_subparsers(dest="command", required=True)
-    server = commands.add_parser(
-        "server", help="server-host-only admin; opens PHALANX_DB directly, never through the API")
-    admin = server.add_subparsers(dest="server_command", required=True)
-    admin.add_parser("initialize", help="create a NEW database only; never starts an HTTP server")
-    backup = admin.add_parser("backup", help="snapshot PHALANX_DB to a new file")
-    backup.add_argument("destination", type=Path)
-    restore = admin.add_parser("restore", help="restore a snapshot to a new PHALANX_DB path")
-    restore.add_argument("source", type=Path)
     register = commands.add_parser("register", help="register an expected repository remote")
     register.add_argument("repository")
     register.add_argument("remote")
@@ -105,11 +96,6 @@ def build_parser():
     return parser
 
 
-def _run_server(args):
-    from .server_admin import run_server_command
-    run_server_command(args)
-
-
 def _run_onboard(args):
     from .onboarding import onboard
     from .registries import check_registries
@@ -168,7 +154,7 @@ def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
     handlers = {
-        "deploy": run_deploy, "server": _run_server, "onboard": _run_onboard,
+        "deploy": run_deploy, "onboard": _run_onboard,
         "work": run_work, "reconcile": run_reconcile, "shift": run_shift, "muster": run_muster,
         **dict.fromkeys(OWNER_COMMANDS, _run_owner),
     }
@@ -181,7 +167,7 @@ def main() -> None:
             print_json(result)
             if args.command == "onboard" and not result["complete"]:
                 parser.exit(1)
-    except (OSError, ValueError, sqlite3.Error, WorkspaceError, GitHubError,
+    except (OSError, ValueError, WorkspaceError, GitHubError,
             ReconcilerError) as error:
         parser.exit(1, f"phalanx: {error}\n")
 

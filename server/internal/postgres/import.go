@@ -16,7 +16,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/caltseng/phalanx/server/internal/instancelock"
 	"github.com/caltseng/phalanx/server/internal/sqlite"
 )
 
@@ -364,7 +363,7 @@ func importSQLite(ctx context.Context, db *sql.DB, source, revision string, afte
 	if !filepath.IsAbs(source) {
 		return result, errors.New("import requires an absolute existing SQLite source")
 	}
-	owner, err := instancelock.Acquire(source)
+	owner, err := sqlite.Lock(source)
 	if err != nil {
 		return result, errors.New("cannot acquire sole SQLite source service ownership")
 	}

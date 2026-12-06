@@ -55,8 +55,8 @@ The board is at `/operator/`; authenticated routes are documented in
 
 Go refuses missing or unsupported stores and performs no initialization or
 migration. Only a **new** installation uses
-`python -m phalanx server initialize` with a new absolute `PHALANX_DB`; this
-offline admin command refuses existing files and starts no HTTP process.
+`phalanx-server initialize` with a new absolute `PHALANX_DB`; this
+offline admin subcommand refuses existing files and starts no HTTP process.
 
 In SQLite mode the database-adjacent OS lock covers the entire server lifetime. Shutdown stops
 admission, drains dispatched HTTP operations and durable background work, closes

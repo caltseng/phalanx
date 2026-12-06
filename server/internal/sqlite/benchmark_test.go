@@ -4,12 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"testing"
-
-	"github.com/caltseng/phalanx/server/internal/testdb"
 )
 
 func BenchmarkStore(b *testing.B) {
-	path, db := testdb.New(b)
+	path, db := newDatabase(b)
 	if err := db.Close(); err != nil {
 		b.Fatal(err)
 	}

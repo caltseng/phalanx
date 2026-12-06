@@ -11,9 +11,8 @@ from phalanx.__main__ import main
 from phalanx.api_client import APIClient
 from phalanx.github import GitHubClient, GitHubError, HTTPResponse
 from phalanx.issue_intake import ingest_issue
-from phalanx.store import connect
 
-from test_bootstrap import OWNER, RUNNER, SharedServerFixture
+from test_bootstrap import OWNER, RUNNER, SharedServerFixture, connect
 
 
 ISSUE_URL = "https://github.com/Example/Project/issues/42"

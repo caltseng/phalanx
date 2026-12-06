@@ -4,8 +4,8 @@ import unittest
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from phalanx.store import connect, initialize, write_transaction
-from test_bootstrap import OWNER, RUNNER, SharedServerFixture
+from test_bootstrap import (
+    OWNER, RUNNER, SharedServerFixture, connect, initialize, write_transaction)
 
 
 class DispatchTest(SharedServerFixture, unittest.TestCase):

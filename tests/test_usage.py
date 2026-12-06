@@ -9,9 +9,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from phalanx import shift, work_cli
-from phalanx.store import connect
 
-from test_bootstrap import OWNER, RUNNER, SharedServerFixture, digest
+from test_bootstrap import OWNER, RUNNER, SharedServerFixture, digest, connect
 
 
 class UsageTest(SharedServerFixture, unittest.TestCase):

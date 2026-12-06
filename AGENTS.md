@@ -50,7 +50,7 @@
 - Before you open or update a Phalanx PR, run only the tests that cover the change, one module at a time with `python -m unittest discover -s tests -p test_x.py`. The full suite runs in GitHub CI and gates the merge. Run:
   - every changed test module;
   - every test module that imports a changed `phalanx/` module;
-  - for native server-side changes under `server/internal/`, or retained Python schema/store/admin and shared fixture changes, also the modules that start the real Go server and drive affected routes. Python server-domain modules and their unit tests are retired; seed through Go HTTP or plain SQL.
+  - for native server-side changes under `server/internal/` or `server/cmd/`, or shared fixture changes, also the modules that start the real Go server and drive affected routes. Python server-domain modules and their unit tests are retired; seed through Go HTTP or plain SQL.
   - Some changes always need their safety tests as well:
     - store, claims, leases, fencing or dispatch: `test_dispatch`, `test_writers` and `test_bootstrap`
     - Captain sessions or recovery: `test_shift`, `test_writers` and `test_reconciler`

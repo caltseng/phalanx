@@ -421,7 +421,7 @@ class DeploymentTest(unittest.TestCase):
         env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
         _, server_env = deployment.configuration(path)
         initialized = subprocess.run(
-            [sys.executable, "-m", "phalanx", "server", "initialize"],
+            [str(self.binary), "initialize"],
             env=server_env, capture_output=True, text=True, timeout=WAIT_SECONDS)
         self.assertEqual(initialized.returncode, 0, initialized.stderr)
         # A reviewed package's assets are selected alongside its binary.
@@ -519,6 +519,36 @@ class ChecksWrapperTest(unittest.TestCase):
             self.assertEqual(result.returncode, 1)
             self.assertIn("refusing to replace", result.stderr)
             self.assertEqual((tree / "node_modules" / "preserve").read_text(), "local state")
+
+
+class ServerPriorityTest(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "Windows process scheduling")
+    def test_background_child_becomes_normal_without_changing_parent(self):
+        import ctypes
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.GetCurrentProcess.restype = wintypes.HANDLE
+        kernel.GetPriorityClass.argtypes = [wintypes.HANDLE]
+        kernel.GetPriorityClass.restype = wintypes.DWORD
+        original = kernel.GetPriorityClass(kernel.GetCurrentProcess())
+        script = """
+import ctypes
+from ctypes import wintypes
+from phalanx.priority import foreground_priority
+kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel.GetCurrentProcess.restype = wintypes.HANDLE
+kernel.GetPriorityClass.argtypes = [wintypes.HANDLE]
+kernel.GetPriorityClass.restype = wintypes.DWORD
+assert kernel.GetPriorityClass(kernel.GetCurrentProcess()) == 0x4000
+foreground_priority()
+assert kernel.GetPriorityClass(kernel.GetCurrentProcess()) == 0x20
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", script], creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS,
+            capture_output=True, text=True, timeout=WAIT_SECONDS)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(kernel.GetPriorityClass(kernel.GetCurrentProcess()), original)
 
 
 if __name__ == "__main__":

@@ -72,7 +72,7 @@ $env:PHALANX_OWNER_TOKEN = python -c "import secrets; print(secrets.token_urlsaf
 $env:PHALANX_RUNNER_TOKEN = python -c "import secrets; print(secrets.token_urlsafe(32))"
 $env:PHALANX_DB = Join-Path $HOME ".phalanx_muster\db\phalanx.sqlite3"
 $env:PHALANX_LOCAL_BOARD = "1"
-python -m phalanx server initialize
+& "C:\packages\reviewed\phalanx-server.exe" initialize
 & "C:\packages\reviewed\phalanx-server.exe" --host 127.0.0.1 --port 8000 --assets "C:\packages\reviewed\assets"
 ```
 
@@ -83,11 +83,11 @@ export PHALANX_OWNER_TOKEN="$(python -c 'import secrets; print(secrets.token_url
 export PHALANX_RUNNER_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
 export PHALANX_DB="$HOME/.phalanx_muster/db/phalanx.sqlite3"
 export PHALANX_LOCAL_BOARD=1
-python -m phalanx server initialize
+/opt/phalanx/reviewed/phalanx-server initialize
 /opt/phalanx/reviewed/phalanx-server --host 127.0.0.1 --port 8000 --assets /opt/phalanx/reviewed/assets
 ```
 
-Replace example package paths with the verified extracted package. `server initialize`
+Replace example package paths with the verified extracted package. `phalanx-server initialize`
 is offline new-store administration: it requires an absolute `PHALANX_DB`, creates
 schema26 under the shared service lock and refuses every existing file. Go requires
 that existing supported database and never creates, migrates or restores one.

@@ -41,7 +41,7 @@ reconciler does not launch sessions, write GitHub or merge PRs.
 
 | Boundary | Authoritative state / responsibility | Implementation |
 | --- | --- | --- |
-| API and database | Items, dependencies, executions, attempts, questions/replies, reports, bindings, actions, observations and flags; atomic transitions and finalization | [Go startup](../server/cmd/phalanx-server/main.go), [application](../server/internal/application), [SQLite](../server/internal/sqlite), [PostgreSQL](../server/internal/postgres); Python offline [store/admin](../phalanx/server_admin.py), shared [transitions](../phalanx/transitions.py) |
+| API and database | Items, dependencies, executions, attempts, questions/replies, reports, bindings, actions, observations and flags; atomic transitions and finalization | [Go startup](../server/cmd/phalanx-server/main.go), [application](../server/internal/application), [SQLite](../server/internal/sqlite), [PostgreSQL](../server/internal/postgres), SQLite [offline admin](../server/cmd/phalanx-server/admin.go); shared [transitions](../phalanx/transitions.py) |
 | Python API clients | One authenticated, no-redirect transport and shared CLI JSON output | [API client](../phalanx/api_client.py), [JSON utilities](../phalanx/json_utils.py) |
 | GitHub | PR identity, actual head/base, checks, feedback, merge and deployment facts | [GitHub reader](../phalanx/github.py), [native reconciliation](../server/internal/application/reconciliation.go) |
 | Captain runtime | Native launch/discovery, charter-delegated intake, coordination, escalation, shift handoff and cleanup | [shift client](../phalanx/shift.py), [Captain prompt](../phalanx/prompts/captain.md), [intake policy](../phalanx/prompts/intake.md), [keeper prompt](../phalanx/prompts/keeper.md) |
@@ -53,8 +53,8 @@ reconciler does not launch sessions, write GitHub or merge PRs.
 | Observed usage | Optional allowlisted native writer measurements, separate from lifecycle state | [contract](usage.md), [native projection](../server/internal/application/usage.go) |
 | Periodic issue scouting | Owner settings, cursor and fenced page claims on the server; the local credential verifies the configured identity; ordinary intake owns admitted work | [native server](../server/internal/application/scout.go), [wake client](../phalanx/issue_scout_client.py), [activation](direct-path.md#periodic-github-issue-scouting) |
 
-Execution clients never open the queue database; SQLite server initialize, backup and restore
-are server-host-only administration. Local credential and pending-intent files support
+Execution clients never open the queue database; SQLite `phalanx-server initialize`, `backup` and
+`restore` are server-host-only administration. Local credential and pending-intent files support
 launch replay and exclusion; they are not execution journals.
 
 ## One writer, separately fenced stages

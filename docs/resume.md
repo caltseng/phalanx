@@ -14,7 +14,7 @@ Go is the only supported HTTP runtime. Preserve the verified
 `server.go_binary`/`--go-binary` package path.
 Use the separately retained verified previous Go package when needed, not a silently
 changed task. See [package selection](configuration.md#http-package-selection).
-Missing Go packages fail visibly. Never run `server initialize`
+Missing Go packages fail visibly. Never run `phalanx-server initialize`
 to repair an existing installation.
 
 ## Restart in order

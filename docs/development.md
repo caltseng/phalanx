@@ -34,9 +34,10 @@ fixtures live in `tests/test_bootstrap.py`. Register temporary directories with
 `self.enterContext(TemporaryDirectory())` before starting a server so cleanup stops the
 server before deleting its database.
 
-`test_store.SchemaTest` compares every initialized SQLite schema object and
-identity/version pragma against `server/internal/testdb/schema.sql`; changing either
-DDL copy without the other fails the suite.
+`server/internal/sqlite/schema.sql` is the only SQLite DDL; `seed.sql` holds a new store's
+singleton rows. `phalanx-server initialize` applies both, `internal/testdb` builds DDL-only
+Go fixtures and Python HTTP tests create stores with `test_bootstrap.initialize`.
+`testdb.TestGoldenSchema` pins its digest and pragmas.
 
 `tests/operator-create-fixture.html` exercises the real shell/client with mocked transport,
 including owner connections (`?owner`) and tokenless local mode. The board, routes and
@@ -73,10 +74,10 @@ Use the prepared checks prefix from `server` for `go mod verify`, `go build -tri
 -buildvcs=false ./...`, `go vet ./...` and `go test ./...` (`-race` on Unix).
 Release packaging checks are in [the server guide](../server/README.md#build-a-package).
 
-### Python offline administration
+### SQLite offline administration
 
 Follow [AGENTS.md](../AGENTS.md) and decision 67 before adding schema changes; do not
-add migrations or compatibility machinery without authorization. `store.initialize`
-creates the canonical SQL in `phalanx.schema` transactionally on an empty database.
+add migrations or compatibility machinery without authorization. `sqlite.Initialize`
+creates the canonical SQL in `schema.sql` transactionally on an empty database.
 An existing database must have the current application ID and schema version;
 startup never replays schema history or rewrites records.

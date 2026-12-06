@@ -87,7 +87,7 @@ timeline, see [operator board data](api.md#operator-board-data).
 | `PHALANX_PG_MAX_CONNECTIONS` | Go server | PostgreSQL only: positive integer, default 8 physical connections per process including health/background jobs. |
 | `PHALANX_LISTEN_MODE`, `PORT` | Go server | Default `local` needs explicit loopback host/port. Opt-in `container` needs PostgreSQL, rejects host/port flags and local-board authority, and binds `0.0.0.0` on `PORT` (default 8080). |
 | `PHALANX_PG_BIN` | `phalanx-postgres` | PostgreSQL 17 tools directory for native backup/restore; never client database access. |
-| `PHALANX_DB` | Server, `server initialize`/`backup`/`restore` | Explicit absolute SQLite path. Go refuses missing or incompatible stores and never migrates at startup; `server initialize` creates a new store offline and refuses existing files. |
+| `PHALANX_DB` | Server, `phalanx-server initialize`/`backup`/`restore` | Explicit absolute SQLite path. Go refuses missing or incompatible stores and never migrates at startup; `phalanx-server initialize` creates a new store offline and refuses existing files. |
 | `PHALANX_HOME` | Direct discovery; API identity | Existing absolute muster directory, overridden by `--home` for clients. The API reports its configured home in `/v1/muster/status`; that identity must match the client's selected home. It does not choose `PHALANX_DB` or start any process. |
 | `PHALANX_SHIFT_CONFIG` | `shift` | Explicit shift JSON path when `--config` is absent. Explicit config preserves existing layouts and does not load the discovered `private.env`; an explicit `--home` selects the muster layout instead. |
 | `PHALANX_OWNER_TOKEN` | Server, owner CLI commands | Owner bearer token. |
