@@ -146,25 +146,6 @@ jobs:
           python server\release.py --package $package --output "$env:RUNNER_TEMP\release-proof"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Prove isolated existing-task owned-tree stop and original-key restart
-        env:
-          PHALANX_WINDOWS_TASK_ISOLATION: "1"
-        run: |
-          $package = Join-Path $env:RUNNER_TEMP "windows-supervisor-package"
-          New-Item -ItemType Directory -Path (Join-Path $package "assets") | Out-Null
-          Copy-Item phalanx\static\* (Join-Path $package "assets")
-          Copy-Item $env:PHALANX_TEST_SERVER "$package\phalanx-server.exe"
-          python tests\windows_supervisor_rehearsal.py --binary "$package\phalanx-server.exe" --output "$env:RUNNER_TEMP\windows-supervisor-proof"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Preserve Windows supervisor exclusion and replay evidence
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: windows-supervisor-proof
-          path: ${{ runner.temp }}/windows-supervisor-proof
-          if-no-files-found: error
-
       - name: Preserve versioned server package and native release proof
         if: always()
         uses: actions/upload-artifact@v6

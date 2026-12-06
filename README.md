@@ -121,7 +121,7 @@ storage selection and where the API runs differ.
 | Mode | Storage selection | Where it runs |
 | --- | --- | --- |
 | **Local SQLite (default)** | `PHALANX_STORAGE` unset or `sqlite`, with an initialized `PHALANX_DB` file. | Loopback Go server on the operator machine: the [quickstart](#quickstart-local-source-preview), [install](docs/install.md) and [deployment tooling](docs/deployment.md). |
-| **Local PostgreSQL 17** | `PHALANX_STORAGE=postgres` and a private `PHALANX_POSTGRES_DSN`, with `PHALANX_DB` unset. | Loopback Go server, `deploy run server` or the [Windows supervisor](docs/windows-api-supervisor.md); see the [local PostgreSQL alternative](#local-postgresql-alternative). |
+| **Local PostgreSQL 17** | `PHALANX_STORAGE=postgres` and a private `PHALANX_POSTGRES_DSN`, with `PHALANX_DB` unset. | Loopback Go server or `deploy run server`; see the [local PostgreSQL alternative](#local-postgresql-alternative). |
 | **Hosted (operator-managed)** | PostgreSQL 17 on Google Cloud SQL. | The Go server in container listen mode on Google Cloud Run, over HTTPS with Phalanx bearer-token auth. |
 
 The maintainer's production API runs hosted; Captains, writers, the reconciler and the CLI
