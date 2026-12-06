@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 from .api_client import validate_api_url
-from .json_utils import print_json, unique_object, write_json
+from .json_utils import unique_object, write_json
 from .muster import SERVER_ONLY_SETTINGS, read_environment, resolve_home
 from .shift import SHIFT_DEFAULTS
 
@@ -238,21 +238,11 @@ def add_deploy_command(commands):
     init.add_argument("--home", type=Path, help="new absolute directory (default: ~/.phalanx_muster)")
     init.add_argument("--api-url", help="client API URL (default: loopback at --port)")
     init.add_argument("--port", type=int, default=8000)
-    for name in ("check", "run", "cli", "supervise", "stop"):
+    for name in ("check", "run", "cli"):
         action = actions.add_parser(name)
         action.add_argument("--config", type=Path, help="explicit deployment.json, including existing layouts")
         action.add_argument("--home", help="existing home; otherwise PHALANX_HOME or locator")
-        if name in ("supervise", "stop"):
-            action.add_argument("--task", required=True, help="exact existing Windows task path")
-            records = action.add_mutually_exclusive_group(required=True)
-            records.add_argument("--record", type=Path, help="private single-invocation ownership record")
-            records.add_argument("--record-dir", type=Path,
-                                 help="existing private directory of restartable generation records")
-            if name == "stop":
-                action.add_argument("--receipt", type=Path, required=True, help="new private stop receipt")
-            else:
-                action.add_argument("--go-binary", type=Path)
-        elif name == "run":
+        if name == "run":
             action.add_argument("service", choices=("server", "reconciler"))
             action.add_argument("--initialize-database", action="store_true")
             action.add_argument("--once", action="store_true")
@@ -270,18 +260,6 @@ def run_deploy(args):
         raise ValueError("Use either --config or --home")
     path = args.config if args.config is not None else resolve_home(args.home) / "deployment.json"
     config, env = configuration(path)
-    if args.deploy_command in ("supervise", "stop"):
-        from . import windows_supervisor
-
-        if args.deploy_command == "supervise":
-            return windows_supervisor.supervise(
-                path.resolve(), config, env, task=args.task, record=args.record,
-                record_dir=args.record_dir, go_binary=args.go_binary)
-        result = windows_supervisor.stop(
-            path.resolve(), config, env, task=args.task, record=args.record,
-            record_dir=args.record_dir, receipt=args.receipt)
-        print_json(result)
-        return 0
     if args.deploy_command == "check":
         storage, _, _ = server_backend(path, env)
         if storage == "sqlite" and not Path(env["PHALANX_DB"]).is_file():

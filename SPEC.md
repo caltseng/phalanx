@@ -27,7 +27,7 @@ Operational detail lives in its canonical home:
 
 - [Removing obsolete Captain registrations](docs/api.md#removing-obsolete-captain-registrations)
   and [direct muster discovery](docs/configuration.md#direct-muster-discovery-and-status).
-- [Deployment tooling and `deploy init`](docs/deployment.md), [Windows API supervision](docs/windows-api-supervisor.md),
+- [Deployment tooling and `deploy init`](docs/deployment.md),
   [local self-host services](docs/deployment.md#local-self-host-unsupported-for-production).
 
 ## Work items and repositories

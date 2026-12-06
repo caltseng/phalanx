@@ -126,8 +126,7 @@ python -m phalanx deploy run --home D:\.phalanx_muster reconciler
 recovery. Configure **one** supervisor per foreground service (Windows task, systemd or
 launchd) with an absolute interpreter, a working directory outside repositories, the
 service-account environment, restart backoff and private logs. Never stack watchdogs or
-restart loops. On Windows follow [Windows API supervision](windows-api-supervisor.md) and
-run the API and reconciler tasks at Normal priority.
+restart loops. On Windows run the API and reconciler tasks at Normal priority.
 
 ### Existing installations
 
