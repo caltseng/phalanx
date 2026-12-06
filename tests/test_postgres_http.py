@@ -727,6 +727,7 @@ class PostgresHTTPTest(WriterFixture, PostgresFixture, unittest.TestCase):
                         "--after", item["id"] + ":checked_in", "--key", "pg07-client-dependent")
         self.assertEqual(len(dependent["execution"]["unmet_dependencies"]), 1)
         worktree = launch(item)
+        git(worktree, "commit", "-q", "--allow-empty", "-m", "Synthetic PG07 change")
         head = git(worktree, "rev-parse", "HEAD")
         result(worktree, {"candidate": head})
         result(worktree, {"reviewed_candidate": head})
