@@ -30,7 +30,7 @@ actor records. Phones prioritize attention/replies; laptops motion/history.
 
 - Within five seconds, users know whether anything needs them.
 - Every open row has a recorded stage/status, age and next action or wait reason.
-- Every closed execution has exactly one verified PR or stored-report outcome.
+- Every closed execution shows its one [final output](STATE_MACHINE.md#final-output-guard).
 - Target scale: 10,000 open items, 200 running and 1,000,000 closed executions;
   first screen under one second, all reads bounded/paginated.
 - Hosted HTTPS and same-origin stable deep links; D2 actions reuse canonical API logic.

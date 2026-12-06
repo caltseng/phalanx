@@ -60,10 +60,8 @@ Operational detail lives in its canonical home:
   reviewed head/validated primary branch/target base (see the
   [branch identity contract](docs/direct-sessions.md#github-reconciliation)). It records `draft_published`, satisfies no
   ready/check-in dependency and ends the writer. A changed head queues self-review.
-- Every closed execution records exactly one verified PR or stored Markdown report.
-  Failure/cancellation without the requested output records a disposition report with
-  evidence, partial artifacts and recovery context. Open executions may have intermediate
-  evidence without a final output.
+- Closed executions follow the [final output guard](STATE_MACHINE.md#final-output-guard);
+  open executions may have intermediate evidence without a final output.
 - GitHub issue intake is explicit `ingest-issue` for a registered github.com repo and issue
   number. The local client reads the issue/comments with its credential, then posts an
   immutable owner-authenticated snapshot. Stable per-repo issue idempotency prevents

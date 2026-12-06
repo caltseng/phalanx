@@ -9,14 +9,7 @@ and Git history. Do not restore retired mechanisms from those records.
 
 The current path is the HTTP API/Scribe server, native Captain chats, registered
 writers and an independent GitHub reconciler. Use [the implementation map](docs/architecture.md)
-and [operating guide](docs/direct-path.md). Source delivery does not establish installed
-package, retained-session or live-service adoption; follow [deployment authority and
-verification](docs/deployment.md#standing-authority-for-compatible-upgrades).
-
-**Language decision:** the HTTP server is Go; Python clients and offline admin remain
-supported ([decision 98](docs/decisions.md)). PH-25's full-stack port proposal is retired,
-not remaining integration work. Use the [server guide](server/README.md); source delivery
-is not live adoption.
+and [operating guide](docs/direct-path.md).
 
 ## Remaining v1 integration work
 
@@ -35,16 +28,7 @@ or produced wrong state before rerunning; queue nonblocking improvements separat
 Dependencies are verified milestones, not publication alone: check in prerequisite
 PRs unless a dependent explicitly consumes a pinned reviewed revision. Independent
 items may proceed in parallel; reconsider queued items after upstream integration
-or steering. The Captain/plan session batches status and ordering updates after merges;
-feature PRs do not edit this plan.
-
-Each PR has one acceptance focus. Required CI and applicable independent exact-head
-review must pass with no open actionable findings before check-in. Apply the
-[canonical merge decision](phalanx/prompts/worker.md#merge-decision-publication-and-delivery),
-including current target, draft ceiling, repository protections and actual-main
-integration. After two unproductive review/optimization rounds, record the verified
-scope and accountable follow-up under [the bounded-work policy](docs/writer-operations.md#bounded-performance-work);
-never waive a safety/SLO/resource contract or claim a numeric miss passed.
+or steering.
 
 ### Acceptance repositories
 
@@ -53,35 +37,22 @@ own owner and repositories) for remaining live drills, following their
 own current instructions and protections. [Pilot validation policy](docs/pilots/validation-policies.md)
 records their policy; fresh GitHub facts govern execution. Neither requires a preview.
 
-| Repository | Stack and checks | Required checks / ruleset |
-| --- | --- | --- |
-| [caltseng/phalanx-pilot-py](https://github.com/caltseng/phalanx-pilot-py) | Python 3.12+, standard-library unittest; `python -m unittest discover -s tests -v` | `test (ubuntu-latest)`, `test (windows-latest)`; `27783095` |
-| [caltseng/phalanx-pilot-web](https://github.com/caltseng/phalanx-pilot-web) | Node.js 20+ ESM, no dependencies; `npm ci` then `npm test` | `test (ubuntu-latest)`, `test (windows-latest)`; `27783096` |
+| Repository | Stack and checks |
+| --- | --- |
+| [caltseng/phalanx-pilot-py](https://github.com/caltseng/phalanx-pilot-py) | Python 3.12+, standard-library unittest; `python -m unittest discover -s tests -v` |
+| [caltseng/phalanx-pilot-web](https://github.com/caltseng/phalanx-pilot-web) | Node.js 20+ ESM, no dependencies; `npm ci` then `npm test` |
 
-Both `main` rulesets require checks non-strictly, forbid deletion and force-push,
-and have no bypass actors. Verify registrations, local mappings and prepared checks
+Verify registrations, local mappings and prepared checks
 environments before a live muster; never substitute another checkout's environment.
 
-## After the local release
-
-### Local PostgreSQL backend (done)
-
-Explicit local PostgreSQL 17 beside default SQLite is delivered and accepted
-([decision 99](docs/decisions.md)); the finished conversion plan is in Git history. Operator steps live in
-[configuration](docs/configuration.md#local-storage-modes) and
-[recovery](server/internal/postgres/README.md#offline-recovery). Production cut over
-to Cloud Run + Cloud SQL PostgreSQL on 2026-12-03 ([deployment](docs/deployment.md)).
-
-### Remaining roadmap work
+## Remaining roadmap work
 
 The stage-2 exceptions below do not move hosting or multi-user work forward.
-Remaining rows preserve their acceptance, with current direct clients replacing
-retired relay/slot/journal terminology.
 
 | Item | Dependency / ordering | Deliverable and acceptance |
 | --- | --- | --- |
 | **PH-26 Raise local write throughput** | Stage 2 measurement report; simple code optional, not a v1-polish gate | Measure against the original 100 ms claim/renewal p95 and 120 s drain of 10,000 due rechecks. Preserve the historical misses and approved timing exceptions in [decisions](https://github.com/caltseng/phalanx/blob/36de28ec60d69f4c9753ade9664ce97ce12e3ea7/docs/decisions.md#ordinary-performance-case-closeout-decision-94) and the Python-era envelope pilot in Git history. Try bounded batching before considering WAL; WAL requires its reset check. Rerun `tests/envelope_probe.py` before/after on matched workload/environment, retaining test IDs, run windows, faults, fairness, recovery and integrity evidence. Report remaining numeric misses and an accountable next action; merge is not proof a target passed. |
-| **PH-29 Build the dashboard (D1)** | Local parts during stage 2 | Remaining PH-29d acceptance report seeds Phalanx's own PR history and the large synthetic store, measures performance/accessibility, verifies links/reasons and obtains owner/designated-reviewer phone/laptop visual acceptance under [DASHBOARD.md](DASHBOARD.md#phases). Groups and remaining lifecycle/evidence detail are design scope, not accepted implementation by implication. The compact-header source contract is not proof of live adoption or overall D1 acceptance. Scope the board to workspaces when PH-28 lands. |
+| **PH-29 Build the dashboard (D1)** | Local parts during stage 2 | Remaining PH-29d acceptance report seeds Phalanx's own PR history and the large synthetic store, measures performance/accessibility, verifies links/reasons and obtains owner/designated-reviewer phone/laptop visual acceptance under [DASHBOARD.md](DASHBOARD.md#phases). Groups and remaining lifecycle/evidence detail are design scope, not accepted implementation by implication. Scope the board to workspaces when PH-28 lands. |
 | **PH-20 Finish hosted acceptance** | After stage 2 | The API and Scribe already run on Cloud Run + Cloud SQL. Remaining: validate Cloud SQL backup and restore (Cloud SQL backups or `phalanx-postgres`), then repeat the v1 muster with local direct clients pointed at the hosted URL. Keep trusted-local board mode off; test that hosted deployments reject tokenless `/operator/api/` writes. |
 | **PH-21 Add phone intake** | PH-20 | Verify the supported ChatGPT integration and authorization; file an item by phone and return its durable link. |
 | **PH-30 Act from the dashboard (D2)** | PH-29; hosting/sign-in proven before hosted cookie actions | Deliver replies, cancel, retry, rerun, pause and capacity actions through existing API logic, with CSRF protection, server role checks, confirmations and recorded actors. Existing narrow local intake/settings authorization is not general cookie-write authority. |
