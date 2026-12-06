@@ -57,7 +57,7 @@ func initializeNew(database string) (result error) {
 	if err := os.MkdirAll(filepath.Dir(database), 0700); err != nil {
 		return err
 	}
-	owner, err := sqlite.Lock(database)
+	owner, err := sqlite.LockNew(database)
 	if err != nil {
 		return fmt.Errorf("Cannot acquire sole database ownership for initialization: %w", err)
 	}

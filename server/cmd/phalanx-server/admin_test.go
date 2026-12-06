@@ -92,7 +92,7 @@ func TestAdminRequiresExplicitPathSoleOwnershipAndSQLite(t *testing.T) {
 		}
 	}
 	path := filepath.Join(t.TempDir(), "new.sqlite3")
-	owner, err := sqlite.Lock(path)
+	owner, err := sqlite.LockNew(path)
 	if err != nil {
 		t.Fatal(err)
 	}

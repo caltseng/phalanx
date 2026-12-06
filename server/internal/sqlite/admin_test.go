@@ -36,6 +36,19 @@ func TestInitializeRefusesForeignOldAndFutureStores(t *testing.T) {
 		t.Fatal("current store was not accepted unchanged", err)
 	}
 	fresh := filepath.Join(directory, "fresh", "new.sqlite3")
+	if _, err := Lock(fresh); err == nil {
+		t.Fatal("locked a missing database")
+	}
+	if _, err := os.Stat(filepath.Dir(fresh)); !os.IsNotExist(err) {
+		t.Fatal("failed lock created state", err)
+	}
+	missing := filepath.Join(directory, "missing.sqlite3")
+	if _, err := Lock(missing); err == nil {
+		t.Fatal("locked a missing database")
+	}
+	if _, err := os.Stat(missing + ".service.lock"); !os.IsNotExist(err) {
+		t.Fatal("failed lock left a lock file", err)
+	}
 	if err := Initialize(fresh); err != nil {
 		t.Fatal(err)
 	}
