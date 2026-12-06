@@ -13,6 +13,7 @@ import time
 from .api_client import APIClient, APIError, quote_segment
 from .git import git_text
 from .json_utils import print_json
+from .workspaces import owner_ref
 
 CREDENTIAL = "phalanx-writer.json"
 RETIRED = "phalanx-writer-retired.json"
@@ -98,6 +99,25 @@ def credential(cwd=None):
     return data["base_url"], data["token"]
 
 
+def refuse_base_candidate(candidate, cwd=None):
+    """Refuse a development candidate that is still the commit the workspace was prepared from."""
+    if not isinstance(candidate, str) or not candidate:
+        return
+    try:
+        top = git_text(cwd, "rev-parse", "--show-toplevel", error=ValueError).strip()
+        refs = git_text(cwd, "for-each-ref", "--format=%(objectname)", owner_ref(Path(top).resolve()),
+                        error=ValueError).split()
+        resolved = git_text(cwd, "rev-parse", "--verify", "--quiet", "--end-of-options",
+                            f"{candidate}^{{commit}}", error=ValueError).strip()
+    except ValueError:
+        return
+    if refs and resolved == refs[0]:
+        raise ValueError(
+            f"Candidate {candidate} is the unchanged base this worktree was prepared from, so no work "
+            "was committed. Commit the development changes (if `git commit` failed, check "
+            "`git config user.name` and `user.email`) and submit the new HEAD. Nothing was posted.")
+
+
 def post_result(api, attempt, payload, key=None):
     """Post the pinned attempt's result or a version-pinned attempt-free delivery question.
 
@@ -117,6 +137,8 @@ def post_result(api, attempt, payload, key=None):
     if binding["writer"]["attempt_id"] != attempt:
         raise ValueError(f"Attempt {attempt} is not open; its result may already be accepted. "
                          "Check `phx work status` before posting again")
+    if binding["state"]["stage"] == "development" and payload.get("outcome") == "succeeded":
+        refuse_base_candidate(payload.get("candidate"))
     body = {"attempt_id": attempt, "stage": binding["state"]["stage"],
             "expected_version": binding["version"], **payload}
     route = (f"/v1/items/{quote_segment(binding['item_id'])}"

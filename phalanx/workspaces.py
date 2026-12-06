@@ -12,7 +12,7 @@ import time
 from urllib.parse import unquote, urlsplit
 
 from .file_lock import lock as _lock
-from .git import git_text
+from .git import git_text, run_git
 from .transitions import item_branch
 
 class WorkspaceError(RuntimeError):
@@ -28,6 +28,21 @@ class Workspace:
 
 
 git = partial(git_text, error=WorkspaceError)
+
+# Used only when Git resolves no identity at any level, so writer commits don't fail.
+FALLBACK_IDENTITY = {"user.name": "Phalanx writer", "user.email": "phalanx-writer@localhost.invalid"}
+
+
+def owner_ref(path: Path) -> str:
+    """The ref that reserves a workspace path and records the base commit it was prepared from."""
+    return f"refs/phalanx/workspaces/{hashlib.sha256(os.fsencode(os.path.normcase(str(path)))).hexdigest()}"
+
+
+def ensure_commit_identity(path: Path) -> None:
+    """Give the repository a local commit identity when none is configured; never touch global config."""
+    for key, value in FALLBACK_IDENTITY.items():
+        if not run_git(path, "config", "--get", key, check=False, error=WorkspaceError).stdout.strip():
+            git(path, "config", "--local", key, value)
 
 
 def _rev_parse(path: Path, *args: str, count: int) -> list[str]:
@@ -157,10 +172,9 @@ class WorkspaceManager:
         item = branch.rsplit("/", 1)[1]
         repo = hashlib.sha256(os.fsencode(os.path.normcase(str(common)))).hexdigest()[:16]
         path = self.root / f"{repo}-{item}"
-        owner = hashlib.sha256(os.fsencode(os.path.normcase(str(path)))).hexdigest()
         if path.resolve() != path:
             raise WorkspaceError(f"Workspace path resolves elsewhere: {path}")
-        return path, branch, f"refs/phalanx/workspaces/{owner}"
+        return path, branch, owner_ref(path)
 
     def _registered(self, path: Path, branch: str) -> bool:
         records = git(self.checkout, "worktree", "list", "--porcelain", "-z")
@@ -303,4 +317,6 @@ class WorkspaceManager:
                         git(self.checkout, "-c", hooks, "worktree", "add", "--", str(path), branch)
                 except OSError as exc:
                     raise WorkspaceError(f"Cannot prepare workspace at {path}: {exc}") from exc
-            return self._snapshot(path, branch, common)
+            snapshot = self._snapshot(path, branch, common)
+            ensure_commit_identity(path)
+            return snapshot
