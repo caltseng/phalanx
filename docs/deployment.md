@@ -186,14 +186,8 @@ admission or writer continuity; verify affected authenticated operations under c
 
 ## Environment and local shims
 
-`environment_file` accepts literal `KEY=VALUE` syntax or an existing `.json` object of
-supported string settings: owner/runner/GitHub tokens, `PHALANX_DB`, `PHALANX_API_URL`,
-`PHALANX_HOME`, `PHALANX_SHIFT_CONFIG` and API-only PostgreSQL settings. Server-only settings such as
-`PHALANX_LOCAL_BOARD` belong in the owning supervisor's environment.
-Unknown/duplicate keys
-and empty values fail without printing values. No shell is evaluated. Inherited settings
-take precedence; audit them on the service account. `shift_config` supplies
-`PHALANX_SHIFT_CONFIG` only when unset.
+`environment_file` follows the [private environment file](configuration.md#private-environment-file)
+rules. `shift_config` supplies `PHALANX_SHIFT_CONFIG` only when unset.
 
 Git/GitHub credentials and noninteractive credential helpers belong to the service account,
 not shell injection. The reconciler uses `PHALANX_GITHUB_TOKEN` for provider reads and
@@ -217,9 +211,8 @@ directly. Keep settings, credentials and minimal shims outside Git; reusable beh
 in the pinned package. Use supported runtime discovery/trust tools, not private app SQLite
 queries or ad-hoc trust probes. Only the owner grants repository trust.
 
-[Package selection](configuration.md#http-package-selection): CLI package overrides
-saved `server.go_binary`. Neither rewrites files or automatically falls back.
-Reconciler remains Python and rejects HTTP-only CLI options.
+[Package selection](configuration.md#http-package-selection) applies; the reconciler rejects
+HTTP-only CLI options.
 
 For prepared Windows npm environments, retain dependencies, browsers and `lock.sha256`
 externally. Any shim delegates to pinned `scripts/checks.ps1 -EnvironmentRoot $PSScriptRoot`

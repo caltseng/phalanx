@@ -116,7 +116,7 @@ from current packages; rollback uses a verified previous Go package. See
 
 ## Local PostgreSQL offline recovery
 
-Run the [native admin](configuration.md#postgresql-native-admin) directly with
+Run the [native admin](../server/internal/postgres/README.md#explicit-native-command) directly with
 PostgreSQL 17 tools and a privately configured `PHALANX_POSTGRES_DSN`; unset `PHALANX_DB`.
 SQLite is still the default when `PHALANX_STORAGE` is unset. Conflicting
 backend configuration, missing tooling and incompatible backup ledgers fail

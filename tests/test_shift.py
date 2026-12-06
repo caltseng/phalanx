@@ -496,10 +496,13 @@ class CharterTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         for name, limit in (("writer-operations.md", 2300), ("deployment.md", 2150),
                             ("direct-path.md", 5000), ("api.md", 1800),
-                            ("architecture.md", 1500)):
+                            ("architecture.md", 1500), ("configuration.md", 1400)):
             with self.subTest(document=name):
                 text = (root / "docs" / name).read_text(encoding="utf-8")
                 self.assertLessEqual(len(text.split()), limit)
+        decisions = (root / "docs" / "decisions.md").read_text(encoding="utf-8")
+        self.assertLessEqual(len(decisions.split()), 3000)
+        self.assertNotRegex(decisions, r"\| Why \||\b[0-9a-f]{40}\b")
         documents = sorted((root / "docs").rglob("*.md")) + sorted(root.glob("*.md"))
         continuity_sections = []
         for path in documents:
