@@ -82,8 +82,9 @@ GRANT EXECUTE ON FUNCTION phalanx.bytes(text) TO backup_role;
 REVOKE TEMPORARY ON DATABASE phalanx_db FROM PUBLIC;
 ```
 
-Partial indexes call `phalanx.bytes(text)`, so reads fail with SQLSTATE 42501
-without that grant; backup checks it first and prints the corrective GRANT.
+Partial indexes on `executions` and `session_archives` call `phalanx.bytes(text)`,
+so reads of those tables fail with SQLSTATE 42501 without that grant; backup
+checks it first and prints the corrective GRANT.
 Verify the helper ACL as the owner:
 
 ```sql
