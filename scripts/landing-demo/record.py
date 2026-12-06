@@ -3,11 +3,11 @@
 Usage: python scripts/landing-demo/record.py [scene ...]
        python scripts/landing-demo/record.py og     # social card only
 
-Serves the repository on loopback, mounts ``phalanx/static/operator-board.js`` in
+Serves the repository on loopback, mounts ``server/assets/operator-board.js`` in
 ``scripts/landing-demo/demo.html`` with scripted fictional work items (no server,
 tokens or owner data), captures a headless Chrome screencast and re-encodes it to
 WebM (and MP4 when the browser can) inside Chrome. Writes clips, WebP posters and
-WebVTT captions to ``phalanx/static/landing/``. Standard library only; reuses the
+WebVTT captions to ``server/assets/landing/``. Standard library only; reuses the
 DevTools client from ``tests/browser_fixtures.py``.
 """
 
@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests"))
 from browser_fixtures import QuietHandler, QuietServer, Socket, find_browser  # noqa: E402
 
-OUTPUT = ROOT / "phalanx" / "static" / "landing"
+OUTPUT = ROOT / "server" / "assets" / "landing"
 SCENES = ("flow", "question", "delivery")
 WIDTH, HEIGHT = 1280, 640
 FORMATS = (("webm", "video/webm;codecs=vp9"), ("mp4", "video/mp4;codecs=avc1.42E01E"))

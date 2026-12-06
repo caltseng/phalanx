@@ -34,17 +34,17 @@ def package(binary, output):
     if actual != revision:
         raise ValueError("Binary revision is not a local immutable commit")
     subprocess.run(["git", "diff", "--exit-code", revision, "--", "server",
-                    "phalanx/deployment.py", "phalanx/static", "requirements.lock"],
+                    "phalanx/deployment.py", "requirements.lock"],
                    cwd=ROOT, check=True, timeout=10,
                    stdout=subprocess.DEVNULL)
     if subprocess.check_output(
             ["git", "ls-files", "--others", "--exclude-standard", "--", "server",
-             "phalanx/deployment.py", "phalanx/static", "requirements.lock"],
+             "phalanx/deployment.py", "requirements.lock"],
             cwd=ROOT, timeout=10).strip():
         raise ValueError("Untracked release sources cannot be packaged as a pinned revision")
     archive = subprocess.check_output(
         ["git", "-c", "core.autocrlf=false", "archive", "--format=zip", revision,
-         "phalanx/static", "server/go.mod", "server/go.sum", "requirements.lock"],
+         "server/assets", "server/go.mod", "server/go.sum", "requirements.lock"],
         cwd=ROOT, timeout=30)
     files = {}
     with zipfile.ZipFile(io.BytesIO(archive)) as source:
@@ -52,9 +52,7 @@ def package(binary, output):
             if name.endswith("/"):
                 continue
             data = source.read(name)
-            if name.startswith("phalanx/static/"):
-                target = "assets/" + name.removeprefix("phalanx/static/")
-            elif name.startswith("server/"):
+            if name.startswith("server/"):
                 target = name.removeprefix("server/")
             else:
                 target = name.split("/")[-1]

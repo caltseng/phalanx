@@ -1,6 +1,6 @@
 # Phalanx
 
-<img src="phalanx/static/phalanx-brand.svg" alt="Phalanx — Push forward: ivory chevron on a crimson circular shield with a gold rim" width="296" height="76">
+<img src="server/assets/phalanx-brand.svg" alt="Phalanx — Push forward: ivory chevron on a crimson circular shield with a gold rim" width="296" height="76">
 
 **Delegate outcomes, not repeated prompts.** Phalanx keeps a queue of agent work moving
 across repositories, from clear acceptance criteria through implementation, review, checks
@@ -13,7 +13,7 @@ shows what's moving, what's blocked and what needs you.
 [API reference](https://phalanx.main-branch.com/docs) ·
 [Run your own](#quickstart-local-source-preview)
 
-<a href="https://phalanx.main-branch.com/"><img src="phalanx/static/landing/og.png" alt="Phalanx: intake, Captain, isolated writers, review and CI flowing to a merged pull request." width="720"></a>
+<a href="https://phalanx.main-branch.com/"><img src="server/assets/landing/og.png" alt="Phalanx: intake, Captain, isolated writers, review and CI flowing to a merged pull request." width="720"></a>
 
 The live site is the maintainer's hosted instance; its dashboard sign-in is for that
 instance's configured users. To use Phalanx with your own repositories, run your own server.
@@ -32,17 +32,17 @@ Short clips recorded from the real Scribe dashboard code, driven by fictional de
 data: no real repositories, people or credentials. Select a still to play its clip
 on the live site.
 
-<a href="https://phalanx.main-branch.com/operator/assets/landing/flow.mp4"><img src="phalanx/static/landing/flow.webp" alt="Scribe dashboard: three writers move work items through self-review and publication in parallel" width="640"></a>
+<a href="https://phalanx.main-branch.com/operator/assets/landing/flow.mp4"><img src="server/assets/landing/flow.webp" alt="Scribe dashboard: three writers move work items through self-review and publication in parallel" width="640"></a>
 
 **Parallel delivery.** Four items arrive; three writers start in parallel within capacity,
 move through self-review and publication, and the first PR merges.
 
-<a href="https://phalanx.main-branch.com/operator/assets/landing/question.mp4"><img src="phalanx/static/landing/question.webp" alt="Scribe dashboard: a writer's question with options and a proposed default under Needs you" width="640"></a>
+<a href="https://phalanx.main-branch.com/operator/assets/landing/question.mp4"><img src="server/assets/landing/question.webp" alt="Scribe dashboard: a writer's question with options and a proposed default under Needs you" width="640"></a>
 
 **Needs you.** A writer asks instead of guessing: the question, options and a proposed
 default appear under Needs you, and the same writer resumes after your reply.
 
-<a href="https://phalanx.main-branch.com/operator/assets/landing/delivery.mp4"><img src="phalanx/static/landing/delivery.webp" alt="Scribe dashboard timeline: CI on the exact head and an independent approval before the recorded merge" width="640"></a>
+<a href="https://phalanx.main-branch.com/operator/assets/landing/delivery.mp4"><img src="server/assets/landing/delivery.webp" alt="Scribe dashboard timeline: CI on the exact head and an independent approval before the recorded merge" width="640"></a>
 
 **Evidence-backed merges.** In this example repository, which requires independent review,
 the timeline shows CI on the exact head and an independent approval before the merge is recorded.
@@ -173,7 +173,7 @@ $env:PHALANX_DB = Join-Path $preview "phalanx.sqlite3"
 $env:PHALANX_LOCAL_BOARD = "1"
 .\.venv\Scripts\python.exe -m phalanx server initialize
 if ($LASTEXITCODE -ne 0) { throw "Database initialization failed" }
-& "$preview\phalanx-server.exe" --host 127.0.0.1 --port 8000 --assets "$PWD\phalanx\static"
+& "$preview\phalanx-server.exe" --host 127.0.0.1 --port 8000 --assets "$PWD\server\assets"
 ```
 
 Port 8000 must be unused; do not stop an existing server to make room.

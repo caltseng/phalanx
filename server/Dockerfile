@@ -20,7 +20,7 @@ ENTRYPOINT ["/app/phalanx-postgres"]
 FROM scratch AS api
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/phalanx-server /app/phalanx-server
-COPY phalanx/static /app/assets
+COPY server/assets /app/assets
 USER 65532:65532
 ENV PHALANX_LISTEN_MODE=container PHALANX_STORAGE=postgres
 EXPOSE 8080

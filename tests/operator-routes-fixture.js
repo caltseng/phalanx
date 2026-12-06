@@ -179,8 +179,8 @@
   }
 
   try {
-    shell = await (await fetch("../phalanx/static/operator-board.html")).text();
-    shell = shell.replaceAll("/operator/assets/", new URL("../phalanx/static/", location.href).href);
+    shell = await (await fetch("../server/assets/operator-board.html")).text();
+    shell = shell.replaceAll("/operator/assets/", new URL("../server/assets/", location.href).href);
     shell = shell.replace("<head>", '<head><meta http-equiv="Content-Security-Policy" content="form-action \'none\'">');
     let app = await load("/operator/items/" + id);
     await until(() => app.doc.querySelector(".detail-links"));

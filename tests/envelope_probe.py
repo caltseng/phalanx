@@ -323,7 +323,7 @@ class Probe:
         log = self.path.with_name(f"server-{port}.log").open("w")
         self.server = subprocess.Popen(
             [str(binary), "--host", "127.0.0.1", "--port", str(port),
-             "--assets", str(ROOT / "phalanx" / "static")],
+             "--assets", str(ROOT / "server" / "assets")],
             env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
             creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
             start_new_session=os.name != "nt",

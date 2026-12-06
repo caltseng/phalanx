@@ -105,7 +105,7 @@ class ServerFixture:
         with log.open("a") as output:
             server = subprocess.Popen(
                 [str(binary), "--host", "127.0.0.1", "--port", str(port),
-                 "--assets", str(Path(__file__).resolve().parents[1] / "phalanx" / "static")],
+                 "--assets", str(Path(__file__).resolve().parents[1] / "server" / "assets")],
                 env=env, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
                 creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
                 start_new_session=os.name != "nt",

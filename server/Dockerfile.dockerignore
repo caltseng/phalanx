@@ -8,9 +8,8 @@
 !server/internal/**
 !server/third_party/
 !server/third_party/**
-!phalanx/
-!phalanx/static/
-!phalanx/static/**
+!server/assets/
+!server/assets/**
 **/.env
 **/*.exe
 **/*.sqlite3

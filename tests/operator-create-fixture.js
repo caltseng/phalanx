@@ -83,8 +83,8 @@
       document.documentElement.dataset.result = "passed";
       return;
     }
-    let shell = await (await fetch("../phalanx/static/operator-board.html")).text();
-    shell = shell.replaceAll("/operator/assets/", new URL("../phalanx/static/", location.href).href);
+    let shell = await (await fetch("../server/assets/operator-board.html")).text();
+    shell = shell.replaceAll("/operator/assets/", new URL("../server/assets/", location.href).href);
     const win = frame.contentWindow;
     const doc = win.document;
     const posts = [];
