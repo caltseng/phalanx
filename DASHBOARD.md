@@ -62,7 +62,7 @@ Rows represent bursts, bookkeeping, multi-PR goals, revision loops, prerequisite
 duplicates and interruptions; details link outputs, dependencies and findings.
 
 Branding is PHALANX, **Push forward**, and a distinct **Scribe** label even on compact
-screens; `phalanx/static/phalanx-brand.svg` owns the shared shield geometry. The mark
+screens; `server/assets/phalanx-brand.svg` owns the shared shield geometry. The mark
 animates only on hover or keyboard focus, never idle, and reduced motion keeps it still.
 
 Running work uses an inline three-spears glyph whose spears alone bob in a staggered loop.
@@ -71,7 +71,7 @@ waiting adds two bars. Flags use a red pennant, solid for owner notification, ou
 otherwise. Capacity stays neutral; deployment success is green. Unmerged ready/draft
 uses a teal handoff arrow, verified merges/reports a green check, human attention amber,
 failure red and cancellation muted. Color tokens live in
-`phalanx/static/operator-board.css`; browser fixtures verify icon/text contrast,
+`server/assets/operator-board.css`; browser fixtures verify icon/text contrast,
 glyph geometry, handoff/success distinction and reduced motion.
 
 ## Pages

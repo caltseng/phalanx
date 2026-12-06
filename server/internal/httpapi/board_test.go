@@ -131,7 +131,7 @@ func TestOperatorConditionalPoll(t *testing.T) {
 var scribeAssetReference = regexp.MustCompile(`(?:src|href)="(/operator/assets/[^"#]+)`)
 
 func TestScribeLoadsPackagedShellAndReferencedAssets(t *testing.T) {
-	directory, err := filepath.Abs(filepath.Join("..", "..", "..", "phalanx", "static"))
+	directory, err := filepath.Abs(filepath.Join("..", "..", "..", "server", "assets"))
 	if err != nil {
 		t.Fatal(err)
 	}

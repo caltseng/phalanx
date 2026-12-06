@@ -3,7 +3,7 @@
 ## Run the tests
 
 Build `server/cmd/phalanx-server` with the prepared Go environment, outside the checkout,
-and set `PHALANX_TEST_SERVER` to that absolute binary path. Copy `phalanx/static` to its
+and set `PHALANX_TEST_SERVER` to that absolute binary path. Copy `server/assets` to its
 sibling `assets` directory for deployment/package tests. Run localhost HTTP and persistence
 tests with `python -m unittest discover -s tests -v`. Before opening or updating a PR,
 run only the modules that cover the change, as [AGENTS.md](../AGENTS.md) describes.
@@ -46,10 +46,10 @@ Edge; `PHALANX_CHROME` overrides discovery); pass fixture file names to run a su
 Their layout checks assume Windows (Segoe UI) font metrics. Never run fixture writes on
 a production muster; HTTP tests do not recertify browser layout.
 
-The public landing page at `/` (`phalanx/static/landing.*`) only links to `/operator/`.
+The public landing page at `/` (`server/assets/landing.*`) only links to `/operator/`.
 Its script checks for a remembered owner token or a Google session via
 `/operator/auth/session` and only relabels the sign-in button; it never sends either.
-Its demo clips under `phalanx/static/landing/` are recorded from the real board code
+Its demo clips under `server/assets/landing/` are recorded from the real board code
 with fictional data by `python scripts/landing-demo/record.py` (headless Chrome encodes
 WebM and MP4; no ffmpeg), which also writes WebP posters and WebVTT captions.
 `python scripts/landing-demo/record.py og` renders the social card. Re-record when the

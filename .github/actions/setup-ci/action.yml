@@ -47,6 +47,6 @@ runs:
         subprocess.run(["go", "build", "-trimpath", "-buildvcs=false",
                         "-ldflags", "-X main.revision=" + revision,
                         "-o", str(binary), "./cmd/phalanx-server"], cwd="server", check=True)
-        shutil.copytree("phalanx/static", binary.parent / "assets", dirs_exist_ok=True)
+        shutil.copytree("server/assets", binary.parent / "assets", dirs_exist_ok=True)
         with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as environment:
             environment.write("PHALANX_TEST_SERVER=" + str(binary) + "\n")

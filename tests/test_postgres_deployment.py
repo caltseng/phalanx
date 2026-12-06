@@ -33,7 +33,7 @@ class PostgresDeploymentTest(PostgresFixture, unittest.TestCase):
         package.mkdir()
         binary = package / Path(os.environ["PHALANX_TEST_SERVER"]).name
         shutil.copy2(os.environ["PHALANX_TEST_SERVER"], binary)
-        shutil.copytree(ROOT / "phalanx" / "static", package / "assets")
+        shutil.copytree(ROOT / "server" / "assets", package / "assets")
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]

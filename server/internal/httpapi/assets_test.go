@@ -11,7 +11,7 @@ import (
 )
 
 func TestScribeAssetsServeRepositoryBytesAndSafeBoundaries(t *testing.T) {
-	root := filepath.Join("..", "..", "..", "phalanx", "static")
+	root := filepath.Join("..", "..", "..", "server", "assets")
 	h := &Handler{AssetsDirectory: root}
 	for _, name := range []string{"operator-board.html", "operator-board.js", "operator-board.css",
 		"operator-shell.js", "operator-helpers.js", "operator-http.js", "operator-markdown.js", "phalanx-brand.svg"} {
@@ -74,7 +74,7 @@ func TestScribeAssetsServeRepositoryBytesAndSafeBoundaries(t *testing.T) {
 }
 
 func TestLandingPageServesPublicShellAndMedia(t *testing.T) {
-	root := filepath.Join("..", "..", "..", "phalanx", "static")
+	root := filepath.Join("..", "..", "..", "server", "assets")
 	h := &Handler{AssetsDirectory: root}
 	expected, err := os.ReadFile(filepath.Join(root, "landing.html"))
 	if err != nil {

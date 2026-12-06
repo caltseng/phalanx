@@ -13,7 +13,7 @@ from phalanx.store import write_transaction
 
 from test_bootstrap import OWNER, REQUEST_TIMEOUT, RUNNER, ServerFixture
 
-STATIC = Path(__file__).resolve().parents[1] / "phalanx" / "static"
+STATIC = Path(__file__).resolve().parents[1] / "server" / "assets"
 
 
 @unittest.skipUnless(shutil.which("node"), "Node.js runs the browser helper")
@@ -468,7 +468,7 @@ class OperatorWebTest(ServerFixture, unittest.TestCase):
                 self.assertIn(node.attrib["href"][1:], ids)
         repo = Path(__file__).resolve().parents[1]
         readme = (repo / "README.md").read_text(encoding="utf-8")
-        self.assertIn('src="phalanx/static/phalanx-brand.svg"', readme)
+        self.assertIn('src="server/assets/phalanx-brand.svg"', readme)
         self.assertNotIn("<script", asset)
         self.assertNotIn("<style", asset)
 
