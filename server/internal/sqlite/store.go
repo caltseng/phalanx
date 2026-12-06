@@ -64,21 +64,20 @@ type Store struct {
 	commit func(context.Context, *sql.Conn) error
 }
 
-type Tx struct {
-	*sqlstore.Tx
-	conn *sql.Conn
-	ctx  context.Context
-}
-
 var _ storage.Store = (*Store)(nil)
-var _ storage.Tx = (*Tx)(nil)
 
 func (s *Store) Write(ctx context.Context, perform func(storage.Tx) error) error {
-	return storageError(s.writeTransaction(ctx, func(tx *Tx) error { return perform(tx) }))
+	return storageError(s.writeTransaction(ctx, typed(perform)))
 }
 
 func (s *Store) Read(ctx context.Context, perform func(storage.Tx) error) error {
-	return storageError(s.readTransaction(ctx, func(tx *Tx) error { return perform(tx) }))
+	return storageError(s.readTransaction(ctx, typed(perform)))
+}
+
+func typed(perform func(storage.Tx) error) func(context.Context, *sql.Conn) error {
+	return func(ctx context.Context, conn *sql.Conn) error {
+		return perform(sqlstore.New(ctx, conn, sqlstore.SQLite, storageError))
+	}
 }
 
 func Open(path string) (*Store, error) {
@@ -106,19 +105,19 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, errors.Join(err, store.read.Close())
 	}
-	err = store.readTransaction(context.Background(), func(tx *Tx) error {
+	err = store.readTransaction(context.Background(), func(ctx context.Context, conn *sql.Conn) error {
 		var appID, version int
 		var journal string
-		if err := tx.conn.QueryRowContext(tx.ctx, "PRAGMA application_id").Scan(&appID); err != nil {
+		if err := conn.QueryRowContext(ctx, "PRAGMA application_id").Scan(&appID); err != nil {
 			return err
 		}
-		if err := tx.conn.QueryRowContext(tx.ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		if err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 			return err
 		}
 		if appID != ApplicationID || version != SchemaVersion {
 			return errors.New("Unsupported Phalanx database identity or schema version; existing stores require explicit offline conversion")
 		}
-		if err := tx.conn.QueryRowContext(tx.ctx, "PRAGMA journal_mode").Scan(&journal); err != nil {
+		if err := conn.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&journal); err != nil {
 			return err
 		}
 		if journal != "delete" {
@@ -193,7 +192,7 @@ func begin(ctx context.Context, conn *sql.Conn, statement string) error {
 	return err
 }
 
-func (s *Store) writeTransaction(ctx context.Context, perform func(*Tx) error) (result error) {
+func (s *Store) writeTransaction(ctx context.Context, perform func(context.Context, *sql.Conn) error) (result error) {
 	release, err := s.gate.write(ctx)
 	if err != nil {
 		return err
@@ -219,7 +218,7 @@ func (s *Store) writeTransaction(ctx context.Context, perform func(*Tx) error) (
 			}
 		}
 	}()
-	if err := perform(&Tx{Tx: sqlstore.New(ctx, conn, sqlstore.SQLite, storageError), conn: conn, ctx: ctx}); err != nil {
+	if err := perform(ctx, conn); err != nil {
 		return err
 	}
 	if s.commit != nil {
@@ -240,7 +239,7 @@ func (s *Store) writeTransaction(ctx context.Context, perform func(*Tx) error) (
 	return nil
 }
 
-func (s *Store) readTransaction(ctx context.Context, perform func(*Tx) error) (result error) {
+func (s *Store) readTransaction(ctx context.Context, perform func(context.Context, *sql.Conn) error) (result error) {
 	release, err := s.gate.readStart(ctx)
 	if err != nil {
 		return err
@@ -276,7 +275,7 @@ func (s *Store) readTransaction(ctx context.Context, perform func(*Tx) error) (r
 	if err != nil {
 		return err
 	}
-	if err := perform(&Tx{Tx: sqlstore.New(ctx, conn, sqlstore.SQLite, storageError), conn: conn, ctx: ctx}); err != nil {
+	if err := perform(ctx, conn); err != nil {
 		return err
 	}
 	_, err = conn.ExecContext(ctx, "COMMIT")

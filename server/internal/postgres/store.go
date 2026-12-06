@@ -28,14 +28,7 @@ type Store struct {
 	container bool
 }
 
-type Tx struct {
-	*sqlstore.Tx
-	conn *sql.Conn
-	ctx  context.Context
-}
-
 var _ storage.Store = (*Store)(nil)
-var _ storage.Tx = (*Tx)(nil)
 
 func Open(ctx context.Context, dsn string, maxConnections int) (*Store, error) {
 	return open(ctx, dsn, maxConnections, false, nil)
@@ -95,18 +88,26 @@ func (s *Store) Health(ctx context.Context) error {
 }
 
 func (s *Store) Read(ctx context.Context, perform func(storage.Tx) error) error {
-	return s.transaction(ctx, false, perform)
+	return s.transaction(ctx, false, typed(perform))
 }
 
 func (s *Store) Write(ctx context.Context, perform func(storage.Tx) error) error {
-	return s.transaction(ctx, true, perform)
+	return s.transaction(ctx, true, typed(perform))
+}
+
+func typed(perform func(storage.Tx) error) func(context.Context, *sql.Conn) error {
+	return func(ctx context.Context, conn *sql.Conn) error { return perform(newTx(ctx, conn)) }
+}
+
+func newTx(ctx context.Context, conn *sql.Conn) *sqlstore.Tx {
+	return sqlstore.New(ctx, conn, sqlstore.Postgres, func(err error) error { return sqlError("PostgreSQL query", err) })
 }
 
 func discard(conn *sql.Conn) {
 	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 }
 
-func (s *Store) transaction(ctx context.Context, write bool, perform func(storage.Tx) error) (result error) {
+func (s *Store) transaction(ctx context.Context, write bool, perform func(context.Context, *sql.Conn) error) (result error) {
 	if s.container {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, TransactionTimeout)
@@ -180,9 +181,7 @@ func (s *Store) transaction(ctx context.Context, write bool, perform func(storag
 			return sqlError("acquire PostgreSQL write admission", err)
 		}
 	}
-	if err := perform(&Tx{Tx: sqlstore.New(ctx, conn, sqlstore.Postgres, func(err error) error {
-		return sqlError("PostgreSQL query", err)
-	}), conn: conn, ctx: ctx}); err != nil {
+	if err := perform(ctx, conn); err != nil {
 		return err
 	}
 	if s.container && ctx.Err() != nil {

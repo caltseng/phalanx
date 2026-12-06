@@ -216,13 +216,13 @@ func TestRuntimePoolLocksSnapshotsAndCommitRecovery(t *testing.T) {
 		if err := store.Write(ctx, func(tx storage.Tx) error { return tx.Register("snapshot", "https://example.test/one", queryTime) }); err != nil {
 			t.Fatal(err)
 		}
-		err := store.Read(ctx, func(tx storage.Tx) error {
-			concrete := tx.(*Tx)
+		err := store.transaction(ctx, false, func(txCtx context.Context, conn *sql.Conn) error {
+			tx := newTx(txCtx, conn)
 			var isolation, readOnly string
-			if err := concrete.conn.QueryRowContext(ctx, "SHOW transaction_isolation").Scan(&isolation); err != nil {
+			if err := conn.QueryRowContext(ctx, "SHOW transaction_isolation").Scan(&isolation); err != nil {
 				return err
 			}
-			if err := concrete.conn.QueryRowContext(ctx, "SHOW transaction_read_only").Scan(&readOnly); err != nil {
+			if err := conn.QueryRowContext(ctx, "SHOW transaction_read_only").Scan(&readOnly); err != nil {
 				return err
 			}
 			if isolation != "repeatable read" || readOnly != "on" {
@@ -339,12 +339,13 @@ func TestRuntimePoolLocksSnapshotsAndCommitRecovery(t *testing.T) {
 	})
 
 	t.Run("connection loss before commit leaves rollback and no receipt", func(t *testing.T) {
-		err := store.Write(ctx, func(tx storage.Tx) error {
+		err := store.transaction(ctx, true, func(txCtx context.Context, conn *sql.Conn) error {
+			tx := newTx(txCtx, conn)
 			if err := tx.SaveReceipt("lost", "original-key", "digest", "{}"); err != nil {
 				return err
 			}
 			var pid int
-			if err := tx.(*Tx).conn.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+			if err := conn.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
 				return err
 			}
 			var killed bool

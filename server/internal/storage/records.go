@@ -198,6 +198,52 @@ type OperatorEvent struct {
 	Details    *string `json:"-"`
 }
 
+// OperatorCursor is an operator keyset position. Rank is set only for open
+// executions (0 waiting for input, 1 otherwise).
+type OperatorCursor struct {
+	Rank      *int64
+	Stamp, ID string
+}
+
+// OperatorEventCursor is a timeline keyset position.
+type OperatorEventCursor struct {
+	Version int64
+	Stamp   string
+}
+
+// OperatorDeadlines holds the latest passed time boundaries that change
+// operator projections without a stored write.
+type OperatorDeadlines struct {
+	Retry, Ready   *int64
+	Launch, Closed *string
+}
+
+type MusterWriter struct {
+	CaptainID      string  `json:"captain_id"`
+	ExecutionID    string  `json:"execution_id"`
+	ID             string  `json:"id"`
+	ItemID         string  `json:"item_id"`
+	LastProgressAt *string `json:"last_progress_at"`
+	SessionID      *string `json:"session_id"`
+	SessionURL     *string `json:"session_url"`
+	State          string  `json:"state"`
+}
+
+type ScoutNeed struct {
+	AuthorID      *int64  `json:"author_id"`
+	AuthorLogin   *string `json:"author_login"`
+	DecidedAt     *string `json:"decided_at"`
+	DecidedBy     *string `json:"decided_by"`
+	Decision      *string `json:"decision"`
+	Fingerprint   string  `json:"fingerprint"`
+	Number        int64   `json:"number"`
+	ObservedAt    string  `json:"observed_at"`
+	Reason        string  `json:"reason"`
+	RepositoryID  string  `json:"repository_id"`
+	ResumeTrigger string  `json:"resume_trigger"`
+	URL           string  `json:"url"`
+}
+
 type DeploymentRetirement struct {
 	ExecutionID, ItemID, Payload string
 }

@@ -337,7 +337,8 @@ func operatorValidator(tx storage.Tx, now time.Time, current operatorContext, re
 		}
 		return false
 	})
-	material, err := json.Marshal([]any{token, request.Path, request.Query, deadlines, holds,
+	material, err := json.Marshal([]any{token, request.Path, request.Query,
+		[]any{deadlines.Retry, deadlines.Ready, deadlines.Launch, deadlines.Closed}, holds,
 		sessions, current.Pickup.Captains, scouting})
 	if err != nil {
 		return "", false, err
@@ -382,28 +383,55 @@ func operatorFilters(request contract.OperatorQuery) (map[string]string, storage
 	}, nil
 }
 
-func openOperatorKey(row storage.OperatorRow) []any {
+func openOperatorKey(row storage.OperatorRow) *storage.OperatorCursor {
 	rank := int64(1)
 	if row.Status == "waiting_for_input" {
 		rank = 0
 	}
-	return []any{rank, row.CreatedAt, row.ID}
+	return &storage.OperatorCursor{Rank: &rank, Stamp: row.CreatedAt, ID: row.ID}
 }
 
-func closedOperatorKey(row storage.OperatorRow) []any { return []any{row.UpdatedAt, row.ID} }
+func closedOperatorKey(row storage.OperatorRow) *storage.OperatorCursor {
+	return &storage.OperatorCursor{Stamp: row.UpdatedAt, ID: row.ID}
+}
+
+// operatorCursor types a key validated by contract.DecodeCursor as
+// [rank,] stamp, id.
+func operatorCursor(key []any) (*storage.OperatorCursor, error) {
+	if key == nil {
+		return nil, nil
+	}
+	result := &storage.OperatorCursor{}
+	if len(key) == 3 {
+		rank, err := key[0].(json.Number).Int64()
+		if err != nil {
+			return nil, err
+		}
+		result.Rank, key = &rank, key[1:]
+	}
+	result.Stamp, result.ID = key[0].(string), key[1].(string)
+	return result, nil
+}
+
+func operatorCursorKey(cursor storage.OperatorCursor) []any {
+	if cursor.Rank != nil {
+		return []any{*cursor.Rank, cursor.Stamp, cursor.ID}
+	}
+	return []any{cursor.Stamp, cursor.ID}
+}
 
 const operatorCandidateLimit = 2000
 
-func operatorPage(tx storage.Tx, request contract.OperatorQuery, after []any, filters map[string]string,
-	filter storage.OperatorFilter) ([]storage.OperatorRow, []any, error) {
+func operatorPage(tx storage.Tx, request contract.OperatorQuery, after *storage.OperatorCursor, filters map[string]string,
+	filter storage.OperatorFilter) ([]storage.OperatorRow, *storage.OperatorCursor, error) {
 	page, key := tx.OperatorOpenPage, openOperatorKey
 	if request.Kind != "open" {
 		page, key = tx.OperatorClosedPage, closedOperatorKey
 	}
-	var last []any
+	var last *storage.OperatorCursor
 	fullWindow := false
 	if len(filters) > 0 {
-		var keys [][]any
+		var keys []storage.OperatorCursor
 		var err error
 		if request.Kind == "open" {
 			keys, err = tx.OperatorOpenCandidates(after, operatorCandidateLimit)
@@ -417,7 +445,7 @@ func operatorPage(tx storage.Tx, request contract.OperatorQuery, after []any, fi
 		if err != nil || len(keys) == 0 {
 			return nil, nil, err
 		}
-		last, fullWindow = keys[len(keys)-1], len(keys) == operatorCandidateLimit
+		last, fullWindow = &keys[len(keys)-1], len(keys) == operatorCandidateLimit
 	}
 	rows, err := page(after, last, request.Limit+1, filter)
 	if err != nil {
@@ -450,7 +478,11 @@ func (a *App) OperatorList(ctx context.Context, request contract.OperatorQuery, 
 	if request.Kind == "open" {
 		shape = []string{"rank", "stamp", "id"}
 	}
-	after, err := contract.DecodeCursor(request.Cursor, scope, shape)
+	key, err := contract.DecodeCursor(request.Cursor, scope, shape)
+	if err != nil {
+		return response, &BadRequest{"Invalid cursor"}
+	}
+	after, err := operatorCursor(key)
 	if err != nil {
 		return response, &BadRequest{"Invalid cursor"}
 	}
@@ -478,7 +510,7 @@ func (a *App) OperatorList(ctx context.Context, request contract.OperatorQuery, 
 		}
 		var cursor *string
 		if next != nil {
-			value, err := contract.EncodeCursor(scope, next)
+			value, err := contract.EncodeCursor(scope, operatorCursorKey(*next))
 			if err != nil {
 				return err
 			}
@@ -644,7 +676,11 @@ func (a *App) OperatorOverview(ctx context.Context, condition ConditionalRead) (
 func (a *App) OperatorGroup(ctx context.Context, label string, request contract.OperatorQuery, condition ConditionalRead) (OperatorResponse, error) {
 	var response OperatorResponse
 	scope := "group:" + label
-	after, err := contract.DecodeCursor(request.Cursor, scope, []string{"stamp", "id"})
+	key, err := contract.DecodeCursor(request.Cursor, scope, []string{"stamp", "id"})
+	if err != nil {
+		return response, &BadRequest{"Invalid cursor"}
+	}
+	after, err := operatorCursor(key)
 	if err != nil {
 		return response, &BadRequest{"Invalid cursor"}
 	}
@@ -839,9 +875,17 @@ func operatorTimelineEvent(row storage.OperatorEvent) (map[string]any, error) {
 
 func (a *App) OperatorTimeline(ctx context.Context, executionID string, request contract.OperatorQuery) (any, error) {
 	scope := "timeline:" + executionID
-	after, err := contract.DecodeCursor(request.Cursor, scope, []string{"version", "stamp"})
+	key, err := contract.DecodeCursor(request.Cursor, scope, []string{"version", "stamp"})
 	if err != nil {
 		return nil, &BadRequest{"Invalid cursor"}
+	}
+	var after *storage.OperatorEventCursor
+	if key != nil {
+		version, err := key[0].(json.Number).Int64()
+		if err != nil {
+			return nil, &BadRequest{"Invalid cursor"}
+		}
+		after = &storage.OperatorEventCursor{Version: version, Stamp: key[1].(string)}
 	}
 	var result any
 	err = a.Store.Read(ctx, func(tx storage.Tx) error {

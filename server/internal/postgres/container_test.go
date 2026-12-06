@@ -20,11 +20,12 @@ func TestContainerStatementTransactionAndPrecommitBounds(t *testing.T) {
 	defer store.Close()
 	t.Run("statement timeout is five seconds", func(t *testing.T) {
 		start := time.Now()
-		err := store.Write(context.Background(), func(tx storage.Tx) error {
+		err := store.transaction(context.Background(), true, func(txCtx context.Context, conn *sql.Conn) error {
+			tx := newTx(txCtx, conn)
 			if err := tx.SaveReceipt("container", "statement", "digest", "{}"); err != nil {
 				return err
 			}
-			_, err := tx.(*Tx).conn.ExecContext(tx.(*Tx).ctx, "SELECT pg_sleep(20)")
+			_, err := conn.ExecContext(txCtx, "SELECT pg_sleep(20)")
 			return err
 		})
 		var failure *storage.Failure
@@ -35,15 +36,15 @@ func TestContainerStatementTransactionAndPrecommitBounds(t *testing.T) {
 	})
 	t.Run("total transaction timeout is six seconds", func(t *testing.T) {
 		start := time.Now()
-		err := store.Write(context.Background(), func(tx storage.Tx) error {
-			concrete := tx.(*Tx)
+		err := store.transaction(context.Background(), true, func(txCtx context.Context, conn *sql.Conn) error {
+			tx := newTx(txCtx, conn)
 			if err := tx.SaveReceipt("container", "transaction", "digest", "{}"); err != nil {
 				return err
 			}
-			if _, err := concrete.conn.ExecContext(concrete.ctx, "SELECT pg_sleep(3.2)"); err != nil {
+			if _, err := conn.ExecContext(txCtx, "SELECT pg_sleep(3.2)"); err != nil {
 				return err
 			}
-			_, err := concrete.conn.ExecContext(concrete.ctx, "SELECT pg_sleep(3.2)")
+			_, err := conn.ExecContext(txCtx, "SELECT pg_sleep(3.2)")
 			return err
 		})
 		var unknown *storage.UnknownCommit
