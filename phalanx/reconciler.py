@@ -23,6 +23,7 @@ from .git import run_git
 from .github import GitHubClient, GitHubError, github_repository, merge_method
 from .github_checks import collect_github_checks
 from .local_checks import CheckCommandError, run_check
+from .muster import direct_config
 from .json_utils import print_json
 from .pr_models import DEPLOYMENT_WINDOW
 from .priority import foreground_priority
@@ -403,7 +404,6 @@ def add_reconcile_command(commands):
 
 def run_reconcile(args):
     if args.config is None or args.home is not None:
-        from .muster import direct_config
         home, args.config = direct_config("reconciler", args.home)
         if args.state is None:
             args.state = home / "reconciler"

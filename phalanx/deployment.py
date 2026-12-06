@@ -9,10 +9,10 @@ import subprocess
 import sys
 
 from .api_client import validate_api_url
+from .charter import SHIFT_DEFAULTS
 from .file_lock import try_file_lock
 from .json_utils import unique_object, write_json
 from .muster import SERVER_ONLY_SETTINGS, read_environment, resolve_home
-from .shift import SHIFT_DEFAULTS
 
 DEFAULT_HOME = ".phalanx_muster"
 
