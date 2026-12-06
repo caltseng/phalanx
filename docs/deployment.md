@@ -28,7 +28,7 @@ Use the existing supervisor and deployment tooling:
 2. Take a fresh supported `server backup` to a new private destination and validate integrity
    and expected records. Rehearse the **complete** installed-to-pinned schema transition on a
    disposable copy, including every intervening step. Startup is not a general schema
-   upgrader: use [existing-store conversion](development.md#existing-store-conversion) when
+   upgrader: use the offline [store converter](../scripts/convert_store.py) when
    applicable. Probe the candidate API against the copy without live credentials, GitHub
    writes or native launches; verify records, versions, allocations and integrity. Record
    revisions and steps. Missing migration knowledge, an invalid backup or unexplained
@@ -98,7 +98,7 @@ with a revision from `gcloud run revisions list`. Pipeline revisions share their
 predecessor's schema; restoring a backup is a destructive owner decision. See
 [custom domain](cloud-run-bootstrap.md#custom-domain).
 
-For intake's retired default-null field, follow the [receipt contract](development.md#existing-store-conversion)
+For intake's retired default-null field, follow the [receipt contract](../server/internal/application/application.go)
 and disposable bidirectional rollback rehearsals; unchanged older packages cannot replay
 intermediate null-omitting receipts.
 
