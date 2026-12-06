@@ -52,54 +52,26 @@ the GitHub observation interface; trusted reconciler checks use
 ### Merge decision before auto-merge
 
 Follow [Merge decision](../phalanx/prompts/worker.md#merge-decision-publication-and-delivery).
-
-The existing evidence channels are writer `review_notes`, scoped `work progress` notes,
-own-item context and result artifacts; none authenticates an independent reviewer.
-The `self_review` result checks `reviewed_candidate` against the candidate SHA but does
-not represent independent approval. Reconciler GitHub observations report actionable
-feedback and configured checks, not a charter approval receipt. Consequently missing
-or stale independent approval is a writer pre-merge obligation, not a new server
-delivery predicate. Required GitHub formal reviews and charter-required independent
-approval are separate; a zero formal approval count does not waive the latter.
-The server still records verified target merges, including a merge that violated
-a prior instruction. Do not interpret that receipt as review approval.
+Missing or stale independent approval is a writer pre-merge obligation, not a server
+delivery predicate, and a recorded merge receipt is not review approval.
 
 ## Bounded performance work
 
 The [optimization and decisions policy](../phalanx/prompts/worker.md#bounded-optimization-and-decisions)
-owns the budget, evidence, hard-gate boundary and authority rules. The following describes
-the existing API controls, not an alternative policy.
+owns the budget, evidence, hard-gate boundary and authority rules.
 
 ### Visible owner decisions during delivery
 
-`work question` submits `needs_input` through the result route. During a running stage,
-it pins the attempt. During an attempt-free delivery external wait it pins execution version,
-stage and writer without creating an attempt. Stale versions, active attempts, changed stages,
-stops and finalization are refused. Repeating an open question is also refused.
-The owner inbox/Scribe exposes the question; an authenticated versioned reply queues the
-same stage and populates `last_reply`.
+`work question` submits `needs_input`, pinning the attempt or, during an attempt-free
+delivery wait, the execution version, stage and writer. The owner's versioned reply queues
+the same stage and populates `last_reply`.
 
 ### Versioned acceptance-criteria steering
 
-An authorized operator reads fresh authenticated item state before editing criteria:
-
-- Queued: `PATCH /v1/items/{item}/executions/{execution}` accepts `expected_version`,
-  complete `acceptance_criteria` and `steered_by`.
-- Attempt-free `delivery`/`waiting_for_external`: that route permits only criteria edits
-  plus version/attribution. Lifecycle, candidate, primary PR, writer/allocations, target
-  and publication mode remain unchanged.
-- Existing question: use normal versioned `reply` with classification/follow-up.
-- Completed: preserve closed scope; attach follow-up through existing audit/action records.
-
-Preserve unrelated criteria verbatim. Use the complete list from the exact read,
-not an old partial edit. Retry an uncertain PATCH with its exact body/`Idempotency-Key`,
-or inspect timeline first; on 409 reread state. Never refresh only version against stale
-criteria, edit storage or fake a result/rerun. Verify receipt version, timeline before/after
-and unchanged writer/allocations; relay accepted scope to the retained writer.
-Verify installed route support before steering; [deployment](deployment.md#coordination-policy-adoption-boundary)
-owns package and retained-instruction adoption. Historical timing cases belong in the
-[decision log](decisions.md#ordinary-performance-case-closeout-decision-94).
-
+Owner-approved classification edits use versioned `PATCH` on the execution under the
+[steering contract](api.md#work-items-and-executions). Send the complete criteria list from
+a fresh read, retry an uncertain PATCH with its exact body and `Idempotency-Key`, reread on
+409, and relay accepted scope to the retained writer.
 ## Host state
 
 Host-local files are configuration, charter, credentials, worktrees, result artifacts and logs.
