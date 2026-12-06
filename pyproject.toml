@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "phalanx"
 version = "0.1.0"
-description = "Python clients and offline administration for the Phalanx Go HTTP service"
+description = "Python clients and deployment tooling for the Phalanx Go HTTP service"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = ["pydantic>=2,<3"]

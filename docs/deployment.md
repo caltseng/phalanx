@@ -64,11 +64,11 @@ self-hosted upgrades go through the existing service owner:
    exact API database/URL/config and service owner, authenticated status, Captain/writer
    bindings, attempts, capacity and reconciler identity. Coordinate any outage with the
    current Captain; pause admissions only when schema/protocol requires it.
-2. Take a fresh supported backup (on-demand Cloud SQL, or locally `server backup` or
+2. Take a fresh supported backup (on-demand Cloud SQL, or locally `phalanx-server backup` or
    `phalanx-postgres backup`) and validate it. Rehearse the **complete** installed-to-pinned
    schema transition on a disposable copy, including every intervening step. Startup is not a
-   general schema upgrader: use the offline [store converter](../scripts/convert_store.py)
-   when applicable. Probe the candidate against the copy without live credentials, GitHub
+   general schema upgrader: a schema change needs its own reviewed offline conversion.
+   Probe the candidate against the copy without live credentials, GitHub
    writes or native launches. Missing migration knowledge, an invalid backup or unexplained
    differences block rollout; never improvise live SQL.
 3. Retain the previous package/revision and prove a compatible rollback path. Change only the
@@ -115,14 +115,14 @@ Never put credentials in JSON configs. Git/GitHub credentials and noninteractive
 helpers belong to the service account, not shell injection.
 
 ```text
-# Only for a NEW installation, after configuring private.env:
-python -m phalanx deploy cli --home D:\.phalanx_muster -- server initialize
+# Only for a NEW installation, with private.env's absolute PHALANX_DB in the environment:
+D:\packages\reviewed\phalanx-server.exe initialize
 python -m phalanx deploy run --home D:\.phalanx_muster server
 # Second shell, after health/authentication and repository setup:
 python -m phalanx deploy run --home D:\.phalanx_muster reconciler
 ```
 
-`server initialize` only creates a new store and refuses existing files; never use it for
+`phalanx-server initialize` only creates a new store and refuses existing files; never use it for
 recovery. Configure **one** supervisor per foreground service (Windows task, systemd or
 launchd) with an absolute interpreter, a working directory outside repositories, the
 service-account environment, restart backoff and private logs. Never stack watchdogs or

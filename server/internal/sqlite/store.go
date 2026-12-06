@@ -115,7 +115,7 @@ func Open(path string) (*Store, error) {
 			return err
 		}
 		if appID != ApplicationID || version != SchemaVersion {
-			return errors.New("Unsupported Phalanx database identity or schema version; existing stores require explicit offline conversion")
+			return errUnsupported
 		}
 		if err := conn.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&journal); err != nil {
 			return err

@@ -1,0 +1,201 @@
+package sqlite
+
+import (
+	"context"
+	_ "embed"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	driver "modernc.org/sqlite"
+)
+
+//go:embed schema.sql
+var schema string
+
+//go:embed seed.sql
+var seed string
+
+// Schema returns the canonical schema26 DDL, including its identity pragmas,
+// without the singleton rows Initialize also creates.
+func Schema() string {
+	return schema
+}
+
+var errUnsupported = errors.New("Unsupported Phalanx database identity or schema version; existing stores require explicit offline conversion")
+
+// Initialize creates the canonical schema and its singleton rows on an empty
+// database, creating the file if needed. A current store is left unchanged; it
+// never upgrades one.
+func Initialize(path string) (result error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	db, err := pool(path, "rwc", 1)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, db.Close()) }()
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, err := conn.ExecContext(ctx, "ROLLBACK")
+			result = errors.Join(result, err)
+		}
+	}()
+	var appID, version int
+	var journal string
+	if err := conn.QueryRowContext(ctx, "PRAGMA application_id").Scan(&appID); err != nil {
+		return err
+	}
+	if err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	if version == 0 {
+		var objects int
+		if err := conn.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema").Scan(&objects); err != nil {
+			return err
+		}
+		if appID != 0 || objects != 0 {
+			return errors.New("Database is not an empty SQLite database or a Phalanx store")
+		}
+	} else if appID != ApplicationID || version != SchemaVersion {
+		return errUnsupported
+	}
+	if err := conn.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&journal); err != nil {
+		return err
+	}
+	if journal != "delete" {
+		return errors.New("Phalanx requires SQLite DELETE journal mode")
+	}
+	if version == 0 {
+		if _, err := conn.ExecContext(ctx, schema+seed); err != nil {
+			return err
+		}
+	}
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return err
+	}
+	committed = true
+	return nil
+}
+
+// Snapshot copies a validated online backup of source to a new destination
+// path. It never overwrites an existing file.
+func Snapshot(source, destination string) (result error) {
+	if _, err := os.Lstat(destination); err == nil {
+		return fmt.Errorf("%s: %w", destination, os.ErrExist)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if info, err := os.Stat(source); err != nil {
+		return err
+	} else if !info.Mode().IsRegular() {
+		return errors.New("Snapshot source must be an existing regular file")
+	}
+	staging, err := os.MkdirTemp(filepath.Dir(destination), ".phalanx-copy-")
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, os.RemoveAll(staging)) }()
+	candidate := filepath.Join(staging, "snapshot.sqlite3")
+	if err := backup(source, candidate); err != nil {
+		return err
+	}
+	if err := validateSnapshot(candidate); err != nil {
+		return err
+	}
+	return os.Link(candidate, destination)
+}
+
+func backup(source, destination string) (result error) {
+	db, err := pool(source, "ro", 1)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, db.Close()) }()
+	conn, err := db.Conn(context.Background())
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	return conn.Raw(func(raw any) error {
+		creator, ok := raw.(interface {
+			NewBackup(string) (*driver.Backup, error)
+		})
+		if !ok {
+			return errors.New("SQLite driver lacks the online backup API")
+		}
+		backup, err := creator.NewBackup(destination)
+		if err != nil {
+			return err
+		}
+		more, err := backup.Step(-1)
+		finish := backup.Finish()
+		if err == nil && more {
+			err = errors.New("SQLite backup remained incomplete")
+		}
+		return errors.Join(err, finish)
+	})
+}
+
+func validateSnapshot(path string) (result error) {
+	db, err := pool(path, "rw", 1)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, db.Close()) }()
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	var appID, version int
+	if err := conn.QueryRowContext(ctx, "PRAGMA application_id").Scan(&appID); err != nil {
+		return err
+	}
+	if err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	if appID != ApplicationID || version != SchemaVersion {
+		return errUnsupported
+	}
+	rows, err := conn.QueryContext(ctx, "PRAGMA integrity_check")
+	if err != nil {
+		return err
+	}
+	var results []string
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			rows.Close()
+			return err
+		}
+		results = append(results, line)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	if len(results) != 1 || results[0] != "ok" {
+		return errors.New("SQLite snapshot failed integrity_check")
+	}
+	var journal string
+	if err := conn.QueryRowContext(ctx, "PRAGMA journal_mode = DELETE").Scan(&journal); err != nil {
+		return err
+	}
+	if journal != "delete" {
+		return errors.New("Phalanx requires SQLite DELETE journal mode")
+	}
+	return nil
+}

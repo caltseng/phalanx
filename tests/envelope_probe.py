@@ -43,8 +43,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from phalanx.intake_models import Intake  # noqa: E402
-from phalanx.store import connect, initialize, write_transaction  # noqa: E402
-from test_bootstrap import digest  # noqa: E402
+from test_bootstrap import digest, connect, initialize, write_transaction  # noqa: E402
 from uuid import uuid4
 
 

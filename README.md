@@ -171,7 +171,7 @@ $env:PHALANX_OWNER_TOKEN = .\.venv\Scripts\python.exe -c "import secrets; print(
 $env:PHALANX_RUNNER_TOKEN = .\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(32))"
 $env:PHALANX_DB = Join-Path $preview "phalanx.sqlite3"
 $env:PHALANX_LOCAL_BOARD = "1"
-.\.venv\Scripts\python.exe -m phalanx server initialize
+& "$preview\phalanx-server.exe" initialize
 if ($LASTEXITCODE -ne 0) { throw "Database initialization failed" }
 & "$preview\phalanx-server.exe" --host 127.0.0.1 --port 8000 --assets "$PWD\phalanx\static"
 ```

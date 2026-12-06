@@ -1,3 +1,4 @@
+from contextlib import closing, contextmanager
 from hashlib import sha256
 import json
 import os
@@ -5,6 +6,7 @@ from pathlib import Path
 from secrets import token_urlsafe
 import socket
 import signal
+import sqlite3
 import subprocess
 from tempfile import TemporaryDirectory
 import time
@@ -12,13 +14,42 @@ import unittest
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from phalanx.store import APPLICATION_ID, connect, initialize
-from cli_runner import run_cli
 from timing import WAIT_SECONDS
 
 
 OWNER = "o" * 32
 RUNNER = "r" * 32
+SQLITE = Path(__file__).resolve().parents[1] / "server" / "internal" / "sqlite"
+
+
+@contextmanager
+def connect(path, *, mode="rw"):
+    """Open a test-only SQLite connection to seed or inspect a Go server's store."""
+    uri = f"{Path(path).resolve().as_uri()}?mode={mode}"
+    with closing(sqlite3.connect(uri, uri=True, timeout=2, autocommit=True)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys = ON")
+        yield db
+
+
+@contextmanager
+def write_transaction(path):
+    with connect(path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        yield db
+        db.execute("COMMIT")
+
+
+def initialize(path):
+    """Create a new store like `phalanx-server initialize`, from its schema and seed rows."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        with connect(path, mode="ro") as db:
+            if db.execute("PRAGMA user_version").fetchone()[0]:
+                return
+    script = "".join((SQLITE / name).read_text(encoding="utf-8") for name in ("schema.sql", "seed.sql"))
+    with connect(path, mode="rwc") as db:
+        db.executescript(f"BEGIN;\n{script}\nCOMMIT;")
 
 
 def git(path, *args):
@@ -271,15 +302,15 @@ class BootstrapTest(ServerFixture, unittest.TestCase):
                         self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0], "delete")
                         db.execute("CREATE TABLE sample (value TEXT)")
                         db.execute("INSERT INTO sample VALUES ('durable')")
-                    self.run_cli(path, "backup", saved)
-                    self.run_cli(path, "backup", saved, success=False)
+                    self.run_admin(path, "backup", saved)
+                    self.run_admin(path, "backup", saved, success=False)
                     with connect(path) as db:
                         db.execute("INSERT INTO sample VALUES ('after snapshot')")
                 finally:
                     self.stop_server(server)
 
-            self.run_cli(restored, "restore", saved)
-            self.run_cli(path, "restore", saved, success=False)
+            self.run_admin(restored, "restore", saved)
+            self.run_admin(path, "restore", saved, success=False)
             for db_path, expected in ((path, ["durable", "after snapshot"]), (restored, ["durable"])):
                 with self.subTest(path=db_path.name):
                     server = self.start_server(db_path)
@@ -290,30 +321,10 @@ class BootstrapTest(ServerFixture, unittest.TestCase):
                     finally:
                         self.stop_server(server)
 
-    def run_cli(self, database, command, argument, *, success=True):
-        result = run_cli(
-            ["server", command, str(argument)],
-            env={"PHALANX_DB": str(database)},
+    def run_admin(self, database, command, argument, *, success=True):
+        env = {key: value for key, value in os.environ.items() if not key.startswith("PHALANX_")}
+        result = subprocess.run(
+            [str(Path(os.environ["PHALANX_TEST_SERVER"]).resolve(strict=True)), command, str(argument)],
+            env={**env, "PHALANX_DB": str(database)}, capture_output=True, text=True, timeout=WAIT_SECONDS,
         )
         self.assertEqual(result.returncode, 0 if success else 1, result.stderr)
-
-
-    def test_bootstrap_refuses_foreign_old_and_future_databases(self):
-        with TemporaryDirectory() as directory:
-            foreign = Path(directory) / "foreign.sqlite3"
-            with connect(foreign, mode="rwc") as db:
-                db.execute("CREATE TABLE other (value TEXT)")
-            with self.assertRaises(ValueError):
-                initialize(foreign)
-            old = Path(directory) / "old.sqlite3"
-            with connect(old, mode="rwc") as db:
-                db.execute(f"PRAGMA application_id = {APPLICATION_ID}")
-                db.execute("PRAGMA user_version = 1")
-            with self.assertRaisesRegex(ValueError, "offline conversion"):
-                initialize(old)
-            future = Path(directory) / "future.sqlite3"
-            initialize(future)
-            with connect(future) as db:
-                db.execute("PRAGMA user_version = 999")
-            with self.assertRaises(ValueError):
-                initialize(future)

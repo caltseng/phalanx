@@ -12,9 +12,8 @@ from unittest.mock import patch
 
 from phalanx import muster, reconciler, registries, shift
 from phalanx.__main__ import main
-from phalanx.store import write_transaction
 
-from test_bootstrap import OWNER, RUNNER, ServerFixture
+from test_bootstrap import OWNER, RUNNER, ServerFixture, write_transaction
 
 REGISTRIES = {"ecosystems": {}, "unreachable": []}
 

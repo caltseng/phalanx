@@ -1,27 +1,23 @@
-// Package testdb owns disposable Go test databases, not live-store initialization.
+// Package testdb owns disposable DDL-only Go test databases built from sqlite.Schema.
 package testdb
 
 import (
 	"database/sql"
-	_ "embed"
 	"path/filepath"
 	"testing"
 
-	_ "modernc.org/sqlite"
+	"github.com/caltseng/phalanx/server/internal/sqlite"
 )
-
-//go:embed schema.sql
-var schema string
 
 // Schema returns the canonical schema26 DDL so tests can derive exact
 // historical variants from it.
 func Schema() string {
-	return schema
+	return sqlite.Schema()
 }
 
 func New(t testing.TB) (string, *sql.DB) {
 	t.Helper()
-	return NewFromSchema(t, schema)
+	return NewFromSchema(t, sqlite.Schema())
 }
 
 // NewFromSchema creates a disposable database from caller-supplied DDL.

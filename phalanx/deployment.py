@@ -204,12 +204,12 @@ def run_service(config_path, config, env, service, *, initialize_database=False,
         path = Path(env["PHALANX_DB"]).resolve()
         if not path.is_file() and not initialize_database:
             raise ValueError("Recorded database is missing; refuse to create a replacement. "
-                             "For a new install only, run python -m phalanx server initialize")
+                             "For a new install only, run phalanx-server initialize")
         if path.exists() and initialize_database:
             raise ValueError("--initialize-database is only for a new database")
         if initialize_database:
             raise ValueError("Go requires an existing database; for a new install only, "
-                             "run python -m phalanx server initialize first")
+                             "run phalanx-server initialize first")
     if go_binary is None or not Path(go_binary).is_absolute() or not Path(go_binary).is_file():
         raise ValueError("Go requires an absolute packaged --go-binary or server.go_binary")
     binary = Path(go_binary).resolve()

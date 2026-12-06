@@ -20,10 +20,11 @@ from phalanx.pr_models import DEPLOYMENT_WINDOW
 from phalanx.reconciler import Reconciler, ReconcilerError
 from phalanx.validation import GateResult, GateState
 from phalanx.workspaces import try_file_lock
-from phalanx.store import connect, initialize, write_transaction
 from phalanx.transitions import item_branch
 
-from test_bootstrap import OWNER, RUNNER, SharedServerFixture, claim_stage, git
+from test_bootstrap import (
+    OWNER, RUNNER, SharedServerFixture, claim_stage, git, connect, initialize,
+    write_transaction)
 from timing import WAIT_SECONDS
 
 HEAD, BASE, OTHER = "a" * 40, "b" * 40, "c" * 40

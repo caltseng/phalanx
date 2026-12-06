@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/caltseng/phalanx/server/internal/instancelock"
 	"github.com/caltseng/phalanx/server/internal/sqlite"
 	"github.com/caltseng/phalanx/server/internal/storage"
 	"github.com/caltseng/phalanx/server/internal/testdb"
@@ -240,7 +239,7 @@ func TestSQLiteImportAtomicReplayAndCurrentDataBackup(t *testing.T) {
 func TestImportSourceExclusionAndValidation(t *testing.T) {
 	path, db := testdb.New(t)
 	target, _ := fixture(t)
-	owner, err := instancelock.Acquire(path)
+	owner, err := sqlite.Lock(path)
 	if err != nil {
 		t.Fatal(err)
 	}

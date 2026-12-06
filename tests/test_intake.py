@@ -5,10 +5,11 @@ import unittest
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from phalanx.store import connect, write_transaction
 
 from cli_runner import run_cli
-from test_bootstrap import OWNER, RUNNER, SharedServerFixture, claim_stage, digest, encode
+from test_bootstrap import (
+    OWNER, RUNNER, SharedServerFixture, claim_stage, digest, encode, connect,
+    write_transaction)
 from timing import WAIT_SECONDS
 
 

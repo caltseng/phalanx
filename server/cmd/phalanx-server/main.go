@@ -23,7 +23,6 @@ import (
 
 	"github.com/caltseng/phalanx/server/internal/application"
 	"github.com/caltseng/phalanx/server/internal/httpapi"
-	"github.com/caltseng/phalanx/server/internal/instancelock"
 	"github.com/caltseng/phalanx/server/internal/postgres"
 	"github.com/caltseng/phalanx/server/internal/sqlite"
 	"github.com/caltseng/phalanx/server/internal/storage"
@@ -141,8 +140,8 @@ func configure(host string, port int, assets string, lookup func(string) (string
 	config.pgMaxConnections = postgres.DefaultMaxConnections
 	switch config.storage {
 	case "sqlite":
-		if config.postgresDSN != "" || getenv("PHALANX_PG_MAX_CONNECTIONS") != "" {
-			return config, errors.New("PostgreSQL settings conflict with SQLite storage selection")
+		if err := sqliteConflict(getenv); err != nil {
+			return config, err
 		}
 	case "postgres":
 		if config.database != "" {
@@ -250,8 +249,15 @@ func main() {
 		})
 	}
 	if flag.NArg() != 0 {
-		slog.Error("Unexpected server arguments")
-		os.Exit(1)
+		if flag.NFlag() != 0 {
+			slog.Error("Administration commands take no flags; " + adminUsage)
+			os.Exit(1)
+		}
+		if err := runAdmin(flag.Args(), os.Getenv, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
 	}
 	if *version {
 		if err := json.NewEncoder(os.Stdout).Encode(map[string]any{
@@ -291,7 +297,7 @@ func serve(ctx context.Context, config configuration) (result error) {
 			store, err = postgres.Open(ctx, config.postgresDSN, config.pgMaxConnections)
 		}
 	} else {
-		lock, lockErr := instancelock.Acquire(config.database)
+		lock, lockErr := sqlite.Lock(config.database)
 		if lockErr != nil {
 			return fmt.Errorf("Cannot acquire sole server ownership: %w", lockErr)
 		}

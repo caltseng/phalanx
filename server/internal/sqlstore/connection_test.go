@@ -2,15 +2,36 @@ package sqlstore
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/caltseng/phalanx/server/internal/storage"
-	"github.com/caltseng/phalanx/server/internal/testdb"
+	_ "modernc.org/sqlite"
 )
 
+// schemaDatabase avoids testdb, which imports sqlite and therefore this package.
+func schemaDatabase(t *testing.T) *sql.DB {
+	t.Helper()
+	ddl, err := os.ReadFile(filepath.Join("..", "sqlite", "schema.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "fixture.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if _, err := db.Exec(string(ddl)); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
 func TestQueryBoundaryTranslatesBeforeReturning(t *testing.T) {
-	_, db := testdb.New(t)
+	db := schemaDatabase(t)
 	ctx := context.Background()
 	conn, err := db.Conn(ctx)
 	if err != nil {

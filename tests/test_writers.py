@@ -9,13 +9,13 @@ import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
 
-from phalanx import shift, store, work_cli
+from phalanx import shift, work_cli
 from phalanx.api_client import APIClient, APIError
-from phalanx.store import connect, initialize, write_transaction
 from phalanx.transitions import item_branch
 
 from cli_runner import run_cli
-from test_bootstrap import OWNER, RUNNER, SharedServerFixture, digest, encode
+from test_bootstrap import (
+    OWNER, RUNNER, SharedServerFixture, digest, encode, connect, initialize, write_transaction)
 from writer_fixture import WriterFixture
 
 

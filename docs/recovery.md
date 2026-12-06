@@ -59,16 +59,16 @@ known stop or 401 still ends the writer's authority. See
 
 ## Back up and restore SQLite
 
-These are server-host-only admin commands, not runner operations. Use the existing server's
-environment and absolute `PHALANX_DB`. Backup runs while the server is up; both commands
+These are server-host-only admin subcommands of the verified `phalanx-server` package binary,
+not runner operations. Use the existing server's environment and absolute `PHALANX_DB`. Backup runs while the server is up; both commands
 validate copies and refuse to overwrite existing files.
 
 For a package regression, [roll back the package](deployment.md#standing-authority-for-compatible-upgrades)
 on the same current database, not the snapshot-restore procedure below.
-Never use `server initialize` for recovery; it is only for a new empty installation.
+Never use `phalanx-server initialize` for recovery; it is only for a new empty installation.
 
 ```powershell
-python -m phalanx server backup C:\muster\backups\phalanx-01.sqlite3
+& "C:\packages\reviewed\phalanx-server.exe" backup C:\muster\backups\phalanx-01.sqlite3
 ```
 
 Restore is an operator recovery window, not a writer action. Account for live sessions
@@ -79,7 +79,7 @@ Keep the old database until verification and record the new path privately.
 
 ```powershell
 $env:PHALANX_DB = "C:\muster\db\restored.sqlite3"
-python -m phalanx server restore C:\muster\backups\phalanx-01.sqlite3
+& "C:\packages\reviewed\phalanx-server.exe" restore C:\muster\backups\phalanx-01.sqlite3
 ```
 
 Restart with the recorded supervisor and restored path; never start a second API. See

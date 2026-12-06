@@ -1,6 +1,6 @@
 //go:build linux || darwin
 
-package instancelock
+package sqlite
 
 import (
 	"os"
@@ -8,6 +8,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func lock(handle *os.File) error {
+func lockFile(handle *os.File) error {
 	return unix.Flock(int(handle.Fd()), unix.LOCK_EX|unix.LOCK_NB)
 }

@@ -4,10 +4,9 @@ import unittest
 from urllib.request import Request, urlopen
 
 from phalanx.display_text import short_title
-from phalanx.store import APPLICATION_ID, connect, write_transaction
 from phalanx.transitions import Stage, Status, Target, item_branch
 
-from test_bootstrap import OWNER, RUNNER, SharedServerFixture
+from test_bootstrap import OWNER, RUNNER, SharedServerFixture, connect, write_transaction
 
 
 BOARD = "/v1/operator/executions"

@@ -17,7 +17,7 @@ runbook outside the repository, and never commit tokens, `private.env` or secret
 - [ ] `PHALANX_OWNER_TOKEN`: your own random owner bearer token (owner CLI, intake, settings).
 - [ ] `PHALANX_RUNNER_TOKEN`: your own random runner token for the server, Captain and reconciler; never given to writers.
 - [ ] `PHALANX_GITHUB_TOKEN`: a GitHub token for your account with read access to your repositories (reconciler, `onboard`, `ingest-issue`, issue scouting).
-- [ ] `PHALANX_DB`: absolute path of your new SQLite database, created once with `server initialize`. For PostgreSQL instead set `PHALANX_STORAGE=postgres` and a private `PHALANX_POSTGRES_DSN`, leaving `PHALANX_DB` unset ([storage modes](configuration.md#local-storage-modes)).
+- [ ] `PHALANX_DB`: absolute path of your new SQLite database, created once with `phalanx-server initialize`. For PostgreSQL instead set `PHALANX_STORAGE=postgres` and a private `PHALANX_POSTGRES_DSN`, leaving `PHALANX_DB` unset ([storage modes](configuration.md#local-storage-modes)).
 - [ ] `PHALANX_HOME`, `PHALANX_API_URL` and `PHALANX_SHIFT_CONFIG`: your muster directory, API base URL and shift config path (prefilled by `deploy init`; check them).
 
 Generate tokens once, as in [Create credentials and start the server](install.md#create-credentials-and-start-the-server),

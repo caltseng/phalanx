@@ -9,9 +9,8 @@ import unittest
 from urllib.request import urlopen
 
 
-from phalanx.store import write_transaction
 
-from test_bootstrap import OWNER, REQUEST_TIMEOUT, RUNNER, ServerFixture
+from test_bootstrap import OWNER, REQUEST_TIMEOUT, RUNNER, ServerFixture, write_transaction
 
 STATIC = Path(__file__).resolve().parents[1] / "phalanx" / "static"
 
