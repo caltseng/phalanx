@@ -13,7 +13,7 @@ from phalanx.git import run_git
 from phalanx.work_cli import post_result, refuse_base_candidate
 from phalanx.workspaces import WorkspaceError, WorkspaceManager
 
-from test_bootstrap import git
+from fixtures import git
 
 
 class WorkspaceTests(unittest.TestCase):

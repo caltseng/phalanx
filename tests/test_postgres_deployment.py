@@ -15,7 +15,7 @@ from urllib.request import Request, urlopen
 
 from phalanx import deployment
 from postgres_fixture import PostgresFixture
-from timing import WAIT_SECONDS
+from fixtures import WAIT_SECONDS
 
 ROOT = Path(__file__).resolve().parents[1]
 OWNER, RUNNER = "o" * 32, "r" * 32

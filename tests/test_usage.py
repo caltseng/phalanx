@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 from phalanx import shift, work_cli
 
-from test_bootstrap import OWNER, RUNNER, SharedServerFixture, digest, connect
+from fixtures import OWNER, RUNNER, SharedServerFixture, digest, connect
 
 
 class UsageTest(SharedServerFixture, unittest.TestCase):

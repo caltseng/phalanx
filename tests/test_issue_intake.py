@@ -12,7 +12,7 @@ from phalanx.api_client import APIClient
 from phalanx.github import GitHubClient, GitHubError, HTTPResponse
 from phalanx.issue_intake import ingest_issue
 
-from test_bootstrap import OWNER, RUNNER, SharedServerFixture, connect
+from fixtures import OWNER, RUNNER, SharedServerFixture, connect
 
 
 ISSUE_URL = "https://github.com/Example/Project/issues/42"
@@ -117,7 +117,7 @@ class IssueIntakeTest(SharedServerFixture, unittest.TestCase):
             results = list(pool.map(lambda _: self.ingest(), range(4)))
         self.assertEqual(results, [item] * 4)
         self.assertEqual(self.item_count(), 1)
-        from test_bootstrap import claim_stage
+        from fixtures import claim_stage
 
         assignment = claim_stage(self, item["id"], "x" * 32)
         self.assertEqual(assignment["item_id"], item["id"])

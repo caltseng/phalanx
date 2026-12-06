@@ -10,7 +10,7 @@ from phalanx import shift, workspaces
 from phalanx.api_client import APIClient
 from phalanx.work_cli import credential
 
-from test_bootstrap import OWNER, git
+from fixtures import OWNER, git
 from test_shift import ShiftFixture
 
 

@@ -42,7 +42,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from test_bootstrap import digest, connect, initialize, write_transaction  # noqa: E402
+from fixtures import digest, connect, initialize, write_transaction  # noqa: E402
 from uuid import uuid4
 
 

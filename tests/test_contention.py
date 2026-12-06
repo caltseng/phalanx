@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from test_bootstrap import OWNER, ServerFixture, connect
+from fixtures import OWNER, ServerFixture, connect
 
 
 class ContentionTests(ServerFixture, unittest.TestCase):

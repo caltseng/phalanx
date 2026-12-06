@@ -13,8 +13,7 @@ from phalanx import shift, workspaces
 from phalanx.api_client import APIClient
 from phalanx.work_cli import credential
 
-from cli_runner import run_cli
-from test_bootstrap import OWNER, RUNNER, SharedServerFixture, git, write_transaction
+from fixtures import OWNER, RUNNER, SharedServerFixture, git, run_cli, write_transaction
 
 
 CHARTER = """goal = "Deliver the pilot's queued work"

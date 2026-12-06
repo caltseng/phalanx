@@ -13,10 +13,10 @@ from phalanx import shift, work_cli
 from phalanx.api_client import APIClient, APIError
 from phalanx.transitions import item_branch
 
-from cli_runner import run_cli
-from test_bootstrap import (
-    OWNER, RUNNER, SharedServerFixture, digest, encode, connect, initialize, write_transaction)
-from writer_fixture import WriterFixture
+from fixtures import (
+    OWNER, RUNNER, SharedServerFixture, WriterFixture, connect, digest, encode, initialize,
+    run_cli, write_transaction,
+)
 
 
 STAGES = ["report_drafting", "report_review", "report_storage"]

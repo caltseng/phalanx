@@ -25,13 +25,10 @@ from phalanx import shift
 from phalanx.api_client import APIClient
 from phalanx.reconciler import Reconciler
 from phalanx.transitions import item_branch
-from cli_runner import run_cli
+from fixtures import OWNER, RUNNER, WAIT_SECONDS, WriterFixture, digest, git, run_cli
 from postgres_fixture import PostgresFixture
 from postgres_faults import CommitAckProxy
-from test_bootstrap import OWNER, RUNNER, digest, git
 from test_reconciler import FakeGitHub, pull_request
-from timing import WAIT_SECONDS
-from writer_fixture import WriterFixture
 
 
 RACE_LOCK = 0x504709

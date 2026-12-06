@@ -7,7 +7,7 @@ from urllib.request import Request, urlopen
 from phalanx.display_text import short_title
 from phalanx.transitions import item_branch
 
-from test_bootstrap import OWNER, RUNNER, SharedServerFixture, connect, write_transaction
+from fixtures import OWNER, RUNNER, SharedServerFixture, connect, write_transaction
 
 
 class Stage(StrEnum):
@@ -568,7 +568,7 @@ class DashboardTest(SharedServerFixture, unittest.TestCase):
         self.assertNotIn("runners", overview)
         self.assertIsNotNone(overview["oldest_queued_age_seconds"])
 
-        from test_bootstrap import claim_stage
+        from fixtures import claim_stage
 
         queued_rows = self.page(BOARD)["items"]
         selected = next(row for row in queued_rows if row["id"] != self.execution)

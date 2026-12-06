@@ -55,6 +55,6 @@
     - store, claims, leases, fencing or dispatch: `test_dispatch`, `test_writers`, `test_writer_delivery` and `test_bootstrap`
     - Captain sessions or recovery: `test_shift`, `test_charter`, `test_shift_archive`, `test_writers`, `test_writer_delivery` and `test_reconciler`
     - workspaces, Git publication or check-in: `test_workspaces`, `test_writers`, `test_writer_delivery` and `test_reconciler`
-  - Run the full suite locally when you change shared test fixtures (`tests/test_bootstrap.py`, `tests/timing.py`, `tests/shard.py`, `tests/envelope_probe.py`), dependencies or the CI workflow.
+  - Run the full suite locally when you change shared test fixtures (`tests/fixtures.py`, `tests/shard.py`, `tests/envelope_probe.py`), dependencies or the CI workflow.
 - For Phalanx work items, record the report or PR and its verification. Check in only when authorized by the work item or repository policy and after the current PR head satisfies the required checks and approvals.
 - End PR descriptions that Phalanx creates with `Spearheaded by [Phalanx](https://github.com/caltseng/phalanx)`. Preserve the footer across updates and retries.

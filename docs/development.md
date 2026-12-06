@@ -29,14 +29,15 @@ each argv element (use `--go-command=-File` for an argument starting with a dash
 
 ### Shared fixtures
 
-HTTP tests run the real Go executable on isolated loopback sockets; shared Git and HTTP
-fixtures live in `tests/test_bootstrap.py`. Register temporary directories with
-`self.enterContext(TemporaryDirectory())` before starting a server so cleanup stops the
-server before deleting its database.
+HTTP tests run the real Go executable on isolated loopback sockets. Shared Git, HTTP,
+writer, CLI and wait-deadline fixtures live in `tests/fixtures.py`, and PostgreSQL ones
+in `tests/postgres_fixture.py`; test modules hold no shared fixtures. Register temporary
+directories with `self.enterContext(TemporaryDirectory())` before starting a server so
+cleanup stops the server before deleting its database.
 
 `server/internal/sqlite/schema.sql` is the only SQLite DDL; `seed.sql` holds a new store's
 singleton rows. `phalanx-server initialize` applies both, `internal/testdb` builds DDL-only
-Go fixtures and Python HTTP tests create stores with `test_bootstrap.initialize`.
+Go fixtures and Python HTTP tests create stores with `fixtures.initialize`.
 `testdb.TestGoldenSchema` pins its digest and pragmas.
 
 `tests/operator-create-fixture.html` exercises the real shell/client with mocked transport,

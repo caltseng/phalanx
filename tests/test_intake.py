@@ -6,11 +6,10 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 
-from cli_runner import run_cli
-from test_bootstrap import (
-    OWNER, RUNNER, SharedServerFixture, claim_stage, digest, encode, connect,
-    write_transaction)
-from timing import WAIT_SECONDS
+from fixtures import (
+    OWNER, RUNNER, WAIT_SECONDS, SharedServerFixture, claim_stage, connect, digest, encode,
+    run_cli, write_transaction,
+)
 
 
 LEASE = "x" * 32
@@ -457,7 +456,7 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
         )
         self.assertEqual(cli.returncode, 0, cli.stderr)
         self.assertEqual(json.loads(cli.stdout), queued)
-        from test_bootstrap import claim_stage
+        from fixtures import claim_stage
 
         resumed = claim_stage(self, item["id"], "y" * 32)
         self.assertEqual(resumed["execution"]["state"]["stage"], waiting["state"]["stage"])
@@ -499,7 +498,7 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
                          ("reply", "captain", "Answered by captain"))
         last_reply = self.get(f"/v1/items/{item['id']}", OWNER)[1]["last_reply"]
         self.assertEqual((last_reply["answer"], last_reply["answered_by"]), ("unittest", "captain"))
-        from test_bootstrap import claim_stage
+        from fixtures import claim_stage
 
         resumed = claim_stage(self, item["id"], "y" * 32)
         self.assertEqual(resumed["execution"]["state"]["stage"], waiting["state"]["stage"])

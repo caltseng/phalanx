@@ -10,7 +10,7 @@ from urllib.request import urlopen
 
 
 
-from test_bootstrap import OWNER, REQUEST_TIMEOUT, RUNNER, ServerFixture, write_transaction
+from fixtures import OWNER, REQUEST_TIMEOUT, RUNNER, ServerFixture, write_transaction
 
 STATIC = Path(__file__).resolve().parents[1] / "server" / "assets"
 
@@ -386,7 +386,7 @@ class OperatorWebTest(ServerFixture, unittest.TestCase):
         self.assertIsNone(rows[ids["ended"]]["session_link"]["url"])
 
     def test_board_writer_link_uses_recorded_host_and_keeps_invalid_url_unavailable(self):
-        from test_bootstrap import claim_stage
+        from fixtures import claim_stage
 
         directory = self.enterContext(TemporaryDirectory())
         path = Path(directory) / "writer-links.sqlite3"

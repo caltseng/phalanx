@@ -21,10 +21,10 @@ from phalanx.validation import GateResult, GateState
 from phalanx.file_lock import try_file_lock
 from phalanx.transitions import item_branch
 
-from test_bootstrap import (
-    OWNER, RUNNER, SharedServerFixture, claim_stage, git, connect, initialize,
-    write_transaction)
-from timing import WAIT_SECONDS
+from fixtures import (
+    OWNER, RUNNER, WAIT_SECONDS, SharedServerFixture, claim_stage, connect, git, initialize,
+    write_transaction,
+)
 
 HEAD, BASE, OTHER = "a" * 40, "b" * 40, "c" * 40
 
