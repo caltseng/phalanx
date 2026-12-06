@@ -1,7 +1,7 @@
 # Phalanx work item state machine
 
-The transition tables and rules here are authoritative. The diagrams and
-[HTML visualization](state-machine.html) illustrate them. An execution has a **stage**
+The transition tables and rules here are authoritative. The Mermaid diagrams
+illustrate them. An execution has a **stage**
 (what happens next) and **status** (whether it can happen now). The server owns both.
 One registered writer remains with its item; each attempted stage is separately fenced.
 The [architecture diagrams](docs/architecture.md) show which component performs each

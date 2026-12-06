@@ -232,5 +232,5 @@ checks and shared fixtures, use [Develop Phalanx](docs/development.md).
 Design references: [spec](SPEC.md), [state machine](STATE_MACHINE.md),
 [dashboard](DASHBOARD.md), [roadmap](ROADMAP.md), [implementation plan](IMPLEMENTATION_PLAN.md)
 and [decision log](docs/decisions.md).
-Historical [pilot reports](docs/pilots/) are evidence, not current setup instructions. Open [state-machine.html](state-machine.html)
-locally for the hand-maintained lifecycle diagram.
+Historical [pilot reports](docs/pilots/) are evidence, not current setup instructions.
+[STATE_MACHINE.md](STATE_MACHINE.md) renders the lifecycle diagrams.

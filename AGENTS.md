@@ -40,7 +40,7 @@
 - Make max concurrency and dispatch pause configurable. Rank eligible pickup by intake priority, oldest execution first within each priority. Keep the wait reason visible when an item cannot run.
 - Keep lifecycle transitions explicit and server-owned. Every active state needs a next action, a resume trigger, or a clear recovery path. Bind validation and review evidence to the revision checked, and reconcile GitHub state before retrying publication or check-in.
 - **D1:** writers own development, self-review, publication and delivery fixes; no separate PR-stage executor or client SQLite journal exists. The reconciler observes one primary PR. Apply the [canonical work loop and merge policy](phalanx/prompts/worker.md). **D3:** trusted local checks run serially in reconciler scratch worktrees and raise flags, not a Phalanx gate.
-- Define transitions in the authoritative Markdown specs, with the detailed rules in [STATE_MACHINE.md](STATE_MACHINE.md). Treat HTML as a visual reference and sync it to the Markdown when transitions change.
+- Define transitions in the authoritative Markdown specs, with the detailed rules in [STATE_MACHINE.md](STATE_MACHINE.md). Update its Mermaid diagrams when transitions change.
 - For architecture changes, trace the implementation and keep [the implementation map](docs/architecture.md), active operating guides and diagrams consistent. The API/Scribe server remains; the relay, Captain CLI loop, numbered slots and client journals are retired. Label historical evidence and undeployed proposals explicitly rather than turning either into current guidance.
 
 ## Working in repositories

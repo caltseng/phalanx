@@ -125,8 +125,7 @@ Deployment and adoption use [the deployment guide](docs/deployment.md#standing-a
 
 ## Development lifecycle state machine
 
-[STATE_MACHINE.md](STATE_MACHINE.md) is authoritative; keep
-[the HTML diagram](state-machine.html) in sync.
+[STATE_MACHINE.md](STATE_MACHINE.md) is authoritative, including its Mermaid diagrams.
 
 | Stage | Advance when | Recovery |
 | --- | --- | --- |
