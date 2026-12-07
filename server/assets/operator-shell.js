@@ -336,6 +336,7 @@
     const maximum = document.querySelector("#operator-max-writers");
     const building = document.querySelector("#operator-max-building-writers");
     const capacity = document.querySelector("#operator-capacity");
+    const quota = document.querySelector("#operator-quota");
     const capacityStatus = document.querySelector("#operator-settings-status");
     const cadence = document.querySelector("#operator-scout-cadence");
     const scoutStatus = document.querySelector("#operator-scout-status");
@@ -362,6 +363,7 @@
         capacity.textContent = "Building " + value.building_writers + "/" + value.max_building_writers +
           " | Delivering " + value.delivering_writers + " | Total " + value.active_writers + "/" + value.max_writers +
           (value.paused ? " | Dispatch paused" : "") + (pauses.length ? " | Paused: " + pauses.join(", ") : "");
+        quota.textContent = window.PhalanxOperatorHelpers.quotaSummary(value);
         maximum.value = String(value.max_writers);
         building.value = String(value.max_building_writers);
       }
@@ -396,6 +398,7 @@
     return () => {
       for (const clear of panels) clear();
       panel.hidden = true;
+      quota.textContent = "";
       maximum.value = "";
       building.value = "";
       delete source.concurrencyControl;

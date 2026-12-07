@@ -133,7 +133,8 @@ for building work, the Building limit, with no caller-supplied limit. Replacing 
 requires the current writer ID and a stopped attestation. Writers have no timed lease;
 lowering a limit never ends writers or revokes allocations. While dispatch is paused, new
 registrations, attempts and acquisitions are refused; progress and results are
-accepted. [Scoped pauses](work-items.md#pause-dispatch-by-provider), including [exhaustion pauses](work-items.md#report-provider-exhaustion), cover one runtime/account.
+accepted. [Scoped pauses](work-items.md#pause-dispatch-by-provider), including [exhaustion pauses](work-items.md#report-provider-exhaustion), cover one runtime/account;
+[quota monitoring](usage.md#provider-quota-monitoring) can apply them.
 
 A writer claims its next runnable stage, acquiring Building when needed. When Building is
 full it keeps its Total allocation and waits visibly. Capacity requests are idempotent.
@@ -156,8 +157,8 @@ verifier. Before forwarding, inspect the exact `session_ref` in its native runti
 conversation URL there and re-read the snapshot. Stale registrations are diagnostics, never
 destinations. Only a fresh heartbeat from the same registration restores routing.
 
-Captain `compaction_count` is cumulative telemetry. The server keeps the greatest value
-reported, and omitting it or sending `null` preserves the known count.
+The server keeps the greatest reported Captain `compaction_count`; omitting it or sending
+`null` preserves it.
 
 ### Captain workflow reinforcement
 

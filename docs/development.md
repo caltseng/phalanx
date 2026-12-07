@@ -99,3 +99,10 @@ also converts an exactly canonical schema27 store by applying the reviewed `upgr
 and converts a schema26 store through both steps in the same transaction.
 `testdb.Schema27` derives the released schema27 DDL, whose digest `TestGoldenSchema` also
 pins. PostgreSQL applies the column as migration 007.
+
+Schema29 adds `provider_quotas` and `quota_settings` for
+[provider quota monitoring](usage.md#provider-quota-monitoring). `upgrade` also converts an
+exactly canonical schema28 store by applying the reviewed `upgrade29.sql`, and older
+canonical stores through each step in the same transaction. `testdb.Schema28` derives the
+released schema28 DDL, whose digest `TestGoldenSchema` also pins. PostgreSQL applies the
+tables as migration 008; reapply the runtime role's table grants after migrating.

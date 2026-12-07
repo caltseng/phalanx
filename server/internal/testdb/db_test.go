@@ -41,14 +41,15 @@ func ddlDigest(t *testing.T, db *sql.DB) string {
 
 func TestGoldenSchema(t *testing.T) {
 	// SHA-256 of compact JSON schema.ddl in the golden-fresh corpus, including
-	// implicit indexes, SQL whitespace and NULL SQL values. Schema26 is derived
-	// from the current DDL and must reproduce the released schema26 exactly.
+	// implicit indexes, SQL whitespace and NULL SQL values. Schema28, Schema27 and Schema26
+	// are derived from the current DDL and must reproduce the released schemas exactly.
 	for _, fixture := range []struct {
 		ddl     string
 		golden  string
 		version int64
 	}{
-		{Schema(), "dd86c58528cd03f744352df9645def213d9afd0fab2fb1cfe0733c391cead32f", 28},
+		{Schema(), "b3fffdb48c8796c4044124017b4f435a4903f804a5b26c611dc961c440667924", 29},
+		{Schema28(t), "dd86c58528cd03f744352df9645def213d9afd0fab2fb1cfe0733c391cead32f", 28},
 		{Schema27(t), "248e92318aab7cd911f5778753adb7a99b196766fbc0cc50c371b5cf87aa6da7", 27},
 		{Schema26(t), "c8dd5872e18dad37d74f800028922a439814365bcc2fee6d4f3f8fa5c5f4e288", 26},
 	} {
@@ -72,9 +73,9 @@ func TestGoldenSchema(t *testing.T) {
 	}
 }
 
-func TestUpgradeFromSchema26And27MatchesCurrentSchema(t *testing.T) {
-	for _, ddl := range []string{Schema26(t), Schema27(t)} {
-		upgradeMatchesCurrent(t, ddl)
+func TestUpgradeFromReleasedSchemasMatchesCurrentSchema(t *testing.T) {
+	for _, released := range []func(testing.TB) string{Schema26, Schema27, Schema28} {
+		upgradeMatchesCurrent(t, released(t))
 	}
 }
 
@@ -127,7 +128,18 @@ func TestUpgradeRefusesUnknownVersions(t *testing.T) {
 	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 26 {
 		t.Fatal("refused upgrade changed version", version, err)
 	}
-	if err := db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE name='dispatch_pauses'").Scan(&pauses); err != nil || pauses != 0 {
+	if err := db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE name IN ('dispatch_pauses','provider_quotas')").Scan(&pauses); err != nil || pauses != 0 {
 		t.Fatal("refused upgrade left partial DDL", pauses, err)
+	}
+	// A drifted schema28 store must import, never upgrade, and stays untouched.
+	path, db = NewFromSchema(t, Schema28(t))
+	if _, err := db.Exec("CREATE INDEX drift ON dispatch_pauses(reason)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sqlite.Upgrade(path); err == nil || !strings.Contains(err.Error(), "canonical schema28") {
+		t.Fatal("non-canonical schema28 store upgraded", err)
+	}
+	if err := db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE name='provider_quotas'").Scan(&pauses); err != nil || pauses != 0 {
+		t.Fatal("refused schema28 upgrade left partial DDL", pauses, err)
 	}
 }

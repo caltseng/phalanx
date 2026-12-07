@@ -27,6 +27,9 @@ var upgrade27 string
 //go:embed upgrade28.sql
 var upgrade28 string
 
+//go:embed upgrade29.sql
+var upgrade29 string
+
 // OldestUpgradableVersion is the oldest store version Upgrade converts.
 const OldestUpgradableVersion = 26
 
@@ -44,7 +47,11 @@ var upgradeSteps = []struct {
 	from     int
 	identity string
 	sql      *string
-}{{26, Schema26Identity, &upgrade27}, {27, Schema27Identity, &upgrade28}}
+}{{26, Schema26Identity, &upgrade27}, {27, Schema27Identity, &upgrade28}, {28, Schema28Identity, &upgrade29}}
+
+// Schema28Identity is the SchemaIdentity of exactly canonical schema28: schema27
+// plus dispatch_pauses.resume_at.
+const Schema28Identity = "4eab992c8f20093ccc3e9cc55f0dd0098191bf36007ab5e829161672b8e625a9"
 
 type schemaQuerier interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
@@ -83,6 +90,11 @@ func Schema() string {
 // Upgrade27 returns the reviewed schema 26 to 27 conversion statements.
 func Upgrade27() string {
 	return upgrade27
+}
+
+// Upgrade29 returns the reviewed schema 28 to 29 conversion statements.
+func Upgrade29() string {
+	return upgrade29
 }
 
 var errUnsupported = errors.New("Unsupported Phalanx database identity or schema version; existing stores require explicit offline conversion")
@@ -152,7 +164,7 @@ func Initialize(path string) (result error) {
 	return nil
 }
 
-// Upgrade converts an existing schema 26 or 27 store to the current schema in
+// Upgrade converts an existing schema 26, 27 or 28 store to the current schema in
 // one transaction, applying each reviewed step in order. It requires the caller
 // to hold the store's ownership lock, leaves a current store unchanged and
 // refuses any other identity or version.

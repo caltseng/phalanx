@@ -13,8 +13,10 @@ import (
 
 func TestSharedQueriesPreserveStorageContract(t *testing.T) {
 	// stampFor gives each pause a distinct stamp so an upsert that rewrites paused_at is visible.
-	stampFor := func(reason string) string { return testdb.QueryTime[:len(testdb.QueryTime)-6] + map[string]string{
-		"first": "+00:00", "Quota 🚀": "+01:00", "Seats": "+02:00"}[reason] }
+	stampFor := func(reason string) string {
+		return testdb.QueryTime[:len(testdb.QueryTime)-6] + map[string]string{
+			"first": "+00:00", "Quota 🚀": "+01:00", "Seats": "+02:00"}[reason]
+	}
 	type testStore interface {
 		storage.Store
 		Close() error
@@ -176,6 +178,50 @@ func TestSharedQueriesPreserveStorageContract(t *testing.T) {
 				settings, err = tx.DispatchSettings(resumeAt)
 				if err == nil && (len(settings.PausedScopes) != 1 || settings.PausedScopes[0].Runtime != "copilot-app") {
 					t.Fatal("scoped resume removed the wrong pause", settings.PausedScopes)
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Write(ctx, func(tx storage.Tx) error {
+				if settings, err := tx.DispatchSettings(testdb.QueryTime); err != nil || settings.QuotaPausePercent != nil || len(settings.Quotas) != 0 {
+					t.Fatal("quota monitoring not off by default", settings.QuotaPausePercent, settings.Quotas, err)
+				}
+				for _, percent := range []int64{25, 10} {
+					if err := tx.SetQuotaPausePercent(&percent); err != nil {
+						return err
+					}
+				}
+				applied := "Quota 🚀 low"
+				for _, row := range []storage.ProviderQuota{
+					{Runtime: "codex", Account: "funded", CaptainID: "captain", ObservedAt: stampFor("first"),
+						ReportedAt: stampFor("first"), Snapshot: []byte(`{"status":"unavailable"}`)},
+					{Runtime: "codex", Account: "funded", CaptainID: "captain", ObservedAt: stampFor("Seats"),
+						ReportedAt: stampFor("Seats"), Snapshot: []byte(`{"status":"observed","buckets":[]}`), AppliedPause: &applied},
+				} {
+					if err := tx.SaveProviderQuota(row); err != nil {
+						return err
+					}
+				}
+				missing, err := tx.ProviderQuota("codex", "")
+				if err != nil || missing != nil {
+					t.Fatal("unreported quota scope found", missing, err)
+				}
+				saved, err := tx.ProviderQuota("codex", "funded")
+				if err != nil || saved == nil || saved.ObservedAt != stampFor("Seats") || saved.AppliedPause == nil ||
+					*saved.AppliedPause != applied || string(saved.Snapshot) != `{"status":"observed","buckets":[]}` {
+					t.Fatal("provider quota upsert changed", saved, err)
+				}
+				settings, err := tx.DispatchSettings(testdb.QueryTime)
+				if err != nil || settings.QuotaPausePercent == nil || *settings.QuotaPausePercent != 10 || len(settings.Quotas) != 1 {
+					t.Fatal("quota settings not projected", settings.QuotaPausePercent, settings.Quotas, err)
+				}
+				if err := tx.SetQuotaPausePercent(nil); err != nil {
+					return err
+				}
+				settings, err = tx.DispatchSettings(testdb.QueryTime)
+				if err == nil && settings.QuotaPausePercent != nil {
+					t.Fatal("quota threshold not disabled", *settings.QuotaPausePercent)
 				}
 				return err
 			}); err != nil {

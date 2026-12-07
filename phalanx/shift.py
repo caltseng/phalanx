@@ -25,6 +25,7 @@ from .file_lock import wait_file_lock
 from .git import run_git
 from .json_utils import print_json, write_json as _write_credential
 from .muster import direct_config
+from . import quota as quota_source
 from .github import github_repository
 from .workspaces import WorkspaceError, WorkspaceManager, git, status as workspace_status
 from .display_text import reason_text, short_title
@@ -193,6 +194,8 @@ def status(api, charter, captain_id=None):
         "delivering_writers": capacity["delivering_writers"],
         "dispatch_paused": capacity["paused"],
         "dispatch_paused_scopes": capacity["paused_scopes"],
+        "quota_pause_percent": capacity["quota_pause_percent"],
+        "dispatch_quotas": capacity["quotas"],
         **({"captain": api(f"/v1/captains/{_q(captain_id)}")} if captain_id else {}),
     }
 
@@ -701,6 +704,18 @@ def add_shift_command(commands):
     for option in ("--captain", "--item", "--execution", "--writer"):
         usage.add_argument(option, required=True)
     usage.add_argument("--file", type=Path, required=True, help="allowlisted cumulative snapshot JSON")
+    quota = actions.add_parser("quota", parents=[shared],
+                               help="report this Captain's provider quota from a verified source, or that none exists")
+    quota.add_argument("--captain", required=True)
+    source = quota.add_mutually_exclusive_group(required=True)
+    source.add_argument("--codex-app-server", action="store_true",
+                        help="read account/rateLimits/read through the local codex app-server")
+    source.add_argument("--codex-rate-limits", type=Path, metavar="FILE",
+                        help="a recorded Codex account/rateLimits/read result JSON")
+    source.add_argument("--copilot-quota", type=Path, metavar="FILE",
+                        help="a recorded Copilot SDK account.getQuota result JSON")
+    source.add_argument("--unavailable", metavar="REASON",
+                        help="report that this runtime exposes no supported quota source")
 
 
 def _heartbeat_command(api, config, charter, args):
@@ -745,6 +760,20 @@ def _withdraw_command(api, args):
         body["exhaustion"] = {"signal": args.exhaustion_signal, "evidence": args.exhaustion_evidence,
                               **({"resume_at": args.resume_at} if args.resume_at else {})}
     return api(_writer_route(args, "/withdraw"), body=body)
+
+
+def _quota_command(api, config, args):
+    if args.codex_app_server:
+        snapshot = quota_source.collect_codex()
+    elif args.codex_rate_limits or args.copilot_quota:
+        path = args.codex_rate_limits or args.copilot_quota
+        # A saved result was observed when it was written, not when it is reported.
+        observed_at = datetime.fromtimestamp(path.stat().st_mtime, UTC).isoformat()
+        normalize = quota_source.codex_rate_limits if args.codex_rate_limits else quota_source.copilot_account_quota
+        snapshot = normalize(json.loads(path.read_text(encoding="utf-8-sig")), observed_at=observed_at)
+    else:
+        snapshot = quota_source.unavailable(quota_source.provider_for(config["runtime"]), args.unavailable)
+    return api(f"/v1/captains/{_q(args.captain)}/quota", body=snapshot, method="PUT")
 
 
 def _writer_command(api, args):
@@ -804,6 +833,7 @@ def run_shift(args):
             "launch": lambda: launch(api, config, charter, args.captain, args.item, replaces=args.replaces,
                 independent_final_head_review=args.independent_final_head_review, charter_revision=args.charter_revision),
             "usage": lambda: _usage_command(api, args),
+            "quota": lambda: _quota_command(api, config, args),
             "writer": lambda: _writer_command(api, args),
             "withdraw": lambda: _withdraw_command(api, args),
         }

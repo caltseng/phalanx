@@ -2,6 +2,7 @@
 
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from secrets import token_urlsafe
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -32,7 +33,7 @@ class DispatchTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual(initial, (200, {"paused": False, "paused_scopes": [],
                                        "max_writers": 10, "active_writers": 0,
                                        "max_building_writers": 5, "building_writers": 0,
-                                       "delivering_writers": 0}))
+                                       "delivering_writers": 0, "quota_pause_percent": None, "quotas": []}))
         for token, code in ((None, 401), (RUNNER, 403), ("x" * 32, 401)):
             self.assertEqual(self.request(route, token, {"max_writers": 9}, method="PUT")[0], code)
         for field in ("max_writers", "max_building_writers"):
@@ -54,7 +55,8 @@ class DispatchTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual((status, saved), (200, {"paused": True, "paused_scopes": [],
                                                "max_writers": 6, "active_writers": 0,
                                                "max_building_writers": 2, "building_writers": 0,
-                                               "delivering_writers": 0}))
+                                               "delivering_writers": 0, "quota_pause_percent": None,
+                                               "quotas": []}))
         initialize(self.path)
         with connect(self.path, mode="ro") as db:
             row = db.execute("SELECT * FROM dispatch_settings").fetchone()
@@ -191,6 +193,140 @@ class DispatchTest(SharedServerFixture, unittest.TestCase):
         self.assertIn("runtime copilot-app: App quota exhausted", decision["reason"])
         row = self.get(f"/v1/operator/items/{third['id']}", OWNER)[1]["item"]
         self.assertEqual(row["wait_reason"], decision["reason"])
+
+    def report_quota(self, captain, snapshot):
+        return self.request(f"/v1/captains/{captain}/quota", RUNNER, snapshot, method="PUT")
+
+    def observed(self, remaining, minutes_ago=0):
+        return {"provider": "openai-codex", "source": "codex_app_server_account_rate_limits",
+                "observed_at": (datetime.now(UTC) - timedelta(minutes=minutes_ago)).isoformat(),
+                "status": "observed", "buckets": [
+                    {"id": "codex.primary", "used_percent": 100 - remaining, "remaining_percent": remaining,
+                     "window_minutes": 300, "resets_at": "2027-01-01T00:00:00Z"},
+                    {"id": "codex.credits", "unlimited": True}]}
+
+    def unavailable(self, minutes_ago=0):
+        return {"provider": "github-copilot", "source": "none", "status": "unavailable",
+                "observed_at": (datetime.now(UTC) - timedelta(minutes=minutes_ago)).isoformat(),
+                "reason": "The Copilot App exposes no supported quota source"}
+
+    def test_quota_reports_are_validated_scoped_and_shown_with_freshness(self):
+        plain = self.request("/v1/captains", RUNNER, {"session_ref": "plain", "charter_revision": "one"})[1]["id"]
+        status, refused = self.report_quota(plain, self.observed(50))
+        self.assertEqual(status, 409, refused)
+        self.assertIn("no runtime dispatch scope", refused["detail"])
+        self.assertEqual(self.report_quota("missing-captain", self.observed(50))[0], 404)
+        codex = self.captain("codex-captain", "codex", "funded")
+        app = self.captain("app-captain", "copilot-app")
+        good = self.observed(50)
+        invalid = [
+            {**good, "buckets": []},
+            {**good, "status": "estimated"},
+            {**good, "extra": 1},
+            {**good, "observed_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat()},
+            {**good, "buckets": [{"id": "codex.primary", "remaining_percent": 101}]},
+            {**good, "buckets": [{"id": "codex.primary", "unlimited": True, "remaining_percent": 5}]},
+            {**good, "buckets": [{"id": "codex.primary", "tokens_left": 5}]},
+            {**good, "source": "none"},
+            {**good, "source": "manual_estimate"},
+            {**good, "provider": "github-copilot"},
+            {**good, "buckets": [{"id": "codex.primary", "used_percent": 40, "remaining_percent": 70}]},
+            {**self.unavailable(), "buckets": [{"id": "guess", "remaining_percent": 50}]},
+            {key: value for key, value in self.unavailable().items() if key != "reason"},
+        ]
+        for body in invalid:
+            with self.subTest(body=body):
+                self.assertEqual(self.report_quota(codex, body)[0], 422)
+        status, saved = self.report_quota(app, self.unavailable(minutes_ago=120))
+        self.assertEqual(status, 200, saved)
+        self.assertEqual((saved["runtime"], saved["account"], saved["captain_id"]), ("copilot-app", "", app))
+        self.assertEqual(self.report_quota(codex, self.observed(50))[0], 200)
+        settings = self.get("/v1/dispatch/settings", RUNNER)[1]
+        self.assertIsNone(settings["quota_pause_percent"])
+        quotas = {row["runtime"]: row for row in settings["quotas"]}
+        self.assertEqual(quotas["codex"]["account"], "funded")
+        self.assertEqual([bucket["remaining_percent"] for bucket in quotas["codex"]["snapshot"]["buckets"]], [50, None])
+        self.assertLess(quotas["codex"]["age_seconds"], 60)
+        self.assertFalse(quotas["codex"]["stale"])
+        unavailable = quotas["copilot-app"]
+        self.assertEqual((unavailable["snapshot"]["status"], unavailable["snapshot"]["buckets"]), ("unavailable", []))
+        self.assertGreaterEqual(unavailable["age_seconds"], 7200)
+        self.assertTrue(unavailable["stale"])
+        # With the threshold off by default, even exhausted quota never pauses dispatch.
+        self.assertEqual(self.report_quota(codex, self.observed(0))[0], 200)
+        self.assertEqual(self.get("/v1/dispatch/settings", RUNNER)[1]["paused_scopes"], [])
+        muster = self.get("/v1/muster/status", RUNNER)[1]
+        self.assertEqual(sorted(row["runtime"] for row in muster["dispatch_quotas"]), ["codex", "copilot-app"])
+
+    def test_quota_threshold_pauses_and_lifts_only_its_own_scope(self):
+        route = "/v1/dispatch/settings"
+        codex = self.captain("codex-captain", "codex", "funded")
+        app = self.captain("app-captain", "copilot-app")
+        item = self.item()
+        self.assertEqual(self.request(route, RUNNER, {"quota_pause_percent": 10}, method="PUT")[0], 403)
+        for value in (-1, 100, 1.5, True, "5", None):
+            with self.subTest(value=value):
+                self.assertEqual(self.request(route, OWNER, {"quota_pause_percent": value}, method="PUT")[0], 422)
+        status, saved = self.request(route, OWNER, {"quota_pause_percent": 10}, method="PUT")
+        self.assertEqual((status, saved["quota_pause_percent"]), (200, 10))
+
+        self.assertEqual(self.report_quota(codex, self.observed(50, minutes_ago=10))[0], 200)
+        self.assertEqual(self.get(route, RUNNER)[1]["paused_scopes"], [])
+        status, low = self.report_quota(codex, self.observed(8, minutes_ago=8))
+        self.assertEqual(status, 200, low)
+        pauses = self.get(route, RUNNER)[1]["paused_scopes"]
+        self.assertEqual([(row["runtime"], row["account"]) for row in pauses], [("codex", "funded")])
+        self.assertIn("Quota: codex.primary has 8% remaining, at or below the owner threshold of 10%", pauses[0]["reason"])
+        self.assertEqual(low["applied_pause"], pauses[0]["reason"])
+        self.assertEqual(self.pickup(item)["captain_ids"], [app])
+        status, refused = self.register(codex, "codex", item)
+        self.assertEqual(status, 409)
+        self.assertIn("Quota: codex.primary", refused["detail"])
+
+        # Incomplete observations never lift a quota pause.
+        incomplete = self.observed(90, minutes_ago=8)
+        incomplete["buckets"].append({"id": "codex.secondary", "window_minutes": 10080})
+        status, kept = self.report_quota(codex, incomplete)
+        self.assertEqual((status, kept["applied_pause"]), (200, pauses[0]["reason"]))
+        self.assertEqual(self.get(route, RUNNER)[1]["paused_scopes"], pauses)
+
+        # Older observations are refused; unavailable ones never pause or resume.
+        self.assertEqual(self.report_quota(codex, self.observed(90, minutes_ago=9))[0], 409)
+        self.assertEqual(self.report_quota(codex, {**self.unavailable(minutes_ago=7), "provider": "openai-codex"})[0], 200)
+        self.assertEqual(self.get(route, RUNNER)[1]["paused_scopes"], pauses)
+        self.assertEqual(self.report_quota(app, self.unavailable(minutes_ago=7))[0], 200)
+        self.assertEqual(self.pickup(item)["captain_ids"], [app])
+
+        status, recovered = self.report_quota(codex, self.observed(60, minutes_ago=6))
+        self.assertEqual((status, recovered["applied_pause"]), (200, None))
+        self.assertEqual(self.get(route, RUNNER)[1]["paused_scopes"], [])
+        self.assertEqual(sorted(self.pickup(item)["captain_ids"]), sorted([codex, app]))
+        # A stale observation is recorded for display but never pauses.
+        stale_captain = self.captain("stale-captain", "codex", "stale")
+        status, stale = self.report_quota(stale_captain, self.observed(1, minutes_ago=90))
+        self.assertEqual((status, stale["stale"], stale["applied_pause"]), (200, True, None))
+        self.assertEqual(self.get(route, RUNNER)[1]["paused_scopes"], [])
+        self.assertIn(stale_captain, self.pickup(item)["captain_ids"])
+        ended = self.request(f"/v1/captains/{stale_captain}", RUNNER, {
+            "charter_revision": "one", "wake_count": 0, "state": "ended", "focus": [], "sessions": []}, method="PUT")
+        self.assertEqual(ended[0], 200, ended[1])
+        self.assertEqual(sorted(self.pickup(item)["captain_ids"]), sorted([codex, app]))
+
+        # An owner pause is never lifted or rewritten by quota monitoring.
+        self.scope("pause_scope", "codex", account="funded", reason="Billing cap")
+        for remaining, minutes in ((5, 5), (90, 4)):
+            status, report = self.report_quota(codex, self.observed(remaining, minutes_ago=minutes))
+            self.assertEqual((status, report["applied_pause"]), (200, None))
+            self.assertEqual([row["reason"] for row in self.get(route, RUNNER)[1]["paused_scopes"]], ["Billing cap"])
+        self.scope("resume_scope", "codex", account="funded")
+
+        # Turning the threshold off lifts a quota pause on the next fresh observation.
+        self.assertEqual(self.report_quota(codex, self.observed(5, minutes_ago=3))[0], 200)
+        self.assertEqual(len(self.get(route, RUNNER)[1]["paused_scopes"]), 1)
+        status, saved = self.request(route, OWNER, {"quota_pause_percent": 0}, method="PUT")
+        self.assertEqual((status, saved["quota_pause_percent"]), (200, None))
+        self.assertEqual(self.report_quota(codex, self.observed(5, minutes_ago=2))[0], 200)
+        self.assertEqual(self.get(route, RUNNER)[1]["paused_scopes"], [])
 
     def test_global_pause_still_blocks_every_scope(self):
         codex = self.captain("codex-captain", "codex")

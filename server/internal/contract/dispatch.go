@@ -11,6 +11,8 @@ type DispatchUpdate struct {
 	MaxBuildingWriters *json.Number   `json:"max_building_writers,omitempty"`
 	PauseScope         *DispatchScope `json:"pause_scope,omitempty"`
 	ResumeScope        *DispatchScope `json:"resume_scope,omitempty"`
+	// QuotaPausePercent sets the remaining-quota threshold for proactive scoped pauses; 0 disables them.
+	QuotaPausePercent *json.Number `json:"quota_pause_percent,omitempty"`
 }
 
 // DispatchScope names one Captain runtime and, optionally, one account of it.
@@ -88,10 +90,21 @@ func ValidateDispatchUpdate(value any, keys []string) (DispatchUpdate, []Issue) 
 	if value, exists := body["resume_scope"]; exists {
 		result.ResumeScope = v.dispatchScope(value, location(prefix, "resume_scope"), false)
 	}
+	if value, exists := body["quota_pause_percent"]; exists {
+		at := location(prefix, "quota_pause_percent")
+		if number, ok := v.integerType(value, at); ok {
+			if percent, err := number.Int64(); err != nil || percent < 0 || percent > 99 {
+				v.issue("Input should be an integer from 0 (off) to 99", at)
+			} else {
+				result.QuotaPausePercent = &number
+			}
+		}
+	}
 	if result.PauseScope != nil && result.ResumeScope != nil && result.PauseScope.Runtime == result.ResumeScope.Runtime &&
 		result.PauseScope.Account == result.ResumeScope.Account {
 		v.issue("Value error, Cannot pause and resume the same dispatch scope in one update", prefix)
 	}
-	v.extras(keys, []string{"paused", "max_writers", "max_building_writers", "pause_scope", "resume_scope"}, prefix)
+	v.extras(keys, []string{"paused", "max_writers", "max_building_writers", "pause_scope", "resume_scope",
+		"quota_pause_percent"}, prefix)
 	return result, v.issues
 }

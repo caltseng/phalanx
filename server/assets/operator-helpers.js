@@ -103,5 +103,26 @@
     return source;
   }
 
-  window.PhalanxOperatorHelpers = { h, svg, safeUrl, readSignal, copyText, scoutTiming, endpoint, readOnly };
+  // Provider-reported quota per Captain scope with its observation age; never an estimate.
+  function quotaSummary(settings) {
+    const threshold = Number.isSafeInteger(settings.quota_pause_percent) && settings.quota_pause_percent > 0
+      ? "Quota pause at " + settings.quota_pause_percent + "% remaining" : "Quota pause off";
+    const rows = (settings.quotas || []).map(entry => {
+      const snapshot = entry.snapshot || {};
+      const buckets = (snapshot.buckets || []).map(bucket => bucket.id + " " + (bucket.unlimited ? "unlimited"
+        : bucket.remaining_percent == null ? "remaining not reported" : bucket.remaining_percent + "% left"));
+      const detail = snapshot.status === "observed" ? buckets.join(", ")
+        : "no supported quota source (" + (snapshot.reason || "unavailable") + ")";
+      const seconds = entry.age_seconds;
+      const unit = !Number.isFinite(seconds) ? null : seconds < 60 ? "second" : seconds < 3600 ? "minute"
+        : seconds < 86400 ? "hour" : "day";
+      const age = unit ? "observed " + scoutRelativeTime.format(
+        -Math.round(seconds / { second: 1, minute: 60, hour: 3600, day: 86400 }[unit]), unit) : "observation age unknown";
+      return entry.runtime + (entry.account ? " (" + entry.account + ")" : "") + ": " + detail + "; " + age +
+        (entry.stale ? ", stale" : "") + (entry.applied_pause ? "; quota pause applied" : "");
+    });
+    return [threshold, ...(rows.length ? rows : ["No provider quota reported"])].join(" | ");
+  }
+
+  window.PhalanxOperatorHelpers = { h, svg, safeUrl, readSignal, copyText, scoutTiming, quotaSummary, endpoint, readOnly };
 })();

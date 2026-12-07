@@ -16,12 +16,30 @@ func Schema() string {
 	return sqlite.Schema()
 }
 
+// Schema28 derives the released canonical schema28 DDL by removing exactly the
+// statements the schema 29 upgrade adds.
+func Schema28(t testing.TB) string {
+	t.Helper()
+	ddl := strings.Replace(sqlite.Schema(), "PRAGMA user_version=29;", "PRAGMA user_version=28;", 1)
+	for _, statement := range strings.SplitAfter(sqlite.Upgrade29(), ";\n") {
+		statement = strings.TrimSpace(statement)
+		if statement == "" || strings.HasPrefix(statement, "PRAGMA") {
+			continue
+		}
+		if strings.Count(ddl, statement+"\n\n") != 1 {
+			t.Fatalf("current schema does not contain upgrade statement exactly once: %q", statement)
+		}
+		ddl = strings.Replace(ddl, statement+"\n\n", "", 1)
+	}
+	return ddl
+}
+
 // Schema27 derives the released canonical schema27 DDL by removing exactly the
 // column the schema 28 upgrade adds, as SQLite records it in the table DDL.
 func Schema27(t testing.TB) string {
 	t.Helper()
 	const added, version = "        paused_at TEXT NOT NULL, resume_at TEXT,\n", "PRAGMA user_version=28;"
-	ddl := sqlite.Schema()
+	ddl := Schema28(t)
 	if strings.Count(ddl, added) != 1 || strings.Count(ddl, version) != 1 {
 		t.Fatal("current schema does not contain the schema 28 change exactly once")
 	}

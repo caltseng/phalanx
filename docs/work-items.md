@@ -88,6 +88,16 @@ Only a stopped-session withdrawal reports exhaustion; a writer never reports its
 - pauses the writer's runtime, scoped to its Captain's `account` when that Captain runs the same runtime, until `resume_at`. Without a reported reset the pause lasts until the owner resumes it. A reset already past adds no pause, and an existing longer or indefinite pause of that scope is kept;
 - ends the writer and releases its allocations, so a Captain in an unpaused scope registers the next writer. One open writer per execution still holds, and the paused scope can take the work again once `resume_at` passes.
 
+### Pause before quota runs out
+
+Proactive quota pauses are off by default. The owner can set a remaining-quota threshold from 1 to 99 percent; `0` turns it off again:
+
+```powershell
+python -m phalanx dispatch quota-threshold 10
+```
+
+The CLI sends `quota_pause_percent` to `PUT /v1/dispatch/settings`. When a Captain reports a fresh [provider quota observation](usage.md#provider-quota-monitoring) for its scope with any limited bucket at or below the threshold, the server pauses that runtime and account with a `Quota: …` reason, unless a pause already covers it. A later fresh observation with every limited bucket above the threshold, or any fresh observation after the threshold is turned off, lifts only a pause quota monitoring applied; an owner pause is never lifted or rewritten. Unavailable observations, buckets without a reported remaining percentage and observations already over 60 minutes old never resume a pause, and only fresh observed buckets apply one. Without a supported quota source, exhaustion is still handled reactively, with a scoped pause once the provider refuses work.
+
 ## Operator work board
 
 Open `/operator/` on the server: the deployed HTTPS origin, or `http://127.0.0.1:8000/operator/`

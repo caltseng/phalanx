@@ -177,7 +177,72 @@ func (tx *Tx) DispatchSettings(now string) (storage.DispatchSettings, error) {
 		return result, err
 	}
 	result.PausedScopes, err = tx.dispatchPauses(now)
+	if err != nil {
+		return result, err
+	}
+	var percent int64
+	switch err = tx.conn.QueryRowContext(tx.ctx, "SELECT pause_percent FROM quota_settings WHERE id=1").Scan(&percent); err {
+	case nil:
+		result.QuotaPausePercent = &percent
+	case storage.ErrNotFound:
+	default:
+		return result, err
+	}
+	result.Quotas, err = tx.providerQuotas("", "", false)
 	return result, err
+}
+
+func (tx *Tx) providerQuotas(runtime, account string, one bool) ([]storage.ProviderQuota, error) {
+	query := "SELECT runtime,account,captain_id,observed_at,reported_at,snapshot_json,applied_pause FROM provider_quotas"
+	var args []any
+	if one {
+		query += " WHERE runtime=? AND account=?"
+		args = append(args, runtime, account)
+	}
+	rows, err := tx.conn.QueryContext(tx.ctx, query+" ORDER BY runtime,account", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []storage.ProviderQuota{}
+	for rows.Next() {
+		var row storage.ProviderQuota
+		var snapshot string
+		if err := rows.Scan(&row.Runtime, &row.Account, &row.CaptainID, &row.ObservedAt, &row.ReportedAt,
+			&snapshot, &row.AppliedPause); err != nil {
+			return nil, err
+		}
+		row.Snapshot = json.RawMessage(snapshot)
+		result = append(result, row)
+	}
+	return result, rows.Err()
+}
+
+func (tx *Tx) ProviderQuota(runtime, account string) (*storage.ProviderQuota, error) {
+	rows, err := tx.providerQuotas(runtime, account, true)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	return &rows[0], nil
+}
+
+func (tx *Tx) SaveProviderQuota(row storage.ProviderQuota) error {
+	_, err := tx.conn.ExecContext(tx.ctx, `INSERT INTO provider_quotas
+		(runtime,account,captain_id,observed_at,reported_at,snapshot_json,applied_pause) VALUES (?,?,?,?,?,?,?)
+		ON CONFLICT(runtime,account) DO UPDATE SET captain_id=excluded.captain_id, observed_at=excluded.observed_at,
+		reported_at=excluded.reported_at, snapshot_json=excluded.snapshot_json, applied_pause=excluded.applied_pause`,
+		row.Runtime, row.Account, row.CaptainID, row.ObservedAt, row.ReportedAt, string(row.Snapshot), row.AppliedPause)
+	return err
+}
+
+func (tx *Tx) SetQuotaPausePercent(percent *int64) error {
+	if percent == nil {
+		_, err := tx.conn.ExecContext(tx.ctx, "DELETE FROM quota_settings WHERE id=1")
+		return err
+	}
+	_, err := tx.conn.ExecContext(tx.ctx, `INSERT INTO quota_settings (id,pause_percent) VALUES (1,?)
+		ON CONFLICT(id) DO UPDATE SET pause_percent=excluded.pause_percent`, *percent)
+	return err
 }
 
 func (tx *Tx) dispatchPauses(now string) ([]storage.DispatchPause, error) {

@@ -188,7 +188,7 @@ not on source merge.
 6. **Resource hygiene.** Apply *Resource hygiene and stale previews* once per scheduled
    wake, after reconciliation; not on each message, batch or non-wake heartbeat.
 
-Optional usage: `phx shift usage`; see `docs/usage.md`.
+Wakes: `phx shift quota`; optional `phx shift usage`.
 
 ## Resource hygiene and stale previews
 
