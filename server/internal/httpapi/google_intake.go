@@ -30,7 +30,7 @@ var (
 )
 
 // GoogleIntake accepts Google OAuth access tokens as Authorization bearer tokens for the
-// intake-only role (for example from a ChatGPT GPT Action). Each token is verified with
+// intake-only role (for example from a ChatGPT custom MCP plugin). Each token is verified with
 // Google's tokeninfo endpoint; it must be issued to ClientID and carry a verified,
 // allowlisted email. It never applies to routes outside the intake scope.
 type GoogleIntake struct {

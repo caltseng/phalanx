@@ -35,9 +35,12 @@ GET /docs/oauth2-redirect
 HEAD /docs/oauth2-redirect
 GET /redoc
 HEAD /redoc
-GET /openapi-chatgpt.json`, "owner runner writer local viewer intake", ""},
+GET /.well-known/oauth-protected-resource
+GET /.well-known/oauth-protected-resource/mcp`, "owner runner writer local viewer intake", ""},
 	{`
 GET /v1/owner/inbox
+POST /mcp
+GET /mcp
 POST /v1/items
 POST /v1/items/{itemID}/executions/{executionID}/reply`, "owner intake", "Owner token required"},
 	{`
@@ -167,7 +170,9 @@ GET /operator/items/{itemID} GET /operator/executions/{executionID}
 GET /operator/assets/{asset...} HEAD /operator/assets/{asset...}
 GET /openapi.json HEAD /openapi.json GET /docs HEAD /docs
 GET /docs/oauth2-redirect HEAD /docs/oauth2-redirect GET /redoc HEAD /redoc
-GET /openapi-chatgpt.json`)
+GET /.well-known/oauth-protected-resource
+GET /.well-known/oauth-protected-resource/mcp
+POST /mcp GET /mcp`)
 
 func TestOpenAPIListsEveryContractRoute(t *testing.T) {
 	content, err := contractDocumentation.ReadFile("contract-docs/openapi.json")
