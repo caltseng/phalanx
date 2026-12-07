@@ -27,12 +27,24 @@ it on its own.
 | `PHALANX_GOOGLE_INTAKE_EMAILS` | Comma-separated verified Google accounts allowed to dispatch, each optionally pinned as `email=subject` like [owner emails](google-sign-in.md). |
 
 Setting only one fails startup. On Cloud Run, configure the service once; the [deploy
-pipeline](deployment.md#automatic-cloud-run-deployment) keeps existing settings:
+pipeline](deployment.md#automatic-cloud-run-deployment) keeps existing settings. Because the
+email list contains commas, put the values in a gcloud flags file outside the repository,
+for example `intake-env.yaml`:
 
-```powershell
-gcloud run services update <service> --region <region> `
-  --update-env-vars "^;^PHALANX_GOOGLE_INTAKE_CLIENT_ID=<client-id>;PHALANX_GOOGLE_INTAKE_EMAILS=<owner@example.com>"
+```yaml
+--update-env-vars:
+  PHALANX_GOOGLE_INTAKE_CLIENT_ID: <client-id>
+  PHALANX_GOOGLE_INTAKE_EMAILS: <owner@example.com>,<other@example.com>
 ```
+
+Then run the same command in PowerShell or a POSIX shell:
+
+```sh
+gcloud run services update <service> --region <region> --flags-file intake-env.yaml
+```
+
+Avoid gcloud's `^;^` custom-delimiter syntax here: on Windows `gcloud.cmd` passes arguments
+through `cmd.exe`, which strips the `^` characters and corrupts the values.
 
 Either value may come from Secret Manager with `--update-secrets` instead. Never put
 identities or secrets in the repository. Local servers set the same variables in the
