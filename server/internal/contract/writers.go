@@ -32,10 +32,11 @@ type WriterUpdate struct {
 }
 
 type WriterWithdrawal struct {
-	CaptainID string `json:"captain_id"`
-	WriterID  string `json:"writer_id"`
-	Reason    string `json:"reason"`
-	Stopped   bool   `json:"stopped"`
+	CaptainID  string      `json:"captain_id"`
+	WriterID   string      `json:"writer_id"`
+	Reason     string      `json:"reason"`
+	Stopped    bool        `json:"stopped"`
+	Exhaustion *Exhaustion `json:"exhaustion,omitempty"`
 }
 
 type WriterProgress struct {
@@ -173,7 +174,13 @@ func ValidateWriterWithdrawal(value any, keys []string) (WriterWithdrawal, []Iss
 	if x, ok := body["stopped"]; ok {
 		result.Stopped = v.boolean(x, location(prefix, "stopped"), false)
 	}
-	v.extras(keys, []string{"captain_id", "writer_id", "reason", "stopped"}, prefix)
+	if x, ok := body["exhaustion"]; ok && x != nil {
+		result.Exhaustion = v.exhaustion(x, location(prefix, "exhaustion"))
+	}
+	v.extras(keys, []string{"captain_id", "writer_id", "reason", "stopped", "exhaustion"}, prefix)
+	if len(v.issues) == 0 && result.Exhaustion != nil && !result.Stopped {
+		v.issue("Value error, Reporting provider exhaustion requires attesting that the writer session is stopped", prefix)
+	}
 	return result, v.issues
 }
 

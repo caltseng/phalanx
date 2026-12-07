@@ -48,7 +48,8 @@ func TestGoldenSchema(t *testing.T) {
 		golden  string
 		version int64
 	}{
-		{Schema(), "248e92318aab7cd911f5778753adb7a99b196766fbc0cc50c371b5cf87aa6da7", 27},
+		{Schema(), "dd86c58528cd03f744352df9645def213d9afd0fab2fb1cfe0733c391cead32f", 28},
+		{Schema27(t), "248e92318aab7cd911f5778753adb7a99b196766fbc0cc50c371b5cf87aa6da7", 27},
 		{Schema26(t), "c8dd5872e18dad37d74f800028922a439814365bcc2fee6d4f3f8fa5c5f4e288", 26},
 	} {
 		_, db := NewFromSchema(t, fixture.ddl)
@@ -71,8 +72,15 @@ func TestGoldenSchema(t *testing.T) {
 	}
 }
 
-func TestUpgradeFromSchema26MatchesCurrentSchema(t *testing.T) {
-	path, old := NewFromSchema(t, Schema26(t))
+func TestUpgradeFromSchema26And27MatchesCurrentSchema(t *testing.T) {
+	for _, ddl := range []string{Schema26(t), Schema27(t)} {
+		upgradeMatchesCurrent(t, ddl)
+	}
+}
+
+func upgradeMatchesCurrent(t *testing.T, ddl string) {
+	t.Helper()
+	path, old := NewFromSchema(t, ddl)
 	if _, err := old.Exec("INSERT INTO dispatch_settings VALUES (1, 1, 7, 3)"); err != nil {
 		t.Fatal(err)
 	}

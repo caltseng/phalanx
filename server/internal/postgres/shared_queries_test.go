@@ -144,14 +144,24 @@ func TestSharedQueriesPreserveStorageContract(t *testing.T) {
 			}
 			if err := store.Write(ctx, func(tx storage.Tx) error {
 				for _, pause := range [][3]string{{"codex", "", "first"}, {"codex", "", "Quota 🚀"}, {"copilot-app", "team", "Seats"}} {
-					if err := tx.PauseDispatchScope(pause[0], pause[1], pause[2], stampFor(pause[2])); err != nil {
+					if err := tx.PauseDispatchScope(pause[0], pause[1], pause[2], stampFor(pause[2]), nil); err != nil {
 						return err
 					}
 				}
 				if err := tx.ResumeDispatchScope("copilot-app", "other"); err != nil {
 					return err
 				}
-				settings, err := tx.DispatchSettings()
+				// A timed pause applies strictly before its resume time and lapses from then on.
+				resumeAt := "2026-12-07T10:00:00.000000+00:00"
+				if err := tx.PauseDispatchScope("copilot-cli", "", "Rate limited", stampFor("first"), &resumeAt); err != nil {
+					return err
+				}
+				timed, err := tx.DispatchSettings("2026-12-07T09:59:59.999999+00:00")
+				if err != nil || len(timed.PausedScopes) != 3 || timed.PausedScopes[2].ResumeAt == nil ||
+					*timed.PausedScopes[2].ResumeAt != resumeAt {
+					t.Fatal("timed pause missing before its resume time", timed.PausedScopes, err)
+				}
+				settings, err := tx.DispatchSettings(resumeAt)
 				if err != nil {
 					return err
 				}
@@ -163,7 +173,7 @@ func TestSharedQueriesPreserveStorageContract(t *testing.T) {
 				if err := tx.ResumeDispatchScope("codex", ""); err != nil {
 					return err
 				}
-				settings, err = tx.DispatchSettings()
+				settings, err = tx.DispatchSettings(resumeAt)
 				if err == nil && (len(settings.PausedScopes) != 1 || settings.PausedScopes[0].Runtime != "copilot-app") {
 					t.Fatal("scoped resume removed the wrong pause", settings.PausedScopes)
 				}

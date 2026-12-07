@@ -162,7 +162,7 @@ func (tx *Tx) LatestUsage(writerID string) (*storage.LatestUsage, error) {
 	return &result, err
 }
 
-func (tx *Tx) DispatchSettings() (storage.DispatchSettings, error) {
+func (tx *Tx) DispatchSettings(now string) (storage.DispatchSettings, error) {
 	var result storage.DispatchSettings
 	err := tx.conn.QueryRowContext(tx.ctx, "SELECT paused,max_writers,max_building_writers FROM dispatch_settings WHERE id=1").
 		Scan(&result.Paused, &result.MaxWriters, &result.MaxBuildingWriters)
@@ -176,12 +176,13 @@ func (tx *Tx) DispatchSettings() (storage.DispatchSettings, error) {
 	if err != nil {
 		return result, err
 	}
-	result.PausedScopes, err = tx.dispatchPauses()
+	result.PausedScopes, err = tx.dispatchPauses(now)
 	return result, err
 }
 
-func (tx *Tx) dispatchPauses() ([]storage.DispatchPause, error) {
-	rows, err := tx.conn.QueryContext(tx.ctx, "SELECT runtime,account,reason,paused_at FROM dispatch_pauses ORDER BY runtime,account")
+func (tx *Tx) dispatchPauses(now string) ([]storage.DispatchPause, error) {
+	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT runtime,account,reason,paused_at,resume_at FROM dispatch_pauses
+		WHERE resume_at IS NULL OR resume_at>? ORDER BY runtime,account`, now)
 	if err != nil {
 		return nil, err
 	}
@@ -189,7 +190,7 @@ func (tx *Tx) dispatchPauses() ([]storage.DispatchPause, error) {
 	result := []storage.DispatchPause{}
 	for rows.Next() {
 		var row storage.DispatchPause
-		if err := rows.Scan(&row.Runtime, &row.Account, &row.Reason, &row.PausedAt); err != nil {
+		if err := rows.Scan(&row.Runtime, &row.Account, &row.Reason, &row.PausedAt, &row.ResumeAt); err != nil {
 			return nil, err
 		}
 		result = append(result, row)
@@ -197,9 +198,11 @@ func (tx *Tx) dispatchPauses() ([]storage.DispatchPause, error) {
 	return result, rows.Err()
 }
 
-func (tx *Tx) PauseDispatchScope(runtime, account, reason, now string) error {
-	_, err := tx.conn.ExecContext(tx.ctx, `INSERT INTO dispatch_pauses (runtime,account,reason,paused_at) VALUES (?,?,?,?)
-		ON CONFLICT(runtime,account) DO UPDATE SET reason=excluded.reason`, runtime, account, reason, now)
+// PauseDispatchScope sets or replaces one scope's pause; a nil resumeAt lasts until resumed.
+func (tx *Tx) PauseDispatchScope(runtime, account, reason, now string, resumeAt *string) error {
+	_, err := tx.conn.ExecContext(tx.ctx, `INSERT INTO dispatch_pauses (runtime,account,reason,paused_at,resume_at) VALUES (?,?,?,?,?)
+		ON CONFLICT(runtime,account) DO UPDATE SET reason=excluded.reason,resume_at=excluded.resume_at`,
+		runtime, account, reason, now, resumeAt)
 	return err
 }
 

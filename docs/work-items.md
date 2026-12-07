@@ -62,7 +62,31 @@ python -m phalanx dispatch pause    # global pause; `resume` without --runtime c
 
 The CLI sends `pause_scope` or `resume_scope` (`runtime`, optional `account`, and `reason` when pausing) to the owner-only `PUT /v1/dispatch/settings`. Omitting `account` covers every account of the runtime. A Captain's scope is the `runtime` and optional `account` from its shift config, reported in its pickup heartbeat, or else the runtime of a recognized native session reference.
 
-A paused scope removes only its Captains from an item's `pickup.captain_ids` and refuses their new writer registrations. Captains in other scopes keep claiming eligible work; an item with no unpaused eligible Captain waits with code `paused` and the pause reasons. Registered writers, including their later stages and Building acquisitions, are never ended, handed off or blocked by a scoped pause. Dispatch settings, the board overview, the settings panel, `shift status` and muster status list `paused_scopes`. The global pause still blocks every scope.
+A paused scope removes only its Captains from an item's `pickup.captain_ids` and refuses their new writer registrations. Captains in other scopes keep claiming eligible work; an item with no unpaused eligible Captain waits with code `paused` and the pause reasons. Registered writers, including their later stages and Building acquisitions, are never ended, handed off or blocked by a scoped pause. Dispatch settings, the board overview, the settings panel, `shift status` and muster status list `paused_scopes`, each with `resume_at` (null until the owner resumes; a pause stops applying at that time). The global pause still blocks every scope.
+
+## Report provider exhaustion
+
+A writer whose provider refuses work for quota or rate limits is reported as exhausted, never as a generic failure, and only with one of these verbatim provider signals:
+
+| `signal` | Provider evidence |
+| --- | --- |
+| `codex_error_info:usageLimitExceeded` | Codex app-server `error` notification or failed turn whose `codexErrorInfo` is `usageLimitExceeded`; the reset is `resetsAt` (Unix seconds; pass it as RFC3339) from `account/rateLimits/read`. |
+| `session_error_type:quota` | Copilot SDK `session.error` whose `errorType` is `quota`; the reset is `resetDate` from `account.getQuota`. |
+| `session_error_type:rate_limit` | Copilot SDK `session.error` whose `errorType` is `rate_limit`. |
+
+Other errors, HTTP failures without one of these codes and an unavailable quota read are not exhaustion: report them as `failed`. When the writer's native session has stopped on such a signal, the Captain withdraws it:
+
+```powershell
+phx shift withdraw --captain CAPTAIN --item ITEM --execution EXECUTION --writer WRITER --stopped `
+  --reason "session.error quota" --exhaustion-signal session_error_type:quota `
+  --exhaustion-evidence "<provider message>" --resume-at 2026-12-08T00:00:00Z
+```
+
+A writer that observes the signal itself may instead submit `{"outcome": "exhausted", "exhaustion": {"signal": "...", "evidence": "...", "resume_at": "..."}}` for its open attempt and then stop; its binding ends. In one transaction the server:
+
+- requeues the open attempt at the same stage without counting a retry, keeping the stage's evidence and recording the signal and a `checkpoint` (stage, candidate, primary PR, last progress note) in history; committed work stays on the item's branch and worktree;
+- pauses the writer's runtime, scoped to its Captain's `account` when that Captain runs the same runtime, until `resume_at`. Without a reported reset the pause lasts until the owner resumes it. A reset already past adds no pause, and an existing longer or indefinite pause of that scope is kept;
+- ends the writer and releases its allocations, so a Captain in an unpaused scope registers the next writer. One open writer per execution still holds, and the paused scope can take the work again once `resume_at` passes.
 
 ## Operator work board
 

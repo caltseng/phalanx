@@ -175,12 +175,13 @@ type Tx interface {
 	EndWriter(writerID, now, reason string) error
 	HistoryEventDetails(executionID string, version int64, event string) (*string, error)
 	LatestUsage(writerID string) (*LatestUsage, error)
-	DispatchSettings() (DispatchSettings, error)
+	// DispatchSettings omits scoped pauses whose resume time is at or before now.
+	DispatchSettings(now string) (DispatchSettings, error)
 	FirstRework(nowMS int64) (*string, error)
 	ActiveWriters() ([]WriterRecord, error)
 	ConfirmWriter(writerID, owner, state, now string, sessionID, sessionURL *string, confirming, abandon, stateReported bool) error
 	UpdateDispatch(paused *bool, maxWriters, maxBuilding *int64) error
-	PauseDispatchScope(runtime, account, reason, now string) error
+	PauseDispatchScope(runtime, account, reason, now string, resumeAt *string) error
 	ResumeDispatchScope(runtime, account string) error
 }
 

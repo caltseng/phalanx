@@ -157,7 +157,8 @@ not on source merge.
      (requires owner token). Resolve environment/tooling/routing blockers yourself (not owner
      decisions), then reply. Each wake, any `phx inbox` `waiting_since` over 24 hours needs
      a resolving `shift action` or one owner notification per question version with a proposed default.
-   - Stopped/errored/missing session: exclude trust blockage, verify the old session stopped, then
+   - Stopped/errored/missing session: exclude trust blockage; for provider quota/rate-limit signals
+     follow `docs/work-items.md#report-provider-exhaustion`. Otherwise verify it stopped, then
      `phx shift launch --captain <id> --item <item> --replaces <writer>` and follow launch recovery.
      The replaced session must never write again.
    - Flags: investigate/fix within authority or escalate. Stop a duplicate that could still write;

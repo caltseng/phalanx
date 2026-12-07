@@ -691,6 +691,11 @@ def add_shift_command(commands):
     withdraw = actions.choices["withdraw"]
     withdraw.add_argument("--reason", required=True)
     withdraw.add_argument("--stopped", action="store_true", help="attest that the session is stopped")
+    withdraw.add_argument("--exhaustion-signal", choices=EXHAUSTION_SIGNALS,
+                          help="the provider's verbatim quota or rate-limit code; requeues the attempt and pauses "
+                               "the writer's runtime/account (requires --stopped and --exhaustion-evidence)")
+    withdraw.add_argument("--exhaustion-evidence", help="the provider's error message for --exhaustion-signal")
+    withdraw.add_argument("--resume-at", help="the provider's RFC3339 reset time, when reported")
     usage = actions.add_parser("usage", parents=[shared],
                                help="observe a bound writer's usage, including after delivery")
     for option in ("--captain", "--item", "--execution", "--writer"):
@@ -726,6 +731,20 @@ def _usage_command(api, args):
     route = (f"/v1/items/{_q(args.item)}/executions/{_q(args.execution)}"
              f"/writers/{_q(args.writer)}/usage")
     return api(route, body={"captain_id": args.captain, "snapshot": snapshot})
+
+
+# Provider codes that prove quota or rate-limit exhaustion; see docs/work-items.md.
+EXHAUSTION_SIGNALS = ("codex_error_info:usageLimitExceeded", "session_error_type:quota", "session_error_type:rate_limit")
+
+
+def _withdraw_command(api, args):
+    body = {"captain_id": args.captain, "writer_id": args.writer, "reason": args.reason, "stopped": args.stopped}
+    if args.exhaustion_signal or args.exhaustion_evidence or args.resume_at:
+        if not (args.exhaustion_signal and args.exhaustion_evidence and args.stopped):
+            raise ShiftError("Exhaustion needs --exhaustion-signal, --exhaustion-evidence and --stopped")
+        body["exhaustion"] = {"signal": args.exhaustion_signal, "evidence": args.exhaustion_evidence,
+                              **({"resume_at": args.resume_at} if args.resume_at else {})}
+    return api(_writer_route(args, "/withdraw"), body=body)
 
 
 def _writer_command(api, args):
@@ -786,8 +805,7 @@ def run_shift(args):
                 independent_final_head_review=args.independent_final_head_review, charter_revision=args.charter_revision),
             "usage": lambda: _usage_command(api, args),
             "writer": lambda: _writer_command(api, args),
-            "withdraw": lambda: api(_writer_route(args, "/withdraw"), body={
-                "captain_id": args.captain, "writer_id": args.writer, "reason": args.reason, "stopped": args.stopped}),
+            "withdraw": lambda: _withdraw_command(api, args),
         }
         result = handlers[args.shift_command]()
     print_json(result)

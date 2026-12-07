@@ -48,7 +48,7 @@ func (a *App) MusterStatus(ctx context.Context, home *string) (any, error) {
 			reconcilers = append(reconcilers, map[string]any{"runner_id": row.RunnerID, "last_seen": row.LastSeen,
 				"age_seconds": age, "stale": seconds >= observationStaleDelay.Seconds()})
 		}
-		settings, err := tx.DispatchSettings()
+		settings, err := tx.DispatchSettings(timestamp(now))
 		if err != nil {
 			return err
 		}

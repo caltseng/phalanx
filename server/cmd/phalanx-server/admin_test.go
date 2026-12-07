@@ -67,10 +67,10 @@ func TestAdminUpgradesSchema26UnderTheServiceLock(t *testing.T) {
 	if err := owner.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, version, _ := readPragmas(t, path); version != sqlite.PreviousSchemaVersion {
+	if _, version, _ := readPragmas(t, path); version != sqlite.OldestUpgradableVersion {
 		t.Fatal("refused upgrade changed the store", version)
 	}
-	for _, want := range []string{"Upgraded the Phalanx database to schema 27", "already current"} {
+	for _, want := range []string{"Upgraded the Phalanx database to schema 28", "already current"} {
 		output.Reset()
 		if err := runAdmin([]string{"upgrade"}, env, &output); err != nil || !strings.Contains(output.String(), want) {
 			t.Fatal("upgrade receipt", output.String(), err)

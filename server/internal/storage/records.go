@@ -384,12 +384,13 @@ type DispatchSettings struct {
 }
 
 // DispatchPause pauses new dispatch for one Captain runtime; an empty Account
-// covers every account of that runtime.
+// covers every account of that runtime. A nil ResumeAt lasts until the owner resumes.
 type DispatchPause struct {
-	Runtime  string `json:"runtime"`
-	Account  string `json:"account"`
-	Reason   string `json:"reason"`
-	PausedAt string `json:"paused_at"`
+	Runtime  string  `json:"runtime"`
+	Account  string  `json:"account"`
+	Reason   string  `json:"reason"`
+	PausedAt string  `json:"paused_at"`
+	ResumeAt *string `json:"resume_at"`
 }
 
 func (n *Number) Scan(value any) error {

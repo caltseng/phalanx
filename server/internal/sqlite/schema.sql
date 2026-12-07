@@ -1,5 +1,5 @@
 PRAGMA application_id=1346915416;
-PRAGMA user_version=27;
+PRAGMA user_version=28;
 
 CREATE TABLE attempts (
         id TEXT PRIMARY KEY NOT NULL,
@@ -52,7 +52,7 @@ CREATE TABLE dispatch_pauses (
         runtime TEXT NOT NULL CHECK (length(trim(runtime)) > 0),
         account TEXT NOT NULL DEFAULT '',
         reason TEXT NOT NULL CHECK (length(trim(reason)) > 0),
-        paused_at TEXT NOT NULL,
+        paused_at TEXT NOT NULL, resume_at TEXT,
         PRIMARY KEY (runtime, account)
     ) WITHOUT ROWID;
 
