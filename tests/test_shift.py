@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 
 from phalanx import shift, workspaces
-from phalanx.api_client import APIClient
+from phalanx.api_client import APIClient, APIError
 from phalanx.work_cli import credential
 
 from fixtures import OWNER, RUNNER, SharedServerFixture, git, run_cli, write_transaction
@@ -1214,6 +1214,25 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         self.assertIn("HTTP 409", outcome.get("error", ""))
         base_url, token = credential(Path(launched["worktree"]))
         self.assertEqual(APIClient(base_url, token).call("/v1/writer")["writer"]["id"], launched["writer"]["id"])
+
+    def test_refused_rival_launch_preserves_a_lost_reply_replay(self):
+        first = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
+        second = shift.start(self.api, self.charter, "chat-2")["captain"]["id"]
+        item = self.item()
+
+        def lost_reply(path, **options):
+            result = self.api(path, **options)
+            if path.endswith("/writer"):
+                raise APIError("Phalanx API unavailable")
+            return result
+
+        with self.assertRaisesRegex(ValueError, "unavailable"):
+            shift.launch(lost_reply, self.config, self.charter, first, item["id"])
+        with self.assertRaisesRegex(ValueError, "HTTP 409"):
+            shift.launch(self.api, self.config, self.charter, second, item["id"])
+        replay = shift.launch(self.api, self.config, self.charter, first, item["id"])
+        base_url, token = credential(Path(replay["worktree"]))
+        self.assertEqual(APIClient(base_url, token).call("/v1/writer")["writer"]["id"], replay["writer"]["id"])
 
     def test_handoff_marks_ending_and_names_a_findable_successor(self):
         captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]

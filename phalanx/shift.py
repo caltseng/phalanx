@@ -299,23 +299,30 @@ def launch(api, config, charter, captain_id, item_id, *, replaces=None,
     # overwrite the winner's staged credential before it is promoted.
     with wait_file_lock(path.with_name(LAUNCH_LOCK), error=ShiftError, timeout=LAUNCH_LOCK_SECONDS):
         saved = next((data for data in map(_read_credential, (pending, path)) if matches(data)), None)
-        for fresh in (False, True):
-            if fresh or saved is None:
-                saved = {**intent, "base_url": config["base_url"], "nonce": secrets.token_urlsafe(16),
-                         "token": secrets.token_urlsafe(32)}
-                _write_credential(pending, saved)
-            if fresh:
-                version = api(f"/v1/items/{_q(item_id)}")["execution"]["version"]
-            binding = api(route, body={
-                "expected_version": version,
-                "captain_id": captain_id, "runtime": config["runtime"], "nonce": saved["nonce"],
-                "token_digest": hashlib.sha256(saved["token"].encode()).hexdigest(),
-                "replaces": replaces, "replaced_stopped": replaces is not None,
-            })
-            if binding["writer"]["state"] != "ended":
-                break
-        else:
-            raise ShiftError("The new writer ended at registration; inspect the item")
+        # Another intent's staged credential, kept for its lost-reply replay if this launch is refused.
+        prior = pending.read_bytes() if saved is None and pending.exists() else None
+        try:
+            for fresh in (False, True):
+                if fresh or saved is None:
+                    saved = {**intent, "base_url": config["base_url"], "nonce": secrets.token_urlsafe(16),
+                             "token": secrets.token_urlsafe(32)}
+                    _write_credential(pending, saved)
+                if fresh:
+                    version = api(f"/v1/items/{_q(item_id)}")["execution"]["version"]
+                binding = api(route, body={
+                    "expected_version": version,
+                    "captain_id": captain_id, "runtime": config["runtime"], "nonce": saved["nonce"],
+                    "token_digest": hashlib.sha256(saved["token"].encode()).hexdigest(),
+                    "replaces": replaces, "replaced_stopped": replaces is not None,
+                })
+                if binding["writer"]["state"] != "ended":
+                    break
+            else:
+                raise ShiftError("The new writer ended at registration; inspect the item")
+        except ValueError as error:
+            if prior is not None and getattr(error, "status", None) == 409:
+                pending.write_bytes(prior)
+            raise
         nonce = saved["nonce"]
         if _read_credential(pending).get("nonce") == nonce:
             os.replace(pending, path)
