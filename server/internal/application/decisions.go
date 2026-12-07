@@ -41,6 +41,7 @@ const (
 	Result        Event = "result"
 	ReplyEvent    Event = "reply"
 	Retry         Event = "retry"
+	Exhausted     Event = "exhausted"
 	Cancel        Event = "cancel"
 	CloseFailure  Event = "close_failure"
 	StopConfirmed Event = "stop_confirmed"
@@ -425,6 +426,11 @@ func Decide(state State, event Event, options DecisionOptions) (State, error) {
 			return queue(state, ""), nil
 		}
 		return waiting(state, WaitingForInput, options.Wait)
+	case Exhausted:
+		if state.Status != Running {
+			return State{}, &Conflict{"Provider exhaustion requeues only an active attempt"}
+		}
+		return queue(state, ""), nil
 	}
 	if event == Result && state.Stage == Delivery && state.Status == WaitingForExternal && options.Outcome == NeedsInput {
 		return waiting(state, WaitingForInput, options.Wait)

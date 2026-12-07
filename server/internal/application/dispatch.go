@@ -10,7 +10,7 @@ import (
 func (a *App) DispatchSettings(ctx context.Context) (any, error) {
 	var result any
 	err := a.Store.Read(ctx, func(tx storage.Tx) error {
-		settings, err := tx.DispatchSettings()
+		settings, err := tx.DispatchSettings(timestamp(a.Clock()))
 		if err != nil {
 			return err
 		}
@@ -23,7 +23,7 @@ func (a *App) DispatchSettings(ctx context.Context) (any, error) {
 func (a *App) SetDispatch(ctx context.Context, request contract.DispatchUpdate) (any, error) {
 	var result any
 	err := a.Store.Write(ctx, func(tx storage.Tx) error {
-		current, err := tx.DispatchSettings()
+		current, err := tx.DispatchSettings(timestamp(a.Clock()))
 		if err != nil {
 			return err
 		}
@@ -56,7 +56,7 @@ func (a *App) SetDispatch(ctx context.Context, request contract.DispatchUpdate) 
 			return err
 		}
 		if scope := request.PauseScope; scope != nil {
-			if err := tx.PauseDispatchScope(scope.Runtime, scope.Account, scope.Reason, timestamp(a.Clock())); err != nil {
+			if err := tx.PauseDispatchScope(scope.Runtime, scope.Account, scope.Reason, timestamp(a.Clock()), nil); err != nil {
 				return err
 			}
 		}
@@ -65,7 +65,7 @@ func (a *App) SetDispatch(ctx context.Context, request contract.DispatchUpdate) 
 				return err
 			}
 		}
-		current, err = tx.DispatchSettings()
+		current, err = tx.DispatchSettings(timestamp(a.Clock()))
 		if err != nil {
 			return err
 		}

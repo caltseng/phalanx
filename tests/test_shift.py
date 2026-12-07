@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import threading
 import unittest
 from unittest import mock
@@ -731,6 +732,32 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(beat["shift"]["handoff_due"], [])
         ended = shift.heartbeat(self.api, self.charter, captain, state="ended")["captain"]
         self.assertEqual((ended["state"], ended["handoff_note"], ended["wake_count"]), ("ended", "Pilot running", 2))
+
+    def test_withdraw_reports_provider_exhaustion_and_pauses_only_its_runtime(self):
+        captain = shift.start(self.api, self.charter, "exhaust-captain", config=self.config)["captain"]["id"]
+        item = self.item()
+        launched = shift.launch(self.api, self.config, self.charter, captain, item["id"])
+        writer = launched["writer"]
+        route = f"/v1/items/{item['id']}/executions/{launched['execution_id']}/writer"
+        self.api(route, body={"captain_id": captain, "writer_id": writer["id"], "session_id": "s-quota"}, method="PATCH")
+        args = SimpleNamespace(captain=captain, item=item["id"], execution=launched["execution_id"],
+                               writer=writer["id"], reason="native session.error", stopped=False,
+                               exhaustion_signal="session_error_type:quota",
+                               exhaustion_evidence="You have exceeded your premium request quota",
+                               resume_at="2099-01-01T00:00:00Z")
+        with self.assertRaisesRegex(shift.ShiftError, "--stopped"):
+            shift._withdraw_command(self.api, args)
+        args.stopped = True
+        ended = shift._withdraw_command(self.api, args)
+        self.assertIsNotNone(ended["writer"]["ended_at"])
+        self.assertEqual((ended["state"]["stage"], ended["state"]["status"]), ("report_drafting", "queued"))
+        self.assertEqual(shift.status(self.api, self.charter)["dispatch_paused_scopes"], [{
+            "runtime": "any-runtime", "account": "", "paused_at": mock.ANY,
+            "resume_at": "2099-01-01T00:00:00.000000+00:00",
+            "reason": f"Provider exhaustion (session_error_type:quota) reported by Captain {captain} for writer "
+                      f"{writer['id']}: You have exceeded your premium request quota"}])
+        with self.assertRaisesRegex(shift.ShiftError, "paused for runtime any-runtime until"):
+            shift.launch(self.api, self.config, self.charter, captain, item["id"])
 
     def test_launch_projects_current_review_requirement_without_captain_notes_or_permissions(self):
         path = Path(self.config["charter"])

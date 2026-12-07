@@ -92,3 +92,10 @@ a retained-26 store into PostgreSQL instead). Take a backup first and follow the
 `testdb.Schema26` derives the released schema26 DDL from the current schema, and
 `testdb.TestGoldenSchema` pins both digests. PostgreSQL applies the same change as
 migration 006.
+
+Schema28 adds the nullable `dispatch_pauses.resume_at` for
+[provider exhaustion](work-items.md#report-provider-exhaustion) pauses. `upgrade`
+also converts an exactly canonical schema27 store by applying the reviewed `upgrade28.sql`,
+and converts a schema26 store through both steps in the same transaction.
+`testdb.Schema27` derives the released schema27 DDL, whose digest `TestGoldenSchema` also
+pins. PostgreSQL applies the column as migration 007.

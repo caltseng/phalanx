@@ -21,7 +21,7 @@ type admissionContext struct {
 
 func admissionSnapshot(tx storage.Tx, capacity *storage.DispatchSettings, now time.Time) (admissionContext, error) {
 	if capacity == nil {
-		settings, err := tx.DispatchSettings()
+		settings, err := tx.DispatchSettings(timestamp(now))
 		if err != nil {
 			return admissionContext{}, err
 		}
@@ -277,7 +277,10 @@ func (a *App) confirmStopped(tx storage.Tx, row storage.Execution, state State, 
 	return err
 }
 
-func (a *App) releaseWriter(tx storage.Tx, writer storage.WriterRecord, reason string) error {
+// releaseWriter ends a writer whose session is stopped. Its open attempt is
+// requeued at the same stage: as a counted retry, or with exhaustion details as
+// an uncounted provider-exhaustion requeue.
+func (a *App) releaseWriter(tx storage.Tx, writer storage.WriterRecord, reason string, exhaustion map[string]any) error {
 	row, err := tx.Execution(writer.ItemID, writer.ExecutionID)
 	if err != nil {
 		return err
@@ -296,7 +299,14 @@ func (a *App) releaseWriter(tx storage.Tx, writer storage.WriterRecord, reason s
 			return err
 		}
 	} else if attempt != nil && sameText(attempt, writer.AttemptID) {
-		if _, err := a.apply(tx, writer.ItemID, row, state, Retry, details,
+		event := Retry
+		if exhaustion != nil {
+			event = Exhausted
+			for key, value := range exhaustion {
+				details[key] = value
+			}
+		}
+		if _, err := a.apply(tx, writer.ItemID, row, state, event, details,
 			DecisionOptions{RetryAllowed: true}, attempt, nil); err != nil {
 			return err
 		}
@@ -371,7 +381,7 @@ func (a *App) RegisterWriter(ctx context.Context, itemID, executionID string, re
 			if !request.ReplacedStopped {
 				return &Conflict{"Replacing a writer requires attesting that its session is stopped"}
 			}
-			if err := a.releaseWriter(tx, *current, "replaced"); err != nil {
+			if err := a.releaseWriter(tx, *current, "replaced", nil); err != nil {
 				return err
 			}
 		} else if request.Replaces != nil {
@@ -650,7 +660,13 @@ func (a *App) WithdrawWriter(ctx context.Context, itemID, executionID string, re
 			if writer.ConfirmedAt != nil && !request.Stopped {
 				return &Conflict{"Withdrawing a confirmed writer requires attesting that its session is stopped"}
 			}
-			if err := a.releaseWriter(tx, writer, "withdrawn by Captain "+request.CaptainID+": "+request.Reason); err != nil {
+			reason := "withdrawn by Captain " + request.CaptainID + ": " + request.Reason
+			if request.Exhaustion != nil {
+				err = a.exhaustWriter(tx, writer, *request.Exhaustion, "Captain "+request.CaptainID, reason)
+			} else {
+				err = a.releaseWriter(tx, writer, reason, nil)
+			}
+			if err != nil {
 				return err
 			}
 			writer, err = writerRecord(tx, writer.ID)

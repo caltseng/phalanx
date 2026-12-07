@@ -188,7 +188,7 @@ func pickupDecisionForState(row storage.QueueProjection, state State, now time.T
 	}
 	if len(unpaused) == 0 {
 		return blockedPickup("paused", strings.Join(uniqueStrings(paused), "; "),
-			"The owner resumes the paused dispatch scope, or a Captain in an unpaused scope takes the item"), nil
+			"The paused scope reaches its resume time or the owner resumes it, or a Captain in an unpaused scope takes the item"), nil
 	}
 	if waiting := current.Admission[Stage(row.Stage)]; waiting != nil {
 		return blockedPickup("capacity", *waiting, "Capacity becomes available; a Captain retries admission"), nil
@@ -224,6 +224,9 @@ func describePause(pause storage.DispatchPause) string {
 	scope := "runtime " + pause.Runtime
 	if pause.Account != "" {
 		scope += " account " + pause.Account
+	}
+	if pause.ResumeAt != nil {
+		scope += " until " + *pause.ResumeAt
 	}
 	return "Dispatch is paused for " + scope + ": " + pause.Reason
 }

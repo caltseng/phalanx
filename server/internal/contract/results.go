@@ -39,6 +39,41 @@ type WriterResult struct {
 	PRURL             *string      `json:"pr_url"`
 }
 
+// ExhaustionSignals are the provider-emitted codes that prove quota or rate-limit
+// exhaustion, named by the documented protocol field that carries them: the
+// Codex app-server error codexErrorInfo, and the Copilot SDK session.error
+// errorType. Any other failure, including an unavailable quota read, is not exhaustion.
+var ExhaustionSignals = []string{"codex_error_info:usageLimitExceeded", "session_error_type:quota", "session_error_type:rate_limit"}
+
+// Exhaustion is a Captain's report that a stopped writer's provider refused
+// work for quota or rate limits. ResumeAt is the provider's reset time, when known.
+type Exhaustion struct {
+	Signal   string     `json:"signal"`
+	Evidence string     `json:"evidence"`
+	ResumeAt *Timestamp `json:"resume_at"`
+}
+
+func (v *validator) exhaustion(value any, prefix []any) *Exhaustion {
+	body, ok := object(value)
+	if !ok {
+		v.issues = append(v.issues, modelIssue(prefix)...)
+		return nil
+	}
+	result := &Exhaustion{}
+	if x, ok := v.required(body, "signal", prefix); ok {
+		result.Signal = v.choice(x, location(prefix, "signal"), ExhaustionSignals)
+	}
+	if x, ok := v.required(body, "evidence", prefix); ok {
+		result.Evidence = v.text(x, location(prefix, "evidence"), true, 1, 4000, nil)
+	}
+	if x, ok := body["resume_at"]; ok && x != nil {
+		at := v.timestamp(x, location(prefix, "resume_at"))
+		result.ResumeAt = &at
+	}
+	v.extras(ObjectKeys(value), []string{"signal", "evidence", "resume_at"}, prefix)
+	return result
+}
+
 type AttemptEvent struct {
 	ExpectedVersion json.Number `json:"expected_version"`
 	AttemptID       string      `json:"attempt_id"`

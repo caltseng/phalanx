@@ -24,12 +24,27 @@ var seed string
 //go:embed upgrade27.sql
 var upgrade27 string
 
-// PreviousSchemaVersion is the only store version Upgrade converts.
-const PreviousSchemaVersion = 26
+//go:embed upgrade28.sql
+var upgrade28 string
+
+// OldestUpgradableVersion is the oldest store version Upgrade converts.
+const OldestUpgradableVersion = 26
 
 // Schema26Identity is the SchemaIdentity of exactly canonical schema26. Upgrade
 // converts only that layout; other schema26 variants import to PostgreSQL first.
 const Schema26Identity = "0dcb83756493575e32e7c2daa6aa08bdcf3ec05373a8bb488b07578a1a27e507"
+
+// Schema27Identity is the SchemaIdentity of exactly canonical schema27:
+// schema26 plus dispatch_pauses.
+const Schema27Identity = "78569cd1402ae0fead177eedcacea956ee23aa86cffeca087ecd854136a963f1"
+
+// upgradeSteps holds each reviewed conversion keyed by its source version and
+// the exact source identity it requires.
+var upgradeSteps = []struct {
+	from     int
+	identity string
+	sql      *string
+}{{26, Schema26Identity, &upgrade27}, {27, Schema27Identity, &upgrade28}}
 
 type schemaQuerier interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
@@ -137,9 +152,10 @@ func Initialize(path string) (result error) {
 	return nil
 }
 
-// Upgrade converts an existing schema 26 store to the current schema in one
-// transaction. It requires the caller to hold the store's ownership lock, leaves
-// a current store unchanged and refuses any other identity or version.
+// Upgrade converts an existing schema 26 or 27 store to the current schema in
+// one transaction, applying each reviewed step in order. It requires the caller
+// to hold the store's ownership lock, leaves a current store unchanged and
+// refuses any other identity or version.
 func Upgrade(path string) (changed bool, result error) {
 	db, err := pool(path, "rw", 1)
 	if err != nil {
@@ -170,7 +186,7 @@ func Upgrade(path string) (changed bool, result error) {
 	if err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return false, err
 	}
-	if appID != ApplicationID || (version != PreviousSchemaVersion && version != SchemaVersion) {
+	if appID != ApplicationID || version < OldestUpgradableVersion || version > SchemaVersion {
 		return false, errUnsupported
 	}
 	if err := conn.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&journal); err != nil {
@@ -179,15 +195,18 @@ func Upgrade(path string) (changed bool, result error) {
 	if journal != "delete" {
 		return false, errors.New("Phalanx requires SQLite DELETE journal mode")
 	}
-	if version == PreviousSchemaVersion {
+	for _, step := range upgradeSteps {
+		if step.from < version {
+			continue
+		}
 		identity, err := SchemaIdentity(ctx, conn)
 		if err != nil {
 			return false, err
 		}
-		if identity != Schema26Identity {
-			return false, errors.New("Upgrade requires exactly canonical schema26; import a retained or other schema26 variant into PostgreSQL before upgrading")
+		if identity != step.identity {
+			return false, fmt.Errorf("Upgrade requires exactly canonical schema%d; import a retained or other schema%d variant into PostgreSQL before upgrading", step.from, step.from)
 		}
-		if _, err := conn.ExecContext(ctx, upgrade27); err != nil {
+		if _, err := conn.ExecContext(ctx, *step.sql); err != nil {
 			return false, err
 		}
 	}
@@ -195,7 +214,7 @@ func Upgrade(path string) (changed bool, result error) {
 		return false, err
 	}
 	committed = true
-	return version == PreviousSchemaVersion, nil
+	return version != SchemaVersion, nil
 }
 
 // Snapshot copies a validated online backup of source to a new destination

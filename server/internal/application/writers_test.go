@@ -567,7 +567,7 @@ func TestStoppedReplacementTransfersExactBuildingAllocation(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		capacity, err := tx.DispatchSettings()
+		capacity, err := tx.DispatchSettings(timestamp(app.Clock()))
 		if err != nil {
 			return err
 		}

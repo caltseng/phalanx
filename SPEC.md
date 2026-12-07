@@ -184,7 +184,9 @@ runtime's tool names or behavior and records session IDs/links and nonce evidenc
 checks environment; a missing one is an explicit gap, not permission to borrow or install.
 Writers submit JSON outcomes: `succeeded` with stage evidence, `changes_required` with
 revision-bound findings, `needs_input` with question/handoff, or `failed` with reason and
-partial artifacts. Only the server applies transitions and closes the execution. Report
+partial artifacts. A Captain withdrawing a stopped writer on a verbatim provider
+quota/rate-limit signal requeues the stage and pauses only that provider scope
+([provider exhaustion](docs/work-items.md#report-provider-exhaustion)). Only the server applies transitions and closes the execution. Report
 review and storage always reference the exact immutable draft revision.
 
 Captain operation follows [the single shift/handoff reference](docs/direct-path.md#captain-shifts-and-handoff);

@@ -46,7 +46,10 @@ type sourceVariant struct {
 }
 
 // Exact identity of canonical schema27: schema26 plus dispatch_pauses.
-const sourceSchema27 = "78569cd1402ae0fead177eedcacea956ee23aa86cffeca087ecd854136a963f1"
+const sourceSchema27 = sqlite.Schema27Identity
+
+// Exact identity of canonical schema28: schema27 plus dispatch_pauses.resume_at.
+const sourceSchema28 = "4eab992c8f20093ccc3e9cc55f0dd0098191bf36007ab5e829161672b8e625a9"
 
 var schema26Absent = map[string]bool{"dispatch_pauses": true}
 
@@ -58,6 +61,7 @@ var sourceVariants = map[string]sourceVariant{
 		{"dispatch_settings", "aging_seconds"}: {table: "retained_dispatch_aging", key: "id"},
 	}},
 	sourceSchema27: {version: 27},
+	sourceSchema28: {version: 28},
 }
 
 var logicalTables = strings.Fields(`attempts captain_actions captains dependency_audit
@@ -383,11 +387,11 @@ func importSQLite(ctx context.Context, db *sql.DB, source, revision string, afte
 	defer src.Rollback()
 	var appID, version int
 	if err := src.QueryRowContext(ctx, "PRAGMA application_id").Scan(&appID); err != nil || appID != sqlite.ApplicationID {
-		return result, errors.New("import requires a Phalanx schema26 or schema27 SQLite source")
+		return result, errors.New("import requires a Phalanx schema26, schema27 or schema28 SQLite source")
 	}
 	if err := src.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil ||
-		(version != sqlite.PreviousSchemaVersion && version != sqlite.SchemaVersion) {
-		return result, errors.New("import requires a Phalanx schema26 or schema27 SQLite source")
+		version < sqlite.OldestUpgradableVersion || version > sqlite.SchemaVersion {
+		return result, errors.New("import requires a Phalanx schema26, schema27 or schema28 SQLite source")
 	}
 	var integrity string
 	if err := src.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&integrity); err != nil || integrity != "ok" {
