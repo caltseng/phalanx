@@ -184,8 +184,8 @@ func (q *requestState) prepareOperation(w http.ResponseWriter, r *http.Request) 
 		q.key, issues = requestKey(r)
 		q.pathIssues = append(q.pathIssues, issues...)
 		if q.key == nil && q.route.has(keyRequired) && q.role == "intake" && q.bodyPresent {
-			// GPT Actions cannot send custom headers, so a Google-token caller's key is
-			// derived from its identity, route and body: identical retries replay.
+			// Google-token callers, such as MCP tool calls without idempotency_key, may omit
+			// the header, so their key is derived from identity, route and body: identical retries replay.
 			body, _ := json.Marshal(q.input)
 			key := "google-intake-" + contract.Digest(q.actor+"\n"+r.Method+" "+r.URL.Path+"\n"+string(body))
 			q.key = &key

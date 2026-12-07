@@ -107,7 +107,7 @@ func TestGoogleIntakeTokenFilesReadsAndAnswersWork(t *testing.T) {
 	if !strings.Contains(inbox.Body.String(), item.Execution.ID) {
 		t.Fatalf("inbox lacks the waiting execution: %s", inbox.Body)
 	}
-	// No Idempotency-Key header: GPT Actions cannot send one, so an identical retry replays.
+	// No Idempotency-Key header: the key is derived, so an identical retry replays.
 	reply := "/v1/items/" + item.ID + "/executions/" + item.Execution.ID + "/reply"
 	expect(f.send("POST", reply, token, `{"expected_version":3,"answer":"Yes","answered_by":"captain"}`), 403)
 	first := f.send("POST", reply, token, `{"expected_version":3,"answer":"Yes"}`)
@@ -216,70 +216,5 @@ func TestGoogleIntakeTokenStaysInScope(t *testing.T) {
 	f.handler.GoogleIntake = nil
 	if code := f.send("GET", "/v1/owner/inbox", "ya29.valid", "").Code; code != 401 || f.verifications() != 0 {
 		t.Fatalf("disabled intake: status %d, calls %d", code, f.verifications())
-	}
-}
-
-func TestChatGPTOpenAPIPublishesTheIntakeSubset(t *testing.T) {
-	handler := &Handler{}
-	request := httptest.NewRequest("GET", "https://phalanx.example/openapi-chatgpt.json", nil)
-	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, request)
-	if response.Code != 200 {
-		t.Fatalf("status %d", response.Code)
-	}
-	var document struct {
-		Servers []struct {
-			URL string `json:"url"`
-		} `json:"servers"`
-		Paths      map[string]map[string]map[string]any `json:"paths"`
-		Components struct {
-			Schemas map[string]any `json:"schemas"`
-		} `json:"components"`
-	}
-	if err := json.Unmarshal(response.Body.Bytes(), &document); err != nil {
-		t.Fatal(err)
-	}
-	if len(document.Servers) != 1 || document.Servers[0].URL != "https://phalanx.example" {
-		t.Fatalf("servers %+v", document.Servers)
-	}
-	ids := map[string]string{}
-	for path, methods := range document.Paths {
-		for method, operation := range methods {
-			id, _ := operation["operationId"].(string)
-			ids[id] = strings.ToUpper(method) + " " + path
-			description, _ := operation["description"].(string)
-			if description == "" || len(description) > 300 {
-				t.Errorf("%s description length %d", id, len(description))
-			}
-			parameters, _ := json.Marshal(operation["parameters"])
-			if strings.Contains(string(parameters), `"header"`) || operation["security"] != nil {
-				t.Errorf("%s keeps header parameters or security", id)
-			}
-			target, _ := match(strings.NewReplacer("{item_id}", "item", "{execution_id}", "execution").Replace(path), strings.ToUpper(method))
-			if target.routeSpec == nil || !target.has(intakeScope) {
-				t.Errorf("%s is not an intake-scope route", id)
-			}
-		}
-	}
-	want := map[string]string{
-		"listRepositories": "GET /v1/repositories", "createItem": "POST /v1/items",
-		"getItem": "GET /v1/items/{item_id}", "getOwnerInbox": "GET /v1/owner/inbox",
-		"replyToItem": "POST /v1/items/{item_id}/executions/{execution_id}/reply",
-	}
-	if len(ids) != len(want) {
-		t.Fatalf("operations %v", ids)
-	}
-	for id, operation := range want {
-		if ids[id] != operation {
-			t.Errorf("%s = %q, want %q", id, ids[id], operation)
-		}
-	}
-	for _, schema := range []string{"Intake", "Reply", "Target", "HTTPValidationError"} {
-		if document.Components.Schemas[schema] == nil {
-			t.Errorf("schema %s missing", schema)
-		}
-	}
-	if document.Components.Schemas["phalanx__intake_models__Registration"] != nil {
-		t.Error("unreferenced schemas included")
 	}
 }

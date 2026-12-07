@@ -99,7 +99,11 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, q *requestSt
 		return false
 	}
 	if q.role == "" {
-		w.Header().Set("WWW-Authenticate", "Bearer")
+		challenge := "Bearer"
+		if q.route.pattern == mcpPath && h.GoogleIntake != nil {
+			challenge = h.mcpChallenge(r)
+		}
+		w.Header().Set("WWW-Authenticate", challenge)
 		writeJSON(w, 401, map[string]any{"detail": "Valid bearer token required"})
 		return false
 	}

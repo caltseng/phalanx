@@ -29,7 +29,8 @@ const (
 	// pathWithQuery defers path validation issues to the handler, which reports
 	// them together with query validation issues.
 	pathWithQuery
-	// intakeScope also admits the Google-token intake role (create, read and answer items).
+	// intakeScope also admits the Google-token intake role (create, read and answer items,
+	// directly or through the MCP endpoint).
 	intakeScope
 )
 
@@ -110,7 +111,10 @@ var routes = []routeSpec{
 	{"/operator/auth/signout", "POST", "signOut", public, noOrigin, noOptions, (*Handler).serveSignOut},
 	{"/openapi.json", "GET", "documentation", public, noOrigin, noOptions, (*Handler).serveDocumentationRoute},
 	{"/openapi.json", "HEAD", "documentation", public, noOrigin, noOptions, (*Handler).serveDocumentationRoute},
-	{"/openapi-chatgpt.json", "GET", "chatgptOpenAPI", public, noOrigin, noOptions, (*Handler).serveChatGPTOpenAPI},
+	{"/mcp", "POST", "mcp", ownerOnly, noOrigin, jsonBody | intakeScope, nil}, // serveMCP, bound in init
+	{"/mcp", "GET", "mcpStream", ownerOnly, noOrigin, intakeScope, (*Handler).serveMCPStream},
+	{"/.well-known/oauth-protected-resource", "GET", "mcpMetadata", public, noOrigin, noOptions, (*Handler).serveMCPMetadata},
+	{"/.well-known/oauth-protected-resource/mcp", "GET", "mcpMetadata", public, noOrigin, noOptions, (*Handler).serveMCPMetadata},
 	{"/docs", "GET", "documentation", public, noOrigin, noOptions, (*Handler).serveDocumentationRoute},
 	{"/docs", "HEAD", "documentation", public, noOrigin, noOptions, (*Handler).serveDocumentationRoute},
 	{"/docs/oauth2-redirect", "GET", "documentation", public, noOrigin, noOptions, (*Handler).serveDocumentationRoute},
