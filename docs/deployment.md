@@ -16,7 +16,9 @@ superseded by a serving descendant are skipped. Each deploy:
 1. Authenticates through Workload Identity Federation; GitHub holds no keys or tokens.
 2. Requires one revision with all traffic, then reads its commit from the image's
    `--version`. It refuses when that commit is unknown or the candidate's PostgreSQL
-   migrations, ledger list or logical schema differ. It never migrates: apply schema
+   migrations, ledger list or logical schema differ, unless it only appends
+   [additive migrations](../server/internal/postgres/README.md#additive-migrations) that the
+   serving commit tolerates. It never migrates: apply schema
    changes through the [upgrade procedure](#standing-authority-for-compatible-upgrades).
    Runtime startup also refuses mismatches.
 3. Builds the `api` image from that commit, pushes it to Artifact Registry and checks the
@@ -43,8 +45,8 @@ accounts and Workload Identity Federation.
 **Pause** by setting `PHALANX_DEPLOY_PAUSED` to `true` or disabling the workflow; later
 runs then skip. **Roll back** by pausing, then
 `gcloud run services update-traffic <service> --region <region> --to-revisions <previous>=100`
-with a revision from `gcloud run revisions list`. Pipeline revisions share their
-predecessor's schema; restoring a backup is a destructive owner decision. See
+with a revision from `gcloud run revisions list` whose build accepts the current ledger;
+restoring a backup is a destructive owner decision. See
 [custom domain](cloud-run-bootstrap.md#custom-domain).
 
 ## Standing authority for compatible upgrades
@@ -71,7 +73,8 @@ self-hosted upgrades go through the existing service owner:
    Probe the candidate against the copy without live credentials, GitHub
    writes or native launches. Missing migration knowledge, an invalid backup or unexplained
    differences block rollout; never improvise live SQL.
-3. Retain the previous package/revision and prove a compatible rollback path. Change only the
+3. Retain the previous package/revision and prove a compatible rollback path, such as a
+   [tolerant build](../server/internal/postgres/README.md#additive-migrations). Change only the
    **exact API service** through its owner, preserving URL, database, credentials and board
    settings. Never select by process name/port, start a second API, initialize/reset live
    state or replace writers. Leave the reconciler and native schedules untouched.

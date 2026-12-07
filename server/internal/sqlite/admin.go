@@ -42,12 +42,33 @@ const Schema26Identity = "0dcb83756493575e32e7c2daa6aa08bdcf3ec05373a8bb488b0757
 const Schema27Identity = "78569cd1402ae0fead177eedcacea956ee23aa86cffeca087ecd854136a963f1"
 
 // upgradeSteps holds each reviewed conversion keyed by its source version and
-// the exact source identity it requires.
+// the exact source identity it requires. An additive step only adds objects or
+// nullable/defaulted columns, so a build of the source version can keep serving
+// the result (see AdditiveTable); its declaration is fixed once released.
 var upgradeSteps = []struct {
 	from     int
 	identity string
 	sql      *string
-}{{26, Schema26Identity, &upgrade27}, {27, Schema27Identity, &upgrade28}, {28, Schema28Identity, &upgrade29}}
+	additive bool
+}{{26, Schema26Identity, &upgrade27, true}, {27, Schema27Identity, &upgrade28, true}, {28, Schema28Identity, &upgrade29, true}}
+
+// AdditiveTable lists store versions reached by additive upgrades. SchemaIdentity
+// ignores it so identities stay those of the canonical schemas.
+const AdditiveTable = "additive_upgrades"
+
+// servesAdditive refuses a store newer than this build unless every newer
+// version was recorded as an additive upgrade.
+func servesAdditive(ctx context.Context, conn *sql.Conn, version int) error {
+	if version <= SchemaVersion {
+		return errUnsupported
+	}
+	var recorded int
+	if err := conn.QueryRowContext(ctx, "SELECT count(*) FROM "+AdditiveTable+" WHERE version>? AND version<=?",
+		SchemaVersion, version).Scan(&recorded); err != nil || recorded != version-SchemaVersion {
+		return errUnsupported
+	}
+	return nil
+}
 
 // Schema28Identity is the SchemaIdentity of exactly canonical schema28: schema27
 // plus dispatch_pauses.resume_at.
@@ -60,7 +81,7 @@ type schemaQuerier interface {
 // SchemaIdentity hashes the exact sqlite_schema DDL, including indexes, checks and triggers.
 func SchemaIdentity(ctx context.Context, q schemaQuerier) (string, error) {
 	rows, err := q.QueryContext(ctx, `SELECT type,name,tbl_name,sql FROM sqlite_schema
-		WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name`)
+		WHERE name NOT LIKE 'sqlite_%' AND tbl_name <> '`+AdditiveTable+`' ORDER BY type,name`)
 	if err != nil {
 		return "", errors.New("cannot inspect SQLite schema")
 	}
@@ -220,6 +241,14 @@ func Upgrade(path string) (changed bool, result error) {
 		}
 		if _, err := conn.ExecContext(ctx, *step.sql); err != nil {
 			return false, err
+		}
+		if step.additive {
+			if _, err := conn.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS "+AdditiveTable+" (version INTEGER PRIMARY KEY) WITHOUT ROWID"); err != nil {
+				return false, err
+			}
+			if _, err := conn.ExecContext(ctx, "INSERT OR IGNORE INTO "+AdditiveTable+" VALUES (?)", step.from+1); err != nil {
+				return false, err
+			}
 		}
 	}
 	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {

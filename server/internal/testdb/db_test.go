@@ -95,6 +95,14 @@ func upgradeMatchesCurrent(t *testing.T, ddl string) {
 		}
 	}
 	db := Open(t, path)
+	// Upgrades also record additive versions, which a fresh store never needs.
+	var recorded int
+	if err := db.QueryRow("SELECT count(*) FROM "+sqlite.AdditiveTable+" WHERE version=?", sqlite.SchemaVersion).Scan(&recorded); err != nil || recorded != 1 {
+		t.Fatal("additive upgrade not recorded", recorded, err)
+	}
+	if _, err := db.Exec("DROP TABLE " + sqlite.AdditiveTable); err != nil {
+		t.Fatal(err)
+	}
 	_, current := New(t)
 	if got, want := ddlDigest(t, db), ddlDigest(t, current); got != want {
 		t.Fatalf("upgraded DDL %s differs from current %s", got, want)

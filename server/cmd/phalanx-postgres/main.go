@@ -63,7 +63,11 @@ func run(ctx context.Context, args []string, getenv func(string) string, output 
 		result, err = pgadmin.Restore(ctx, db, getenv("PHALANX_POSTGRES_DSN"), args[1], getenv("PHALANX_PG_BIN"))
 	default:
 		var version postgres.Version
-		version, err = postgres.Admin(ctx, db, operation)
+		var roles []string
+		if role := getenv("PHALANX_POSTGRES_RUNTIME_ROLE"); role != "" && operation != "version" {
+			roles = append(roles, role)
+		}
+		version, err = postgres.Admin(ctx, db, operation, roles...)
 		version.SQLite = sqlite.SchemaVersion
 		result = version
 	}

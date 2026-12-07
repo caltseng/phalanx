@@ -114,8 +114,13 @@ func Open(path string) (*Store, error) {
 		if err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 			return err
 		}
-		if appID != ApplicationID || version != SchemaVersion {
+		if appID != ApplicationID || version < SchemaVersion {
 			return errUnsupported
+		}
+		if version > SchemaVersion {
+			if err := servesAdditive(ctx, conn, version); err != nil {
+				return err
+			}
 		}
 		if err := conn.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&journal); err != nil {
 			return err
