@@ -21,6 +21,7 @@ from urllib.parse import urlencode
 from .api_client import APIClient, quote_segment as _q
 from .charter import ShiftError, delegated_intake, load_charter, load_config
 from .work_cli import CREDENTIAL
+from .file_lock import wait_file_lock
 from .git import run_git
 from .json_utils import print_json, write_json as _write_credential
 from .muster import direct_config
@@ -35,6 +36,9 @@ WAKE_STEPS_SECONDS = (300, 600, 1800, 3600, 7200)
 REINFORCEMENT_SECONDS = 90 * 60
 # A launch's staged intent. It becomes the live credential once the server accepts its nonce.
 PENDING = "phalanx-writer.pending.json"
+# Serializes staging, registration and promotion of that credential across local Captains.
+LAUNCH_LOCK = "phalanx-writer.lock"
+LAUNCH_LOCK_SECONDS = 120
 # The canonical project link in the worker PR-description footer; `pr_footer_url` overrides it.
 DEFAULT_PR_FOOTER_URL = "https://github.com/caltseng/phalanx"
 
@@ -289,29 +293,32 @@ def launch(api, config, charter, captain_id, item_id, *, replaces=None,
     def matches(data):
         return data.get("nonce") and all(data.get(key) == value for key, value in intent.items())
 
-    saved = next((data for data in map(_read_credential, (pending, path)) if matches(data)), None)
     route = f"/v1/items/{_q(item_id)}/executions/{_q(intent['execution_id'])}/writer"
     version = item["execution"]["version"]
-    for fresh in (False, True):
-        if fresh or saved is None:
-            saved = {**intent, "base_url": config["base_url"], "nonce": secrets.token_urlsafe(16),
-                     "token": secrets.token_urlsafe(32)}
-            _write_credential(pending, saved)
-        if fresh:
-            version = api(f"/v1/items/{_q(item_id)}")["execution"]["version"]
-        binding = api(route, body={
-            "expected_version": version,
-            "captain_id": captain_id, "runtime": config["runtime"], "nonce": saved["nonce"],
-            "token_digest": hashlib.sha256(saved["token"].encode()).hexdigest(),
-            "replaces": replaces, "replaced_stopped": replaces is not None,
-        })
-        if binding["writer"]["state"] != "ended":
-            break
-    else:
-        raise ShiftError("The new writer ended at registration; inspect the item")
-    nonce = saved["nonce"]
-    if _read_credential(pending).get("nonce") == nonce:
-        os.replace(pending, path)
+    # Concurrent Captains on one host share this worktree: without the lock, a losing launch can
+    # overwrite the winner's staged credential before it is promoted.
+    with wait_file_lock(path.with_name(LAUNCH_LOCK), error=ShiftError, timeout=LAUNCH_LOCK_SECONDS):
+        saved = next((data for data in map(_read_credential, (pending, path)) if matches(data)), None)
+        for fresh in (False, True):
+            if fresh or saved is None:
+                saved = {**intent, "base_url": config["base_url"], "nonce": secrets.token_urlsafe(16),
+                         "token": secrets.token_urlsafe(32)}
+                _write_credential(pending, saved)
+            if fresh:
+                version = api(f"/v1/items/{_q(item_id)}")["execution"]["version"]
+            binding = api(route, body={
+                "expected_version": version,
+                "captain_id": captain_id, "runtime": config["runtime"], "nonce": saved["nonce"],
+                "token_digest": hashlib.sha256(saved["token"].encode()).hexdigest(),
+                "replaces": replaces, "replaced_stopped": replaces is not None,
+            })
+            if binding["writer"]["state"] != "ended":
+                break
+        else:
+            raise ShiftError("The new writer ended at registration; inspect the item")
+        nonce = saved["nonce"]
+        if _read_credential(pending).get("nonce") == nonce:
+            os.replace(pending, path)
     return {
         "item_id": item_id, "execution_id": binding["id"], "version": binding["version"],
         "stage": binding["state"]["stage"], "status": binding["state"]["status"], "writer": binding["writer"],

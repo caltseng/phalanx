@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
+import threading
 import unittest
 from unittest import mock
 
@@ -1182,6 +1183,37 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         replay = shift.launch(self.api, self.config, self.charter, first, item["id"])
         self.assertEqual(replay["writer"]["id"], launched["writer"]["id"])
         self.assertEqual(live.read_bytes(), before)
+
+    def test_concurrent_captain_launch_cannot_displace_the_registered_credential(self):
+        first = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
+        second = shift.start(self.api, self.charter, "chat-2")["captain"]["id"]
+        item = self.item()
+        outcome = {}
+
+        def rival():
+            try:
+                shift.launch(self.api, self.config, self.charter, second, item["id"])
+            except ValueError as error:
+                outcome["error"] = str(error)
+
+        thread = None
+
+        def first_api(path, **options):
+            nonlocal thread
+            result = self.api(path, **options)
+            if path.endswith("/writer") and thread is None:
+                # The rival launches after the first registration but before its promotion.
+                thread = threading.Thread(target=rival)
+                thread.start()
+                thread.join(2)
+            return result
+
+        launched = shift.launch(first_api, self.config, self.charter, first, item["id"])
+        thread.join(60)
+        self.assertFalse(thread.is_alive())
+        self.assertIn("HTTP 409", outcome.get("error", ""))
+        base_url, token = credential(Path(launched["worktree"]))
+        self.assertEqual(APIClient(base_url, token).call("/v1/writer")["writer"]["id"], launched["writer"]["id"])
 
     def test_handoff_marks_ending_and_names_a_findable_successor(self):
         captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
