@@ -283,7 +283,7 @@ func TestAdditiveLedgerKeepsEarlierBuildsServing(t *testing.T) {
 		prior--
 	}
 	if prior > len(set)-2 {
-		t.Fatal("migrations 006 and 007 must stay declared additive")
+		t.Fatal("migrations 006-008 must stay declared additive")
 	}
 	open := func(known []migration) *Store {
 		t.Helper()

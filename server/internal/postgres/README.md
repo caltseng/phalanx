@@ -55,7 +55,7 @@ A migration is **additive** when every earlier build's queries keep working afte
 it adds tables, indexes, triggers, or nullable or defaulted columns, and drops,
 renames, retypes, constrains or rewrites nothing. Its author declares it in
 `migrationFiles`, one entry per line; reviewers check the declaration against the SQL.
-Migrations 006 and 007 are additive. SQLite declares additive `upgradeSteps`
+Migrations 006, 007 and 008 are additive. SQLite declares additive `upgradeSteps`
 (`server/internal/sqlite/admin.go`) and `upgrade` records them in `additive_upgrades`,
 which the schema identity ignores.
 
@@ -73,7 +73,7 @@ which the schema identity ignores.
   as the admin owner, with `PHALANX_POSTGRES_RUNTIME_ROLE` set (see
   [roles and grants](#roles-and-grants)). Retry if it reports the schema in use.
 
-**First rollout of 006 and 007.** Production serves `5df2936`, which refuses a newer
+**First rollout of 006-008.** Production serves `5df2936`, which refuses a newer
 ledger, so a tolerant build must serve before migrating:
 
 1. Through the [operator upgrade procedure](../../../docs/deployment.md#standing-authority-for-compatible-upgrades),
@@ -85,7 +85,7 @@ ledger, so a tolerant build must serve before migrating:
    the pinned main admin binary succeeds, then both the backport and the candidate serve
    the migrated copy.
 3. Back up and `migrate` production. The backport keeps serving and is the rollback.
-4. Rerun the pipeline for the `main` head. Later additive migrations, such as 008, follow
+4. Rerun the pipeline for the `main` head. Later additive migrations follow
    the same migrate-then-deploy order with the previous main revision as rollback.
 
 ## Roles and grants

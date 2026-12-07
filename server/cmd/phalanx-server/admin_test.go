@@ -91,7 +91,7 @@ func TestAdminUpgradesSchema26UnderTheServiceLock(t *testing.T) {
 	}
 	defer upgraded.Close()
 	var recorded string
-	if err := upgraded.QueryRow("SELECT group_concat(version) FROM (SELECT version FROM " + sqlite.AdditiveTable + " ORDER BY version)").Scan(&recorded); err != nil || recorded != "27,28" {
+	if err := upgraded.QueryRow("SELECT group_concat(version) FROM (SELECT version FROM " + sqlite.AdditiveTable + " ORDER BY version)").Scan(&recorded); err != nil || recorded != "27,28,29" {
 		t.Fatal("additive upgrades not recorded", recorded, err)
 	}
 	identity, err := sqlite.SchemaIdentity(context.Background(), upgraded)

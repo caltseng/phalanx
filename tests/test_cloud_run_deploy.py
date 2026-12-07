@@ -370,7 +370,8 @@ class AdditivePlanTest(unittest.TestCase):
         self.assertIn("const AdditiveLedger = true", admin)
         entries = [deploy["MIGRATION_ENTRY"].fullmatch(line.strip()) for line in admin]
         declared = {entry[1] for entry in entries if entry and entry[2] == "true"}
-        self.assertTrue({"migrations/006_dispatch_pauses.sql", "migrations/007_dispatch_pause_resume.sql"} <= declared)
+        self.assertTrue({"migrations/006_dispatch_pauses.sql", "migrations/007_dispatch_pause_resume.sql",
+                         "migrations/008_provider_quotas.sql"} <= declared)
         listed = sorted(entry[1] for entry in entries if entry)
         on_disk = sorted("migrations/" + path.name for path in (root / "server/internal/postgres/migrations").glob("*.sql"))
         self.assertEqual(listed, on_disk)
