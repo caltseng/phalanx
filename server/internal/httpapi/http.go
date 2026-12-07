@@ -26,6 +26,7 @@ type Handler struct {
 	LocalBoard      bool
 	AssetsDirectory string
 	Google          *GoogleSignIn   // nil disables browser Google sign-in
+	GoogleIntake    *GoogleIntake   // nil disables Google access-token intake
 	Operations      context.Context // nil preserves the local unbounded drain
 	Admission       context.Context
 	dispatch        func() // test-only barrier at mutation dispatch, never wire/config input
@@ -182,6 +183,13 @@ func (q *requestState) prepareOperation(w http.ResponseWriter, r *http.Request) 
 		var issues []contract.Issue
 		q.key, issues = requestKey(r)
 		q.pathIssues = append(q.pathIssues, issues...)
+		if q.key == nil && q.route.has(keyRequired) && q.role == "intake" && q.bodyPresent {
+			// GPT Actions cannot send custom headers, so a Google-token caller's key is
+			// derived from its identity, route and body: identical retries replay.
+			body, _ := json.Marshal(q.input)
+			key := "google-intake-" + contract.Digest(q.actor+"\n"+r.Method+" "+r.URL.Path+"\n"+string(body))
+			q.key = &key
+		}
 		if q.key == nil && q.route.has(keyRequired) {
 			q.pathIssues = append(q.pathIssues, contract.Issue{Loc: []any{"header", "Idempotency-Key"}, Msg: "Field required"})
 		}

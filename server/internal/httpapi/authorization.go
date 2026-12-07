@@ -72,6 +72,24 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, q *requestSt
 		q.actor = "google:" + sessionEmail
 	} else {
 		q.role, q.writerID, err = h.authenticate(q.ctx, r, q.route.itemID, q.route.executionID)
+		// Google access tokens are only verified on intake-scope routes, so other routes
+		// never call Google and refuse them as unknown bearers.
+		if err == nil && q.role == "" && h.GoogleIntake != nil && q.route.has(intakeScope) {
+			if token := bearerToken(r); token != "" {
+				email, verifyErr := h.GoogleIntake.verify(q.ctx, token)
+				switch verifyErr {
+				case nil:
+					q.role, q.actor = "intake", "google:"+email
+				case errIntakeUnavailable:
+					w.Header().Set("Retry-After", "5")
+					writeJSON(w, 503, map[string]any{"detail": "Token verification unavailable"})
+					return false
+				case errIntakeRefused:
+					writeJSON(w, 403, map[string]any{"detail": "Account not authorized"})
+					return false
+				}
+			}
+		}
 	}
 	if q.actor == "" {
 		q.actor = q.role
@@ -101,7 +119,12 @@ func (q *requestState) refusal(r *http.Request) string {
 	if q.role == "local" && (origin == localOrigin || origin == browserAndLocalOrigin) && !localBoardOrigin(r) {
 		return "Local dashboard actions require a same-origin request"
 	}
-	if message := q.route.policy.refusal(q.role); message != "" {
+	if q.role == "intake" {
+		// A Google-token caller may only create, read and answer items.
+		if q.route.policy != public && !q.route.has(intakeScope) {
+			return "Intake-only access"
+		}
+	} else if message := q.route.policy.refusal(q.role); message != "" {
 		return message
 	}
 	if q.session && r.Method != "GET" && r.Method != "HEAD" && !strictSameOrigin(r, q.publicOrigin) {

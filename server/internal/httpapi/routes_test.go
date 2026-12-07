@@ -34,15 +34,18 @@ HEAD /docs
 GET /docs/oauth2-redirect
 HEAD /docs/oauth2-redirect
 GET /redoc
-HEAD /redoc`, "owner runner writer local viewer", ""},
+HEAD /redoc
+GET /openapi-chatgpt.json`, "owner runner writer local viewer intake", ""},
+	{`
+GET /v1/owner/inbox
+POST /v1/items
+POST /v1/items/{itemID}/executions/{executionID}/reply`, "owner intake", "Owner token required"},
 	{`
 GET /v1/owner/status
-GET /v1/owner/inbox
 POST /v1/captains/{captainID}/remove
 PUT /v1/issue-scout/settings
 PUT /v1/dispatch/settings
 POST /v1/repositories
-POST /v1/items
 POST /v1/issue-scout/issues/{repositoryID}/{number}/decision
 GET /v1/items/{itemID}/title
 PUT /v1/items/{itemID}/title
@@ -50,7 +53,6 @@ PATCH /v1/items/{itemID}/executions/{executionID}
 POST /v1/items/{itemID}/executions/{executionID}/cancel
 POST /v1/items/{itemID}/executions/{executionID}/close-failure
 POST /v1/items/{itemID}/executions/{executionID}/retry-finalization
-POST /v1/items/{itemID}/executions/{executionID}/reply
 POST /v1/items/{itemID}/executions/{executionID}/rerun`, "owner", "Owner token required"},
 	{`
 GET /v1/runner/status
@@ -105,7 +107,8 @@ GET /v1/items/{itemID}/executions/{executionID}/report
 GET /v1/captains/{captainID}`, "owner runner writer local viewer", ""},
 	{`
 GET /v1/repositories
-GET /v1/items/{itemID}
+GET /v1/items/{itemID}`, "owner runner writer intake", ""},
+	{`
 GET /v1/items/{itemID}/executions
 GET /v1/items/{itemID}/executions/{executionID}/timeline
 GET /v1/items/{itemID}/executions/{executionID}/drafts/{revision}`, "owner runner writer", ""},
@@ -123,7 +126,7 @@ func TestRouteRoleMatrix(t *testing.T) {
 					t.Fatal("route missing")
 				}
 				covered[target.routeSpec] = true
-				for _, role := range strings.Fields("owner runner writer local viewer") {
+				for _, role := range strings.Fields("owner runner writer local viewer intake") {
 					// Local identity is only available to explicitly opted-in routes.
 					if role == "local" && target.policy != public && !target.policy.localAuthority() {
 						continue
@@ -134,6 +137,9 @@ func TestRouteRoleMatrix(t *testing.T) {
 					want := tt.refusal
 					if role == "viewer" {
 						want = "Read-only viewer access"
+					}
+					if role == "intake" {
+						want = "Intake-only access"
 					}
 					if strings.Contains(" "+tt.allowed+" ", " "+role+" ") {
 						want = ""
@@ -160,7 +166,8 @@ GET /operator/ GET /operator/queue GET /operator/history
 GET /operator/items/{itemID} GET /operator/executions/{executionID}
 GET /operator/assets/{asset...} HEAD /operator/assets/{asset...}
 GET /openapi.json HEAD /openapi.json GET /docs HEAD /docs
-GET /docs/oauth2-redirect HEAD /docs/oauth2-redirect GET /redoc HEAD /redoc`)
+GET /docs/oauth2-redirect HEAD /docs/oauth2-redirect GET /redoc HEAD /redoc
+GET /openapi-chatgpt.json`)
 
 func TestOpenAPIListsEveryContractRoute(t *testing.T) {
 	content, err := contractDocumentation.ReadFile("contract-docs/openapi.json")

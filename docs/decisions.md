@@ -51,6 +51,7 @@ Numbers are never reused; history is in Git.
 | 102 | Every `main` push deploys to Cloud Run after CI; see [deployment](deployment.md#automatic-cloud-run-deployment) | Caleb |
 | 103 | The live Captain may file work through owner-authenticated intake; see the [intake prompt](../phalanx/prompts/intake.md) | Caleb |
 | 104 | The named Go transport differences approved on 2026-11-27; see [approved transport differences](#approved-transport-differences) | Caleb |
+| 105 | Phone dispatch uses a ChatGPT GPT Action whose Google access token grants only the intake role (create/read items, list repositories, inbox, owner replies); see [ChatGPT dispatch](chatgpt-dispatch.md) | Caleb |
 
 ## Approved transport differences
 
