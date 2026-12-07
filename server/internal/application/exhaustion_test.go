@@ -22,17 +22,15 @@ func TestProviderExhaustionPausesOnlyItsScopeAndRequeuesOnce(t *testing.T) {
 		{"copilot-app", "codex", "session_error_type:quota"},
 		{"copilot-cli", "codex", "session_error_type:rate_limit"},
 	} {
-		for _, reporter := range []string{"writer", "captain"} {
-			for _, next := range []string{"funded", "resumed"} {
-				t.Run(provider.runtime+"/"+reporter+"/"+next, func(t *testing.T) {
-					exhaustAndRequeue(t, provider.runtime, provider.funded, provider.signal, reporter, next)
-				})
-			}
+		for _, next := range []string{"funded", "resumed"} {
+			t.Run(provider.runtime+"/"+next, func(t *testing.T) {
+				exhaustAndRequeue(t, provider.runtime, provider.funded, provider.signal, next)
+			})
 		}
 	}
 }
 
-func exhaustAndRequeue(t *testing.T, runtime, funded, signal, reporter, next string) {
+func exhaustAndRequeue(t *testing.T, runtime, funded, signal, next string) {
 	ctx := context.Background()
 	app, db := writerStore(t, 3, 2)
 	now := time.Now().UTC().Truncate(time.Microsecond)
@@ -55,21 +53,15 @@ func exhaustAndRequeue(t *testing.T, runtime, funded, signal, reporter, next str
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, writerID, attempt := decodeBinding(t, first)
+	_, writerID, _ := decodeBinding(t, first)
 	note := "committed parser; tests next"
 	if _, err := app.WriterProgress(ctx, writerID, contract.WriterProgress{Note: &note}); err != nil {
 		t.Fatal(err)
 	}
 	resume := now.Add(time.Hour)
 	report := contract.Exhaustion{Signal: signal, Evidence: "provider refused the turn", ResumeAt: exhaustionResume(t, resume)}
-	if reporter == "writer" {
-		_, err = app.WriterResult(ctx, "up", "execution", writerID, contract.WriterResult{ExpectedVersion: "2",
-			AttemptID: attempt, Stage: "development", Outcome: "exhausted", Exhaustion: &report}, nil)
-	} else {
-		_, err = app.WithdrawWriter(ctx, "up", "execution", contract.WriterWithdrawal{CaptainID: "captain",
-			WriterID: writerID, Reason: "native session failed", Stopped: true, Exhaustion: &report})
-	}
-	if err != nil {
+	if _, err := app.WithdrawWriter(ctx, "up", "execution", contract.WriterWithdrawal{CaptainID: "captain",
+		WriterID: writerID, Reason: "native session failed", Stopped: true, Exhaustion: &report}); err != nil {
 		t.Fatal(err)
 	}
 	var status, stage, event, details string
@@ -152,26 +144,32 @@ func TestProviderExhaustionNeverShortensAnIndefinitePause(t *testing.T) {
 }
 
 func TestGenericFailuresAreNotClassifiedAsExhaustion(t *testing.T) {
-	for name, body := range map[string]string{
-		"unknown signal":        `{"expected_version":2,"attempt_id":"a","stage":"development","outcome":"exhausted","exhaustion":{"signal":"http_status:503","evidence":"Service Unavailable"}}`,
-		"missing evidence":      `{"expected_version":2,"attempt_id":"a","stage":"development","outcome":"exhausted"}`,
-		"failure with evidence": `{"expected_version":2,"attempt_id":"a","stage":"development","outcome":"failed","failure_reason":"429","exhaustion":{"signal":"session_error_type:quota","evidence":"quota"}}`,
-		"blank evidence":        `{"expected_version":2,"attempt_id":"a","stage":"development","outcome":"exhausted","exhaustion":{"signal":"session_error_type:quota","evidence":" "}}`,
+	for name, exhaustion := range map[string]string{
+		"unknown signal":   `{"signal":"http_status:503","evidence":"Service Unavailable"}`,
+		"missing evidence": `{"signal":"session_error_type:quota"}`,
+		"blank evidence":   `{"signal":"session_error_type:quota","evidence":" "}`,
+		"not stopped":      `{"signal":"session_error_type:quota","evidence":"quota"}`,
 	} {
-		value, _, err := contract.Decode([]byte(body))
+		stopped := "true"
+		if name == "not stopped" {
+			stopped = "false"
+		}
+		value, _, err := contract.Decode([]byte(`{"captain_id":"c","writer_id":"w","reason":"quota","stopped":` + stopped +
+			`,"exhaustion":` + exhaustion + `}`))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, issues := contract.ValidateWriterResult(value, contract.ObjectKeys(value)); len(issues) == 0 {
+		if _, issues := contract.ValidateWriterWithdrawal(value, contract.ObjectKeys(value)); len(issues) == 0 {
 			t.Fatal(name, "accepted as exhaustion")
 		}
 	}
-	value, _, err := contract.Decode([]byte(`{"captain_id":"c","writer_id":"w","reason":"quota","exhaustion":{"signal":"session_error_type:quota","evidence":"quota"}}`))
+	// Writers cannot self-report exhaustion: their session is still running.
+	value, _, err := contract.Decode([]byte(`{"expected_version":2,"attempt_id":"a","stage":"development","outcome":"exhausted"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, issues := contract.ValidateWriterWithdrawal(value, contract.ObjectKeys(value)); len(issues) == 0 {
-		t.Fatal("exhaustion withdrawal accepted without a stopped session")
+	if _, issues := contract.ValidateWriterResult(value, contract.ObjectKeys(value)); len(issues) == 0 {
+		t.Fatal("a writer result reported exhaustion")
 	}
 
 	ctx := context.Background()

@@ -82,7 +82,7 @@ phx shift withdraw --captain CAPTAIN --item ITEM --execution EXECUTION --writer 
   --exhaustion-evidence "<provider message>" --resume-at 2026-12-08T00:00:00Z
 ```
 
-A writer that observes the signal itself may instead submit `{"outcome": "exhausted", "exhaustion": {"signal": "...", "evidence": "...", "resume_at": "..."}}` for its open attempt and then stop; its binding ends. In one transaction the server:
+Only a stopped-session withdrawal reports exhaustion; a writer never reports its own, because its session would still be running when its binding ended. In one transaction the server:
 
 - requeues the open attempt at the same stage without counting a retry, keeping the stage's evidence and recording the signal and a `checkpoint` (stage, candidate, primary PR, last progress note) in history; committed work stays on the item's branch and worktree;
 - pauses the writer's runtime, scoped to its Captain's `account` when that Captain runs the same runtime, until `resume_at`. Without a reported reset the pause lasts until the owner resumes it. A reset already past adds no pause, and an existing longer or indefinite pause of that scope is kept;

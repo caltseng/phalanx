@@ -298,9 +298,6 @@ func (a *App) WriterResult(ctx context.Context, itemID, executionID, writerID st
 		var err error
 		result, err = replay(tx, "result:"+itemID+":"+executionID, key,
 			map[string]any{"body": request, "writer_id": writerID}, func() (any, error) {
-				if request.Exhaustion != nil {
-					return a.writerExhausted(tx, itemID, executionID, writerID, request)
-				}
 				view, err := a.result(tx, itemID, executionID, writerID, request)
 				if err != nil {
 					return nil, err

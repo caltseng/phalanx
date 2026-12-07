@@ -37,7 +37,6 @@ type WriterResult struct {
 	ReviewedCandidate *string      `json:"reviewed_candidate"`
 	ReviewNotes       *string      `json:"review_notes"`
 	PRURL             *string      `json:"pr_url"`
-	Exhaustion        *Exhaustion  `json:"exhaustion,omitempty"`
 }
 
 // ExhaustionSignals are the provider-emitted codes that prove quota or rate-limit
@@ -46,7 +45,7 @@ type WriterResult struct {
 // errorType. Any other failure, including an unavailable quota read, is not exhaustion.
 var ExhaustionSignals = []string{"codex_error_info:usageLimitExceeded", "session_error_type:quota", "session_error_type:rate_limit"}
 
-// Exhaustion is a writer's or Captain's report that the writer's provider refused
+// Exhaustion is a Captain's report that a stopped writer's provider refused
 // work for quota or rate limits. ResumeAt is the provider's reset time, when known.
 type Exhaustion struct {
 	Signal   string     `json:"signal"`
@@ -145,7 +144,7 @@ func ValidateWriterResult(value any, keys []string) (WriterResult, []Issue) {
 		result.Stage = v.choice(x, location(prefix, "stage"), stages)
 	}
 	if x, ok := v.required(body, "outcome", prefix); ok {
-		result.Outcome = v.choice(x, location(prefix, "outcome"), []string{"succeeded", "changes_required", "needs_input", "failed", "exhausted"})
+		result.Outcome = v.choice(x, location(prefix, "outcome"), []string{"succeeded", "changes_required", "needs_input", "failed"})
 	}
 	if x, ok := body["retry_after_seconds"]; ok && x != nil {
 		at := location(prefix, "retry_after_seconds")
@@ -179,15 +178,8 @@ func ValidateWriterResult(value any, keys []string) (WriterResult, []Issue) {
 		text := v.text(x, location(prefix, "pr_url"), false, 0, 0, pullURL)
 		result.PRURL = &text
 	}
-	if x, ok := body["exhaustion"]; ok && x != nil {
-		result.Exhaustion = v.exhaustion(x, location(prefix, "exhaustion"))
-	}
 	v.extras(keys, []string{"expected_version", "attempt_id", "stage", "outcome", "retry_after_seconds", "wait", "question",
-		"failure_reason", "candidate", "report_markdown", "report_revision", "report_review_notes", "reviewed_candidate", "review_notes", "pr_url",
-		"exhaustion"}, prefix)
-	if len(v.issues) == 0 && (result.Outcome == "exhausted") != (result.Exhaustion != nil) {
-		v.issue("Value error, An exhausted outcome requires provider exhaustion evidence, and only it carries it", prefix)
-	}
+		"failure_reason", "candidate", "report_markdown", "report_revision", "report_review_notes", "reviewed_candidate", "review_notes", "pr_url"}, prefix)
 	if len(v.issues) == 0 && result.AttemptID == nil &&
 		!(result.Stage == "delivery" && result.Outcome == "needs_input" && result.Question != nil) {
 		v.issue("Value error, An attempt is required except for a delivery question", prefix)
