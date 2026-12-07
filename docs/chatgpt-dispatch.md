@@ -57,7 +57,9 @@ supervisor environment.
 ## 3. Add the MCP plugin in ChatGPT
 
 1. In ChatGPT, open **Plugins**, choose **Add**, then **Add custom MCP server**.
-2. Enter a name (for example `Phalanx`) and the server URL `https://<host>/mcp`.
+2. Enter a name (for example `Phalanx`) and the server URL `https://<host>/mcp`. When
+   [Google sign-in](google-sign-in.md) is configured, use its public origin as `<host>`:
+   the metadata below names that origin's `/mcp` as the resource.
 3. Choose **OAuth** authentication and, under its advanced settings, enter the client ID and
    client secret from step 1 manually. Google does not support dynamic client registration.
    ChatGPT discovers the rest from the server:
