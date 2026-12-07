@@ -306,6 +306,77 @@ class PlanTest(unittest.TestCase):
                                                  str(build), "--candidate", self.commits["code"]]), 1)
 
 
+class AdditivePlanTest(unittest.TestCase):
+    """The pipeline may ship declared additive migrations past a tolerant serving build."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.directory = tempfile.TemporaryDirectory()
+        cls.repo = Path(cls.directory.name)
+        git(cls.repo, "init", "-q")
+        git(cls.repo, "config", "user.email", "test@example.com")
+        git(cls.repo, "config", "user.name", "Test")
+        git(cls.repo, "config", "commit.gpgsign", "false")
+        for source in [root / "server/internal/postgres/admin.go", root / "server/internal/sqlite/store.go",
+                       *sorted((root / "server/internal/postgres/migrations").glob("*.sql"))]:
+            target = cls.repo / source.relative_to(root)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(source.read_bytes())
+        cls.admin = cls.repo / "server/internal/postgres/admin.go"
+        original = cls.admin.read_text(encoding="utf-8")
+        cls.admin.write_text(original.replace("const AdditiveLedger = true\n", ""), encoding="utf-8")
+        cls.commits = {"intolerant": cls.commit("intolerant")}
+        cls.admin.write_text(original, encoding="utf-8")
+        cls.commits["tolerant"] = cls.commit("tolerant")
+        last = [line for line in original.splitlines() if deploy["MIGRATION_ENTRY"].fullmatch(line.strip())][-1]
+        number = int(re.search(r"/(\d{3})_", last)[1]) + 1
+        name = f"{number:03d}_future.sql"
+        (cls.repo / "server/internal/postgres/migrations" / name).write_text("CREATE TABLE future(id int);\n")
+        for kind in ("true", "false"):
+            cls.admin.write_text(original.replace(last, f'{last}\n\t{{"migrations/{name}", {kind}}},'),
+                                 encoding="utf-8")
+            cls.commits[kind] = cls.commit(kind)
+        first = sorted((cls.repo / "server/internal/postgres/migrations").glob("*.sql"))[0]
+        first.write_text(first.read_text(encoding="utf-8") + "-- rewritten\n", encoding="utf-8")
+        cls.admin.write_text(original.replace(last, f'{last}\n\t{{"migrations/{name}", true}},'), encoding="utf-8")
+        cls.commits["rewritten"] = cls.commit("rewritten")
+
+    @classmethod
+    def commit(cls, message):
+        git(cls.repo, "add", "-A")
+        git(cls.repo, "commit", "-q", "--allow-empty", "-m", message)
+        return git(cls.repo, "rev-parse", "HEAD")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.directory.cleanup()
+
+    def plan(self, deployed, candidate):
+        return deploy["plan"](str(self.repo), self.commits[deployed], self.commits[candidate])
+
+    def test_deploys_declared_additive_migrations_past_a_tolerant_serving_build(self):
+        action, reason = self.plan("tolerant", "true")
+        self.assertEqual(action, "deploy")
+        self.assertIn("_future.sql must already be applied", reason)
+
+    def test_refuses_intolerant_serving_undeclared_or_rewritten_migrations(self):
+        for deployed, candidate in (("intolerant", "true"), ("tolerant", "false"), ("tolerant", "rewritten")):
+            with self.subTest(deployed=deployed, candidate=candidate), \
+                    self.assertRaisesRegex(Refusal, "different PostgreSQL schema"):
+                self.plan(deployed, candidate)
+
+    def test_real_admin_declares_dispatch_pause_migrations_additive(self):
+        admin = (root / "server/internal/postgres/admin.go").read_text(encoding="utf-8").splitlines()
+        self.assertIn("const AdditiveLedger = true", admin)
+        entries = [deploy["MIGRATION_ENTRY"].fullmatch(line.strip()) for line in admin]
+        declared = {entry[1] for entry in entries if entry and entry[2] == "true"}
+        self.assertTrue({"migrations/006_dispatch_pauses.sql", "migrations/007_dispatch_pause_resume.sql",
+                         "migrations/008_provider_quotas.sql"} <= declared)
+        listed = sorted(entry[1] for entry in entries if entry)
+        on_disk = sorted("migrations/" + path.name for path in (root / "server/internal/postgres/migrations").glob("*.sql"))
+        self.assertEqual(listed, on_disk)
+
+
 class ProbeTest(unittest.TestCase):
     def serve(self, routes):
         class Handler(BaseHTTPRequestHandler):

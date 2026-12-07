@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/caltseng/phalanx/server/internal/storage"
 	"github.com/caltseng/phalanx/server/internal/testdb"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -266,6 +267,117 @@ func TestPostgresRefusalsAndLedger(t *testing.T) {
 	exec(t, db, "UPDATE phalanx.schema_migrations SET version=99 WHERE version=(SELECT max(version) FROM phalanx.schema_migrations)")
 	if _, err := Admin(context.Background(), db, "version"); err == nil || !strings.Contains(err.Error(), "unknown") {
 		t.Fatalf("unknown version not refused: %v", err)
+	}
+}
+
+func TestAdditiveLedgerKeepsEarlierBuildsServing(t *testing.T) {
+	ctx := context.Background()
+	db, dsn := fixture(t)
+	initialize(t, db)
+	set, err := migrationSet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	prior := len(set)
+	for prior > 0 && set[prior-1].additive {
+		prior--
+	}
+	if prior > len(set)-2 {
+		t.Fatal("migrations 006-008 must stay declared additive")
+	}
+	open := func(known []migration) *Store {
+		t.Helper()
+		store, err := Open(ctx, dsn, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { store.Close() })
+		store.set = known
+		return store
+	}
+	earlier, current := open(set[:prior]), open(set)
+	serves := func(store *Store) error {
+		if err := store.Health(ctx); err != nil {
+			return err
+		}
+		return store.Write(ctx, func(storage.Tx) error { return nil })
+	}
+	if err := serves(earlier); err != nil {
+		t.Fatal("prior-schema build refused declared additive migrations", err)
+	}
+	if version, err := inspect(ctx, db, set[:prior]); err != nil || !version.Compatible ||
+		version.Version != len(set) || version.Ahead != len(set)-prior {
+		t.Fatalf("earlier build ledger view: %+v %v", version, err)
+	}
+	refused := func(name string) {
+		t.Helper()
+		if err := serves(earlier); err == nil || !strings.Contains(err.Error(), "unknown version or a gap") {
+			t.Fatalf("%s: earlier build served: %v", name, err)
+		}
+		if err := serves(current); err != nil {
+			t.Fatalf("%s: current build refused its own ledger: %v", name, err)
+		}
+	}
+
+	exec(t, db, "UPDATE phalanx.schema_migrations SET additive=false WHERE version=$1", len(set))
+	refused("undeclared newer migration")
+	exec(t, db, "UPDATE phalanx.schema_migrations SET additive=true WHERE version=$1", len(set))
+
+	exec(t, db, "DELETE FROM phalanx.schema_migrations WHERE version=$1", prior+1)
+	if err := serves(earlier); err == nil || !strings.Contains(err.Error(), "unknown version or a gap") {
+		t.Fatal("gapped ledger served", err)
+	}
+	exec(t, db, "INSERT INTO phalanx.schema_migrations(version,name,checksum,additive) VALUES ($1,$2,$3,true)",
+		set[prior].version, set[prior].name, set[prior].checksum)
+
+	exec(t, db, "ALTER TABLE phalanx.schema_migrations DROP COLUMN additive")
+	refused("ledger predating declarations")
+	if _, err := Admin(ctx, db, "migrate"); err != nil {
+		t.Fatal(err)
+	}
+	if err := serves(earlier); err != nil {
+		t.Fatal("migrate did not record released additive declarations", err)
+	}
+
+	future := len(set) + 1
+	exec(t, db, "INSERT INTO phalanx.schema_migrations(version,name,checksum,additive) VALUES ($1,'migrations/future.sql',repeat('a',64),true)", future)
+	for _, command := range []string{"version", "migrate"} {
+		if version, err := Admin(ctx, db, command); err != nil || !version.Compatible || version.Version != future || version.Ahead != 1 {
+			t.Fatalf("%s with a newer additive ledger: %+v %v", command, version, err)
+		}
+	}
+	if err := serves(current); err != nil {
+		t.Fatal("current build refused a newer additive ledger", err)
+	}
+	exec(t, db, "UPDATE phalanx.schema_migrations SET additive=false WHERE version=$1", future)
+	if err := serves(current); err == nil || !strings.Contains(err.Error(), "unknown version or a gap") {
+		t.Fatal("destructive newer migration served", err)
+	}
+	if _, err := Admin(ctx, db, "migrate"); err == nil {
+		t.Fatal("migrate accepted a destructive newer ledger")
+	}
+}
+
+func TestMigrateGrantsRuntimeRoleAsSuperuserAdmin(t *testing.T) {
+	db, _ := fixture(t)
+	initialize(t, db)
+	runtime := fmt.Sprintf("phx_additive_runtime_%d", time.Now().UnixNano())
+	exec(t, db, `CREATE ROLE "`+runtime+`" NOLOGIN`)
+	t.Cleanup(func() {
+		exec(t, db, `DROP OWNED BY "`+runtime+`"`)
+		exec(t, db, `DROP ROLE "`+runtime+`"`)
+	})
+	exec(t, db, `GRANT INSERT ON phalanx.executions TO "`+runtime+`"`)
+	if _, err := Admin(context.Background(), db, "migrate"); err == nil {
+		t.Fatal("migrate committed while a runtime role lacked grants")
+	}
+	if _, err := Admin(context.Background(), db, "migrate", runtime); err != nil {
+		t.Fatal(err)
+	}
+	var granted bool
+	if err := db.QueryRow(`SELECT has_table_privilege($1, 'phalanx.dispatch_pauses', 'UPDATE')
+		AND NOT has_table_privilege($1, 'phalanx.schema_migrations', 'INSERT')`, runtime).Scan(&granted); err != nil || !granted {
+		t.Fatal("runtime grants not exactly reapplied", err)
 	}
 }
 
@@ -760,21 +872,27 @@ func TestPostgresRoles(t *testing.T) {
 	}
 	admin := openAs(owner)
 	initialize(t, admin)
-	for _, statement := range []string{
-		`GRANT USAGE ON SCHEMA phalanx TO "` + runtime + `"`,
-		`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA phalanx TO "` + runtime + `"`,
-		`REVOKE INSERT, UPDATE, DELETE ON phalanx.schema_migrations FROM "` + runtime + `"`,
-		`REVOKE INSERT, UPDATE, DELETE ON phalanx.import_receipt FROM "` + runtime + `"`,
-		`REVOKE INSERT, UPDATE, DELETE ON phalanx.retained_execution_affinity, phalanx.retained_dispatch_aging FROM "` + runtime + `"`,
-		`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA phalanx TO "` + runtime + `"`,
-		`GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA phalanx TO "` + runtime + `"`,
-	} {
+	for _, statement := range RuntimeGrants(runtime) {
 		exec(t, admin, statement)
 	}
 	app := openAs(runtime)
 	seedExecution(t, app)
 	if _, err := Admin(context.Background(), app, "version"); err != nil {
 		t.Fatal("runtime cannot check schema compatibility", err)
+	}
+	// A schema change that adds an object must leave the runtime able to use it.
+	exec(t, admin, "CREATE TABLE phalanx.added_by_migration(id integer)")
+	if _, err := Admin(context.Background(), admin, "migrate"); err == nil || !strings.Contains(err.Error(), "PHALANX_POSTGRES_RUNTIME_ROLE") {
+		t.Fatal("migrate left the runtime without grants on a new table", err)
+	}
+	if _, err := Admin(context.Background(), admin, "migrate", owner); err == nil {
+		t.Fatal("admin owner accepted as the runtime role")
+	}
+	if _, err := Admin(context.Background(), admin, "migrate", runtime); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.Exec("INSERT INTO phalanx.added_by_migration VALUES (1)"); err != nil {
+		t.Fatal("runtime grants not reapplied", Diagnostic("runtime insert", err))
 	}
 	for _, statement := range []string{
 		"CREATE TABLE phalanx.forbidden(id integer)", "DELETE FROM phalanx.schema_migrations", "DELETE FROM phalanx.import_receipt",

@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -82,6 +84,49 @@ func TestAdminUpgradesSchema26UnderTheServiceLock(t *testing.T) {
 	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
+	}
+	upgraded, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upgraded.Close()
+	var recorded string
+	if err := upgraded.QueryRow("SELECT group_concat(version) FROM (SELECT version FROM " + sqlite.AdditiveTable + " ORDER BY version)").Scan(&recorded); err != nil || recorded != "27,28,29" {
+		t.Fatal("additive upgrades not recorded", recorded, err)
+	}
+	identity, err := sqlite.SchemaIdentity(context.Background(), upgraded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, freshDB := testdb.NewFromSchema(t, sqlite.Schema())
+	if want, err := sqlite.SchemaIdentity(context.Background(), freshDB); err != nil || identity != want {
+		t.Fatal("additive upgrade records changed the schema identity", err)
+	}
+	// A build of schema N keeps serving a store whose newer versions are all
+	// recorded additive upgrades, and still refuses undeclared or gapped ones.
+	ahead := sqlite.SchemaVersion + 1
+	for _, step := range []struct {
+		sql   string
+		serve bool
+	}{
+		{fmt.Sprintf("PRAGMA user_version=%d", ahead), false},
+		{fmt.Sprintf("INSERT INTO %s VALUES (%d)", sqlite.AdditiveTable, ahead), true},
+		{fmt.Sprintf("PRAGMA user_version=%d", ahead+1), false},
+		{fmt.Sprintf("INSERT INTO %s VALUES (%d)", sqlite.AdditiveTable, ahead+1), true},
+		{fmt.Sprintf("DELETE FROM %s WHERE version=%d", sqlite.AdditiveTable, ahead), false},
+	} {
+		if _, err := upgraded.Exec(step.sql); err != nil {
+			t.Fatal(err)
+		}
+		store, err := sqlite.Open(path)
+		if (err == nil) != step.serve {
+			t.Fatal("additive store acceptance after", step.sql, err)
+		}
+		if err == nil {
+			if err := store.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	if err := runAdmin([]string{"upgrade"}, adminEnv(map[string]string{"PHALANX_DB": path + ".missing"}), &output); err == nil {
 		t.Fatal("upgrade created a missing store")

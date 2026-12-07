@@ -27,6 +27,11 @@ const SchemaLockKey int64 = 0x50484c5800000001
 
 const SchemaVersion = 8
 
+// AdditiveLedger marks a build whose runtime keeps serving a ledger extended by
+// newer migrations that are recorded as additive. The deploy planner
+// (scripts/cloud_run_deploy.py) reads this exact line from the serving commit.
+const AdditiveLedger = true
+
 //go:embed migrations/*.sql
 var migrations embed.FS
 
@@ -35,17 +40,37 @@ type migration struct {
 	name     string
 	sql      string
 	checksum string
+	additive bool
+}
+
+// migrationFiles lists every migration in version order. Declare a migration
+// additive only when every earlier build's queries keep working after it: it may
+// add tables, indexes, triggers and nullable or defaulted columns, and must not
+// drop, rename, retype, constrain or rewrite anything an earlier build uses. A
+// declaration is fixed once released. Keep one entry per line for the planner.
+var migrationFiles = []struct {
+	name     string
+	additive bool
+}{
+	{"migrations/001_schema26.sql", false},
+	{"migrations/002_query_helpers.sql", false},
+	{"migrations/003_import_receipt.sql", false},
+	{"migrations/004_json_text.sql", false},
+	{"migrations/005_retained_sqlite26.sql", false},
+	{"migrations/006_dispatch_pauses.sql", true},
+	{"migrations/007_dispatch_pause_resume.sql", true},
+	{"migrations/008_provider_quotas.sql", true},
 }
 
 func migrationSet() ([]migration, error) {
 	var result []migration
-	for index, name := range []string{"migrations/001_schema26.sql", "migrations/002_query_helpers.sql", "migrations/003_import_receipt.sql", "migrations/004_json_text.sql", "migrations/005_retained_sqlite26.sql", "migrations/006_dispatch_pauses.sql", "migrations/007_dispatch_pause_resume.sql", "migrations/008_provider_quotas.sql"} {
-		body, err := migrations.ReadFile(name)
+	for index, file := range migrationFiles {
+		body, err := migrations.ReadFile(file.name)
 		if err != nil {
 			return nil, errors.New("cannot read embedded PostgreSQL migration")
 		}
 		sum := sha256.Sum256(body)
-		result = append(result, migration{index + 1, name, string(body), hex.EncodeToString(sum[:])})
+		result = append(result, migration{index + 1, file.name, string(body), hex.EncodeToString(sum[:]), file.additive})
 	}
 	return result, nil
 }
@@ -154,6 +179,8 @@ type Version struct {
 	Backend    string `json:"backend"`
 	Version    int    `json:"version"`
 	Compatible bool   `json:"compatible"`
+	// Ahead counts newer additive versions this binary serves but did not apply.
+	Ahead int `json:"additive_ahead"`
 	// SQLite is set by the admin command; the runtime store does not link SQLite.
 	SQLite int `json:"logical_sqlite_schema"`
 }
@@ -202,8 +229,10 @@ func inspect(ctx context.Context, tx Queryer, set []migration) (Version, error) 
 	result := Version{Backend: "postgres"}
 	// One round trip reads the recovery fence beside the ledger; a missing
 	// ledger fails with undefined_table and an empty one is refused below.
-	rows, err := tx.QueryContext(ctx, `SELECT to_regclass('public.phalanx_restore_fence') IS NOT NULL, version, name, checksum
-		FROM phalanx.schema_migrations ORDER BY version`)
+	// to_jsonb reads the additive flag without failing on ledgers that predate it.
+	rows, err := tx.QueryContext(ctx, `SELECT to_regclass('public.phalanx_restore_fence') IS NOT NULL, version, name, checksum,
+		COALESCE((to_jsonb(m)->>'additive')::boolean, false)
+		FROM phalanx.schema_migrations m ORDER BY version`)
 	if err != nil {
 		var pgerr *pgconn.PgError
 		if errors.As(err, &pgerr) && pgerr.Code == "42P01" {
@@ -214,19 +243,19 @@ func inspect(ctx context.Context, tx Queryer, set []migration) (Version, error) 
 	defer rows.Close()
 	index := 0
 	for rows.Next() {
-		var fenced bool
+		var fenced, additive bool
 		var version int
 		var name, checksum string
-		if err := rows.Scan(&fenced, &version, &name, &checksum); err != nil {
+		if err := rows.Scan(&fenced, &version, &name, &checksum, &additive); err != nil {
 			return result, Diagnostic("decode PostgreSQL migration ledger", err)
 		}
 		if fenced {
 			return result, errors.New("PostgreSQL restore is incomplete or unverified; runtime fenced; restore again into a new empty database")
 		}
-		if index >= len(set) || version != set[index].version {
+		if version != index+1 || (index >= len(set) && !additive) {
 			return result, errors.New("PostgreSQL migration ledger contains an unknown version or a gap")
 		}
-		if name != set[index].name || checksum != set[index].checksum {
+		if index < len(set) && (name != set[index].name || checksum != set[index].checksum) {
 			return result, errors.New("PostgreSQL migration checksum drift; restore the matching binary or investigate offline")
 		}
 		result.Version = version
@@ -238,13 +267,16 @@ func inspect(ctx context.Context, tx Queryer, set []migration) (Version, error) 
 	if index == 0 {
 		return result, errors.New("PostgreSQL migration ledger is partial")
 	}
-	result.Compatible = index == len(set)
+	// Newer versions recorded as additive keep this build's queries valid.
+	result.Compatible = index >= len(set)
+	result.Ahead = index - min(index, len(set))
 	return result, nil
 }
 
 // Admin runs exactly one explicit, transactional schema operation. No caller
 // from HTTP startup, health or ordinary clients invokes this function.
-func Admin(ctx context.Context, db *sql.DB, command string) (result Version, returned error) {
+// runtimeRoles, if any, receive the documented runtime grants after initialize or migrate.
+func Admin(ctx context.Context, db *sql.DB, command string, runtimeRoles ...string) (result Version, returned error) {
 	if command != "initialize" && command != "migrate" && command != "version" {
 		return result, errors.New("expected initialize, migrate or version")
 	}
@@ -257,7 +289,7 @@ func Admin(ctx context.Context, db *sql.DB, command string) (result Version, ret
 			returned = errors.Join(returned, Diagnostic("rollback PostgreSQL administration", err))
 		}
 	}()
-	result, err = Administer(ctx, tx, command)
+	result, err = Administer(ctx, tx, command, runtimeRoles...)
 	if err != nil {
 		return result, err
 	}
@@ -267,7 +299,7 @@ func Admin(ctx context.Context, db *sql.DB, command string) (result Version, ret
 	return result, nil
 }
 
-func Administer(ctx context.Context, tx *sql.Tx, command string) (result Version, returned error) {
+func Administer(ctx context.Context, tx *sql.Tx, command string, runtimeRoles ...string) (result Version, returned error) {
 	set, err := migrationSet()
 	if err != nil {
 		return result, err
@@ -309,6 +341,19 @@ func Administer(ctx context.Context, tx *sql.Tx, command string) (result Version
 		return result, err
 	}
 	if command == "migrate" || command == "initialize" {
+		// Record each version's additive declaration so earlier builds can keep serving.
+		if _, err := tx.ExecContext(ctx, "ALTER TABLE phalanx.schema_migrations ADD COLUMN IF NOT EXISTS additive boolean NOT NULL DEFAULT false"); err != nil {
+			return result, Diagnostic("extend PostgreSQL migration ledger", err)
+		}
+		for _, known := range set {
+			if known.version > result.Version {
+				break
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE phalanx.schema_migrations SET additive=$2 WHERE version=$1 AND additive<>$2",
+				known.version, known.additive); err != nil {
+				return result, Diagnostic("record PostgreSQL migration compatibility", err)
+			}
+		}
 		for _, next := range set {
 			if next.version <= result.Version {
 				continue
@@ -316,8 +361,8 @@ func Administer(ctx context.Context, tx *sql.Tx, command string) (result Version
 			if _, err := tx.ExecContext(ctx, next.sql); err != nil {
 				return result, Diagnostic("apply PostgreSQL migration", err)
 			}
-			if _, err := tx.ExecContext(ctx, "INSERT INTO phalanx.schema_migrations(version,name,checksum) VALUES ($1,$2,$3)",
-				next.version, next.name, next.checksum); err != nil {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO phalanx.schema_migrations(version,name,checksum,additive) VALUES ($1,$2,$3,$4)",
+				next.version, next.name, next.checksum, next.additive); err != nil {
 				return result, Diagnostic("record PostgreSQL migration", err)
 			}
 		}
@@ -325,8 +370,80 @@ func Administer(ctx context.Context, tx *sql.Tx, command string) (result Version
 		if err != nil {
 			return result, err
 		}
+		for _, role := range runtimeRoles {
+			if err := grantRuntime(ctx, tx, role); err != nil {
+				return result, err
+			}
+		}
+		if err := requireRuntimeGrants(ctx, tx); err != nil {
+			return result, err
+		}
 	}
 	return result, nil
+}
+
+// runtimeReadOnly are the tables the runtime role may read but never write.
+var runtimeReadOnly = []string{"schema_migrations", "import_receipt", "retained_execution_affinity", "retained_dispatch_aging"}
+
+// RuntimeGrants returns the documented least-privilege grants for a runtime role.
+func RuntimeGrants(role string) []string {
+	quoted := pgx.Identifier{role}.Sanitize()
+	readOnly := []string{}
+	for _, table := range runtimeReadOnly {
+		readOnly = append(readOnly, "phalanx."+table)
+	}
+	return []string{
+		"GRANT USAGE ON SCHEMA phalanx TO " + quoted,
+		"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA phalanx TO " + quoted,
+		"REVOKE INSERT, UPDATE, DELETE ON " + strings.Join(readOnly, ", ") + " FROM " + quoted,
+		"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA phalanx TO " + quoted,
+		"GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA phalanx TO " + quoted,
+	}
+}
+
+func grantRuntime(ctx context.Context, tx *sql.Tx, role string) error {
+	var separate bool
+	if err := tx.QueryRowContext(ctx, `SELECT NOT r.rolsuper AND NOT pg_has_role(r.oid, current_user, 'MEMBER')
+		FROM pg_roles r WHERE r.rolname=$1`, role).Scan(&separate); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return errors.New("PHALANX_POSTGRES_RUNTIME_ROLE names no existing role")
+		}
+		return Diagnostic("inspect PostgreSQL runtime role", err)
+	}
+	if !separate {
+		return errors.New("PHALANX_POSTGRES_RUNTIME_ROLE must be a separate non-superuser role, not the admin owner")
+	}
+	for _, statement := range RuntimeGrants(role) {
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
+			return Diagnostic("grant PostgreSQL runtime privileges", err)
+		}
+	}
+	return nil
+}
+
+// requireRuntimeGrants refuses a schema change that would leave any separate role
+// already writing Phalanx state without the documented grants on every object.
+func requireRuntimeGrants(ctx context.Context, tx *sql.Tx) error {
+	var missing int
+	// CASE keeps each privilege function off other relation kinds, such as TOAST tables.
+	if err := tx.QueryRowContext(ctx, `WITH owner AS (SELECT relowner FROM pg_class WHERE oid='phalanx.executions'::regclass),
+		runtime AS (SELECT r.oid FROM pg_roles r, owner WHERE NOT r.rolsuper AND r.rolname !~ '^pg_'
+			AND has_table_privilege(r.oid, 'phalanx.executions', 'INSERT') AND NOT pg_has_role(r.oid, owner.relowner, 'USAGE'))
+		SELECT count(*) FROM runtime WHERE NOT has_schema_privilege(runtime.oid, 'phalanx', 'USAGE')
+			OR EXISTS (SELECT FROM pg_class c WHERE c.relnamespace='phalanx'::regnamespace
+				AND CASE WHEN c.relkind IN ('r','p') THEN NOT (has_table_privilege(runtime.oid, c.oid, 'SELECT') AND (c.relname = ANY($1) OR
+					(has_table_privilege(runtime.oid, c.oid, 'INSERT') AND has_table_privilege(runtime.oid, c.oid, 'UPDATE')
+					AND has_table_privilege(runtime.oid, c.oid, 'DELETE'))))
+				WHEN c.relkind='S' THEN NOT has_sequence_privilege(runtime.oid, c.oid, 'USAGE') ELSE false END)
+			OR EXISTS (SELECT FROM pg_proc p WHERE p.pronamespace='phalanx'::regnamespace
+				AND NOT has_function_privilege(runtime.oid, p.oid, 'EXECUTE'))`, runtimeReadOnly).Scan(&missing); err != nil {
+		return Diagnostic("verify PostgreSQL runtime privileges", err)
+	}
+	if missing > 0 {
+		return fmt.Errorf("schema change refused: %d runtime role(s) would lack the documented grants on Phalanx objects; "+
+			"set PHALANX_POSTGRES_RUNTIME_ROLE to reapply them in the same transaction", missing)
+	}
+	return nil
 }
 
 func RequireEmpty(ctx context.Context, tx Queryer) error {

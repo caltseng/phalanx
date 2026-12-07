@@ -37,14 +37,56 @@ drops, adopts or repairs an existing one.
 
 ## Migrations
 
-`schema_migrations` records each applied version with its file name and SHA-256.
-Gaps, unknown versions and checksum drift fail visibly; `migrate` applies only
-newer embedded versions in one transaction. Never edit a released migration:
-append a new file and its entry in `migrationSet` (`admin.go`). Startup never
-migrates, so run `migrate` before opening an older database. A missing COMMIT
-acknowledgement is unknown; inspect `version` with the same binary before
-retrying. There is no down-migration: roll back to a binary compatible with the
-current ledger or restore a verified backup into a new database.
+`schema_migrations` records each applied version with its file name, SHA-256 and
+whether it is declared additive. Gaps, unknown versions and checksum drift fail
+visibly; `migrate` applies only newer embedded versions in one transaction and
+records released declarations on older rows. Never edit a released migration or
+its declaration: append a new file and its entry in `migrationFiles` (`admin.go`).
+A build keeps serving a ledger whose newer versions are all recorded additive and
+refuses undeclared ones; see [additive migrations](#additive-migrations).
+Startup never migrates, so run `migrate` before opening an older database. A
+missing COMMIT acknowledgement is unknown; inspect `version` with the same binary
+before retrying. There is no down-migration: roll back to a binary compatible with
+the current ledger or restore a verified backup into a new database.
+
+### Additive migrations
+
+A migration is **additive** when every earlier build's queries keep working after it:
+it adds tables, indexes, triggers, or nullable or defaulted columns, and drops,
+renames, retypes, constrains or rewrites nothing. Its author declares it in
+`migrationFiles`, one entry per line; reviewers check the declaration against the SQL.
+Migrations 006, 007 and 008 are additive. SQLite declares additive `upgradeSteps`
+(`server/internal/sqlite/admin.go`) and `upgrade` records them in `additive_upgrades`,
+which the schema identity ignores.
+
+- A build with `const AdditiveLedger = true` serves a ledger whose newer versions are all
+  recorded additive and refuses unknown, undeclared, gapped or drifted ones; `version`
+  reports them as `additive_ahead`. Earlier builds, including `5df2936`, refuse any newer
+  version.
+- The [deploy pipeline](../../../docs/deployment.md#automatic-cloud-run-deployment) plans a
+  deploy when the serving commit is tolerant and the candidate only appends declared
+  additive migrations. The candidate cannot start or pass `/health` until the database
+  holds them, so the run fails before traffic moves if nobody has migrated; rerun it
+  afterwards. The previous revision keeps serving, so the traffic restore is a compatible
+  rollback.
+- Migrate first, then deploy, with the reviewed admin binary of the pinned candidate,
+  as the admin owner, with `PHALANX_POSTGRES_RUNTIME_ROLE` set (see
+  [roles and grants](#roles-and-grants)). Retry if it reports the schema in use.
+
+**First rollout of 006-008.** Production serves `5df2936`, which refuses a newer
+ledger, so a tolerant build must serve before migrating:
+
+1. Through the [operator upgrade procedure](../../../docs/deployment.md#standing-authority-for-compatible-upgrades),
+   deploy a serving-line backport: `5df2936` plus only the ledger tolerance
+   (`AdditiveLedger`, the `migrationFiles` list with 001-005 undeclared, and the tolerant
+   `inspect`). Keep its commit on a branch or tag so the pipeline can read it. It needs
+   no migration, and `5df2936` stays its compatible rollback.
+2. Rehearse on a disposable copy: the backport serves the schema-5 copy, `migrate` with
+   the pinned main admin binary succeeds, then both the backport and the candidate serve
+   the migrated copy.
+3. Back up and `migrate` production. The backport keeps serving and is the rollback.
+4. Rerun the pipeline for the `main` head. Later additive migrations follow
+   the same migrate-then-deploy order with the previous main revision as rollback.
 
 ## Roles and grants
 
@@ -63,8 +105,11 @@ GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA phalanx TO runtime_role;
 ```
 
 Do not grant CREATE, TRUNCATE, REFERENCES, TRIGGER, ledger writes or owner
-membership, and do not use default privileges. Reapply these grants when a
-migration adds objects. CONNECT and other database-level grants stay with the
+membership, and do not use default privileges. `initialize` and `migrate` apply
+exactly these grants (`RuntimeGrants`) in their transaction to the separate role
+named by `PHALANX_POSTGRES_RUNTIME_ROLE`, and refuse to commit while any separate
+non-superuser role holding INSERT on `phalanx.executions` lacks them on any
+object. Set it whenever a migration adds objects. CONNECT and other database-level grants stay with the
 database owner. No role or credential provisioning command is included.
 
 ### Read-only backup role
