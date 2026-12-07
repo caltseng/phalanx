@@ -85,11 +85,6 @@ func Upgrade27() string {
 	return upgrade27
 }
 
-// Upgrade28 returns the reviewed schema 27 to 28 conversion statements.
-func Upgrade28() string {
-	return upgrade28
-}
-
 var errUnsupported = errors.New("Unsupported Phalanx database identity or schema version; existing stores require explicit offline conversion")
 
 // Initialize creates the canonical schema and its singleton rows on an empty
