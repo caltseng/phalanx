@@ -23,6 +23,8 @@ are hints to verify against current API, GitHub and native state, never another 
    the credential in its Git directory and registers an intent through the API. Expected
    versions, one open writer per execution, dispatch pause and persisted Building/Total
    limits are checked atomically. Intents/waits consume Total; replacement adds no extra slot.
+   A per-worktree file lock serializes staging, registration and credential promotion, so a
+   concurrent Captain's refused launch cannot overwrite the accepted writer's credential.
 2. `shift launch` returns a task-first name (at most 40 characters, suffix `[phx]`), item/writer
    IDs, full nonce and kickoff. Names redact recognized credentials/URLs and normalize
    whitespace; identical goals may share names. Identity is the registered session ID/full
