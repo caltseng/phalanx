@@ -173,7 +173,39 @@ func (tx *Tx) DispatchSettings() (storage.DispatchSettings, error) {
 		WHERE w.ended_at IS NULL AND EXISTS (SELECT 1 FROM executions e WHERE e.id=w.execution_id
 		AND e.status NOT IN `+tx.terminalStatuses()+`)`).Scan(&result.ActiveWriters, &result.BuildingWriters)
 	result.DeliveringWriters = result.ActiveWriters - result.BuildingWriters
+	if err != nil {
+		return result, err
+	}
+	result.PausedScopes, err = tx.dispatchPauses()
 	return result, err
+}
+
+func (tx *Tx) dispatchPauses() ([]storage.DispatchPause, error) {
+	rows, err := tx.conn.QueryContext(tx.ctx, "SELECT runtime,account,reason,paused_at FROM dispatch_pauses ORDER BY runtime,account")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []storage.DispatchPause{}
+	for rows.Next() {
+		var row storage.DispatchPause
+		if err := rows.Scan(&row.Runtime, &row.Account, &row.Reason, &row.PausedAt); err != nil {
+			return nil, err
+		}
+		result = append(result, row)
+	}
+	return result, rows.Err()
+}
+
+func (tx *Tx) PauseDispatchScope(runtime, account, reason, now string) error {
+	_, err := tx.conn.ExecContext(tx.ctx, `INSERT INTO dispatch_pauses (runtime,account,reason,paused_at) VALUES (?,?,?,?)
+		ON CONFLICT(runtime,account) DO UPDATE SET reason=excluded.reason`, runtime, account, reason, now)
+	return err
+}
+
+func (tx *Tx) ResumeDispatchScope(runtime, account string) error {
+	_, err := tx.conn.ExecContext(tx.ctx, "DELETE FROM dispatch_pauses WHERE runtime=? AND account=?", runtime, account)
+	return err
 }
 
 func (tx *Tx) FirstRework(nowMS int64) (*string, error) {

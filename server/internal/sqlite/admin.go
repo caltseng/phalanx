@@ -17,10 +17,21 @@ var schema string
 //go:embed seed.sql
 var seed string
 
-// Schema returns the canonical schema26 DDL, including its identity pragmas,
+//go:embed upgrade27.sql
+var upgrade27 string
+
+// PreviousSchemaVersion is the only store version Upgrade converts.
+const PreviousSchemaVersion = 26
+
+// Schema returns the canonical current DDL, including its identity pragmas,
 // without the singleton rows Initialize also creates.
 func Schema() string {
 	return schema
+}
+
+// Upgrade27 returns the reviewed schema 26 to 27 conversion statements.
+func Upgrade27() string {
+	return upgrade27
 }
 
 var errUnsupported = errors.New("Unsupported Phalanx database identity or schema version; existing stores require explicit offline conversion")
@@ -88,6 +99,60 @@ func Initialize(path string) (result error) {
 	}
 	committed = true
 	return nil
+}
+
+// Upgrade converts an existing schema 26 store to the current schema in one
+// transaction. It requires the caller to hold the store's ownership lock, leaves
+// a current store unchanged and refuses any other identity or version.
+func Upgrade(path string) (changed bool, result error) {
+	db, err := pool(path, "rw", 1)
+	if err != nil {
+		return false, err
+	}
+	defer func() { result = errors.Join(result, db.Close()) }()
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return false, err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, err := conn.ExecContext(ctx, "ROLLBACK")
+			result = errors.Join(result, err)
+		}
+	}()
+	var appID, version int
+	var journal string
+	if err := conn.QueryRowContext(ctx, "PRAGMA application_id").Scan(&appID); err != nil {
+		return false, err
+	}
+	if err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return false, err
+	}
+	if appID != ApplicationID || (version != PreviousSchemaVersion && version != SchemaVersion) {
+		return false, errUnsupported
+	}
+	if err := conn.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&journal); err != nil {
+		return false, err
+	}
+	if journal != "delete" {
+		return false, errors.New("Phalanx requires SQLite DELETE journal mode")
+	}
+	if version == PreviousSchemaVersion {
+		if _, err := conn.ExecContext(ctx, upgrade27); err != nil {
+			return false, err
+		}
+	}
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return false, err
+	}
+	committed = true
+	return version == PreviousSchemaVersion, nil
 }
 
 // Snapshot copies a validated online backup of source to a new destination

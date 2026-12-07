@@ -48,6 +48,22 @@ python -m phalanx reply ITEM_ID EXECUTION_ID "Use the existing interface" --vers
 
 Use `--answered-by captain` when the Captain answered a routine question itself. Reuse the same key and body when retrying after a lost response. The reply queues the same stage for the retained writer, which reads it as `last_reply` from `work status`.
 
+## Pause dispatch by provider
+
+Besides the global pause, the owner can pause one Captain runtime (such as `codex` or `copilot-app`) or one account of it, so an exhausted provider does not block a funded one:
+
+```powershell
+python -m phalanx dispatch pause --runtime codex --reason "Codex quota exhausted"
+python -m phalanx dispatch pause --runtime copilot-app --account team --reason "Seat limit"
+python -m phalanx dispatch resume --runtime codex
+python -m phalanx dispatch status
+python -m phalanx dispatch pause    # global pause; `resume` without --runtime clears it
+```
+
+The CLI sends `pause_scope` or `resume_scope` (`runtime`, optional `account`, and `reason` when pausing) to the owner-only `PUT /v1/dispatch/settings`. Omitting `account` covers every account of the runtime. A Captain's scope is the `runtime` and optional `account` from its shift config, reported in its pickup heartbeat, or else the runtime of a recognized native session reference.
+
+A paused scope removes only its Captains from an item's `pickup.captain_ids` and refuses their new writer registrations. Captains in other scopes keep claiming eligible work; an item with no unpaused eligible Captain waits with code `paused` and the pause reasons. Registered writers, including their later stages and Building acquisitions, are never ended, handed off or blocked by a scoped pause. Dispatch settings, the board overview, the settings panel, `shift status` and muster status list `paused_scopes`. The global pause still blocks every scope.
+
 ## Operator work board
 
 Open `/operator/` on the server: the deployed HTTPS origin, or `http://127.0.0.1:8000/operator/`

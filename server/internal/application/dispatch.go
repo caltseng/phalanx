@@ -55,6 +55,16 @@ func (a *App) SetDispatch(ctx context.Context, request contract.DispatchUpdate) 
 		if err := tx.UpdateDispatch(request.Paused, total, building); err != nil {
 			return err
 		}
+		if scope := request.PauseScope; scope != nil {
+			if err := tx.PauseDispatchScope(scope.Runtime, scope.Account, scope.Reason, timestamp(a.Clock())); err != nil {
+				return err
+			}
+		}
+		if scope := request.ResumeScope; scope != nil {
+			if err := tx.ResumeDispatchScope(scope.Runtime, scope.Account); err != nil {
+				return err
+			}
+		}
 		current, err = tx.DispatchSettings()
 		if err != nil {
 			return err

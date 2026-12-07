@@ -8,6 +8,9 @@ import (
 
 type Pickup struct {
 	Repositories map[string]*string `json:"repositories"`
+	// Runtime and Account identify the Captain's provider scope for scoped dispatch pauses.
+	Runtime *string `json:"runtime,omitempty"`
+	Account *string `json:"account,omitempty"`
 }
 
 type CaptainRegistration struct {
@@ -119,7 +122,16 @@ func (v *validator) pickup(value any, prefix []any) Pickup {
 			}
 		}
 	}
-	v.extras(ObjectKeys(value), []string{"repositories"}, prefix)
+	for _, field := range []struct {
+		name string
+		dest **string
+	}{{"runtime", &result.Runtime}, {"account", &result.Account}} {
+		if value, exists := body[field.name]; exists && value != nil {
+			text := v.text(value, location(prefix, field.name), true, 1, 200, nil)
+			*field.dest = &text
+		}
+	}
+	v.extras(ObjectKeys(value), []string{"repositories", "runtime", "account"}, prefix)
 	return result
 }
 

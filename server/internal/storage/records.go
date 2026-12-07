@@ -374,12 +374,22 @@ type LatestUsage struct {
 }
 
 type DispatchSettings struct {
-	Paused             bool  `json:"paused"`
-	MaxWriters         int64 `json:"max_writers"`
-	ActiveWriters      int64 `json:"active_writers"`
-	MaxBuildingWriters int64 `json:"max_building_writers"`
-	BuildingWriters    int64 `json:"building_writers"`
-	DeliveringWriters  int64 `json:"delivering_writers"`
+	Paused             bool            `json:"paused"`
+	PausedScopes       []DispatchPause `json:"paused_scopes"`
+	MaxWriters         int64           `json:"max_writers"`
+	ActiveWriters      int64           `json:"active_writers"`
+	MaxBuildingWriters int64           `json:"max_building_writers"`
+	BuildingWriters    int64           `json:"building_writers"`
+	DeliveringWriters  int64           `json:"delivering_writers"`
+}
+
+// DispatchPause pauses new dispatch for one Captain runtime; an empty Account
+// covers every account of that runtime.
+type DispatchPause struct {
+	Runtime  string `json:"runtime"`
+	Account  string `json:"account"`
+	Reason   string `json:"reason"`
+	PausedAt string `json:"paused_at"`
 }
 
 func (n *Number) Scan(value any) error {

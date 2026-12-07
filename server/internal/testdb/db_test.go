@@ -3,13 +3,16 @@ package testdb
 import (
 	"bytes"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"testing"
+
+	"github.com/caltseng/phalanx/server/internal/sqlite"
 )
 
-func TestGoldenSchema(t *testing.T) {
-	_, db := New(t)
+func ddlDigest(t *testing.T, db *sql.DB) string {
+	t.Helper()
 	rows, err := db.Query("SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name")
 	if err != nil {
 		t.Fatal(err)
@@ -32,23 +35,76 @@ func TestGoldenSchema(t *testing.T) {
 	if err := encoder.Encode(ddl); err != nil {
 		t.Fatal(err)
 	}
-	// SHA-256 of compact JSON schema.ddl in the current golden-fresh corpus,
-	// including implicit indexes, SQL whitespace and NULL SQL values.
-	const goldenDDL = "c8dd5872e18dad37d74f800028922a439814365bcc2fee6d4f3f8fa5c5f4e288"
-	if got := fmt.Sprintf("%x", sha256.Sum256(bytes.TrimSuffix(encoded.Bytes(), []byte("\n")))); got != goldenDDL {
-		t.Fatalf("embedded DDL digest %s, want golden schema %s", got, goldenDDL)
-	}
-	for pragma, want := range map[string]any{
-		"application_id": int64(1346915416),
-		"user_version":   int64(26),
-		"journal_mode":   "delete",
+	return fmt.Sprintf("%x", sha256.Sum256(bytes.TrimSuffix(encoded.Bytes(), []byte("\n"))))
+}
+
+func TestGoldenSchema(t *testing.T) {
+	// SHA-256 of compact JSON schema.ddl in the golden-fresh corpus, including
+	// implicit indexes, SQL whitespace and NULL SQL values. Schema26 is derived
+	// from the current DDL and must reproduce the released schema26 exactly.
+	for _, fixture := range []struct {
+		ddl     string
+		golden  string
+		version int64
+	}{
+		{Schema(), "248e92318aab7cd911f5778753adb7a99b196766fbc0cc50c371b5cf87aa6da7", 27},
+		{Schema26(t), "c8dd5872e18dad37d74f800028922a439814365bcc2fee6d4f3f8fa5c5f4e288", 26},
 	} {
-		var got any
-		if err := db.QueryRow("PRAGMA " + pragma).Scan(&got); err != nil {
-			t.Fatal(err)
+		_, db := NewFromSchema(t, fixture.ddl)
+		if got := ddlDigest(t, db); got != fixture.golden {
+			t.Fatalf("embedded DDL digest %s, want golden schema %s", got, fixture.golden)
 		}
-		if got != want {
-			t.Fatalf("%s = %v, want %v", pragma, got, want)
+		for pragma, want := range map[string]any{
+			"application_id": int64(1346915416),
+			"user_version":   fixture.version,
+			"journal_mode":   "delete",
+		} {
+			var got any
+			if err := db.QueryRow("PRAGMA " + pragma).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got != want {
+				t.Fatalf("%s = %v, want %v", pragma, got, want)
+			}
 		}
+	}
+}
+
+func TestUpgradeFromSchema26MatchesCurrentSchema(t *testing.T) {
+	path, old := NewFromSchema(t, Schema26(t))
+	if _, err := old.Exec("INSERT INTO dispatch_settings VALUES (1, 1, 7, 3)"); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []bool{true, false} {
+		changed, err := sqlite.Upgrade(path)
+		if err != nil || changed != want {
+			t.Fatalf("upgrade changed=%v err=%v, want changed=%v", changed, err, want)
+		}
+	}
+	db := Open(t, path)
+	_, current := New(t)
+	if got, want := ddlDigest(t, db), ddlDigest(t, current); got != want {
+		t.Fatalf("upgraded DDL %s differs from current %s", got, want)
+	}
+	var version int64
+	var paused, total int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != sqlite.SchemaVersion {
+		t.Fatal("upgraded version", version, err)
+	}
+	if err := db.QueryRow("SELECT paused,max_writers FROM dispatch_settings").Scan(&paused, &total); err != nil || paused != 1 || total != 7 {
+		t.Fatal("upgrade changed existing rows", paused, total, err)
+	}
+}
+
+func TestUpgradeRefusesUnknownVersions(t *testing.T) {
+	path, db := NewFromSchema(t, Schema26(t))
+	if _, err := db.Exec("PRAGMA user_version=25"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sqlite.Upgrade(path); err == nil {
+		t.Fatal("schema25 store upgraded")
 	}
 }

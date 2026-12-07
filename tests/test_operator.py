@@ -563,7 +563,7 @@ class DashboardTest(SharedServerFixture, unittest.TestCase):
             self.assertIsNone(row["next_action"])
         overview = self.page("/v1/operator/overview")
         self.assertEqual(overview["sections"]["queued"], 2)
-        self.assertEqual(overview["dispatch"], {"paused": False})
+        self.assertEqual(overview["dispatch"], {"paused": False, "paused_scopes": []})
         self.assertNotIn("slots", overview)
         self.assertNotIn("runners", overview)
         self.assertIsNotNone(overview["oldest_queued_age_seconds"])
@@ -589,7 +589,7 @@ class DashboardTest(SharedServerFixture, unittest.TestCase):
             db.execute("UPDATE dispatch_settings SET paused=1")
         queued = self.row(BOARD)
         self.assertEqual(queued["wait_reason"], "Dispatch is paused")
-        self.assertEqual(self.page("/v1/operator/overview")["dispatch"], {"paused": True})
+        self.assertEqual(self.page("/v1/operator/overview")["dispatch"], {"paused": True, "paused_scopes": []})
 
     def test_filters_labels_and_groups(self):
         self.assertEqual([row["id"] for row in self.page(BOARD + "?label=wave-1")["items"]], [self.execution])

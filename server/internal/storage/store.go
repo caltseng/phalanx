@@ -180,6 +180,8 @@ type Tx interface {
 	ActiveWriters() ([]WriterRecord, error)
 	ConfirmWriter(writerID, owner, state, now string, sessionID, sessionURL *string, confirming, abandon, stateReported bool) error
 	UpdateDispatch(paused *bool, maxWriters, maxBuilding *int64) error
+	PauseDispatchScope(runtime, account, reason, now string) error
+	ResumeDispatchScope(runtime, account string) error
 }
 
 // OperatorFilter contains validated, optional values; the backend owns all

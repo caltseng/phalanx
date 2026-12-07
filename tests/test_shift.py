@@ -572,6 +572,33 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(self.request("/v1/dispatch/settings", OWNER, {"max_writers": 1}, method="PUT")[0], 200)
         decision(queued, "capacity", "Total capacity exhausted")
 
+    def test_scoped_pause_follows_the_captain_runtime_and_account(self):
+        config = {**self.config, "runtime": "codex", "account": "funded"}
+        captain = shift.start(self.api, self.charter, "scoped-captain", config=config)["captain"]
+        self.assertEqual((captain["pickup"]["runtime"], captain["pickup"]["account"]), ("codex", "funded"))
+        item = self.item()
+        env = {"PHALANX_OWNER_TOKEN": OWNER, "PHALANX_API_URL": self.url}
+        paused = run_cli(["dispatch", "pause", "--runtime", "codex", "--account", "funded",
+                          "--reason", "Codex quota exhausted"], env=env)
+        self.assertEqual(paused.returncode, 0, paused.stderr)
+        self.assertEqual(json.loads(paused.stdout)["paused_scopes"][0]["account"], "funded")
+        status = shift.status(self.api, self.charter, captain["id"])
+        self.assertNotIn(item["id"], status["pickup_candidates"])
+        self.assertEqual([row["runtime"] for row in status["dispatch_paused_scopes"]], ["codex"])
+        with self.assertRaisesRegex(shift.ShiftError, "Codex quota exhausted"):
+            shift.launch(self.api, config, self.charter, captain["id"], item["id"])
+        # The heartbeat keeps the declared scope; another account of the runtime is unaffected.
+        shift.heartbeat(self.api, self.charter, captain["id"], config={**config, "account": "other"})
+        self.assertIn(item["id"], shift.status(self.api, self.charter, captain["id"])["pickup_candidates"])
+        shift.heartbeat(self.api, self.charter, captain["id"], config=config)
+        resumed = run_cli(["dispatch", "resume", "--runtime", "codex", "--account", "funded"], env=env)
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        self.assertEqual(json.loads(resumed.stdout)["paused_scopes"], [])
+        self.assertEqual(shift.launch(self.api, config, self.charter, captain["id"], item["id"])["status"], "running")
+        refused = run_cli(["dispatch", "pause", "--runtime", "codex"], env=env)
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("--reason is required", refused.stderr)
+
     def test_pickup_prioritizes_later_urgent_intake_and_preserves_fifo_within_priority(self):
         captain = shift.start(self.api, self.charter, "priority-captain", config=self.config)["captain"]["id"]
         low = self.item(priority="low")

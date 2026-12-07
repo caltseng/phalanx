@@ -145,7 +145,8 @@
           buildingMaximum = JSON.parse(options.body).max_building_writers;
         }
         return json({ paused: true, aging_seconds: 99, max_writers: maximum, active_writers: 3,
-          max_building_writers: buildingMaximum, building_writers: 2, delivering_writers: 1 });
+          max_building_writers: buildingMaximum, building_writers: 2, delivering_writers: 1,
+          paused_scopes: [{ runtime: "codex", account: "", reason: "Quota exhausted", paused_at: "2026-01-01T00:00:00Z" }] });
       }
       if (path === "/v1/operator/overview") return json({
         sections: { needs_you: 0, running: 0, queued: rows.length, blocked: 0, waiting_on_checks: 0 }
@@ -287,6 +288,7 @@
     const buildingInput = doc.querySelector("#operator-max-building-writers");
     settings.open = true;
     await until(() => capacity.textContent.includes("Building 2/2 | Delivering 1 | Total 3/5"));
+    assert(capacity.textContent.endsWith(" | Dispatch paused | Paused: codex"), "Global and scoped pauses are visible");
     assert(doc.querySelector('label[for="operator-max-writers"]'), "Concurrency input is labelled");
     assert(doc.querySelector('label[for="operator-max-building-writers"]'), "Building input is labelled");
     buildingInput.value = "6";

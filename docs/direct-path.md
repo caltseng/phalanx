@@ -306,6 +306,7 @@ and never claim an effect the runtime did not confirm.
 | Capability | GitHub Copilot app | Codex app |
 | --- | --- | --- |
 | Shift config `runtime` | `copilot-app` | `codex` |
+| Optional shift config `account` (scope for [scoped dispatch pauses](api.md#direct-writers-and-dispatch)) | Operator-chosen account label | Operator-chosen account label |
 | Worker workspace (`session_workspace`) | Folder project ID that `add_repository` returns for the `worktrees` folder | The Codex project for the `worktrees` folder; record its folder path |
 | Native session ID for `--session-ref`/`--session-id` | Session ID from the runtime's session tools (not a project/workspace ID) | The thread's ID |
 | Start a visible worker session in the workspace with the kickoff | `create_session` with `project_id`, `name` and kickoff `prompt` | **Limitation:** no verified agent-callable way to start a visible app thread. The Captain gives the owner `session_name` and `kickoff`; the owner starts a thread in the `worktrees` project with that prompt and returns the thread ID |

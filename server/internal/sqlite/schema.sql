@@ -1,5 +1,5 @@
 PRAGMA application_id=1346915416;
-PRAGMA user_version=26;
+PRAGMA user_version=27;
 
 CREATE TABLE attempts (
         id TEXT PRIMARY KEY NOT NULL,
@@ -47,6 +47,14 @@ CREATE TABLE dependency_refresh_jobs (
         cursor TEXT NOT NULL,
         scheduled_at INTEGER NOT NULL
     );
+
+CREATE TABLE dispatch_pauses (
+        runtime TEXT NOT NULL CHECK (length(trim(runtime)) > 0),
+        account TEXT NOT NULL DEFAULT '',
+        reason TEXT NOT NULL CHECK (length(trim(reason)) > 0),
+        paused_at TEXT NOT NULL,
+        PRIMARY KEY (runtime, account)
+    ) WITHOUT ROWID;
 
 CREATE TABLE dispatch_settings (
         id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -409,6 +417,15 @@ CREATE TRIGGER operator_change_captain_actions_insert AFTER INSERT ON captain_ac
             BEGIN UPDATE operator_change SET token = hex(randomblob(16)); END;
 
 CREATE TRIGGER operator_change_captain_actions_update AFTER UPDATE ON captain_actions
+            BEGIN UPDATE operator_change SET token = hex(randomblob(16)); END;
+
+CREATE TRIGGER operator_change_dispatch_pauses_delete AFTER DELETE ON dispatch_pauses
+            BEGIN UPDATE operator_change SET token = hex(randomblob(16)); END;
+
+CREATE TRIGGER operator_change_dispatch_pauses_insert AFTER INSERT ON dispatch_pauses
+            BEGIN UPDATE operator_change SET token = hex(randomblob(16)); END;
+
+CREATE TRIGGER operator_change_dispatch_pauses_update AFTER UPDATE ON dispatch_pauses
             BEGIN UPDATE operator_change SET token = hex(randomblob(16)); END;
 
 CREATE TRIGGER operator_change_dispatch_settings_delete AFTER DELETE ON dispatch_settings

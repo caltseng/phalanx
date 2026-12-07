@@ -88,6 +88,17 @@ def build_parser():
     cancel = commands.add_parser("cancel", help="cancel an item's current execution")
     cancel.add_argument("item_id")
     cancel.add_argument("--reason", required=True)
+    dispatch = commands.add_parser("dispatch", help="show or change dispatch pauses")
+    dispatch_actions = dispatch.add_subparsers(dest="dispatch_action", required=True)
+    dispatch_actions.add_parser("status", help="show capacity and global and scoped pauses")
+    for action, help_text in (("pause", "pause new dispatch globally or for one Captain runtime/account"),
+                              ("resume", "resume global or scoped dispatch")):
+        parser_ = dispatch_actions.add_parser(action, help=help_text)
+        parser_.add_argument("--runtime", help="Captain runtime scope, such as codex or copilot-app; "
+                                               "omit to change the global pause")
+        parser_.add_argument("--account", help="one account of --runtime; omit for every account")
+        if action == "pause":
+            parser_.add_argument("--reason", help="visible reason; required with --runtime")
     add_work_command(commands)
     add_reconcile_command(commands)
     add_shift_command(commands)
@@ -110,7 +121,23 @@ def _run_onboard(args):
     return {**result, "registries": check_registries()}
 
 
-OWNER_COMMANDS = ("register", "intake", "ingest-issue", "inbox", "reply", "cancel", "inspect")
+OWNER_COMMANDS = ("register", "intake", "ingest-issue", "inbox", "reply", "cancel", "inspect", "dispatch")
+
+
+def _dispatch(api, args):
+    route = "/v1/dispatch/settings"
+    if args.dispatch_action == "status":
+        return api(route)
+    if args.account and not args.runtime:
+        raise ValueError("--account requires --runtime")
+    if not args.runtime:
+        return api(route, body={"paused": args.dispatch_action == "pause"}, method="PUT")
+    scope = {"runtime": args.runtime, **({"account": args.account} if args.account else {})}
+    if args.dispatch_action == "resume":
+        return api(route, body={"resume_scope": scope}, method="PUT")
+    if not args.reason:
+        raise ValueError("--reason is required to pause a runtime scope")
+    return api(route, body={"pause_scope": {**scope, "reason": args.reason}}, method="PUT")
 
 
 def _run_owner(args):
@@ -137,6 +164,8 @@ def _run_owner(args):
         if args.after_id:
             query["after_id"] = args.after_id
         return api("/v1/owner/inbox?" + urlencode(query))
+    if args.command == "dispatch":
+        return _dispatch(api, args)
     item = quote_segment(args.item_id)
     if args.command == "reply":
         return api(f"/v1/items/{item}/executions/{quote_segment(args.execution_id)}/reply", key=args.key,

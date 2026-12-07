@@ -14,6 +14,8 @@ type pickupCaptain struct {
 	ID           string
 	Repositories map[string]*string
 	RawPickup    json.RawMessage
+	Runtime      string
+	Account      string
 }
 
 type pickupContext struct {
@@ -47,7 +49,12 @@ func pickupSnapshot(tx storage.Tx, now time.Time) (pickupContext, error) {
 		if err != nil {
 			return result, err
 		}
-		result.Captains = append(result.Captains, pickupCaptain{ID: row.ID, Repositories: scope, RawPickup: json.RawMessage(row.PickupJSON)})
+		runtime, account, err := captainDispatchScope(row)
+		if err != nil {
+			return result, err
+		}
+		result.Captains = append(result.Captains, pickupCaptain{ID: row.ID, Repositories: scope,
+			RawPickup: json.RawMessage(row.PickupJSON), Runtime: runtime, Account: account})
 	}
 	holds, err := tx.ActiveCaptainHolds(timestamp(now.Add(-captainHoldDuration)))
 	if err != nil {
@@ -170,9 +177,53 @@ func pickupDecisionForState(row storage.QueueProjection, state State, now time.T
 		return blockedPickup("repository_blocked", strings.Join(uniqueStrings(reasons), "; "),
 			"Resolve the checkout mapping or owner trust blocker; heartbeat readiness"), nil
 	}
+	unpaused, paused := []string{}, []string{}
+	for _, id := range available {
+		captain := scopedCaptain(scoped, id)
+		if pause := pausedScope(current.Capacity.PausedScopes, captain.Runtime, captain.Account); pause != nil {
+			paused = append(paused, describePause(*pause))
+		} else {
+			unpaused = append(unpaused, id)
+		}
+	}
+	if len(unpaused) == 0 {
+		return blockedPickup("paused", strings.Join(uniqueStrings(paused), "; "),
+			"The owner resumes the paused dispatch scope, or a Captain in an unpaused scope takes the item"), nil
+	}
 	if waiting := current.Admission[Stage(row.Stage)]; waiting != nil {
 		return blockedPickup("capacity", *waiting, "Capacity becomes available; a Captain retries admission"), nil
 	}
-	return PickupDecision{Eligible: true, Code: "eligible", CaptainIDs: available,
+	return PickupDecision{Eligible: true, Code: "eligible", CaptainIDs: unpaused,
 		Trigger: "A Captain launches this item's writer"}, nil
+}
+
+func scopedCaptain(captains []pickupCaptain, id string) pickupCaptain {
+	for _, captain := range captains {
+		if captain.ID == id {
+			return captain
+		}
+	}
+	return pickupCaptain{}
+}
+
+// pausedScope returns the pause covering a Captain runtime and account, if any.
+// A pause with no account covers every account of its runtime.
+func pausedScope(pauses []storage.DispatchPause, runtime, account string) *storage.DispatchPause {
+	if runtime == "" {
+		return nil
+	}
+	for i := range pauses {
+		if pauses[i].Runtime == runtime && (pauses[i].Account == "" || pauses[i].Account == account) {
+			return &pauses[i]
+		}
+	}
+	return nil
+}
+
+func describePause(pause storage.DispatchPause) string {
+	scope := "runtime " + pause.Runtime
+	if pause.Account != "" {
+		scope += " account " + pause.Account
+	}
+	return "Dispatch is paused for " + scope + ": " + pause.Reason
 }

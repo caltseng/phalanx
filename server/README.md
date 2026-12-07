@@ -37,7 +37,7 @@ CLI Python selections fail with migration guidance; there is no fallback.
 | --- | --- |
 | `PHALANX_STORAGE` | Default `sqlite` or explicit `postgres`; invalid values fail startup without probing another backend. |
 | `PHALANX_LISTEN_MODE`, `PORT` | `local` (default) preserves explicit loopback arguments. Explicit `container` requires PostgreSQL, refuses `--host`/`--port` and trusted-local board mode, and binds `0.0.0.0` on decimal `PORT` 1..65535 (default 8080). |
-| `PHALANX_DB` | In SQLite mode, absolute path to an existing regular database with the supported application identity, schema26 and DELETE journaling. Nonempty values conflict with PostgreSQL mode. |
+| `PHALANX_DB` | In SQLite mode, absolute path to an existing regular database with the supported application identity, schema27 and DELETE journaling. Nonempty values conflict with PostgreSQL mode. |
 | `PHALANX_POSTGRES_DSN` | Required in PostgreSQL mode; explicit PostgreSQL 17 connection URL with user, database, host and TLS policy. Conflicts with SQLite selection; never logged or returned. |
 | `PHALANX_PG_MAX_CONNECTIONS` | PostgreSQL only: positive integer, default 8 physical connections total per process, including health and durable jobs. |
 | `PHALANX_OWNER_TOKEN`, `PHALANX_RUNNER_TOKEN` | Distinct stored credentials, each at least 32 URL-safe characters; never commit or print them. |

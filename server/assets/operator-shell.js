@@ -357,8 +357,11 @@
         building.focus();
       },
       display(value) {
+        const pauses = (value.paused_scopes || []).map(scope =>
+          scope.runtime + (scope.account ? " (" + scope.account + ")" : ""));
         capacity.textContent = "Building " + value.building_writers + "/" + value.max_building_writers +
-          " | Delivering " + value.delivering_writers + " | Total " + value.active_writers + "/" + value.max_writers;
+          " | Delivering " + value.delivering_writers + " | Total " + value.active_writers + "/" + value.max_writers +
+          (value.paused ? " | Dispatch paused" : "") + (pauses.length ? " | Paused: " + pauses.join(", ") : "");
         maximum.value = String(value.max_writers);
         building.value = String(value.max_building_writers);
       }

@@ -133,7 +133,7 @@ for building work, the Building limit, with no caller-supplied limit. Replacing 
 requires the current writer ID and a stopped attestation. Writers have no timed lease, and
 lowering a limit never ends writers or revokes allocations. While dispatch is paused, new
 registrations, attempts and acquisitions are refused, but progress and results are still
-accepted.
+accepted. [Scoped pauses](work-items.md#pause-dispatch-by-provider) block one runtime or account.
 
 A writer claims its next runnable stage, acquiring Building when needed. When Building is
 full it keeps its Total allocation and waits visibly. Capacity requests are idempotent.
