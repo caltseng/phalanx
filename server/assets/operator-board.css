@@ -400,8 +400,25 @@ body { margin: 0; }
   .line > .reason { flex: 1 1 100%; padding-left: 1.55rem; }
   .line > .dur { display: inline; }
   .captains .line > .stat:first-of-type { margin-left: 1.55rem; }
+  /*
+   * Item rows: the title shares its line with the PR and session targets, so each 44px target
+   * costs one line; repository, stage, age and duration follow as one compact line, then the reason.
+   */
+  .items .line { padding: 0 .6rem .45rem 2.15rem; }
+  .items .line > .glyph { margin-left: -1.55rem; }
+  .items .line::after { content: ""; order: 1; flex-basis: 100%; }
+  .items .line > .name { flex: 1 1 0; }
+  .items .line > :is(.pr, .writer) { order: 0; flex: none; font-size: inherit; }
+  .items .line > .pr.faint { display: none; }
+  .items .line a.writer, .closed .line > .reason > a { justify-content: flex-start; }
+  .items .line > :is(.repo, .stage, .age, .dur) { order: 2; flex: 0 1 auto; font-size: 12px; color: var(--muted); }
+  .items .line > :is(.stage, .age, .dur)::before { content: "·"; margin-right: .55rem; color: var(--faint); }
+  .items .line > .repo { margin-left: 0; }
+  .items .line > .reason { order: 3; flex: 1 1 100%; padding-left: 0; }
+  .closed .line > .reason { order: 2; flex: 1 1 auto; }
   .detail { padding-left: .9rem; }
-  .bar { gap: .25rem .75rem; }
+  /* The header scrolls away on phones instead of covering a third of the screen. */
+  .bar { position: static; gap: .25rem .75rem; backdrop-filter: none; }
   .actions { gap: .15rem; }
   .actions .tool-button { min-width: 44px; min-height: 44px; }
   .actions .new-item { padding-inline: .4rem; }
