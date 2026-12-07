@@ -28,7 +28,9 @@ form stays available as a fallback.
      --update-secrets "PHALANX_GOOGLE_CLIENT_SECRET=<client-secret-name>:latest,PHALANX_SESSION_SECRET=<session-secret-name>:latest"
    ```
 
-   Use a `^;^` delimiter prefix if you list several comma-separated allowed emails.
+   To list several comma-separated allowed emails, pass the environment variables in a
+   [gcloud flags file](chatgpt-dispatch.md#2-configure-the-server) instead; gcloud's `^;^`
+   delimiter syntax breaks on Windows.
    Local servers set the same variables in the supervisor environment; a loopback
    `http://127.0.0.1:<port>/operator/auth/google/callback` redirect is accepted.
 5. Open `/operator/`, choose **Sign in with Google**, and confirm an allowlisted account
@@ -66,11 +68,16 @@ controls. `/operator/auth/session` reports the `role`. Each request rechecks bot
 moving an email between them or removing it takes effect at once.
 
 The deploy pipeline does not manage this setting. Its `--update-env-vars` deploys keep a
-value set on the service by hand, for example:
+value set on the service by hand, for example with a flags file `viewers.yaml` kept outside
+the repository:
 
-```powershell
-gcloud run services update <service> --region <region> `
-  --update-env-vars "^;^PHALANX_GOOGLE_VIEWER_EMAILS=viewer@example.com=<subject>,other@example.com"
+```yaml
+--update-env-vars:
+  PHALANX_GOOGLE_VIEWER_EMAILS: viewer@example.com=<subject>,other@example.com
+```
+
+```sh
+gcloud run services update <service> --region <region> --flags-file viewers.yaml
 ```
 
 Viewers partially mitigate the risk of handing out owner access just to share visibility;
