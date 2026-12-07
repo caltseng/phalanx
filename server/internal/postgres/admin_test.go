@@ -358,6 +358,29 @@ func TestAdditiveLedgerKeepsEarlierBuildsServing(t *testing.T) {
 	}
 }
 
+func TestMigrateGrantsRuntimeRoleAsSuperuserAdmin(t *testing.T) {
+	db, _ := fixture(t)
+	initialize(t, db)
+	runtime := fmt.Sprintf("phx_additive_runtime_%d", time.Now().UnixNano())
+	exec(t, db, `CREATE ROLE "`+runtime+`" NOLOGIN`)
+	t.Cleanup(func() {
+		exec(t, db, `DROP OWNED BY "`+runtime+`"`)
+		exec(t, db, `DROP ROLE "`+runtime+`"`)
+	})
+	exec(t, db, `GRANT INSERT ON phalanx.executions TO "`+runtime+`"`)
+	if _, err := Admin(context.Background(), db, "migrate"); err == nil {
+		t.Fatal("migrate committed while a runtime role lacked grants")
+	}
+	if _, err := Admin(context.Background(), db, "migrate", runtime); err != nil {
+		t.Fatal(err)
+	}
+	var granted bool
+	if err := db.QueryRow(`SELECT has_table_privilege($1, 'phalanx.dispatch_pauses', 'UPDATE')
+		AND NOT has_table_privilege($1, 'phalanx.schema_migrations', 'INSERT')`, runtime).Scan(&granted); err != nil || !granted {
+		t.Fatal("runtime grants not exactly reapplied", err)
+	}
+}
+
 func TestPostgresConnectionLossRollsBackMigration(t *testing.T) {
 	db, _ := fixture(t)
 	tx, err := db.Begin()

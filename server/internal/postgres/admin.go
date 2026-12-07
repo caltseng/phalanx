@@ -404,7 +404,7 @@ func RuntimeGrants(role string) []string {
 func grantRuntime(ctx context.Context, tx *sql.Tx, role string) error {
 	var separate bool
 	if err := tx.QueryRowContext(ctx, `SELECT NOT r.rolsuper AND NOT pg_has_role(r.oid, current_user, 'MEMBER')
-		AND NOT pg_has_role(current_user, r.oid, 'MEMBER') FROM pg_roles r WHERE r.rolname=$1`, role).Scan(&separate); err != nil {
+		FROM pg_roles r WHERE r.rolname=$1`, role).Scan(&separate); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return errors.New("PHALANX_POSTGRES_RUNTIME_ROLE names no existing role")
 		}
