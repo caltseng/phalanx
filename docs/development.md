@@ -86,7 +86,8 @@ startup never replays schema history or rewrites records.
 Schema27 adds `dispatch_pauses` for [scoped dispatch pauses](api.md#direct-writers-and-dispatch).
 `phalanx-server upgrade` converts an existing schema26 store offline, under the service
 lock and in one transaction, by applying the reviewed `upgrade27.sql`; it leaves a current
-store unchanged and refuses any other version. Take a backup first and follow the
+store unchanged and refuses any other version or a non-canonical schema26 layout (import
+a retained-26 store into PostgreSQL instead). Take a backup first and follow the
 [upgrade procedure](deployment.md#standing-authority-for-compatible-upgrades).
 `testdb.Schema26` derives the released schema26 DDL from the current schema, and
 `testdb.TestGoldenSchema` pins both digests. PostgreSQL applies the same change as

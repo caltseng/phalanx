@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/caltseng/phalanx/server/internal/sqlite"
@@ -106,5 +107,19 @@ func TestUpgradeRefusesUnknownVersions(t *testing.T) {
 	}
 	if _, err := sqlite.Upgrade(path); err == nil {
 		t.Fatal("schema25 store upgraded")
+	}
+	// A schema26 variant such as retained-26 must import at 26, never upgrade.
+	if _, err := db.Exec("PRAGMA user_version=26; ALTER TABLE dispatch_settings ADD COLUMN aging_seconds INTEGER"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sqlite.Upgrade(path); err == nil || !strings.Contains(err.Error(), "canonical schema26") {
+		t.Fatal("non-canonical schema26 store upgraded", err)
+	}
+	var version, pauses int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 26 {
+		t.Fatal("refused upgrade changed version", version, err)
+	}
+	if err := db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE name='dispatch_pauses'").Scan(&pauses); err != nil || pauses != 0 {
+		t.Fatal("refused upgrade left partial DDL", pauses, err)
 	}
 }

@@ -22,7 +22,7 @@ import (
 
 // Exact sqlite_schema identity, including indexes, checks and triggers. The
 // Go SQLite fixture is checked against this digest.
-const sourceSchema26 = "0dcb83756493575e32e7c2daa6aa08bdcf3ec05373a8bb488b07578a1a27e507"
+const sourceSchema26 = sqlite.Schema26Identity
 
 // Exact identity of the documented retained-26 variant (see
 // server/internal/postgres/README.md#retained-26-import-variant): schema26 plus the retired
@@ -108,23 +108,7 @@ func hashField(h hash.Hash, body []byte) {
 }
 
 func schemaIdentity(ctx context.Context, tx *sql.Tx) (string, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT type,name,tbl_name,sql FROM sqlite_schema
-		WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name`)
-	if err != nil {
-		return "", errors.New("cannot inspect SQLite schema")
-	}
-	defer rows.Close()
-	h := sha256.New()
-	for rows.Next() {
-		var kind, name, table, ddl string
-		if err := rows.Scan(&kind, &name, &table, &ddl); err != nil {
-			return "", errors.New("cannot decode SQLite schema")
-		}
-		for _, value := range []string{kind, name, table, ddl} {
-			hashField(h, []byte(value))
-		}
-	}
-	return hex.EncodeToString(h.Sum(nil)), rows.Err()
+	return sqlite.SchemaIdentity(ctx, tx)
 }
 
 func sourceInventory(ctx context.Context, tx *sql.Tx, variant sourceVariant) ([]sourceTable, error) {
