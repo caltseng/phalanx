@@ -29,6 +29,8 @@ const (
 	// pathWithQuery defers path validation issues to the handler, which reports
 	// them together with query validation issues.
 	pathWithQuery
+	// intakeScope also admits the Google-token intake role (create, read and answer items).
+	intakeScope
 )
 
 type routeSpec struct {
@@ -80,7 +82,7 @@ var routes = []routeSpec{
 	{"/health", "GET", "health", public, noOrigin, noOptions, (*Handler).serveHealth},
 	{"/v1/owner/status", "GET", "owner", ownerOnly, noOrigin, noOptions, (*Handler).serveRole},
 	{"/v1/runner/status", "GET", "runner", runnerOnly, noOrigin, noOptions, (*Handler).serveRole},
-	{"/v1/owner/inbox", "GET", "inbox", ownerOnly, noOrigin, noOptions, (*Handler).serveInbox},
+	{"/v1/owner/inbox", "GET", "inbox", ownerOnly, noOrigin, intakeScope, (*Handler).serveInbox},
 	{"/v1/writer/attempt", "POST", "writerAttempt", writerOnly, noOrigin, noOptions, (*Handler).serveWriterAttempt},
 	{"/v1/writer", "GET", "writerCurrent", writerOnly, noOrigin, noOptions, (*Handler).serveWriterCurrent},
 	{"/v1/writer/progress", "POST", "writerProgress", writerOnly, noOrigin, jsonBody, serveWriterProgress},
@@ -108,6 +110,7 @@ var routes = []routeSpec{
 	{"/operator/auth/signout", "POST", "signOut", public, noOrigin, noOptions, (*Handler).serveSignOut},
 	{"/openapi.json", "GET", "documentation", public, noOrigin, noOptions, (*Handler).serveDocumentationRoute},
 	{"/openapi.json", "HEAD", "documentation", public, noOrigin, noOptions, (*Handler).serveDocumentationRoute},
+	{"/openapi-chatgpt.json", "GET", "chatgptOpenAPI", public, noOrigin, noOptions, (*Handler).serveChatGPTOpenAPI},
 	{"/docs", "GET", "documentation", public, noOrigin, noOptions, (*Handler).serveDocumentationRoute},
 	{"/docs", "HEAD", "documentation", public, noOrigin, noOptions, (*Handler).serveDocumentationRoute},
 	{"/docs/oauth2-redirect", "GET", "documentation", public, noOrigin, noOptions, (*Handler).serveDocumentationRoute},
@@ -121,9 +124,9 @@ var routes = []routeSpec{
 	{"/v1/captains/current", "GET", "captainCurrent", boardReader, noOrigin, noOptions, (*Handler).serveCaptainCurrent},
 	{"/v1/session-archives", "GET", "archiveRead", ownerRunner, noOrigin, noOptions, (*Handler).serveArchiveRead},
 	{"/v1/session-archives", "PUT", "archiveWrite", ownerRunner, noOrigin, jsonBody, serveArchiveWrite},
-	{"/v1/repositories", "GET", "repositories", authenticated, noOrigin, noOptions, (*Handler).serveRepositories},
+	{"/v1/repositories", "GET", "repositories", authenticated, noOrigin, intakeScope, (*Handler).serveRepositories},
 	{"/v1/repositories", "POST", "register", ownerOnly, noOrigin, jsonBody, serveRegister},
-	{"/v1/items", "POST", "intake", ownerOnly, browserOrigin, jsonBody | keyOptional | createdStatus, serveIntake},
+	{"/v1/items", "POST", "intake", ownerOnly, browserOrigin, jsonBody | keyOptional | createdStatus | intakeScope, serveIntake},
 	{"/operator/assets/{asset...}", "GET", "operatorAsset", public, noOrigin, noOptions, (*Handler).serveOperatorAsset},
 	{"/operator/assets/{asset...}", "HEAD", "operatorAsset", public, noOrigin, noOptions, (*Handler).serveOperatorAsset},
 	{"/operator/items/{itemID}", "GET", "operatorShell", public, noOrigin, noOptions, (*Handler).serveOperatorShell},
@@ -136,7 +139,7 @@ var routes = []routeSpec{
 	{"/v1/issue-scout/passes/{passID}/page", "POST", "scoutPage", ownerRunner, noOrigin, jsonBody, serveScoutPage},
 	{"/v1/issue-scout/passes/{passID}/failure", "POST", "scoutFailure", ownerRunner, noOrigin, jsonBody, serveScoutFailure},
 	{"/v1/issue-scout/issues/{repositoryID}/{number}/decision", "POST", "scoutDecision", ownerOnly, browserOrigin, jsonBody, serveScoutDecision},
-	{"/v1/items/{itemID}", "GET", "inspect", authenticated, noOrigin, noOptions, (*Handler).serveInspect},
+	{"/v1/items/{itemID}", "GET", "inspect", authenticated, noOrigin, intakeScope, (*Handler).serveInspect},
 	{"/v1/items/{itemID}/title", "GET", "title", ownerOnly, noOrigin, noOptions, (*Handler).serveTitle},
 	{"/v1/items/{itemID}/title", "PUT", "setTitle", ownerOnly, browserOrigin, jsonBody | keyRequired, serveSetTitle},
 	{"/v1/items/{itemID}/executions", "GET", "history", authenticated, noOrigin, noOptions, (*Handler).serveHistory},
@@ -153,7 +156,7 @@ var routes = []routeSpec{
 	{"/v1/items/{itemID}/executions/{executionID}/writer", "PATCH", "writerUpdate", ownerRunner, noOrigin, jsonBody, serveWriterUpdate},
 	{"/v1/items/{itemID}/executions/{executionID}/result", "POST", "writerResult", writerOnly, noOrigin, jsonBody | keyOptional, serveWriterResult},
 	{"/v1/items/{itemID}/executions/{executionID}/stop-confirmed", "POST", "writerStop", writerOnly, noOrigin, jsonBody | keyOptional, serveWriterStop},
-	{"/v1/items/{itemID}/executions/{executionID}/reply", "POST", "reply", ownerOnly, noOrigin, jsonBody | keyRequired, serveReply},
+	{"/v1/items/{itemID}/executions/{executionID}/reply", "POST", "reply", ownerOnly, noOrigin, jsonBody | keyRequired | intakeScope, serveReply},
 	{"/v1/items/{itemID}/executions/{executionID}/rerun", "POST", "rerun", ownerOnly, noOrigin, jsonBody | keyOptional, serveRerun},
 	{"/v1/items/{itemID}/executions/{executionID}/writer/withdraw", "POST", "writerWithdraw", ownerRunner, noOrigin, jsonBody, serveWriterWithdraw},
 	{"/v1/items/{itemID}/executions/{executionID}/drafts/{revision}", "GET", "draft", authenticated, noOrigin, noOptions, (*Handler).serveDraft},

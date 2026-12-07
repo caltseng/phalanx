@@ -40,6 +40,7 @@ type configuration struct {
 	pgMaxConnections                      int
 	container                             bool
 	google                                *httpapi.GoogleSignIn
+	googleIntake                          *httpapi.GoogleIntake
 }
 
 var googleSettings = []string{"PHALANX_GOOGLE_CLIENT_ID", "PHALANX_GOOGLE_CLIENT_SECRET",
@@ -97,6 +98,28 @@ func configureGoogle(getenv func(string) string, validToken *regexp.Regexp, toke
 	return &httpapi.GoogleSignIn{ClientID: getenv("PHALANX_GOOGLE_CLIENT_ID"),
 		ClientSecret: getenv("PHALANX_GOOGLE_CLIENT_SECRET"), RedirectURL: redirect.String(),
 		Allowed: allowed, Viewers: viewers, Subjects: subjects, SessionSecret: []byte(secret)}, nil
+}
+
+// configureGoogleIntake enables Google access-token intake only when both settings are present.
+func configureGoogleIntake(getenv func(string) string) (*httpapi.GoogleIntake, error) {
+	clientID, emails := getenv("PHALANX_GOOGLE_INTAKE_CLIENT_ID"), getenv("PHALANX_GOOGLE_INTAKE_EMAILS")
+	if clientID == "" && emails == "" {
+		return nil, nil
+	}
+	if clientID == "" || emails == "" {
+		return nil, errors.New("Google intake requires both PHALANX_GOOGLE_INTAKE_CLIENT_ID and PHALANX_GOOGLE_INTAKE_EMAILS")
+	}
+	if len(clientID) > 255 || strings.ContainsAny(clientID, " \t\r\n,") {
+		return nil, errors.New("PHALANX_GOOGLE_INTAKE_CLIENT_ID must be one Google OAuth client ID")
+	}
+	allowed, subjects := map[string]bool{}, map[string]string{}
+	if err := parseGoogleEmails(emails, "PHALANX_GOOGLE_INTAKE_EMAILS", allowed, subjects); err != nil {
+		return nil, err
+	}
+	if len(allowed) == 0 {
+		return nil, errors.New("PHALANX_GOOGLE_INTAKE_EMAILS must name at least one email address")
+	}
+	return &httpapi.GoogleIntake{ClientID: clientID, Allowed: allowed, Subjects: subjects}, nil
 }
 
 // parseGoogleEmails adds comma-separated email or email=google-subject entries to emails
@@ -204,6 +227,9 @@ func configure(host string, port int, assets string, lookup func(string) (string
 	}
 	var googleErr error
 	if config.google, googleErr = configureGoogle(getenv, validToken, config.owner, config.runner); googleErr != nil {
+		return config, googleErr
+	}
+	if config.googleIntake, googleErr = configureGoogleIntake(getenv); googleErr != nil {
 		return config, googleErr
 	}
 	switch getenv("PHALANX_LOCAL_BOARD") {
@@ -330,7 +356,8 @@ func serve(ctx context.Context, config configuration) (result error) {
 		return err
 	}
 	handler := &httpapi.Handler{App: app, Owner: config.owner, Runner: config.runner,
-		Logger: slog.Default(), Home: config.home, LocalBoard: config.localBoard, AssetsDirectory: config.assets, Google: config.google}
+		Logger: slog.Default(), Home: config.home, LocalBoard: config.localBoard, AssetsDirectory: config.assets, Google: config.google,
+		GoogleIntake: config.googleIntake}
 	server := &http.Server{
 		Handler:           httpapi.ProxyHeaders(handler, config.forwardedAllowIPs),
 		ReadHeaderTimeout: 10 * time.Second,

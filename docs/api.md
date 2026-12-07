@@ -11,7 +11,7 @@ express: roles, idempotency, fencing and conflict semantics.
 Routes deliberately outside the spec are HTML and documentation, not JSON contract:
 `GET`/`HEAD /` (landing page), the Scribe shell pages (`/operator/`, `/operator/queue`,
 `/operator/history`, `/operator/items/{item_id}`, `/operator/executions/{execution_id}`),
-`/operator/assets/*`, and `/openapi.json`, `/docs`, `/docs/oauth2-redirect` and `/redoc`
+`/operator/assets/*`, `/openapi-chatgpt.json`, and `/openapi.json`, `/docs`, `/docs/oauth2-redirect` and `/redoc`
 themselves. A route test fails if any other route is missing from the spec.
 
 ## Roles and authentication
@@ -22,6 +22,7 @@ themselves. A route test fails if any other route is missing from the spec.
 | Runner | Trusted runner token | Captain registration/heartbeat, writer registration, reconciler observations, flags and session-archive records |
 | Writer | Scoped writer token from the item's Git directory | Its own binding, attempts, progress, capacity and results only |
 | Viewer | Google session for an email in `PHALANX_GOOGLE_VIEWER_EMAILS` | Board reads only; other routes return 403 `Read-only viewer access` |
+| Intake | Google access token ([ChatGPT dispatch](chatgpt-dispatch.md)) | Repositories, item create/read, owner inbox and replies only |
 
 Board reads (`/v1/operator/*`, `/v1/flags`, `/v1/captains`, dispatch settings and stored
 reports) accept every authenticated role. With `PHALANX_LOCAL_BOARD=1`, direct loopback
@@ -38,7 +39,7 @@ Browser writes authenticated by the owner token or a session require a same-orig
 are unaffected.
 
 The server records the authenticated principal as `actor` on intake, rerun, steer, reply
-and issue-scout settings changes: `google:<email>` for a session, otherwise the role
+and issue-scout settings changes: `google:<email>` for a session or Google token, otherwise the role
 (`owner` or `local`). Declared roles such as `steered_by` and `answered_by` are separate,
 and clients cannot set `actor`.
 

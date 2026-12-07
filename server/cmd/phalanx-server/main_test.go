@@ -119,3 +119,30 @@ func TestGoogleSignInIsOptionalAndValidated(t *testing.T) {
 		})
 	}
 }
+
+func TestGoogleIntakeIsOptionalAndValidated(t *testing.T) {
+	run := func(values map[string]string) (*httpapi.GoogleIntake, error) {
+		return configureGoogleIntake(func(key string) string { return values[key] })
+	}
+	if intake, err := run(map[string]string{}); intake != nil || err != nil {
+		t.Fatalf("Unconfigured intake enabled: %v %v", intake, err)
+	}
+	intake, err := run(map[string]string{"PHALANX_GOOGLE_INTAKE_CLIENT_ID": "gpt.apps.googleusercontent.com",
+		"PHALANX_GOOGLE_INTAKE_EMAILS": " Owner@Example.com=AbC123, second@example.com"})
+	if err != nil || intake.ClientID != "gpt.apps.googleusercontent.com" || len(intake.Allowed) != 2 ||
+		!intake.Allowed["owner@example.com"] || intake.Subjects["owner@example.com"] != "AbC123" {
+		t.Fatalf("Valid intake refused or changed: %+v %v", intake, err)
+	}
+	for _, values := range []map[string]string{
+		{"PHALANX_GOOGLE_INTAKE_CLIENT_ID": "gpt.apps.googleusercontent.com"},
+		{"PHALANX_GOOGLE_INTAKE_EMAILS": "owner@example.com"},
+		{"PHALANX_GOOGLE_INTAKE_CLIENT_ID": "a b", "PHALANX_GOOGLE_INTAKE_EMAILS": "owner@example.com"},
+		{"PHALANX_GOOGLE_INTAKE_CLIENT_ID": "a,b", "PHALANX_GOOGLE_INTAKE_EMAILS": "owner@example.com"},
+		{"PHALANX_GOOGLE_INTAKE_CLIENT_ID": "gpt", "PHALANX_GOOGLE_INTAKE_EMAILS": "owner"},
+		{"PHALANX_GOOGLE_INTAKE_CLIENT_ID": "gpt", "PHALANX_GOOGLE_INTAKE_EMAILS": " , "},
+	} {
+		if intake, err := run(values); err == nil {
+			t.Errorf("Unsafe intake settings accepted %v: %+v", values, intake)
+		}
+	}
+}
