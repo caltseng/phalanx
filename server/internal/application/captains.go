@@ -109,6 +109,23 @@ func captainScope(row storage.Captain) (map[string]*string, error) {
 	return pickup.Repositories, nil
 }
 
+// captainDispatchScope returns the Captain's declared runtime and account, inferring
+// the runtime from a recognized native session reference when none was declared.
+func captainDispatchScope(row storage.Captain) (string, string, error) {
+	var pickup contract.Pickup
+	if err := json.Unmarshal([]byte(row.PickupJSON), &pickup); err != nil {
+		return "", "", err
+	}
+	runtime, account := recordedSessionKey(row.SessionRef, "").runtime, ""
+	if pickup.Runtime != nil {
+		runtime = *pickup.Runtime
+	}
+	if pickup.Account != nil {
+		account = *pickup.Account
+	}
+	return runtime, account, nil
+}
+
 type observedSession struct {
 	contract.NativeSession
 	FirstSeen string `json:"first_seen"`

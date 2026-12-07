@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/caltseng/phalanx/server/internal/sqlite"
+	"github.com/caltseng/phalanx/server/internal/testdb"
 )
 
 func adminEnv(values map[string]string) func(string) string {
@@ -47,6 +48,44 @@ func readPragmas(t *testing.T, path string) (appID, version int, rows []string) 
 		}
 	}
 	return appID, version, rows
+}
+
+func TestAdminUpgradesSchema26UnderTheServiceLock(t *testing.T) {
+	path, db := testdb.NewFromSchema(t, testdb.Schema26(t))
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	env := adminEnv(map[string]string{"PHALANX_DB": path})
+	owner, err := sqlite.Lock(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if err := runAdmin([]string{"upgrade"}, env, &output); err == nil {
+		t.Fatal("upgrade ran while another process owned the store")
+	}
+	if err := owner.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, version, _ := readPragmas(t, path); version != sqlite.PreviousSchemaVersion {
+		t.Fatal("refused upgrade changed the store", version)
+	}
+	for _, want := range []string{"Upgraded the Phalanx database to schema 27", "already current"} {
+		output.Reset()
+		if err := runAdmin([]string{"upgrade"}, env, &output); err != nil || !strings.Contains(output.String(), want) {
+			t.Fatal("upgrade receipt", output.String(), err)
+		}
+	}
+	store, err := sqlite.Open(path)
+	if err != nil {
+		t.Fatal("server refused upgraded store", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := runAdmin([]string{"upgrade"}, adminEnv(map[string]string{"PHALANX_DB": path + ".missing"}), &output); err == nil {
+		t.Fatal("upgrade created a missing store")
+	}
 }
 
 func TestAdminInitializesOnlyNewStores(t *testing.T) {

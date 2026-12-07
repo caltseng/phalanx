@@ -12,6 +12,9 @@ import (
 )
 
 func TestSharedQueriesPreserveStorageContract(t *testing.T) {
+	// stampFor gives each pause a distinct stamp so an upsert that rewrites paused_at is visible.
+	stampFor := func(reason string) string { return testdb.QueryTime[:len(testdb.QueryTime)-6] + map[string]string{
+		"first": "+00:00", "Quota 🚀": "+01:00", "Seats": "+02:00"}[reason] }
 	type testStore interface {
 		storage.Store
 		Close() error
@@ -21,7 +24,10 @@ func TestSharedQueriesPreserveStorageContract(t *testing.T) {
 		open func(*testing.T) testStore
 	}{
 		{"sqlite", func(t *testing.T) testStore {
-			path, _ := testdb.New(t)
+			path, db := testdb.New(t)
+			if _, err := db.Exec("INSERT INTO dispatch_settings VALUES (1, 0, 10, 5)"); err != nil {
+				t.Fatal(err)
+			}
 			store, err := sqlite.Open(path)
 			if err != nil {
 				t.Fatal(err)
@@ -133,6 +139,35 @@ func TestSharedQueriesPreserveStorageContract(t *testing.T) {
 					t.Fatal("receipt response was not replaced exactly", receipt, err)
 				}
 				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Write(ctx, func(tx storage.Tx) error {
+				for _, pause := range [][3]string{{"codex", "", "first"}, {"codex", "", "Quota 🚀"}, {"copilot-app", "team", "Seats"}} {
+					if err := tx.PauseDispatchScope(pause[0], pause[1], pause[2], stampFor(pause[2])); err != nil {
+						return err
+					}
+				}
+				if err := tx.ResumeDispatchScope("copilot-app", "other"); err != nil {
+					return err
+				}
+				settings, err := tx.DispatchSettings()
+				if err != nil {
+					return err
+				}
+				want := []storage.DispatchPause{{Runtime: "codex", Reason: "Quota 🚀", PausedAt: stampFor("first")},
+					{Runtime: "copilot-app", Account: "team", Reason: "Seats", PausedAt: stampFor("Seats")}}
+				if len(settings.PausedScopes) != 2 || settings.PausedScopes[0] != want[0] || settings.PausedScopes[1] != want[1] {
+					t.Fatal("scoped dispatch pauses changed", settings.PausedScopes)
+				}
+				if err := tx.ResumeDispatchScope("codex", ""); err != nil {
+					return err
+				}
+				settings, err = tx.DispatchSettings()
+				if err == nil && (len(settings.PausedScopes) != 1 || settings.PausedScopes[0].Runtime != "copilot-app") {
+					t.Fatal("scoped resume removed the wrong pause", settings.PausedScopes)
+				}
+				return err
 			}); err != nil {
 				t.Fatal(err)
 			}

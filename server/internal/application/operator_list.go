@@ -367,7 +367,8 @@ func (a *App) OperatorOverview(ctx context.Context, condition ConditionalRead) (
 		}
 		response.Body = map[string]any{"issue_scout": scouting, "issue_scout_needs_owner": needs,
 			"generated_at": timestamp(now), "sections": sections, "closed_24h": closed,
-			"dispatch":            map[string]bool{"paused": current.Pickup.Capacity.Paused},
+			"dispatch": map[string]any{"paused": current.Pickup.Capacity.Paused,
+				"paused_scopes": current.Pickup.Capacity.PausedScopes},
 			"oldest_queued_since": oldestStamp, "oldest_queued_age_seconds": age}
 		return nil
 	})

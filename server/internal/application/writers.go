@@ -327,7 +327,8 @@ func (a *App) RegisterWriter(ctx context.Context, itemID, executionID string, re
 			result, err = a.bindingWithContext(tx, *old, nil)
 			return err
 		}
-		if _, err := requireActingCaptain(tx, request.CaptainID, "An ended Captain cannot act on writers"); err != nil {
+		captain, err := requireActingCaptain(tx, request.CaptainID, "An ended Captain cannot act on writers")
+		if err != nil {
 			return err
 		}
 		admission, err := admissionSnapshot(tx, nil, a.Clock())
@@ -336,6 +337,18 @@ func (a *App) RegisterWriter(ctx context.Context, itemID, executionID string, re
 		}
 		if admission.Capacity.Paused {
 			return &Conflict{"Dispatch is paused. No new writers are registered until it resumes"}
+		}
+		captainRuntime, account, err := captainDispatchScope(captain)
+		if err != nil {
+			return err
+		}
+		pause := pausedScope(admission.Capacity.PausedScopes, request.Runtime, account)
+		if pause == nil {
+			pause = pausedScope(admission.Capacity.PausedScopes, captainRuntime, account)
+		}
+		if pause != nil {
+			return &Conflict{describePause(*pause) + ". No new writers are registered in this scope until the owner " +
+				"resumes it; a Captain in an unpaused scope may take the item"}
 		}
 		_, state, err := checkCurrent(tx, itemID, executionID, request.ExpectedVersion)
 		if err != nil {

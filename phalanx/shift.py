@@ -78,7 +78,13 @@ def pickup_scope(api, charter, config=None):
                     WorkspaceManager(Path(mapping["checkout"]), remote, Path(config["worktrees"])).verify_checkout()
                 except WorkspaceError as error:
                     repositories[repository] = f"Checkout blocked: {error}"
-    return {"repositories": repositories}
+    scope = {"repositories": repositories}
+    # Provider scope for owner-set scoped dispatch pauses; account is optional operator config.
+    if config is not None:
+        for key in ("runtime", "account"):
+            if config.get(key):
+                scope[key] = config[key]
+    return scope
 
 
 def start(api, charter, session_ref, parent_id=None, *, runtime=None, config=None):
@@ -185,6 +191,8 @@ def status(api, charter, captain_id=None):
         "building_writers": capacity["building_writers"],
         "max_building_writers": capacity["max_building_writers"],
         "delivering_writers": capacity["delivering_writers"],
+        "dispatch_paused": capacity["paused"],
+        "dispatch_paused_scopes": capacity["paused_scopes"],
         **({"captain": api(f"/v1/captains/{_q(captain_id)}")} if captain_id else {}),
     }
 
@@ -275,7 +283,7 @@ def launch(api, config, charter, captain_id, item_id, *, replaces=None,
         if decision and not decision["eligible"]:
             raise ShiftError(decision["reason"])
         if decision and captain_id not in decision["captain_ids"]:
-            raise ShiftError("This Captain's scope or repository readiness excludes pickup")
+            raise ShiftError("This Captain's scope, repository readiness or a scoped dispatch pause excludes pickup")
     mapping = config["repositories"].get(repository)
     if not mapping:
         raise ShiftError(f"Repository {repository} has no checkout mapping")

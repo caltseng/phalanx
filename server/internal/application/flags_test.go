@@ -142,6 +142,78 @@ func TestPickupKeepsEmptyPersistedDependencyWaitAsBlocker(t *testing.T) {
 
 }
 
+func TestScopedPausePicksOnlyUnpausedCaptains(t *testing.T) {
+	state, err := contract.Canonical(Start(MergedTarget, ReadyMode))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	ready := now.UnixMilli() - 1
+	row := storage.QueueProjection{ID: "execution", ItemID: "item", RepositoryID: "fixture", Stage: "development",
+		StateJSON: state, ReadySince: &ready}
+	repositories := map[string]*string{"fixture": nil}
+	current := pickupContext{admissionContext: admissionContext{Capacity: storage.DispatchSettings{MaxWriters: 2, MaxBuildingWriters: 1}},
+		Captains: []pickupCaptain{
+			{ID: "codex-captain", Repositories: repositories, Runtime: "codex", Account: "funded"},
+			{ID: "app-captain", Repositories: repositories, Runtime: "copilot-app", Account: "team"},
+		},
+		Admission: map[Stage]*string{Development: nil}, Holds: map[string]string{}}
+	pick := func(pauses ...storage.DispatchPause) PickupDecision {
+		t.Helper()
+		current.Capacity.PausedScopes = pauses
+		decision, err := pickupDecision(row, now, current)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return decision
+	}
+	only := func(decision PickupDecision, id string) bool {
+		return decision.Eligible && len(decision.CaptainIDs) == 1 && decision.CaptainIDs[0] == id
+	}
+	if decision := pick(); !decision.Eligible || len(decision.CaptainIDs) != 2 {
+		t.Fatal("unpaused Captains lost pickup", decision)
+	}
+	if decision := pick(storage.DispatchPause{Runtime: "codex", Reason: "quota"}); !only(decision, "app-captain") {
+		t.Fatal("codex pause did not leave the app Captain eligible", decision)
+	}
+	if decision := pick(storage.DispatchPause{Runtime: "copilot-app", Reason: "quota"}); !only(decision, "codex-captain") {
+		t.Fatal("app pause did not leave the codex Captain eligible", decision)
+	}
+	if decision := pick(storage.DispatchPause{Runtime: "codex", Account: "other", Reason: "quota"}); len(decision.CaptainIDs) != 2 {
+		t.Fatal("another account's pause blocked a funded account", decision)
+	}
+	if decision := pick(storage.DispatchPause{Runtime: "codex", Account: "funded", Reason: "quota"}); !only(decision, "app-captain") {
+		t.Fatal("account pause did not apply to its account", decision)
+	}
+	decision := pick(storage.DispatchPause{Runtime: "codex", Reason: "codex quota"},
+		storage.DispatchPause{Runtime: "copilot-app", Account: "team", Reason: "app quota"})
+	if decision.Eligible || decision.Code != "paused" || decision.Reason == nil ||
+		*decision.Reason != "Dispatch is paused for runtime codex: codex quota; Dispatch is paused for runtime copilot-app account team: app quota" {
+		t.Fatal("all-paused scope did not explain its pauses", decision)
+	}
+	current.Capacity.Paused = true
+	if decision := pick(); decision.Code != "paused" || *decision.Reason != "Dispatch is paused" {
+		t.Fatal("global pause no longer blocks every scope", decision)
+	}
+}
+
+func TestCaptainDispatchScopeInfersRuntimeFromSession(t *testing.T) {
+	for _, fixture := range []struct {
+		captain          storage.Captain
+		runtime, account string
+	}{
+		{storage.Captain{SessionRef: "codex://threads/00000000-0000-0000-0000-000000000001", PickupJSON: `{"repositories":{}}`}, "codex", ""},
+		{storage.Captain{SessionRef: "opaque", PickupJSON: `{"repositories":{}}`}, "", ""},
+		{storage.Captain{SessionRef: "codex://threads/00000000-0000-0000-0000-000000000001",
+			PickupJSON: `{"repositories":{},"runtime":"copilot-app","account":"team"}`}, "copilot-app", "team"},
+	} {
+		runtime, account, err := captainDispatchScope(fixture.captain)
+		if err != nil || runtime != fixture.runtime || account != fixture.account {
+			t.Fatal("Captain dispatch scope", runtime, account, err, fixture)
+		}
+	}
+}
+
 func TestTypedCaptainScopeRejectsInvalidReadiness(t *testing.T) {
 	scope, err := captainScope(storage.Captain{PickupJSON: `{"repositories":{"ready":null,"blocked":"checkout missing"}}`})
 	if err != nil || len(scope) != 2 || scope["ready"] != nil || textValue(scope["blocked"]) != "checkout missing" {

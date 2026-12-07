@@ -2,7 +2,11 @@ package sqlite
 
 import (
 	"context"
+	"crypto/sha256"
+	"database/sql"
 	_ "embed"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -17,10 +21,53 @@ var schema string
 //go:embed seed.sql
 var seed string
 
-// Schema returns the canonical schema26 DDL, including its identity pragmas,
+//go:embed upgrade27.sql
+var upgrade27 string
+
+// PreviousSchemaVersion is the only store version Upgrade converts.
+const PreviousSchemaVersion = 26
+
+// Schema26Identity is the SchemaIdentity of exactly canonical schema26. Upgrade
+// converts only that layout; other schema26 variants import to PostgreSQL first.
+const Schema26Identity = "0dcb83756493575e32e7c2daa6aa08bdcf3ec05373a8bb488b07578a1a27e507"
+
+type schemaQuerier interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+// SchemaIdentity hashes the exact sqlite_schema DDL, including indexes, checks and triggers.
+func SchemaIdentity(ctx context.Context, q schemaQuerier) (string, error) {
+	rows, err := q.QueryContext(ctx, `SELECT type,name,tbl_name,sql FROM sqlite_schema
+		WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name`)
+	if err != nil {
+		return "", errors.New("cannot inspect SQLite schema")
+	}
+	defer rows.Close()
+	h := sha256.New()
+	for rows.Next() {
+		var kind, name, table, ddl string
+		if err := rows.Scan(&kind, &name, &table, &ddl); err != nil {
+			return "", errors.New("cannot decode SQLite schema")
+		}
+		for _, value := range []string{kind, name, table, ddl} {
+			var size [8]byte
+			binary.BigEndian.PutUint64(size[:], uint64(len(value)))
+			h.Write(size[:])
+			h.Write([]byte(value))
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil)), rows.Err()
+}
+
+// Schema returns the canonical current DDL, including its identity pragmas,
 // without the singleton rows Initialize also creates.
 func Schema() string {
 	return schema
+}
+
+// Upgrade27 returns the reviewed schema 26 to 27 conversion statements.
+func Upgrade27() string {
+	return upgrade27
 }
 
 var errUnsupported = errors.New("Unsupported Phalanx database identity or schema version; existing stores require explicit offline conversion")
@@ -88,6 +135,67 @@ func Initialize(path string) (result error) {
 	}
 	committed = true
 	return nil
+}
+
+// Upgrade converts an existing schema 26 store to the current schema in one
+// transaction. It requires the caller to hold the store's ownership lock, leaves
+// a current store unchanged and refuses any other identity or version.
+func Upgrade(path string) (changed bool, result error) {
+	db, err := pool(path, "rw", 1)
+	if err != nil {
+		return false, err
+	}
+	defer func() { result = errors.Join(result, db.Close()) }()
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return false, err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, err := conn.ExecContext(ctx, "ROLLBACK")
+			result = errors.Join(result, err)
+		}
+	}()
+	var appID, version int
+	var journal string
+	if err := conn.QueryRowContext(ctx, "PRAGMA application_id").Scan(&appID); err != nil {
+		return false, err
+	}
+	if err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return false, err
+	}
+	if appID != ApplicationID || (version != PreviousSchemaVersion && version != SchemaVersion) {
+		return false, errUnsupported
+	}
+	if err := conn.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&journal); err != nil {
+		return false, err
+	}
+	if journal != "delete" {
+		return false, errors.New("Phalanx requires SQLite DELETE journal mode")
+	}
+	if version == PreviousSchemaVersion {
+		identity, err := SchemaIdentity(ctx, conn)
+		if err != nil {
+			return false, err
+		}
+		if identity != Schema26Identity {
+			return false, errors.New("Upgrade requires exactly canonical schema26; import a retained or other schema26 variant into PostgreSQL before upgrading")
+		}
+		if _, err := conn.ExecContext(ctx, upgrade27); err != nil {
+			return false, err
+		}
+	}
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return false, err
+	}
+	committed = true
+	return version == PreviousSchemaVersion, nil
 }
 
 // Snapshot copies a validated online backup of source to a new destination

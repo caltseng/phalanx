@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -21,6 +22,17 @@ func importSource(t *testing.T) (string, *sql.DB) {
 	t.Helper()
 	path, db := testdb.New(t)
 	populateImportSource(t, path, db, "INSERT INTO dispatch_settings VALUES(1,0,10,5)")
+	if _, err := db.Exec("INSERT INTO dispatch_pauses VALUES('codex','','Quota exhausted','" + testdb.QueryTime + "')"); err != nil {
+		t.Fatal(err)
+	}
+	return path, db
+}
+
+// schema26ImportSource is a canonical schema26 store, which predates dispatch_pauses.
+func schema26ImportSource(t *testing.T) (string, *sql.DB) {
+	t.Helper()
+	path, db := testdb.NewFromSchema(t, testdb.Schema26(t))
+	populateImportSource(t, path, db, "INSERT INTO dispatch_settings VALUES(1,0,10,5)")
 	return path, db
 }
 
@@ -28,7 +40,7 @@ func importSource(t *testing.T) (string, *sql.DB) {
 // from canonical schema26 DDL; no live data or private schema is read.
 func retainedImportSource(t *testing.T) (string, *sql.DB) {
 	t.Helper()
-	ddl := testdb.Schema()
+	ddl := testdb.Schema26(t)
 	for _, change := range [][2]string{
 		{`pickup_json TEXT NOT NULL DEFAULT '{"repositories":{}}',`, `pickup_json TEXT NOT NULL DEFAULT '{"repositories":{},"runner_id":null}',`},
 		{"        paused INTEGER NOT NULL CHECK (paused IN (0, 1)),\n", "        paused INTEGER NOT NULL CHECK (paused IN (0, 1)),\n        aging_seconds INTEGER NOT NULL CHECK (aging_seconds > 0),\n"},
@@ -88,6 +100,15 @@ func populateImportSource(t *testing.T, path string, db *sql.DB, dispatch string
 			t.Fatal(err)
 		}
 	}
+	var version int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	// The typed seed store opens only the current version; historical fixtures
+	// borrow it for seeding and keep their own version identity.
+	if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version=%d", sqlite.SchemaVersion)); err != nil {
+		t.Fatal(err)
+	}
 	store, err := sqlite.Open(path)
 	if err != nil {
 		t.Fatal(err)
@@ -96,6 +117,9 @@ func populateImportSource(t *testing.T, path string, db *sql.DB, dispatch string
 		t.Fatal(err)
 	}
 	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version=%d", version)); err != nil {
 		t.Fatal(err)
 	}
 	// Supplement the typed-query fixture with history, ended identities, all
@@ -128,15 +152,36 @@ func populateImportSource(t *testing.T, path string, db *sql.DB, dispatch string
 }
 
 func TestCanonicalImportIdentity(t *testing.T) {
-	_, db := testdb.New(t)
-	tx, err := db.Begin()
-	if err != nil {
-		t.Fatal(err)
+	for _, fixture := range []struct {
+		ddl, want string
+	}{{testdb.Schema(), sourceSchema27}, {testdb.Schema26(t), sourceSchema26}} {
+		_, db := testdb.NewFromSchema(t, fixture.ddl)
+		tx, err := db.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		actual, err := schemaIdentity(context.Background(), tx)
+		tx.Rollback()
+		if err != nil || actual != fixture.want {
+			t.Fatal("canonical schema identity changed; review exhaustive mapping", actual, fixture.want, err)
+		}
 	}
-	defer tx.Rollback()
-	actual, err := schemaIdentity(context.Background(), tx)
-	if err != nil || actual != sourceSchema26 {
-		t.Fatal("canonical schema26 identity changed; review exhaustive mapping", actual, err)
+}
+
+func TestSchema26ImportLeavesDispatchPausesEmpty(t *testing.T) {
+	ctx := context.Background()
+	path, _ := schema26ImportSource(t)
+	db, _ := fixture(t)
+	result, err := ImportSQLite(ctx, db, path, "synthetic")
+	if err != nil || result.SourceSchema != sourceSchema26 {
+		t.Fatal("canonical schema26 import refused", result.SourceSchema, err)
+	}
+	if _, exists := result.Tables["dispatch_pauses"]; exists {
+		t.Fatal("schema26 import claimed a table its source lacks")
+	}
+	var pauses int
+	if err := db.QueryRow("SELECT count(*) FROM phalanx.dispatch_pauses").Scan(&pauses); err != nil || pauses != 0 {
+		t.Fatal("schema26 import populated dispatch pauses", pauses, err)
 	}
 }
 
@@ -255,7 +300,7 @@ func TestImportSourceExclusionAndValidation(t *testing.T) {
 	if _, err := ImportSQLite(context.Background(), target, path, "test"); err == nil {
 		t.Fatal("incompatible source accepted")
 	}
-	if _, err := db.Exec("PRAGMA user_version=26; INSERT INTO attempts VALUES('orphan','missing','development','time',NULL)"); err != nil {
+	if _, err := db.Exec("PRAGMA user_version=27; INSERT INTO attempts VALUES('orphan','missing','development','time',NULL)"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ImportSQLite(context.Background(), target, path, "test"); err == nil || !strings.Contains(err.Error(), "foreign key") {
@@ -478,7 +523,7 @@ func TestRetainedSchema26ImportFailsClosed(t *testing.T) {
 	canonical, _ := importSource(t)
 	plain, _ := fixture(t)
 	result, err := ImportSQLite(ctx, plain, canonical, "synthetic")
-	if err != nil || result.SourceVariant != "" || result.SourceSchema != sourceSchema26 {
+	if err != nil || result.SourceVariant != "" || result.SourceSchema != sourceSchema27 {
 		t.Fatal("canonical import changed", result.SourceVariant, err)
 	}
 	var preserved int

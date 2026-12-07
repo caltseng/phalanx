@@ -4,15 +4,34 @@ package testdb
 import (
 	"database/sql"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/caltseng/phalanx/server/internal/sqlite"
 )
 
-// Schema returns the canonical schema26 DDL so tests can derive exact
+// Schema returns the canonical current DDL so tests can derive exact
 // historical variants from it.
 func Schema() string {
 	return sqlite.Schema()
+}
+
+// Schema26 derives the previous canonical schema26 DDL by removing exactly the
+// statements the schema 27 upgrade adds.
+func Schema26(t testing.TB) string {
+	t.Helper()
+	ddl := strings.Replace(sqlite.Schema(), "PRAGMA user_version=27;", "PRAGMA user_version=26;", 1)
+	for _, statement := range strings.SplitAfter(sqlite.Upgrade27(), ";\n") {
+		statement = strings.TrimSpace(statement)
+		if statement == "" || strings.HasPrefix(statement, "PRAGMA") {
+			continue
+		}
+		if strings.Count(ddl, statement+"\n\n") != 1 {
+			t.Fatalf("current schema does not contain upgrade statement exactly once: %q", statement)
+		}
+		ddl = strings.Replace(ddl, statement+"\n\n", "", 1)
+	}
+	return ddl
 }
 
 func New(t testing.TB) (string, *sql.DB) {

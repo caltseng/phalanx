@@ -53,6 +53,7 @@ Numbers are never reused; history is in Git.
 | 104 | The named Go transport differences approved on 2026-11-27; see [approved transport differences](#approved-transport-differences) | Caleb |
 | 105 | Superseded by 106. Phone dispatch uses a ChatGPT GPT Action whose Google access token grants only the intake role (create/read items, list repositories, inbox, owner replies) | Caleb |
 | 106 | Phone dispatch uses a ChatGPT custom MCP plugin on `/mcp` instead of a GPT Action (OpenAI retires GPTs on 2026-12-11); its Google access token keeps only the intake role and the GPT Action schema is removed; see [ChatGPT dispatch](chatgpt-dispatch.md) | Caleb |
+| 107 | Owner-only dispatch pauses scoped to a Captain runtime and optional account sit beside the global pause; they block only that scope's new pickup and registration, never running writers; see [scoped pauses](work-items.md#pause-dispatch-by-provider). Schema27/migration 006 add them through the explicit offline upgrade | Captain; owner requested scoped pauses and the explicit migration process |
 
 ## Approved transport differences
 

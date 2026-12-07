@@ -22,7 +22,7 @@ import (
 
 // Exact sqlite_schema identity, including indexes, checks and triggers. The
 // Go SQLite fixture is checked against this digest.
-const sourceSchema26 = "0dcb83756493575e32e7c2daa6aa08bdcf3ec05373a8bb488b07578a1a27e507"
+const sourceSchema26 = sqlite.Schema26Identity
 
 // Exact identity of the documented retained-26 variant (see
 // server/internal/postgres/README.md#retained-26-import-variant): schema26 plus the retired
@@ -39,20 +39,29 @@ type retainedColumn struct {
 
 type sourceVariant struct {
 	name     string
+	version  int
 	retained map[[2]string]retainedColumn
+	// absent lists logical tables the source schema predates; they import empty.
+	absent map[string]bool
 }
+
+// Exact identity of canonical schema27: schema26 plus dispatch_pauses.
+const sourceSchema27 = "78569cd1402ae0fead177eedcacea956ee23aa86cffeca087ecd854136a963f1"
+
+var schema26Absent = map[string]bool{"dispatch_pauses": true}
 
 // Only exact recognized identities import; every other drift is refused.
 var sourceVariants = map[string]sourceVariant{
-	sourceSchema26: {},
-	sourceSchema26Retained: {name: "retained-26", retained: map[[2]string]retainedColumn{
+	sourceSchema26: {version: 26, absent: schema26Absent},
+	sourceSchema26Retained: {name: "retained-26", version: 26, absent: schema26Absent, retained: map[[2]string]retainedColumn{
 		{"executions", "queue_affinity"}:       {table: "retained_execution_affinity", key: "execution_id"},
 		{"dispatch_settings", "aging_seconds"}: {table: "retained_dispatch_aging", key: "id"},
 	}},
+	sourceSchema27: {version: 27},
 }
 
 var logicalTables = strings.Fields(`attempts captain_actions captains dependency_audit
-	dependency_refresh_jobs dispatch_settings executions flags github_observations
+	dependency_refresh_jobs dispatch_pauses dispatch_settings executions flags github_observations
 	issue_scout_decisions issue_scout_passes issue_scout_settings issue_sources item_titles
 	local_check_results operator_change operator_pr operator_progress reconciler_heartbeats
 	report_drafts report_finalizations reports repositories request_receipts session_archives
@@ -99,31 +108,18 @@ func hashField(h hash.Hash, body []byte) {
 }
 
 func schemaIdentity(ctx context.Context, tx *sql.Tx) (string, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT type,name,tbl_name,sql FROM sqlite_schema
-		WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name`)
-	if err != nil {
-		return "", errors.New("cannot inspect SQLite schema")
-	}
-	defer rows.Close()
-	h := sha256.New()
-	for rows.Next() {
-		var kind, name, table, ddl string
-		if err := rows.Scan(&kind, &name, &table, &ddl); err != nil {
-			return "", errors.New("cannot decode SQLite schema")
-		}
-		for _, value := range []string{kind, name, table, ddl} {
-			hashField(h, []byte(value))
-		}
-	}
-	return hex.EncodeToString(h.Sum(nil)), rows.Err()
+	return sqlite.SchemaIdentity(ctx, tx)
 }
 
 func sourceInventory(ctx context.Context, tx *sql.Tx, variant sourceVariant) ([]sourceTable, error) {
 	var result []sourceTable
 	for _, name := range logicalTables {
+		if variant.absent[name] {
+			continue
+		}
 		var ddl string
 		if err := tx.QueryRowContext(ctx, "SELECT sql FROM sqlite_schema WHERE type='table' AND name=?", name).Scan(&ddl); err != nil {
-			return nil, errors.New("schema26 source table missing")
+			return nil, errors.New("SQLite source table missing")
 		}
 		table := sourceTable{name: name, rowid: !strings.Contains(ddl, "WITHOUT ROWID")}
 		rows, err := tx.QueryContext(ctx, "PRAGMA table_xinfo("+quoted(name)+")")
@@ -385,11 +381,13 @@ func importSQLite(ctx context.Context, db *sql.DB, source, revision string, afte
 		return result, errors.New("cannot begin consistent SQLite source snapshot")
 	}
 	defer src.Rollback()
-	for pragma, expected := range map[string]int{"application_id": sqlite.ApplicationID, "user_version": sqlite.SchemaVersion} {
-		var actual int
-		if err := src.QueryRowContext(ctx, "PRAGMA "+pragma).Scan(&actual); err != nil || actual != expected {
-			return result, errors.New("import requires a Phalanx schema26 SQLite source")
-		}
+	var appID, version int
+	if err := src.QueryRowContext(ctx, "PRAGMA application_id").Scan(&appID); err != nil || appID != sqlite.ApplicationID {
+		return result, errors.New("import requires a Phalanx schema26 or schema27 SQLite source")
+	}
+	if err := src.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil ||
+		(version != sqlite.PreviousSchemaVersion && version != sqlite.SchemaVersion) {
+		return result, errors.New("import requires a Phalanx schema26 or schema27 SQLite source")
 	}
 	var integrity string
 	if err := src.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&integrity); err != nil || integrity != "ok" {
@@ -407,8 +405,8 @@ func importSQLite(ctx context.Context, db *sql.DB, source, revision string, afte
 	}
 	result.SourceSchema, err = schemaIdentity(ctx, src)
 	variant, known := sourceVariants[result.SourceSchema]
-	if err != nil || !known {
-		return result, errors.New("SQLite schema26 DDL identity mismatch; no compatible import mapping")
+	if err != nil || !known || variant.version != version {
+		return result, errors.New("SQLite schema DDL identity mismatch; no compatible import mapping")
 	}
 	result.SourceVariant = variant.name
 	tables, err := sourceInventory(ctx, src, variant)

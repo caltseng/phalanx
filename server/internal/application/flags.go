@@ -186,9 +186,13 @@ func idleCaptainFlags(tx storage.Tx, now time.Time, current pickupContext) ([]Fl
 		}
 		waiting := current.Admission[Stage(row.Stage)]
 		kind, reason, recovery := "", "", ""
-		if waiting != nil && (decision.Code == "capacity" || decision.Code == "paused" || decision.Code == "held") {
+		if decision.Code == "paused" || (waiting != nil && (decision.Code == "capacity" || decision.Code == "held")) {
 			kind = "queue_backlogged"
-			reason = fmt.Sprintf("%s; Building %d/%d, Delivering %d, Total %d/%d", *waiting,
+			base := *decision.Reason
+			if decision.Code != "paused" {
+				base = *waiting
+			}
+			reason = fmt.Sprintf("%s; Building %d/%d, Delivering %d, Total %d/%d", base,
 				current.Capacity.BuildingWriters, current.Capacity.MaxBuildingWriters, current.Capacity.DeliveringWriters,
 				current.Capacity.ActiveWriters, current.Capacity.MaxWriters)
 			recovery = "Wait for the affected capacity, resume dispatch or service eligible waiting PR fixes"
