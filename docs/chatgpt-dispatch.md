@@ -82,7 +82,8 @@ before; other routes never contact Google and answer 401.
 - Invalid, expired and wrong-client tokens get 401 `Valid bearer token required`; an
   account that is not allowed gets 403 `Account not authorized`; a Google outage gets 503
   `Token verification unavailable` with `Retry-After` and is not cached.
-- The history records `actor` as `google:<email>` on intake and replies.
+- The history records `actor` as `google:<email>` on intake and replies. Replies answer
+  as the owner; `answered_by: captain` gets 403.
 - GPT Actions cannot send `Idempotency-Key`. A reply without one uses a key derived from
   the account, route and body, so an identical retry replays the first answer. A retried
   `createItem` can file a duplicate, so check `getItem` or the board before resending one

@@ -195,6 +195,9 @@ var serveArchiveWrite = withBody(contract.ValidateArchive,
 
 var serveReply = withBody(contract.ValidateReply, func(h *Handler, q *requestState, request contract.Reply) (any, error) {
 	request.Actor = q.actor
+	if q.role == "intake" && request.AnsweredBy != "owner" {
+		return nil, &application.Forbidden{Message: "Intake replies answer as the owner"}
+	}
 	return h.App.Reply(q.ctx, q.route.itemID, q.route.executionID, request, *q.key)
 })
 

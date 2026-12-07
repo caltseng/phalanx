@@ -109,6 +109,7 @@ func TestGoogleIntakeTokenFilesReadsAndAnswersWork(t *testing.T) {
 	}
 	// No Idempotency-Key header: GPT Actions cannot send one, so an identical retry replays.
 	reply := "/v1/items/" + item.ID + "/executions/" + item.Execution.ID + "/reply"
+	expect(f.send("POST", reply, token, `{"expected_version":3,"answer":"Yes","answered_by":"captain"}`), 403)
 	first := f.send("POST", reply, token, `{"expected_version":3,"answer":"Yes"}`)
 	expect(first, 200)
 	retry := f.send("POST", reply, token, `{"expected_version":3,"answer":"Yes"}`)
