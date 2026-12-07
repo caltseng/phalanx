@@ -170,6 +170,7 @@ var routes = []routeSpec{
 	{"/v1/captains/{captainID}", "GET", "captain", boardReader, noOrigin, noOptions, (*Handler).serveCaptain},
 	{"/v1/captains/{captainID}", "PUT", "captainHeartbeat", ownerRunner, noOrigin, jsonBody, serveCaptainHeartbeat},
 	{"/v1/captains/{captainID}/reinforcement", "PUT", "captainReinforce", ownerRunner, noOrigin, jsonBody, serveCaptainReinforce},
+	{"/v1/captains/{captainID}/quota", "PUT", "captainQuota", ownerRunner, noOrigin, jsonBody, (*Handler).serveCaptainQuota},
 	{"/v1/captains/{captainID}/remove", "POST", "captainRemove", ownerOnly, browserOrigin, jsonBody, serveCaptainRemove},
 }
 

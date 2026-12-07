@@ -14,7 +14,7 @@ func (a *App) DispatchSettings(ctx context.Context) (any, error) {
 		if err != nil {
 			return err
 		}
-		result = settings
+		result = withQuotaFreshness(settings, a.Clock())
 		return nil
 	})
 	return result, err
@@ -65,11 +65,24 @@ func (a *App) SetDispatch(ctx context.Context, request contract.DispatchUpdate) 
 				return err
 			}
 		}
+		if request.QuotaPausePercent != nil {
+			percent, err := request.QuotaPausePercent.Int64()
+			if err != nil {
+				return err
+			}
+			var threshold *int64
+			if percent > 0 {
+				threshold = &percent
+			}
+			if err := tx.SetQuotaPausePercent(threshold); err != nil {
+				return err
+			}
+		}
 		current, err = tx.DispatchSettings(timestamp(a.Clock()))
 		if err != nil {
 			return err
 		}
-		result = current
+		result = withQuotaFreshness(current, a.Clock())
 		return nil
 	})
 	return result, err

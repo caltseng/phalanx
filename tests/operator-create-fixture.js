@@ -146,7 +146,13 @@
         }
         return json({ paused: true, aging_seconds: 99, max_writers: maximum, active_writers: 3,
           max_building_writers: buildingMaximum, building_writers: 2, delivering_writers: 1,
-          paused_scopes: [{ runtime: "codex", account: "", reason: "Quota exhausted", paused_at: "2026-01-01T00:00:00Z" }] });
+          paused_scopes: [{ runtime: "codex", account: "", reason: "Quota exhausted", paused_at: "2026-01-01T00:00:00Z" }],
+          quota_pause_percent: 10, quotas: [
+            { runtime: "codex", account: "funded", age_seconds: 120, stale: false, applied_pause: "Quota: codex.primary low",
+              snapshot: { status: "observed", buckets: [{ id: "codex.primary", remaining_percent: 8 },
+                { id: "codex.secondary", remaining_percent: null }] } },
+            { runtime: "copilot-app", account: "", age_seconds: 7200, stale: true,
+              snapshot: { status: "unavailable", reason: "No supported source", buckets: [] } }] });
       }
       if (path === "/v1/operator/overview") return json({
         sections: { needs_you: 0, running: 0, queued: rows.length, blocked: 0, waiting_on_checks: 0 }
@@ -289,6 +295,11 @@
     settings.open = true;
     await until(() => capacity.textContent.includes("Building 2/2 | Delivering 1 | Total 3/5"));
     assert(capacity.textContent.endsWith(" | Dispatch paused | Paused: codex"), "Global and scoped pauses are visible");
+    const quota = doc.querySelector("#operator-quota").textContent;
+    assert(quota.startsWith("Quota pause at 10% remaining | codex (funded): codex.primary 8% left, " +
+      "codex.secondary remaining not reported; observed 2 minutes ago; quota pause applied"), "Observed quota shows age: " + quota);
+    assert(quota.endsWith(" | copilot-app: no supported quota source (No supported source); observed 2 hours ago, stale"),
+      "Unavailable quota is marked, never estimated: " + quota);
     assert(doc.querySelector('label[for="operator-max-writers"]'), "Concurrency input is labelled");
     assert(doc.querySelector('label[for="operator-max-building-writers"]'), "Building input is labelled");
     buildingInput.value = "6";

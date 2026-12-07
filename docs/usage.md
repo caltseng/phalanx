@@ -4,7 +4,8 @@ Scribe execution details show **Observed usage**, defaulting to writer usage for
 execution, with a separately labeled all-executions item subtotal. This is optional telemetry,
 not an invoice, billing monitor or admission control. Missing values are unavailable, never
 zero. Captain/shared reviewer overhead is unallocated, not apportioned to items. Self-review
-in the writer's session is already included.
+in the writer's session is already included. Account quota is separate; see
+[provider quota monitoring](#provider-quota-monitoring).
 
 ## Native collection and authorization
 
@@ -57,7 +58,7 @@ identity. Cumulative snapshots replace rather than add event sums. Local/cloud m
 metrics and per-model partitions must not be added to this authoritative aggregate.
 
 Codex App has no verified read-only export for its bound Desktop thread, so automatic Codex
-capture is unavailable. Do not start an app-server, resume a thread, read private rollout
+capture is unavailable. Do not start an app-server to resume a thread, read private rollout
 files or use an unrelated CLI session; a manual App UI observation may use this contract
 with an `estimated` basis.
 ## Snapshot contract
@@ -101,3 +102,40 @@ subtotals; shared or resumed histories use `session_lifetime` and stay excluded.
 A writer credential still ends at delivery. Later in-scope Captain observations may update
 only telemetry, with a cutoff within the ended ownership; otherwise leave coverage partial
 or pending-final. Usage never reopens work, retains capacity or delays delivery.
+
+## Provider quota monitoring
+
+Each Captain can report remaining quota for its own dispatch scope: the `runtime` and
+optional `account` from its shift config. Phalanx records only what a supported provider
+source reports and never estimates quota from tokens, history or billing multipliers.
+
+| Runtime | Supported source | Report with |
+| --- | --- | --- |
+| Codex | App-server [`account/rateLimits/read`](https://developers.openai.com/codex/app-server/) for the account the local Codex CLI is signed into; verified with codex-cli 0.87.0 | `phx shift quota --captain CAPTAIN --codex-app-server` |
+| Copilot SDK or CLI runtime | [`account.getQuota`](https://docs.github.com/en/copilot/how-tos/copilot-sdk/features/usage-and-billing) result, saved as JSON by the runtime agent | `phx shift quota --captain CAPTAIN --copilot-quota FILE` |
+| Copilot App, or any runtime without one | None | `phx shift quota --captain CAPTAIN --unavailable "REASON"` |
+
+The Codex collector starts `codex app-server`, initializes it, calls only
+`account/rateLimits/read` and exits; it starts no thread and reads no history. Each primary
+or secondary window becomes a bucket such as `codex.primary` with its window length and reset
+time, and remaining is exactly `100 - usedPercent`. Credit balances are not monitored. Set the
+Captain's `account` to the account that CLI is signed into; if the Captain's runtime uses a
+different account, report `--unavailable` instead. `--codex-rate-limits FILE` accepts a saved
+`account/rateLimits/read` result. For Copilot, each `quotaSnapshots` entry becomes a bucket
+with its remaining percentage, used and entitled requests and reset date; an entitlement of
+`-1` is unlimited and has no remaining percentage. The Copilot App gives its Captain no
+supported quota tool, so the App reports unavailable rather than attaching to App internals.
+
+`phx shift quota` sends the observation to `PUT /v1/captains/{id}/quota` with the runner
+token. Only an active Captain with a runtime scope can report, and an observation older than
+the stored one is refused. Observed snapshots need one of the two verified sources above with
+its provider and at least one provider-reported bucket; unavailable ones need a reason and no
+buckets. A saved result file is dated by its modification time, so an old file reports stale. Report on every wake, including while paused,
+so a quota pause lifts after the provider resets.
+
+Dispatch settings and muster status list the latest observation per scope as `quotas` and
+`dispatch_quotas`, with `observed_at`, `age_seconds`, `stale` after 60 minutes and any
+`applied_pause`; `shift status` lists `dispatch_quotas`, and the Scribe settings panel shows
+each scope's buckets and observation age. Unavailable scopes are labeled as having no supported
+source. An owner threshold can [pause a scope before its quota runs out](work-items.md#pause-before-quota-runs-out);
+without a supported source, exhaustion is handled reactively.

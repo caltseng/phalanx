@@ -90,7 +90,7 @@ def build_parser():
     cancel.add_argument("--reason", required=True)
     dispatch = commands.add_parser("dispatch", help="show or change dispatch pauses")
     dispatch_actions = dispatch.add_subparsers(dest="dispatch_action", required=True)
-    dispatch_actions.add_parser("status", help="show capacity and global and scoped pauses")
+    dispatch_actions.add_parser("status", help="show capacity, global and scoped pauses, and provider quota")
     for action, help_text in (("pause", "pause new dispatch globally or for one Captain runtime/account"),
                               ("resume", "resume global or scoped dispatch")):
         parser_ = dispatch_actions.add_parser(action, help=help_text)
@@ -99,6 +99,10 @@ def build_parser():
         parser_.add_argument("--account", help="one account of --runtime; omit for every account")
         if action == "pause":
             parser_.add_argument("--reason", help="visible reason; required with --runtime")
+    threshold = dispatch_actions.add_parser(
+        "quota-threshold", help="pause a Captain scope when reported remaining quota falls to PERCENT; 0 turns it off")
+    threshold.add_argument("percent", type=int, choices=range(100), metavar="PERCENT",
+                           help="remaining-quota percentage from 1 to 99, or 0 to disable (the default)")
     add_work_command(commands)
     add_reconcile_command(commands)
     add_shift_command(commands)
@@ -128,6 +132,8 @@ def _dispatch(api, args):
     route = "/v1/dispatch/settings"
     if args.dispatch_action == "status":
         return api(route)
+    if args.dispatch_action == "quota-threshold":
+        return api(route, body={"quota_pause_percent": args.percent}, method="PUT")
     if args.account and not args.runtime:
         raise ValueError("--account requires --runtime")
     if not args.runtime:

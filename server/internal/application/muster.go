@@ -55,6 +55,7 @@ func (a *App) MusterStatus(ctx context.Context, home *string) (any, error) {
 		result = map[string]any{"status": "ok", "identity": map[string]any{"home": home},
 			"captains": captains, "writers": writers, "reconcilers": reconcilers,
 			"dispatch_paused": settings.Paused, "dispatch_paused_scopes": settings.PausedScopes,
+			"dispatch_quotas": withQuotaFreshness(settings, now).Quotas, "quota_pause_percent": settings.QuotaPausePercent,
 			"observed_at": automaticISO(now)}
 		return nil
 	})

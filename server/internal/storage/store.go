@@ -183,6 +183,9 @@ type Tx interface {
 	UpdateDispatch(paused *bool, maxWriters, maxBuilding *int64) error
 	PauseDispatchScope(runtime, account, reason, now string, resumeAt *string) error
 	ResumeDispatchScope(runtime, account string) error
+	SetQuotaPausePercent(percent *int64) error
+	ProviderQuota(runtime, account string) (*ProviderQuota, error)
+	SaveProviderQuota(row ProviderQuota) error
 }
 
 // OperatorFilter contains validated, optional values; the backend owns all

@@ -152,6 +152,11 @@ func (h *Handler) serveCaptainUsage(w http.ResponseWriter, r *http.Request, q *r
 	})
 }
 
+func (h *Handler) serveCaptainQuota(w http.ResponseWriter, r *http.Request, q *requestState) {
+	request, issues := contract.ValidateCaptainQuota(q.input, q.keys, h.App.Clock())
+	h.respondValid(w, q, issues, func() (any, error) { return h.App.CaptainQuota(q.ctx, q.route.captainID, request) })
+}
+
 var serveGithubObservation = withBody(contract.ValidateObservation,
 	func(h *Handler, q *requestState, request contract.Observation) (any, error) {
 		return h.App.RecordObservation(q.ctx, q.route.itemID, q.route.executionID, request)

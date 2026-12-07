@@ -381,6 +381,25 @@ type DispatchSettings struct {
 	MaxBuildingWriters int64           `json:"max_building_writers"`
 	BuildingWriters    int64           `json:"building_writers"`
 	DeliveringWriters  int64           `json:"delivering_writers"`
+	// QuotaPausePercent is the owner threshold of remaining quota at or below which a
+	// fresh observation pauses its scope; nil disables proactive quota pauses.
+	QuotaPausePercent *int64          `json:"quota_pause_percent"`
+	Quotas            []ProviderQuota `json:"quotas"`
+}
+
+// ProviderQuota is the latest quota observation a Captain reported for its runtime
+// and account. AppliedPause is the scoped pause reason quota monitoring applied, if any.
+type ProviderQuota struct {
+	Runtime      string          `json:"runtime"`
+	Account      string          `json:"account"`
+	CaptainID    string          `json:"captain_id"`
+	ObservedAt   string          `json:"observed_at"`
+	ReportedAt   string          `json:"reported_at"`
+	Snapshot     json.RawMessage `json:"snapshot"`
+	AppliedPause *string         `json:"applied_pause"`
+	// AgeSeconds and Stale are read-time freshness of ObservedAt, never stored.
+	AgeSeconds *int64 `json:"age_seconds"`
+	Stale      bool   `json:"stale"`
 }
 
 // DispatchPause pauses new dispatch for one Captain runtime; an empty Account

@@ -600,6 +600,49 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(refused.returncode, 1)
         self.assertIn("--reason is required", refused.stderr)
 
+    def test_quota_reports_follow_the_captain_scope_and_owner_threshold(self):
+        config = {**self.config, "runtime": "copilot-cli", "account": "team"}
+        captain = shift.start(self.api, self.charter, "quota-captain", config=config)["captain"]["id"]
+        item = self.item()
+        env = {"PHALANX_OWNER_TOKEN": OWNER, "PHALANX_API_URL": self.url}
+        for percent, expected in (("10", 10), ("0", None), ("10", 10)):
+            result = run_cli(["dispatch", "quota-threshold", percent], env=env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)["quota_pause_percent"], expected)
+        self.assertNotEqual(run_cli(["dispatch", "quota-threshold", "100"], env=env).returncode, 0)
+
+        def report(**source):
+            args = {"captain": captain, "codex_app_server": False, "codex_rate_limits": None,
+                    "copilot_quota": None, "unavailable": None, **source}
+            return shift._quota_command(self.api, config, mock.Mock(**args))
+
+        recorded = Path(__file__).resolve().parent / "quota-fixtures" / "copilot-account-get-quota.json"
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        # A saved result is dated by its file time, so a freshly written copy is a fresh observation.
+        fixture = Path(directory.name) / "quota.json"
+        fixture.write_bytes(recorded.read_bytes())
+        saved = report(copilot_quota=fixture)
+        self.assertFalse(saved["stale"])
+        self.assertEqual((saved["runtime"], saved["account"]), ("copilot-cli", "team"))
+        self.assertIn("premium_interactions has 5% remaining", saved["applied_pause"])
+        status = shift.status(self.api, self.charter, captain)
+        self.assertNotIn(item["id"], status["pickup_candidates"])
+        self.assertEqual(status["quota_pause_percent"], 10)
+        self.assertEqual([(row["runtime"], row["snapshot"]["source"]) for row in status["dispatch_quotas"]],
+                         [("copilot-cli", "copilot_sdk_account_get_quota")])
+        unavailable = report(unavailable="No supported quota source in this runtime")
+        self.assertEqual((unavailable["snapshot"]["provider"], unavailable["snapshot"]["status"]),
+                         ("github-copilot", "unavailable"))
+        self.assertEqual(unavailable["applied_pause"], saved["applied_pause"])
+        self.assertEqual([row["account"] for row in shift.status(self.api, self.charter)["dispatch_paused_scopes"]],
+                         ["team"])
+        # An old saved file reports its own capture time, which is older than the stored observation.
+        old = datetime.now(UTC).timestamp() - 7200
+        os.utime(fixture, (old, old))
+        with self.assertRaisesRegex(APIError, "newer quota observation"):
+            report(copilot_quota=fixture)
+
     def test_pickup_prioritizes_later_urgent_intake_and_preserves_fifo_within_priority(self):
         captain = shift.start(self.api, self.charter, "priority-captain", config=self.config)["captain"]["id"]
         low = self.item(priority="low")

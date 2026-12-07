@@ -215,6 +215,8 @@ the [API reference](docs/api.md#captain-workflow-reinforcement) defines reinforc
   permits them. Owner settings persist across reload/restart; charter concurrency keys are
   rejected. No delivery quota, per-stage limits or alternate authoritative settings exist.
 - Pause blocks new registrations/attempts while existing progress/results continue.
+- Scoped pauses cover one Captain runtime/account. An owner quota threshold may apply them from
+  verified provider quota observations; see [quota monitoring](docs/usage.md#provider-quota-monitoring).
 - Captains consider repo mappings, charter scope, dependencies and retry time.
   Pickup candidates rank eligible work by urgent/normal/low intake priority, preserving
   execution creation order and stable execution ID within each priority.

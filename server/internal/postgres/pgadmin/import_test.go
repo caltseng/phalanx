@@ -22,9 +22,16 @@ func importSource(t *testing.T) (string, *sql.DB) {
 	t.Helper()
 	path, db := testdb.New(t)
 	populateImportSource(t, path, db, "INSERT INTO dispatch_settings VALUES(1,0,10,5)")
-	if _, err := db.Exec("INSERT INTO dispatch_pauses (runtime,account,reason,paused_at,resume_at) VALUES('codex','','Quota exhausted','" +
-		testdb.QueryTime + "','" + testdb.QueryTime + "')"); err != nil {
-		t.Fatal(err)
+	for _, statement := range []string{
+		"INSERT INTO dispatch_pauses (runtime,account,reason,paused_at,resume_at) VALUES('codex','','Quota exhausted','" +
+			testdb.QueryTime + "','" + testdb.QueryTime + "')",
+		"INSERT INTO provider_quotas VALUES('codex','funded','captain','" + testdb.QueryTime + "','" + testdb.QueryTime +
+			`','{"status":"observed"}','Quota low')`,
+		"INSERT INTO quota_settings VALUES(1,10)",
+	} {
+		if _, err := db.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return path, db
 }
@@ -37,6 +44,14 @@ func schema27ImportSource(t *testing.T) (string, *sql.DB) {
 	if _, err := db.Exec("INSERT INTO dispatch_pauses VALUES('codex','','Quota exhausted','" + testdb.QueryTime + "')"); err != nil {
 		t.Fatal(err)
 	}
+	return path, db
+}
+
+// schema28ImportSource is a canonical schema28 store, which predates provider quotas.
+func schema28ImportSource(t *testing.T) (string, *sql.DB) {
+	t.Helper()
+	path, db := testdb.NewFromSchema(t, testdb.Schema28(t))
+	populateImportSource(t, path, db, "INSERT INTO dispatch_settings VALUES(1,0,10,5)")
 	return path, db
 }
 
@@ -166,7 +181,8 @@ func populateImportSource(t *testing.T, path string, db *sql.DB, dispatch string
 func TestCanonicalImportIdentity(t *testing.T) {
 	for _, fixture := range []struct {
 		ddl, want string
-	}{{testdb.Schema(), sourceSchema28}, {testdb.Schema27(t), sourceSchema27}, {testdb.Schema26(t), sourceSchema26}} {
+	}{{testdb.Schema(), sourceSchema29}, {testdb.Schema28(t), sourceSchema28}, {testdb.Schema27(t), sourceSchema27},
+		{testdb.Schema26(t), sourceSchema26}} {
 		_, db := testdb.NewFromSchema(t, fixture.ddl)
 		tx, err := db.Begin()
 		if err != nil {
@@ -207,6 +223,25 @@ func TestSchema27ImportKeepsPausesWithoutResumeTime(t *testing.T) {
 	var unset int
 	if err := db.QueryRow("SELECT count(*) FROM phalanx.dispatch_pauses WHERE resume_at IS NULL").Scan(&unset); err != nil || unset != 1 {
 		t.Fatal("schema27 pause gained a resume time", unset, err)
+	}
+}
+
+func TestSchema28ImportLeavesProviderQuotasEmpty(t *testing.T) {
+	ctx := context.Background()
+	path, _ := schema28ImportSource(t)
+	db, _ := fixture(t)
+	result, err := ImportSQLite(ctx, db, path, "synthetic")
+	if err != nil || result.SourceSchema != sourceSchema28 {
+		t.Fatal("canonical schema28 import refused", result.SourceSchema, err)
+	}
+	for _, table := range []string{"provider_quotas", "quota_settings"} {
+		if _, exists := result.Tables[table]; exists {
+			t.Fatal("schema28 import claimed a table its source lacks", table)
+		}
+		var rows int
+		if err := db.QueryRow("SELECT count(*) FROM phalanx." + table).Scan(&rows); err != nil || rows != 0 {
+			t.Fatal("schema28 import populated", table, rows, err)
+		}
 	}
 }
 
@@ -325,7 +360,7 @@ func TestImportSourceExclusionAndValidation(t *testing.T) {
 	if _, err := ImportSQLite(context.Background(), target, path, "test"); err == nil {
 		t.Fatal("incompatible source accepted")
 	}
-	if _, err := db.Exec("PRAGMA user_version=27; INSERT INTO attempts VALUES('orphan','missing','development','time',NULL)"); err != nil {
+	if _, err := db.Exec("PRAGMA user_version=29; INSERT INTO attempts VALUES('orphan','missing','development','time',NULL)"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ImportSQLite(context.Background(), target, path, "test"); err == nil || !strings.Contains(err.Error(), "foreign key") {
@@ -548,7 +583,7 @@ func TestRetainedSchema26ImportFailsClosed(t *testing.T) {
 	canonical, _ := importSource(t)
 	plain, _ := fixture(t)
 	result, err := ImportSQLite(ctx, plain, canonical, "synthetic")
-	if err != nil || result.SourceVariant != "" || result.SourceSchema != sourceSchema28 {
+	if err != nil || result.SourceVariant != "" || result.SourceSchema != sourceSchema29 {
 		t.Fatal("canonical import changed", result.SourceVariant, err)
 	}
 	var preserved int

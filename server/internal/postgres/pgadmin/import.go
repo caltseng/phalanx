@@ -49,9 +49,16 @@ type sourceVariant struct {
 const sourceSchema27 = sqlite.Schema27Identity
 
 // Exact identity of canonical schema28: schema27 plus dispatch_pauses.resume_at.
-const sourceSchema28 = "4eab992c8f20093ccc3e9cc55f0dd0098191bf36007ab5e829161672b8e625a9"
+const sourceSchema28 = sqlite.Schema28Identity
 
-var schema26Absent = map[string]bool{"dispatch_pauses": true}
+// Exact identity of canonical schema29: schema28 plus provider_quotas and quota_settings.
+const sourceSchema29 = "1c63ea60a39a98046dd05e89d0d146a820e99d392ff03b4e85dc0d5e78a7b5cd"
+
+var schema28Absent = map[string]bool{"provider_quotas": true, "quota_settings": true}
+
+var schema27Absent = map[string]bool{"provider_quotas": true, "quota_settings": true}
+
+var schema26Absent = map[string]bool{"dispatch_pauses": true, "provider_quotas": true, "quota_settings": true}
 
 // Only exact recognized identities import; every other drift is refused.
 var sourceVariants = map[string]sourceVariant{
@@ -60,15 +67,16 @@ var sourceVariants = map[string]sourceVariant{
 		{"executions", "queue_affinity"}:       {table: "retained_execution_affinity", key: "execution_id"},
 		{"dispatch_settings", "aging_seconds"}: {table: "retained_dispatch_aging", key: "id"},
 	}},
-	sourceSchema27: {version: 27},
-	sourceSchema28: {version: 28},
+	sourceSchema27: {version: 27, absent: schema27Absent},
+	sourceSchema28: {version: 28, absent: schema28Absent},
+	sourceSchema29: {version: 29},
 }
 
 var logicalTables = strings.Fields(`attempts captain_actions captains dependency_audit
 	dependency_refresh_jobs dispatch_pauses dispatch_settings executions flags github_observations
 	issue_scout_decisions issue_scout_passes issue_scout_settings issue_sources item_titles
-	local_check_results operator_change operator_pr operator_progress reconciler_heartbeats
-	report_drafts report_finalizations reports repositories request_receipts session_archives
+	local_check_results operator_change operator_pr operator_progress provider_quotas quota_settings
+	reconciler_heartbeats report_drafts report_finalizations reports repositories request_receipts session_archives
 	transition_history work_dependencies work_items writer_usage writers`)
 
 type TableDigest struct {
@@ -387,11 +395,11 @@ func importSQLite(ctx context.Context, db *sql.DB, source, revision string, afte
 	defer src.Rollback()
 	var appID, version int
 	if err := src.QueryRowContext(ctx, "PRAGMA application_id").Scan(&appID); err != nil || appID != sqlite.ApplicationID {
-		return result, errors.New("import requires a Phalanx schema26, schema27 or schema28 SQLite source")
+		return result, errors.New("import requires a Phalanx schema26 through schema29 SQLite source")
 	}
 	if err := src.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil ||
 		version < sqlite.OldestUpgradableVersion || version > sqlite.SchemaVersion {
-		return result, errors.New("import requires a Phalanx schema26, schema27 or schema28 SQLite source")
+		return result, errors.New("import requires a Phalanx schema26 through schema29 SQLite source")
 	}
 	var integrity string
 	if err := src.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&integrity); err != nil || integrity != "ok" {
