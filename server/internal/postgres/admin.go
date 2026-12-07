@@ -27,6 +27,11 @@ const SchemaLockKey int64 = 0x50484c5800000001
 
 const SchemaVersion = 5
 
+// AdditiveLedger marks a build whose runtime keeps serving a ledger extended by
+// newer migrations that are recorded as additive. The deploy planner
+// (scripts/cloud_run_deploy.py) reads this exact line from the serving commit.
+const AdditiveLedger = true
+
 //go:embed migrations/*.sql
 var migrations embed.FS
 
@@ -35,17 +40,32 @@ type migration struct {
 	name     string
 	sql      string
 	checksum string
+	additive bool
+}
+
+// migrationFiles lists every migration in version order with its additive
+// declaration; keep one entry per line for the planner. This serving-line
+// backport declares none: it only tolerates newer additive versions.
+var migrationFiles = []struct {
+	name     string
+	additive bool
+}{
+	{"migrations/001_schema26.sql", false},
+	{"migrations/002_query_helpers.sql", false},
+	{"migrations/003_import_receipt.sql", false},
+	{"migrations/004_json_text.sql", false},
+	{"migrations/005_retained_sqlite26.sql", false},
 }
 
 func migrationSet() ([]migration, error) {
 	var result []migration
-	for index, name := range []string{"migrations/001_schema26.sql", "migrations/002_query_helpers.sql", "migrations/003_import_receipt.sql", "migrations/004_json_text.sql", "migrations/005_retained_sqlite26.sql"} {
-		body, err := migrations.ReadFile(name)
+	for index, file := range migrationFiles {
+		body, err := migrations.ReadFile(file.name)
 		if err != nil {
 			return nil, errors.New("cannot read embedded PostgreSQL migration")
 		}
 		sum := sha256.Sum256(body)
-		result = append(result, migration{index + 1, name, string(body), hex.EncodeToString(sum[:])})
+		result = append(result, migration{index + 1, file.name, string(body), hex.EncodeToString(sum[:]), file.additive})
 	}
 	return result, nil
 }
@@ -154,6 +174,8 @@ type Version struct {
 	Backend    string `json:"backend"`
 	Version    int    `json:"version"`
 	Compatible bool   `json:"compatible"`
+	// Ahead counts newer additive versions this binary serves but did not apply.
+	Ahead int `json:"additive_ahead"`
 	// SQLite is set by the admin command; the runtime store does not link SQLite.
 	SQLite int `json:"logical_sqlite_schema"`
 }
@@ -202,8 +224,10 @@ func inspect(ctx context.Context, tx Queryer, set []migration) (Version, error) 
 	result := Version{Backend: "postgres"}
 	// One round trip reads the recovery fence beside the ledger; a missing
 	// ledger fails with undefined_table and an empty one is refused below.
-	rows, err := tx.QueryContext(ctx, `SELECT to_regclass('public.phalanx_restore_fence') IS NOT NULL, version, name, checksum
-		FROM phalanx.schema_migrations ORDER BY version`)
+	// to_jsonb reads the additive flag without failing on ledgers that predate it.
+	rows, err := tx.QueryContext(ctx, `SELECT to_regclass('public.phalanx_restore_fence') IS NOT NULL, version, name, checksum,
+		COALESCE((to_jsonb(m)->>'additive')::boolean, false)
+		FROM phalanx.schema_migrations m ORDER BY version`)
 	if err != nil {
 		var pgerr *pgconn.PgError
 		if errors.As(err, &pgerr) && pgerr.Code == "42P01" {
@@ -214,19 +238,19 @@ func inspect(ctx context.Context, tx Queryer, set []migration) (Version, error) 
 	defer rows.Close()
 	index := 0
 	for rows.Next() {
-		var fenced bool
+		var fenced, additive bool
 		var version int
 		var name, checksum string
-		if err := rows.Scan(&fenced, &version, &name, &checksum); err != nil {
+		if err := rows.Scan(&fenced, &version, &name, &checksum, &additive); err != nil {
 			return result, Diagnostic("decode PostgreSQL migration ledger", err)
 		}
 		if fenced {
 			return result, errors.New("PostgreSQL restore is incomplete or unverified; runtime fenced; restore again into a new empty database")
 		}
-		if index >= len(set) || version != set[index].version {
+		if version != index+1 || (index >= len(set) && !additive) {
 			return result, errors.New("PostgreSQL migration ledger contains an unknown version or a gap")
 		}
-		if name != set[index].name || checksum != set[index].checksum {
+		if index < len(set) && (name != set[index].name || checksum != set[index].checksum) {
 			return result, errors.New("PostgreSQL migration checksum drift; restore the matching binary or investigate offline")
 		}
 		result.Version = version
@@ -238,7 +262,9 @@ func inspect(ctx context.Context, tx Queryer, set []migration) (Version, error) 
 	if index == 0 {
 		return result, errors.New("PostgreSQL migration ledger is partial")
 	}
-	result.Compatible = index == len(set)
+	// Newer versions recorded as additive keep this build's queries valid.
+	result.Compatible = index >= len(set)
+	result.Ahead = index - min(index, len(set))
 	return result, nil
 }
 

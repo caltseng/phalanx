@@ -269,6 +269,36 @@ func TestPostgresRefusalsAndLedger(t *testing.T) {
 	}
 }
 
+// TestServesNewerAdditiveLedger mirrors how main's migrate records 006 and 007.
+func TestServesNewerAdditiveLedger(t *testing.T) {
+	ctx := context.Background()
+	db, dsn := fixture(t)
+	initialize(t, db)
+	store, err := Open(ctx, dsn, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	exec(t, db, "CREATE TABLE phalanx.dispatch_pauses_probe(id integer)")
+	exec(t, db, "INSERT INTO phalanx.schema_migrations(version,name,checksum) VALUES (6,'migrations/006_dispatch_pauses.sql',repeat('a',64))")
+	if err := store.Health(ctx); err == nil || !strings.Contains(err.Error(), "unknown version or a gap") {
+		t.Fatal("served an undeclared newer ledger", err)
+	}
+	exec(t, db, "ALTER TABLE phalanx.schema_migrations ADD COLUMN additive boolean NOT NULL DEFAULT false")
+	exec(t, db, "UPDATE phalanx.schema_migrations SET additive=true WHERE version=6")
+	exec(t, db, "INSERT INTO phalanx.schema_migrations(version,name,checksum,additive) VALUES (7,'migrations/007_dispatch_pause_resume.sql',repeat('b',64),true)")
+	if err := store.Health(ctx); err != nil {
+		t.Fatal("refused declared additive migrations", err)
+	}
+	if version, err := Admin(ctx, db, "version"); err != nil || !version.Compatible || version.Version != 7 || version.Ahead != 2 {
+		t.Fatalf("version: %+v %v", version, err)
+	}
+	exec(t, db, "DELETE FROM phalanx.schema_migrations WHERE version=6")
+	if err := store.Health(ctx); err == nil || !strings.Contains(err.Error(), "unknown version or a gap") {
+		t.Fatal("served a gapped ledger", err)
+	}
+}
+
 func TestPostgresConnectionLossRollsBackMigration(t *testing.T) {
 	db, _ := fixture(t)
 	tx, err := db.Begin()
