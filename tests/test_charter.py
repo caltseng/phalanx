@@ -89,7 +89,12 @@ class CharterTest(unittest.TestCase):
                          "owner asks directly in your Captain chat", "blocking follow-up you identify",
                          "Use your configured owner credential", "stable `--key`",
                          "No `[[intake_delegations]]` entry is needed",
-                         "No entry means no delegation for that sender"):
+                         "No entry means no delegation for that sender",
+                         "originating session it can file the work through its own authorized intake API access",
+                         "if it directly received the owner's request and has the necessary authority",
+                         "reconcile existing work first, use a stable idempotency key",
+                         "Do not share credentials, treat its claim as proof of owner input",
+                         "If no authorized path is available"):
             self.assertIn(required, policy)
 
     def test_review_projection_refuses_missing_or_stale_charter_revision_before_reserving(self):

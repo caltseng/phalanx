@@ -158,7 +158,8 @@ reprovisions. Keep paths and installed versions in the private runbook.
 Captain files work itself with `phx intake` when the owner asks in its chat or a blocking
 follow-up needs it; no delegation is needed. Relays from other sessions use
 `shift intake`, a local Captain client workflow, not a server role or provenance verifier,
-under a narrow charter delegation:
+under a narrow charter delegation. When a relay cannot establish authority, the intake policy
+also describes the originating session's own authenticated intake as a fallback:
 
 ```toml
 [[intake_delegations]]
