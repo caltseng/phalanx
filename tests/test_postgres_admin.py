@@ -94,7 +94,7 @@ class PostgresOfflineAdminTest(WriterFixture, PostgresFixture, unittest.TestCase
         manifest = self.admin_command("import-sqlite", source)
         self.assertTrue(manifest["verified"])
         self.assertEqual(manifest["tables"], manifest["target_tables"])
-        self.assertEqual(len(manifest["tables"]), 33)
+        self.assertEqual(len(manifest["tables"]), 34)
         self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(), original_digest)
         pg = self.start_postgres(0)
         for endpoint in endpoints:
