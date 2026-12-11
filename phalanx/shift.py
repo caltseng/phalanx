@@ -509,11 +509,14 @@ def kickoff(item, worktree, nonce, work_command, base, checks_environment=None, 
             "auto-merge, satisfy the Merge decision section above."
         )
     template = Template(resources.files("phalanx").joinpath("prompts", "worker.md").read_text(encoding="utf-8"))
+    report_probe = (resources.files("phalanx").joinpath("prompts", "report-probe.md").read_text(encoding="utf-8")
+                    if item["execution"]["state"]["target"] == "report" else "")
     return template.substitute(
         item_id=item["id"], execution_id=item["execution"]["id"], repository=item["repository_id"],
         target=item["execution"]["state"]["target"], goal=item["goal"], worktree=worktree, nonce=nonce, work=work_command,
         base=base, branch=item_branch(item["id"]), publication=publication, publication_mode=mode,
         pr_footer_url=pr_footer_url,
+        report_probe=report_probe,
         checks_environment=(f"`{checks_environment}`" if checks_environment is not None
                             else "Not configured. Do not guess an interpreter or command prefix."),
         criteria="\n".join(f"- {entry}" for entry in criteria) or "- None beyond the goal",
@@ -630,6 +633,8 @@ def prompt(name):
     text = resources.files("phalanx").joinpath("prompts", f"{name}.md").read_text(encoding="utf-8")
     if name in {"captain", "keeper"}:
         text += "\n" + prompt("forwarding")
+    elif name == "worker":
+        text = text.replace("$report_probe", prompt("report-probe"))
     return text
 
 

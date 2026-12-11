@@ -43,7 +43,7 @@ flowchart TD
 | `report_storage` | Submit the reviewed revision; store it idempotently. | Complete atomically with the report. Retry storage without redrafting. |
 
 Report stages retain Building. An explicitly authorized isolated
-[evidence probe](phalanx/prompts/worker.md#authorized-report-evidence-probe) is not a
+[evidence probe](phalanx/prompts/report-probe.md) is not a
 publication transition and does not change the report output or delivery ceiling.
 
 ### Publication and delivery targets

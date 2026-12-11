@@ -29,11 +29,11 @@ Capacity transitions are fenced by writer identity/allocation revision, not leas
 The CLI records a publication handoff revision; a superseding head surfaces `head_drift`.
 See the [capacity settings](../SPEC.md#settings-and-dispatch-gates) for server predicates.
 Report stages retain Building; the narrowly authorized
-[evidence probe](../phalanx/prompts/worker.md#authorized-report-evidence-probe) does not
+[evidence probe](../phalanx/prompts/report-probe.md) does not
 perform a delivery handoff or change report completion. The server does not enforce Git
 side effects: repository permissions and the writer policy remain necessary controls.
 
-This policy is effective for new kickoffs after the updated worker prompt is installed.
+This policy is effective for new report kickoffs after the updated client and prompts are installed.
 Already-running writers retain their original kickoff; the Captain must relay the current
 policy and any required item-specific owner authorization before a retained writer uses it.
 No server deployment or capacity API change is needed for this route.
