@@ -188,7 +188,8 @@ def main(names):
             time.sleep(0.1)
         port = int(port_text.split()[0])
         for name in names or FIXTURES:
-            viewports = ((800, False), (1440, True), (921, True), (920, True),
+            viewports = ((800, False), (1440, True), (1201, True), (1200, True),
+                         (1101, True), (1100, True), (921, True), (920, True),
                          (841, True), (840, True), (761, True), (600, True),
                          (500, True), (481, True),
                          (390, True)) if name == "operator-board-fixture.html" else ((800, False),)

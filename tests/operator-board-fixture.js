@@ -177,6 +177,16 @@
       issue_scout_needs_owner: scoutNeeds
     });
   };
+  const accountControl = document.createElement("details");
+  accountControl.id = "operator-account";
+  const accountSummary = document.createElement("summary");
+  accountSummary.textContent = "Account";
+  accountControl.append(accountSummary);
+  const accountPanel = document.createElement("div");
+  accountPanel.className = "account-panel";
+  accountPanel.append(document.createElement("button"));
+  accountControl.append(accountPanel);
+  source.accountControl = accountControl;
 
   const tick = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   const assert = (condition, message) => { if (!condition) throw new Error(message); };
@@ -289,7 +299,7 @@
     const headerMain = header.querySelector(".bar-main");
     const health = header.querySelector(".health");
     const actions = header.querySelector(".actions");
-    const headerGroups = innerWidth <= 920
+    const headerGroups = innerWidth <= 1100
       ? [headerMain.querySelector(".brand"), headerMain.querySelector(".board-navigation"), health, actions]
       : [...headerMain.children];
     const summary = header.querySelector(".bar-meta");
@@ -309,7 +319,7 @@
     assert(root.querySelector(".brand .sub").textContent === "Scribe" &&
       getComputedStyle(root.querySelector(".brand .sub")).display !== "none",
     "Scribe remains a visible product label on every viewport");
-    const expectedGroups = innerWidth <= 920
+    const expectedGroups = innerWidth <= 1100
       ? ["brand", "board-navigation", "health", "actions"]
       : ["brand", "board-navigation", "bar-end"];
     assert(headerGroups.length === expectedGroups.length &&
@@ -318,6 +328,8 @@
     "Brand, primary navigation, live controls and workspace metrics have explicit groups");
     assert(actions.querySelectorAll(".tool-button").length >= 5,
       "Every primary action remains present");
+    assert(actions.querySelector("#operator-account summary[aria-label='Account']")?.tabIndex >= 0,
+      "The account control remains present, labeled, and keyboard-accessible");
     for (const control of actions.querySelectorAll(".tool-button")) {
       const nativeDisclosure = control.tagName === "SUMMARY" && control.closest("details") &&
         !control.hasAttribute("tabindex");
@@ -339,11 +351,13 @@
         boxes[1].left >= boxes[0].right && boxes[1].right <= boxes[2].left,
       "Desktop aligns navigation between the brand and operator controls: " +
         JSON.stringify(boxes.map(({ x, y, width, height }) => ({ x, y, width, height }))));
-    } else if (innerWidth <= 920) {
+    } else if (innerWidth <= 1100) {
       assert(boxes[1].top >= boxes[0].bottom &&
-        boxes[2].top < boxes[1].bottom && boxes[2].bottom > boxes[1].top &&
-        boxes[3].top >= boxes[1].bottom,
-      "Narrow header aligns live context with navigation and actions on their own row: " +
+        (innerWidth <= 480
+          ? boxes[2].top >= boxes[1].bottom && boxes[3].top >= boxes[2].bottom
+          : boxes[2].top < boxes[1].bottom && boxes[2].bottom > boxes[1].top &&
+            boxes[3].top >= boxes[1].bottom),
+      "Narrow header places live context alongside or below navigation before actions: " +
         JSON.stringify(boxes.map(({ x, y, width, height }) => ({ x, y, width, height }))));
     }
     const originalHealthMarkup = health.innerHTML;
@@ -363,7 +377,7 @@
       }));
     health.innerHTML = originalHealthMarkup;
     health.className = originalHealthClass;
-    if (innerWidth <= 920 || new URLSearchParams(location.search).has("header-only")) {
+    if (innerWidth <= 1100 || new URLSearchParams(location.search).has("header-only")) {
       overviewReady = true;
       releaseOverview();
       openReady = true;
