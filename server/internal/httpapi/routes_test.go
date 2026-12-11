@@ -15,6 +15,8 @@ var roleMatrix = []struct {
 	{`
 GET /
 HEAD /
+GET /favicon.ico
+HEAD /favicon.ico
 GET /health
 GET /operator/
 GET /operator/queue
@@ -166,6 +168,7 @@ func TestRouteRoleMatrix(t *testing.T) {
 // outside the JSON contract; docs/api.md lists the same set.
 var undocumentedRoutes = strings.Fields(`
 GET / HEAD /
+GET /favicon.ico HEAD /favicon.ico
 GET /operator/ GET /operator/queue GET /operator/history
 GET /operator/items/{itemID} GET /operator/executions/{executionID}
 GET /operator/assets/{asset...} HEAD /operator/assets/{asset...}

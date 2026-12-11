@@ -11,7 +11,8 @@ express: roles, idempotency, fencing and conflict semantics.
 Routes deliberately outside the spec are HTML and documentation, not JSON contract:
 `GET`/`HEAD /` (landing page), the Scribe shell pages (`/operator/`, `/operator/queue`,
 `/operator/history`, `/operator/items/{item_id}`, `/operator/executions/{execution_id}`),
-`/operator/assets/*`, [`/mcp`](chatgpt-dispatch.md) and `/.well-known/oauth-protected-resource[/mcp]`,
+`/operator/assets/*`, `/favicon.ico` (the bundled Phalanx SVG, also available at
+`/operator/assets/landing/favicon.svg`), [`/mcp`](chatgpt-dispatch.md) and `/.well-known/oauth-protected-resource[/mcp]`,
 and `/openapi.json`, `/docs`, `/docs/oauth2-redirect` and `/redoc`
 themselves. A route test fails if any other route is missing from the spec.
 

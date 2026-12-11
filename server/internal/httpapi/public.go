@@ -47,6 +47,10 @@ func (h *Handler) serveLanding(w http.ResponseWriter, r *http.Request, q *reques
 	h.serveNamedAsset(w, r, "landing.html", true, landingCSP)
 }
 
+func (h *Handler) serveFavicon(w http.ResponseWriter, r *http.Request, q *requestState) {
+	h.serveNamedAsset(w, r, "landing/favicon.svg", false, scribeCSP)
+}
+
 func (h *Handler) serveDocumentationRoute(w http.ResponseWriter, r *http.Request, q *requestState) {
 	h.serveDocumentation(w, r)
 }

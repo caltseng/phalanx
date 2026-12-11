@@ -115,6 +115,8 @@ var routes = []routeSpec{
 	{"/mcp", "GET", "mcpStream", ownerOnly, noOrigin, intakeScope, (*Handler).serveMCPStream},
 	{"/.well-known/oauth-protected-resource", "GET", "mcpMetadata", public, noOrigin, noOptions, (*Handler).serveMCPMetadata},
 	{"/.well-known/oauth-protected-resource/mcp", "GET", "mcpMetadata", public, noOrigin, noOptions, (*Handler).serveMCPMetadata},
+	{"/favicon.ico", "GET", "favicon", public, noOrigin, noOptions, (*Handler).serveFavicon},
+	{"/favicon.ico", "HEAD", "favicon", public, noOrigin, noOptions, (*Handler).serveFavicon},
 	{"/docs", "GET", "documentation", public, noOrigin, noOptions, (*Handler).serveDocumentationRoute},
 	{"/docs", "HEAD", "documentation", public, noOrigin, noOptions, (*Handler).serveDocumentationRoute},
 	{"/docs/oauth2-redirect", "GET", "documentation", public, noOrigin, noOptions, (*Handler).serveDocumentationRoute},
