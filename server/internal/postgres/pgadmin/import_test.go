@@ -181,7 +181,8 @@ func populateImportSource(t *testing.T, path string, db *sql.DB, dispatch string
 func TestCanonicalImportIdentity(t *testing.T) {
 	for _, fixture := range []struct {
 		ddl, want string
-	}{{testdb.Schema(), sourceSchema29}, {testdb.Schema28(t), sourceSchema28}, {testdb.Schema27(t), sourceSchema27},
+	}{{testdb.Schema(), sourceSchema30}, {testdb.Schema29(t), sourceSchema29},
+		{testdb.Schema28(t), sourceSchema28}, {testdb.Schema27(t), sourceSchema27},
 		{testdb.Schema26(t), sourceSchema26}} {
 		_, db := testdb.NewFromSchema(t, fixture.ddl)
 		tx, err := db.Begin()
@@ -249,6 +250,14 @@ func TestSQLiteImportAtomicReplayAndCurrentDataBackup(t *testing.T) {
 	ctx := context.Background()
 	db, dsn := fixture(t)
 	path, source := importSource(t)
+	// Exercise INTEGER-backed full-briefing import and its PostgreSQL bigint mapping.
+	if _, err := source.Exec(`INSERT INTO captain_briefings
+		(captain_id,issued_revision,pending_revision,pending_authority,pending_digest,
+		pending_snapshot_json,pending_payload_json,pending_full,updated_at)
+		VALUES('ended-captain',1,1,'synthetic-authority','synthetic-digest',
+		'{"revision":1}','{"briefing":"full"}',1,?)`, testdb.QueryTime); err != nil {
+		t.Fatal("seed full briefing for import", err)
+	}
 	before, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -276,6 +285,11 @@ func TestSQLiteImportAtomicReplayAndCurrentDataBackup(t *testing.T) {
 			t.Errorf("synthetic fixture does not exercise table %s", table)
 		}
 	}
+	var importedFull int64
+	if err := db.QueryRow("SELECT pending_full FROM phalanx.captain_briefings WHERE captain_id=$1",
+		[]byte("ended-captain")).Scan(&importedFull); err != nil || importedFull != 1 {
+		t.Fatal("full briefing import changed pending_full", importedFull, err)
+	}
 	replayed, err := ImportSQLite(ctx, db, path, "different-retry-tool-head")
 	if err != nil || !reflect.DeepEqual(result, replayed) {
 		t.Fatal("exact source receipt replay changed", err)
@@ -296,10 +310,29 @@ func TestSQLiteImportAtomicReplayAndCurrentDataBackup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	pendingRevision := int64(1)
+	authority, digest := "synthetic-authority", "synthetic-digest"
+	snapshot, payload := `{"revision":1}`, `{"briefing":"full"}`
+	var persisted storage.CaptainBriefing
 	if err := store.Write(ctx, func(tx storage.Tx) error {
+		briefing := storage.CaptainBriefing{
+			CaptainID: "ended-captain", IssuedRevision: pendingRevision, PendingRevision: &pendingRevision,
+			PendingAuthority: &authority, PendingDigest: &digest, PendingSnapshotJSON: &snapshot,
+			PendingPayloadJSON: &payload, PendingFull: true, UpdatedAt: testdb.QueryTime,
+		}
+		if err := tx.SaveCaptainBriefing(briefing); err != nil {
+			return err
+		}
+		persisted, err = tx.CaptainBriefing(briefing.CaptainID)
+		if err != nil {
+			return err
+		}
 		return tx.SaveReceipt("post-import-runtime", "key", "digest", "{ \"runtime\" : true }")
 	}); err != nil {
 		t.Fatal(err)
+	}
+	if !persisted.PendingFull {
+		t.Fatal("PostgreSQL briefing storage lost the full-reconciliation flag")
 	}
 	store.Close()
 	exec(t, db, "INSERT INTO phalanx.request_receipts(scope,idempotency_key,request_digest,response_json) VALUES($1,$2,$3,$4)",
@@ -583,7 +616,7 @@ func TestRetainedSchema26ImportFailsClosed(t *testing.T) {
 	canonical, _ := importSource(t)
 	plain, _ := fixture(t)
 	result, err := ImportSQLite(ctx, plain, canonical, "synthetic")
-	if err != nil || result.SourceVariant != "" || result.SourceSchema != sourceSchema29 {
+	if err != nil || result.SourceVariant != "" || result.SourceSchema != sourceSchema30 {
 		t.Fatal("canonical import changed", result.SourceVariant, err)
 	}
 	var preserved int

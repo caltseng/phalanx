@@ -25,7 +25,7 @@ import (
 // counterpart on a pinned pool connection BEFORE beginning any transaction.
 const SchemaLockKey int64 = 0x50484c5800000001
 
-const SchemaVersion = 8
+const SchemaVersion = 9
 
 // AdditiveLedger marks a build whose runtime keeps serving a ledger extended by
 // newer migrations that are recorded as additive. The deploy planner
@@ -60,6 +60,7 @@ var migrationFiles = []struct {
 	{"migrations/006_dispatch_pauses.sql", true},
 	{"migrations/007_dispatch_pause_resume.sql", true},
 	{"migrations/008_provider_quotas.sql", true},
+	{"migrations/009_captain_briefings.sql", true},
 }
 
 func migrationSet() ([]migration, error) {

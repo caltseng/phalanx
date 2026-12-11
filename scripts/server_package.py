@@ -25,7 +25,7 @@ def package(binary, output):
         env={key: value for key, value in os.environ.items() if not key.startswith("PHALANX_")}))
     revision = identity["revision"]
     if (not isinstance(revision, str) or not re.fullmatch("[0-9a-f]{40}", revision)
-            or identity["go"] != "go1.27.4" or identity["schema"] != 29
+            or identity["go"] != "go1.27.4" or identity["schema"] != 30
             or identity["application_id"] != 0x50484C58
             or identity["os"] not in ("windows", "linux", "darwin")):
         raise ValueError("Binary needs a pinned supported build identity")

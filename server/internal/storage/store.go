@@ -23,6 +23,8 @@ type Tx interface {
 	ArchiveWriters(sessionID string) ([]ArchiveWriter, error)
 	RecordArchive(sessionID, outcome, reason, reportedBy, now string) error
 	Captain(id string) (Captain, error)
+	CaptainBriefing(id string) (CaptainBriefing, error)
+	SaveCaptainBriefing(briefing CaptainBriefing) error
 	Captains(limit int) ([]Captain, error)
 	AllCaptains() ([]Captain, error)
 	InsertCaptain(id, reference, revision, pickup, now string, parentID *string) error

@@ -199,18 +199,44 @@ def _summary(item):
     }
 
 
-def status(api, charter, captain_id=None):
-    """Flags, Captains and the charter's open items: what a wake reconciles."""
-    items, cursor = [], None
-    while True:
+def _open_executions(api):
+    items, warnings, cursor, cursors = {}, [], None, set()
+    for _ in range(100):
         query = {"kind": "open", "limit": 100, **({"cursor": cursor} if cursor else {})}
         page = api("/v1/operator/executions?" + urlencode(query))
-        items.extend(page["items"])
-        cursor = page["next_cursor"]
-        if not cursor:
-            break
+        if ("items" not in page or not isinstance(page["items"], list) or "next_cursor" not in page
+                or not isinstance(page["next_cursor"], (str, type(None)))):
+            raise ShiftError("Open-work observation is incomplete; retry full reconciliation")
+        for item in page["items"]:
+            execution_id = item.get("id")
+            if not isinstance(execution_id, str) or not execution_id or not isinstance(item.get("version"), int):
+                raise ShiftError("Open-work observation has an invalid execution identity; retry full reconciliation")
+            previous = items.get(execution_id)
+            if previous is None:
+                items[execution_id] = item
+                continue
+            if previous == item:
+                continue
+            warnings.append(f"Execution {execution_id} appeared with conflicting observations")
+            items[execution_id] = max((previous, item), key=lambda row: row["version"])
+        next_cursor = page["next_cursor"]
+        if not next_cursor:
+            return sorted(items.values(), key=lambda item: item["id"]), warnings
+        if next_cursor in cursors or next_cursor == cursor:
+            warnings.append("Open-work pagination cursor repeated")
+            return sorted(items.values(), key=lambda item: item["id"]), warnings
+        cursors.add(next_cursor)
+        cursor = next_cursor
+    warnings.append("Open-work observation exceeded the 100-page reconciliation bound")
+    return sorted(items.values(), key=lambda item: item["id"]), warnings
+
+
+def status(api, charter, captain_id=None, captain=None):
+    """Flags, Captains and the charter's open items: what a wake reconciles."""
+    items, observation_warnings = _open_executions(api)
     scope = set(charter["repositories"])
     scoped = [_summary(item) for item in items if item["repository_id"] in scope]
+    created_at = {item["id"]: item["created_at"] for item in items}
     excluded = len(items) - len(scoped)
     capacity = api("/v1/dispatch/settings")
     return {
@@ -220,7 +246,9 @@ def status(api, charter, captain_id=None):
         "items": scoped,
         "excluded_items": excluded,
         "pickup_candidates": [item["item_id"] for item in sorted(
-                                  scoped, key=lambda item: ("urgent", "normal", "low").index(item["priority"]))
+                                  scoped, key=lambda item: (("urgent", "normal", "low").index(item["priority"]),
+                                                            created_at[item["execution_id"]],
+                                                            item["execution_id"]))
                               if item["pickup"] and item["pickup"]["eligible"]
                               and (not captain_id or captain_id in item["pickup"]["captain_ids"])],
         "active_writers": capacity["active_writers"],
@@ -232,8 +260,219 @@ def status(api, charter, captain_id=None):
         "dispatch_paused_scopes": capacity["paused_scopes"],
         "quota_pause_percent": capacity["quota_pause_percent"],
         "dispatch_quotas": capacity["quotas"],
-        **({"captain": api(f"/v1/captains/{_q(captain_id)}")} if captain_id else {}),
+        "observation_warnings": observation_warnings,
+        **({"captain": captain if captain is not None else api(f"/v1/captains/{_q(captain_id)}")}
+           if captain_id else {}),
     }
+
+
+def _briefing_captain(captain):
+    if not captain:
+        return None
+    volatile = {"heartbeat_at", "stale_at", "wake_count", "next_wake_seconds"}
+    return {key: value for key, value in captain.items() if key not in volatile}
+
+
+def _briefing_snapshot(observed, charter):
+    scout = observed["issue_scout"]
+    last_pass = scout.get("last_pass") or {}
+    settings = scout.get("settings") or {}
+    capacity = {key: observed[key] for key in (
+        "active_writers", "max_writers", "building_writers", "max_building_writers",
+        "delivering_writers", "dispatch_paused", "dispatch_paused_scopes",
+        "quota_pause_percent", "dispatch_quotas")}
+    if isinstance(capacity["dispatch_quotas"], list):
+        capacity["dispatch_quotas"] = [
+            {key: value for key, value in quota.items() if key != "age_seconds"}
+            for quota in capacity["dispatch_quotas"]]
+    return {
+        "authority_revision": charter["revision"],
+        "repositories": sorted(charter["repositories"]),
+        "items": [{key: value for key, value in item.items() if key != "wait_age_seconds"}
+                  for item in observed["items"]],
+        "flags": sorted(observed["flags"], key=lambda flag: (
+            flag.get("kind", ""), flag.get("item_id", ""), flag.get("execution_id", ""),
+            flag.get("captain_id", ""))),
+        "pickup_candidates": sorted(observed["pickup_candidates"]),
+        "issue_scout": {
+            "settings_revision": settings.get("revision"),
+            "enabled": settings.get("enabled"),
+            "state": scout.get("state"),
+            "last_pass": {key: last_pass.get(key) for key in
+                          ("id", "state", "repository_id", "page", "failure_kind") if key in last_pass},
+            "counts": scout.get("counts"),
+            "observation_error": scout.get("observation_error"),
+        },
+        "captain": _briefing_captain(observed.get("captain")),
+        "capacity": capacity,
+        "excluded_items": observed["excluded_items"],
+        "observation_warnings": observed["observation_warnings"],
+    }
+
+
+def _canonical_json(value):
+    encoded = json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return re.sub(r"e([+-])0+(\d+)", r"e\1\2", encoded)
+
+
+def _entity_changes(previous, current, key):
+    old = {key(row): row for row in previous}
+    new = {key(row): row for row in current}
+    changes = []
+    for identifier in sorted(old.keys() | new.keys(), key=_canonical_json):
+        if old.get(identifier) == new.get(identifier):
+            continue
+        changes.append({"id": list(identifier), "change": "removed" if identifier not in new else
+                        "added" if identifier not in old else "changed",
+                        **({"current": new[identifier]} if identifier in new else {})})
+    return changes
+
+
+def _briefing_delta(previous, current, expected_revision):
+    if not isinstance(previous, dict) or previous.get("authority_revision") != current["authority_revision"]:
+        return None, "authority or cursor changed"
+    required = ("repositories", "items", "flags", "pickup_candidates", "issue_scout", "captain",
+                "capacity", "excluded_items", "observation_warnings")
+    if any(key not in previous for key in required):
+        return None, "acknowledged cursor is incomplete; full reconciliation required"
+    if previous["repositories"] != current["repositories"]:
+        return None, "authority repository scope changed"
+    old_items = {item["execution_id"]: item for item in previous.get("items", [])}
+    new_items = {item["execution_id"]: item for item in current["items"]}
+    changes = []
+    for execution_id in sorted(old_items.keys() | new_items.keys()):
+        old, new = old_items.get(execution_id), new_items.get(execution_id)
+        if old == new:
+            continue
+        if old and new and new["version"] < old["version"]:
+            return None, f"out-of-order execution revision: {execution_id}"
+        if old and new and new["version"] > old["version"] + 1:
+            return None, f"execution revision gap: {execution_id}"
+        changes.append({"id": execution_id,
+                        "change": "removed" if new is None else "added" if old is None else "changed",
+                        **({"current": new} if new else {})})
+    flag_identity = lambda flag: tuple(flag.get(key) for key in
+                                       ("kind", "item_id", "execution_id", "captain_id"))
+    flag_changes = _entity_changes(previous.get("flags", []), current["flags"], flag_identity)
+    changed = {}
+    for key in ("pickup_candidates", "issue_scout", "captain", "capacity", "excluded_items",
+                "observation_warnings"):
+        if previous.get(key) != current[key]:
+            changed[key] = current[key]
+    return {
+        "base_revision": expected_revision,
+        "authority_revision": current["authority_revision"],
+        "items": changes,
+        "flags": flag_changes,
+        "changed": changed,
+        "change_count": len(changes) + len(flag_changes) + len(changed),
+        "full_reconciliation": False,
+    }, None
+
+
+def prepare_briefing(api, charter, captain_id, *, canary=False, captain=None):
+    state = api(f"/v1/captains/{_q(captain_id)}/briefing")
+    observed = status(api, charter, captain_id, captain=captain)
+    snapshot = _briefing_snapshot(observed, charter)
+    snapshot_json = _canonical_json(snapshot)
+    digest = hashlib.sha256(snapshot_json.encode("utf-8")).hexdigest()
+    acknowledged_revision = state["acknowledged_revision"]
+    pending = state.get("pending")
+    full_reason = None
+    delta = None
+    if observed["observation_warnings"]:
+        full_reason = "; ".join(observed["observation_warnings"])
+    elif not state.get("acknowledged_snapshot"):
+        full_reason = "new Captain or missing acknowledged cursor"
+    elif state.get("acknowledged_authority_revision") != charter["revision"]:
+        full_reason = "current authority revision changed"
+    elif pending:
+        if pending.get("snapshot_digest") != digest or pending.get("authority_revision") != charter["revision"]:
+            full_reason = "pending delivery differs from current observation"
+        elif not canary and not pending.get("full_reconciliation"):
+            full_reason = "incremental delivery disabled outside an approved canary"
+        else:
+            staged = api(f"/v1/captains/{_q(captain_id)}/briefing", method="PUT", body={
+                "expected_revision": acknowledged_revision,
+                "authority_revision": charter["revision"],
+                "snapshot_digest": digest, "snapshot": snapshot,
+                "payload": pending.get("payload", {}),
+                "full_reconciliation": pending.get("full_reconciliation", False),
+            })
+            return _briefing_result(staged, captain_id, canary,
+                                    status_bytes=len(_canonical_json(observed).encode("utf-8")),
+                                    audit_status=observed if canary else None)
+    else:
+        if not canary:
+            full_reason = "incremental delivery disabled outside an approved canary"
+        else:
+            previous = state.get("acknowledged_snapshot")
+            delta, full_reason = _briefing_delta(previous, snapshot, acknowledged_revision)
+            if delta is not None:
+                delta_json = _canonical_json(delta)
+                if (len(delta["items"]) > 25 or len(delta["flags"]) > 25
+                        or len(delta_json.encode("utf-8")) > 16_384):
+                    full_reason = "incremental output exceeds the bounded briefing limit"
+    full = full_reason is not None
+    if full:
+        payload = {
+            "authority_revision": charter["revision"],
+            "full_reconciliation": True,
+            "reason": full_reason,
+            "counts": {"open_items": len(snapshot["items"]), "flags": len(snapshot["flags"]),
+                       "pickup_candidates": len(snapshot["pickup_candidates"])},
+            "next_action": "Run phx shift status --captain and reconcile every returned item and flag before acknowledging.",
+        }
+    elif delta["change_count"] == 0:
+        payload = {"authority_revision": charter["revision"], "full_reconciliation": False,
+                   "change_count": 0, "unchanged": True}
+    else:
+        payload = delta
+    staged = api(f"/v1/captains/{_q(captain_id)}/briefing", method="PUT", body={
+        "expected_revision": acknowledged_revision, "authority_revision": charter["revision"],
+        "snapshot_digest": digest, "snapshot": snapshot, "payload": payload,
+        "full_reconciliation": full,
+    })
+    return _briefing_result(staged, captain_id, canary, len(snapshot_json.encode("utf-8")),
+                            status_bytes=len(_canonical_json(observed).encode("utf-8")),
+                            audit_status=observed if canary else None)
+
+
+def _briefing_result(staged, captain_id, canary, snapshot_bytes=None, *, status_bytes=None, audit_status=None):
+    result = dict(staged)
+    result["mode"] = "canary" if canary else "observe"
+    briefing = result.get("briefing")
+    if briefing:
+        result["full_reconciliation"] = briefing["full_reconciliation"]
+        result["revision"] = briefing["revision"]
+        result["authority_revision"] = briefing["authority_revision"]
+        result["snapshot_digest"] = briefing["snapshot_digest"]
+        result["briefing_bytes"] = len(_canonical_json(briefing["payload"]).encode("utf-8"))
+        result["change_count"] = briefing["payload"].get("change_count")
+        if status_bytes is not None:
+            result["status_snapshot_bytes"] = status_bytes
+        if snapshot_bytes is not None:
+            result["snapshot_bytes"] = snapshot_bytes
+        if audit_status is not None:
+            result["audit_status"] = audit_status
+        result["acknowledgement_arguments"] = [
+            "shift", "briefing-ack", "--captain", captain_id,
+            "--revision", str(briefing["revision"]), "--snapshot-digest", briefing["snapshot_digest"],
+        ]
+    else:
+        result["full_reconciliation"] = False
+        result["authority_revision"] = staged.get("authority_revision")
+        result["revision"] = staged.get("revision")
+        result["unchanged"] = True
+        result["briefing_bytes"] = 0
+        result["change_count"] = 0
+        if status_bytes is not None:
+            result["status_snapshot_bytes"] = status_bytes
+        if snapshot_bytes is not None:
+            result["snapshot_bytes"] = snapshot_bytes
+        if audit_status is not None:
+            result["audit_status"] = audit_status
+    return result
 
 
 def credential_path(worktree):
@@ -445,7 +684,7 @@ def next_wake(api, charter, captain, now=None):
             "reason": ", ".join(signals) or "no work signal since the previous heartbeat"}
 
 
-def wake(api, charter, captain_id, *, config):
+def wake(api, charter, captain_id, *, config, canary=False):
     from .issue_scout_client import scout
 
     workflow = prompt("captain")
@@ -465,7 +704,13 @@ def wake(api, charter, captain_id, *, config):
             "shift", "ack-reinforcement", "--captain", captain_id,
             "--interval", str(result["reinforcement"]["interval"])]
     result["issue_scout"] = scout(api, captain_id)
+    result["briefing"] = prepare_briefing(api, charter, captain_id, canary=canary, captain=captain)
     return result
+
+
+def acknowledge_briefing(api, captain_id, revision, snapshot_digest):
+    return api(f"/v1/captains/{_q(captain_id)}/briefing/ack", method="POST",
+               body={"revision": revision, "snapshot_digest": snapshot_digest})
 
 
 def archive_result(api, session_id, outcome, reason, reported_by):
@@ -642,6 +887,17 @@ def add_shift_command(commands):
     wake_up = actions.add_parser("wake", parents=[shared],
                                  help="heartbeat and print a briefing, with canonical reinforcement when due")
     wake_up.add_argument("--captain", required=True)
+    wake_up.add_argument("--canary", action="store_true",
+                         help="use the revisioned briefing during an operator-approved bounded canary")
+    briefing = actions.add_parser("briefing", parents=[shared], help="prepare or replay the current briefing")
+    briefing.add_argument("--captain", required=True)
+    briefing.add_argument("--canary", action="store_true",
+                          help="use the revisioned briefing during an operator-approved bounded canary")
+    briefing_ack = actions.add_parser("briefing-ack", parents=[shared],
+                                      help="acknowledge a briefing actually read and reconciled")
+    briefing_ack.add_argument("--captain", required=True)
+    briefing_ack.add_argument("--revision", required=True, type=int)
+    briefing_ack.add_argument("--snapshot-digest", required=True)
     acknowledge = actions.add_parser("ack-reinforcement", parents=[shared],
                                       help="acknowledge the reinforcement interval actually read")
     acknowledge.add_argument("--captain", required=True)
@@ -856,7 +1112,10 @@ def run_shift(args):
             raise ShiftError("Set PHALANX_RUNNER_TOKEN for Captain commands")
         api = APIClient(config["base_url"], token).call
         handlers = {
-            "wake": lambda: wake(api, charter, args.captain, config=config),
+            "wake": lambda: wake(api, charter, args.captain, config=config, canary=args.canary),
+            "briefing": lambda: prepare_briefing(api, charter, args.captain, canary=args.canary),
+            "briefing-ack": lambda: acknowledge_briefing(api, args.captain, args.revision,
+                                                         args.snapshot_digest),
             "ack-reinforcement": lambda: api(f"/v1/captains/{_q(args.captain)}/reinforcement",
                                             method="PUT", body={"interval": args.interval}),
             "start": lambda: start(api, charter, args.session_ref, args.parent, runtime=config["runtime"], config=config),

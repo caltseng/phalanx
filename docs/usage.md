@@ -128,10 +128,14 @@ record the gap and next action with the runtime operator. Normal Captain work co
 **Adoption.** The Captain/runtime operator privately records installed client and prompt
 revisions, session, source/runtime build, sample IDs (or manifest digest and count), windows
 and coverage. Record observe-only, canary, adopted, rolled back or blocked in existing adoption
-evidence, with the reason, responsible actor and resume trigger. No backend rollout or change
-to wakes, models, repository checks or audit frequency is needed.
+evidence, with the reason, responsible actor and resume trigger. A main push deploys Cloud Run
+after CI, but that deployment does not activate incremental delivery: default wakes remain full
+reconciliations. Activate deltas only by passing `--canary` to `shift wake` for the one
+operator-approved bounded session/window; remove the flag to roll back to full reconciliations.
+Keep existing checks and full audits in both modes.
 
-1. **Observe only:** collect a baseline with existing behavior and full audits. Sample native
+1. **Observe only:** collect a baseline with existing behavior and full audits. Incremental
+delivery remains disabled in this phase. Sample native
    context at the same wake boundary and before/after any native compaction. Separately record
    model calls and per-call input distribution, cached reads/writes, new input and output from
    supported exact-session telemetry. Don't add cache writes to input or count API polls as
@@ -142,19 +146,41 @@ to wakes, models, repository checks or audit frequency is needed.
    changed bindings).
 2. **Canary:** approve one exact Captain session and one bounded window, with the same workload
    strata (runnable, waiting/unchanged, stall/recovery), runtime, model/routing and audit policy.
-   Add `--canary` only for that window. On `prepare_checkpoint`, follow the checkpoint policy
-   and supported native procedure once, then verify the binding and pending actions. Compare
+   Add `--canary` only for that window; it is the supported activation switch. On
+   `prepare_checkpoint`, follow the checkpoint policy and supported native procedure once, then
+   verify the binding and pending actions. Compare
    p50/p95 context and latency, counts, usage and outcomes for both windows. Label drift or
    unmatched cohorts. Input per call alone does not verify context size.
 3. **Decide or roll back:** expand only after a matched reduction in context, with recorded
    progress, delivery and stall detection/escalation, no audit or safety regressions, and no
    latency regression beyond predeclared tolerances. Unobserved recovery remains unverified.
-   For a regression, unsupported action or inconclusive window, remove `--canary` and stop
-   elective compaction. Retain the session and full audits; reconcile effects and return to
+   For a regression, unsupported action or inconclusive window, remove `--canary` to restore
+   full-reconciliation behavior and stop elective compaction. Retain the session and full audits;
+   reconcile effects and return to
    prior native behavior without undoing accepted effects or reconstructing the old transcript.
    Keep the rollout bounded until any gap has an owner, next step and evidence of resolution.
 
 [app-slash]: https://docs.github.com/copilot/reference/github-copilot-app-reference/slash-commands
+
+## Captain incremental briefings
+
+The `shift wake` result reports the mode, whether a full reconciliation is required, pending
+revision/digest, `briefing_bytes`, `status_snapshot_bytes`, `change_count` and `unchanged`.
+These are canonical serialized data sizes/counts, not token or context measurements. Outside
+canary, the result stays full-reconciliation and preserves existing full status/repository
+checks. A bounded `--canary` response includes `audit_status` so its change-only payload can be
+compared with the same wake's complete observation.
+
+Use the [wake procedure](../phalanx/prompts/wake.md#revisioned-briefings) for safe acknowledgement
+and rollback. Retain the sample IDs or manifest digest/count, workload strata (runnable,
+waiting/unchanged, stall/recovery), window, runtime, model/routing and audit policy. Compare
+status/briefing bytes and actionable versus unchanged wakes alongside exact-session context-size
+distribution, model calls, cached reads/writes, new input/output tokens, and billed units only
+when the runtime directly reports them. Missing telemetry is unknown, not zero. Also compare
+trigger-to-action and runnable-to-progress/delivery latency, stall detection/escalation and safety
+outcomes. Historical or unmatched samples are context only, not a baseline or savings result.
+Retain full audits through the canary; roll back to full-status behavior if matched evidence does
+not show reduction while preserving delivery, stall and safety behavior.
 
 ## Provider quota monitoring
 

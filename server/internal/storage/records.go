@@ -33,6 +33,17 @@ type Captain struct {
 	WakeJSON *string
 }
 
+type CaptainBriefing struct {
+	CaptainID, UpdatedAt                      string
+	AcknowledgedRevision, IssuedRevision      int64
+	AcknowledgedAuthority, AcknowledgedDigest *string
+	AcknowledgedSnapshotJSON                  *string
+	PendingRevision                           *int64
+	PendingAuthority, PendingDigest           *string
+	PendingSnapshotJSON, PendingPayloadJSON   *string
+	PendingFull                               bool
+}
+
 // CaptainWakeScope receipts bind a declared idle wake to the exact heartbeat that carried it.
 const CaptainWakeScope = "captain-wake"
 
