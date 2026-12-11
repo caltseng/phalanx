@@ -735,6 +735,7 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         charter = {**self.charter, "repositories": ["repo", "second"]}
         api = mock.Mock(wraps=self.api)
         wake = shift.wake(api, charter, captain, config=self.config, canary=True)
+        self.assertTrue(wake["briefing"]["supported"])
         self.assertTrue(wake["briefing"]["full_reconciliation"])
         self.assertTrue(wake["wake_gate"]["model_action_required"])
         self.assertIn("audit_status", wake["briefing"])
@@ -787,6 +788,96 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(periodic["seconds"], shift.PERIODIC_AUDIT_SECONDS, periodic)
         self.assertTrue(periodic["periodic_audit_due"])
         self.assertFalse(periodic["actionable"])
+
+    def test_wake_legacy_mode_requires_operator_assertion_and_is_available_to_scheduled_cli(self):
+        captain = shift.start(self.api, self.charter, "legacy-briefing-captain")["captain"]["id"]
+        api = mock.Mock(wraps=self.api)
+        legacy = shift.wake(api, self.charter, captain, config=self.config,
+                            legacy_server_revision=shift.LEGACY_BRIEFING_SERVER_REVISION)
+        self.assertFalse(legacy["briefing"]["supported"])
+        self.assertTrue(legacy["briefing"]["full_reconciliation"])
+        self.assertTrue(legacy["wake_gate"]["model_action_required"])
+        self.assertIn("legacy_status", legacy["briefing"])
+        self.assertIn("no briefing was staged or acknowledged", legacy["briefing"]["reason"])
+        self.assertFalse(any("/briefing" in call.args[0] for call in api.call_args_list))
+
+        with self.assertRaisesRegex(shift.ShiftError, "Unsupported --legacy-server-revision"):
+            shift.wake(self.api, self.charter, captain, config=self.config,
+                       legacy_server_revision="unverified-revision")
+        with self.assertRaisesRegex(shift.ShiftError, "--canary cannot be used"):
+            shift.wake(self.api, self.charter, captain, config=self.config, canary=True,
+                       legacy_server_revision=shift.LEGACY_BRIEFING_SERVER_REVISION)
+
+        with self.assertRaises(APIError) as missing:
+            shift.wake(self.api, self.charter, captain + "-missing", config=self.config,
+                       legacy_server_revision=shift.LEGACY_BRIEFING_SERVER_REVISION)
+        self.assertEqual(missing.exception.status, 404)
+
+        unauthorized = APIClient(self.config["base_url"], "invalid-test-token").call
+        with self.assertRaises(APIError) as denied:
+            shift.wake(unauthorized, self.charter, captain, config=self.config,
+                       legacy_server_revision=shift.LEGACY_BRIEFING_SERVER_REVISION)
+        self.assertEqual(denied.exception.status, 401)
+
+        def stopping_api(route, *args, **kwargs):
+            if route == f"/v1/captains/{captain}" and kwargs.get("method") == "PUT":
+                raise APIError("HTTP 409", status=409, detail="Captain is ending")
+            return self.api(route, *args, **kwargs)
+
+        with self.assertRaises(APIError) as stopped:
+            shift.wake(stopping_api, self.charter, captain, config=self.config,
+                       legacy_server_revision=shift.LEGACY_BRIEFING_SERVER_REVISION)
+        self.assertEqual(stopped.exception.status, 409)
+
+        def unavailable_status(route, *args, **kwargs):
+            if route == "/v1/flags":
+                raise APIError("HTTP 503", status=503, detail="status unavailable")
+            return self.api(route, *args, **kwargs)
+
+        with self.assertRaises(APIError) as unavailable:
+            shift.wake(unavailable_status, self.charter, captain, config=self.config,
+                       legacy_server_revision=shift.LEGACY_BRIEFING_SERVER_REVISION)
+        self.assertEqual(unavailable.exception.status, 503)
+
+        requests = []
+
+        def legacy_api(route, *args, **kwargs):
+            requests.append(route)
+            if route.endswith("/briefing"):
+                raise APIError("HTTP 404", status=404, detail='{"detail":"Not Found"}')
+            return self.api(route, *args, **kwargs)
+
+        with mock.patch.object(shift, "APIClient") as client:
+            client.return_value.call = legacy_api
+            scheduled_wake = self.shift_cli(
+                "wake", "--captain", captain, "--legacy-server-revision",
+                shift.LEGACY_BRIEFING_SERVER_REVISION)
+        self.assertEqual(scheduled_wake.returncode, 0, scheduled_wake.stderr)
+        self.assertEqual(json.loads(scheduled_wake.stdout)["briefing"]["mode"], "legacy")
+        self.assertFalse(any("/briefing" in route for route in requests))
+
+    def test_wake_does_not_downgrade_briefing_errors_or_proxy_404s(self):
+        captain = shift.start(self.api, self.charter, "briefing-proxy-captain")["captain"]["id"]
+        errors = (
+            (401, "unauthorized"),
+            (404, '{"detail":"Not Found"}'),
+            (409, "conflict"),
+            (503, "unavailable"),
+        )
+        for status_code, detail in errors:
+            with self.subTest(status=status_code):
+                requests = []
+
+                def proxy(route, *args, **kwargs):
+                    requests.append((route, kwargs.get("method", "GET")))
+                    if route.endswith("/briefing"):
+                        raise APIError(f"HTTP {status_code}", status=status_code, detail=detail)
+                    return self.api(route, *args, **kwargs)
+
+                with self.assertRaises(APIError) as raised:
+                    shift.wake(proxy, self.charter, captain, config=self.config)
+                self.assertEqual(raised.exception.status, status_code)
+                self.assertFalse(any(method == "OPTIONS" for _, method in requests))
 
     def test_failed_readiness_and_missing_registration_are_retried(self):
         captain = shift.start(self.api, self.charter, "retry-captain")["captain"]["id"]
