@@ -747,6 +747,8 @@ def wake(api, charter, captain_id, *, config, canary=False):
         wake_reasons.append(f"actionable control-plane signal: {upcoming['reason']}")
     if upcoming["periodic_audit_due"]:
         wake_reasons.append("periodic progress/stall audit due")
+    if result["shift"]["handoff_due"]:
+        wake_reasons.append("shift rotation due: " + ", ".join(result["shift"]["handoff_due"]))
     if result["reinforcement"]["due"]:
         wake_reasons.append("reinforcement due")
     result["wake_gate"] = {

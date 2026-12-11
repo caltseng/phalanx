@@ -512,8 +512,10 @@ class CharterTest(unittest.TestCase):
                   "periodic_audit_due": False}),
               mock.patch("phalanx.issue_scout_client.scout", return_value={"state": "disabled"}),
               mock.patch.object(shift, "prepare_briefing", return_value={"unchanged": True})):
-            result = shift.wake(api, charter, "captain", config=self.config)
+            result = shift.wake(api, charter, "captain", config=self.config, canary=True)
         self.assertEqual(result["shift"]["handoff_due"], ["shift age reached 24 h"])
+        self.assertTrue(result["wake_gate"]["model_action_required"])
+        self.assertIn("shift rotation due", result["wake_gate"]["reasons"][0])
 
     def test_owner_dispatch_prints_once_and_quotes_complete_path_segments(self):
         identifier = "part/ %?#"
