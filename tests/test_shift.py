@@ -156,6 +156,11 @@ class ShiftFixture(SharedServerFixture):
         self.assertEqual(status, 201, item)
         return item
 
+    def shift_cli(self, *arguments):
+        config = Path(self.config["charter"]).parent / "shift.json"
+        config.write_text(json.dumps(self.config), encoding="utf-8")
+        return run_cli(["shift", "--config", str(config), *arguments])
+
 
 class ShiftTest(ShiftFixture, unittest.TestCase):
     def test_delegated_handoff_queues_once_replays_and_reports_live_state(self):
@@ -1065,6 +1070,44 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
             with self.subTest(requirement=requirement):
                 self.assertIn(requirement, keeper)
 
+    def test_context_advice_is_read_only_and_requires_same_session_and_current_charter(self):
+        session = "checkpoint-session"
+        captain = shift.start(self.api, self.charter, session)["captain"]
+        route = f"/v1/captains/{captain['id']}"
+        command = ("context", "--captain", captain["id"], "--session-ref", session)
+
+        def advice(*arguments):
+            result = self.shift_cli(*command, *arguments)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(result.stdout)
+
+        native_reading = ("--used-tokens", "81000", "--runtime-method", "operator")
+        self.assertEqual(advice(*native_reading)["recommendation"], "observe")
+        self.assertEqual(advice("--canary", "--used-tokens", "81000")["recommendation"], "unavailable")
+        unknown = advice("--canary", "--runtime-method", "operator")
+        self.assertIsNone(unknown["used_tokens"])
+        self.assertEqual(unknown["recommendation"], "unavailable")
+        below = advice("--canary", "--used-tokens", "59999", "--runtime-method", "operator")
+        self.assertEqual(below["recommendation"], "continue")
+        active = advice("--canary", *native_reading)
+        self.assertEqual(active["recommendation"], "prepare_checkpoint")
+        self.assertTrue(active["exception_required"])
+        self.assertEqual(active["charter_revision"], self.charter["revision"])
+        for args, reason in ((("--used-tokens", "-1"), "non-negative"),
+                             (("--session-ref", "other-session"), "does not match")):
+            result = self.shift_cli(*command, *args)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(reason, result.stderr)
+        self.assertEqual(self.api(route), captain)
+
+        path = Path(self.config["charter"])
+        path.write_text(path.read_text(encoding="utf-8").replace("Deliver the pilot", "Prioritize the pilot"),
+                        encoding="utf-8")
+        revised = advice("--canary", *native_reading)
+        self.assertNotEqual(revised["charter_revision"], captain["charter_revision"])
+        self.assertEqual(revised["recommendation"], "defer")
+        self.assertEqual(self.api(route), captain)
+
     def test_interrupted_registration_reply_replays_the_pending_reservation(self):
         captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
         item = self.item()
@@ -1101,6 +1144,10 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         self.request("/v1/dispatch/settings", OWNER, {"max_writers": 1, "max_building_writers": 1}, method="PUT")
         captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
         item = self.item()
+        held = self.item()
+        reason = f"Owner requires ordered delivery behind {item['id']}"
+        self.api(f"/v1/items/{held['id']}/captain-actions",
+                 body={"captain_id": captain, "action": "held", "reason": reason})
         launched = shift.launch(self.api, self.config, self.charter, captain, item["id"])
         original = launched["writer"]
         # Native creation succeeded but the Captain was interrupted before confirmation.
@@ -1108,10 +1155,30 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
             {"id": "unrelated", "name": launched["session_name"], "writer_nonce": "other_nonce_123456"},
             {"id": "created", "name": "Renamed task", "writer_nonce": original["nonce"]},
         ])
+        checkpoint = self.shift_cli("context", "--captain", captain, "--session-ref", "chat-1",
+                                    "--canary", "--used-tokens", "60000", "--runtime-method", "operator")
+        self.assertEqual(checkpoint.returncode, 0, checkpoint.stderr)
+        self.assertEqual(json.loads(checkpoint.stdout)["recommendation"], "prepare_checkpoint")
+
+        # Resume with a fresh CLI process and the existing API after an interrupted native create.
+        resumed = self.shift_cli("status", "--captain", captain)
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        view = json.loads(resumed.stdout)
+        rows = {row["item_id"]: row for row in view["items"]}
+        pending = rows[item["id"]]
+        self.assertEqual(pending["execution_id"], launched["execution_id"])
+        self.assertEqual(pending["writer"]["id"], original["id"])
+        self.assertIsNone(pending["writer"]["session_id"])
+        self.assertIn("fresh full native inventory", pending["resume_trigger"])
+        self.assertEqual(rows[held["id"]]["pickup"]["code"], "held")
+        self.assertIn(reason, rows[held["id"]]["wait_reason"])
+        self.assertEqual(view["captain"]["charter_revision"], self.charter["revision"])
+        self.assertIsNone(view["captain"]["compaction_count"])
+        self.assertEqual(view["captain"]["successors"], [])
         self.request("/v1/dispatch/settings", OWNER, {"paused": True}, method="PUT")
         replay = shift.launch(self.api, self.config, self.charter, captain, item["id"])
         self.assertEqual(replay["writer"], original)
-        inventory = self.api(f"/v1/captains/{captain}")["sessions"]
+        inventory = view["captain"]["sessions"]
         (native,) = [session for session in inventory if session["writer_nonce"] == original["nonce"]]
         route = f"/v1/items/{item['id']}/executions/{launched['execution_id']}/writer"
         body = {"captain_id": captain, "writer_id": original["id"], "session_id": native["id"]}
@@ -1131,8 +1198,9 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
             self.api(route, body=dict(body, session_id="unrelated"), method="PATCH")
         status = shift.status(self.api, self.charter)
         self.assertEqual((status["active_writers"], status["building_writers"]), (1, 1))
-        self.assertIsNone(status["items"][0]["wait_reason"])
+        self.assertIsNone(next(row for row in status["items"] if row["item_id"] == item["id"])["wait_reason"])
         with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM captains").fetchone()[0], 1)
             self.assertEqual(db.execute("SELECT count(*) FROM writers").fetchone()[0], 1)
             self.assertEqual(db.execute("SELECT count(*) FROM attempts").fetchone()[0], 1)
 
@@ -1539,6 +1607,7 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
 
         self.assertIn("# Phalanx Captain", phx("prompt", "captain"))
         self.assertIn("# Phalanx keeper", phx("prompt", "keeper"))
+        self.assertIn("phalanx-captain-context-checkpoint", phx("prompt", "context"))
         self.assertEqual(phx("prompt", "forwarding").strip(), shift.prompt("forwarding").strip())
         self.assertIn("# Phalanx work item $item_id", phx("prompt", "worker"))
         config = Path(self.config["charter"]).parent / "shift.json"

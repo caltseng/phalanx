@@ -103,6 +103,59 @@ A writer credential still ends at delivery. Later in-scope Captain observations 
 only telemetry, with a cutoff within the ended ownership; otherwise leave coverage partial
 or pending-final. Usage never reopens work, retains capacity or delays delivery.
 
+## Captain context checkpoints
+
+Follow [`shift prompt context`](../phalanx/prompts/context.md). `shift context` reads the
+exact registration and validated charter; it does not heartbeat, write a checkpoint,
+query the runtime, compact, or change a delivery decision. Example with a verified native
+reading of 64,000 tokens and a supported operator action:
+
+```text
+phx shift context --captain CAPTAIN --session-ref NATIVE_SESSION --used-tokens 64000 --runtime-method operator
+```
+
+Omit unknown inputs. `--runtime-method native` is only for a verified agent-callable action
+on the bound session. In the [GitHub Copilot app][app-slash], an operator can open the exact
+Captain chat, use `/context` to read its working context, and use `/compact` only after
+verifying the [single-use readiness boundary](../phalanx/prompts/context.md). A checkpoint
+alone is not permission to compact. No agent-callable action or guarantee of an idle boundary
+for the bound App session has been verified. Never send `/compact` as ordinary chat text or
+attach another CLI/SDK.
+Afterward, use a fresh reading and actual native success evidence, and ask the same Captain
+to resume from its checkpoint. If the runtime cannot supply the inputs or a private checkpoint,
+record the gap and next action with the runtime operator. Normal Captain work continues.
+
+**Adoption.** The Captain/runtime operator privately records installed client and prompt
+revisions, session, source/runtime build, sample IDs (or manifest digest and count), windows
+and coverage. Record observe-only, canary, adopted, rolled back or blocked in existing adoption
+evidence, with the reason, responsible actor and resume trigger. No backend rollout or change
+to wakes, models, repository checks or audit frequency is needed.
+
+1. **Observe only:** collect a baseline with existing behavior and full audits. Sample native
+   context at the same wake boundary and before/after any native compaction. Separately record
+   model calls and per-call input distribution, cached reads/writes, new input and output from
+   supported exact-session telemetry. Don't add cache writes to input or count API polls as
+   model calls. Compute new input only if the provider documents compatible totals. Record
+   billed units only if verified; missing values are unknown. Record actionable vs unchanged
+   wakes, trigger-to-action and runnable-to-progress/delivery latency, stall detection and
+   escalation timing, and safety exceptions (duplicates, lost receipts, skipped checks or
+   changed bindings).
+2. **Canary:** approve one exact Captain session and one bounded window, with the same workload
+   strata (runnable, waiting/unchanged, stall/recovery), runtime, model/routing and audit policy.
+   Add `--canary` only for that window. On `prepare_checkpoint`, follow the checkpoint policy
+   and supported native procedure once, then verify the binding and pending actions. Compare
+   p50/p95 context and latency, counts, usage and outcomes for both windows. Label drift or
+   unmatched cohorts. Input per call alone does not verify context size.
+3. **Decide or roll back:** expand only after a matched reduction in context, with recorded
+   progress, delivery and stall detection/escalation, no audit or safety regressions, and no
+   latency regression beyond predeclared tolerances. Unobserved recovery remains unverified.
+   For a regression, unsupported action or inconclusive window, remove `--canary` and stop
+   elective compaction. Retain the session and full audits; reconcile effects and return to
+   prior native behavior without undoing accepted effects or reconstructing the old transcript.
+   Keep the rollout bounded until any gap has an owner, next step and evidence of resolution.
+
+[app-slash]: https://docs.github.com/copilot/reference/github-copilot-app-reference/slash-commands
+
 ## Provider quota monitoring
 
 Each Captain can report remaining quota for its own dispatch scope: the `runtime` and

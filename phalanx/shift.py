@@ -35,6 +35,8 @@ from .transitions import item_branch
 # Owner-set idle wake backoff (decisions.md); any work signal returns to the first step.
 WAKE_STEPS_SECONDS = (300, 600, 1800, 3600, 7200)
 REINFORCEMENT_SECONDS = 90 * 60
+CONTEXT_TARGET_TOKENS = (50_000, 80_000)
+CONTEXT_CHECKPOINT_AT = 60_000
 # A launch's staged intent. It becomes the live credential once the server accepts its nonce.
 PENDING = "phalanx-writer.pending.json"
 # Serializes staging, registration and promotion of that credential across local Captains.
@@ -53,6 +55,40 @@ def shift_bounds(captain, charter, now=None):
     compactions = captain.get("compaction_count")
     return {"age_minutes": int(age.total_seconds() // 60), "wakes": captain["wake_count"], **bounds,
             "compaction_count": compactions, "handoff_due": due}
+
+
+def context_advice(api, charter, captain_id, session_ref, *, used_tokens, runtime_method, canary):
+    """Advise at a safe boundary; do not change registration, work, or native context."""
+    if used_tokens is not None and used_tokens < 0:
+        raise ShiftError("--used-tokens must be non-negative")
+    captain = api(f"/v1/captains/{_q(captain_id)}")
+    if captain["session_ref"] != session_ref:
+        raise ShiftError("--session-ref does not match the registered Captain session")
+
+    if captain["state"] != "active" or not captain["live"] or captain["successors"]:
+        advice = "defer", "Reconcile the existing registration before elective compaction"
+    elif captain["charter_revision"] != charter["revision"]:
+        advice = "defer", "Apply current charter authority through the normal wake before compaction"
+    elif shift_bounds(captain, charter)["handoff_due"]:
+        advice = "defer", "Follow normal age-based rotation instead of elective compaction"
+    elif used_tokens is None:
+        advice = "unavailable", "Get working-context size from the exact native session, not usage totals"
+    elif runtime_method is None:
+        advice = "unavailable", "Verify a supported same-session method; see Captain context checkpoints"
+    elif not canary:
+        advice = "observe", "Baseline only; do not change existing compaction behavior"
+    elif used_tokens < CONTEXT_CHECKPOINT_AT:
+        advice = "continue", "Below the elective checkpoint threshold"
+    else:
+        advice = "prepare_checkpoint", "Preserve state at a safe boundary before using the verified native method"
+    recommendation, reason = advice
+    return {
+        "captain_id": captain["id"], "session_ref": session_ref, "charter_revision": charter["revision"],
+        "mode": "canary" if canary else "observe", "used_tokens": used_tokens,
+        "runtime_method": runtime_method, "normal_range_tokens": CONTEXT_TARGET_TOKENS,
+        "exception_required": None if used_tokens is None else used_tokens > CONTEXT_TARGET_TOKENS[1],
+        "recommendation": recommendation, "reason": reason,
+    }
 
 
 def _repositories(api):
@@ -600,9 +636,8 @@ def add_shift_command(commands):
                        help="shift config JSON (default: PHALANX_SHIFT_CONFIG)")
     shift.add_argument("--home", help="existing muster directory (otherwise PHALANX_HOME or user locator)")
     actions = shift.add_subparsers(dest="shift_command", required=True)
-    show = actions.add_parser("prompt", parents=[shared],
-                              help="print Captain, keeper, worker, intake, forwarding or resource hygiene instructions")
-    show.add_argument("name", choices=["captain", "keeper", "worker", "intake", "forwarding", "hygiene"])
+    show = actions.add_parser("prompt", parents=[shared], help="print a canonical operating prompt")
+    show.add_argument("name", choices=["captain", "keeper", "worker", "intake", "forwarding", "hygiene", "context"])
     actions.add_parser("charter", parents=[shared], help="validate the charter and show its revision")
     wake_up = actions.add_parser("wake", parents=[shared],
                                  help="heartbeat and print a briefing, with canonical reinforcement when due")
@@ -635,6 +670,13 @@ def add_shift_command(commands):
                       help="clear a runtime blocker after native verification")
     show_status = actions.add_parser("status", parents=[shared], help="flags, Captains and the charter's open items")
     show_status.add_argument("--captain", help="also read this Captain, including ended-writer cleanup")
+    context = actions.add_parser("context", parents=[shared], help="read-only Captain context checkpoint advice")
+    context.add_argument("--captain", required=True)
+    context.add_argument("--session-ref", required=True, help="exact native Captain session measured")
+    context.add_argument("--used-tokens", type=int, help="native working-context tokens; omit if unavailable")
+    context.add_argument("--runtime-method", choices=["native", "operator"],
+                         help="verified native tool or operator UI command; omit if unavailable")
+    context.add_argument("--canary", action="store_true", help="advise under an operator-approved bounded canary")
     actions.add_parser("current", parents=[shared],
                        help="resolve the unique live active Captain and native session binding")
     intake = actions.add_parser("intake", parents=[shared],
@@ -821,6 +863,9 @@ def run_shift(args):
             "heartbeat": lambda: _heartbeat_command(api, config, charter, args),
             "status": lambda: {**status(api, charter, args.captain),
                                "dashboard_url": config["base_url"].rstrip("/") + "/operator/"},
+            "context": lambda: context_advice(api, charter, args.captain,
+                session_reference(args.session_ref, config["runtime"]), used_tokens=args.used_tokens,
+                runtime_method=args.runtime_method, canary=args.canary),
             "current": lambda: api("/v1/captains/current"),
             "action": lambda: api(f"/v1/items/{_q(args.item)}/captain-actions", body={
                 "captain_id": args.captain, "action": args.action, "reason": args.reason}),
