@@ -116,9 +116,11 @@ phx shift context --captain CAPTAIN --session-ref NATIVE_SESSION --used-tokens 6
 
 Omit unknown inputs. `--runtime-method native` is only for a verified agent-callable action
 on the bound session. In the [GitHub Copilot app][app-slash], an operator can open the exact
-Captain chat, use `/context` to read its working context, and use `/compact` after the Captain
-saves a checkpoint and verifies the boundary. No agent-callable action for the bound App session
-has been verified. Never send `/compact` as ordinary chat text or attach another CLI/SDK.
+Captain chat, use `/context` to read its working context, and use `/compact` only after
+verifying the [single-use readiness boundary](../phalanx/prompts/context.md). A checkpoint
+alone is not permission to compact. No agent-callable action or guarantee of an idle boundary
+for the bound App session has been verified. Never send `/compact` as ordinary chat text or
+attach another CLI/SDK.
 Afterward, use a fresh reading and actual native success evidence, and ask the same Captain
 to resume from its checkpoint. If the runtime cannot supply the inputs or a private checkpoint,
 record the gap and next action with the runtime operator. Normal Captain work continues.

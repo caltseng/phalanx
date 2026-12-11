@@ -24,10 +24,15 @@ advice, not a receipt. Before elective compaction:
    status dumps, raw messages, sensitive data or credentials. The note is not authority or
    a replay queue. If no private durable artifact is supported, mark unavailable and continue.
 3. Use only a supported compaction action in that exact session, or give the operator the
-   supported UI procedure. No clear, fork, restart, replacement or re-registration. If the
-   action is unavailable or its outcome is unknown, report the reason, responsible runtime
-   operator and next supported action; don't retry blindly. Omit `--compaction-count` if
-   cumulative successful runtime telemetry is unavailable; omission preserves known counts.
+   UI procedure and one single-use readiness notice from the checkpointed turn. Immediately
+   before starting compaction, verify it is still the latest completed turn, the session is
+   idle without queued work, the registration/charter remain current and the canary has not
+   expired. Any intervening turn (including a wake), mutation or authority change invalidates
+   readiness. If the runtime cannot verify and honor this idle boundary, skip the elective
+   operation rather than racing a wake, and keep the schedule. Never clear, fork, restart,
+   replace or re-register. If unavailable or outcome unknown, record why, the runtime operator
+   and the next supported action; don't retry blindly. Omit `--compaction-count` without
+   cumulative successful runtime telemetry; omission preserves known counts.
 
 On resumption, read the checkpoint before acting, re-read the current charter, exact
 `shift status` and relevant native/GitHub evidence. Reconcile uncertain effects first using
