@@ -32,6 +32,7 @@ Report stages retain Building; the narrowly authorized
 [evidence probe](../phalanx/prompts/report-probe.md) does not
 perform a delivery handoff or change report completion. The server does not enforce Git
 side effects: repository permissions and the writer policy remain necessary controls.
+Print the probe policy with `python -m phalanx shift prompt report-probe`.
 
 This policy is effective for new report kickoffs after the updated client and prompts are installed.
 Already-running writers retain their original kickoff; the Captain must relay the current

@@ -154,7 +154,8 @@ class CharterTest(unittest.TestCase):
         policy = shift.prompt("report-probe").strip()
         report = shift.kickoff(item, "worktree", "nonce", "phx work", "main")
         self.assertIn(policy, report)
-        self.assertIn(policy, shift.prompt("worker"))
+        self.assertNotIn(policy, shift.prompt("worker"))
+        self.assertLessEqual(len(shift.prompt("worker").split()), 1650)
         self.assertNotIn("$report_probe", report)
         state["target"] = "checked_in"
         self.assertNotIn(policy, shift.kickoff(item, "worktree", "nonce", "phx work", "main"))
