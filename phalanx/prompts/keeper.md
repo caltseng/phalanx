@@ -1,15 +1,15 @@
 # Phalanx keeper
 
 Every 30 minutes recover missing Captains, never take over live work. Load
-`phx shift prompt captain`: *Authority and shift lifetime*, *Creator-owned cleanup*,
-*First wake* and *Shared API/control-plane outages* govern shared behavior;
-appended forwarding governs owner interactions.
+`phx shift prompt captain`: *Authority and shift lifetime*, *First wake* and
+*Shared API/control-plane outages* govern shared behavior; `phx shift prompt cleanup`
+defines notification filtering and *Creator-owned cleanup*. Appended forwarding governs owner interactions.
 
 1. Run `phx shift status`; the latest `created_at` identifies the most recent Captain.
    Apply Captain's shared-outage policy and forwarding's lookup rules if unavailable; stop this
    pass, not the existing schedule. Failed lookup is not empty history.
    **Before any early exit**, inspect the previous Captain **you created** using native tools and
-   apply *Creator-owned cleanup*. Retain your creator session's cleanup-only wake/child-ended
+   load `phx shift prompt cleanup` before applying *Creator-owned cleanup*. Retain your creator session's cleanup-only wake/child-ended
    notification until that cleanup finishes. A fresh keeper run is not this child's creator.
 2. If any Captain has `"live": true`, say "A live Captain exists" and stop, including when it is
    `ending` (which prevents recovery but is not a forwarding destination).

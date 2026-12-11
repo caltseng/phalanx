@@ -511,6 +511,35 @@ class ShiftArchiveTest(ShiftFixture, unittest.TestCase):
         shift.archive_result(self.api, "worker", "archived", "Owner confirmed archived", "owner")
         self.assertFalse(any(flag["kind"] == "orphan_session" for flag in self.api("/v1/flags")["flags"]))
 
+    def test_archived_cleanup_notice_does_not_repeat_archive_check(self):
+        _, item, _ = self.ended_writer()
+        self.assertTrue(self.check_archive(item)["can_archive"])
+        shift.archive_result(self.api, "worker", "archived", "Creator archived worker", "creator")
+        with mock.patch.object(shift, "_archive_preservation",
+                               side_effect=AssertionError("Archived sessions must not be rechecked")):
+            checked = self.check_archive(item)
+        self.assertFalse(checked["can_archive"])
+        self.assertEqual(checked["outcome"], "archived")
+
+    def test_real_wake_delivers_notification_filter_and_retirement_guards(self):
+        captain = shift.start(self.api, self.charter, "cleanup-notification-captain")["captain"]["id"]
+        wake = shift.wake(self.api, self.charter, captain, config=self.config)
+        captain_prompt = " ".join(shift.prompt("captain").split())
+        cleanup_prompt = " ".join(shift.prompt("cleanup").split())
+        wake_prompt = " ".join(wake["instructions"].split())
+        for requirement in (
+                "Coalesce only notices for the same native session and unchanged reported state, or an exact "
+                "flag identity (kind/subject key/reason/recovery/`notify_owner`/source/`first_seen`)",
+                "Arrival order never overrides current evidence",
+                "Never suppress a new child question, error, completion",
+                "Never archive solely to reduce context or token use"):
+            with self.subTest(requirement=requirement):
+                self.assertIn(requirement, cleanup_prompt)
+        self.assertIn("forwards new actionable events with provenance", cleanup_prompt)
+        self.assertIn("without resuming dispatch or coordination", cleanup_prompt)
+        self.assertIn("phx shift prompt cleanup", captain_prompt)
+        self.assertIn("continue the canonical Captain workflow at step 2", wake_prompt)
+
     def test_keeper_archives_its_previous_captain_only_after_clean_handoff(self):
         captain = shift.start(self.api, self.charter, "previous-captain")["captain"]["id"]
 
@@ -556,14 +585,19 @@ class ShiftArchiveTest(ShiftFixture, unittest.TestCase):
     def test_prompts_assign_creator_cleanup_and_preservation_before_archival(self):
         captain = shift.prompt("captain")
         keeper = shift.prompt("keeper")
+        cleanup = shift.prompt("cleanup")
+        normalized_cleanup = " ".join(cleanup.split())
         self.assertIn("ended_writers", captain)
-        self.assertIn("completed`, `failed` or", captain)
-        self.assertIn("Preserve work before including all your ended/stopped helpers", captain)
-        for prompt in (captain,):
-            self.assertLess(prompt.index("archive-check"), prompt.index("archive-session tool"))
-            self.assertIn("--outcome refused", prompt)
-            self.assertIn("orphan_session", prompt)
-            self.assertIn("Never retry a refused archive in a loop", " ".join(prompt.split()))
+        self.assertIn("*Creator-owned cleanup* in `phx shift prompt cleanup`", captain)
+        self.assertLess(cleanup.index("archive-check"), cleanup.index("runtime archive-session tool"))
+        self.assertIn("completed`, `failed` or", normalized_cleanup)
+        self.assertIn("Preserve work before including all your ended/stopped helpers", normalized_cleanup)
+        self.assertIn("--outcome refused", normalized_cleanup)
+        self.assertIn("orphan_session", normalized_cleanup)
+        self.assertIn("Never retry a refused archive in a loop", normalized_cleanup)
+        cli_prompt = self.shift_cli("prompt", "cleanup")
+        self.assertEqual(cli_prompt.returncode, 0, cli_prompt.stderr)
+        self.assertEqual(cli_prompt.stdout.strip(), cleanup.strip())
         self.assertIn("phx shift prompt captain", keeper)
         self.assertIn("*Creator-owned cleanup*", keeper)
 
