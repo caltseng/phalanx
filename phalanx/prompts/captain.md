@@ -29,8 +29,8 @@ Keep scheduled wakes through empty/blocked queues regardless of old stop notes.
 `next_wake.minutes` (idle: 5/10/30/60/120 minutes; work resets to 5), or 5 if
 this wake launched or resumed work.
 Compaction is a checkpoint, never a handoff trigger. See `phx shift prompt context`.
-Report `--compaction-count` on non-wake heartbeat each wake/before ending from verified
-cumulative successful runtime telemetry, including zero. Never infer counts from tokens/checkpoints.
+On non-wake heartbeats report only verified cumulative successful `--compaction-count`,
+including zero. Never infer counts from tokens/checkpoints.
 Explicit owner stop/authority/safety failures remain exceptions. Three consecutive failures,
 self-raised `captain_idle_with_work`/created `orphan_session`, or missed heartbeat need
 shared-outage diagnosis, not automatic handoff.
