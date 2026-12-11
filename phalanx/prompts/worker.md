@@ -72,14 +72,16 @@ Before delivery/publication rework run `$work capacity building`; if unavailable
 session/Total and retry about every 30 seconds. Waiting PR fixes precede new builds;
 never preempt, replace to evade limits or infer Building from spare Total.
 After fixes/checks, commit reviewed changes, then `$work capacity delivering` before pushing
-or observing GitHub. It records HEAD, preventing old green open-PR observations from ending
-delivery before the push. Review/handoff superseding heads or request stop/withdrawal.
+or observing GitHub for PR delivery. It records HEAD, preventing open-PR observations
+from ending delivery before the push. Review/handoff superseding heads or request stop/withdrawal.
 Inspect status after uncertain responses/restarts.
 
 Honor known stop/cancel, `state.stopping`, ended bindings and 401: stop new work, reconcile
 in-flight effects, notify Captain to stop this exact native session and withdraw `--stopped`.
 Attempt-free delivery is not native stop. A primary-PR target merge observed before stop
 confirmation still delivers it.
+
+$report_probe
 
 ## Control-plane outages
 

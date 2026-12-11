@@ -147,6 +147,19 @@ class CharterTest(unittest.TestCase):
         path.write_text(json.dumps(self.config), encoding="utf-8")
         self.assertEqual(shift.load_config(path), self.config)
 
+    def test_report_probe_policy_is_rendered_only_for_report_kickoffs(self):
+        state = {"publication_mode": "ready", "target": "report"}
+        item = {"id": "item", "repository_id": "repo", "goal": "Evidence",
+                "execution": {"id": "execution", "state": state}}
+        policy = shift.prompt("report-probe").strip()
+        report = shift.kickoff(item, "worktree", "nonce", "phx work", "main")
+        self.assertIn(policy, report)
+        self.assertNotIn(policy, shift.prompt("worker"))
+        self.assertLessEqual(len(shift.prompt("worker").split()), 1650)
+        self.assertNotIn("$report_probe", report)
+        state["target"] = "checked_in"
+        self.assertNotIn(policy, shift.kickoff(item, "worktree", "nonce", "phx work", "main"))
+
     def test_pr_footer_url_defaults_to_the_project_and_follows_the_shift_config(self):
         item = {"id": "item", "repository_id": "repo", "target": "checked_in", "goal": "Footer",
                 "execution": {"id": "execution", "state": {"publication_mode": "ready", "target": "checked_in"}}}

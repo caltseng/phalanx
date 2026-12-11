@@ -100,6 +100,27 @@ class WriterBase(WriterFixture, SharedServerFixture):
 
 
 class WriterTest(WriterBase, unittest.TestCase):
+    def test_report_stages_keep_building_and_reject_delivery_handoff(self):
+        item_id, execution_id = self.item()
+        binding, token, _ = self.register(item_id, execution_id)
+        draft = "# Evidence report\n"
+        for stage in STAGES:
+            with self.subTest(stage=stage):
+                self.assertEqual(binding["state"]["stage"], stage)
+                self.assertTrue(binding["writer"]["building"])
+                revision = binding["writer"]["capacity_revision"]
+                self.ok("/v1/writer/capacity", token, {
+                    "phase": "delivering", "expected_revision": revision,
+                    "handoff_head": HEAD}, 409)
+                current = self.ok("/v1/writer", token)
+                self.assertTrue(current["writer"]["building"])
+                self.assertEqual(current["writer"]["capacity_revision"], revision)
+                self.assertEqual(current["writer"]["attempt_id"], binding["writer"]["attempt_id"])
+                fields = ({"report_markdown": draft} if stage == "report_drafting"
+                          else {"report_revision": digest(draft)})
+                binding = self.submit(token, current, **fields)
+        self.assertEqual(binding["state"]["status"], "completed")
+
     def test_result_receipt_fingerprints_complete_validated_body_and_writer(self):
         item_id, execution_id = self.item()
         binding, token, _ = self.register(item_id, execution_id)

@@ -28,6 +28,16 @@ python -m phalanx work question "Decision needed" --attempt ATTEMPT --handoff "R
 Capacity transitions are fenced by writer identity/allocation revision, not lease expiry.
 The CLI records a publication handoff revision; a superseding head surfaces `head_drift`.
 See the [capacity settings](../SPEC.md#settings-and-dispatch-gates) for server predicates.
+Report stages retain Building; the narrowly authorized
+[evidence probe](../phalanx/prompts/report-probe.md) does not
+perform a delivery handoff or change report completion. The server does not enforce Git
+side effects: repository permissions and the writer policy remain necessary controls.
+Print the probe policy with `python -m phalanx shift prompt report-probe`.
+
+This policy is effective for new report kickoffs after the updated client and prompts are installed.
+Already-running writers retain their original kickoff; the Captain must relay the current
+policy and any required item-specific owner authorization before a retained writer uses it.
+No server deployment or capacity API change is needed for this route.
 
 When Git resolves no `user.name` or `user.email` for the mapped checkout, preparing a
 worktree writes the fallback `Phalanx writer <phalanx-writer@localhost.invalid>` to that
