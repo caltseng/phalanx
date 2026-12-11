@@ -289,7 +289,7 @@
     const headerMain = header.querySelector(".bar-main");
     const health = header.querySelector(".health");
     const actions = header.querySelector(".actions");
-    const headerGroups = innerWidth <= 760
+    const headerGroups = innerWidth <= 840
       ? [headerMain.querySelector(".brand"), headerMain.querySelector(".board-navigation"), health, actions]
       : [...headerMain.children];
     const summary = header.querySelector(".bar-meta");
@@ -309,7 +309,7 @@
     assert(root.querySelector(".brand .sub").textContent === "Scribe" &&
       getComputedStyle(root.querySelector(".brand .sub")).display !== "none",
     "Scribe remains a visible product label on every viewport");
-    const expectedGroups = innerWidth <= 760
+    const expectedGroups = innerWidth <= 840
       ? ["brand", "board-navigation", "health", "actions"]
       : ["brand", "board-navigation", "bar-end"];
     assert(headerGroups.length === expectedGroups.length &&
@@ -346,7 +346,24 @@
       "Narrow header aligns live context with navigation and actions on their own row: " +
         JSON.stringify(boxes.map(({ x, y, width, height }) => ({ x, y, width, height }))));
     }
-    if (innerWidth <= 760 || new URLSearchParams(location.search).has("header-only")) {
+    const originalHealthMarkup = health.innerHTML;
+    const originalHealthClass = health.className;
+    health.className = "health h-down";
+    health.querySelector("strong").textContent = "Disconnected";
+    health.querySelector(".health-note").textContent = "showing data from December 11, 2026, 12:00:00 AM";
+    health.querySelector(".health-endpoint").textContent = "scribe.company.example";
+    const overlaps = (a, b) => a.left < b.right && b.left < a.right &&
+      a.top < b.bottom && b.top < a.bottom;
+    const disconnectedHealthBox = health.getBoundingClientRect();
+    assert(!overlaps(lockup.getBoundingClientRect(), disconnectedHealthBox) &&
+      !overlaps(root.querySelector(".brand .sub").getBoundingClientRect(), disconnectedHealthBox),
+    "Long disconnected status and custom endpoint do not overlap rendered brand content at " +
+      innerWidth + "px: " + JSON.stringify({
+        brand: box(lockup), product: box(root.querySelector(".brand .sub")), health: box(health)
+      }));
+    health.innerHTML = originalHealthMarkup;
+    health.className = originalHealthClass;
+    if (innerWidth <= 840 || new URLSearchParams(location.search).has("header-only")) {
       overviewReady = true;
       releaseOverview();
       openReady = true;

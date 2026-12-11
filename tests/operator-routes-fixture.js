@@ -7,7 +7,7 @@
   const assert = (value, message) => { if (!value) throw new Error(message); };
   function assertDockedActions(doc) {
     const header = doc.querySelector(".bar").getBoundingClientRect();
-    const compact = doc.defaultView.innerWidth <= 760;
+    const compact = doc.defaultView.innerWidth <= 840;
     const groups = compact
       ? [".brand", ".board-navigation", ".health", ".actions"]
       : [".brand", ".board-navigation", ".bar-end"];
@@ -19,6 +19,13 @@
         box.right <= other.left || other.right <= box.left || box.bottom <= other.top || other.bottom <= box.top)),
     "Header groups stay within the viewport and do not overlap at " + doc.defaultView.innerWidth + "px: " +
       JSON.stringify(boxes.map(({ x, y, width, height }) => ({ x, y, width, height }))));
+    const health = doc.querySelector(".health").getBoundingClientRect();
+    const brandContent = [".brand-lockup", ".brand .sub"].map(selector =>
+      doc.querySelector(selector).getBoundingClientRect());
+    assert(brandContent.every(box => box.left >= 0 && box.right <= viewportWidth &&
+      (box.right <= health.left || health.right <= box.left || box.bottom <= health.top || health.bottom <= box.top)),
+    "Rendered brand content stays within the viewport and clear of live status at " +
+      doc.defaultView.innerWidth + "px");
     const rows = new Map();
     for (const tool of doc.querySelectorAll(".actions .tool-button")) {
       const box = tool.getBoundingClientRect();
@@ -596,7 +603,7 @@
       captainRows.textContent.includes("compactions 4") && captainRows.textContent.includes("compactions 0") &&
       !captainRows.textContent.includes("opaque-hash"), "HTTP adapter displays known counters and hides unknown telemetry");
     const heights = [];
-    for (const width of [280, 480, 481, 500, 550, 600, 760, 761, 900]) {
+    for (const width of [280, 480, 481, 500, 550, 600, 760, 761, 840, 841, 900]) {
       frame.style.width = width + "px";
       await new Promise(resolve => app.win.requestAnimationFrame(resolve));
       assertDockedActions(app.doc);
