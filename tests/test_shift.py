@@ -88,7 +88,10 @@ class WakeBackoffTest(unittest.TestCase):
         old = (self.NOW - timedelta(hours=1)).isoformat()
         new = (self.NOW - timedelta(minutes=1)).isoformat()
         signals = {
-            "writers in flight": {"items": [self.item(writer={"state": "busy"})]},
+            "writer confirmation pending": {"items": [self.item(writer={
+                "state": "launching", "created_at": new})]},
+            "recent writer progress": {"items": [self.item(writer={
+                "state": "busy", "confirmed_at": old, "last_progress_at": new})]},
             "pickup candidates": {"items": [self.item(eligible=True)]},
             "new owner questions": {"items": [self.item(status="waiting_for_input", wait_age=60)]},
             "new flags": {"flags": [{"first_seen": new}]},
@@ -100,9 +103,49 @@ class WakeBackoffTest(unittest.TestCase):
                 self.assertEqual((result["seconds"], result["idle"]), (300, False))
                 self.assertIn(reason, result["reason"])
         quiet = self.recommend(1800, items=[
-            self.item(status="waiting_for_input", wait_age=3600), self.item(writer={"state": "ended"}),
+            self.item(status="waiting_for_input", wait_age=3600),
+            self.item(writer={"state": "launching", "created_at": old}),
+            self.item(writer={"state": "busy", "confirmed_at": old, "last_progress_at": old}),
+            self.item(writer={"state": "ended"}),
             self.item("other-repo", writer={"state": "busy"}, eligible=True)], flags=[{"first_seen": old}])
-        self.assertEqual((quiet["seconds"], quiet["idle"]), (3600, True))
+        self.assertEqual((quiet["seconds"], quiet["step_seconds"], quiet["idle"]), (1800, 1800, True))
+        self.assertFalse(quiet["periodic_audit_due"])
+
+    def test_open_work_gets_bounded_audits_and_question_escalation_is_not_passed(self):
+        old = (self.NOW - timedelta(hours=1)).isoformat()
+        quiet = self.recommend(7200, items=[
+            self.item(writer={"state": "busy", "confirmed_at": old, "last_progress_at": old})],
+            since=timedelta(minutes=31))
+        self.assertEqual(quiet["seconds"], shift.PERIODIC_AUDIT_SECONDS)
+        self.assertEqual(quiet["audit_interval_seconds"], shift.PERIODIC_AUDIT_SECONDS)
+        self.assertTrue(quiet["periodic_audit_due"])
+        self.assertFalse(quiet["actionable"])
+
+        pending = self.recommend(7200, items=[
+            self.item(writer={"state": "launching", "created_at": old})])
+        self.assertEqual(pending["step_seconds"], shift.PERIODIC_AUDIT_SECONDS)
+        self.assertFalse(pending["actionable"])
+        self.assertFalse(pending["periodic_audit_due"])
+
+        due_question = self.recommend(items=[
+            self.item(status="waiting_for_input",
+                      wait_age=shift.QUESTION_ESCALATION_SECONDS)],
+            since=timedelta(minutes=5))
+        self.assertTrue(due_question["actionable"])
+        self.assertEqual(due_question["step_seconds"], shift.WAKE_STEPS_SECONDS[0])
+        self.assertIn("owner question escalation due", due_question["reason"])
+
+        already_overdue = self.recommend(items=[
+            self.item(status="waiting_for_input",
+                      wait_age=shift.QUESTION_ESCALATION_SECONDS + 5 * 60)],
+            since=timedelta(minutes=5))
+        self.assertFalse(already_overdue["actionable"])
+        self.assertEqual(already_overdue["step_seconds"], shift.PERIODIC_AUDIT_SECONDS)
+
+        due_question_deadline = self.recommend(items=[
+            self.item(status="waiting_for_input",
+                      wait_age=shift.QUESTION_ESCALATION_SECONDS - 5 * 60)])
+        self.assertEqual(due_question_deadline["seconds"], 5 * 60)
 
     def test_next_wake_never_passes_reinforcement_or_rotation(self):
         self.assertEqual(self.recommend(3600, age=timedelta(minutes=80))["seconds"], 600)
@@ -693,6 +736,7 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         api = mock.Mock(wraps=self.api)
         wake = shift.wake(api, charter, captain, config=self.config, canary=True)
         self.assertTrue(wake["briefing"]["full_reconciliation"])
+        self.assertTrue(wake["wake_gate"]["model_action_required"])
         self.assertIn("audit_status", wake["briefing"])
         reads = [call.args[0] for call in api.call_args_list
                  if call.kwargs.get("body") is None and call.kwargs.get("method", "GET") == "GET"]
@@ -701,11 +745,48 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         api.reset_mock()
         shift.heartbeat(api, charter, captain, config=self.config)
         self.assertEqual([call.args[0] for call in api.call_args_list].count("/v1/repositories"), 1)
+        shift.acknowledge_briefing(self.api, captain, wake["briefing"]["revision"],
+                                   wake["briefing"]["snapshot_digest"])
+        unchanged = shift.wake(self.api, charter, captain, config=self.config, canary=True)
+        self.assertTrue(unchanged["briefing"]["unchanged"])
+        self.assertFalse(unchanged["wake_gate"]["model_action_required"])
+        self.assertIn("audit_status", unchanged["briefing"])
+        changed_authority = {**charter, "revision": hashlib.sha256(b"new authority").hexdigest()}
+        authority_wake = shift.wake(self.api, changed_authority, captain, config=self.config, canary=True)
+        self.assertTrue(authority_wake["briefing"]["full_reconciliation"])
+        self.assertTrue(authority_wake["wake_gate"]["model_action_required"])
         # Launch verifies live Git state before writing a workspace.
         checkout = Path(self.config["repositories"]["repo"]["checkout"])
         git(checkout, "remote", "set-url", "origin", "https://example.test/wrong")
         with self.assertRaisesRegex(workspaces.WorkspaceError, "does not match"):
             shift.launch(api, self.config, self.charter, captain, self.item()["id"])
+
+    def test_real_open_writer_uses_material_wakes_and_bounded_periodic_audits(self):
+        captain = shift.start(self.api, self.charter, "wake-gate-captain", config=self.config)["captain"]
+        item = self.item()
+        launched = shift.launch(self.api, self.config, self.charter, captain["id"], item["id"])
+        immediate = shift.next_wake(self.api, self.charter, captain)
+        self.assertEqual(immediate["seconds"], 5 * 60)
+        self.assertIn("writer confirmation pending", immediate["reason"])
+
+        writer_route = (f"/v1/items/{item['id']}/executions/{launched['execution_id']}/writer")
+        self.api(writer_route, body={"captain_id": captain["id"], "writer_id": launched["writer"]["id"],
+                                     "session_id": "wake-gate-writer"}, method="PATCH")
+        confirmed = shift.next_wake(self.api, self.charter, captain)
+        self.assertEqual(confirmed["seconds"], 5 * 60)
+        self.assertIn("writer confirmed", confirmed["reason"])
+        shift.heartbeat(self.api, self.charter, captain["id"])
+        current = self.api(f"/v1/captains/{captain['id']}")
+        stale = (datetime.now(UTC) - timedelta(minutes=31)).isoformat()
+        old_confirmation = (datetime.fromisoformat(stale) - timedelta(minutes=1)).isoformat()
+        with write_transaction(self.database) as db:
+            db.execute("UPDATE writers SET confirmed_at=?,last_progress_at=? WHERE id=?",
+                       (old_confirmation, old_confirmation, launched["writer"]["id"]))
+        current = {**current, "heartbeat_at": stale}
+        periodic = shift.next_wake(self.api, self.charter, current)
+        self.assertEqual(periodic["seconds"], shift.PERIODIC_AUDIT_SECONDS, periodic)
+        self.assertTrue(periodic["periodic_audit_due"])
+        self.assertFalse(periodic["actionable"])
 
     def test_failed_readiness_and_missing_registration_are_retried(self):
         captain = shift.start(self.api, self.charter, "retry-captain")["captain"]["id"]

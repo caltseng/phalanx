@@ -32,9 +32,11 @@ from .display_text import reason_text, short_title
 from .session_links import session_reference
 from .transitions import item_branch
 
-# Owner-set idle wake backoff (decisions.md); any work signal returns to the first step.
+# Owner-set idle wake backoff (decisions.md); actionable signals return to the first step.
 WAKE_STEPS_SECONDS = (300, 600, 1800, 3600, 7200)
+PERIODIC_AUDIT_SECONDS = 30 * 60
 REINFORCEMENT_SECONDS = 90 * 60
+QUESTION_ESCALATION_SECONDS = 24 * 60 * 60
 CONTEXT_TARGET_TOKENS = (50_000, 80_000)
 CONTEXT_CHECKPOINT_AT = 60_000
 # A launch's staged intent. It becomes the live credential once the server accepts its nonce.
@@ -643,14 +645,15 @@ def _since(timestamp, now):
 
 
 def next_wake(api, charter, captain, now=None):
-    """Recommend the next self-wake: back off while idle, return to five minutes on any work signal.
+    """Recommend prompt wakes for changes and bounded audits for unchanged open work.
 
-    Work signals are writers in flight, pickup candidates for this Captain, and owner questions or
-    flags that appeared since its previous heartbeat. Reinforcement and rotation are never passed.
+    An open writer alone is not actionable: new native confirmations and writer progress are.
+    Open work and flags still receive a progress/stall audit at least every 30 minutes.
     """
     now = now or datetime.now(UTC)
     first = WAKE_STEPS_SECONDS[0]
     elapsed = _since(captain["heartbeat_at"], now)
+    heartbeat_at = datetime.fromisoformat(captain["heartbeat_at"])
     scope = set(charter["repositories"])
     items, cursor = [], None
     while True:
@@ -661,32 +664,64 @@ def next_wake(api, charter, captain, now=None):
         if not cursor:
             break
     signals = []
+    flags = api("/v1/flags")["flags"]
     if captain["state"] != "active":
         signals.append(f"Captain is {captain['state']}")
-    if any(item["writer"] and item["writer"]["state"] != "ended" for item in items):
-        signals.append("writers in flight")
+    open_writers = [item["writer"] for item in items
+                    if item["writer"] and item["writer"]["state"] != "ended"]
+    if any(not writer.get("confirmed_at") and writer.get("created_at")
+           and heartbeat_at < datetime.fromisoformat(writer["created_at"]) <= now
+           for writer in open_writers):
+        signals.append("writer confirmation pending")
+    elif any(writer.get("confirmed_at")
+             and heartbeat_at < datetime.fromisoformat(writer["confirmed_at"]) <= now
+             for writer in open_writers):
+        signals.append("writer confirmed")
+    elif any(writer.get("last_progress_at")
+             and heartbeat_at < datetime.fromisoformat(writer["last_progress_at"]) <= now
+             for writer in open_writers):
+        signals.append("recent writer progress")
     if any(item["pickup"] and item["pickup"]["eligible"] and captain["id"] in item["pickup"]["captain_ids"]
            for item in items):
         signals.append("pickup candidates")
     if any(item["status"] == "waiting_for_input" and item["wait_age_seconds"] is not None
            and item["wait_age_seconds"] < elapsed for item in items):
         signals.append("new owner questions")
-    if any(_since(flag["first_seen"], now) < elapsed for flag in api("/v1/flags")["flags"]):
+    if any(item["status"] == "waiting_for_input" and item["wait_age_seconds"] is not None
+           and item["wait_age_seconds"] >= QUESTION_ESCALATION_SECONDS
+           and item["wait_age_seconds"] - elapsed < QUESTION_ESCALATION_SECONDS
+           for item in items):
+        signals.append("owner question escalation due")
+    if any(_since(flag["first_seen"], now) < elapsed for flag in flags):
         signals.append("new flags")
     if signals:
         step = first
+    elif items or flags:
+        step = PERIODIC_AUDIT_SECONDS
     else:
         previous = captain.get("next_wake_seconds") or first
         step = next((value for value in WAKE_STEPS_SECONDS if value > previous), WAKE_STEPS_SECONDS[-1])
     age = _since(captain["created_at"], now)
+    question_deadlines = [
+        QUESTION_ESCALATION_SECONDS - item["wait_age_seconds"]
+        for item in items if item["status"] == "waiting_for_input"
+        and item["wait_age_seconds"] is not None
+        and item["wait_age_seconds"] < QUESTION_ESCALATION_SECONDS
+    ]
     timed = [REINFORCEMENT_SECONDS - age % REINFORCEMENT_SECONDS,
-             charter["shift"]["max_hours"] * 3600 - age]
+             charter["shift"]["max_hours"] * 3600 - age,
+             *(due for due in question_deadlines if due > 0)]
     seconds = min([step, *(due for due in timed if due > 0)])
     seconds = max(60, int(seconds) // 60 * 60)
     # The declared step keeps the ladder's position across bounded wakes and only widens
     # liveness up to the step, never past the two-hour cap.
+    periodic_audit_due = bool(items or flags) and elapsed >= PERIODIC_AUDIT_SECONDS
     return {"seconds": seconds, "minutes": seconds // 60, "step_seconds": step, "idle": not signals,
-            "reason": ", ".join(signals) or "no work signal since the previous heartbeat"}
+            "actionable": bool(signals), "periodic_audit_due": periodic_audit_due,
+            "audit_interval_seconds": PERIODIC_AUDIT_SECONDS,
+            "reason": ", ".join(signals) or (
+                "periodic progress/stall audit" if items or flags
+                else "no work signal since the previous heartbeat")}
 
 
 def wake(api, charter, captain_id, *, config, canary=False):
@@ -710,6 +745,24 @@ def wake(api, charter, captain_id, *, config, canary=False):
             "--interval", str(result["reinforcement"]["interval"])]
     result["issue_scout"] = scout(api, captain_id)
     result["briefing"] = prepare_briefing(api, charter, captain_id, canary=canary, captain=captain)
+    briefing = result["briefing"]
+    wake_reasons = []
+    if briefing.get("full_reconciliation"):
+        wake_reasons.append("full reconciliation required")
+    elif briefing.get("change_count", 0):
+        wake_reasons.append("actionable briefing changes")
+    if upcoming["actionable"]:
+        wake_reasons.append(f"actionable control-plane signal: {upcoming['reason']}")
+    if upcoming["periodic_audit_due"]:
+        wake_reasons.append("periodic progress/stall audit due")
+    if result["shift"]["handoff_due"]:
+        wake_reasons.append("shift rotation due: " + ", ".join(result["shift"]["handoff_due"]))
+    if result["reinforcement"]["due"]:
+        wake_reasons.append("reinforcement due")
+    result["wake_gate"] = {
+        "model_action_required": bool(wake_reasons),
+        "reasons": wake_reasons or ["no actionable change; retain the scheduled wake"],
+    }
     return result
 
 
