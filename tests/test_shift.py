@@ -162,7 +162,195 @@ class ShiftFixture(SharedServerFixture):
         return run_cli(["shift", "--config", str(config), *arguments])
 
 
+class BriefingObservationTest(unittest.TestCase):
+    def test_time_derived_display_ages_do_not_create_briefing_changes(self):
+        def snapshot(wait_age, quota_age):
+            observed = {
+                "issue_scout": {},
+                "items": [{"execution_id": "execution", "version": 1, "wait_age_seconds": wait_age}],
+                "flags": [],
+                "pickup_candidates": [],
+                "active_writers": 0,
+                "max_writers": 4,
+                "building_writers": 0,
+                "max_building_writers": 2,
+                "delivering_writers": 0,
+                "dispatch_paused": False,
+                "dispatch_paused_scopes": [],
+                "quota_pause_percent": None,
+                "dispatch_quotas": [{"runtime": "copilot-app", "age_seconds": quota_age,
+                                     "stale": False, "observed_at": "2026-12-11T00:00:00Z"}],
+                "excluded_items": 0,
+                "observation_warnings": [],
+            }
+            return shift._briefing_snapshot(observed, {"revision": "revision", "repositories": ["repo"]})
+
+        previous = snapshot(60, 120)
+        current = snapshot(120, 180)
+        delta, reason = shift._briefing_delta(previous, current, 4)
+        self.assertIsNone(reason)
+        self.assertEqual(delta["change_count"], 0)
+
+    def test_repository_scope_change_forces_full_reconciliation(self):
+        snapshot = {
+            "authority_revision": "same-revision",
+            "repositories": ["repo-a"],
+            "items": [],
+            "flags": [],
+            "pickup_candidates": [],
+            "issue_scout": {},
+            "captain": None,
+            "capacity": {},
+            "excluded_items": [],
+            "observation_warnings": [],
+        }
+        current = {**snapshot, "repositories": ["repo-b"]}
+        delta, reason = shift._briefing_delta(snapshot, current, 4)
+        self.assertIsNone(delta)
+        self.assertIn("repository scope changed", reason)
+
+    @staticmethod
+    def item(version):
+        return {"id": "execution", "version": version}
+
+    @staticmethod
+    def snapshot(*, version=1, flags=()):
+        return {"authority_revision": "a", "repositories": ["repo"],
+                "items": [{"execution_id": "e", "version": version}],
+                "flags": list(flags), "pickup_candidates": [], "issue_scout": {}, "captain": None,
+                "capacity": {}, "excluded_items": 0, "observation_warnings": []}
+
+    def test_briefing_duplicate_pages_are_deduplicated_and_conflicts_require_reconciliation(self):
+        pages = iter([
+            {"items": [self.item(2)], "next_cursor": "next"},
+            {"items": [self.item(2)], "next_cursor": None},
+        ])
+        rows, warnings = shift._open_executions(lambda _: next(pages))
+        self.assertEqual(rows, [self.item(2)])
+        self.assertEqual(warnings, [])
+
+        pages = iter([
+            {"items": [self.item(2)], "next_cursor": "next"},
+            {"items": [self.item(1)], "next_cursor": None},
+        ])
+        rows, warnings = shift._open_executions(lambda _: next(pages))
+        self.assertEqual(rows, [self.item(2)])
+        self.assertTrue(any("conflicting observations" in warning for warning in warnings))
+
+    def test_briefing_cursor_loop_and_incomplete_page_are_visible(self):
+        pages = iter([
+            {"items": [], "next_cursor": "same"},
+            {"items": [], "next_cursor": "same"},
+        ])
+        rows, warnings = shift._open_executions(lambda _: next(pages))
+        self.assertEqual(rows, [])
+        self.assertTrue(any("cursor repeated" in warning for warning in warnings))
+        with self.assertRaisesRegex(shift.ShiftError, "observation is incomplete"):
+            shift._open_executions(lambda _: {"items": []})
+
+    def test_briefing_revision_gap_and_stale_item_force_full_reconciliation(self):
+        current = self.snapshot(version=4)
+        previous = self.snapshot(version=1)
+        delta, reason = shift._briefing_delta(previous, current, 3)
+        self.assertIsNone(delta)
+        self.assertIn("revision gap", reason)
+        current["items"][0]["version"] = 0
+        previous["items"][0]["version"] = 1
+        delta, reason = shift._briefing_delta(previous, current, 3)
+        self.assertIsNone(delta)
+        self.assertIn("out-of-order", reason)
+
+    def test_briefing_flags_with_same_kind_remain_distinct(self):
+        previous = self.snapshot(flags=[
+            {"kind": "stalled", "item_id": "one", "execution_id": "e1", "captain_id": "c"},
+            {"kind": "stalled", "item_id": "two", "execution_id": "e2", "captain_id": "c"},
+        ])
+        previous["items"] = []
+        current = self.snapshot(flags=previous["flags"] + [
+            {"kind": "stalled", "item_id": "three", "execution_id": "e3", "captain_id": "c"},
+        ])
+        current["items"] = []
+        delta, reason = shift._briefing_delta(previous, current, 1)
+        self.assertIsNone(reason)
+        self.assertEqual(delta["flags"][-1]["id"], ["stalled", "three", "e3", "c"])
+        self.assertEqual(len(delta["flags"]), 1)
+
+    def test_digest_encoding_matches_server_ascii_and_exponent_canonicalization(self):
+        self.assertEqual(shift._canonical_json({"text": "雪", "small": 1e-5}),
+                         '{"small":1e-5,"text":"\\u96ea"}')
+
+
 class ShiftTest(ShiftFixture, unittest.TestCase):
+    def test_revisioned_briefing_replays_until_ack_and_falls_back_for_gaps_or_authority_changes(self):
+        captain = shift.start(self.api, self.charter, "briefing-session", config=self.config)["captain"]["id"]
+        first = shift.prepare_briefing(self.api, self.charter, captain)
+        self.assertTrue(first["full_reconciliation"])
+        self.assertIn("next_action", first["briefing"]["payload"])
+        self.assertGreater(first["briefing_bytes"], 0)
+
+        ack = self.shift_cli("briefing-ack", "--captain", captain, "--revision", str(first["revision"]),
+                             "--snapshot-digest", first["snapshot_digest"])
+        self.assertEqual(ack.returncode, 0, ack.stderr)
+        self.assertEqual(json.loads(ack.stdout)["acknowledged_revision"], first["revision"])
+        unchanged = shift.prepare_briefing(self.api, self.charter, captain)
+        self.assertTrue(unchanged["unchanged"])
+        self.assertEqual(unchanged["briefing_bytes"], 0)
+        self.assertGreater(unchanged["status_snapshot_bytes"], 0)
+
+        self.item(goal="Write the 雪 report")
+        incremental = shift.prepare_briefing(self.api, self.charter, captain)
+        self.assertFalse(incremental["full_reconciliation"])
+        self.assertEqual(incremental["briefing"]["payload"]["items"][0]["change"], "added")
+        self.assertGreater(incremental["briefing_bytes"], 0)
+        self.assertLess(incremental["briefing_bytes"], incremental["status_snapshot_bytes"])
+
+        self.stop_server(type(self).server)
+        self.start_server(self.database)
+        self.config["base_url"] = self.url
+        self.api = APIClient(self.config["base_url"], RUNNER).call
+        replay = shift.prepare_briefing(self.api, self.charter, captain)
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(replay["revision"], incremental["revision"])
+
+        self.item()
+        reconciled = shift.prepare_briefing(self.api, self.charter, captain)
+        self.assertTrue(reconciled["full_reconciliation"])
+        self.assertIn("pending delivery differs", reconciled["briefing"]["payload"]["reason"])
+        with self.assertRaisesRegex(APIError, "409"):
+            shift.acknowledge_briefing(self.api, captain, incremental["revision"],
+                                       incremental["snapshot_digest"])
+        ack = self.shift_cli("briefing-ack", "--captain", captain, "--revision", str(reconciled["revision"]),
+                             "--snapshot-digest", reconciled["snapshot_digest"])
+        self.assertEqual(ack.returncode, 0, ack.stderr)
+
+        path = Path(self.config["charter"])
+        path.write_text(path.read_text(encoding="utf-8").replace(
+            "Deliver the pilot's queued work", "Deliver the pilot's revised queued work"), encoding="utf-8")
+        revised = shift.load_charter(self.config)
+        authority_change = shift.prepare_briefing(self.api, revised, captain)
+        self.assertTrue(authority_change["full_reconciliation"])
+        self.assertIn("authority revision changed", authority_change["briefing"]["payload"]["reason"])
+        canary = shift.prepare_briefing(self.api, revised, captain, canary=True)
+        self.assertIn("audit_status", canary)
+        self.assertGreater(canary["status_snapshot_bytes"], 0)
+
+    def test_briefing_observation_outage_does_not_advance_cursor(self):
+        captain = shift.start(self.api, self.charter, "outage-briefing-session")["captain"]["id"]
+        first = shift.prepare_briefing(self.api, self.charter, captain)
+        shift.acknowledge_briefing(self.api, captain, first["revision"], first["snapshot_digest"])
+        cursor = self.api(f"/v1/captains/{captain}/briefing")["acknowledged_revision"]
+
+        def unavailable(route, *args, **kwargs):
+            if route.startswith("/v1/operator/executions?"):
+                raise APIError("Phalanx API unavailable for operator observation")
+            return self.api(route, *args, **kwargs)
+
+        with self.assertRaisesRegex(APIError, "unavailable"):
+            shift.prepare_briefing(unavailable, self.charter, captain)
+        current = self.api(f"/v1/captains/{captain}/briefing")
+        self.assertEqual(current["acknowledged_revision"], cursor)
+        self.assertIsNone(current["pending"])
+
     def test_delegated_handoff_queues_once_replays_and_reports_live_state(self):
         Path(self.config["charter"]).write_text(CHARTER + DELEGATION, encoding="utf-8")
         charter = shift.load_charter(self.config)
@@ -486,7 +674,9 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
             "id": "second", "remote": "https://github.com/e/second.git"})[0], 200)
         charter = {**self.charter, "repositories": ["repo", "second"]}
         api = mock.Mock(wraps=self.api)
-        shift.wake(api, charter, captain, config=self.config)
+        wake = shift.wake(api, charter, captain, config=self.config, canary=True)
+        self.assertTrue(wake["briefing"]["full_reconciliation"])
+        self.assertIn("audit_status", wake["briefing"])
         reads = [call.args[0] for call in api.call_args_list
                  if call.kwargs.get("body") is None and call.kwargs.get("method", "GET") == "GET"]
         self.assertEqual(reads.count(f"/v1/captains/{captain}"), 1)

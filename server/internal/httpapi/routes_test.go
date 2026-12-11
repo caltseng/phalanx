@@ -87,6 +87,9 @@ POST /v1/items/{itemID}/executions/{executionID}/writer/withdraw
 POST /v1/items/{itemID}/executions/{executionID}/writers/{writerID}/usage
 DELETE /v1/reconcilers/{runnerID}
 PUT /v1/captains/{captainID}
+GET /v1/captains/{captainID}/briefing
+PUT /v1/captains/{captainID}/briefing
+POST /v1/captains/{captainID}/briefing/ack
 PUT /v1/captains/{captainID}/reinforcement
 PUT /v1/captains/{captainID}/quota`, "owner runner", "Owner or runner token required"},
 	{`

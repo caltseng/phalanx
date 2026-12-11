@@ -30,6 +30,9 @@ var upgrade28 string
 //go:embed upgrade29.sql
 var upgrade29 string
 
+//go:embed upgrade30.sql
+var upgrade30 string
+
 // OldestUpgradableVersion is the oldest store version Upgrade converts.
 const OldestUpgradableVersion = 26
 
@@ -50,7 +53,8 @@ var upgradeSteps = []struct {
 	identity string
 	sql      *string
 	additive bool
-}{{26, Schema26Identity, &upgrade27, true}, {27, Schema27Identity, &upgrade28, true}, {28, Schema28Identity, &upgrade29, true}}
+}{{26, Schema26Identity, &upgrade27, true}, {27, Schema27Identity, &upgrade28, true},
+	{28, Schema28Identity, &upgrade29, true}, {29, Schema29Identity, &upgrade30, true}}
 
 // AdditiveTable lists store versions reached by additive upgrades. SchemaIdentity
 // ignores it so identities stay those of the canonical schemas.
@@ -73,6 +77,12 @@ func servesAdditive(ctx context.Context, conn *sql.Conn, version int) error {
 // Schema28Identity is the SchemaIdentity of exactly canonical schema28: schema27
 // plus dispatch_pauses.resume_at.
 const Schema28Identity = "4eab992c8f20093ccc3e9cc55f0dd0098191bf36007ab5e829161672b8e625a9"
+
+// Schema29Identity is the canonical schema29 identity.
+const Schema29Identity = "1c63ea60a39a98046dd05e89d0d146a820e99d392ff03b4e85dc0d5e78a7b5cd"
+
+// Schema30Identity is the canonical schema30 identity.
+const Schema30Identity = "8b89eede865f36ac76d92669fca5216477324a692ffd0fa293be7ef869a9ba39"
 
 type schemaQuerier interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
@@ -116,6 +126,11 @@ func Upgrade27() string {
 // Upgrade29 returns the reviewed schema 28 to 29 conversion statements.
 func Upgrade29() string {
 	return upgrade29
+}
+
+// Upgrade30 returns the reviewed schema 29 to 30 conversion statements.
+func Upgrade30() string {
+	return upgrade30
 }
 
 var errUnsupported = errors.New("Unsupported Phalanx database identity or schema version; existing stores require explicit offline conversion")

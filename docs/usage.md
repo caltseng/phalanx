@@ -156,6 +156,26 @@ to wakes, models, repository checks or audit frequency is needed.
 
 [app-slash]: https://docs.github.com/copilot/reference/github-copilot-app-reference/slash-commands
 
+## Captain incremental briefings
+
+The `shift wake` result reports the mode, whether a full reconciliation is required, pending
+revision/digest, `briefing_bytes`, `status_snapshot_bytes`, `change_count` and `unchanged`.
+These are canonical serialized data sizes/counts, not token or context measurements. During
+observe-only rollout, continue the existing full status and repository checks. A bounded
+`--canary` response includes `audit_status` so the change-only payload can be compared with the
+same wake's complete observation.
+
+Use the [wake procedure](../phalanx/prompts/wake.md#revisioned-briefings) for safe acknowledgement
+and rollback. Retain the sample IDs or manifest digest/count, workload strata (runnable,
+waiting/unchanged, stall/recovery), window, runtime, model/routing and audit policy. Compare
+status/briefing bytes and actionable versus unchanged wakes alongside exact-session context-size
+distribution, model calls, cached reads/writes, new input/output tokens, and billed units only
+when the runtime directly reports them. Missing telemetry is unknown, not zero. Also compare
+trigger-to-action and runnable-to-progress/delivery latency, stall detection/escalation and safety
+outcomes. Historical or unmatched samples are context only, not a baseline or savings result.
+Retain full audits through the canary; roll back to full-status behavior if matched evidence does
+not show reduction while preserving delivery, stall and safety behavior.
+
 ## Provider quota monitoring
 
 Each Captain can report remaining quota for its own dispatch scope: the `runtime` and

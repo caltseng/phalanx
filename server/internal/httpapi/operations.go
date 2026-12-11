@@ -369,6 +369,21 @@ func (h *Handler) serveCaptain(w http.ResponseWriter, r *http.Request, q *reques
 	h.respond(w, 200, result, err)
 }
 
+func (h *Handler) serveCaptainBriefing(w http.ResponseWriter, r *http.Request, q *requestState) {
+	result, err := h.App.CaptainBriefing(q.ctx, q.route.captainID)
+	h.respond(w, 200, result, err)
+}
+
+var serveCaptainBriefingPrepare = withBody(contract.ValidateCaptainBriefing,
+	func(h *Handler, q *requestState, request contract.CaptainBriefingRequest) (any, error) {
+		return h.App.PrepareCaptainBriefing(q.ctx, q.route.captainID, request)
+	})
+
+var serveCaptainBriefingAck = withBody(contract.ValidateCaptainBriefingAck,
+	func(h *Handler, q *requestState, request contract.CaptainBriefingAck) (any, error) {
+		return h.App.AcknowledgeCaptainBriefing(q.ctx, q.route.captainID, request)
+	})
+
 func (h *Handler) serveCaptainCurrent(w http.ResponseWriter, r *http.Request, q *requestState) {
 	result, err := h.App.CurrentCaptain(q.ctx)
 	h.respond(w, 200, result, err)

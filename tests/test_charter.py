@@ -490,7 +490,8 @@ class CharterTest(unittest.TestCase):
         api = mock.Mock(return_value=captain)
         with (mock.patch.object(shift, "heartbeat", return_value={"captain": captain, "charter": charter}),
               mock.patch.object(shift, "next_wake", return_value={"seconds": 300, "step_seconds": 300}),
-              mock.patch("phalanx.issue_scout_client.scout", return_value={"state": "disabled"})):
+              mock.patch("phalanx.issue_scout_client.scout", return_value={"state": "disabled"}),
+              mock.patch.object(shift, "prepare_briefing", return_value={"unchanged": True})):
             result = shift.wake(api, charter, "captain", config=self.config)
         self.assertEqual(result["shift"]["handoff_due"], ["shift age reached 24 h"])
 

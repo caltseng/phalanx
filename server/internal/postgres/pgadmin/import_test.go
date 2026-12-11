@@ -181,7 +181,8 @@ func populateImportSource(t *testing.T, path string, db *sql.DB, dispatch string
 func TestCanonicalImportIdentity(t *testing.T) {
 	for _, fixture := range []struct {
 		ddl, want string
-	}{{testdb.Schema(), sourceSchema29}, {testdb.Schema28(t), sourceSchema28}, {testdb.Schema27(t), sourceSchema27},
+	}{{testdb.Schema(), sourceSchema30}, {testdb.Schema29(t), sourceSchema29},
+		{testdb.Schema28(t), sourceSchema28}, {testdb.Schema27(t), sourceSchema27},
 		{testdb.Schema26(t), sourceSchema26}} {
 		_, db := testdb.NewFromSchema(t, fixture.ddl)
 		tx, err := db.Begin()
@@ -583,7 +584,7 @@ func TestRetainedSchema26ImportFailsClosed(t *testing.T) {
 	canonical, _ := importSource(t)
 	plain, _ := fixture(t)
 	result, err := ImportSQLite(ctx, plain, canonical, "synthetic")
-	if err != nil || result.SourceVariant != "" || result.SourceSchema != sourceSchema29 {
+	if err != nil || result.SourceVariant != "" || result.SourceSchema != sourceSchema30 {
 		t.Fatal("canonical import changed", result.SourceVariant, err)
 	}
 	var preserved int

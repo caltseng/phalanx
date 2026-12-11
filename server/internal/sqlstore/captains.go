@@ -29,6 +29,37 @@ func (tx *Tx) Captain(id string) (storage.Captain, error) {
 	return scanCaptain(tx.conn.QueryRowContext(tx.ctx, "SELECT "+tx.captainColumns()+" FROM captains WHERE id=?", id))
 }
 
+func (tx *Tx) CaptainBriefing(id string) (storage.CaptainBriefing, error) {
+	var result storage.CaptainBriefing
+	err := tx.conn.QueryRowContext(tx.ctx, `SELECT captain_id,acknowledged_revision,issued_revision,
+		acknowledged_authority,acknowledged_digest,acknowledged_snapshot_json,pending_revision,pending_authority,
+		pending_digest,pending_snapshot_json,pending_payload_json,pending_full,updated_at
+		FROM captain_briefings WHERE captain_id=?`, id).Scan(&result.CaptainID, &result.AcknowledgedRevision,
+		&result.IssuedRevision, &result.AcknowledgedAuthority, &result.AcknowledgedDigest,
+		&result.AcknowledgedSnapshotJSON, &result.PendingRevision, &result.PendingAuthority, &result.PendingDigest,
+		&result.PendingSnapshotJSON, &result.PendingPayloadJSON, &result.PendingFull, &result.UpdatedAt)
+	return result, err
+}
+
+func (tx *Tx) SaveCaptainBriefing(briefing storage.CaptainBriefing) error {
+	_, err := tx.conn.ExecContext(tx.ctx, `INSERT INTO captain_briefings (captain_id,acknowledged_revision,
+		issued_revision,acknowledged_authority,acknowledged_digest,acknowledged_snapshot_json,pending_revision,
+		pending_authority,pending_digest,pending_snapshot_json,pending_payload_json,pending_full,updated_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+		ON CONFLICT (captain_id) DO UPDATE SET acknowledged_revision=excluded.acknowledged_revision,
+		issued_revision=excluded.issued_revision,acknowledged_authority=excluded.acknowledged_authority,
+		acknowledged_digest=excluded.acknowledged_digest,acknowledged_snapshot_json=excluded.acknowledged_snapshot_json,
+		pending_revision=excluded.pending_revision,pending_authority=excluded.pending_authority,
+		pending_digest=excluded.pending_digest,pending_snapshot_json=excluded.pending_snapshot_json,
+		pending_payload_json=excluded.pending_payload_json,pending_full=excluded.pending_full,
+		updated_at=excluded.updated_at`,
+		briefing.CaptainID, briefing.AcknowledgedRevision, briefing.IssuedRevision, briefing.AcknowledgedAuthority,
+		briefing.AcknowledgedDigest, briefing.AcknowledgedSnapshotJSON, briefing.PendingRevision,
+		briefing.PendingAuthority, briefing.PendingDigest, briefing.PendingSnapshotJSON, briefing.PendingPayloadJSON,
+		briefing.PendingFull, briefing.UpdatedAt)
+	return err
+}
+
 func (tx *Tx) Captains(limit int) ([]storage.Captain, error) {
 	rows, err := tx.conn.QueryContext(tx.ctx, "SELECT "+tx.captainColumns()+" FROM captains WHERE "+tx.registeredCaptain()+` ORDER BY state=`+tx.text("ended")+`,heartbeat_at DESC,id LIMIT ?`, limit)
 	if err != nil {

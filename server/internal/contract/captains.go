@@ -40,6 +40,20 @@ type CaptainHeartbeat struct {
 	NextWakeSeconds *json.Number
 }
 
+type CaptainBriefingRequest struct {
+	ExpectedRevision   json.Number
+	AuthorityRevision  string
+	SnapshotDigest     string
+	SnapshotJSON       string
+	PayloadJSON        string
+	FullReconciliation bool
+}
+
+type CaptainBriefingAck struct {
+	Revision       json.Number
+	SnapshotDigest string
+}
+
 // MaxCaptainWakeSeconds caps a declared idle backoff at one wake every two hours.
 const MaxCaptainWakeSeconds = 7200
 
@@ -259,6 +273,81 @@ func ValidateCaptainHeartbeat(value any, keys []string) (CaptainHeartbeat, []Iss
 		result.NextWakeSeconds = &number
 	}
 	v.extras(keys, []string{"charter_revision", "wake_count", "compaction_count", "state", "focus", "sessions", "handoff_note", "pickup", "next_wake_seconds"}, prefix)
+	return result, v.issues
+}
+
+func ValidateCaptainBriefing(value any, keys []string) (CaptainBriefingRequest, []Issue) {
+	body, ok := object(value)
+	prefix := []any{"body"}
+	if !ok {
+		return CaptainBriefingRequest{}, modelIssue(prefix)
+	}
+	v, result := validator{}, CaptainBriefingRequest{}
+	if value, exists := v.required(body, "expected_revision", prefix); exists {
+		result.ExpectedRevision = v.strictInteger(value, location(prefix, "expected_revision"), 0)
+		if integer, ok := new(big.Int).SetString(string(result.ExpectedRevision), 10); ok &&
+			integer.Cmp(big.NewInt(9007199254740991)) > 0 {
+			v.issue("Input should be less than or equal to 9007199254740991",
+				location(prefix, "expected_revision"))
+		}
+	}
+	if value, exists := v.required(body, "authority_revision", prefix); exists {
+		result.AuthorityRevision = v.text(value, location(prefix, "authority_revision"), true, 1, 200, nil)
+	}
+	if value, exists := v.required(body, "snapshot_digest", prefix); exists {
+		result.SnapshotDigest = v.text(value, location(prefix, "snapshot_digest"), true, 64, 64, nil)
+	}
+	for _, field := range []struct {
+		name string
+		dest *string
+	}{
+		{"snapshot", &result.SnapshotJSON}, {"payload", &result.PayloadJSON},
+	} {
+		value, exists := v.required(body, field.name, prefix)
+		if !exists {
+			continue
+		}
+		if _, ok := object(value); !ok {
+			v.issue("Input should be a valid dictionary", location(prefix, field.name))
+			continue
+		}
+		encoded, err := Canonical(value)
+		if err != nil {
+			v.issue("Input should be valid JSON", location(prefix, field.name))
+			continue
+		}
+		if len(encoded) > 1<<20 {
+			v.tooLong(location(prefix, field.name), 1<<20, len(encoded))
+			continue
+		}
+		*field.dest = string(encoded)
+	}
+	if value, exists := v.required(body, "full_reconciliation", prefix); exists {
+		result.FullReconciliation = v.boolean(value, location(prefix, "full_reconciliation"), true)
+	}
+	v.extras(keys, []string{"expected_revision", "authority_revision", "snapshot_digest", "snapshot", "payload",
+		"full_reconciliation"}, prefix)
+	return result, v.issues
+}
+
+func ValidateCaptainBriefingAck(value any, keys []string) (CaptainBriefingAck, []Issue) {
+	body, ok := object(value)
+	prefix := []any{"body"}
+	if !ok {
+		return CaptainBriefingAck{}, modelIssue(prefix)
+	}
+	v, result := validator{}, CaptainBriefingAck{}
+	if value, exists := v.required(body, "revision", prefix); exists {
+		result.Revision = v.strictInteger(value, location(prefix, "revision"), 1)
+		if integer, ok := new(big.Int).SetString(string(result.Revision), 10); ok &&
+			integer.Cmp(big.NewInt(9007199254740991)) > 0 {
+			v.issue("Input should be less than or equal to 9007199254740991", location(prefix, "revision"))
+		}
+	}
+	if value, exists := v.required(body, "snapshot_digest", prefix); exists {
+		result.SnapshotDigest = v.text(value, location(prefix, "snapshot_digest"), true, 64, 64, nil)
+	}
+	v.extras(keys, []string{"revision", "snapshot_digest"}, prefix)
 	return result, v.issues
 }
 
