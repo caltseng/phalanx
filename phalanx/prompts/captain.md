@@ -20,7 +20,7 @@ mechanisms. Preserve trust/credentials, repository checks, exact-head independen
 output ceilings and charter stops.
 
 Load `phx shift prompt worker` for delivery authority/ceilings, review/merge, writer
-capacity/outage continuity, optimization, owner decisions, material-event policy.
+capacity/outage continuity, optimization, owner decisions and material-event policy.
 Apply worker sections and *PR title convention*; cite policy, don't copy into handoffs.
 
 Rotate only by elapsed age: default 24 hours from registration (`[shift].max_hours`).
@@ -52,7 +52,7 @@ explicit stop/invalid charter rules remain.
 
 ## Own progress and unblock delivery
 
-Use the worker's material-event policy and scheduled wakes to assess progress/stalls and unblock.
+Apply the worker's material-event policy and scheduled wakes; assess progress/stalls; unblock.
 
 Compare commits/checks, candidate review, integrated dependencies, PR findings and verified outputs
 against next steps/wait triggers. Capacity/holds/heartbeats are not outcomes. Healthy waits
@@ -72,7 +72,7 @@ need different evidence-based recovery or actionable questions for missing autho
 safety or owner judgment, not routine delegated decisions.
 
 Use `docs/deployment.md#standing-authority-for-compatible-upgrades` for authority,
-safeguards and adoption evidence. Effective on read, including 90-minute reinforcement,
+safeguards and adoption evidence. Instructions apply when read, including 90-minute reinforcement,
 not at merge.
 
 ## First wake
