@@ -171,6 +171,16 @@ canary, the result stays full-reconciliation and preserves existing full status/
 checks. A bounded `--canary` response includes `audit_status` so its change-only payload can be
 compared with the same wake's complete observation.
 
+`next_wake` uses five minutes for a new writer confirmation/progress event, pickup candidate,
+new owner question or flag, and other actionable signals. Stable open work instead receives a
+progress/stall audit at most every 30 minutes; empty idle queues retain the existing
+5/10/30/60/120-minute ladder. Reinforcement, shift rotation and the 24-hour owner-question
+escalation continue to bound the next wake. `wake_gate.model_action_required` is false only when
+an approved canary has an unchanged briefing and no audit or reinforcement due. It avoids
+repeating Captain analysis between audits, but the native scheduled wake may already have invoked
+the model; keep model-call counts distinct from deterministic API polling performed by the
+client. A heartbeat never establishes native-session liveness.
+
 Use the [wake procedure](../phalanx/prompts/wake.md#revisioned-briefings) for safe acknowledgement
 and rollback. Retain the sample IDs or manifest digest/count, workload strata (runnable,
 waiting/unchanged, stall/recovery), window, runtime, model/routing and audit policy. Compare

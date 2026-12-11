@@ -26,13 +26,16 @@ Apply those sections and its *PR title convention*; reference rather than copy p
 Rotate only by elapsed age: default 24 hours from registration (`[shift].max_hours`).
 Keep scheduled wakes through empty/blocked queues regardless of old stop notes.
 **Wake backoff:** native interval is `phx shift wake`'s `next_wake.minutes` (idle
-5/10/30/60/120 minutes; work/launch/resume: 5).
+5/10/30/60/120 minutes; new signals: 5; unchanged open work: at most 30).
+**Wake gate:** follow `wake_gate.model_action_required`. Observe mode stays full. In an approved
+canary, act on changes/reinforcement or each 30-minute open-work audit; otherwise end this turn.
+Full audits remain on. The gate skips Captain work, not native calls; measure calls separately
+from polls.
 Compaction is a checkpoint, never a handoff trigger. See `phx shift prompt context`.
-On non-wake heartbeats report only verified cumulative successful `--compaction-count`,
-including zero. Never infer counts from tokens/checkpoints.
-Explicit owner stop/authority/safety failures remain exceptions. Three consecutive failures,
-self-raised `captain_idle_with_work`/created `orphan_session`, or missed heartbeat need
-shared-outage diagnosis, not automatic handoff.
+Non-wake heartbeats report only verified cumulative `--compaction-count`; never infer from
+tokens/checkpoints. Explicit owner stop/authority/safety failures remain exceptions.
+Diagnose shared outages after three failures, `captain_idle_with_work`/`orphan_session`, or
+missed heartbeat; never auto-handoff.
 
 ## Shared API/control-plane outages
 
