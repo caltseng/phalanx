@@ -260,8 +260,12 @@
         value: options.filters?.q || "", placeholder: "Item, execution, PR or title" })),
       h("button", { type: "submit", text: "Search" }));
     const actions = h("div", { class: "actions", role: "group", "aria-label": "Board controls" }, create);
+    const summary = h("div", { class: "bar-meta", role: "group",
+      "aria-label": "Workspace summary and applied filters" }, counts);
     const header = h("header", { class: "bar" },
-      brand(), navigation, h("div", { class: "bar-end" }, health, actions), counts);
+      h("div", { class: "bar-main" }, brand(), navigation,
+        h("div", { class: "bar-end" }, health, actions)),
+      summary);
     const disclosures = [];
     const popovers = [];
     function closePopover(popover, focus = false) {
@@ -358,7 +362,7 @@
     const applied = Object.entries(options.filters || {})
       .filter(([name, value]) => value && FILTER_NAMES.includes(name));
     if (applied.length) {
-      header.append(h("div", { class: "toolbar-applied", "aria-label": "Applied search and filters" },
+      summary.append(h("div", { class: "toolbar-applied", "aria-label": "Applied search and filters" },
         applied.map(([name, value]) => h("span", { title: label(name) + ": " + value,
           text: (name === "q" ? "Search" : label(name)) + ": " + value }))));
     }
