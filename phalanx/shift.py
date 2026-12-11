@@ -466,6 +466,8 @@ def _briefing_result(staged, captain_id, canary, snapshot_bytes=None, *, status_
             result["status_snapshot_bytes"] = status_bytes
         if snapshot_bytes is not None:
             result["snapshot_bytes"] = snapshot_bytes
+        if audit_status is not None:
+            result["audit_status"] = audit_status
     return result
 
 

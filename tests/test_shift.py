@@ -296,6 +296,10 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         self.assertTrue(unchanged["unchanged"])
         self.assertEqual(unchanged["briefing_bytes"], 0)
         self.assertGreater(unchanged["status_snapshot_bytes"], 0)
+        unchanged_canary = shift.prepare_briefing(self.api, self.charter, captain, canary=True)
+        self.assertTrue(unchanged_canary["unchanged"])
+        self.assertIn("audit_status", unchanged_canary)
+        self.assertGreater(unchanged_canary["status_snapshot_bytes"], 0)
 
         self.item(goal="Write the 雪 report")
         incremental = shift.prepare_briefing(self.api, self.charter, captain)
