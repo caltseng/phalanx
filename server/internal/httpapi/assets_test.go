@@ -73,6 +73,52 @@ func TestScribeAssetsServeRepositoryBytesAndSafeBoundaries(t *testing.T) {
 	}
 }
 
+func TestServedPagesDeclareReachablePhalanxFavicon(t *testing.T) {
+	root := filepath.Join("..", "..", "..", "server", "assets")
+	h := &Handler{AssetsDirectory: root}
+	expected, err := os.ReadFile(filepath.Join(root, "landing", "favicon.svg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	icons := regexp.MustCompile(`<link rel="(?:shortcut )?icon" href="([^"]+)"[^>]*>`)
+	for _, path := range []string{"/", "/operator/", "/operator/queue", "/operator/history",
+		"/operator/items/11111111111111111111111111111111",
+		"/operator/executions/22222222222222222222222222222222", "/docs", "/redoc", "/docs/oauth2-redirect"} {
+		t.Run(path, func(t *testing.T) {
+			page := httptest.NewRecorder()
+			h.ServeHTTP(page, httptest.NewRequest("GET", path, nil))
+			matches := icons.FindAllStringSubmatch(page.Body.String(), -1)
+			if page.Code != 200 || len(matches) == 0 || strings.Contains(page.Body.String(), "fastapi.tiangolo.com/img/favicon") {
+				t.Fatal("page missing Phalanx favicon", page.Code, matches)
+			}
+			for _, match := range matches {
+				if match[1] != "/operator/assets/landing/favicon.svg" {
+					t.Fatal("favicon must use the existing same-origin brand asset", match[1])
+				}
+				icon := httptest.NewRecorder()
+				h.ServeHTTP(icon, httptest.NewRequest("GET", match[1], nil))
+				if icon.Code != 200 || icon.Header().Get("Content-Type") != "image/svg+xml" ||
+					!bytes.Equal(icon.Body.Bytes(), expected) {
+					t.Fatal("page favicon", match[1], icon.Code, icon.Header())
+				}
+			}
+		})
+	}
+	for _, method := range []string{"GET", "HEAD"} {
+		icon := httptest.NewRecorder()
+		h.ServeHTTP(icon, httptest.NewRequest(method, "/favicon.ico", nil))
+		if icon.Code != 200 || icon.Header().Get("Content-Type") != "image/svg+xml" ||
+			icon.Header().Get("Content-Security-Policy") != scribeCSP ||
+			icon.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Fatal("favicon alias", method, icon.Code, icon.Header())
+		}
+		if method == "GET" && !bytes.Equal(icon.Body.Bytes(), expected) ||
+			method == "HEAD" && icon.Body.Len() != 0 {
+			t.Fatal("favicon alias body", method)
+		}
+	}
+}
+
 func TestLandingPageServesPublicShellAndMedia(t *testing.T) {
 	root := filepath.Join("..", "..", "..", "server", "assets")
 	h := &Handler{AssetsDirectory: root}
