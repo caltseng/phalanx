@@ -120,12 +120,20 @@ class Socket:
         self.sock.close()
 
 
-def run_fixture(port, origin, name):
-    request = urllib.request.Request(f"http://127.0.0.1:{port}/json/new?{origin}/tests/{name}", method="PUT")
+def run_fixture(port, origin, name, width=800, height=600, *, header_only=False):
+    target_url = f"{origin}/tests/{name}" if width == 800 and not header_only else "about:blank"
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{port}/json/new?{urllib.parse.quote(target_url, safe=':/?=&')}", method="PUT")
     with urllib.request.urlopen(request, timeout=30) as response:
         target = json.load(response)
     page = Socket(target["webSocketDebuggerUrl"])
     try:
+        if target_url == "about:blank":
+            page.call("Emulation.setDeviceMetricsOverride", width=width, height=height,
+                      deviceScaleFactor=1, mobile=width <= 760)
+            page.call("Page.bringToFront")
+            page.call("Page.navigate", url=f"{origin}/tests/{name}" +
+                      ("?header-only=1" if header_only else ""))
         deadline = time.monotonic() + TIMEOUT
         text = ""
         while time.monotonic() < deadline:
@@ -161,22 +169,30 @@ def main(names):
     profile = tempfile.mkdtemp(prefix="phalanx-fixtures-")
     browser = subprocess.Popen(
         [find_browser(), "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
-         "--remote-debugging-port=0", "--user-data-dir=" + profile, "about:blank"]
+         "--window-size=800,600", "--remote-debugging-port=0", "--user-data-dir=" + profile, "about:blank"]
         + (["--no-sandbox"] if sys.platform.startswith("linux") and os.environ.get("CI") else []),
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     failures = 0
     try:
         active_port = Path(profile, "DevToolsActivePort")
         deadline = time.monotonic() + 60
-        while not active_port.exists() or not active_port.read_text().strip():
+        while True:
+            try:
+                port_text = active_port.read_text().strip()
+            except (FileNotFoundError, PermissionError):
+                port_text = ""
+            if port_text:
+                break
             if time.monotonic() > deadline or browser.poll() is not None:
                 raise SystemExit("Browser did not start DevTools")
             time.sleep(0.1)
-        port = int(active_port.read_text().split()[0])
+        port = int(port_text.split()[0])
         for name in names or FIXTURES:
-            outcome = run_fixture(port, origin, name)
-            print(f"{name}: {outcome}", flush=True)
-            failures += not outcome.startswith("PASS")
+            viewports = ((800, False), (1440, True), (390, True)) if name == "operator-board-fixture.html" else ((800, False),)
+            for width, header_only in viewports:
+                outcome = run_fixture(port, origin, name, width, header_only=header_only)
+                print(f"{name} ({width}px): {outcome}", flush=True)
+                failures += not outcome.startswith("PASS")
     finally:
         browser.terminate()
         try:

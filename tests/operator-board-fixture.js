@@ -279,11 +279,20 @@
     if (this === root && type === "click") rowClickRemovals++;
     return removeListener.call(this, type, listener, options);
   };
-  let unmount = window.PhalanxOperatorBoard.mount(root, source);
+  const endpoint = { origin: "http://127.0.0.1:8000", kind: "Local" };
+  let unmount = window.PhalanxOperatorBoard.mount(root, source, { endpoint });
 
   try {
     await tick();
     const lockup = root.querySelector(".brand-lockup");
+    const header = root.querySelector(".bar");
+    const headerMain = header.querySelector(".bar-main");
+    const health = header.querySelector(".health");
+    const actions = header.querySelector(".actions");
+    const headerGroups = innerWidth <= 480
+      ? [headerMain.querySelector(".brand"), headerMain.querySelector(".board-navigation"), health, actions]
+      : [...headerMain.children];
+    const summary = header.querySelector(".bar-meta");
     const crest = lockup.querySelector(".brand-crest");
     const cap = lockup.querySelector(".brand-rim-cap");
     const motto = lockup.querySelector(".brand-motto");
@@ -300,6 +309,62 @@
     assert(root.querySelector(".brand .sub").textContent === "Scribe" &&
       getComputedStyle(root.querySelector(".brand .sub")).display !== "none",
     "Scribe remains a visible product label on every viewport");
+    const expectedGroups = innerWidth <= 480
+      ? ["brand", "board-navigation", "health", "actions"]
+      : ["brand", "board-navigation", "bar-end"];
+    assert(headerGroups.length === expectedGroups.length &&
+      headerGroups.every((node, index) => node.classList.contains(expectedGroups[index])) &&
+      summary.getAttribute("aria-label") === "Workspace summary and applied filters",
+    "Brand, primary navigation, live controls and workspace metrics have explicit groups");
+    assert(actions.querySelectorAll(".tool-button").length >= 5,
+      "Every primary action remains present");
+    for (const control of actions.querySelectorAll(".tool-button")) {
+      const nativeDisclosure = control.tagName === "SUMMARY" && control.closest("details") &&
+        !control.hasAttribute("tabindex");
+      assert(control.getAttribute("aria-label")?.trim() && (control.tabIndex >= 0 || nativeDisclosure),
+        "Icon-only actions retain an accessible name and keyboard focus");
+    }
+    const headerWidth = document.documentElement.clientWidth;
+    const boxes = headerGroups.map(node => node.getBoundingClientRect());
+    assert(header.scrollWidth <= headerWidth &&
+      boxes.every(rect => rect.left >= 0 && rect.right <= headerWidth),
+    "Header groups stay within the viewport at " + innerWidth + "px");
+    for (let left = 0; left < boxes.length; left++) for (let right = left + 1; right < boxes.length; right++) {
+      const a = boxes[left], b = boxes[right];
+      assert(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top,
+        "Header groups do not overlap at " + innerWidth + "px");
+    }
+    if (innerWidth > 1100) {
+      assert(boxes.every(rect => rect.top < boxes[0].bottom && rect.bottom > boxes[0].top) &&
+        boxes[1].left >= boxes[0].right && boxes[1].right <= boxes[2].left,
+      "Desktop aligns navigation between the brand and operator controls: " +
+        JSON.stringify(boxes.map(({ x, y, width, height }) => ({ x, y, width, height }))));
+    } else if (innerWidth <= 480) {
+      assert(boxes[1].top >= boxes[0].bottom &&
+        boxes[2].top < boxes[1].bottom && boxes[2].bottom > boxes[1].top &&
+        boxes[3].top >= boxes[1].bottom,
+      "Phone header aligns live context with navigation and actions on their own row: " +
+        JSON.stringify(boxes.map(({ x, y, width, height }) => ({ x, y, width, height }))));
+    } else if (innerWidth <= 760) {
+      assert(boxes[1].top >= boxes[0].bottom &&
+        boxes[2].top < boxes[0].bottom && boxes[2].bottom > boxes[0].top,
+        "Narrow header keeps live controls with the brand and reflows navigation beneath them: " +
+          JSON.stringify(boxes.map(({ x, y, width, height }) => ({ x, y, width, height }))));
+    }
+    if (innerWidth <= 760 || new URLSearchParams(location.search).has("header-only")) {
+      overviewReady = true;
+      releaseOverview();
+      openReady = true;
+      releaseOpen();
+      await tick();
+      assert(health.textContent.includes("Live") && health.textContent.includes("Local") &&
+        summary.querySelector(".counts").textContent.includes("200 running"),
+      "Live/source context and global summary metrics remain visible: " +
+        JSON.stringify({ health: health.textContent, counts: summary.querySelector(".counts").textContent }));
+      result.textContent = "PASS";
+      result.dataset.status = "passed";
+      return;
+    }
     assert(motto.getBoundingClientRect().top > name.getBoundingClientRect().bottom &&
       motto.getBoundingClientRect().left >= lockup.querySelector("svg").getBoundingClientRect().right,
     "Motto remains below PHALANX and to the right of the shield");
@@ -325,7 +390,10 @@
         getComputedStyle(cap).opacity === "0" &&
         getComputedStyle(lockup.querySelector(".brand-tip-outline")).opacity === "1" &&
         +getComputedStyle(lockup.querySelector(".brand-rank-one")).opacity === .23,
-      "Keyboard focus advances the existing chevron UP through the parted rim with formation trail");
+      "Keyboard focus advances the existing chevron UP through the parted rim with formation trail: " +
+        JSON.stringify({ transform: crestStyle.transform, cap: getComputedStyle(cap).opacity,
+          tip: getComputedStyle(lockup.querySelector(".brand-tip-outline")).opacity,
+          rank: getComputedStyle(lockup.querySelector(".brand-rank-one")).opacity, reducedBrand }));
     }
     if (lockup.matches(":focus-visible")) {
       assert(getComputedStyle(lockup).outlineStyle !== "none", "Keyboard focus remains visible");
@@ -344,6 +412,9 @@
     releaseOpen();
     await tick();
     assert(root.querySelector(".h-live"), "Live appears after all enabled reads succeed");
+    assert(health.textContent.includes("Live") && health.textContent.includes("Local") &&
+      summary.querySelector(".counts").textContent.includes("200 running"),
+    "Live/source context and global summary metrics remain visible");
     const listCalls = () => calls.filter(call => call[0] === "open" || call[0] === "closed");
     assert(listCalls().length === 2 && listCalls().every(call => call[2] > 0 && call[2] <= 100),
       "Initial reads are two bounded lists");
@@ -831,7 +902,7 @@
       "Board controls never register listeners; only the fixture's one-shot native-link check does");
     unmount();
     assert(rowClickRemovals === 1, "Unmount removes the delegated row listener");
-    unmount = window.PhalanxOperatorBoard.mount(root, source);
+    unmount = window.PhalanxOperatorBoard.mount(root, source, { endpoint });
     assert(rowClickRegistrations === 2, "Remount registers one fresh row listener");
     settingsSummary.click();
     await tick();

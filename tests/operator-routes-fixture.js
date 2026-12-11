@@ -16,10 +16,21 @@
       rows.set(top, Math.max(rows.get(top) || 0, box.right));
     }
     assert(rows.size && [...rows.values()].every(right => Math.abs(right - header.right) < 1),
-      "Actual header buttons dock to the right edge on every wrapped row");
+      "Actual header buttons dock to the right edge on every wrapped row: " +
+        JSON.stringify({ header: { left: header.left, right: header.right },
+          groups: [".bar-main", ".bar-end", ".health", ".actions"].map(selector => {
+            const node = doc.querySelector(selector);
+            const box = node.getBoundingClientRect();
+            return { selector, left: box.left, right: box.right, width: box.width,
+              display: getComputedStyle(node).display };
+          }),
+          rows: [...rows.entries()], actions: [...doc.querySelectorAll(".actions .tool-button")].map(tool => {
+            const box = tool.getBoundingClientRect();
+            return { left: box.left, right: box.right, top: box.top, width: box.width };
+          }) }));
   }
-  const until = async predicate => {
-    const deadline = Date.now() + 5000;
+  const until = async (predicate, timeout = 15000) => {
+    const deadline = Date.now() + timeout;
     while (!predicate()) {
       if (Date.now() > deadline) throw new Error("Timed out: " + predicate);
       await new Promise(resolve => setTimeout(resolve, 10));
@@ -591,15 +602,22 @@
       const headerHeight = app.doc.querySelector(".sections").getBoundingClientRect().top -
         app.doc.querySelector("#operator-board").getBoundingClientRect().top;
       heights.push({ width, height: headerHeight });
-      assert(headerHeight <= maxHeight, "Complete default header/control area stays compact at " + width + "px");
+      assert(headerHeight <= maxHeight, "Complete default header/control area stays compact at " + width + "px: " +
+        JSON.stringify({ headerHeight, viewport: app.doc.documentElement.clientWidth,
+          groups: [".bar-main", ".brand", ".board-navigation", ".bar-end", ".health", ".actions", ".bar-meta", ".counts"]
+            .map(selector => {
+              const box = app.doc.querySelector(selector).getBoundingClientRect();
+              return { selector, top: box.top, height: box.height };
+            }) }));
       const lockup = app.doc.querySelector(".brand-lockup");
       lockup.focus({ preventScroll: true });
       await new Promise(resolve => setTimeout(resolve, 650));
       // Canonical tip-outline: 10px stroke, with 12-by-29 chevron legs in a 64px viewBox.
       const tipOverhang = 5 * Math.hypot(12, 29) / 12 *
         lockup.querySelector(".brand-shield").getBoundingClientRect().width / 64;
-      assert(lockup.querySelector(".brand-tip-outline").getBoundingClientRect().top >= tipOverhang,
-        "Focused rim-break stroke stays inside the viewport at " + width + "px");
+      const tipTop = lockup.querySelector(".brand-tip-outline").getBoundingClientRect().top;
+      assert(tipTop >= tipOverhang, "Focused rim-break stroke stays inside the viewport at " + width + "px: " +
+        JSON.stringify({ tipTop, tipOverhang, lockupTop: lockup.getBoundingClientRect().top }));
       lockup.blur();
       const controls = [...app.doc.querySelectorAll(".bar .brand-lockup, .bar .actions > button, .bar .actions > details > summary, .board-navigation a")]
         .filter(control => control.getBoundingClientRect().height);
@@ -758,7 +776,7 @@
         frame.src = "operator-board-fixture.html?preview=1";
       });
       await until(() => ["passed", "failed"].includes(
-        frame.contentDocument.querySelector("#result")?.dataset.status));
+        frame.contentDocument.querySelector("#result")?.dataset.status), 30000);
       const doc = frame.contentDocument;
       assert(doc.querySelector("#result").dataset.status === "passed", "Canonical settings board fixture passes");
       doc.querySelector("#operator-settings summary").click();

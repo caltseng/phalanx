@@ -84,12 +84,14 @@ Views and filters live in the URL. Applying filters resets pagination and preser
 search; Clear resets both. Heading counts describe loaded pages; global overview counts
 ignore page/filter. Home search covers goal/title text, IDs and observed PR number/URL.
 
-The sticky toolbar holds the brand, navigation, a freshness chip, compact controls
-and global counts, wrapping on narrow screens without reordering. Icon buttons have
-accessible names. One nonmodal panel opens at a time, focuses its first control, and
-Escape restores trigger focus. Applied search/filter state remains visible; unapplied
-edits survive panel closure. Writer settings and the account menu reparent the host's
-native disclosures rather than duplicating their write paths.
+The sticky toolbar groups the brand and primary navigation, live/source context with
+compact controls, and a distinct workspace-summary band for global counts and applied
+filters. These groups reflow into separate rows on narrower screens without hiding
+controls or changing their order. Icon buttons have accessible names and keyboard
+focus. One nonmodal panel opens at a time, focuses its first control, and Escape
+restores trigger focus. Unapplied search/filter edits survive panel closure. Writer
+settings and the account menu reparent the host's native disclosures rather than
+duplicating their write paths.
 
 ### Home
 

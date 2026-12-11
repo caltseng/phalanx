@@ -59,22 +59,33 @@ body { margin: 0; }
   border: 1px solid var(--line-strong); border-radius: 6px; padding: .3rem .5rem;
 }
 
-/* Top bar: brand, navigation, freshness and controls on one row; counts below. */
+/* The toolbar groups identity/navigation, live controls and workspace context. */
 .bar {
   position: sticky; top: 0; z-index: 2;
-  display: flex; flex-wrap: wrap; align-items: center; gap: .35rem 1rem;
-  padding: .35rem 0; margin-bottom: 0;
+  display: flex; flex-direction: column; gap: .25rem;
+  padding: .45rem 0 .2rem; margin-bottom: 0;
   background: color-mix(in srgb, var(--bg) 92%, transparent);
   backdrop-filter: blur(6px);
   border-bottom: 1px solid var(--line);
 }
-.bar > .brand { order: 0; }
-.bar > .board-navigation { order: 1; }
-.bar > .bar-end { order: 2; }
-.bar > .counts, .bar > .toolbar-panel, .bar > .toolbar-applied { order: 4; }
+.bar-main {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-areas: "brand nav operator"; align-items: center; gap: .5rem 1rem; min-width: 0;
+}
+.bar-main > .brand { grid-area: brand; }
+.bar-main > .board-navigation { grid-area: nav; }
+.bar-main > .bar-end { grid-area: operator; justify-self: end; }
+.bar > .toolbar-panel { order: 1; }
+.bar > .bar-meta { order: 2; }
+.bar-meta {
+  display: none; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: .25rem .75rem; min-width: 0; padding: .2rem .65rem;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--surface);
+}
+.bar-meta:has(.counts:not(:empty), .toolbar-applied) { display: flex; }
 .bar-end {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .35rem .6rem;
-  min-width: 0; max-width: 100%; margin-left: auto;
+  min-width: 0; max-width: 100%;
 }
 .brand { display: flex; align-items: center; gap: .6rem; white-space: nowrap; }
 .brand h1 { display: flex; margin: 0; font-size: inherit; }
@@ -132,11 +143,12 @@ body { margin: 0; }
 .h-stale { background: var(--wait-bg); color: var(--wait); border-color: color-mix(in srgb, var(--wait) 35%, transparent); }
 .h-down strong, .h-down .faint { color: var(--flag); }
 .h-stale strong, .h-stale .faint { color: var(--wait); }
-.counts { display: flex; flex: 1 0 100%; flex-wrap: wrap; gap: .25rem 1rem; margin: 0; padding: 0; list-style: none; color: var(--muted); }
+.counts { display: flex; flex: 1 1 auto; flex-wrap: wrap; gap: .25rem 1rem; margin: 0; padding: 0; list-style: none; color: var(--muted); }
 .counts:empty { display: none; }
 .counts strong { color: var(--ink); font-variant-numeric: tabular-nums; }
 .counts .t-attn, .counts .t-attn strong { color: var(--attn); }
 .counts .t-wait strong { color: var(--wait); }
+.counts:not(:empty) + .toolbar-applied { padding-left: .75rem; border-left: 1px solid var(--line); }
 .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; max-width: 100%; gap: .15rem; }
 .actions .tool-button {
   position: relative; display: inline-flex; align-items: center; justify-content: center; gap: .35rem;
@@ -187,16 +199,20 @@ body { margin: 0; }
 .board-navigation, .board-search, .board-filters, .detail-links {
   display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin: .5rem 0;
 }
-.board-navigation { flex: 1 1 auto; justify-content: center; margin: 0; gap: .25rem; }
+.board-navigation { min-width: 0; justify-content: center; margin: 0; gap: .25rem; }
 .phalanx-board .board-navigation a {
   display: inline-flex; align-items: center; justify-content: center; min-width: 44px; padding: 0 .7rem;
   border-radius: 6px; color: var(--muted); font-weight: 500;
 }
 .phalanx-board .board-navigation a:hover { color: var(--ink); background: var(--hover); text-decoration: none; }
 .phalanx-board .board-navigation a[aria-current="page"] { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px var(--accent); border-radius: 6px 6px 0 0; }
-/* Below one-row width, navigation drops to its own row under the brand and controls. */
+/* The brand and live controls stay together while navigation gets its own row. */
 @media (max-width: 1100px) {
-  .bar > .board-navigation { order: 4; flex: 1 0 100%; justify-content: flex-start; }
+  .bar-main {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "brand operator" "nav nav";
+  }
+  .bar-main > .board-navigation { justify-content: flex-start; }
   .health-note { display: none; }
 }
 .board-search { margin: 0; }
@@ -418,7 +434,7 @@ body { margin: 0; }
   .closed .line > .reason { order: 2; flex: 1 1 auto; }
   .detail { padding-left: .9rem; }
   /* The header scrolls away on phones instead of covering a third of the screen. */
-  .bar { position: static; gap: .25rem .75rem; backdrop-filter: none; }
+  .bar { position: static; gap: .35rem; backdrop-filter: none; }
   .actions { gap: .15rem; }
   .actions .tool-button { min-width: 44px; min-height: 44px; }
   .actions .new-item { padding-inline: .4rem; }
@@ -546,12 +562,20 @@ body { margin: 0; }
 #operator-create button, #operator-create input, #operator-create select { min-height: 44px; }
 #operator-create :disabled { opacity: .65; cursor: default; }
 @media (max-width: 480px) {
-  .bar { column-gap: .2rem; }
+  .bar-main {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "brand brand" "nav health" "actions actions";
+    row-gap: .1rem;
+  }
+  .bar-main > .bar-end { display: contents; }
+  .bar-main > .bar-end > .health { grid-area: health; justify-self: end; }
+  .bar-main > .bar-end > .actions { grid-area: actions; width: 100%; justify-content: flex-end; }
+  .bar-main > .board-navigation { justify-content: flex-start; }
+  .bar { padding-bottom: 0; }
+  .bar-meta { padding: .1rem .45rem; }
+  .counts { column-gap: .4rem; row-gap: .1rem; line-height: 1.25; }
+  .toolbar-applied { flex-basis: 100%; }
   .actions .new-item > span { display: none; }
-  /* The freshness chip shares the brand row; the controls take the next row, docked right. */
-  .bar-end { display: contents; }
-  .bar-end > .health { order: 2; margin-left: auto; }
-  .bar-end > .actions { order: 3; flex-grow: 1; }
   .brand { gap: .45rem; }
   .phalanx-board .brand-lockup { grid-template-columns: 36px auto; gap: 8px; }
   .brand-shield { width: 36px; height: 36px; }
