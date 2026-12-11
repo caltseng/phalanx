@@ -88,7 +88,8 @@ class WakeBackoffTest(unittest.TestCase):
         old = (self.NOW - timedelta(hours=1)).isoformat()
         new = (self.NOW - timedelta(minutes=1)).isoformat()
         signals = {
-            "writer confirmation pending": {"items": [self.item(writer={"state": "launching"})]},
+            "writer confirmation pending": {"items": [self.item(writer={
+                "state": "launching", "created_at": new})]},
             "recent writer progress": {"items": [self.item(writer={
                 "state": "busy", "confirmed_at": old, "last_progress_at": new})]},
             "pickup candidates": {"items": [self.item(eligible=True)]},
@@ -103,6 +104,7 @@ class WakeBackoffTest(unittest.TestCase):
                 self.assertIn(reason, result["reason"])
         quiet = self.recommend(1800, items=[
             self.item(status="waiting_for_input", wait_age=3600),
+            self.item(writer={"state": "launching", "created_at": old}),
             self.item(writer={"state": "busy", "confirmed_at": old, "last_progress_at": old}),
             self.item(writer={"state": "ended"}),
             self.item("other-repo", writer={"state": "busy"}, eligible=True)], flags=[{"first_seen": old}])
@@ -119,10 +121,31 @@ class WakeBackoffTest(unittest.TestCase):
         self.assertTrue(quiet["periodic_audit_due"])
         self.assertFalse(quiet["actionable"])
 
+        pending = self.recommend(7200, items=[
+            self.item(writer={"state": "launching", "created_at": old})])
+        self.assertEqual(pending["step_seconds"], shift.PERIODIC_AUDIT_SECONDS)
+        self.assertFalse(pending["actionable"])
+        self.assertFalse(pending["periodic_audit_due"])
+
         due_question = self.recommend(items=[
             self.item(status="waiting_for_input",
+                      wait_age=shift.QUESTION_ESCALATION_SECONDS)],
+            since=timedelta(minutes=5))
+        self.assertTrue(due_question["actionable"])
+        self.assertEqual(due_question["step_seconds"], shift.WAKE_STEPS_SECONDS[0])
+        self.assertIn("owner question escalation due", due_question["reason"])
+
+        already_overdue = self.recommend(items=[
+            self.item(status="waiting_for_input",
+                      wait_age=shift.QUESTION_ESCALATION_SECONDS + 5 * 60)],
+            since=timedelta(minutes=5))
+        self.assertFalse(already_overdue["actionable"])
+        self.assertEqual(already_overdue["step_seconds"], shift.PERIODIC_AUDIT_SECONDS)
+
+        due_question_deadline = self.recommend(items=[
+            self.item(status="waiting_for_input",
                       wait_age=shift.QUESTION_ESCALATION_SECONDS - 5 * 60)])
-        self.assertEqual(due_question["seconds"], 5 * 60)
+        self.assertEqual(due_question_deadline["seconds"], 5 * 60)
 
     def test_next_wake_never_passes_reinforcement_or_rotation(self):
         self.assertEqual(self.recommend(3600, age=timedelta(minutes=80))["seconds"], 600)

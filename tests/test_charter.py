@@ -517,6 +517,23 @@ class CharterTest(unittest.TestCase):
         self.assertTrue(result["wake_gate"]["model_action_required"])
         self.assertIn("shift rotation due", result["wake_gate"]["reasons"][0])
 
+    def test_wake_gate_requires_action_when_owner_question_escalation_is_due(self):
+        created = datetime.now(UTC) - timedelta(hours=1)
+        charter = self.charter(CHARTER)
+        captain = {"id": "captain", "created_at": created.isoformat(), "wake_count": 1,
+                   "heartbeat_at": (created + timedelta(minutes=1)).isoformat(),
+                   "reinforcement": {"due": False}}
+        api = mock.Mock(return_value=captain)
+        with (mock.patch.object(shift, "heartbeat", return_value={"captain": captain, "charter": charter}),
+              mock.patch.object(shift, "next_wake", return_value={
+                  "seconds": 300, "step_seconds": 300, "actionable": True,
+                  "periodic_audit_due": False, "reason": "owner question escalation due"}),
+              mock.patch("phalanx.issue_scout_client.scout", return_value={"state": "disabled"}),
+              mock.patch.object(shift, "prepare_briefing", return_value={"unchanged": True})):
+            result = shift.wake(api, charter, "captain", config=self.config, canary=True)
+        self.assertTrue(result["wake_gate"]["model_action_required"])
+        self.assertIn("owner question escalation due", result["wake_gate"]["reasons"][0])
+
     def test_owner_dispatch_prints_once_and_quotes_complete_path_segments(self):
         identifier = "part/ %?#"
         encoded = "part%2F%20%25%3F%23"

@@ -669,9 +669,12 @@ def next_wake(api, charter, captain, now=None):
         signals.append(f"Captain is {captain['state']}")
     open_writers = [item["writer"] for item in items
                     if item["writer"] and item["writer"]["state"] != "ended"]
-    if any(not writer.get("confirmed_at") for writer in open_writers):
+    if any(not writer.get("confirmed_at") and writer.get("created_at")
+           and heartbeat_at < datetime.fromisoformat(writer["created_at"]) <= now
+           for writer in open_writers):
         signals.append("writer confirmation pending")
-    elif any(heartbeat_at < datetime.fromisoformat(writer["confirmed_at"]) <= now
+    elif any(writer.get("confirmed_at")
+             and heartbeat_at < datetime.fromisoformat(writer["confirmed_at"]) <= now
              for writer in open_writers):
         signals.append("writer confirmed")
     elif any(writer.get("last_progress_at")
@@ -684,6 +687,11 @@ def next_wake(api, charter, captain, now=None):
     if any(item["status"] == "waiting_for_input" and item["wait_age_seconds"] is not None
            and item["wait_age_seconds"] < elapsed for item in items):
         signals.append("new owner questions")
+    if any(item["status"] == "waiting_for_input" and item["wait_age_seconds"] is not None
+           and item["wait_age_seconds"] >= QUESTION_ESCALATION_SECONDS
+           and item["wait_age_seconds"] - elapsed < QUESTION_ESCALATION_SECONDS
+           for item in items):
+        signals.append("owner question escalation due")
     if any(_since(flag["first_seen"], now) < elapsed for flag in flags):
         signals.append("new flags")
     if signals:
