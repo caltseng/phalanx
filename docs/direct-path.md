@@ -251,6 +251,15 @@ revision only after it was read and reconciled. This preserves existing status a
 checks. Incremental change-only payloads require `shift wake --canary`, with full `audit_status`
 for comparison, and only in an operator-approved bounded window. Omit `--canary` to roll back
 to full reconciliation. See the canonical [wake procedure](../phalanx/prompts/wake.md).
+For the pre-briefing server revision `3e7c7453c7fd51be42c15b7e01217c3a10894732`, an operator
+may explicitly assert that revision with
+`--legacy-server-revision 3e7c7453c7fd51be42c15b7e01217c3a10894732` only after a fresh
+deployment/source check. This flag is an operator assertion; the client does not verify the
+running server version. It returns full status without staging or acknowledging a briefing.
+It can be included in the scheduled wake command when needed; no separate client configuration
+is required. The option is never inferred from a missing field or HTTP error. Without it,
+current briefing behavior remains the default and errors fail closed.
+
 ### Intake routing and charter lanes
 
 Intake defaults to `checked_in`; explicit ready-only and report targets are preserved.

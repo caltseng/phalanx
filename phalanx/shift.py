@@ -39,6 +39,7 @@ REINFORCEMENT_SECONDS = 90 * 60
 QUESTION_ESCALATION_SECONDS = 24 * 60 * 60
 CONTEXT_TARGET_TOKENS = (50_000, 80_000)
 CONTEXT_CHECKPOINT_AT = 60_000
+LEGACY_BRIEFING_SERVER_REVISION = "3e7c7453c7fd51be42c15b7e01217c3a10894732"
 # A launch's staged intent. It becomes the live credential once the server accepts its nonce.
 PENDING = "phalanx-writer.pending.json"
 # Serializes staging, registration and promotion of that credential across local Captains.
@@ -443,6 +444,7 @@ def prepare_briefing(api, charter, captain_id, *, canary=False, captain=None):
 def _briefing_result(staged, captain_id, canary, snapshot_bytes=None, *, status_bytes=None, audit_status=None):
     result = dict(staged)
     result["mode"] = "canary" if canary else "observe"
+    result["supported"] = True
     briefing = result.get("briefing")
     if briefing:
         result["full_reconciliation"] = briefing["full_reconciliation"]
@@ -724,8 +726,13 @@ def next_wake(api, charter, captain, now=None):
                 else "no work signal since the previous heartbeat")}
 
 
-def wake(api, charter, captain_id, *, config, canary=False):
+def wake(api, charter, captain_id, *, config, canary=False, legacy_server_revision=None):
     from .issue_scout_client import scout
+
+    if legacy_server_revision not in (None, LEGACY_BRIEFING_SERVER_REVISION):
+        raise ShiftError("Unsupported --legacy-server-revision; select only after a fresh deployment/source check")
+    if legacy_server_revision and canary:
+        raise ShiftError("--canary cannot be used with legacy server compatibility")
 
     workflow = prompt("captain")
     instructions = prompt("wake")
@@ -744,7 +751,17 @@ def wake(api, charter, captain_id, *, config, canary=False):
             "shift", "ack-reinforcement", "--captain", captain_id,
             "--interval", str(result["reinforcement"]["interval"])]
     result["issue_scout"] = scout(api, captain_id)
-    result["briefing"] = prepare_briefing(api, charter, captain_id, canary=canary, captain=captain)
+    if legacy_server_revision:
+        legacy_status = status(api, charter, captain_id, captain=captain)
+        result["briefing"] = {
+            "supported": False,
+            "mode": "legacy",
+            "full_reconciliation": True,
+            "legacy_status": legacy_status,
+            "reason": "Operator asserted a legacy server revision; no briefing was staged or acknowledged.",
+        }
+    else:
+        result["briefing"] = prepare_briefing(api, charter, captain_id, canary=canary, captain=captain)
     briefing = result["briefing"]
     wake_reasons = []
     if briefing.get("full_reconciliation"):
@@ -947,6 +964,8 @@ def add_shift_command(commands):
     wake_up.add_argument("--captain", required=True)
     wake_up.add_argument("--canary", action="store_true",
                          help="use the revisioned briefing during an operator-approved bounded canary")
+    wake_up.add_argument("--legacy-server-revision", choices=[LEGACY_BRIEFING_SERVER_REVISION],
+                         help="operator assertion after a fresh source check; does not verify the active server")
     briefing = actions.add_parser("briefing", parents=[shared], help="prepare or replay the current briefing")
     briefing.add_argument("--captain", required=True)
     briefing.add_argument("--canary", action="store_true",
@@ -1170,7 +1189,8 @@ def run_shift(args):
             raise ShiftError("Set PHALANX_RUNNER_TOKEN for Captain commands")
         api = APIClient(config["base_url"], token).call
         handlers = {
-            "wake": lambda: wake(api, charter, args.captain, config=config, canary=args.canary),
+            "wake": lambda: wake(api, charter, args.captain, config=config, canary=args.canary,
+                                 legacy_server_revision=args.legacy_server_revision),
             "briefing": lambda: prepare_briefing(api, charter, args.captain, canary=args.canary),
             "briefing-ack": lambda: acknowledge_briefing(api, args.captain, args.revision,
                                                          args.snapshot_digest),
