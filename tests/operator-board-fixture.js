@@ -289,7 +289,7 @@
     const headerMain = header.querySelector(".bar-main");
     const health = header.querySelector(".health");
     const actions = header.querySelector(".actions");
-    const headerGroups = innerWidth <= 840
+    const headerGroups = innerWidth <= 920
       ? [headerMain.querySelector(".brand"), headerMain.querySelector(".board-navigation"), health, actions]
       : [...headerMain.children];
     const summary = header.querySelector(".bar-meta");
@@ -309,7 +309,7 @@
     assert(root.querySelector(".brand .sub").textContent === "Scribe" &&
       getComputedStyle(root.querySelector(".brand .sub")).display !== "none",
     "Scribe remains a visible product label on every viewport");
-    const expectedGroups = innerWidth <= 840
+    const expectedGroups = innerWidth <= 920
       ? ["brand", "board-navigation", "health", "actions"]
       : ["brand", "board-navigation", "bar-end"];
     assert(headerGroups.length === expectedGroups.length &&
@@ -339,7 +339,7 @@
         boxes[1].left >= boxes[0].right && boxes[1].right <= boxes[2].left,
       "Desktop aligns navigation between the brand and operator controls: " +
         JSON.stringify(boxes.map(({ x, y, width, height }) => ({ x, y, width, height }))));
-    } else if (innerWidth <= 760) {
+    } else if (innerWidth <= 920) {
       assert(boxes[1].top >= boxes[0].bottom &&
         boxes[2].top < boxes[1].bottom && boxes[2].bottom > boxes[1].top &&
         boxes[3].top >= boxes[1].bottom,
@@ -351,7 +351,7 @@
     health.className = "health h-down";
     health.querySelector("strong").textContent = "Disconnected";
     health.querySelector(".health-note").textContent = "showing data from December 11, 2026, 12:00:00 AM";
-    health.querySelector(".health-endpoint").textContent = "scribe.company.example";
+    health.querySelector(".health-endpoint").textContent = "phalanx-operator.prod.example-company.com";
     const overlaps = (a, b) => a.left < b.right && b.left < a.right &&
       a.top < b.bottom && b.top < a.bottom;
     const disconnectedHealthBox = health.getBoundingClientRect();
@@ -363,7 +363,7 @@
       }));
     health.innerHTML = originalHealthMarkup;
     health.className = originalHealthClass;
-    if (innerWidth <= 840 || new URLSearchParams(location.search).has("header-only")) {
+    if (innerWidth <= 920 || new URLSearchParams(location.search).has("header-only")) {
       overviewReady = true;
       releaseOverview();
       openReady = true;

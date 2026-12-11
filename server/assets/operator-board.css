@@ -215,7 +215,7 @@ body { margin: 0; }
   .bar-main > .board-navigation { justify-content: flex-start; }
   .health-note { display: none; }
 }
-@media (max-width: 840px) {
+@media (max-width: 920px) {
   .bar-main {
     grid-template-areas: "brand brand" "nav health" "actions actions";
     row-gap: .1rem;
