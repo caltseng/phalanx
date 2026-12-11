@@ -256,9 +256,11 @@ may explicitly assert that revision with
 `--legacy-server-revision 3e7c7453c7fd51be42c15b7e01217c3a10894732` only after a fresh
 deployment/source check. This flag is an operator assertion; the client does not verify the
 running server version. It returns full status without staging or acknowledging a briefing.
-It can be included in the scheduled wake command when needed; no separate client configuration
-is required. The option is never inferred from a missing field or HTTP error. Without it,
-current briefing behavior remains the default and errors fail closed.
+For a recurring wake on that deployment, the operator may include the same flag in the
+scheduled command only after a fresh deployment/source check; this item does not change any
+existing live schedule. Reconcile `briefing.legacy_status` as the full status and do not run
+`shift briefing-ack` for that wake. The option is never inferred from a missing field or HTTP
+error. Without it, current briefing behavior remains the default and errors fail closed.
 
 ### Intake routing and charter lanes
 
@@ -348,7 +350,7 @@ If your Codex version provides one, use it and keep the same ordering and eviden
 This is one worked example of the table above.
 
 1. Start a new chat. Ask it to run `python -m phalanx shift prompt captain --config <shift config>` and follow the printed prompt. Its first wake registers it with `shift start --session-ref <its native session ID>`. Use the ID listed by the runtime's session tools, not an app project-session/workspace ID; confusing them produces an incorrect registration even if the command succeeds.
-2. Have the Captain wake every 5 minutes (D5) with a session automation on its own chat (`save_session_automation`, interval `minutes`, `every_minutes` 5). Use the prompt "Wake: run `python -m phalanx shift wake --captain <your registered Captain ID> --config <shift config>`. Follow the briefing and fresh charter. When reinforcement is due, read the full canonical workflow, then run its acknowledgement arguments through the same configured CLI." Idle notifications from its worker sessions wake it sooner.
+2. Have the Captain wake every 5 minutes (D5) with a session automation on its own chat (`save_session_automation`, interval `minutes`, `every_minutes` 5). Use the prompt "Wake: run `python -m phalanx shift wake --captain <your registered Captain ID> --config <shift config>`. Follow the briefing and fresh charter. When reinforcement is due, read the full canonical workflow, then run its acknowledgement arguments through the same configured CLI." Only after a fresh deployment/source check confirms the exact pre-briefing revision above, the operator may append `--legacy-server-revision 3e7c7453c7fd51be42c15b7e01217c3a10894732` to the scheduled command. When that explicit mode returns `briefing.legacy_status`, reconcile it as full status and do not acknowledge a briefing. This item does not modify any existing live automation. Idle notifications from its worker sessions wake it sooner.
 3. To launch a worker, the Captain runs `shift launch`, then creates one session with `create_session`:
    - `project_id` set to the returned `session_workspace`: the shift config's folder project for its `worktrees` folder. One project covers every item worktree, so the owner trusts it once. Registering each worktree as its own project would hold every launch on a trust prompt, and autopilot denies tools until it is answered;
    - `name` set to `session_name`;
