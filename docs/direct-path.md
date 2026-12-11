@@ -310,11 +310,6 @@ including cleanup-only wakes for ending Captains. A creator, including a keeper 
 its Captain only after a clean handoff; staleness alone is insufficient, and a successor does
 not inherit creator-only authority.
 
-Routine child notifications are hints, not state: repeated idle/archive notices and identical
-orphan flags are coalesced by the Captain after wake. Native idle notifications may still invoke
-the Captain/model; measure calls separately from API polls. Never suppress new questions, errors or
-completions.
-
 ### Runtime capabilities
 
 The Captain, keeper and worker prompts describe capabilities, not one runtime's tools. Map each
@@ -332,7 +327,7 @@ and never claim an effect the runtime did not confirm.
 | Inspect a session's kickoff and list the full inventory (nonce checks, launch recovery) | Session tools: list sessions, read a session's kickoff/metadata | **Limitation:** no verified agent-callable thread listing or inspection. The owner supplies the thread's ID and its first message; absence is never inferred |
 | Autonomous mode for workers | Kickoff mode `autopilot` | Thread approval/sandbox settings that let the worker run its checks, Git and `gh` without prompts, as the owner's policy allows |
 | Recurring Captain wake on its own chat | Session automation (`save_session_automation`, every 5 minutes) | Thread automation on the Captain's thread, every 5 minutes |
-| Early wake when a worker goes idle | Creator idle notifications | **Limitation:** none verified; the 5-minute wake is the only trigger |
+| Early wake when a worker goes idle | Idle notices invoke model; coalesce unchanged cleanup | Codex: only 5-minute wakes verified |
 | Scheduled keeper that starts a fresh run | App automation (`save_workflow`, `*/30 * * * *`) | Standalone or project automation every 30 minutes |
 | Keeper starts a Captain with its own wake | `create_session` with a 5-minute `schedule` | **Limitation:** same as worker start. The keeper gives the owner the Captain kickoff, including `--parent <most recent Captain ID>` when one exists; the owner starts it and adds its thread automation |
 | Ending Captain starts its successor | `create_session` with `shift handoff`'s `session_name` and `kickoff` | **Limitation:** same as worker start. The Captain gives the owner `session_name` and `kickoff` unchanged (the kickoff already names the parent), after checking its registered `successors` |
