@@ -8,7 +8,7 @@ and validation lives in [`server/internal/contract`](../server/internal/contract
 Use the spec for paths, fields and enums. This page covers only what the spec cannot
 express: roles, idempotency, fencing and conflict semantics.
 
-Routes deliberately outside the spec are HTML and documentation, not JSON contract:
+Outside the JSON contract:
 `GET`/`HEAD /` (landing page), the Scribe shell pages (`/operator/`, `/operator/queue`,
 `/operator/history`, `/operator/items/{item_id}`, `/operator/executions/{execution_id}`),
 `/operator/assets/*`, `/favicon.ico` (the bundled Phalanx SVG, also available at
