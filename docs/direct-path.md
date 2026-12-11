@@ -127,6 +127,9 @@ unavailable entry in later inventories until native inspection supersedes it.
 execution's** `state.target` in the writer kickoff. Without an environment, the kickoff
 says it is not configured; the [worker prompt](../phalanx/prompts/worker.md) covers the rest.
 
+See [Captain context checkpoints](usage.md#captain-context-checkpoints) for native support,
+measurement and bounded adoption.
+
 ### Prepared checks environments
 
 Keep each repository's prepared checks environment outside item worktrees and record its
