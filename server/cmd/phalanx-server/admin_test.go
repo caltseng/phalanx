@@ -72,7 +72,7 @@ func TestAdminUpgradesSchema26UnderTheServiceLock(t *testing.T) {
 	if _, version, _ := readPragmas(t, path); version != sqlite.OldestUpgradableVersion {
 		t.Fatal("refused upgrade changed the store", version)
 	}
-	for _, want := range []string{"Upgraded the Phalanx database to schema 29", "already current"} {
+	for _, want := range []string{"Upgraded the Phalanx database to schema 30", "already current"} {
 		output.Reset()
 		if err := runAdmin([]string{"upgrade"}, env, &output); err != nil || !strings.Contains(output.String(), want) {
 			t.Fatal("upgrade receipt", output.String(), err)
@@ -91,7 +91,7 @@ func TestAdminUpgradesSchema26UnderTheServiceLock(t *testing.T) {
 	}
 	defer upgraded.Close()
 	var recorded string
-	if err := upgraded.QueryRow("SELECT group_concat(version) FROM (SELECT version FROM " + sqlite.AdditiveTable + " ORDER BY version)").Scan(&recorded); err != nil || recorded != "27,28,29" {
+	if err := upgraded.QueryRow("SELECT group_concat(version) FROM (SELECT version FROM " + sqlite.AdditiveTable + " ORDER BY version)").Scan(&recorded); err != nil || recorded != "27,28,29,30" {
 		t.Fatal("additive upgrades not recorded", recorded, err)
 	}
 	identity, err := sqlite.SchemaIdentity(context.Background(), upgraded)

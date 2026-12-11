@@ -42,6 +42,10 @@ func (tx *Tx) CaptainBriefing(id string) (storage.CaptainBriefing, error) {
 }
 
 func (tx *Tx) SaveCaptainBriefing(briefing storage.CaptainBriefing) error {
+	pendingFull := int64(0)
+	if briefing.PendingFull {
+		pendingFull = 1
+	}
 	_, err := tx.conn.ExecContext(tx.ctx, `INSERT INTO captain_briefings (captain_id,acknowledged_revision,
 		issued_revision,acknowledged_authority,acknowledged_digest,acknowledged_snapshot_json,pending_revision,
 		pending_authority,pending_digest,pending_snapshot_json,pending_payload_json,pending_full,updated_at)
@@ -56,7 +60,7 @@ func (tx *Tx) SaveCaptainBriefing(briefing storage.CaptainBriefing) error {
 		briefing.CaptainID, briefing.AcknowledgedRevision, briefing.IssuedRevision, briefing.AcknowledgedAuthority,
 		briefing.AcknowledgedDigest, briefing.AcknowledgedSnapshotJSON, briefing.PendingRevision,
 		briefing.PendingAuthority, briefing.PendingDigest, briefing.PendingSnapshotJSON, briefing.PendingPayloadJSON,
-		briefing.PendingFull, briefing.UpdatedAt)
+		pendingFull, briefing.UpdatedAt)
 	return err
 }
 
