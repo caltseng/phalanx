@@ -289,7 +289,7 @@
     const headerMain = header.querySelector(".bar-main");
     const health = header.querySelector(".health");
     const actions = header.querySelector(".actions");
-    const headerGroups = innerWidth <= 480
+    const headerGroups = innerWidth <= 760
       ? [headerMain.querySelector(".brand"), headerMain.querySelector(".board-navigation"), health, actions]
       : [...headerMain.children];
     const summary = header.querySelector(".bar-meta");
@@ -309,7 +309,7 @@
     assert(root.querySelector(".brand .sub").textContent === "Scribe" &&
       getComputedStyle(root.querySelector(".brand .sub")).display !== "none",
     "Scribe remains a visible product label on every viewport");
-    const expectedGroups = innerWidth <= 480
+    const expectedGroups = innerWidth <= 760
       ? ["brand", "board-navigation", "health", "actions"]
       : ["brand", "board-navigation", "bar-end"];
     assert(headerGroups.length === expectedGroups.length &&
@@ -339,17 +339,12 @@
         boxes[1].left >= boxes[0].right && boxes[1].right <= boxes[2].left,
       "Desktop aligns navigation between the brand and operator controls: " +
         JSON.stringify(boxes.map(({ x, y, width, height }) => ({ x, y, width, height }))));
-    } else if (innerWidth <= 480) {
+    } else if (innerWidth <= 760) {
       assert(boxes[1].top >= boxes[0].bottom &&
         boxes[2].top < boxes[1].bottom && boxes[2].bottom > boxes[1].top &&
         boxes[3].top >= boxes[1].bottom,
-      "Phone header aligns live context with navigation and actions on their own row: " +
+      "Narrow header aligns live context with navigation and actions on their own row: " +
         JSON.stringify(boxes.map(({ x, y, width, height }) => ({ x, y, width, height }))));
-    } else if (innerWidth <= 760) {
-      assert(boxes[1].top >= boxes[0].bottom &&
-        boxes[2].top < boxes[0].bottom && boxes[2].bottom > boxes[0].top,
-        "Narrow header keeps live controls with the brand and reflows navigation beneath them: " +
-          JSON.stringify(boxes.map(({ x, y, width, height }) => ({ x, y, width, height }))));
     }
     if (innerWidth <= 760 || new URLSearchParams(location.search).has("header-only")) {
       overviewReady = true;

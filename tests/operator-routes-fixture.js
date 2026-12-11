@@ -7,6 +7,18 @@
   const assert = (value, message) => { if (!value) throw new Error(message); };
   function assertDockedActions(doc) {
     const header = doc.querySelector(".bar").getBoundingClientRect();
+    const compact = doc.defaultView.innerWidth <= 760;
+    const groups = compact
+      ? [".brand", ".board-navigation", ".health", ".actions"]
+      : [".brand", ".board-navigation", ".bar-end"];
+    const boxes = groups.map(selector => doc.querySelector(selector).getBoundingClientRect());
+    const viewportWidth = doc.documentElement.clientWidth;
+    assert(doc.querySelector(".bar").scrollWidth <= viewportWidth &&
+      boxes.every(box => box.left >= 0 && box.right <= viewportWidth) &&
+      boxes.every((box, index) => boxes.slice(index + 1).every(other =>
+        box.right <= other.left || other.right <= box.left || box.bottom <= other.top || other.bottom <= box.top)),
+    "Header groups stay within the viewport and do not overlap at " + doc.defaultView.innerWidth + "px: " +
+      JSON.stringify(boxes.map(({ x, y, width, height }) => ({ x, y, width, height }))));
     const rows = new Map();
     for (const tool of doc.querySelectorAll(".actions .tool-button")) {
       const box = tool.getBoundingClientRect();
@@ -584,7 +596,7 @@
       captainRows.textContent.includes("compactions 4") && captainRows.textContent.includes("compactions 0") &&
       !captainRows.textContent.includes("opaque-hash"), "HTTP adapter displays known counters and hides unknown telemetry");
     const heights = [];
-    for (const width of [280, 480, 760, 761, 900]) {
+    for (const width of [280, 480, 481, 500, 550, 600, 760, 761, 900]) {
       frame.style.width = width + "px";
       await new Promise(resolve => app.win.requestAnimationFrame(resolve));
       assertDockedActions(app.doc);
