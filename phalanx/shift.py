@@ -389,8 +389,8 @@ def prepare_briefing(api, charter, captain_id, *, canary=False, captain=None):
     elif pending:
         if pending.get("snapshot_digest") != digest or pending.get("authority_revision") != charter["revision"]:
             full_reason = "pending delivery differs from current observation"
-        elif canary and not pending.get("full_reconciliation"):
-            full_reason = "canary requires a full reconciliation before its first incremental delivery"
+        elif not canary and not pending.get("full_reconciliation"):
+            full_reason = "incremental delivery disabled outside an approved canary"
         else:
             staged = api(f"/v1/captains/{_q(captain_id)}/briefing", method="PUT", body={
                 "expected_revision": acknowledged_revision,
@@ -403,12 +403,16 @@ def prepare_briefing(api, charter, captain_id, *, canary=False, captain=None):
                                     status_bytes=len(_canonical_json(observed).encode("utf-8")),
                                     audit_status=observed if canary else None)
     else:
-        previous = state.get("acknowledged_snapshot")
-        delta, full_reason = _briefing_delta(previous, snapshot, acknowledged_revision)
-        if delta is not None:
-            delta_json = _canonical_json(delta)
-            if len(delta["items"]) > 25 or len(delta["flags"]) > 25 or len(delta_json.encode("utf-8")) > 16_384:
-                full_reason = "incremental output exceeds the bounded briefing limit"
+        if not canary:
+            full_reason = "incremental delivery disabled outside an approved canary"
+        else:
+            previous = state.get("acknowledged_snapshot")
+            delta, full_reason = _briefing_delta(previous, snapshot, acknowledged_revision)
+            if delta is not None:
+                delta_json = _canonical_json(delta)
+                if (len(delta["items"]) > 25 or len(delta["flags"]) > 25
+                        or len(delta_json.encode("utf-8")) > 16_384):
+                    full_reason = "incremental output exceeds the bounded briefing limit"
     full = full_reason is not None
     if full:
         payload = {

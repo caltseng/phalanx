@@ -245,10 +245,11 @@ for installed-source and instruction-receipt evidence.
 flag. A Captain's core loop is `shift start` once, then on each wake `shift wake`,
 `shift launch` plus `shift writer` to confirm each new worker session, and `shift handoff`
 at shift end; the [Captain prompt](../phalanx/prompts/captain.md) owns when to run the rest.
-`shift wake` prepares a revisioned briefing; `shift briefing-ack` commits its exact revision only
-after it was read and reconciled. The default is observe-only and retains `shift status` and
-repository checks. `shift wake --canary` is limited to an operator-approved bounded window and
-includes full `audit_status`; see the canonical [wake procedure](../phalanx/prompts/wake.md).
+`shift wake` prepares a full reconciliation by default; `shift briefing-ack` commits its exact
+revision only after it was read and reconciled. This preserves existing status and repository
+checks. Incremental change-only payloads require `shift wake --canary`, with full `audit_status`
+for comparison, and only in an operator-approved bounded window. Omit `--canary` to roll back
+to full reconciliation. See the canonical [wake procedure](../phalanx/prompts/wake.md).
 ### Intake routing and charter lanes
 
 Intake defaults to `checked_in`; explicit ready-only and report targets are preserved.

@@ -292,19 +292,32 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
                              "--snapshot-digest", first["snapshot_digest"])
         self.assertEqual(ack.returncode, 0, ack.stderr)
         self.assertEqual(json.loads(ack.stdout)["acknowledged_revision"], first["revision"])
-        unchanged = shift.prepare_briefing(self.api, self.charter, captain)
-        self.assertTrue(unchanged["unchanged"])
-        self.assertEqual(unchanged["briefing_bytes"], 0)
-        self.assertGreater(unchanged["status_snapshot_bytes"], 0)
+        observe = shift.prepare_briefing(self.api, self.charter, captain)
+        self.assertEqual(observe["mode"], "observe")
+        self.assertTrue(observe["full_reconciliation"])
+        self.assertIn("disabled outside an approved canary", observe["briefing"]["payload"]["reason"])
+        observe_ack = self.shift_cli("briefing-ack", "--captain", captain, "--revision", str(observe["revision"]),
+                                     "--snapshot-digest", observe["snapshot_digest"])
+        self.assertEqual(observe_ack.returncode, 0, observe_ack.stderr)
         unchanged_canary = shift.prepare_briefing(self.api, self.charter, captain, canary=True)
         self.assertTrue(unchanged_canary["unchanged"])
         self.assertIn("audit_status", unchanged_canary)
         self.assertGreater(unchanged_canary["status_snapshot_bytes"], 0)
 
         self.item(goal="Write the 雪 report")
-        incremental = shift.prepare_briefing(self.api, self.charter, captain)
+        observe_change = shift.prepare_briefing(self.api, self.charter, captain)
+        self.assertTrue(observe_change["full_reconciliation"])
+        self.assertEqual(observe_change["mode"], "observe")
+        observe_change_ack = self.shift_cli(
+            "briefing-ack", "--captain", captain, "--revision", str(observe_change["revision"]),
+            "--snapshot-digest", observe_change["snapshot_digest"])
+        self.assertEqual(observe_change_ack.returncode, 0, observe_change_ack.stderr)
+
+        self.item(goal="Write the canary report")
+        incremental = shift.prepare_briefing(self.api, self.charter, captain, canary=True)
         self.assertFalse(incremental["full_reconciliation"])
         self.assertEqual(incremental["briefing"]["payload"]["items"][0]["change"], "added")
+        self.assertIn("audit_status", incremental)
         self.assertGreater(incremental["briefing_bytes"], 0)
         self.assertLess(incremental["briefing_bytes"], incremental["status_snapshot_bytes"])
 
@@ -312,12 +325,12 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         self.start_server(self.database)
         self.config["base_url"] = self.url
         self.api = APIClient(self.config["base_url"], RUNNER).call
-        replay = shift.prepare_briefing(self.api, self.charter, captain)
+        replay = shift.prepare_briefing(self.api, self.charter, captain, canary=True)
         self.assertTrue(replay["replayed"])
         self.assertEqual(replay["revision"], incremental["revision"])
 
         self.item()
-        reconciled = shift.prepare_briefing(self.api, self.charter, captain)
+        reconciled = shift.prepare_briefing(self.api, self.charter, captain, canary=True)
         self.assertTrue(reconciled["full_reconciliation"])
         self.assertIn("pending delivery differs", reconciled["briefing"]["payload"]["reason"])
         with self.assertRaisesRegex(APIError, "409"):
