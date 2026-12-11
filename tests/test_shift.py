@@ -111,6 +111,23 @@ class WakeBackoffTest(unittest.TestCase):
         self.assertEqual((quiet["seconds"], quiet["step_seconds"], quiet["idle"]), (1800, 1800, True))
         self.assertFalse(quiet["periodic_audit_due"])
 
+    def test_duplicate_and_out_of_order_cleanup_flags_do_not_mask_new_questions(self):
+        old = (self.NOW - timedelta(hours=1)).isoformat()
+        new = (self.NOW - timedelta(minutes=1)).isoformat()
+        orphan = {"kind": "orphan_session", "first_seen": old}
+        changed_flag = {"kind": "orphan_session", "first_seen": new}
+        question = self.item(status="waiting_for_input", wait_age=60)
+
+        stale = self.recommend(items=[question], flags=[orphan, orphan])
+        self.assertTrue(stale["actionable"])
+        self.assertIn("new owner questions", stale["reason"])
+        self.assertNotIn("new flags", stale["reason"])
+
+        forward = self.recommend(items=[question], flags=[changed_flag, orphan, orphan])
+        reversed_order = self.recommend(items=[question], flags=[orphan, changed_flag, orphan])
+        self.assertEqual(forward["reason"], "new owner questions, new flags")
+        self.assertEqual(forward, reversed_order)
+
     def test_open_work_gets_bounded_audits_and_question_escalation_is_not_passed(self):
         old = (self.NOW - timedelta(hours=1)).isoformat()
         quiet = self.recommend(7200, items=[

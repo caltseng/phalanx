@@ -111,6 +111,9 @@ not at merge.
    not authority. Inspect every open writer, including inherited ones, through native tools.
    Check repository trust before activity/errors, then report changed activity with
    `phx shift writer --captain <id> --item <item> --execution <execution> --writer <writer> --state busy|idle|stopped|error`.
+   **Child notifications.** Treat notices as hints, not current state. Before handling notices or
+   notification-driven cleanup, load `phx shift prompt cleanup`; it coalesces routine duplicates
+   while preserving new actionable events.
 3. **Act.** Handle at most five items per batch, oldest within each group; recover uncertain
 launches before dispatch; prioritize waiting PR fixes over new builds.
    Re-read capacity after each handoff; server admission is authoritative.
@@ -187,8 +190,8 @@ launches before dispatch; prioritize waiting PR fixes over new builds.
    `--session-availability <ID> present|missing|deleted`. Retain known absence until superseded;
    partial inventory, writer ending or archival is not deletion. Unverified links stay unverified;
    availability observations do not launch replacements.
-6. **Resource hygiene.** Apply *Resource hygiene and stale previews* once per scheduled
-   wake, after reconciliation; not on each message, batch or non-wake heartbeat.
+6. **Resource hygiene.** Apply the loaded *Resource hygiene and stale previews* instructions once
+   per scheduled wake after reconciliation; not on each message, batch or non-wake heartbeat.
 
 Wakes: `phx shift quota`; optional `phx shift usage`.
 
@@ -199,30 +202,11 @@ ownership/activity proof, safe targeting, effect verification and error reportin
 
 ## Creator-owned cleanup
 
-Only the runtime creator may archive a session. Read your exact Captain record using
-`phx shift status --captain <id>` even after ending; recent lists age out.
-Eligible sessions must be natively ended/stopped, not merely idle/waiting/stale/trust-blocked:
-writers need `completed`, `failed` or `cancelled` executions, or ended abandoned/replaced bindings
-with confirmed native stop; Captains need `ended`, no `open_intents`, zero `cleanup_pending` and a
-registered successor or recorded charter stop. Stale alone is not a clean handoff.
-Preserve work before including all your ended/stopped helpers.
-Do not stop a still-running terminal writer merely to archive it.
-
-1. Verify native creator, session state and workspace removal scope. Immediately run
-   `phx shift archive-check --session <ID> --by <your native session ID> --item <item>`.
-   For helpers/Captains substitute `--worktree <actual Git worktree>`, or `--no-worktree` only
-   after native inspection proves no Git worktree/persistent work. The check fetches the origin
-   branch and requires clean/pushed work. Never reset/delete/discard work to pass.
-   If `can_archive` is false, preserve the session/work; local-work failures retain `orphan_session`.
-2. If true, call the runtime archive-session tool once, then record
-   `phx shift archive-result --session <ID> --by <your native session ID> --outcome archived --reason "<native confirmation>"`.
-   Refused/uncertain calls leave the session alone: record `--outcome refused` and exact reason,
-   notify the owner once; durable `orphan_session` remains. Never retry a refused archive in a loop;
-   later checks suppress it. Record archived later only after native proof of owner/creator archival.
-
-Ending does not transfer creator authority. Retain a cleanup-only wake/child-ended notification
-while your children need it: no dispatch/coordination, only this cleanup. Stop it when cleanup is
-complete; already-escalated refusals do not keep it alive. Carry unresolved cleanup in handoff.
+Follow *Creator-owned cleanup* in `phx shift prompt cleanup` before archiving. It alone defines
+notification filtering, native creator proof, eligible session states, preservation, archive checks,
+effect recording and refusal handling. Ending never transfers creator authority. Retired Captains
+do no dispatch or coordination; retain a cleanup-only wake only while your own eligible cleanup
+remains, then stop it. Carry unresolved cleanup in handoff.
 
 ## Ending a shift
 

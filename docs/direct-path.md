@@ -310,6 +310,11 @@ including cleanup-only wakes for ending Captains. A creator, including a keeper 
 its Captain only after a clean handoff; staleness alone is insufficient, and a successor does
 not inherit creator-only authority.
 
+Routine child notifications are hints, not state: repeated idle/archive notices and identical
+orphan flags are coalesced by the Captain after wake. Native idle notifications may still invoke
+the Captain/model; measure calls separately from API polls. Never suppress new questions, errors or
+completions.
+
 ### Runtime capabilities
 
 The Captain, keeper and worker prompts describe capabilities, not one runtime's tools. Map each
