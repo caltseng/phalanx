@@ -4,7 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
-	_ "embed"
+	"embed"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -21,40 +21,27 @@ var schema string
 //go:embed seed.sql
 var seed string
 
-//go:embed upgrade27.sql
-var upgrade27 string
-
-//go:embed upgrade28.sql
-var upgrade28 string
-
-//go:embed upgrade29.sql
-var upgrade29 string
-
-//go:embed upgrade30.sql
-var upgrade30 string
+//go:embed upgrades/*.sql
+var upgrades embed.FS
 
 // OldestUpgradableVersion is the oldest store version Upgrade converts.
 const OldestUpgradableVersion = 26
 
-// Schema26Identity is the SchemaIdentity of exactly canonical schema26. Upgrade
-// converts only that layout; other schema26 variants import to PostgreSQL first.
-const Schema26Identity = "0dcb83756493575e32e7c2daa6aa08bdcf3ec05373a8bb488b07578a1a27e507"
+// Identities are consecutive from OldestUpgradableVersion.
+var schemaIdentities = [...]string{
+	"0dcb83756493575e32e7c2daa6aa08bdcf3ec05373a8bb488b07578a1a27e507", // 26
+	"78569cd1402ae0fead177eedcacea956ee23aa86cffeca087ecd854136a963f1",
+	"4eab992c8f20093ccc3e9cc55f0dd0098191bf36007ab5e829161672b8e625a9",
+	"1c63ea60a39a98046dd05e89d0d146a820e99d392ff03b4e85dc0d5e78a7b5cd",
+	"8b89eede865f36ac76d92669fca5216477324a692ffd0fa293be7ef869a9ba39",
+}
 
-// Schema27Identity is the SchemaIdentity of exactly canonical schema27:
-// schema26 plus dispatch_pauses.
-const Schema27Identity = "78569cd1402ae0fead177eedcacea956ee23aa86cffeca087ecd854136a963f1"
+const SchemaVersion = OldestUpgradableVersion + len(schemaIdentities) - 1
 
-// upgradeSteps holds each reviewed conversion keyed by its source version and
-// the exact source identity it requires. An additive step only adds objects or
-// nullable/defaulted columns, so a build of the source version can keep serving
-// the result (see AdditiveTable); its declaration is fixed once released.
-var upgradeSteps = []struct {
-	from     int
-	identity string
-	sql      *string
-	additive bool
-}{{26, Schema26Identity, &upgrade27, true}, {27, Schema27Identity, &upgrade28, true},
-	{28, Schema28Identity, &upgrade29, true}, {29, Schema29Identity, &upgrade30, true}}
+// CanonicalIdentity returns the exact DDL identity for a supported version.
+func CanonicalIdentity(version int) string {
+	return schemaIdentities[version-OldestUpgradableVersion]
+}
 
 // AdditiveTable lists store versions reached by additive upgrades. SchemaIdentity
 // ignores it so identities stay those of the canonical schemas.
@@ -73,16 +60,6 @@ func servesAdditive(ctx context.Context, conn *sql.Conn, version int) error {
 	}
 	return nil
 }
-
-// Schema28Identity is the SchemaIdentity of exactly canonical schema28: schema27
-// plus dispatch_pauses.resume_at.
-const Schema28Identity = "4eab992c8f20093ccc3e9cc55f0dd0098191bf36007ab5e829161672b8e625a9"
-
-// Schema29Identity is the canonical schema29 identity.
-const Schema29Identity = "1c63ea60a39a98046dd05e89d0d146a820e99d392ff03b4e85dc0d5e78a7b5cd"
-
-// Schema30Identity is the canonical schema30 identity.
-const Schema30Identity = "8b89eede865f36ac76d92669fca5216477324a692ffd0fa293be7ef869a9ba39"
 
 type schemaQuerier interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
@@ -118,19 +95,10 @@ func Schema() string {
 	return schema
 }
 
-// Upgrade27 returns the reviewed schema 26 to 27 conversion statements.
-func Upgrade27() string {
-	return upgrade27
-}
-
-// Upgrade29 returns the reviewed schema 28 to 29 conversion statements.
-func Upgrade29() string {
-	return upgrade29
-}
-
-// Upgrade30 returns the reviewed schema 29 to 30 conversion statements.
-func Upgrade30() string {
-	return upgrade30
+// UpgradeSQL returns the reviewed additive conversion from one version to the next.
+func UpgradeSQL(from int) (string, error) {
+	body, err := upgrades.ReadFile(fmt.Sprintf("upgrades/%03d.sql", from+1))
+	return string(body), err
 }
 
 var errUnsupported = errors.New("Unsupported Phalanx database identity or schema version; existing stores require explicit offline conversion")
@@ -200,7 +168,7 @@ func Initialize(path string) (result error) {
 	return nil
 }
 
-// Upgrade converts an existing schema 26, 27 or 28 store to the current schema in
+// Upgrade converts a supported canonical store to the current schema in
 // one transaction, applying each reviewed step in order. It requires the caller
 // to hold the store's ownership lock, leaves a current store unchanged and
 // refuses any other identity or version.
@@ -243,27 +211,26 @@ func Upgrade(path string) (changed bool, result error) {
 	if journal != "delete" {
 		return false, errors.New("Phalanx requires SQLite DELETE journal mode")
 	}
-	for _, step := range upgradeSteps {
-		if step.from < version {
-			continue
-		}
+	for from := version; from < SchemaVersion; from++ {
 		identity, err := SchemaIdentity(ctx, conn)
 		if err != nil {
 			return false, err
 		}
-		if identity != step.identity {
-			return false, fmt.Errorf("Upgrade requires exactly canonical schema%d; import a retained or other schema%d variant into PostgreSQL before upgrading", step.from, step.from)
+		if identity != CanonicalIdentity(from) {
+			return false, fmt.Errorf("Upgrade requires exactly canonical schema%d; import a retained or other schema%d variant into PostgreSQL before upgrading", from, from)
 		}
-		if _, err := conn.ExecContext(ctx, *step.sql); err != nil {
+		statements, err := UpgradeSQL(from)
+		if err != nil {
 			return false, err
 		}
-		if step.additive {
-			if _, err := conn.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS "+AdditiveTable+" (version INTEGER PRIMARY KEY) WITHOUT ROWID"); err != nil {
-				return false, err
-			}
-			if _, err := conn.ExecContext(ctx, "INSERT OR IGNORE INTO "+AdditiveTable+" VALUES (?)", step.from+1); err != nil {
-				return false, err
-			}
+		if _, err := conn.ExecContext(ctx, statements); err != nil {
+			return false, err
+		}
+		if _, err := conn.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS "+AdditiveTable+" (version INTEGER PRIMARY KEY) WITHOUT ROWID"); err != nil {
+			return false, err
+		}
+		if _, err := conn.ExecContext(ctx, "INSERT OR IGNORE INTO "+AdditiveTable+" VALUES (?)", from+1); err != nil {
+			return false, err
 		}
 	}
 	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {

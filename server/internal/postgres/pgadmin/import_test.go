@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -39,7 +40,7 @@ func importSource(t *testing.T) (string, *sql.DB) {
 // schema27ImportSource is a canonical schema27 store, whose pauses predate resume times.
 func schema27ImportSource(t *testing.T) (string, *sql.DB) {
 	t.Helper()
-	path, db := testdb.NewFromSchema(t, testdb.Schema27(t))
+	path, db := testdb.NewFromSchema(t, testdb.SchemaAt(t, 27))
 	populateImportSource(t, path, db, "INSERT INTO dispatch_settings VALUES(1,0,10,5)")
 	if _, err := db.Exec("INSERT INTO dispatch_pauses VALUES('codex','','Quota exhausted','" + testdb.QueryTime + "')"); err != nil {
 		t.Fatal(err)
@@ -50,7 +51,7 @@ func schema27ImportSource(t *testing.T) (string, *sql.DB) {
 // schema28ImportSource is a canonical schema28 store, which predates provider quotas.
 func schema28ImportSource(t *testing.T) (string, *sql.DB) {
 	t.Helper()
-	path, db := testdb.NewFromSchema(t, testdb.Schema28(t))
+	path, db := testdb.NewFromSchema(t, testdb.SchemaAt(t, 28))
 	populateImportSource(t, path, db, "INSERT INTO dispatch_settings VALUES(1,0,10,5)")
 	return path, db
 }
@@ -58,7 +59,7 @@ func schema28ImportSource(t *testing.T) (string, *sql.DB) {
 // schema26ImportSource is a canonical schema26 store, which predates dispatch_pauses.
 func schema26ImportSource(t *testing.T) (string, *sql.DB) {
 	t.Helper()
-	path, db := testdb.NewFromSchema(t, testdb.Schema26(t))
+	path, db := testdb.NewFromSchema(t, testdb.SchemaAt(t, 26))
 	populateImportSource(t, path, db, "INSERT INTO dispatch_settings VALUES(1,0,10,5)")
 	return path, db
 }
@@ -67,7 +68,7 @@ func schema26ImportSource(t *testing.T) (string, *sql.DB) {
 // from canonical schema26 DDL; no live data or private schema is read.
 func retainedImportSource(t *testing.T) (string, *sql.DB) {
 	t.Helper()
-	ddl := testdb.Schema26(t)
+	ddl := testdb.SchemaAt(t, 26)
 	for _, change := range [][2]string{
 		{`pickup_json TEXT NOT NULL DEFAULT '{"repositories":{}}',`, `pickup_json TEXT NOT NULL DEFAULT '{"repositories":{},"runner_id":null}',`},
 		{"        paused INTEGER NOT NULL CHECK (paused IN (0, 1)),\n", "        paused INTEGER NOT NULL CHECK (paused IN (0, 1)),\n        aging_seconds INTEGER NOT NULL CHECK (aging_seconds > 0),\n"},
@@ -179,21 +180,42 @@ func populateImportSource(t *testing.T, path string, db *sql.DB, dispatch string
 }
 
 func TestCanonicalImportIdentity(t *testing.T) {
-	for _, fixture := range []struct {
-		ddl, want string
-	}{{testdb.Schema(), sourceSchema30}, {testdb.Schema29(t), sourceSchema29},
-		{testdb.Schema28(t), sourceSchema28}, {testdb.Schema27(t), sourceSchema27},
-		{testdb.Schema26(t), sourceSchema26}} {
-		_, db := testdb.NewFromSchema(t, fixture.ddl)
+	for version := sqlite.OldestUpgradableVersion; version <= sqlite.SchemaVersion; version++ {
+		_, db := testdb.NewFromSchema(t, testdb.SchemaAt(t, version))
 		tx, err := db.Begin()
 		if err != nil {
 			t.Fatal(err)
 		}
 		actual, err := schemaIdentity(context.Background(), tx)
 		tx.Rollback()
-		if err != nil || actual != fixture.want {
-			t.Fatal("canonical schema identity changed; review exhaustive mapping", actual, fixture.want, err)
+		if want := sqlite.CanonicalIdentity(version); err != nil || actual != want {
+			t.Fatal("canonical schema identity changed; review exhaustive mapping", actual, want, err)
 		}
+	}
+}
+
+func TestSourceInventoryPreservesOrderAndFindsNewTables(t *testing.T) {
+	_, db := testdb.New(t)
+	if _, err := db.Exec(`CREATE TABLE a_future (id INTEGER PRIMARY KEY AUTOINCREMENT);
+		CREATE TABLE additive_upgrades (version INTEGER PRIMARY KEY);
+		CREATE TABLE sqliteXunhashed (id INTEGER PRIMARY KEY);`); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	tables, err := sourceInventory(context.Background(), tx, sourceVariant{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, table := range tables {
+		names = append(names, table.name)
+	}
+	if want := append(slices.Clone(historicalTableOrder), "a_future"); !slices.Equal(names, want) {
+		t.Fatalf("source tables = %v, want %v", names, want)
 	}
 }
 
@@ -202,7 +224,7 @@ func TestSchema26ImportLeavesDispatchPausesEmpty(t *testing.T) {
 	path, _ := schema26ImportSource(t)
 	db, _ := fixture(t)
 	result, err := ImportSQLite(ctx, db, path, "synthetic")
-	if err != nil || result.SourceSchema != sourceSchema26 {
+	if err != nil || result.SourceSchema != sqlite.CanonicalIdentity(26) {
 		t.Fatal("canonical schema26 import refused", result.SourceSchema, err)
 	}
 	if _, exists := result.Tables["dispatch_pauses"]; exists {
@@ -218,7 +240,7 @@ func TestSchema27ImportKeepsPausesWithoutResumeTime(t *testing.T) {
 	path, _ := schema27ImportSource(t)
 	db, _ := fixture(t)
 	result, err := ImportSQLite(context.Background(), db, path, "synthetic")
-	if err != nil || result.SourceSchema != sourceSchema27 || result.Tables["dispatch_pauses"].Rows != 1 {
+	if err != nil || result.SourceSchema != sqlite.CanonicalIdentity(27) || result.Tables["dispatch_pauses"].Rows != 1 {
 		t.Fatal("canonical schema27 import refused", result.SourceSchema, err)
 	}
 	var unset int
@@ -232,7 +254,7 @@ func TestSchema28ImportLeavesProviderQuotasEmpty(t *testing.T) {
 	path, _ := schema28ImportSource(t)
 	db, _ := fixture(t)
 	result, err := ImportSQLite(ctx, db, path, "synthetic")
-	if err != nil || result.SourceSchema != sourceSchema28 {
+	if err != nil || result.SourceSchema != sqlite.CanonicalIdentity(28) {
 		t.Fatal("canonical schema28 import refused", result.SourceSchema, err)
 	}
 	for _, table := range []string{"provider_quotas", "quota_settings"} {
@@ -616,7 +638,7 @@ func TestRetainedSchema26ImportFailsClosed(t *testing.T) {
 	canonical, _ := importSource(t)
 	plain, _ := fixture(t)
 	result, err := ImportSQLite(ctx, plain, canonical, "synthetic")
-	if err != nil || result.SourceVariant != "" || result.SourceSchema != sourceSchema30 {
+	if err != nil || result.SourceVariant != "" || result.SourceSchema != sqlite.CanonicalIdentity(sqlite.SchemaVersion) {
 		t.Fatal("canonical import changed", result.SourceVariant, err)
 	}
 	var preserved int

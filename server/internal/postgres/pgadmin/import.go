@@ -12,6 +12,7 @@ import (
 	"hash"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,10 +20,6 @@ import (
 	"github.com/caltseng/phalanx/server/internal/postgres"
 	"github.com/caltseng/phalanx/server/internal/sqlite"
 )
-
-// Exact sqlite_schema identity, including indexes, checks and triggers. The
-// Go SQLite fixture is checked against this digest.
-const sourceSchema26 = sqlite.Schema26Identity
 
 // Exact identity of the documented retained-26 variant (see
 // server/internal/postgres/README.md#retained-26-import-variant): schema26 plus the retired
@@ -39,46 +36,19 @@ type retainedColumn struct {
 
 type sourceVariant struct {
 	name     string
-	version  int
 	retained map[[2]string]retainedColumn
-	// absent lists logical tables the source schema predates; they import empty.
-	absent map[string]bool
 }
 
-// Exact identity of canonical schema27: schema26 plus dispatch_pauses.
-const sourceSchema27 = sqlite.Schema27Identity
-
-// Exact identity of canonical schema28: schema27 plus dispatch_pauses.resume_at.
-const sourceSchema28 = sqlite.Schema28Identity
-
-// Exact identity of canonical schema29: schema28 plus provider_quotas and quota_settings.
-const sourceSchema29 = sqlite.Schema29Identity
-const sourceSchema30 = sqlite.Schema30Identity
-
-var schema28Absent = map[string]bool{
-	"provider_quotas": true, "quota_settings": true, "captain_briefings": true,
-}
-var schema29Absent = map[string]bool{"captain_briefings": true}
-
-var schema27Absent = map[string]bool{"provider_quotas": true, "quota_settings": true, "captain_briefings": true}
-
-var schema26Absent = map[string]bool{"dispatch_pauses": true, "provider_quotas": true, "quota_settings": true,
-	"captain_briefings": true}
-
-// Only exact recognized identities import; every other drift is refused.
-var sourceVariants = map[string]sourceVariant{
-	sourceSchema26: {version: 26, absent: schema26Absent},
-	sourceSchema26Retained: {name: "retained-26", version: 26, absent: schema26Absent, retained: map[[2]string]retainedColumn{
+var retained26 = sourceVariant{
+	name: "retained-26",
+	retained: map[[2]string]retainedColumn{
 		{"executions", "queue_affinity"}:       {table: "retained_execution_affinity", key: "execution_id"},
 		{"dispatch_settings", "aging_seconds"}: {table: "retained_dispatch_aging", key: "id"},
-	}},
-	sourceSchema27: {version: 27, absent: schema27Absent},
-	sourceSchema28: {version: 28, absent: schema28Absent},
-	sourceSchema29: {version: 29, absent: schema29Absent},
-	sourceSchema30: {version: 30},
+	},
 }
 
-var logicalTables = strings.Fields(`attempts captain_actions captains dependency_audit
+// Keep published source fingerprints stable. New tables sort after these.
+var historicalTableOrder = strings.Fields(`attempts captain_actions captains dependency_audit
 	dependency_refresh_jobs dispatch_pauses dispatch_settings executions flags github_observations
 	issue_scout_decisions issue_scout_passes issue_scout_settings issue_sources item_titles
 	local_check_results 	operator_change operator_pr operator_progress provider_quotas quota_settings captain_briefings
@@ -130,16 +100,37 @@ func schemaIdentity(ctx context.Context, tx *sql.Tx) (string, error) {
 }
 
 func sourceInventory(ctx context.Context, tx *sql.Tx, variant sourceVariant) ([]sourceTable, error) {
+	// The caller has already verified the exact DDL, so the catalog is the
+	// inventory for this version. Exclude SQLite internals and upgrade bookkeeping.
+	rows, err := tx.QueryContext(ctx, `SELECT name,sql FROM sqlite_schema
+		WHERE type='table' AND name NOT LIKE 'sqlite_%' AND tbl_name<>? ORDER BY name`, sqlite.AdditiveTable)
+	if err != nil {
+		return nil, errors.New("cannot inspect source tables")
+	}
 	var result []sourceTable
-	for _, name := range logicalTables {
-		if variant.absent[name] {
-			continue
+	for rows.Next() {
+		var name, ddl string
+		if err := rows.Scan(&name, &ddl); err != nil {
+			rows.Close()
+			return nil, errors.New("cannot decode source tables")
 		}
-		var ddl string
-		if err := tx.QueryRowContext(ctx, "SELECT sql FROM sqlite_schema WHERE type='table' AND name=?", name).Scan(&ddl); err != nil {
-			return nil, errors.New("SQLite source table missing")
+		result = append(result, sourceTable{name: name, rowid: !strings.Contains(ddl, "WITHOUT ROWID")})
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, errors.New("cannot read source tables")
+	}
+	rank := func(name string) int {
+		if i := slices.Index(historicalTableOrder, name); i >= 0 {
+			return i
 		}
-		table := sourceTable{name: name, rowid: !strings.Contains(ddl, "WITHOUT ROWID")}
+		return len(historicalTableOrder)
+	}
+	slices.SortStableFunc(result, func(a, b sourceTable) int { return rank(a.name) - rank(b.name) })
+	for i := range result {
+		table := &result[i]
+		name := table.name
 		rows, err := tx.QueryContext(ctx, "PRAGMA table_xinfo("+quoted(name)+")")
 		if err != nil {
 			return nil, errors.New("cannot inspect source columns")
@@ -162,7 +153,6 @@ func sourceInventory(ctx context.Context, tx *sql.Tx, variant sourceVariant) ([]
 		if err != nil {
 			return nil, errors.New("cannot read source columns")
 		}
-		result = append(result, table)
 	}
 	return result, nil
 }
@@ -400,12 +390,13 @@ func importSQLite(ctx context.Context, db *sql.DB, source, revision string, afte
 	}
 	defer src.Rollback()
 	var appID, version int
+	versionError := fmt.Errorf("import requires a Phalanx schema%d through schema%d SQLite source", sqlite.OldestUpgradableVersion, sqlite.SchemaVersion)
 	if err := src.QueryRowContext(ctx, "PRAGMA application_id").Scan(&appID); err != nil || appID != sqlite.ApplicationID {
-		return result, errors.New("import requires a Phalanx schema26 through schema30 SQLite source")
+		return result, versionError
 	}
 	if err := src.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil ||
 		version < sqlite.OldestUpgradableVersion || version > sqlite.SchemaVersion {
-		return result, errors.New("import requires a Phalanx schema26 through schema30 SQLite source")
+		return result, versionError
 	}
 	var integrity string
 	if err := src.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&integrity); err != nil || integrity != "ok" {
@@ -422,8 +413,12 @@ func importSQLite(ctx context.Context, db *sql.DB, source, revision string, afte
 		return result, errors.New("SQLite source foreign key check failed")
 	}
 	result.SourceSchema, err = schemaIdentity(ctx, src)
-	variant, known := sourceVariants[result.SourceSchema]
-	if err != nil || !known || variant.version != version {
+	var variant sourceVariant
+	switch {
+	case err == nil && result.SourceSchema == sqlite.CanonicalIdentity(version):
+	case err == nil && version == 26 && result.SourceSchema == sourceSchema26Retained:
+		variant = retained26
+	default:
 		return result, errors.New("SQLite schema DDL identity mismatch; no compatible import mapping")
 	}
 	result.SourceVariant = variant.name
