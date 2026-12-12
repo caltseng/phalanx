@@ -14,7 +14,8 @@
     "report_drafting", "report_review", "report_storage"];
   const GLYPH = { attn: "!", ok: "✓", fail: "✕", muted: "–" };
   const DISPLAY_LABEL = { checked_in: "Merged", queue_backlogged: "Queue backlogged",
-    captain_idle_with_work: "Dispatch overdue" };
+    captain_idle_with_work: "Dispatch overdue",
+    idle_capacity_with_queued_work: "Idle capacity with queued work" };
   const absolute = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
   const { h, svg, safeUrl, readSignal } = window.PhalanxOperatorHelpers;
   const BRAND_ASSET = new URL("phalanx-brand.svg", document.currentScript.src).href;

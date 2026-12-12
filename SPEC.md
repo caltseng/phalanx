@@ -218,6 +218,14 @@ the [API reference](docs/api.md#captain-workflow-reinforcement) defines reinforc
 - Scoped pauses cover one Captain runtime/account. An owner quota threshold may apply them from
   verified provider quota observations; see [quota monitoring](docs/usage.md#provider-quota-monitoring).
 - Captains consider repo mappings, charter scope, dependencies and retry time.
+- Every Captain heartbeat/status/wake computes `launch_deficit` as the nonnegative minimum
+  of free Building slots, free Total slots and eligible scoped pickup count, with a required
+  fill action when positive. Filling it is the first operational obligation of each wake,
+  before reactive blocker coordination; see the canonical Captain prompt for recovery and authority.
+  `shift launch --fill` reserves up to that deficit through existing fenced per-item admission,
+  returning each kickoff/session name. The runtime creates/confirms the native sessions.
+  Scribe immediately flags eligible queued work with idle Building and Total capacity;
+  paused, held, dependency-blocked and scope/readiness-blocked work is not eligible.
   Pickup candidates rank eligible work by urgent/normal/low intake priority, preserving
   execution creation order and stable execution ID within each priority.
 - Never infer server admission from board counts. The server checks current durable

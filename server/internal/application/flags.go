@@ -175,7 +175,7 @@ func idleCaptainFlags(tx storage.Tx, now time.Time, current pickupContext) ([]Fl
 	if len(current.Live) == 0 {
 		return result, nil
 	}
-	rows, err := tx.OverdueQueue(now.Add(-queueBacklogDelay).UnixMicro() / 1000)
+	rows, err := tx.OverdueQueue(now.UnixMicro() / 1000)
 	if err != nil {
 		return nil, err
 	}
@@ -183,6 +183,25 @@ func idleCaptainFlags(tx storage.Tx, now time.Time, current pickupContext) ([]Fl
 		decision, err := pickupDecision(row, now, current)
 		if err != nil {
 			return nil, err
+		}
+		if decision.Eligible &&
+			current.Capacity.BuildingWriters < current.Capacity.MaxBuildingWriters &&
+			current.Capacity.ActiveWriters < current.Capacity.MaxWriters &&
+			*row.ReadySince > now.Add(-captainIdleDelay).UnixMicro()/1000 {
+			result = append(result, serverFlag("idle_capacity_with_queued_work",
+				fmt.Sprintf("Eligible work queued with idle capacity; Building %d/%d, Total %d/%d",
+					current.Capacity.BuildingWriters, current.Capacity.MaxBuildingWriters,
+					current.Capacity.ActiveWriters, current.Capacity.MaxWriters),
+				"A scoped Captain runs shift launch --fill and creates/confirms each returned native session before other coordination",
+				timestamp(time.UnixMilli(*row.ReadySince).UTC()),
+				contract.FlagKey{ItemID: row.ItemID, ExecutionID: row.ID}, false))
+			if len(result) >= derivedLimit {
+				break
+			}
+			continue
+		}
+		if *row.ReadySince > now.Add(-queueBacklogDelay).UnixMicro()/1000 {
+			continue
 		}
 		waiting := current.Admission[Stage(row.Stage)]
 		kind, reason, recovery := "", "", ""

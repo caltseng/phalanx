@@ -276,8 +276,9 @@ server setting. The Captain records `held` actions for deliberately deferred run
 the [Captain workflow](../phalanx/prompts/captain.md#every-wake) describes; a hold explains
 the board wait and suppresses dispatch-overdue warnings but never reserves capacity.
 Dependencies, dispatch pause, retry, Building/Total capacity and PR-rework preference remain
-authoritative waits. Eligible intake with no writer and no exclusion raises the 60-minute
-`captain_idle_with_work` (**Dispatch overdue**) flag; capacity and pause use the 30-minute
+authoritative waits. Eligible work with free Building/Total raises `idle_capacity_with_queued_work`
+immediately; `captain_idle_with_work` marks 60-minute dispatch overdue. Fill capacity via
+[Captain workflow](../phalanx/prompts/captain.md#every-wake); capacity/pause use the 30-minute
 `queue_backlogged` budget; scope, uninitialized authority and repository/trust blockers use
 the 30-minute `pickup_blocked` flag with owner notification.
 
