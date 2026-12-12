@@ -12,7 +12,7 @@ from phalanx.api_client import APIClient
 from phalanx.work_cli import credential
 
 from fixtures import OWNER, ServerFixture, connect, git
-from test_shift import ShiftRepositoryFixture
+from shift_fixtures import ShiftRepositoryFixture
 
 
 class ArchiveRegistrationTest(unittest.TestCase):

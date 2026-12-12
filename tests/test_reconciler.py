@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from phalanx.api_client import APIClient, APIError
 from phalanx.local_checks import run_check
-from phalanx.github import DEPLOYMENT_WINDOW, CommitChecks, GitHubError, PullRequest
+from phalanx.github import DEPLOYMENT_WINDOW, CommitChecks, GitHubError
 from phalanx.github_checks import CheckCollection
 from phalanx.reconciler import Reconciler, ReconcilerError
 from phalanx.validation import GateResult, GateState
@@ -25,8 +25,10 @@ from fixtures import (
     OWNER, RUNNER, WAIT_SECONDS, SharedServerFixture, claim_stage, connect, git, initialize,
     write_transaction,
 )
+from reconciler_fixtures import BASE, FakeGitHub, pull_request
 
-HEAD, BASE, OTHER = "a" * 40, "b" * 40, "c" * 40
+
+HEAD, OTHER = "a" * 40, "c" * 40
 
 
 class ObservationRouteTest(SharedServerFixture, unittest.TestCase):
@@ -195,11 +197,6 @@ class APITest(unittest.TestCase):
                 api.call("/v1/flags")
 
 
-def pull_request(head, branch, *, state="open", draft=False, merged=False, mergeable=True):
-    return PullRequest(7, "PR_7", "https://github.com/example/repo/pull/7", state, draft, merged, head,
-                       branch, "example", "example/repo", BASE, "main", "example/repo", None, mergeable)
-
-
 class FakeAPI:
     def __init__(self, executions, remotes, closed=()):
         self.executions = executions
@@ -233,36 +230,6 @@ class FakeAPI:
             self.local_checks.append(body)
             return {"recorded": True}
         raise AssertionError(f"Unexpected API call: {path}")
-
-
-class FakeGitHub:
-    def __init__(self, pulls=(), error=None, feedback_error=None, parents=(), on_branch=False, listed=None):
-        self.pulls = pulls
-        # What the list endpoint returns, if it differs from the exact PRs.
-        self.listed = pulls if listed is None else listed
-        self.error = error
-        self.feedback_error = feedback_error
-        self.parents = parents
-        self.on_branch = on_branch
-
-    def get_commit_parents(self, sha):
-        return self.parents
-
-    def is_on_branch(self, sha, branch):
-        return self.on_branch and branch == "main"
-
-    def get_pull_request(self, number):
-        if self.error:
-            raise self.error
-        return next(pull for pull in self.pulls if pull.number == number)
-
-    def list_matching_pull_requests(self, *, head_owner, head):
-        return tuple(pull for pull in self.listed if pull.head_ref == head)
-
-    def get_actionable_feedback(self, number):
-        if self.feedback_error:
-            raise self.feedback_error
-        return (("THREAD", "alice on app.py: rename this"),)
 
 
 def execution(item_id, repo="repo", primary=None):
