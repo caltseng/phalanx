@@ -16,7 +16,7 @@ TARGETS = ("report", "ready_for_check_in", "checked_in")
 DEFERRED_COMMANDS = (
     ("work", "work_cli", "a registered worker session's commands (writer token)"),
     ("reconcile", "reconciler", "observe GitHub and git for open items, run pre-PR checks, and notify on flags"),
-    ("shift", "shift", "a Captain's commands on the direct path (runner token)"),
+    ("shift", "shift_cli", "a Captain's commands on the direct path (runner token)"),
     ("muster", "muster", "inspect an existing direct muster (never initializes state)"),
     ("deploy", "deployment", "explicit setup and foreground service entrypoints"),
 )

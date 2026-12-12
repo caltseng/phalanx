@@ -1,0 +1,434 @@
+from contextlib import closing
+import hashlib
+import json
+from pathlib import Path
+import sqlite3
+import threading
+import unittest
+from unittest import mock
+
+from phalanx import shift, workspaces
+from phalanx.api_client import APIClient, APIError
+from phalanx.charter import load_charter
+from phalanx.work_cli import credential
+
+from fixtures import OWNER, git
+from shift_fixture import CHARTER, ShiftFixture
+
+
+class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
+    def test_captain_launches_a_replayable_writer_and_counts_wakes(self):
+        started = shift.start(self.api, self.charter, "chat-1")
+        captain = started["captain"]["id"]
+        self.assertEqual(shift.start(self.api, self.charter, "chat-1")["captain"]["id"], captain)
+        self.assertEqual(started["captain"]["charter_revision"], self.charter["revision"])
+        item = self.item()
+        self.item("other")
+
+        with mock.patch("phalanx.workspaces.git", wraps=workspaces.git) as calls:
+            launched = shift.launch(self.api, self.config, self.charter, captain, item["id"])
+        checkout = Path(self.config["repositories"]["repo"]["checkout"]).resolve()
+        checkout_calls = [call.args[1:] for call in calls.call_args_list if call.args[0] == checkout]
+        self.assertEqual(sum(args[:2] == ("rev-parse", "--show-toplevel") for args in checkout_calls), 1)
+        self.assertEqual(sum(args[:3] == ("config", "--get-all", "remote.origin.url") for args in checkout_calls), 1)
+        writer = launched["writer"]
+        self.assertEqual((launched["status"], writer["state"], writer["captain_id"]), ("running", "launching", captain))
+        self.assertEqual(launched["session_name"], "Write the report [phx]")
+        self.assertEqual(launched["session_identity"], {
+            "item_id": item["id"], "writer_id": writer["id"], "writer_nonce": writer["nonce"]})
+        self.assertLessEqual(len(launched["session_name"]), 40)
+        self.assertEqual(launched["session_workspace"], "ws-1")
+        worktree = Path(launched["worktree"])
+        self.assertTrue(worktree.is_relative_to(Path(self.config["worktrees"]).resolve()))
+        for text in (str(worktree), writer["nonce"], "Write the report", "- Cite files", "python -m phalanx work"):
+            self.assertIn(text, launched["kickoff"])
+        base_url, token = credential(worktree)
+        self.assertEqual(APIClient(base_url, token).call("/v1/writer")["writer"]["id"], writer["id"])
+
+        replay = shift.launch(self.api, self.config, self.charter, captain, item["id"])
+        self.assertEqual((replay["writer"]["id"], replay["writer"]["nonce"]), (writer["id"], writer["nonce"]))
+        self.assertEqual(replay["session_name"], launched["session_name"])
+        self.assertNotIn(token, launched["session_name"])
+        self.assertNotIn(token, json.dumps(launched["session_identity"]))
+        route = f"/v1/items/{item['id']}/executions/{launched['execution_id']}/writer"
+        self.api(route + "/withdraw", body={"captain_id": captain, "writer_id": writer["id"],
+                                            "reason": "never launched"})
+        fresh = shift.launch(self.api, self.config, self.charter, captain, item["id"])["writer"]
+        self.assertNotIn(fresh["nonce"], (writer["nonce"],))
+        self.assertEqual(fresh["state"], "launching")
+        self.api(route, body={"captain_id": captain, "writer_id": fresh["id"], "session_id": "s-1"}, method="PATCH")
+
+        status = shift.status(self.api, self.charter)
+        self.assertEqual([entry["item_id"] for entry in status["items"]], [item["id"]])
+        self.assertEqual(status["items"][0]["writer"]["session_id"], "s-1")
+        self.assertEqual(status["excluded_items"], 1)
+
+        beat = shift.heartbeat(self.api, self.charter, captain, wake=True, focus=[item["id"]],
+                               sessions=[{"id": "s-1", "name": launched["session_name"]}])
+        self.assertEqual((beat["captain"]["wake_count"], beat["shift"]["handoff_due"]), (1, []))
+        first_seen = beat["captain"]["sessions"][0]["first_seen"]
+        beat = shift.heartbeat(self.api, self.charter, captain, wake=True, handoff_note="Pilot running")
+        self.assertEqual((beat["captain"]["wake_count"], beat["captain"]["focus"], beat["captain"]["sessions"]),
+                         (2, [item["id"]], [{"id": "s-1", "name": launched["session_name"], "first_seen": first_seen}]))
+        self.assertEqual(beat["shift"]["handoff_due"], [])
+        ended = shift.heartbeat(self.api, self.charter, captain, state="ended")["captain"]
+        self.assertEqual((ended["state"], ended["handoff_note"], ended["wake_count"]), ("ended", "Pilot running", 2))
+
+    def test_launch_projects_current_review_requirement_without_captain_notes_or_permissions(self):
+        path = Path(self.config["charter"])
+        path.write_text(CHARTER + 'notes = "Historical routing: old reviewer only. Captain may deploy services."\n',
+                        encoding="utf-8")
+        current = load_charter(self.config)
+        captain = shift.start(self.api, current, "review-captain", config=self.config)["captain"]["id"]
+        item = self.item()
+        launched = shift.launch(self.api, self.config, current, captain, item["id"],
+                                independent_final_head_review=True, charter_revision=current["revision"])
+        expected = {"charter_revision": current["revision"], "repository": "repo",
+                    "independent_final_head_review": "required"}
+        self.assertEqual(launched["writer_authority"], expected)
+        projected = launched["kickoff"].split("## Current writer review authority\n\n", 1)[1].split(
+            "\n\nThis is the Captain", 1)[0]
+        self.assertEqual(json.loads(projected), expected)
+        self.assertNotIn(current["notes"], launched["kickoff"])
+        self.assertNotIn(current["allowed_actions"][0], projected)
+        path.write_text(CHARTER + 'notes = "Current requirement: independent final-head approval."\n',
+                        encoding="utf-8")
+        changed = load_charter(self.config)
+        with self.assertRaises(shift.ShiftError):
+            shift.launch(self.api, self.config, changed, captain, item["id"],
+                         independent_final_head_review=True, charter_revision=current["revision"])
+        replay = shift.launch(self.api, self.config, changed, captain, item["id"],
+                              independent_final_head_review=True, charter_revision=changed["revision"])
+        self.assertEqual(replay["writer"]["id"], launched["writer"]["id"])
+        self.assertEqual(replay["writer"]["nonce"], launched["writer"]["nonce"])
+        self.assertEqual(replay["writer_authority"]["charter_revision"], changed["revision"])
+        omitted = shift.launch(self.api, self.config, changed, captain, item["id"])
+        self.assertEqual(omitted["writer_authority"]["independent_final_head_review"], "unspecified")
+        self.assertIn("is not a waiver", omitted["kickoff"])
+
+    def test_interrupted_registration_reply_replays_the_pending_reservation(self):
+        captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
+        item = self.item()
+        committed = []
+
+        def lose_reply(route, **options):
+            response = self.api(route, **options)
+            if route.endswith("/writer") and "body" in options:
+                committed.append(response)
+                raise ConnectionError("Registration committed, reply lost")
+            return response
+
+        with self.assertRaisesRegex(ConnectionError, "reply lost"):
+            shift.launch(lose_reply, self.config, self.charter, captain, item["id"])
+        original = committed[0]["writer"]
+        pending = shift.status(self.api, self.charter)["items"][0]
+        self.assertEqual(pending["writer"]["state"], "launching")
+        self.assertEqual(pending["writer"]["nonce"], original["nonce"])
+        self.assertIn("handoff pending", pending["wait_reason"])
+        self.assertIn("fresh full native inventory", pending["resume_trigger"])
+        self.assertEqual((pending["writer"]["created_at"], pending["writer"]["confirmed_at"]),
+                         (original["created_at"], None))
+        replay = shift.launch(self.api, self.config, self.charter, captain, item["id"])
+        self.assertEqual(replay["writer"], original)
+        worktree = Path(replay["worktree"])
+        self.assertFalse(shift.credential_path(worktree).with_name(shift.PENDING).exists())
+        base_url, token = credential(worktree)
+        self.assertEqual(APIClient(base_url, token).call("/v1/writer")["writer"], original)
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM writers").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT count(*) FROM attempts").fetchone()[0], 1)
+
+    def test_native_creation_before_confirmation_recovers_the_same_full_nonce_at_capacity(self):
+        self.request("/v1/dispatch/settings", OWNER, {"max_writers": 1, "max_building_writers": 1}, method="PUT")
+        captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
+        item = self.item()
+        held = self.item()
+        reason = f"Owner requires ordered delivery behind {item['id']}"
+        self.api(f"/v1/items/{held['id']}/captain-actions",
+                 body={"captain_id": captain, "action": "held", "reason": reason})
+        launched = shift.launch(self.api, self.config, self.charter, captain, item["id"])
+        original = launched["writer"]
+        # Native creation succeeded but the Captain was interrupted before confirmation.
+        shift.heartbeat(self.api, self.charter, captain, sessions=[
+            {"id": "unrelated", "name": launched["session_name"], "writer_nonce": "other_nonce_123456"},
+            {"id": "created", "name": "Renamed task", "writer_nonce": original["nonce"]},
+        ])
+        checkpoint = self.shift_cli("context", "--captain", captain, "--session-ref", "chat-1",
+                                    "--canary", "--used-tokens", "60000", "--runtime-method", "operator")
+        self.assertEqual(checkpoint.returncode, 0, checkpoint.stderr)
+        self.assertEqual(json.loads(checkpoint.stdout)["recommendation"], "prepare_checkpoint")
+
+        # Resume with a fresh CLI process and the existing API after an interrupted native create.
+        resumed = self.shift_cli("status", "--captain", captain)
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        view = json.loads(resumed.stdout)
+        rows = {row["item_id"]: row for row in view["items"]}
+        pending = rows[item["id"]]
+        self.assertEqual(pending["execution_id"], launched["execution_id"])
+        self.assertEqual(pending["writer"]["id"], original["id"])
+        self.assertIsNone(pending["writer"]["session_id"])
+        self.assertIn("fresh full native inventory", pending["resume_trigger"])
+        self.assertEqual(rows[held["id"]]["pickup"]["code"], "held")
+        self.assertIn(reason, rows[held["id"]]["wait_reason"])
+        self.assertEqual(view["captain"]["charter_revision"], self.charter["revision"])
+        self.assertIsNone(view["captain"]["compaction_count"])
+        self.assertEqual(view["captain"]["successors"], [])
+        self.request("/v1/dispatch/settings", OWNER, {"paused": True}, method="PUT")
+        replay = shift.launch(self.api, self.config, self.charter, captain, item["id"])
+        self.assertEqual(replay["writer"], original)
+        inventory = view["captain"]["sessions"]
+        (native,) = [session for session in inventory if session["writer_nonce"] == original["nonce"]]
+        route = f"/v1/items/{item['id']}/executions/{launched['execution_id']}/writer"
+        body = {"captain_id": captain, "writer_id": original["id"], "session_id": native["id"]}
+
+        def lose_confirmation_reply():
+            self.api(route, body=body, method="PATCH")
+            raise ConnectionError("Confirmation committed, reply lost")
+
+        with self.assertRaisesRegex(ConnectionError, "reply lost"):
+            lose_confirmation_reply()
+        recovered = self.api(route, body=body, method="PATCH")["writer"]
+        self.assertEqual((recovered["id"], recovered["nonce"], recovered["attempt_id"]),
+                         (original["id"], original["nonce"], original["attempt_id"]))
+        self.assertEqual(recovered["session_id"], "created")
+        self.assertIsNotNone(recovered["confirmed_at"])
+        with self.assertRaisesRegex(ValueError, "already confirmed"):
+            self.api(route, body=dict(body, session_id="unrelated"), method="PATCH")
+        status = shift.status(self.api, self.charter)
+        self.assertEqual((status["active_writers"], status["building_writers"]), (1, 1))
+        self.assertIsNone(next(row for row in status["items"] if row["item_id"] == item["id"])["wait_reason"])
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM captains").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT count(*) FROM writers").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT count(*) FROM attempts").fetchone()[0], 1)
+
+    def test_writer_cap_counts_intents_and_confirmed_writers_across_captains(self):
+        self.request("/v1/dispatch/settings", OWNER, {"max_writers": 1, "max_building_writers": 1}, method="PUT")
+        captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
+        other = shift.start(self.api, self.charter, "chat-2")["captain"]["id"]
+        item, queued = self.item(), self.item()
+        launched = shift.launch(self.api, self.config, self.charter, captain, item["id"])
+        writer = launched["writer"]
+        route = f"/v1/items/{item['id']}/executions/{launched['execution_id']}/writer"
+        flags = self.api("/v1/flags")["flags"]
+        for session in (None, "s-1"):
+            with self.subTest(session=session):
+                if session:
+                    self.api(route, body={"captain_id": captain, "writer_id": writer["id"],
+                                          "session_id": session}, method="PATCH")
+                with self.assertRaisesRegex(ValueError, "Total capacity exhausted: max_writers=1"):
+                    shift.launch(self.api, self.config, self.charter, other, queued["id"])
+                status = shift.status(self.api, self.charter, other)
+                self.assertEqual((status["active_writers"], status["max_writers"]), (1, 1))
+                replay = shift.launch(self.api, self.config, self.charter, captain, item["id"])
+                self.assertEqual(replay["writer"]["id"], writer["id"])
+        self.assertEqual(self.api("/v1/flags")["flags"], flags)
+        self.api(route + "/withdraw", body={"captain_id": captain, "writer_id": writer["id"],
+                                            "reason": "stopped", "stopped": True})
+        self.assertEqual(shift.status(self.api, self.charter)["active_writers"], 0)
+        shift.launch(self.api, self.config, self.charter, other, queued["id"])
+
+    def test_replacement_at_writer_cap_releases_only_the_replaced_writer(self):
+        self.request("/v1/dispatch/settings", OWNER, {"max_writers": 1, "max_building_writers": 1}, method="PUT")
+        captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
+        item = self.item()
+        launched = shift.launch(self.api, self.config, self.charter, captain, item["id"])
+        replacement = shift.launch(self.api, self.config, self.charter, captain, item["id"],
+                                   replaces=launched["writer"]["id"])
+        self.assertEqual(replacement["writer"]["replaced_id"], launched["writer"]["id"])
+        self.assertEqual(shift.status(self.api, self.charter)["active_writers"], 1)
+        replay = shift.launch(self.api, self.config, self.charter, captain, item["id"],
+                              replaces=launched["writer"]["id"])
+        self.assertEqual(replay["writer"]["id"], replacement["writer"]["id"])
+        with self.assertRaisesRegex(ValueError, "max_writers=1"):
+            shift.launch(self.api, self.config, self.charter, captain, self.item()["id"])
+
+    def test_unmapped_replacement_preserves_writer_and_capacity(self):
+        self.request("/v1/dispatch/settings", OWNER, {"max_writers": 1, "max_building_writers": 1}, method="PUT")
+        captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
+        item = self.item()
+        launched = shift.launch(self.api, self.config, self.charter, captain, item["id"])
+        route = f"/v1/items/{item['id']}/executions/{launched['execution_id']}/writer"
+        self.api(route, body={"captain_id": captain, "writer_id": launched["writer"]["id"],
+                              "session_id": "original-session"}, method="PATCH")
+        worktree = Path(launched["worktree"])
+        path = shift.credential_path(worktree)
+        saved = path.read_bytes()
+        base_url, token = credential(worktree)
+        binding = APIClient(base_url, token).call("/v1/writer")
+        status = shift.status(self.api, self.charter)
+        with closing(sqlite3.connect(self.database)) as db:
+            writers = db.execute("SELECT * FROM writers").fetchall()
+            attempts = db.execute("SELECT * FROM attempts").fetchall()
+
+        config = {**self.config, "repositories": {}}
+        with (mock.patch.object(shift, "WorkspaceManager") as manager,
+              self.assertRaisesRegex(shift.ShiftError, "Repository repo has no checkout mapping")):
+            shift.launch(self.api, config, self.charter, captain, item["id"],
+                         replaces=launched["writer"]["id"])
+        manager.assert_not_called()
+        self.assertEqual(APIClient(base_url, token).call("/v1/writer"), binding)
+        after = shift.status(self.api, self.charter)
+        for field in ("active_writers", "building_writers"):
+            self.assertEqual(after[field], status[field])
+            self.assertEqual(after[field], 1)
+        self.assertEqual(path.read_bytes(), saved)
+        self.assertFalse(path.with_name(shift.PENDING).exists())
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute("SELECT * FROM writers").fetchall(), writers)
+            self.assertEqual(db.execute("SELECT * FROM attempts").fetchall(), attempts)
+
+    def test_completed_writer_releases_a_place(self):
+        self.request("/v1/dispatch/settings", OWNER, {"max_writers": 1, "max_building_writers": 1}, method="PUT")
+        captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
+        launched = shift.launch(self.api, self.config, self.charter, captain, self.item()["id"])
+        base_url, token = credential(Path(launched["worktree"]))
+        binding = APIClient(base_url, token).call("/v1/writer")
+        for evidence in ({"report_markdown": "# Report\n"},
+                         {"report_revision": hashlib.sha256(b"# Report\n").hexdigest()},
+                         {"report_revision": hashlib.sha256(b"# Report\n").hexdigest()}):
+            binding = APIClient(base_url, token).call(
+                              f"/v1/items/{binding['item_id']}/executions/{binding['id']}/result",
+                              body={"attempt_id": binding["writer"]["attempt_id"],
+                                    "stage": binding["state"]["stage"], "expected_version": binding["version"],
+                                    "outcome": "succeeded", **evidence})
+        self.assertEqual(binding["state"]["status"], "completed")
+        self.assertEqual(shift.status(self.api, self.charter)["active_writers"], 0)
+        shift.launch(self.api, self.config, self.charter, captain, self.item()["id"])
+
+    def test_launch_provisions_a_lockfile_before_registration_and_retries_failure(self):
+        captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
+        item = self.item()
+        mapping = self.config["repositories"]["repo"]
+        checkout = Path(mapping["checkout"])
+        remote = git(checkout, "config", "--get", "remote.origin.url")
+        manager = workspaces.WorkspaceManager(checkout, remote, Path(self.config["worktrees"]))
+        workspace = manager.prepare_from_origin(item["id"], branch="main")
+        (workspace.path / "package-lock.json").write_text('{"lockfileVersion":3}\n', encoding="utf-8")
+        git(workspace.path, "add", "package-lock.json")
+        git(workspace.path, "commit", "-m", "Add npm lockfile")
+
+        def install(argv, *, cwd, env, **kwargs):
+            self.assertEqual(cwd, workspace.path)
+            self.assertEqual(argv[:3], ["npm-test", "ci", "--ignore-scripts"])
+            self.assertIn("--include=dev", argv)
+            self.assertIn("--dry-run=false", argv)
+            self.assertIn("--package-lock-only=false", argv)
+            self.assertNotIn("PHALANX_RUNNER_TOKEN", env)
+            self.assertFalse(shift.credential_path(cwd).exists())
+            return mock.Mock(returncode=1, stderr=b"npm error code E401\nprivate registry detail")
+
+        with mock.patch("phalanx.shift._npm_command", return_value=["npm-test"]), \
+             mock.patch("phalanx.shift.subprocess", wraps=shift.subprocess) as npm, \
+             mock.patch.dict("os.environ", {"PHALANX_RUNNER_TOKEN": "not-for-npm"}):
+            mapping["checks_environment"] = "operator-prepared wrapper"
+            shift._prepare_npm(workspace.path, mapping)
+            npm.run.assert_not_called()
+            mapping["npm_dependencies"] = "local"
+
+            npm.run.side_effect = install
+            with self.assertRaisesRegex(shift.ShiftError, r"Cannot prepare workspace.*npm ci.*E401"):
+                shift.launch(self.api, self.config, self.charter, captain, item["id"])
+            self.assertEqual(shift.status(self.api, self.charter)["active_writers"], 0)
+
+            npm.run.side_effect = None
+            npm.run.return_value = mock.Mock(returncode=0)
+            launched = shift.launch(self.api, self.config, self.charter, captain, item["id"])
+            replayed = shift.launch(self.api, self.config, self.charter, captain, item["id"])
+            self.assertEqual(launched["writer"]["id"], replayed["writer"]["id"])
+            self.assertEqual(npm.run.call_count, 2)
+
+    def test_launch_without_node_lockfile_does_not_look_up_npm(self):
+        captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
+        item = self.item()
+        with mock.patch("phalanx.shift._npm_command") as command:
+            shift.launch(self.api, self.config, self.charter, captain, item["id"])
+            command.assert_not_called()
+
+    def test_launch_kickoff_names_the_repository_checks_environment_or_its_absence(self):
+        captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
+        item = self.item()
+        mapping = self.config["repositories"]["repo"]
+        for environment in (None, r'& "C:\checks env\Scripts\python.exe"', "uv run --no-sync python"):
+            with self.subTest(environment=environment):
+                if environment is not None:
+                    mapping["checks_environment"] = environment
+                prompt = shift.launch(self.api, self.config, self.charter, captain, item["id"])["kickoff"]
+                expected = (f"`{environment}`" if environment is not None
+                            else "Not configured. Do not guess an interpreter or command prefix.")
+                self.assertIn(f"Checks environment (interpreter or command prefix): {expected}", prompt)
+                self.assertIn("install packages or borrow another checkout's environment", " ".join(prompt.split()))
+                self.assertIn("python -m phalanx work question", prompt)
+                self.assertIn("Append repository check arguments to that environment, not the Phalanx command.",
+                              " ".join(prompt.split()))
+        self.config["pr_footer_url"] = "https://example.com/fork"
+        prompt = shift.launch(self.api, self.config, self.charter, captain, item["id"])["kickoff"]
+        self.assertIn("`Spearheaded by [Phalanx](https://example.com/fork)`", prompt)
+
+    def test_refused_launch_leaves_the_live_credential_untouched(self):
+        first = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
+        second = shift.start(self.api, self.charter, "chat-2")["captain"]["id"]
+        item = self.item()
+        launched = shift.launch(self.api, self.config, self.charter, first, item["id"])
+        worktree = Path(launched["worktree"])
+        live = shift.credential_path(worktree)
+        before = live.read_bytes()
+        for captain, replaces in ((second, None), (first, "0" * 32)):
+            with self.subTest(captain=captain), self.assertRaisesRegex(ValueError, "HTTP 409"):
+                shift.launch(self.api, self.config, self.charter, captain, item["id"], replaces=replaces)
+            self.assertEqual(live.read_bytes(), before)
+        base_url, token = credential(worktree)
+        self.assertEqual(APIClient(base_url, token).call("/v1/writer")["writer"]["id"], launched["writer"]["id"])
+        replay = shift.launch(self.api, self.config, self.charter, first, item["id"])
+        self.assertEqual(replay["writer"]["id"], launched["writer"]["id"])
+        self.assertEqual(live.read_bytes(), before)
+
+    def test_concurrent_captain_launch_cannot_displace_the_registered_credential(self):
+        first = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
+        second = shift.start(self.api, self.charter, "chat-2")["captain"]["id"]
+        item = self.item()
+        outcome = {}
+
+        def rival():
+            try:
+                shift.launch(self.api, self.config, self.charter, second, item["id"])
+            except ValueError as error:
+                outcome["error"] = str(error)
+
+        thread = None
+
+        def first_api(path, **options):
+            nonlocal thread
+            result = self.api(path, **options)
+            if path.endswith("/writer") and thread is None:
+                # The rival launches after the first registration but before its promotion.
+                thread = threading.Thread(target=rival)
+                thread.start()
+                thread.join(2)
+            return result
+
+        launched = shift.launch(first_api, self.config, self.charter, first, item["id"])
+        thread.join(60)
+        self.assertFalse(thread.is_alive())
+        self.assertIn("HTTP 409", outcome.get("error", ""))
+        base_url, token = credential(Path(launched["worktree"]))
+        self.assertEqual(APIClient(base_url, token).call("/v1/writer")["writer"]["id"], launched["writer"]["id"])
+
+    def test_refused_rival_launch_preserves_a_lost_reply_replay(self):
+        first = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
+        second = shift.start(self.api, self.charter, "chat-2")["captain"]["id"]
+        item = self.item()
+
+        def lost_reply(path, **options):
+            result = self.api(path, **options)
+            if path.endswith("/writer"):
+                raise APIError("Phalanx API unavailable")
+            return result
+
+        with self.assertRaisesRegex(ValueError, "unavailable"):
+            shift.launch(lost_reply, self.config, self.charter, first, item["id"])
+        with self.assertRaisesRegex(ValueError, "HTTP 409"):
+            shift.launch(self.api, self.config, self.charter, second, item["id"])
+        replay = shift.launch(self.api, self.config, self.charter, first, item["id"])
+        base_url, token = credential(Path(replay["worktree"]))
+        self.assertEqual(APIClient(base_url, token).call("/v1/writer")["writer"]["id"], replay["writer"]["id"])

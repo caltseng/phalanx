@@ -534,6 +534,8 @@ class WriterTest(WriterBase, unittest.TestCase):
         self.assertEqual((ended["state"]["stopping"], ended["state"]["pending_output"], ended["writer"]["state"]),
                          (None, "cancelled", "ended"))
 
+
+class WriterCommandTest(WriterBase, unittest.TestCase):
     def test_work_cli_pins_the_attempt_and_asks_a_question(self):
         item_id, execution_id = self.item()
         binding, token, _ = self.register(item_id, execution_id)
@@ -863,6 +865,8 @@ class WriterTest(WriterBase, unittest.TestCase):
         self.ok("/v1/writer", token, code=401)
         self.ok("/v1/writer/attempt", token, code=401, method="POST")
 
+
+class WriterCapacityTest(WriterBase, unittest.TestCase):
     def test_five_building_ten_total_and_publication_handoff(self):
         delivering = []
         for _ in range(5):
@@ -1098,6 +1102,8 @@ class WriterTest(WriterBase, unittest.TestCase):
         published = self.submit(token, reviewed, reviewed_candidate=OTHER)
         self.assertFalse(published["writer"]["building"])
 
+
+class WriterCaptainTest(WriterBase, unittest.TestCase):
     def test_compaction_counter_validation_and_omitted_telemetry(self):
         route = f"/v1/captains/{self.captain['id']}"
         body = {"charter_revision": "new-charter", "wake_count": 8, "state": "active"}

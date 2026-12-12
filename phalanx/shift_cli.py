@@ -1,0 +1,285 @@
+"""Argument parsing and command dispatch for `phx shift`."""
+
+from argparse import SUPPRESS, ArgumentParser
+from datetime import UTC, datetime
+import json
+import os
+from pathlib import Path
+
+from . import quota as quota_source, shift
+from .api_client import APIClient, quote_segment as _q
+from .charter import ShiftError, delegated_intake, load_charter, load_config
+from .json_utils import print_json
+from .muster import direct_config
+from .session_links import session_reference
+from .shift_archive import archive_check, archive_result
+
+
+def _writer_route(args, suffix=""):
+    return f"/v1/items/{_q(args.item)}/executions/{_q(args.execution)}/writer{suffix}"
+
+
+def configure_shift_parser(shift):
+    # --config is accepted before or after the action. The action's copy only overrides when given.
+    shared = ArgumentParser(add_help=False)
+    shared.add_argument("--config", type=Path, default=SUPPRESS, help="shift config JSON")
+    shared.add_argument("--home", default=SUPPRESS, help="existing muster directory")
+    shift.add_argument("--config", type=Path, default=os.environ.get("PHALANX_SHIFT_CONFIG"),
+                       help="shift config JSON (default: PHALANX_SHIFT_CONFIG)")
+    shift.add_argument("--home", help="existing muster directory (otherwise PHALANX_HOME or user locator)")
+    actions = shift.add_subparsers(dest="shift_command", required=True)
+    show = actions.add_parser("prompt", parents=[shared], help="print a canonical operating prompt")
+    show.add_argument("name", choices=["captain", "keeper", "worker", "report-probe", "intake", "forwarding",
+                                       "hygiene", "cleanup", "context", "wake"])
+    actions.add_parser("charter", parents=[shared], help="validate the charter and show its revision")
+    wake_up = actions.add_parser("wake", parents=[shared],
+                                 help="heartbeat, scout, and print current status and any due reinforcement")
+    wake_up.add_argument("--captain", required=True)
+    acknowledge = actions.add_parser("ack-reinforcement", parents=[shared],
+                                      help="acknowledge the reinforcement interval actually read")
+    acknowledge.add_argument("--captain", required=True)
+    acknowledge.add_argument("--interval", required=True, type=int)
+    begin = actions.add_parser("start", parents=[shared], help="register this chat as a Captain")
+    begin.add_argument("--session-ref", required=True, help="this chat's native session ID or link")
+    begin.add_argument("--parent", help="the Captain that launched this one")
+    beat = actions.add_parser("heartbeat", parents=[shared], help="re-read the charter and heartbeat")
+    beat.add_argument("--captain", required=True)
+    beat.add_argument("--wake", action="store_true", help="count this heartbeat as a wake")
+    beat.add_argument("--compaction-count", type=int,
+                      help="native session's cumulative successful compactions; omit if unavailable")
+    beat.add_argument("--state", choices=["active", "ending", "ended"])
+    beat.add_argument("--focus", nargs="*", help="item IDs this wake acts on")
+    beat.add_argument("--session", nargs=2, action="append", dest="sessions", metavar=("ID", "NAME"),
+                      help="a visible Phalanx session; repeat for each")
+    beat.add_argument("--session-writer", nargs=2, action="append", metavar=("ID", "NONCE"),
+                      help="a reported session's full writer nonce, verified from its kickoff; repeat for each")
+    beat.add_argument("--session-availability", nargs=2, action="append", metavar=("ID", "STATE"),
+                      help="explicit native lookup result: present, missing or deleted; requires --session")
+    beat.add_argument("--no-sessions", action="store_true", help="report that no such session is visible")
+    beat.add_argument("--handoff-note")
+    beat.add_argument("--repository-blocked", nargs=2, action="append", metavar=("REPOSITORY", "REASON"),
+                      help="record a native trust/readiness blocker until explicitly cleared")
+    beat.add_argument("--repository-ready", action="append", metavar="REPOSITORY",
+                      help="clear a runtime blocker after native verification")
+    show_status = actions.add_parser("status", parents=[shared], help="flags, Captains and the charter's open items")
+    show_status.add_argument("--captain", help="also read this Captain, including ended-writer cleanup")
+    context = actions.add_parser("context", parents=[shared], help="read-only Captain context checkpoint advice")
+    context.add_argument("--captain", required=True)
+    context.add_argument("--session-ref", required=True, help="exact native Captain session measured")
+    context.add_argument("--used-tokens", type=int, help="native working-context tokens; omit if unavailable")
+    context.add_argument("--runtime-method", choices=["native", "operator"],
+                         help="verified native tool or operator UI command; omit if unavailable")
+    context.add_argument("--canary", action="store_true", help="advise under an operator-approved bounded canary")
+    actions.add_parser("current", parents=[shared],
+                       help="resolve the unique live active Captain and native session binding")
+    intake = actions.add_parser("intake", parents=[shared],
+                                help="admit runtime-verified owner-delegated work (also needs owner token)")
+    intake.add_argument("--captain", required=True)
+    intake.add_argument("--source-session", required=True, help="actual runtime sender, not a quoted identity")
+    intake.add_argument("--request-id", required=True, help="stable identity retained across identical retries")
+    intake.add_argument("--file", type=Path, required=True, help="ordinary intake payload JSON")
+    intake.add_argument("--existing-item", help="reuse verified matching previously admitted work; never rerun it")
+    act = actions.add_parser("action", parents=[shared], help="record an action on the item's timeline")
+    act.add_argument("--captain", required=True)
+    act.add_argument("--item", required=True)
+    act.add_argument("--action", required=True, help="what you did, for example `launched` or `replaced`")
+    act.add_argument("--reason", required=True)
+    end = actions.add_parser("handoff", parents=[shared],
+                             help="start ending this shift and get the successor's name and kickoff")
+    end.add_argument("--captain", required=True)
+    end.add_argument("--note", required=True, help="what your successor needs to know")
+    retire = actions.add_parser("retire-reconciler", parents=[shared],
+                                help="forget a decommissioned reconciler's heartbeat")
+    retire.add_argument("runner_id")
+    check = actions.add_parser("archive-check", parents=[shared],
+                               help="check local work before using runtime session tools to archive")
+    check.add_argument("--session", required=True)
+    check.add_argument("--by", required=True, help="reporting native session ID")
+    location = check.add_mutually_exclusive_group(required=True)
+    location.add_argument("--item")
+    location.add_argument("--worktree", type=Path)
+    location.add_argument("--no-worktree", action="store_true")
+    archived = actions.add_parser("archive-result", parents=[shared],
+                                  help="record a runtime archive result, without invoking the runtime")
+    archived.add_argument("--session", required=True)
+    archived.add_argument("--by", required=True, help="reporting native session ID")
+    archived.add_argument("--outcome", required=True, choices=["archived", "refused", "blocked"])
+    archived.add_argument("--reason", required=True)
+    start_writer = actions.add_parser("launch", parents=[shared],
+                                      help="prepare an item's worktree and register its writer intent")
+    start_writer.add_argument("--captain", required=True)
+    selection = start_writer.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--item")
+    selection.add_argument("--fill", action="store_true",
+                           help="reserve eligible items up to both capacity limits in one batch")
+    start_writer.add_argument("--independent-final-head-review", action="store_true",
+                              help="project the current charter's required independent NON-AUTHOR exact-head review")
+    start_writer.add_argument("--charter-revision",
+                              help="pin the validated charter used to project review requirements")
+    start_writer.add_argument("--replaces", metavar="WRITER",
+                              help="replace this open writer, attesting that its session is stopped")
+    for name, help_text in (("writer", "confirm a launched session or report its state"),
+                            ("withdraw", "end a writer whose session is stopped or never launched")):
+        action = actions.add_parser(name, parents=[shared], help=help_text)
+        for option in ("--captain", "--item", "--execution", "--writer"):
+            action.add_argument(option, required=True)
+    writer = actions.choices["writer"]
+    writer.add_argument("--session-id", help="the launched native session's ID (confirms the launch)")
+    writer.add_argument("--session-url")
+    writer.add_argument("--state", choices=["busy", "idle", "stopped", "error"])
+    writer.add_argument("--abandon", action="store_true",
+                        help="hand this unconfirmed intent to any live Captain")
+    withdraw = actions.choices["withdraw"]
+    withdraw.add_argument("--reason", required=True)
+    withdraw.add_argument("--stopped", action="store_true", help="attest that the session is stopped")
+    withdraw.add_argument("--exhaustion-signal",
+                          help="the provider's verbatim quota or rate-limit code; requeues the attempt and pauses "
+                               "the writer's runtime/account (requires --stopped and --exhaustion-evidence)")
+    withdraw.add_argument("--exhaustion-evidence", help="the provider's error message for --exhaustion-signal")
+    withdraw.add_argument("--resume-at", help="the provider's RFC3339 reset time, when reported")
+    usage = actions.add_parser("usage", parents=[shared],
+                               help="observe a bound writer's usage, including after delivery")
+    for option in ("--captain", "--item", "--execution", "--writer"):
+        usage.add_argument(option, required=True)
+    usage.add_argument("--file", type=Path, required=True, help="allowlisted cumulative snapshot JSON")
+    quota = actions.add_parser("quota", parents=[shared],
+                               help="report this Captain's provider quota from a verified source, or that none exists")
+    quota.add_argument("--captain", required=True)
+    source = quota.add_mutually_exclusive_group(required=True)
+    source.add_argument("--codex-app-server", action="store_true",
+                        help="read account/rateLimits/read through the local codex app-server")
+    source.add_argument("--codex-rate-limits", type=Path, metavar="FILE",
+                        help="a recorded Codex account/rateLimits/read result JSON")
+    source.add_argument("--copilot-quota", type=Path, metavar="FILE",
+                        help="a recorded Copilot SDK account.getQuota result JSON")
+    source.add_argument("--unavailable", metavar="REASON",
+                        help="report that this runtime exposes no supported quota source")
+
+
+def _heartbeat_command(api, config, charter, args):
+    if args.no_sessions and (args.sessions or args.session_writer or args.session_availability):
+        raise ShiftError("Pass --session or --no-sessions, not both")
+    sessions = [] if args.no_sessions else args.sessions and [
+        {"id": session_id, "name": name, "runtime": config["runtime"]} for session_id, name in args.sessions]
+    by_id = {session["id"]: session for session in sessions or []}
+    for session_id, nonce in args.session_writer or []:
+        if session_id not in by_id:
+            raise ShiftError("--session-writer requires a matching --session")
+        by_id[session_id]["writer_nonce"] = nonce
+    for session_id, availability in args.session_availability or []:
+        if session_id not in by_id or availability not in ("present", "missing", "deleted"):
+            raise ShiftError("--session-availability requires a matching --session and present, missing or deleted")
+        by_id[session_id]["availability"] = availability
+    return shift.heartbeat(api, charter, args.captain, wake=args.wake, state=args.state,
+                     focus=args.focus, sessions=sessions, handoff_note=args.handoff_note,
+                     compaction_count=args.compaction_count, config=config,
+                     repository_blocks=args.repository_blocked or (),
+                     repository_ready=args.repository_ready or ())
+
+
+def _usage_command(api, args):
+    snapshot = json.loads(args.file.read_text(encoding="utf-8"))
+    if not isinstance(snapshot, dict):
+        raise ValueError("The usage file must hold a JSON object")
+    route = (f"/v1/items/{_q(args.item)}/executions/{_q(args.execution)}"
+             f"/writers/{_q(args.writer)}/usage")
+    return api(route, body={"captain_id": args.captain, "snapshot": snapshot})
+
+
+def _withdraw_command(api, args):
+    body = {"captain_id": args.captain, "writer_id": args.writer, "reason": args.reason, "stopped": args.stopped}
+    exhaustion = {key: value for key, value in (
+        ("signal", args.exhaustion_signal), ("evidence", args.exhaustion_evidence), ("resume_at", args.resume_at)
+    ) if value is not None}
+    if exhaustion:
+        if not args.stopped:
+            raise ShiftError("Exhaustion needs --stopped")
+        body["exhaustion"] = exhaustion
+    return api(_writer_route(args, "/withdraw"), body=body)
+
+
+def _quota_command(api, config, args):
+    if args.codex_app_server:
+        snapshot = quota_source.collect_codex()
+    elif args.codex_rate_limits or args.copilot_quota:
+        path = args.codex_rate_limits or args.copilot_quota
+        # A saved result was observed when it was written, not when it is reported.
+        observed_at = datetime.fromtimestamp(path.stat().st_mtime, UTC).isoformat()
+        normalize = quota_source.codex_rate_limits if args.codex_rate_limits else quota_source.copilot_account_quota
+        snapshot = normalize(json.loads(path.read_text(encoding="utf-8-sig")), observed_at=observed_at)
+    else:
+        snapshot = quota_source.unavailable(quota_source.provider_for(config["runtime"]), args.unavailable)
+    return api(f"/v1/captains/{_q(args.captain)}/quota", body=snapshot, method="PUT")
+
+
+def _writer_command(api, args):
+    body = {"captain_id": args.captain, "writer_id": args.writer}
+    for field, value in (("session_id", args.session_id), ("session_url", args.session_url),
+                         ("state", args.state)):
+        if value is not None:
+            body[field] = value
+    if args.abandon:
+        body["abandon"] = True
+    return api(_writer_route(args), body=body, method="PATCH")
+
+
+def run_shift(args):
+    if args.shift_command == "launch" and args.fill and args.replaces:
+        raise ShiftError("--fill cannot replace writers; recover each existing writer explicitly")
+    if args.shift_command == "prompt":
+        print(shift.prompt(args.name))
+        return
+    home = None
+    if args.config is None or args.home is not None:
+        home, args.config = direct_config("shift", args.home)
+    config = load_config(args.config, home=home)
+    charter = load_charter(config)
+    if args.shift_command == "charter":
+        result = charter
+    elif args.shift_command == "intake":
+        runner_token = os.environ.get("PHALANX_RUNNER_TOKEN")
+        owner_token = os.environ.get("PHALANX_OWNER_TOKEN")
+        if not runner_token or not owner_token:
+            raise ShiftError("Delegated intake needs configured runner and owner credentials; never borrow a writer token")
+        result = delegated_intake(
+            APIClient(config["base_url"], runner_token).call,
+            APIClient(config["base_url"], owner_token).call, config, charter,
+            args.captain, args.source_session, args.request_id,
+            json.loads(args.file.read_text(encoding="utf-8-sig")), existing_item=args.existing_item)
+    else:
+        token = os.environ.get("PHALANX_RUNNER_TOKEN")
+        if not token:
+            raise ShiftError("Set PHALANX_RUNNER_TOKEN for Captain commands")
+        api = APIClient(config["base_url"], token).call
+        handlers = {
+            "wake": lambda: shift.wake(api, charter, args.captain, config=config),
+            "ack-reinforcement": lambda: api(f"/v1/captains/{_q(args.captain)}/reinforcement",
+                                            method="PUT", body={"interval": args.interval}),
+            "start": lambda: shift.start(api, charter, args.session_ref, args.parent,
+                                         runtime=config["runtime"], config=config),
+            "heartbeat": lambda: _heartbeat_command(api, config, charter, args),
+            "status": lambda: {**shift.status(api, charter, args.captain),
+                               "dashboard_url": config["base_url"].rstrip("/") + "/operator/"},
+            "context": lambda: shift.context_advice(api, charter, args.captain,
+                session_reference(args.session_ref, config["runtime"]), used_tokens=args.used_tokens,
+                runtime_method=args.runtime_method, canary=args.canary),
+            "current": lambda: api("/v1/captains/current"),
+            "action": lambda: api(f"/v1/items/{_q(args.item)}/captain-actions", body={
+                "captain_id": args.captain, "action": args.action, "reason": args.reason}),
+            "handoff": lambda: shift.handoff(api, charter, args.captain, args.note,
+                config.get("shift_command") or f"python -m phalanx shift --config {Path(args.config).resolve()}"),
+            "retire-reconciler": lambda: api(f"/v1/reconcilers/{_q(args.runner_id)}", method="DELETE"),
+            "archive-check": lambda: archive_check(api, config, charter, args.session, args.by,
+                item_id=args.item, worktree=args.worktree, no_worktree=args.no_worktree),
+            "archive-result": lambda: archive_result(api, args.session, args.outcome, args.reason, args.by),
+            "launch": lambda: shift.launch_fill(api, config, charter, args.captain,
+                independent_final_head_review=args.independent_final_head_review, charter_revision=args.charter_revision)
+                if args.fill else shift.launch(api, config, charter, args.captain, args.item, replaces=args.replaces,
+                independent_final_head_review=args.independent_final_head_review, charter_revision=args.charter_revision),
+            "usage": lambda: _usage_command(api, args),
+            "quota": lambda: _quota_command(api, config, args),
+            "writer": lambda: _writer_command(api, args),
+            "withdraw": lambda: _withdraw_command(api, args),
+        }
+        result = handlers[args.shift_command]()
+    print_json(result)

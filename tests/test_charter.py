@@ -6,9 +6,10 @@ import unittest
 from unittest import mock
 
 from phalanx import shift
+from phalanx.charter import ShiftError, load_charter
 
 from fixtures import git
-from test_shift import CHARTER, DELEGATION
+from shift_fixture import CHARTER, DELEGATION
 
 
 class CharterTest(unittest.TestCase):
@@ -27,7 +28,7 @@ class CharterTest(unittest.TestCase):
     def charter(self, text, path=None):
         path = Path(path or self.config["charter"])
         path.write_text(text, encoding="utf-8")
-        return shift.load_charter(dict(self.config, charter=str(path)))
+        return load_charter(dict(self.config, charter=str(path)))
 
     def test_charter_is_validated_and_revisioned(self):
         charter = self.charter(CHARTER + "[shift]\nmax_hours = 2\n")
@@ -36,7 +37,7 @@ class CharterTest(unittest.TestCase):
         for text in (CHARTER + 'extra = "x"\n', CHARTER.replace('["the owner ends the run"]', "[]"),
                      CHARTER + "[shift]\nmax_hours = 0\n",
                      CHARTER + "[shift]\nmax_hours = true\n", "goal = [\n"):
-            with self.subTest(text=text), self.assertRaises(shift.ShiftError):
+            with self.subTest(text=text), self.assertRaises(ShiftError):
                 self.charter(text)
         self.assertEqual(self.charter(CHARTER.replace('["repo"]', '["repo", "other"]'))["repositories"],
                          ["repo", "other"])
@@ -45,7 +46,7 @@ class CharterTest(unittest.TestCase):
         for field in ("max_writers", "max_building_writers", "max_wakes", "max_compactions", "unknown"):
             for value in ("5", "0", "true", '"4"'):
                 with self.subTest(field=field, value=value), self.assertRaisesRegex(
-                        shift.ShiftError,
+                        ShiftError,
                         r"Charter \[shift\] takes a positive integer max_hours"):
                     self.charter(CHARTER + f"[shift]\n{field} = {value}\n")
 
@@ -62,20 +63,20 @@ class CharterTest(unittest.TestCase):
             DELEGATION + 'trusted = true\n',
             DELEGATION + DELEGATION,
         ):
-            with self.subTest(text=text), self.assertRaises(shift.ShiftError):
+            with self.subTest(text=text), self.assertRaises(ShiftError):
                 self.charter(CHARTER + text)
         source = "11111111-2222-3333-4444-555555555555"
         self.config["runtime"] = "copilot-app"
         bare = DELEGATION.replace("coordinator-session", source)
         qualified = DELEGATION.replace("coordinator-session", f"ghapp://sessions/{source}")
-        with self.assertRaisesRegex(shift.ShiftError, "unique"):
+        with self.assertRaisesRegex(ShiftError, "unique"):
             self.charter(CHARTER + bare + qualified)
 
     def test_review_projection_refuses_missing_or_stale_charter_revision_before_reserving(self):
         charter = self.charter(CHARTER)
         api = mock.Mock()
         for revision in (None, "superseded"):
-            with self.subTest(revision=revision), self.assertRaises(shift.ShiftError):
+            with self.subTest(revision=revision), self.assertRaises(ShiftError):
                 shift.launch(api, self.config, charter, "captain", "item",
                              independent_final_head_review=True, charter_revision=revision)
         api.assert_not_called()
@@ -101,7 +102,7 @@ class CharterTest(unittest.TestCase):
     def test_charter_must_live_outside_checkouts_and_worktrees(self):
         for path in (self.checkout / "c.toml", self.root / "worktrees" / "c.toml"):
             path.parent.mkdir(exist_ok=True)
-            with self.subTest(path=path), self.assertRaisesRegex(shift.ShiftError, "outside every checkout"):
+            with self.subTest(path=path), self.assertRaisesRegex(ShiftError, "outside every checkout"):
                 self.charter(CHARTER, path)
 
 
