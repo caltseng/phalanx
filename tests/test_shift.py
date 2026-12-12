@@ -937,6 +937,45 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         bucket = snapshot["capacity"]["dispatch_quotas"][0]["snapshot"]["buckets"][0]
         self.assertEqual(bucket["remaining_percent"], 1e-05)
 
+    def test_wake_refreshes_when_captain_expires_during_listing(self):
+        captain = shift.start(self.api, self.charter, "expiring-wake", config=self.config)["captain"]["id"]
+        item = self.item()["id"]
+        listing = "/v1/operator/executions?kind=open&limit=100"
+        routes = []
+
+        def api(route, **options):
+            routes.append(route)
+            if route == f"/v1/captains/{captain}" and not options:
+                current = self.api(route)
+                return {**current, "stale_at": current["heartbeat_at"]}
+            if route == listing and routes.count(listing) == 1:
+                page = self.api(route)
+                return {**page, "items": [{**row, "pickup": None} for row in page["items"]]}
+            return self.api(route, **options)
+
+        wake = shift.wake(api, self.charter, captain, config=self.config,
+                          legacy_server_revision=shift.LEGACY_BRIEFING_SERVER_REVISION)
+        self.assertEqual(routes.count(listing), 2)
+        self.assertIn(item, wake["briefing"]["legacy_status"]["pickup_candidates"])
+
+    def test_wake_refreshes_flags_when_heartbeat_can_park_uncovered_work(self):
+        self.assertEqual(self.request("/v1/repositories", OWNER, {
+            "id": "uncovered", "remote": "https://github.com/e/uncovered.git"})[0], 200)
+        captain = shift.start(self.api, self.charter, "covering-wake", config=self.config)["captain"]["id"]
+        other_charter = {**self.charter, "repositories": ["uncovered"]}
+        other = shift.start(self.api, other_charter, "expired-wake")["captain"]["id"]
+        item = self.item(repository="uncovered")["id"]
+        with write_transaction(self.database) as db:
+            db.execute("UPDATE captains SET heartbeat_at=? WHERE id=?", ("2000-01-01T00:00:00+00:00", other))
+        api = mock.Mock(wraps=self.api)
+        wake = shift.wake(api, self.charter, captain, config=self.config,
+                          legacy_server_revision=shift.LEGACY_BRIEFING_SERVER_REVISION)
+        reads = [call.args[0] for call in api.call_args_list]
+        self.assertEqual(reads.count("/v1/flags"), 2)
+        self.assertEqual(wake["briefing"]["legacy_status"]["flags"], self.api("/v1/flags")["flags"])
+        parked, = shift.status(self.api, other_charter)["items"]
+        self.assertEqual((parked["item_id"], parked["status"]), (item, "waiting_for_input"))
+
     def test_real_open_writer_uses_material_wakes_and_bounded_periodic_audits(self):
         captain = shift.start(self.api, self.charter, "wake-gate-captain", config=self.config)["captain"]
         item = self.item()

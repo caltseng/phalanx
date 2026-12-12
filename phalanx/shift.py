@@ -832,10 +832,15 @@ def wake(api, charter, captain_id, *, config, canary=False, legacy_server_revisi
             "--interval", str(result["reinforcement"]["interval"])]
     scout_status, scout_may_have_changed_work = scout_with_queue_effect(api, captain_id)
     result["issue_scout"] = scout_status
+    stale_at = current.get("stale_at")
+    crossed_stale_at = stale_at and datetime.fromisoformat(stale_at) <= datetime.fromisoformat(captain["heartbeat_at"])
+    # A heartbeat can park uncovered queued work even when its own pickup scope is unchanged.
+    scope = set(charter["repositories"])
+    may_have_parked_work = any(item["status"] == "queued" and item["repository_id"] not in scope
+                               for item in open_work[0])
     if (captain["state"] != "active" or current.get("pickup") != captain.get("pickup")
-            or current.get("live") != captain.get("live")
-            or scout_may_have_changed_work):
-        # Reconcile pickup after scope/liveness changes or a scout page that may have admitted work.
+            or current.get("live") != captain.get("live") or crossed_stale_at
+            or may_have_parked_work or scout_may_have_changed_work):
         open_work = _open_executions(api)
         flags = api("/v1/flags")["flags"]
     # Successful scout writes return the same status view, plus claim-only metadata.
