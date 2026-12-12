@@ -955,7 +955,8 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(shift.launch(self.api, config, self.charter, captain["id"], item["id"])["status"], "running")
         refused = run_cli(["dispatch", "pause", "--runtime", "codex"], env=env)
         self.assertEqual(refused.returncode, 1)
-        self.assertIn("--reason is required", refused.stderr)
+        self.assertIn("HTTP 422", refused.stderr)
+        self.assertIn('"pause_scope","reason"', refused.stderr)
 
     def test_quota_reports_follow_the_captain_scope_and_owner_threshold(self):
         config = {**self.config, "runtime": "copilot-cli", "account": "team"}
