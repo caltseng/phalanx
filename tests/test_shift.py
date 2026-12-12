@@ -802,10 +802,10 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
             "reported_by": "creator"}, method="PUT")[0], 409)
 
     def test_wake_and_heartbeat_read_captain_and_repositories_once(self):
-        captain = shift.start(self.api, self.charter, "single-read-captain")["captain"]["id"]
         self.assertEqual(self.request("/v1/repositories", OWNER, {
             "id": "second", "remote": "https://github.com/e/second.git"})[0], 200)
         charter = {**self.charter, "repositories": ["repo", "second"]}
+        captain = shift.start(self.api, charter, "single-read-captain", config=self.config)["captain"]["id"]
         api = mock.Mock(wraps=self.api)
         wake = shift.wake(api, charter, captain, config=self.config, canary=True)
         self.assertTrue(wake["briefing"]["supported"])
@@ -840,8 +840,9 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
             shift.launch(api, self.config, self.charter, captain, self.item()["id"])
 
     def test_wake_reuses_all_pages_and_uses_the_post_scout_view(self):
-        initial = shift.start(self.api, {**self.charter, "repositories": []}, "paginated-wake")["captain"]
+        initial = shift.start(self.api, self.charter, "paginated-wake", config=self.config)["captain"]
         captain = initial["id"]
+        self.item()
         listing = "/v1/operator/executions?kind=open&limit=100"
         routes = []
         scout_view = self.api("/v1/issue-scout")
@@ -857,7 +858,6 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
             if path == "/v1/issue-scout":
                 return {**scout_view, "state": "due"}
             if path == "/v1/issue-scout/claim":
-                self.item()
                 return {**scout_view, "claim": None, "blocked_reason": "test reason"}
             return self.api(path, **options)
 
@@ -873,6 +873,32 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(len(wake["briefing"]["legacy_status"]["items"]), 1)
         self.assertEqual(wake["briefing"]["legacy_status"]["issue_scout"], scout_view)
         self.assertEqual(wake["issue_scout"]["blocked_reason"], "test reason")
+
+    def test_wake_refreshes_after_scope_or_scout_changes_without_replaying_heartbeat(self):
+        listing = "/v1/operator/executions?kind=open&limit=100"
+        for scope_changed in (True, False):
+            with self.subTest(scope_changed=scope_changed):
+                initial_charter = {**self.charter, "repositories": []} if scope_changed else self.charter
+                captain = shift.start(self.api, initial_charter, f"refresh-{scope_changed}",
+                                      config=self.config)["captain"]["id"]
+                api = mock.Mock(wraps=self.api)
+                admitted = [self.item()["id"]] if scope_changed else []
+
+                def scout(api, captain_id):
+                    if not scope_changed:
+                        admitted.append(self.item()["id"])
+                    return api("/v1/issue-scout"), not scope_changed
+
+                with mock.patch("phalanx.issue_scout_client.scout_with_queue_effect", side_effect=scout):
+                    wake = shift.wake(api, self.charter, captain, config=self.config,
+                                      legacy_server_revision=shift.LEGACY_BRIEFING_SERVER_REVISION)
+                routes = [call.args[0] for call in api.call_args_list]
+                self.assertEqual(routes.count(listing), 2)
+                self.assertEqual(routes.count("/v1/flags"), 2)
+                self.assertEqual(routes.count("/v1/issue-scout"), 1)
+                self.assertEqual(sum(call.kwargs.get("method") == "PUT" for call in api.call_args_list), 1)
+                self.assertIn(admitted[0], wake["briefing"]["legacy_status"]["pickup_candidates"])
+                self.assertEqual(wake["captain"]["next_wake_seconds"], wake["next_wake"]["step_seconds"])
 
     def test_real_open_writer_uses_material_wakes_and_bounded_periodic_audits(self):
         captain = shift.start(self.api, self.charter, "wake-gate-captain", config=self.config)["captain"]

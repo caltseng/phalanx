@@ -145,7 +145,7 @@ def start(api, charter, session_ref, parent_id=None, *, runtime=None, config=Non
 
 def heartbeat(api, charter, captain_id, *, wake=False, state=None, focus=None, sessions=None,
               handoff_note=None, compaction_count=None, config=None, repository_blocks=(), repository_ready=(),
-              current=None, next_wake_seconds=None, include_launch=True, scope=None):
+              current=None, next_wake_seconds=None, include_launch=True):
     """Post a heartbeat with the charter's current revision. Omitted fields keep their last value.
 
     That includes the declared `next_wake_seconds`, which extends the server's staleness window;
@@ -156,8 +156,7 @@ def heartbeat(api, charter, captain_id, *, wake=False, state=None, focus=None, s
     if sessions is None:
         sessions = [{key: value for key, value in session.items() if key != "first_seen"}
                     for session in current["sessions"]]
-    if scope is None:
-        scope = pickup_scope(api, charter, config)
+    scope = pickup_scope(api, charter, config)
     body = {
         "charter_revision": charter["revision"],
         "wake_count": current["wake_count"] + int(wake),
@@ -850,7 +849,7 @@ def launch_fill(api, config, charter, captain_id, *, independent_final_head_revi
 
 
 def wake(api, charter, captain_id, *, config, canary=False, legacy_server_revision=None):
-    from .issue_scout_client import scout
+    from .issue_scout_client import scout_with_queue_effect
 
     if legacy_server_revision not in (None, LEGACY_BRIEFING_SERVER_REVISION):
         raise ShiftError("Unsupported --legacy-server-revision; select only after a fresh deployment/source check")
@@ -860,17 +859,12 @@ def wake(api, charter, captain_id, *, config, canary=False, legacy_server_revisi
     workflow = prompt("captain")
     instructions = prompt("wake")
     current = api(f"/v1/captains/{_q(captain_id)}")
-    result = heartbeat(api, charter, captain_id, wake=True, config=config, current=current, include_launch=False)
-    captain = result["captain"]
-    scouting = result["issue_scout"] = scout(api, captain_id)
-    # Pickup decisions need the refreshed Captain scope and any work admitted by scouting.
     open_work = _open_executions(api)
     flags = api("/v1/flags")["flags"]
     upcoming = next_wake(api, charter, current, items=open_work[0], flags=flags)
-    if captain["state"] == "active" and captain.get("next_wake_seconds") != upcoming["step_seconds"]:
-        result.update(heartbeat(api, charter, captain_id, current=captain, scope=captain["pickup"],
-                                next_wake_seconds=upcoming["step_seconds"], include_launch=False))
-        captain = result["captain"]
+    result = heartbeat(api, charter, captain_id, wake=True, config=config, current=current,
+                       next_wake_seconds=upcoming["step_seconds"], include_launch=False)
+    captain = result["captain"]
     result["next_wake"] = upcoming
     result["shift"] = shift_bounds(captain, charter, datetime.fromisoformat(captain["heartbeat_at"]))
     result["instructions"] = instructions
@@ -880,9 +874,19 @@ def wake(api, charter, captain_id, *, config, canary=False, legacy_server_revisi
         result["reinforcement"]["acknowledgement_arguments"] = [
             "shift", "ack-reinforcement", "--captain", captain_id,
             "--interval", str(result["reinforcement"]["interval"])]
+    scout_status, scout_may_have_changed_work = scout_with_queue_effect(api, captain_id)
+    result["issue_scout"] = scout_status
+    if (captain["state"] != "active" or current.get("pickup") != captain.get("pickup")
+            or current.get("live") != captain.get("live")
+            or scout_may_have_changed_work):
+        # Reconcile pickup after scope/liveness changes or a scout page that may have admitted work.
+        open_work = _open_executions(api)
+        flags = api("/v1/flags")["flags"]
     # Successful scout writes return the same status view, plus claim-only metadata.
-    scout_status = (None if "observation_error" in scouting else
-                    {key: value for key, value in scouting.items() if key not in ("claim", "blocked_reason")})
+    if "observation_error" in scout_status:
+        scout_status = None
+    else:
+        scout_status = {key: value for key, value in scout_status.items() if key not in ("claim", "blocked_reason")}
     observed = status(api, charter, captain_id, captain=captain, open_work=open_work, flags=flags,
                       issue_scout=scout_status)
     if legacy_server_revision:
