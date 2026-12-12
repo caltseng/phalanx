@@ -139,7 +139,7 @@ func TestSyntheticStatusReadWorkload(t *testing.T) {
 	writeDone := make(chan error, 1)
 	start := time.Now()
 	go func() {
-		_, err := app.SetDispatch(context.Background(), contract.DispatchUpdate{MaxWriters: pointer(json.Number("21"))})
+		_, err := app.SetDispatch(context.Background(), contract.DispatchUpdate{MaxWriters: pointer(int64(21))})
 		writeDone <- err
 	}()
 	close(release)

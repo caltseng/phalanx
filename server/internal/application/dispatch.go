@@ -27,21 +27,7 @@ func (a *App) SetDispatch(ctx context.Context, request contract.DispatchUpdate) 
 		if err != nil {
 			return err
 		}
-		var total, building *int64
-		if request.MaxWriters != nil {
-			value, err := request.MaxWriters.Int64()
-			if err != nil {
-				return err
-			}
-			total = &value
-		}
-		if request.MaxBuildingWriters != nil {
-			value, err := request.MaxBuildingWriters.Int64()
-			if err != nil {
-				return err
-			}
-			building = &value
-		}
+		total, building := request.MaxWriters, request.MaxBuildingWriters
 		expectedTotal, expectedBuilding := current.MaxWriters, current.MaxBuildingWriters
 		if total != nil {
 			expectedTotal = *total
@@ -65,14 +51,9 @@ func (a *App) SetDispatch(ctx context.Context, request contract.DispatchUpdate) 
 				return err
 			}
 		}
-		if request.QuotaPausePercent != nil {
-			percent, err := request.QuotaPausePercent.Int64()
-			if err != nil {
-				return err
-			}
-			var threshold *int64
-			if percent > 0 {
-				threshold = &percent
+		if threshold := request.QuotaPausePercent; threshold != nil {
+			if *threshold == 0 {
+				threshold = nil
 			}
 			if err := tx.SetQuotaPausePercent(threshold); err != nil {
 				return err

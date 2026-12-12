@@ -43,7 +43,7 @@ func (a *App) CaptainQuota(ctx context.Context, id string, snapshot contract.Quo
 			return &Conflict{"A newer quota observation is already recorded for this scope"}
 		}
 		now := timestamp(a.Clock())
-		settings, err := tx.DispatchSettings(now)
+		pauses, err := tx.DispatchPauses(now)
 		if err != nil {
 			return err
 		}
@@ -51,7 +51,7 @@ func (a *App) CaptainQuota(ctx context.Context, id string, snapshot contract.Quo
 		if previous != nil {
 			applied = previous.AppliedPause
 		}
-		exact := exactPause(settings.PausedScopes, runtime, account)
+		exact := findPause(pauses, runtime, account, false)
 		owned := applied != nil && exact != nil && exact.Reason == *applied
 		if !owned {
 			applied = nil
@@ -60,10 +60,13 @@ func (a *App) CaptainQuota(ctx context.Context, id string, snapshot contract.Quo
 		fresh := a.Clock().Sub(snapshot.ObservedAt.Time) < quotaStaleAfter
 		if snapshot.Status == "observed" && fresh {
 			lowest, bucket, complete := snapshot.MinimumRemaining()
-			threshold := settings.QuotaPausePercent
+			threshold, err := tx.QuotaPausePercent()
+			if err != nil {
+				return err
+			}
 			switch {
 			case threshold != nil && lowest != nil && *lowest <= float64(*threshold) &&
-				pausedScope(settings.PausedScopes, runtime, account) == nil:
+				findPause(pauses, runtime, account, true) == nil:
 				reason := fmt.Sprintf("Quota: %s has %s%% remaining, at or below the owner threshold of %d%% (observed %s)",
 					bucket.ID, strconv.FormatFloat(*lowest, 'f', -1, 64), *threshold, observedAt)
 				if err := tx.PauseDispatchScope(runtime, account, reason, now, nil); err != nil {
@@ -90,15 +93,6 @@ func (a *App) CaptainQuota(ctx context.Context, id string, snapshot contract.Quo
 		return nil
 	})
 	return result, err
-}
-
-func exactPause(pauses []storage.DispatchPause, runtime, account string) *storage.DispatchPause {
-	for i := range pauses {
-		if pauses[i].Runtime == runtime && pauses[i].Account == account {
-			return &pauses[i]
-		}
-	}
-	return nil
 }
 
 // quotaStaleAfter marks an observation stale for display; staleness never pauses or resumes.
