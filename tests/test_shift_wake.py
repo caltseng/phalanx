@@ -549,7 +549,7 @@ class ShiftPickupTest(ShiftFixture, unittest.TestCase):
         def report(**source):
             args = {"captain": captain, "codex_app_server": False, "codex_rate_limits": None,
                     "copilot_quota": None, "unavailable": None, **source}
-            return shift._quota_command(self.api, config, mock.Mock(**args))
+            return shift_cli._quota_command(self.api, config, mock.Mock(**args))
 
         recorded = Path(__file__).resolve().parent / "quota-fixtures" / "copilot-account-get-quota.json"
         directory = TemporaryDirectory()
@@ -720,13 +720,13 @@ class ShiftPickupTest(ShiftFixture, unittest.TestCase):
                                exhaustion_evidence="You have exceeded your premium request quota",
                                resume_at="2099-01-01T00:00:00Z")
         with self.assertRaisesRegex(shift.ShiftError, "--stopped"):
-            shift._withdraw_command(self.api, args)
+            shift_cli._withdraw_command(self.api, args)
         args.stopped = True
         invalid = SimpleNamespace(**{**vars(args), "exhaustion_signal": "",
                                      "exhaustion_evidence": None, "resume_at": None})
         with self.assertRaisesRegex(APIError, "HTTP 422"):
-            shift._withdraw_command(self.api, invalid)
-        ended = shift._withdraw_command(self.api, args)
+            shift_cli._withdraw_command(self.api, invalid)
+        ended = shift_cli._withdraw_command(self.api, args)
         self.assertIsNotNone(ended["writer"]["ended_at"])
         self.assertEqual((ended["state"]["stage"], ended["state"]["status"]), ("report_drafting", "queued"))
         self.assertEqual(shift.status(self.api, self.charter)["dispatch_paused_scopes"], [{

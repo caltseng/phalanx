@@ -285,7 +285,7 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
             work_cli.run_work(Namespace(work_command="usage", file=path))
         api.assert_called_once_with("/v1/writer/usage", body=snapshot)
         api = Mock()
-        shift._usage_command(api, Namespace(file=path, captain=self.captain,
+        shift_cli._usage_command(api, Namespace(file=path, captain=self.captain,
                                            item=self.item, execution=self.execution, writer=self.writer))
         api.assert_called_once_with(self.coordinator_route(),
                                     body={"captain_id": self.captain, "snapshot": snapshot})
@@ -300,7 +300,7 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "usage file must hold a JSON object"):
                     work_cli.run_work(Namespace(work_command="usage", file=path))
                 with self.assertRaisesRegex(ValueError, "usage file must hold a JSON object"):
-                    shift._usage_command(api, Namespace(file=path))
+                    shift_cli._usage_command(api, Namespace(file=path))
                 api.assert_not_called()
 
 
