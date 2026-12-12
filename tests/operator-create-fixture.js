@@ -97,6 +97,7 @@
     let rejectSettingsSave = true;
     let maximum = 5;
     let buildingMaximum = 2;
+    let dispatchPaused = true;
     let lostResponse;
     let revoked = false;
     const rememberedKey = "phalanx-scribe-owner-token";
@@ -144,9 +145,11 @@
           maximum = JSON.parse(options.body).max_writers;
           buildingMaximum = JSON.parse(options.body).max_building_writers;
         }
-        return json({ paused: true, aging_seconds: 99, max_writers: maximum, active_writers: 3,
+        return json({ paused: dispatchPaused, aging_seconds: 99, max_writers: maximum, active_writers: 3,
           max_building_writers: buildingMaximum, building_writers: 2, delivering_writers: 1,
-          paused_scopes: [{ runtime: "codex", account: "", reason: "Quota exhausted", paused_at: "2026-01-01T00:00:00Z" }],
+          paused_scopes: dispatchPaused ? [
+            { runtime: "codex", account: "", reason: "Quota exhausted", paused_at: "2026-01-01T00:00:00Z" }
+          ] : [],
           quota_pause_percent: 10, quotas: [
             { runtime: "codex", account: "funded", age_seconds: 120, stale: false, applied_pause: "Quota: codex.primary low",
               snapshot: { status: "observed", buckets: [{ id: "codex.primary", remaining_percent: 8 },
@@ -299,7 +302,7 @@
     await until(() => listRows(capacity)[0] === "Building 2/2");
     assert(capacity.tagName === "UL" && quota.tagName === "UL" &&
       JSON.stringify(listRows(capacity)) === JSON.stringify([
-        "Building 2/2", "Delivering 1", "Total 3/5", "Dispatch paused", "Paused: codex"
+        "Building 2/2", "Delivering 1", "Total 3/5", "Global dispatch: paused", "Paused scopes: codex"
       ]), "Capacity and global/scoped pauses have separate list items");
     const [threshold, observed, unavailable] = listRows(quota);
     assert(threshold === "Quota pause at 10% remaining" && observed === "codex (funded): codex.primary 8% left, " +
@@ -313,8 +316,14 @@
     }
     refreshCapacity.click();
     await until(() => !capacityInput.disabled);
-    observer.disconnect();
     assert(mutations.length === 0, "An unchanged refresh leaves capacity and quota live regions untouched");
+    dispatchPaused = false;
+    refreshCapacity.click();
+    await until(() => !capacityInput.disabled);
+    observer.disconnect();
+    assert(listRows(capacity).slice(3).join(", ") === "Global dispatch: not paused, Paused scopes: none" &&
+      mutations.map(record => record.target.textContent).join(", ") === "Global dispatch: not paused, Paused scopes: none",
+      "Cleared pauses update only their live list rows");
     assert(doc.querySelector('label[for="operator-max-writers"]'), "Concurrency input is labelled");
     assert(doc.querySelector('label[for="operator-max-building-writers"]'), "Building input is labelled");
     buildingInput.value = "6";

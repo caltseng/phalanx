@@ -376,10 +376,10 @@
         const rows = [
           "Building " + value.building_writers + "/" + value.max_building_writers,
           "Delivering " + value.delivering_writers,
-          "Total " + value.active_writers + "/" + value.max_writers
+          "Total " + value.active_writers + "/" + value.max_writers,
+          value.paused ? "Global dispatch: paused" : "Global dispatch: not paused",
+          "Paused scopes: " + (pauses.length ? pauses.join(", ") : "none")
         ];
-        if (value.paused) rows.push("Dispatch paused");
-        if (pauses.length) rows.push("Paused: " + pauses.join(", "));
         updateList(capacity, rows);
         updateList(quota, quotaRows(value));
         maximum.value = String(value.max_writers);
