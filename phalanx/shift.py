@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 import hashlib
 from importlib import resources
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -229,27 +230,27 @@ def _open_executions(api):
             items[execution_id] = max((previous, item), key=lambda row: row["version"])
         next_cursor = page["next_cursor"]
         if not next_cursor:
-            return sorted(items.values(), key=lambda item: item["id"]), warnings
-        if next_cursor in cursors or next_cursor == cursor:
+            return list(items.values()), warnings
+        if next_cursor in cursors:
             warnings.append("Open-work pagination cursor repeated")
-            return sorted(items.values(), key=lambda item: item["id"]), warnings
+            return list(items.values()), warnings
         cursors.add(next_cursor)
         cursor = next_cursor
-    warnings.append("Open-work observation exceeded the 100-page reconciliation bound")
-    return sorted(items.values(), key=lambda item: item["id"]), warnings
+    raise ShiftError("Open-work observation exceeded the 100-page reconciliation bound")
 
 
-def status(api, charter, captain_id=None, captain=None):
+def status(api, charter, captain_id=None, captain=None, *, open_work=None, flags=None, issue_scout=None):
     """Flags, Captains and the charter's open items: what a wake reconciles."""
-    items, observation_warnings = _open_executions(api)
+    items, observation_warnings = _open_executions(api) if open_work is None else open_work
     scope = set(charter["repositories"])
-    scoped = [_summary(item) for item in items if item["repository_id"] in scope]
+    scoped = sorted((_summary(item) for item in items if item["repository_id"] in scope),
+                    key=lambda item: item["execution_id"])
     created_at = {item["id"]: item["created_at"] for item in items}
     excluded = len(items) - len(scoped)
     capacity = api("/v1/dispatch/settings")
     result = {
-        "issue_scout": api("/v1/issue-scout"),
-        "flags": api("/v1/flags")["flags"],
+        "issue_scout": api("/v1/issue-scout") if issue_scout is None else issue_scout,
+        "flags": api("/v1/flags")["flags"] if flags is None else flags,
         "captains": api("/v1/captains?limit=100")["captains"],
         "items": scoped,
         "excluded_items": excluded,
@@ -523,7 +524,7 @@ def _since(timestamp, now):
     return (now - datetime.fromisoformat(timestamp)).total_seconds()
 
 
-def next_wake(api, charter, captain, now=None):
+def next_wake(api, charter, captain, now=None, *, items=None, flags=None):
     """Recommend prompt wakes for changes and bounded audits for unchanged open work.
 
     An open writer alone is not actionable: new native confirmations and writer progress are.
@@ -534,16 +535,14 @@ def next_wake(api, charter, captain, now=None):
     elapsed = _since(captain["heartbeat_at"], now)
     heartbeat_at = datetime.fromisoformat(captain["heartbeat_at"])
     scope = set(charter["repositories"])
-    items, cursor = [], None
-    while True:
-        page = api("/v1/operator/executions?" + urlencode(
-            {"kind": "open", "limit": 100, **({"cursor": cursor} if cursor else {})}))
-        items.extend(item for item in page["items"] if item["repository_id"] in scope)
-        cursor = page["next_cursor"]
-        if not cursor:
-            break
+    if items is None:
+        items, warnings = _open_executions(api)
+        for warning in warnings:
+            logging.getLogger(__name__).warning("%s", warning)
+    items = [item for item in items if item["repository_id"] in scope]
     signals = []
-    flags = api("/v1/flags")["flags"]
+    if flags is None:
+        flags = api("/v1/flags")["flags"]
     overdue = {flag["execution_id"]: flag for flag in flags if flag.get("kind") == "active_overdue"}
     investigations = [
         {"item_id": item["item_id"], "execution_id": item["id"],
@@ -634,12 +633,14 @@ def launch_fill(api, config, charter, captain_id, *, independent_final_head_revi
 
 
 def wake(api, charter, captain_id, *, config):
-    from .issue_scout_client import scout
+    from .issue_scout_client import scout_with_queue_effect
 
     workflow = prompt("captain")
     instructions = prompt("wake")
     current = api(f"/v1/captains/{_q(captain_id)}")
-    upcoming = next_wake(api, charter, current)
+    open_work = _open_executions(api)
+    flags = api("/v1/flags")["flags"]
+    upcoming = next_wake(api, charter, current, items=open_work[0], flags=flags)
     result = heartbeat(api, charter, captain_id, wake=True, config=config, current=current,
                        next_wake_seconds=upcoming["step_seconds"], include_launch=False)
     captain = result["captain"]
@@ -652,9 +653,29 @@ def wake(api, charter, captain_id, *, config):
         result["reinforcement"]["acknowledgement_arguments"] = [
             "shift", "ack-reinforcement", "--captain", captain_id,
             "--interval", str(result["reinforcement"]["interval"])]
-    result["issue_scout"] = scout(api, captain_id)
-    # Scouting can admit work, and trust can change while it runs.
-    observed = status(api, charter, captain_id)
+    scout_status, scout_may_have_changed_work = scout_with_queue_effect(api, captain_id)
+    result["issue_scout"] = scout_status
+    latest_captain = api(f"/v1/captains/{_q(captain_id)}")
+    stale_at = current.get("stale_at")
+    crossed_stale_at = stale_at and datetime.fromisoformat(stale_at) <= datetime.fromisoformat(captain["heartbeat_at"])
+    # A heartbeat can park uncovered queued work even when its own pickup scope is unchanged.
+    scope = set(charter["repositories"])
+    may_have_parked_work = any(item["status"] == "queued" and item["repository_id"] not in scope
+                               for item in open_work[0])
+    if (latest_captain["state"] != "active" or current.get("pickup") != captain.get("pickup")
+            or captain.get("pickup") != latest_captain.get("pickup")
+            or current.get("live") != captain.get("live") or captain.get("live") != latest_captain.get("live")
+            or crossed_stale_at
+            or may_have_parked_work or scout_may_have_changed_work):
+        open_work = _open_executions(api)
+        flags = api("/v1/flags")["flags"]
+    # Successful scout writes return the same status view, plus claim-only metadata.
+    if "observation_error" in scout_status:
+        scout_status = None
+    else:
+        scout_status = {key: value for key, value in scout_status.items() if key not in ("claim", "blocked_reason")}
+    observed = status(api, charter, captain_id, captain=latest_captain, open_work=open_work, flags=flags,
+                      issue_scout=scout_status)
     result["status"] = observed
     result.update({key: observed[key] for key in ("launch_deficit", "required_fill_action")})
     return result

@@ -8,7 +8,7 @@ from urllib.request import Request, urlopen
 
 from phalanx.api_client import APIClient, APIError
 from phalanx.github import GitHubClient, HTTPResponse, github_issue_key
-from phalanx.issue_scout_client import scout
+from phalanx.issue_scout_client import scout, scout_with_queue_effect
 
 from fixtures import OWNER, RUNNER, SharedServerFixture, connect, write_transaction
 
@@ -322,7 +322,8 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
 
         with (patch.dict(os.environ, PHALANX_GITHUB_TOKEN="not-a-real-secret"),
               patch("phalanx.issue_scout_client.GitHubClient", side_effect=client)):
-            result = scout(unreliable_api, self.captain)
+            result, may_have_admitted = scout_with_queue_effect(unreliable_api, self.captain)
+            self.assertTrue(may_have_admitted)
             self.assertEqual(result["observation_error"], "api")
             self.assertEqual(result["counts"]["imported"], 1)
             self.assertEqual(len(self.items()), 1)
