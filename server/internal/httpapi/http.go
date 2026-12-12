@@ -33,12 +33,12 @@ type Handler struct {
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	h.serveHTTP(w, r, match)
+	h.serveHTTP(w, r, match, false)
 }
 
 // Pass the matcher through to MCP so tool calls can re-enter this pipeline without a
 // dependency from the route table's handlers back to the table initializer.
-func (h *Handler) serveHTTP(w http.ResponseWriter, r *http.Request, match routeMatcher) {
+func (h *Handler) serveHTTP(w http.ResponseWriter, r *http.Request, match routeMatcher, recheckIntake bool) {
 	if !h.admit(w) {
 		return
 	}
@@ -61,7 +61,7 @@ func (h *Handler) serveHTTP(w http.ResponseWriter, r *http.Request, match routeM
 		q.ctx = ctx
 	}
 	if route.policy != public {
-		if !h.readBody(w, r, q) || !h.authorize(w, r, q) {
+		if !h.readBody(w, r, q) || !h.authorize(w, r, q, recheckIntake) {
 			return
 		}
 		q.validatePath()

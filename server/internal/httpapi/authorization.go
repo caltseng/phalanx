@@ -54,7 +54,7 @@ func (p accessPolicy) refusal(role string) string {
 	return ""
 }
 
-func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, q *requestState) bool {
+func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, q *requestState, recheckIntake bool) bool {
 	var err error
 	q.publicOrigin = h.Google.publicOrigin()
 	_, bearer := r.Header["Authorization"]
@@ -71,7 +71,11 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, q *requestSt
 		q.role, q.session = sessionRole, true
 		q.actor = "google:" + sessionEmail
 	} else {
-		q.role, q.writerID, err = h.authenticate(q.ctx, r, q.route.itemID, q.route.executionID)
+		// Only an internal MCP call with an already verified intake bearer can
+		// skip machine authentication. Google and the destination policy still apply.
+		if !recheckIntake || !q.route.has(intakeScope) {
+			q.role, q.writerID, err = h.authenticate(q.ctx, r, q.route.itemID, q.route.executionID)
+		}
 		// Google access tokens are only verified on intake-scope routes, so other routes
 		// never call Google and refuse them as unknown bearers.
 		if err == nil && q.role == "" && h.GoogleIntake != nil && q.route.has(intakeScope) {
