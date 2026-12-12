@@ -43,6 +43,7 @@ type CaptainHeartbeat struct {
 type CaptainBriefingRequest struct {
 	ExpectedRevision   json.Number
 	AuthorityRevision  string
+	SnapshotDigest     string
 	SnapshotJSON       string
 	PayloadJSON        string
 	FullReconciliation bool
@@ -294,6 +295,9 @@ func ValidateCaptainBriefing(value any, keys []string) (CaptainBriefingRequest, 
 	if value, exists := v.required(body, "authority_revision", prefix); exists {
 		result.AuthorityRevision = v.text(value, location(prefix, "authority_revision"), true, 1, 200, nil)
 	}
+	if value, exists := body["snapshot_digest"]; exists {
+		result.SnapshotDigest = v.text(value, location(prefix, "snapshot_digest"), true, 64, 64, nil)
+	}
 	for _, field := range []struct {
 		name string
 		dest *string
@@ -325,7 +329,7 @@ func ValidateCaptainBriefing(value any, keys []string) (CaptainBriefingRequest, 
 	if value, exists := body["reconcile_pending"]; exists {
 		result.ReconcilePending = v.boolean(value, location(prefix, "reconcile_pending"), true)
 	}
-	v.extras(keys, []string{"expected_revision", "authority_revision", "snapshot", "payload",
+	v.extras(keys, []string{"expected_revision", "authority_revision", "snapshot_digest", "snapshot", "payload",
 		"full_reconciliation", "reconcile_pending"}, prefix)
 	return result, v.issues
 }

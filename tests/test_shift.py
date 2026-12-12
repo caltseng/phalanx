@@ -380,11 +380,18 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         golden = (Path(__file__).resolve().parents[1] / "server" / "internal" / "contract"
                   / "testdata" / "captain-briefing-snapshot.json").read_bytes().strip()
         captain = shift.start(self.api, self.charter, "golden-briefing-session")["captain"]["id"]
-        briefing = self.api(f"/v1/captains/{captain}/briefing", method="PUT", body={
+        route = f"/v1/captains/{captain}/briefing"
+        expected_digest = hashlib.sha256(golden).hexdigest()
+        body = {
             "expected_revision": 0, "authority_revision": self.charter["revision"],
             "snapshot": json.loads(golden), "payload": {}, "full_reconciliation": True,
-        })["briefing"]
-        self.assertEqual(briefing["snapshot_digest"], hashlib.sha256(golden).hexdigest())
+        }
+        briefing = self.api(route, method="PUT", body=body)["briefing"]
+        self.assertEqual(briefing["snapshot_digest"], expected_digest)
+        legacy = self.api(route, method="PUT", body={**body, "snapshot_digest": expected_digest})
+        self.assertTrue(legacy["replayed"])
+        with self.assertRaisesRegex(APIError, "Briefing snapshot digest does not match"):
+            self.api(route, method="PUT", body={**body, "snapshot_digest": "0" * 64})
 
     def test_revisioned_briefing_replays_until_ack_and_falls_back_for_gaps_or_authority_changes(self):
         captain = shift.start(self.api, self.charter, "briefing-session", config=self.config)["captain"]["id"]

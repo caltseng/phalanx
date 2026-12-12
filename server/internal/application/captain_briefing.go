@@ -87,6 +87,9 @@ func (a *App) PrepareCaptainBriefing(ctx context.Context, id string, request con
 			return &BadRequest{"Invalid briefing cursor"}
 		}
 		digest := contract.Digest(request.SnapshotJSON)
+		if request.SnapshotDigest != "" && digest != request.SnapshotDigest {
+			return &BadRequest{"Briefing snapshot digest does not match its content"}
+		}
 		row, err := briefingRow(tx, id)
 		if err != nil {
 			return err

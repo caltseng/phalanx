@@ -167,8 +167,10 @@ delivery remains disabled in this phase. Sample native
 The `shift wake` result reports the mode, whether a full reconciliation is required, pending
 revision/digest, `briefing_bytes`, `status_snapshot_bytes`, `change_count` and `unchanged`.
 The server computes the snapshot digest and decides whether to replay a pending briefing.
-Upgrade the CLI and server together: briefing preparation no longer accepts a client digest,
-but acknowledgement still uses the digest returned by the server.
+Upgrade the server first and verify that a briefing can be prepared without a client digest
+and acknowledged with the returned digest before upgrading the CLI. The upgraded server
+still validates any digest an older CLI supplies. Older servers require a client digest,
+so don't downgrade the server until the new CLI has been rolled back.
 Size fields measure compact JSON, not token or context usage. Outside
 canary, the result stays full-reconciliation and preserves existing full status/repository
 checks. A bounded `--canary` response includes `audit_status` so its change-only payload can be
