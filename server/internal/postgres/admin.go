@@ -29,7 +29,7 @@ const SchemaVersion = 9
 
 // AdditiveLedger marks a build whose runtime keeps serving a ledger extended by
 // newer migrations that are recorded as additive. The deploy planner
-// (scripts/cloud_run_deploy.py) reads this exact line from the serving commit.
+// reads this declaration from the serving commit.
 const AdditiveLedger = true
 
 //go:embed migrations/*.sql
@@ -47,7 +47,7 @@ type migration struct {
 // additive only when every earlier build's queries keep working after it: it may
 // add tables, indexes, triggers and nullable or defaulted columns, and must not
 // drop, rename, retype, constrain or rewrite anything an earlier build uses. A
-// declaration is fixed once released. Keep one entry per line for the planner.
+// declaration is fixed once released.
 var migrationFiles = []struct {
 	name     string
 	additive bool

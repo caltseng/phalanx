@@ -20,6 +20,11 @@ import time
 import urllib.error
 import urllib.request
 
+if __package__:
+    from . import server_source
+else:
+    import server_source
+
 SHA = re.compile(r"[0-9a-f]{40}")
 # Revision metadata that legitimately differs between otherwise identical revisions.
 VOLATILE_ANNOTATIONS = {
@@ -204,53 +209,31 @@ def declared_revision(revision: dict, declaration: dict) -> dict:
     return result
 
 
-def git(repo: str, *args: str) -> str:
-    return subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True,
-                          text=True).stdout
-
-
 def is_ancestor(repo: str, ancestor: str, descendant: str) -> bool:
     return subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", ancestor, descendant],
                           capture_output=True).returncode == 0
 
 
-def schema_identity(repo: str, commit: str) -> list[str]:
+def schema_identity(repo: str, commit: str):
     """Everything that decides which PostgreSQL ledger a server build accepts."""
-    identity = git(repo, "ls-tree", "-r", commit, "--", "server/internal/postgres/migrations").splitlines()
-    admin = git(repo, "show", f"{commit}:server/internal/postgres/admin.go").splitlines()
-    store = git(repo, "show", f"{commit}:server/internal/sqlite/store.go").splitlines()
-    identity += [line.strip() for line in admin
-                 if line.startswith("const SchemaVersion") or '"migrations/' in line]
-    identity += [line.strip() for line in store if line.startswith("const SchemaVersion")]
-    return identity
+    try:
+        admin = server_source.read_source(repo, commit, server_source.POSTGRES + "admin.go")
+        tree = server_source.git(repo, "ls-tree", "-r", commit, "--", server_source.POSTGRES + "migrations")
+        sqlite = server_source.read_source(repo, commit, server_source.SQLITE_SCHEMA)
+        return (server_source.schema_version(admin), server_source.sqlite_version(sqlite),
+                server_source.migration_ledger(admin, tree))
+    except (ValueError, subprocess.SubprocessError) as error:
+        raise Refusal(f"Cannot prove schema compatibility for {commit}: {error}") from error
 
 
-MIGRATION_ENTRY = re.compile(r'\{"(migrations/[0-9]{3}_[a-z0-9_]+\.sql)", (true|false)\},')
-
-
-def migrations(repo: str, commit: str) -> tuple[bool, list[tuple[str, str, bool]]]:
-    """Whether a build serves additive-extended ledgers, and its (name, blob, additive) list."""
-    admin = git(repo, "show", f"{commit}:server/internal/postgres/admin.go").splitlines()
-    blobs = {}
-    for line in git(repo, "ls-tree", "-r", commit, "--", "server/internal/postgres/migrations").splitlines():
-        meta, path = line.split("\t", 1)
-        blobs[path.removeprefix("server/internal/postgres/")] = meta.split()[2]
-    entries = [MIGRATION_ENTRY.fullmatch(line.strip()) for line in admin]
-    listed = [(entry[1], blobs.get(entry[1], ""), entry[2] == "true") for entry in entries if entry]
-    tolerant = "const AdditiveLedger = true" in (line.strip() for line in admin)
-    if not tolerant or not listed or any(not blob for _, blob, _ in listed) or set(blobs) != {name for name, _, _ in listed}:
-        return False, []
-    return True, listed
-
-
-def additive_extension(repo: str, deployed: str, candidate: str) -> list[str]:
+def additive_extension(serving, candidate) -> list[str]:
     """Migrations the candidate appends as additive, when the serving build tolerates them.
 
     The serving build then keeps working on the migrated database, so the pipeline's
     traffic restore stays a compatible rollback. Empty when anything else changed.
     """
-    serving_tolerant, served = migrations(repo, deployed)
-    candidate_tolerant, wanted = migrations(repo, candidate)
+    serving_tolerant, served = serving
+    candidate_tolerant, wanted = candidate
     if (not serving_tolerant or not candidate_tolerant or len(wanted) <= len(served)
             or wanted[:len(served)] != served or not all(additive for _, _, additive in wanted[len(served):])):
         return []
@@ -269,9 +252,11 @@ def plan(repo: str, deployed: str, candidate: str) -> tuple[str, str]:
         return "skip", "The candidate is already serving"
     if is_ancestor(repo, candidate, deployed):
         return "skip", "A newer commit is already serving"
-    if schema_identity(repo, deployed) == schema_identity(repo, candidate):
+    serving = schema_identity(repo, deployed)
+    wanted = schema_identity(repo, candidate)
+    if serving == wanted:
         return "deploy", "Schema unchanged since the serving commit"
-    added = additive_extension(repo, deployed, candidate)
+    added = additive_extension(serving[2], wanted[2])
     if added:
         # The candidate refuses to start or report health until the database ledger
         # holds these migrations, so traffic never moves before an operator migrates.
