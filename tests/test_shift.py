@@ -1,9 +1,7 @@
-from argparse import Namespace
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import sqlite3
@@ -11,7 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from phalanx import shift, shift_archive, shift_cli
+from phalanx import shift, shift_archive
 from phalanx.api_client import APIClient, APIError
 from phalanx.charter import delegated_intake, load_charter, load_config
 from phalanx.transitions import item_branch
@@ -60,18 +58,6 @@ class ShiftConfigTest(unittest.TestCase):
                     load_config(path)
         path.write_text(json.dumps({**self.config, "pr_footer_url": "https://example.com/p"}), encoding="utf-8")
         self.assertEqual(load_config(path)["pr_footer_url"], "https://example.com/p")
-
-    def test_dashboard_link_preserves_configured_endpoint_instead_of_localhost_default(self):
-        config = {"base_url": "https://muster.example.test:8443/team/"}
-        with (mock.patch.object(shift_cli, "load_config", return_value=config),
-              mock.patch.object(shift_cli, "load_charter", return_value={}),
-              mock.patch.dict(os.environ, PHALANX_RUNNER_TOKEN=RUNNER),
-              mock.patch.object(shift_cli, "APIClient"),
-              mock.patch.object(shift, "status", return_value={"items": []}),
-              mock.patch("builtins.print") as output):
-            shift_cli.run_shift(Namespace(shift_command="status", config="shift.json", home=None, captain=None))
-        self.assertEqual(json.loads(output.call_args.args[0]),
-                         {"items": [], "dashboard_url": "https://muster.example.test:8443/team/operator/"})
 
 
 class ShiftPromptTest(unittest.TestCase):
@@ -345,25 +331,6 @@ class WakeBackoffTest(unittest.TestCase):
         self.assertEqual(investigation["wait_reason"], "Dependency integration pending")
         self.assertEqual(investigation["resume_trigger"], "Dependency merges")
         self.assertEqual(investigation["evidence"], flags[0]["reason"])
-
-    def test_wake_uses_server_elapsed_age_not_the_client_clock(self):
-        created = datetime(2026, 1, 1, tzinfo=UTC)
-        charter = self.CHARTER
-        captain = {"id": "captain", "created_at": created.isoformat(), "wake_count": 1,
-                   "state": "active", "next_wake_seconds": 300,
-                   "heartbeat_at": (created + timedelta(hours=24)).isoformat(),
-                   "reinforcement": {"due": False}}
-        api = mock.Mock(side_effect=[captain, {"items": [], "next_cursor": None}, {"flags": []}, captain])
-        with (mock.patch.object(shift, "heartbeat", return_value={"captain": captain, "charter": charter}),
-              mock.patch.object(shift, "next_wake", return_value={
-                  "seconds": 300, "step_seconds": 300, "actionable": False,
-                  "periodic_audit_due": False, "overdue_development_investigations": []}),
-              mock.patch("phalanx.issue_scout_client.scout_with_queue_effect",
-                         return_value=({"state": "disabled"}, False)),
-              mock.patch.object(shift, "status", return_value={
-                  "launch_deficit": 0, "required_fill_action": None})):
-            result = shift.wake(api, charter, "captain", config={})
-        self.assertEqual(result["shift"]["handoff_due"], ["shift age reached 24 h"])
 
 
 class StatusObservationTest(unittest.TestCase):
@@ -867,61 +834,69 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(self.api("/v1/captains/current")["captain"],
                          {"id": current, "session_ref": "active-chat"})
 
-    def test_cli_validates_the_charter_and_reports_the_current_captain(self):
-        def phx(*arguments):
-            result = run_cli(["shift", *arguments])
-            self.assertEqual(result.returncode, 0, result.stderr)
-            return result.stdout
+    def cli_json(self, *arguments):
+        result = self.shift_cli(*arguments)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
 
+    def test_cli_validates_the_charter_with_config_on_either_side(self):
         config = Path(self.config["charter"]).parent / "shift.json"
         config.write_text(json.dumps(self.config), encoding="utf-8")
         for arguments in (("charter", "--config", str(config)), ("--config", str(config), "charter")):
             with self.subTest(arguments=arguments):
-                self.assertEqual(json.loads(phx(*arguments))["revision"], self.charter["revision"])
+                result = run_cli(["shift", *arguments])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout)["revision"], self.charter["revision"])
+
+    def test_cli_reports_the_current_captain_and_dashboard(self):
         captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
-        self.assertEqual(json.loads(phx("--config", str(config), "current"))["captain"],
+        self.assertEqual(self.cli_json("current")["captain"],
                          {"id": captain, "session_ref": "chat-1"})
-        beat = json.loads(phx("--config", str(config), "heartbeat", "--captain", captain,
-                              "--session", "s-1", "phx 1234abcd nonce", "--session", "s-2", "phx captain",
-                              "--compaction-count", "1"))
-        self.assertEqual(beat["captain"]["compaction_count"], 1)
-        self.assertEqual([(entry["id"], entry["name"]) for entry in beat["captain"]["sessions"]],
-                         [("s-1", "phx 1234abcd nonce"), ("s-2", "phx captain")])
-        beat = json.loads(phx("--config", str(config), "heartbeat", "--captain", captain,
-                              "--session", "s-task", "Fix recovery [phx]",
-                              "--session-writer", "s-task", "abcdef0123456789",
-                              "--session-availability", "s-task", "missing"))
-        session = beat["captain"]["sessions"][0]
-        self.assertEqual(session["writer_nonce"], "abcdef0123456789")
-        self.assertEqual(session["availability"], "missing")
-        repeated = json.loads(phx("--config", str(config), "heartbeat", "--captain", captain))
-        self.assertEqual(repeated["captain"]["sessions"], [session])
+        exact = self.cli_json("status", "--captain", captain)
+        self.assertEqual(exact["captain"]["id"], captain)
+        self.assertEqual(exact["dashboard_url"], self.url + "/operator/")
+
+    def test_cli_heartbeat_preserves_or_clears_session_inventory(self):
+        captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
+        command = ("heartbeat", "--captain", captain)
+        beat = self.cli_json(*command, "--session", "s-task", "Fix recovery [phx]",
+                             "--session", "s-2", "phx captain", "--compaction-count", "1",
+                             "--session-writer", "s-task", "abcdef0123456789",
+                             "--session-availability", "s-task", "missing")["captain"]
+        sessions = beat["sessions"]
+        self.assertEqual([(entry["id"], entry["name"]) for entry in sessions],
+                         [("s-task", "Fix recovery [phx]"), ("s-2", "phx captain")])
+        self.assertEqual(sessions[0]["writer_nonce"], "abcdef0123456789")
+        self.assertEqual(sessions[0]["availability"], "missing")
+        self.assertEqual(self.cli_json(*command)["captain"]["sessions"], sessions)
+        cleared = self.cli_json(*command, "--no-sessions")["captain"]
+        self.assertEqual(cleared["sessions"], [])
+        self.assertEqual(beat["compaction_count"], 1)
+        self.assertEqual(cleared["compaction_count"], 1)
+
+    def test_cli_heartbeat_rejects_invalid_session_metadata(self):
+        captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
         for arguments in (("--session-writer", "missing", "nonce"),
                           ("--no-sessions", "--session-writer", "s-task", "nonce"),
                           ("--session-availability", "missing", "deleted"),
                           ("--session", "s-task", "Task", "--session-availability", "s-task", "unknown")):
-            result = run_cli(
-                ["shift", "--config", str(config),
-                 "heartbeat", "--captain", captain, *arguments])
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("--session", result.stderr)
-        beat = json.loads(phx("--config", str(config), "heartbeat", "--captain", captain, "--no-sessions"))
-        self.assertEqual(beat["captain"]["sessions"], [])
-        self.assertEqual(beat["captain"]["compaction_count"], 1)
-        ending = json.loads(phx("--config", str(config), "handoff", "--captain", captain, "--note", "Bye"))
+            with self.subTest(arguments=arguments):
+                result = self.shift_cli("heartbeat", "--captain", captain, *arguments)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("--session", result.stderr)
+
+    def test_cli_handoff_names_the_active_config_in_the_kickoff(self):
+        captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
+        config = Path(self.config["charter"]).with_name("shift.json")
+        ending = self.cli_json("handoff", "--captain", captain, "--note", "Bye")
         self.assertIn(f"`phx shift` means `python -m phalanx shift --config {config.resolve()}`", ending["kickoff"])
-        checked = json.loads(phx("--config", str(config), "archive-check", "--session", "helper",
-                                 "--by", "chat-1", "--no-worktree"))
-        self.assertTrue(checked["can_archive"])
-        refused = json.loads(phx("--config", str(config), "archive-result", "--session", "helper",
-                                 "--by", "chat-1", "--outcome", "refused", "--reason", "Creator only"))
+
+    def test_cli_archive_refusal_prevents_a_later_archive(self):
+        session = ("--session", "helper", "--by", "chat-1")
+        self.assertTrue(self.cli_json("archive-check", *session, "--no-worktree")["can_archive"])
+        refused = self.cli_json("archive-result", *session, "--outcome", "refused", "--reason", "Creator only")
         self.assertEqual(refused["reason"], "Creator only")
-        checked = json.loads(phx("--config", str(config), "archive-check", "--session", "helper",
-                                 "--by", "chat-1", "--no-worktree"))
-        self.assertFalse(checked["can_archive"])
-        exact = json.loads(phx("--config", str(config), "status", "--captain", captain))
-        self.assertEqual(exact["captain"]["id"], captain)
-        self.assertEqual(exact["dashboard_url"], self.url + "/operator/")
+        self.assertFalse(self.cli_json("archive-check", *session, "--no-worktree")["can_archive"])
 
 
 if __name__ == "__main__":

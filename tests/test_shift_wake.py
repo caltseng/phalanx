@@ -283,6 +283,18 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(beat["captain"]["charter_revision"], changed["revision"])
         self.assertEqual(beat["shift"]["handoff_due"], ["shift age reached 1 h"])
 
+    def test_wake_uses_server_elapsed_age_not_the_client_clock(self):
+        captain = shift.start(self.api, self.charter, "rotation-session")["captain"]["id"]
+        created = datetime.now(UTC) - timedelta(hours=5)
+        with write_transaction(self.database) as db:
+            db.execute("UPDATE captains SET created_at=? WHERE id=?", (created.isoformat(), captain))
+
+        with mock.patch.object(shift, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = created
+            result = shift.wake(self.api, self.charter, captain, config=self.config)
+
+        self.assertEqual(result["shift"]["handoff_due"], ["shift age reached 4 h"])
+
     def test_wake_reinforces_at_90_minutes_until_acknowledged_and_coalesces_missed_intervals(self):
         captain = shift.start(self.api, self.charter, "reinforced-session", config=self.config)["captain"]
         captain_id = captain["id"]
