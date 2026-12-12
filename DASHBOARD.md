@@ -157,6 +157,10 @@ closure is not a substitute for a missing GitHub merge timestamp. Show the wante
 only for a shortfall. Only display text maps `checked_in` to Merged; API, filter and
 storage values stay exact.
 
+Operator rows expose original enqueue as `item_created_at`. Closed rows also expose
+`item_active_started_at`: the earliest persisted attempt through that execution, or
+null if unknown. Open age still uses the per-execution `active_started_at`.
+
 ### Item detail
 
 Keep one row expanded in place across refreshes. Show complete goal, acceptance criteria

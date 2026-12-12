@@ -202,10 +202,8 @@ inspect at most 2,000 candidates and may return an empty page with a cursor. Gro
 rollups cover only the returned page (`scope: "page"`).
 
 PR fields and duplicate counts come only from the latest reconciler GitHub observation,
-never from a writer's claim. `active_started_at` is the execution's first attempt start;
-queue time never counts as active work. `item_created_at` records the original enqueue.
-Closed rows expose `item_active_started_at`, the earliest persisted attempt for the item
-through that execution, or null if unknown. Timeline result reasons are derived only from persisted
+never from a writer's claim. `active_started_at` is the first attempt start; queue time
+never counts as active work. Timeline result reasons are derived only from persisted
 outcome, check and failure fields, redact credentials and are at most 400 characters. To
 correlate an item, read `GET /v1/items/{item_id}` for its current `execution.id`, then
 page `GET /v1/operator/executions/{execution_id}/timeline`. Board UI semantics are in
