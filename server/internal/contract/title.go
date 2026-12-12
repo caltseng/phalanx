@@ -2,11 +2,13 @@ package contract
 
 import (
 	"encoding/json"
+	"math/big"
 	"regexp"
 	"strconv"
 )
 
 const RevisionPattern = `^[a-f0-9]{64}$`
+const MaxSafeInteger = 9007199254740991
 
 type DisplayTitle struct {
 	ExpectedRevision json.Number `json:"expected_revision"`
@@ -37,6 +39,14 @@ func (v *validator) strictInteger(value any, loc []any, minimum int64) json.Numb
 	if (err == nil && result < minimum) || (err != nil && number[0] == '-') {
 		v.issue("Input should be greater than or equal to "+strconv.FormatInt(minimum, 10),
 			loc)
+	}
+	return number
+}
+
+func (v *validator) safeInteger(value any, loc []any, minimum int64) json.Number {
+	number := v.strictInteger(value, loc, minimum)
+	if integer, ok := new(big.Int).SetString(string(number), 10); ok && integer.Cmp(big.NewInt(MaxSafeInteger)) > 0 {
+		v.issue("Input should be less than or equal to "+strconv.FormatInt(MaxSafeInteger, 10), loc)
 	}
 	return number
 }

@@ -219,12 +219,7 @@ func ValidateCaptainHeartbeat(value any, keys []string) (CaptainHeartbeat, []Iss
 		result.WakeCount = v.strictInteger(value, location(prefix, "wake_count"), 0)
 	}
 	if value, exists := body["compaction_count"]; exists && value != nil {
-		number := v.strictInteger(value, location(prefix, "compaction_count"), 0)
-		integer, _ := new(big.Int).SetString(string(number), 10)
-		if integer.Cmp(big.NewInt(9007199254740991)) > 0 {
-			v.issue("Input should be less than or equal to 9007199254740991",
-				location(prefix, "compaction_count"))
-		}
+		number := v.safeInteger(value, location(prefix, "compaction_count"), 0)
 		result.CompactionCount = &number
 	}
 	if value, exists := v.required(body, "state", prefix); exists {
@@ -285,12 +280,7 @@ func ValidateCaptainBriefing(value any, keys []string) (CaptainBriefingRequest, 
 	}
 	v, result := validator{}, CaptainBriefingRequest{}
 	if value, exists := v.required(body, "expected_revision", prefix); exists {
-		result.ExpectedRevision = v.strictInteger(value, location(prefix, "expected_revision"), 0)
-		if integer, ok := new(big.Int).SetString(string(result.ExpectedRevision), 10); ok &&
-			integer.Cmp(big.NewInt(9007199254740991)) > 0 {
-			v.issue("Input should be less than or equal to 9007199254740991",
-				location(prefix, "expected_revision"))
-		}
+		result.ExpectedRevision = v.safeInteger(value, location(prefix, "expected_revision"), 0)
 	}
 	if value, exists := v.required(body, "authority_revision", prefix); exists {
 		result.AuthorityRevision = v.text(value, location(prefix, "authority_revision"), true, 1, 200, nil)
@@ -342,11 +332,7 @@ func ValidateCaptainBriefingAck(value any, keys []string) (CaptainBriefingAck, [
 	}
 	v, result := validator{}, CaptainBriefingAck{}
 	if value, exists := v.required(body, "revision", prefix); exists {
-		result.Revision = v.strictInteger(value, location(prefix, "revision"), 1)
-		if integer, ok := new(big.Int).SetString(string(result.Revision), 10); ok &&
-			integer.Cmp(big.NewInt(9007199254740991)) > 0 {
-			v.issue("Input should be less than or equal to 9007199254740991", location(prefix, "revision"))
-		}
+		result.Revision = v.safeInteger(value, location(prefix, "revision"), 1)
 	}
 	if value, exists := v.required(body, "snapshot_digest", prefix); exists {
 		result.SnapshotDigest = v.text(value, location(prefix, "snapshot_digest"), true, 64, 64, nil)
