@@ -99,7 +99,7 @@ not at merge.
 ## Every wake
 
 1. **Heartbeat/reinforcement.** Run `phx shift wake --captain <id>` once for fresh charter,
-   scout status and briefing; follow `phx shift prompt wake`.
+   scout results and current status; follow `phx shift prompt wake`.
    When `reinforcement.due`, read `reinforcement.workflow`
    fully, then execute its `reinforcement.acknowledgement_arguments` with the same configured CLI.
    Never acknowledge unread/failed output; retry the same idempotent interval after uncertainty.
@@ -116,9 +116,13 @@ not at merge.
    *Ending a shift* under outage rules.
 2. **Fill capacity first.** Positive `launch_deficit` requires
    `phx shift launch --captain <id> --fill` before reactive blockers/other coordination.
+   If `status_reuses_scheduling_observation` is true, a zero deficit may miss new work;
+   run `phx shift status --captain <id>` before deciding no fill is needed.
    Follow launch recovery/review projection: create/confirm sessions, reconcile
-   partial-batch `errors`, re-read status and repeat until zero. Canaries cannot skip positive deficits.
-3. **Reconcile.** Read `phx shift status --captain <id>` for scoped items/flags/cleanup and pickup;
+   partial-batch `errors`, re-read status and repeat until zero.
+3. **Reconcile.** Use the latest status for scoped items/flags/cleanup and pickup.
+   If the wake reused the scheduling observation or coordination has since changed state,
+   refresh with `phx shift status --captain <id>` unless step 2 already did so.
    `excluded_items` never grants authority. Inspect every open/inherited writer natively:
    trust before activity/errors. Report changes with
    `phx shift writer --captain <id> --item <item> --execution <execution> --writer <writer> --state busy|idle|stopped|error`.

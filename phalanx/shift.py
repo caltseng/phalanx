@@ -43,7 +43,6 @@ REINFORCEMENT_SECONDS = 90 * 60
 QUESTION_ESCALATION_SECONDS = 24 * 60 * 60
 CONTEXT_TARGET_TOKENS = (50_000, 80_000)
 CONTEXT_CHECKPOINT_AT = 60_000
-LEGACY_BRIEFING_SERVER_REVISION = "3e7c7453c7fd51be42c15b7e01217c3a10894732"
 # A launch's staged intent. It becomes the live credential once the server accepts its nonce.
 PENDING = "phalanx-writer.pending.json"
 # Serializes staging, registration and promotion of that credential across local Captains.
@@ -290,177 +289,6 @@ def _launch_obligation(observed, captain_id):
             "Preserve current charter review requirements and recover uncertain launches by full nonce."
             if deficit else None),
     }
-
-
-def _briefing_captain(captain):
-    if not captain:
-        return None
-    volatile = {"heartbeat_at", "stale_at", "wake_count", "next_wake_seconds"}
-    return {key: value for key, value in captain.items() if key not in volatile}
-
-
-def _briefing_snapshot(observed, charter):
-    scout = observed["issue_scout"]
-    last_pass = scout.get("last_pass") or {}
-    settings = scout.get("settings") or {}
-    capacity = {key: observed[key] for key in (
-        "active_writers", "max_writers", "building_writers", "max_building_writers",
-        "delivering_writers", "dispatch_paused", "dispatch_paused_scopes",
-        "quota_pause_percent", "dispatch_quotas")}
-    if isinstance(capacity["dispatch_quotas"], list):
-        capacity["dispatch_quotas"] = [
-            {key: value for key, value in quota.items() if key != "age_seconds"}
-            for quota in capacity["dispatch_quotas"]]
-    return {
-        "authority_revision": charter["revision"],
-        "repositories": sorted(charter["repositories"]),
-        "items": [{key: value for key, value in item.items() if key != "wait_age_seconds"}
-                  for item in observed["items"]],
-        "flags": sorted(observed["flags"], key=lambda flag: (
-            flag.get("kind", ""), flag.get("item_id", ""), flag.get("execution_id", ""),
-            flag.get("captain_id", ""))),
-        "pickup_candidates": sorted(observed["pickup_candidates"]),
-        "issue_scout": {
-            "settings_revision": settings.get("revision"),
-            "enabled": settings.get("enabled"),
-            "state": scout.get("state"),
-            "last_pass": {key: last_pass.get(key) for key in
-                          ("id", "state", "repository_id", "page", "failure_kind") if key in last_pass},
-            "counts": scout.get("counts"),
-            "observation_error": scout.get("observation_error"),
-        },
-        "captain": _briefing_captain(observed.get("captain")),
-        "capacity": capacity,
-        "excluded_items": observed["excluded_items"],
-        "observation_warnings": observed["observation_warnings"],
-    }
-
-
-def _json_size(value):
-    return len(json.dumps(value, separators=(",", ":"), allow_nan=False))
-
-
-def _entity_changes(previous, current, key):
-    old = {key(row): row for row in previous}
-    new = {key(row): row for row in current}
-    changes = []
-    for identifier in sorted(old.keys() | new.keys(), key=json.dumps):
-        if old.get(identifier) == new.get(identifier):
-            continue
-        changes.append({"id": list(identifier) if isinstance(identifier, tuple) else identifier,
-                        "change": "removed" if identifier not in new else
-                        "added" if identifier not in old else "changed",
-                        **({"current": new[identifier]} if identifier in new else {})})
-    return changes
-
-
-def _briefing_delta(previous, current, expected_revision):
-    if not isinstance(previous, dict) or previous.get("authority_revision") != current["authority_revision"]:
-        return None, "authority or cursor changed"
-    required = ("repositories", "items", "flags", "pickup_candidates", "issue_scout", "captain",
-                "capacity", "excluded_items", "observation_warnings")
-    if any(key not in previous for key in required):
-        return None, "acknowledged cursor is incomplete; full reconciliation required"
-    if previous["repositories"] != current["repositories"]:
-        return None, "authority repository scope changed"
-    old_versions = {item["execution_id"]: item["version"] for item in previous["items"]}
-    changes = _entity_changes(previous["items"], current["items"], lambda item: item["execution_id"])
-    for change in changes:
-        if change["change"] != "changed":
-            continue
-        execution_id = change["id"]
-        step = change["current"]["version"] - old_versions[execution_id]
-        if step < 0:
-            return None, f"out-of-order execution revision: {execution_id}"
-        if step > 1:
-            return None, f"execution revision gap: {execution_id}"
-    flag_identity = lambda flag: tuple(flag.get(key) for key in
-                                       ("kind", "item_id", "execution_id", "captain_id"))
-    flag_changes = _entity_changes(previous.get("flags", []), current["flags"], flag_identity)
-    changed = {}
-    for key in ("pickup_candidates", "issue_scout", "captain", "capacity", "excluded_items",
-                "observation_warnings"):
-        if previous.get(key) != current[key]:
-            changed[key] = current[key]
-    return {
-        "base_revision": expected_revision,
-        "authority_revision": current["authority_revision"],
-        "items": changes,
-        "flags": flag_changes,
-        "changed": changed,
-        "change_count": len(changes) + len(flag_changes) + len(changed),
-        "full_reconciliation": False,
-    }, None
-
-
-def prepare_briefing(api, charter, captain_id, *, canary=False, observed=None):
-    route = f"/v1/captains/{_q(captain_id)}/briefing"
-    state = api(route)
-    if observed is None:
-        observed = status(api, charter, captain_id)
-    snapshot = _briefing_snapshot(observed, charter)
-    acknowledged_revision = state["acknowledged_revision"]
-    reconcile_pending = False
-    if observed["observation_warnings"]:
-        full_reason = "; ".join(observed["observation_warnings"])
-    elif not state.get("acknowledged_snapshot"):
-        full_reason = "new Captain or missing acknowledged cursor"
-    elif state.get("acknowledged_authority_revision") != charter["revision"]:
-        full_reason = "current authority revision changed"
-    elif not canary:
-        full_reason = "incremental delivery disabled outside an approved canary"
-    elif state.get("pending"):
-        reconcile_pending = True
-        full_reason = "pending delivery differs from current observation"
-    else:
-        delta, full_reason = _briefing_delta(state["acknowledged_snapshot"], snapshot, acknowledged_revision)
-        if delta is not None and (len(delta["items"]) > 25 or len(delta["flags"]) > 25
-                                  or _json_size(delta) > 16_384):
-            full_reason = "incremental output exceeds the bounded briefing limit"
-    full = full_reason is not None
-    if full:
-        payload = {
-            "authority_revision": charter["revision"],
-            "full_reconciliation": True,
-            "reason": full_reason,
-            "counts": {"open_items": len(snapshot["items"]), "flags": len(snapshot["flags"]),
-                       "pickup_candidates": len(snapshot["pickup_candidates"])},
-            "next_action": "Run phx shift status --captain and reconcile every returned item and flag before acknowledging.",
-        }
-    elif delta["change_count"] == 0:
-        payload = {"authority_revision": charter["revision"], "full_reconciliation": False,
-                   "change_count": 0, "unchanged": True}
-    else:
-        payload = delta
-    staged = api(route, method="PUT", body={
-        "expected_revision": acknowledged_revision, "authority_revision": charter["revision"],
-        "snapshot": snapshot, "payload": payload,
-        "full_reconciliation": full, "reconcile_pending": reconcile_pending,
-    })
-    briefing = staged.get("briefing")
-    result = {
-        **staged, **_launch_obligation(observed, captain_id),
-        "mode": "canary" if canary else "observe", "supported": True,
-        "status_snapshot_bytes": _json_size(observed), "snapshot_bytes": _json_size(snapshot),
-        **({"audit_status": observed} if canary else {}),
-    }
-    if briefing:
-        result["full_reconciliation"] = briefing["full_reconciliation"]
-        result["revision"] = briefing["revision"]
-        result["authority_revision"] = briefing["authority_revision"]
-        result["snapshot_digest"] = briefing["snapshot_digest"]
-        result["briefing_bytes"] = _json_size(briefing["payload"])
-        result["change_count"] = briefing["payload"].get("change_count")
-        result["acknowledgement_arguments"] = [
-            "shift", "briefing-ack", "--captain", captain_id,
-            "--revision", str(briefing["revision"]), "--snapshot-digest", briefing["snapshot_digest"],
-        ]
-    else:
-        result["full_reconciliation"] = False
-        result["unchanged"] = True
-        result["briefing_bytes"] = 0
-        result["change_count"] = 0
-    return result
 
 
 def credential_path(worktree):
@@ -804,13 +632,8 @@ def launch_fill(api, config, charter, captain_id, *, independent_final_head_revi
             "next_action": "Create/confirm returned sessions by full nonce, then re-read status and fill remaining capacity."}
 
 
-def wake(api, charter, captain_id, *, config, canary=False, legacy_server_revision=None):
+def wake(api, charter, captain_id, *, config):
     from .issue_scout_client import scout_with_queue_effect
-
-    if legacy_server_revision not in (None, LEGACY_BRIEFING_SERVER_REVISION):
-        raise ShiftError("Unsupported --legacy-server-revision; select only after a fresh deployment/source check")
-    if legacy_server_revision and canary:
-        raise ShiftError("--canary cannot be used with legacy server compatibility")
 
     workflow = prompt("captain")
     instructions = prompt("wake")
@@ -832,15 +655,18 @@ def wake(api, charter, captain_id, *, config, canary=False, legacy_server_revisi
             "--interval", str(result["reinforcement"]["interval"])]
     scout_status, scout_may_have_changed_work = scout_with_queue_effect(api, captain_id)
     result["issue_scout"] = scout_status
+    latest_captain = api(f"/v1/captains/{_q(captain_id)}")
     stale_at = current.get("stale_at")
     crossed_stale_at = stale_at and datetime.fromisoformat(stale_at) <= datetime.fromisoformat(captain["heartbeat_at"])
     # A heartbeat can park uncovered queued work even when its own pickup scope is unchanged.
     scope = set(charter["repositories"])
     may_have_parked_work = any(item["status"] == "queued" and item["repository_id"] not in scope
                                for item in open_work[0])
-    if (captain["state"] != "active" or current.get("pickup") != captain.get("pickup")
-            or current.get("live") != captain.get("live") or crossed_stale_at
-            or may_have_parked_work or scout_may_have_changed_work):
+    refresh_work = (latest_captain["state"] != "active" or current.get("pickup") != captain.get("pickup")
+                    or captain.get("pickup") != latest_captain.get("pickup")
+                    or current.get("live") != captain.get("live") or captain.get("live") != latest_captain.get("live")
+                    or crossed_stale_at or may_have_parked_work or scout_may_have_changed_work)
+    if refresh_work:
         open_work = _open_executions(api)
         flags = api("/v1/flags")["flags"]
     # Successful scout writes return the same status view, plus claim-only metadata.
@@ -848,48 +674,12 @@ def wake(api, charter, captain_id, *, config, canary=False, legacy_server_revisi
         scout_status = None
     else:
         scout_status = {key: value for key, value in scout_status.items() if key not in ("claim", "blocked_reason")}
-    observed = status(api, charter, captain_id, captain=captain, open_work=open_work, flags=flags,
+    observed = status(api, charter, captain_id, captain=latest_captain, open_work=open_work, flags=flags,
                       issue_scout=scout_status)
-    if legacy_server_revision:
-        result["briefing"] = {
-            "supported": False,
-            "mode": "legacy",
-            "full_reconciliation": True,
-            "legacy_status": observed,
-            "reason": "Operator asserted a legacy server revision; no briefing was staged or acknowledged.",
-        }
-    else:
-        result["briefing"] = prepare_briefing(api, charter, captain_id, canary=canary, observed=observed)
-    briefing = result["briefing"]
-    result.update(_launch_obligation(briefing["legacy_status"], captain_id) if legacy_server_revision
-                  else {key: briefing[key] for key in ("launch_deficit", "required_fill_action")})
-    wake_reasons = []
-    if result["launch_deficit"]:
-        wake_reasons.append("required capacity fill before other coordination")
-    if briefing.get("full_reconciliation"):
-        wake_reasons.append("full reconciliation required")
-    elif briefing.get("change_count", 0):
-        wake_reasons.append("actionable briefing changes")
-    if upcoming["actionable"]:
-        wake_reasons.append(f"actionable control-plane signal: {upcoming['reason']}")
-    if upcoming["periodic_audit_due"]:
-        wake_reasons.append("periodic progress/stall audit due")
-    if upcoming["overdue_development_investigations"]:
-        wake_reasons.append("overdue development investigation and follow-through required")
-    if result["shift"]["handoff_due"]:
-        wake_reasons.append("shift rotation due: " + ", ".join(result["shift"]["handoff_due"]))
-    if result["reinforcement"]["due"]:
-        wake_reasons.append("reinforcement due")
-    result["wake_gate"] = {
-        "model_action_required": bool(wake_reasons),
-        "reasons": wake_reasons or ["no actionable change; retain the scheduled wake"],
-    }
+    result["status"] = observed
+    result["status_reuses_scheduling_observation"] = not refresh_work
+    result.update({key: observed[key] for key in ("launch_deficit", "required_fill_action")})
     return result
-
-
-def acknowledge_briefing(api, captain_id, revision, snapshot_digest):
-    return api(f"/v1/captains/{_q(captain_id)}/briefing/ack", method="POST",
-               body={"revision": revision, "snapshot_digest": snapshot_digest})
 
 
 def archive_result(api, session_id, outcome, reason, reported_by):
@@ -1064,21 +854,8 @@ def configure_shift_parser(shift):
                                        "hygiene", "cleanup", "context", "wake"])
     actions.add_parser("charter", parents=[shared], help="validate the charter and show its revision")
     wake_up = actions.add_parser("wake", parents=[shared],
-                                 help="heartbeat and print a briefing, with canonical reinforcement when due")
+                                 help="heartbeat, scout, and print current status and any due reinforcement")
     wake_up.add_argument("--captain", required=True)
-    wake_up.add_argument("--canary", action="store_true",
-                         help="use the revisioned briefing during an operator-approved bounded canary")
-    wake_up.add_argument("--legacy-server-revision", choices=[LEGACY_BRIEFING_SERVER_REVISION],
-                         help="operator assertion after a fresh source check; does not verify the active server")
-    briefing = actions.add_parser("briefing", parents=[shared], help="prepare or replay the current briefing")
-    briefing.add_argument("--captain", required=True)
-    briefing.add_argument("--canary", action="store_true",
-                          help="use the revisioned briefing during an operator-approved bounded canary")
-    briefing_ack = actions.add_parser("briefing-ack", parents=[shared],
-                                      help="acknowledge a briefing actually read and reconciled")
-    briefing_ack.add_argument("--captain", required=True)
-    briefing_ack.add_argument("--revision", required=True, type=int)
-    briefing_ack.add_argument("--snapshot-digest", required=True)
     acknowledge = actions.add_parser("ack-reinforcement", parents=[shared],
                                       help="acknowledge the reinforcement interval actually read")
     acknowledge.add_argument("--captain", required=True)
@@ -1298,11 +1075,7 @@ def run_shift(args):
             raise ShiftError("Set PHALANX_RUNNER_TOKEN for Captain commands")
         api = APIClient(config["base_url"], token).call
         handlers = {
-            "wake": lambda: wake(api, charter, args.captain, config=config, canary=args.canary,
-                                 legacy_server_revision=args.legacy_server_revision),
-            "briefing": lambda: prepare_briefing(api, charter, args.captain, canary=args.canary),
-            "briefing-ack": lambda: acknowledge_briefing(api, args.captain, args.revision,
-                                                         args.snapshot_digest),
+            "wake": lambda: wake(api, charter, args.captain, config=config),
             "ack-reinforcement": lambda: api(f"/v1/captains/{_q(args.captain)}/reinforcement",
                                             method="PUT", body={"interval": args.interval}),
             "start": lambda: start(api, charter, args.session_ref, args.parent, runtime=config["runtime"], config=config),

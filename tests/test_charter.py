@@ -310,40 +310,17 @@ class CharterTest(unittest.TestCase):
                    "state": "active", "next_wake_seconds": 300,
                    "heartbeat_at": (created + timedelta(hours=24)).isoformat(),
                    "reinforcement": {"due": False}}
-        api = mock.Mock(side_effect=[captain, {"items": [], "next_cursor": None}, {"flags": []}])
+        api = mock.Mock(side_effect=[captain, {"items": [], "next_cursor": None}, {"flags": []}, captain])
         with (mock.patch.object(shift, "heartbeat", return_value={"captain": captain, "charter": charter}),
-              mock.patch.object(shift, "status", return_value={}),
               mock.patch.object(shift, "next_wake", return_value={
                   "seconds": 300, "step_seconds": 300, "actionable": False,
                   "periodic_audit_due": False, "overdue_development_investigations": []}),
-              mock.patch("phalanx.issue_scout_client.scout_with_queue_effect", return_value=({"state": "disabled"}, False)),
-              mock.patch.object(shift, "prepare_briefing", return_value={
-                  "unchanged": True, "launch_deficit": 0, "required_fill_action": None})):
-            result = shift.wake(api, charter, "captain", config=self.config, canary=True)
+              mock.patch("phalanx.issue_scout_client.scout_with_queue_effect",
+                         return_value=({"state": "disabled"}, False)),
+              mock.patch.object(shift, "status", return_value={
+                  "launch_deficit": 0, "required_fill_action": None})):
+            result = shift.wake(api, charter, "captain", config=self.config)
         self.assertEqual(result["shift"]["handoff_due"], ["shift age reached 24 h"])
-        self.assertTrue(result["wake_gate"]["model_action_required"])
-        self.assertIn("shift rotation due", result["wake_gate"]["reasons"][0])
-
-    def test_wake_gate_requires_action_when_owner_question_escalation_is_due(self):
-        created = datetime.now(UTC) - timedelta(hours=1)
-        charter = self.charter(CHARTER)
-        captain = {"id": "captain", "created_at": created.isoformat(), "wake_count": 1,
-                   "state": "active", "next_wake_seconds": 300,
-                   "heartbeat_at": (created + timedelta(minutes=1)).isoformat(),
-                   "reinforcement": {"due": False}}
-        api = mock.Mock(side_effect=[captain, {"items": [], "next_cursor": None}, {"flags": []}])
-        with (mock.patch.object(shift, "heartbeat", return_value={"captain": captain, "charter": charter}),
-              mock.patch.object(shift, "status", return_value={}),
-              mock.patch.object(shift, "next_wake", return_value={
-                  "seconds": 300, "step_seconds": 300, "actionable": True,
-                  "periodic_audit_due": False, "overdue_development_investigations": [],
-                  "reason": "owner question escalation due"}),
-              mock.patch("phalanx.issue_scout_client.scout_with_queue_effect", return_value=({"state": "disabled"}, False)),
-              mock.patch.object(shift, "prepare_briefing", return_value={
-                  "unchanged": True, "launch_deficit": 0, "required_fill_action": None})):
-            result = shift.wake(api, charter, "captain", config=self.config, canary=True)
-        self.assertTrue(result["wake_gate"]["model_action_required"])
-        self.assertIn("owner question escalation due", result["wake_gate"]["reasons"][0])
 
     def test_owner_dispatch_prints_once_and_quotes_complete_path_segments(self):
         identifier = "part/ %?#"
