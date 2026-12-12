@@ -18,6 +18,7 @@ from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 from phalanx import deployment, muster, shift
+from phalanx.charter import load_charter
 from phalanx.__main__ import main
 from phalanx.muster import MusterError
 from phalanx.file_lock import try_file_lock
@@ -87,7 +88,7 @@ class DeploymentTest(unittest.TestCase):
             "repositories = []", 'repositories = ["repo"]'), encoding="utf-8")
         config = json.loads((home / "shift.json").read_text(encoding="utf-8"))
         config["repositories"] = {"repo": {"checkout": str(self.root / "checkout")}}
-        charter = shift.load_charter(config)
+        charter = load_charter(config)
         self.assertEqual(charter["repositories"], ["repo"])
         self.assertEqual(charter["shift"], {"max_hours": 24})
         notes = " ".join(charter["notes"].split())

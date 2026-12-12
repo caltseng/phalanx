@@ -1,0 +1,751 @@
+from contextlib import closing
+from datetime import UTC, datetime, timedelta
+import json
+import os
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+
+from phalanx import shift, shift_cli, workspaces
+from phalanx.api_client import APIClient, APIError
+from phalanx.charter import load_charter
+from phalanx.work_cli import credential
+
+from fixtures import OWNER, RUNNER, connect, git, run_cli, write_transaction
+from shift_fixtures import CHARTER, ShiftFixture
+
+
+class ShiftWakeTest(ShiftFixture, unittest.TestCase):
+    def test_wake_returns_post_scout_status_without_staging_or_a_second_heartbeat(self):
+        self.assertEqual(self.request("/v1/repositories", OWNER, {
+            "id": "second", "remote": "https://github.com/e/second.git"})[0], 200)
+        charter = {**self.charter, "repositories": ["repo", "second"]}
+        captain = shift.start(self.api, charter, "single-read-captain", config=self.config)["captain"]["id"]
+        api = mock.Mock(wraps=self.api)
+
+        def scout_needs_pickup(_api, _captain):
+            return {"imported": self.item()["id"]}, True
+
+        with (mock.patch("phalanx.issue_scout_client.scout_with_queue_effect", side_effect=scout_needs_pickup),
+              mock.patch.object(shift_cli, "APIClient", return_value=mock.Mock(call=api)),
+              mock.patch.object(shift_cli, "load_charter", return_value=charter)):
+            result = self.shift_cli("wake", "--captain", captain)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        wake = json.loads(result.stdout)
+
+        self.assertEqual(wake["status"]["pickup_candidates"], [wake["issue_scout"]["imported"]])
+        self.assertFalse(wake["status_reuses_scheduling_observation"])
+        self.assertEqual(wake["launch_deficit"], 1)
+        self.assertIn("--fill", wake["required_fill_action"])
+        reads = [call.args[0] for call in api.call_args_list
+                 if call.kwargs.get("body") is None and call.kwargs.get("method", "GET") == "GET"]
+        self.assertEqual(reads.count("/v1/repositories"), 1)
+        self.assertEqual([call.args[0] for call in api.call_args_list
+                          if call.kwargs.get("method") == "PUT"], [f"/v1/captains/{captain}"])
+        self.assertFalse(any("/briefing" in call.args[0] for call in api.call_args_list))
+        with connect(self.database, mode="ro") as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM captain_briefings WHERE captain_id=?", (captain,))
+                             .fetchone()[0], 0)
+
+    def test_wake_respects_trust_block_recorded_during_scouting(self):
+        captain = shift.start(self.api, self.charter, "concurrent-trust-block-captain")["captain"]["id"]
+        self.item()
+
+        def record_trust_block(_api, _captain):
+            shift.heartbeat(self.api, self.charter, captain, config=self.config,
+                            repository_blocks=[("repo", "needs trust approval")], include_launch=False)
+            return {"state": "disabled"}, False
+
+        with mock.patch("phalanx.issue_scout_client.scout_with_queue_effect", side_effect=record_trust_block):
+            wake = shift.wake(self.api, self.charter, captain, config=self.config)
+        self.assertEqual(wake["launch_deficit"], 0)
+        self.assertEqual(wake["status"]["pickup_candidates"], [])
+        self.assertEqual(wake["status"]["captain"]["pickup"]["repositories"]["repo"],
+                         "Runtime blocked: needs trust approval")
+
+    def test_launch_rechecks_checkout_after_wake(self):
+        captain = shift.start(self.api, self.charter, "launch-checkout-captain")["captain"]["id"]
+        item = self.item()
+        wake = shift.wake(self.api, self.charter, captain, config=self.config)
+        self.assertEqual(wake["status"]["pickup_candidates"], [item["id"]])
+        # Launch verifies live Git state before writing a workspace.
+        checkout = Path(self.config["repositories"]["repo"]["checkout"])
+        git(checkout, "remote", "set-url", "origin", "https://example.test/wrong")
+        with self.assertRaisesRegex(workspaces.WorkspaceError, "does not match"):
+            shift.launch(self.api, self.config, self.charter, captain, item["id"])
+
+    def test_wake_reuses_all_pages_and_uses_the_post_scout_view(self):
+        initial = shift.start(self.api, self.charter, "paginated-wake", config=self.config)["captain"]
+        captain = initial["id"]
+        self.item()
+        listing = "/v1/operator/executions?kind=open&limit=100"
+        routes = []
+        scout_view = self.api("/v1/issue-scout")
+        scout_view = {**scout_view, "settings": {**scout_view["settings"], "enabled": True},
+                      "state": "configured"}
+
+        def api(path, **options):
+            routes.append(path)
+            if path == listing:
+                return {"items": [], "next_cursor": "next"}
+            if path == listing + "&cursor=next":
+                return self.api(listing)
+            if path == "/v1/issue-scout":
+                return {**scout_view, "state": "due"}
+            if path == "/v1/issue-scout/claim":
+                return {**scout_view, "claim": None, "blocked_reason": "test reason"}
+            return self.api(path, **options)
+
+        wake = shift.wake(api, self.charter, captain, config=self.config)
+        self.assertEqual([path for path in routes if path.startswith(listing)],
+                         [listing, listing + "&cursor=next"])
+        self.assertEqual(routes.count("/v1/issue-scout"), 1)
+        self.assertTrue(wake["status_reuses_scheduling_observation"])
+        self.assertIn("pickup candidates", wake["next_wake"]["reason"])
+        self.assertEqual(wake["launch_deficit"], 1)
+        self.assertEqual(wake["captain"]["wake_count"], initial["wake_count"] + 1)
+        self.assertEqual(wake["captain"]["next_wake_seconds"], wake["next_wake"]["step_seconds"])
+        self.assertEqual(len(wake["status"]["items"]), 1)
+        self.assertEqual(wake["status"]["issue_scout"], scout_view)
+        self.assertEqual(wake["issue_scout"]["blocked_reason"], "test reason")
+
+    def test_wake_refreshes_after_scope_or_scout_changes_without_replaying_heartbeat(self):
+        listing = "/v1/operator/executions?kind=open&limit=100"
+        for scope_changed in (True, False):
+            with self.subTest(scope_changed=scope_changed):
+                initial_charter = {**self.charter, "repositories": []} if scope_changed else self.charter
+                captain = shift.start(self.api, initial_charter, f"refresh-{scope_changed}",
+                                      config=self.config)["captain"]["id"]
+                api = mock.Mock(wraps=self.api)
+                admitted = [self.item()["id"]] if scope_changed else []
+
+                def scout(api, captain_id):
+                    if not scope_changed:
+                        admitted.append(self.item()["id"])
+                    return api("/v1/issue-scout"), not scope_changed
+
+                with mock.patch("phalanx.issue_scout_client.scout_with_queue_effect", side_effect=scout):
+                    wake = shift.wake(api, self.charter, captain, config=self.config)
+                routes = [call.args[0] for call in api.call_args_list]
+                self.assertEqual(routes.count(listing), 2)
+                self.assertEqual(routes.count("/v1/flags"), 2)
+                self.assertEqual(routes.count("/v1/issue-scout"), 1)
+                self.assertEqual(sum(call.kwargs.get("method") == "PUT" for call in api.call_args_list), 1)
+                self.assertIn(admitted[0], wake["status"]["pickup_candidates"])
+                self.assertEqual(wake["captain"]["next_wake_seconds"], wake["next_wake"]["step_seconds"])
+
+    def test_wake_refreshes_when_captain_expires_during_listing(self):
+        captain = shift.start(self.api, self.charter, "expiring-wake", config=self.config)["captain"]["id"]
+        item = self.item()["id"]
+        listing = "/v1/operator/executions?kind=open&limit=100"
+        routes = []
+
+        def api(route, **options):
+            routes.append(route)
+            if route == f"/v1/captains/{captain}" and not options:
+                current = self.api(route)
+                return {**current, "stale_at": current["heartbeat_at"]}
+            if route == listing and routes.count(listing) == 1:
+                page = self.api(route)
+                return {**page, "items": [{**row, "pickup": None} for row in page["items"]]}
+            return self.api(route, **options)
+
+        wake = shift.wake(api, self.charter, captain, config=self.config)
+        self.assertEqual(routes.count(listing), 2)
+        self.assertIn(item, wake["status"]["pickup_candidates"])
+
+    def test_wake_refreshes_flags_when_heartbeat_can_park_uncovered_work(self):
+        self.assertEqual(self.request("/v1/repositories", OWNER, {
+            "id": "uncovered", "remote": "https://github.com/e/uncovered.git"})[0], 200)
+        captain = shift.start(self.api, self.charter, "covering-wake", config=self.config)["captain"]["id"]
+        other_charter = {**self.charter, "repositories": ["uncovered"]}
+        other = shift.start(self.api, other_charter, "expired-wake")["captain"]["id"]
+        item = self.item(repository="uncovered")["id"]
+        with write_transaction(self.database) as db:
+            db.execute("UPDATE captains SET heartbeat_at=? WHERE id=?", ("2000-01-01T00:00:00+00:00", other))
+        api = mock.Mock(wraps=self.api)
+        wake = shift.wake(api, self.charter, captain, config=self.config)
+        reads = [call.args[0] for call in api.call_args_list]
+        self.assertEqual(reads.count("/v1/flags"), 2)
+        self.assertEqual(wake["status"]["flags"], self.api("/v1/flags")["flags"])
+        parked, = shift.status(self.api, other_charter)["items"]
+        self.assertEqual((parked["item_id"], parked["status"]), (item, "waiting_for_input"))
+
+    def test_real_open_writer_uses_material_wakes_and_bounded_periodic_audits(self):
+        captain = shift.start(self.api, self.charter, "wake-gate-captain", config=self.config)["captain"]
+        item = self.item()
+        launched = shift.launch(self.api, self.config, self.charter, captain["id"], item["id"])
+        immediate = shift.next_wake(self.api, self.charter, captain)
+        self.assertEqual(immediate["seconds"], 5 * 60)
+        self.assertIn("writer confirmation pending", immediate["reason"])
+
+        writer_route = (f"/v1/items/{item['id']}/executions/{launched['execution_id']}/writer")
+        self.api(writer_route, body={"captain_id": captain["id"], "writer_id": launched["writer"]["id"],
+                                     "session_id": "wake-gate-writer"}, method="PATCH")
+        confirmed = shift.next_wake(self.api, self.charter, captain)
+        self.assertEqual(confirmed["seconds"], 5 * 60)
+        self.assertIn("writer confirmed", confirmed["reason"])
+        shift.heartbeat(self.api, self.charter, captain["id"])
+        current = self.api(f"/v1/captains/{captain['id']}")
+        stale = (datetime.now(UTC) - timedelta(minutes=31)).isoformat()
+        old_confirmation = (datetime.fromisoformat(stale) - timedelta(minutes=1)).isoformat()
+        with write_transaction(self.database) as db:
+            db.execute("UPDATE writers SET confirmed_at=?,last_progress_at=? WHERE id=?",
+                       (old_confirmation, old_confirmation, launched["writer"]["id"]))
+        current = {**current, "heartbeat_at": stale}
+        periodic = shift.next_wake(self.api, self.charter, current)
+        self.assertEqual(periodic["seconds"], shift.PERIODIC_AUDIT_SECONDS, periodic)
+        self.assertTrue(periodic["periodic_audit_due"])
+        self.assertFalse(periodic["actionable"])
+
+    def test_overdue_development_wake_requires_investigation_until_stage_advances(self):
+        captain = shift.start(self.api, self.charter, "investigation-captain", config=self.config)["captain"]
+        item = self.item(target="checked_in")
+        launched = shift.launch(self.api, self.config, self.charter, captain["id"], item["id"])
+        base_url, token = credential(Path(launched["worktree"]))
+        writer_api = APIClient(base_url, token).call
+        binding = writer_api("/v1/writer")
+
+        def set_age(minutes):
+            with write_transaction(self.database) as db:
+                db.execute("UPDATE attempts SET started_at=? WHERE execution_id=?",
+                           ((datetime.now(UTC) - timedelta(minutes=minutes)).isoformat(), binding["id"]))
+
+        set_age(89)
+        before = shift.wake(self.api, self.charter, captain["id"], config=self.config)
+        self.assertEqual(before["next_wake"]["overdue_development_investigations"], [])
+
+        set_age(91)
+        first = shift.wake(self.api, self.charter, captain["id"], config=self.config)
+        investigation, = first["next_wake"]["overdue_development_investigations"]
+        self.assertEqual(investigation["execution_id"], binding["id"])
+        self.assertIn("stage development", investigation["evidence"])
+        self.assertIn("assessment needed", investigation["evidence"])
+        self.api(f"/v1/items/{item['id']}/captain-actions", body={
+            "captain_id": captain["id"], "action": "investigation",
+            "reason": "Test X blocked for 91 minutes; writer isolates it; verify result on next wake"})
+        writer_api("/v1/writer/progress", body={"note": "Still busy"})
+        follow = shift.wake(self.api, self.charter, captain["id"], config=self.config)
+        investigation, = follow["next_wake"]["overdue_development_investigations"]
+        self.assertIn("Test X blocked", investigation["evidence"])
+        self.assertIn("Still busy", investigation["evidence"])
+
+        binding = writer_api("/v1/writer")
+        writer_api(f"/v1/items/{item['id']}/executions/{binding['id']}/result", body={
+            "attempt_id": binding["writer"]["attempt_id"], "stage": "development",
+            "expected_version": binding["version"], "outcome": "succeeded", "candidate": "a" * 40})
+        after = shift.wake(self.api, self.charter, captain["id"], config=self.config)
+        self.assertEqual(after["next_wake"]["overdue_development_investigations"], [])
+        self.assertTrue(any(flag["kind"] == "active_overdue" for flag in self.api("/v1/flags")["flags"]))
+
+    def test_native_compaction_counter_is_optional_cumulative_and_independent_of_wakes(self):
+        started = shift.start(self.api, self.charter, "native-session")["captain"]
+        captain = started["id"]
+        self.assertIsNone(started["compaction_count"])
+        beat = shift.heartbeat(self.api, self.charter, captain, wake=True)
+        self.assertIsNone(beat["captain"]["compaction_count"])
+        beat = shift.heartbeat(self.api, self.charter, captain, compaction_count=0)
+        self.assertEqual(beat["captain"]["compaction_count"], 0)
+        self.assertEqual(beat["shift"]["handoff_due"], [])
+        for count in (4, 4, 1, None):
+            with self.subTest(count=count):
+                beat = shift.heartbeat(self.api, self.charter, captain, compaction_count=count)
+                self.assertEqual(beat["captain"]["compaction_count"], 4)
+                self.assertEqual(beat["captain"]["wake_count"], 1)
+                self.assertEqual(beat["shift"]["handoff_due"], [])
+        for count, expected in ((5, 5), (5, 5), (None, 5), (6, 6), (4, 6), (None, 6)):
+            with self.subTest(count=count, expected=expected):
+                beat = shift.heartbeat(self.api, self.charter, captain, compaction_count=count)
+                self.assertEqual(beat["captain"]["compaction_count"], expected)
+                self.assertEqual(beat["shift"]["handoff_due"], [])
+        ended = shift.heartbeat(self.api, self.charter, captain, state="ended")["captain"]
+        self.assertEqual(ended["compaction_count"], 6)
+        successor = shift.start(self.api, self.charter, "new-native-session", captain)["captain"]
+        self.assertIsNone(successor["compaction_count"])
+        self.assertEqual(shift.status(self.api, self.charter, captain)["captain"]["compaction_count"], 6)
+
+    def test_heartbeat_rereads_elapsed_time_bound_without_resetting_registration_or_telemetry(self):
+        captain = shift.start(self.api, self.charter, "native-session")["captain"]["id"]
+        beat = shift.heartbeat(self.api, self.charter, captain, wake=True, compaction_count=100)
+        self.assertEqual(beat["shift"]["handoff_due"], [])
+        created_at = beat["captain"]["created_at"]
+        Path(self.config["charter"]).write_text(CHARTER + "[shift]\nmax_hours = 1\n", encoding="utf-8")
+        changed = load_charter(self.config)
+        with mock.patch.object(shift, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime.fromisoformat(created_at) + timedelta(hours=1)
+            beat = shift.heartbeat(self.api, changed, captain)
+        self.assertEqual(beat["captain"]["compaction_count"], 100)
+        self.assertEqual(beat["captain"]["wake_count"], 1)
+        self.assertEqual(beat["captain"]["created_at"], created_at)
+        self.assertEqual(beat["captain"]["charter_revision"], changed["revision"])
+        self.assertEqual(beat["shift"]["handoff_due"], ["shift age reached 1 h"])
+
+    def test_wake_reinforces_at_90_minutes_until_acknowledged_and_coalesces_missed_intervals(self):
+        captain = shift.start(self.api, self.charter, "reinforced-session", config=self.config)["captain"]
+        captain_id = captain["id"]
+        first = shift.wake(self.api, self.charter, captain_id, config=self.config)
+        self.assertEqual(first["captain"]["next_wake_seconds"], first["next_wake"]["step_seconds"])
+        declared = datetime.fromisoformat(first["captain"]["heartbeat_at"]) + timedelta(
+            seconds=max(15 * 60, first["next_wake"]["step_seconds"] + 10 * 60))
+        self.assertEqual(datetime.fromisoformat(first["captain"]["stale_at"]), declared)
+        self.assertFalse(first["reinforcement"]["due"])
+        self.assertNotIn("workflow", first["reinforcement"])
+        self.assertEqual(first["instructions"], shift.prompt("wake"))
+        with write_transaction(self.database) as db:
+            db.execute("UPDATE captains SET created_at=? WHERE id=?",
+                       ((datetime.now(UTC) - timedelta(minutes=91)).isoformat(), captain_id))
+        # A non-wake heartbeat must not consume the reminder.
+        shift.heartbeat(self.api, self.charter, captain_id, config=self.config)
+        due = shift.wake(self.api, self.charter, captain_id, config=self.config)
+        self.assertTrue(due["reinforcement"]["due"])
+        self.assertEqual(due["reinforcement"]["workflow"], shift.prompt("captain"))
+        self.assertEqual(due["charter"], load_charter(self.config))
+        self.assertEqual(due["reinforcement"]["acknowledgement_arguments"],
+                         ["shift", "ack-reinforcement", "--captain", captain_id, "--interval", "1"])
+        # Output lost after the heartbeat: replay still contains the workflow.
+        again = shift.wake(self.api, self.charter, captain_id, config=self.config)
+        self.assertEqual(again["reinforcement"], due["reinforcement"])
+        route = f"/v1/captains/{captain_id}/reinforcement"
+        self.assertEqual(self.request(route, RUNNER, {"interval": 2}, method="PUT")[0], 409)
+        self.assertEqual(self.request(route, body={"interval": 1}, method="PUT")[0], 401)
+        for invalid in (0, -1, True):
+            self.assertEqual(self.request(route, RUNNER, {"interval": invalid}, method="PUT")[0], 422)
+        ack = self.api(route, method="PUT", body={"interval": 1})
+        self.assertFalse(ack["due"])
+        self.assertEqual(self.api(route, method="PUT", body={"interval": 1}), ack)
+        self.assertNotIn("workflow", shift.wake(self.api, self.charter, captain_id,
+                                               config=self.config)["reinforcement"])
+        with write_transaction(self.database) as db:
+            db.execute("UPDATE captains SET created_at=? WHERE id=?",
+                       ((datetime.now(UTC) - timedelta(minutes=361)).isoformat(), captain_id))
+        pending = shift.wake(self.api, self.charter, captain_id, config=self.config)["reinforcement"]
+        self.assertEqual((pending["interval"], pending["acknowledged_interval"], pending["due"]), (4, 1, True))
+        self.assertTrue(self.api(route, method="PUT", body={"interval": 1})["due"])
+        self.assertFalse(self.api(route, method="PUT", body={"interval": 4})["due"])
+        # Simulate clock rollback by moving creation closer to the present.
+        with write_transaction(self.database) as db:
+            db.execute("UPDATE captains SET created_at=? WHERE id=?",
+                       ((datetime.now(UTC) - timedelta(minutes=180)).isoformat(), captain_id))
+        result = self.api(route, method="PUT", body={"interval": 4})
+        self.assertEqual(result["acknowledged_interval"], 4)
+        self.assertFalse(result["due"])
+
+    def test_wake_fails_without_consuming_reinforcement_when_prompt_is_unreadable(self):
+        api = mock.Mock(return_value={"id": "captain"})
+        with mock.patch.object(shift, "prompt", side_effect=OSError("cannot read workflow")):
+            with self.assertRaisesRegex(OSError, "cannot read workflow"):
+                shift.wake(api, self.charter, "captain", config=self.config)
+            api.assert_not_called()
+
+    def test_outage_and_lost_heartbeat_reply_resume_same_stale_captain_and_writer(self):
+        started = shift.start(self.api, self.charter, "outage-captain", config=self.config)["captain"]
+        captain = started["id"]
+        item = self.item()
+        launched = shift.launch(self.api, self.config, self.charter, captain, item["id"])
+        writer = launched["writer"]
+        # Repeated failed wakes neither register successors nor abandon the writer.
+        unavailable = mock.Mock(side_effect=ConnectionError("shared API unavailable"))
+        for _ in range(4):
+            with self.assertRaisesRegex(ConnectionError, "shared API unavailable"):
+                shift.wake(unavailable, self.charter, captain, config=self.config)
+        self.assertTrue(all(call.args == (f"/v1/captains/{captain}",)
+                            for call in unavailable.call_args_list))
+        with write_transaction(self.database) as db:
+            db.execute("UPDATE captains SET heartbeat_at=? WHERE id=?",
+                       ((datetime.now(UTC) - timedelta(minutes=20)).isoformat(), captain))
+        stale = shift.status(self.api, self.charter, captain)
+        self.assertTrue(stale["captain"]["stale"])
+        self.assertIsNone(self.api("/v1/captains/current")["captain"])
+        for kind in ("captain_stale", "no_live_captain"):
+            (warning,) = [flag for flag in stale["flags"] if flag["kind"] == kind]
+            self.assertIn("same available Captain", warning["recovery"])
+            self.assertIn("native", warning["recovery"])
+
+        def lose_reply(route, **options):
+            result = self.api(route, **options)
+            if options.get("method") == "PUT":
+                raise ConnectionError("heartbeat saved but reply lost")
+            return result
+
+        with self.assertRaisesRegex(ConnectionError, "reply lost"):
+            shift.wake(lose_reply, self.charter, captain, config=self.config)
+        recovered = shift.wake(self.api, self.charter, captain, config=self.config)
+        self.assertEqual(recovered["captain"]["id"], captain)
+        self.assertEqual(recovered["captain"]["session_ref"], started["session_ref"])
+        self.assertEqual(recovered["captain"]["created_at"], started["created_at"])
+        self.assertEqual(recovered["captain"]["state"], "active")
+        self.assertTrue(recovered["captain"]["live"])
+        self.assertEqual(recovered["captain"]["successors"], [])
+        self.assertEqual(self.api("/v1/captains/current")["captain"]["id"], captain)
+        replay = shift.launch(self.api, self.config, self.charter, captain, item["id"])
+        self.assertEqual(replay["writer"]["id"], writer["id"])
+        self.assertEqual(replay["writer"]["nonce"], writer["nonce"])
+        self.assertEqual(replay["writer"]["attempt_id"], writer["attempt_id"])
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM captains").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT count(*) FROM writers").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT count(*) FROM attempts").fetchone()[0], 1)
+
+    def test_context_advice_is_read_only_and_requires_same_session_and_current_charter(self):
+        session = "checkpoint-session"
+        captain = shift.start(self.api, self.charter, session)["captain"]
+        route = f"/v1/captains/{captain['id']}"
+        command = ("context", "--captain", captain["id"], "--session-ref", session)
+
+        def advice(*arguments):
+            result = self.shift_cli(*command, *arguments)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(result.stdout)
+
+        native_reading = ("--used-tokens", "81000", "--runtime-method", "operator")
+        self.assertEqual(advice(*native_reading)["recommendation"], "observe")
+        self.assertEqual(advice("--canary", "--used-tokens", "81000")["recommendation"], "unavailable")
+        unknown = advice("--canary", "--runtime-method", "operator")
+        self.assertIsNone(unknown["used_tokens"])
+        self.assertEqual(unknown["recommendation"], "unavailable")
+        below = advice("--canary", "--used-tokens", "59999", "--runtime-method", "operator")
+        self.assertEqual(below["recommendation"], "continue")
+        active = advice("--canary", *native_reading)
+        self.assertEqual(active["recommendation"], "prepare_checkpoint")
+        self.assertTrue(active["exception_required"])
+        self.assertEqual(active["charter_revision"], self.charter["revision"])
+        for args, reason in ((("--used-tokens", "-1"), "non-negative"),
+                             (("--session-ref", "other-session"), "does not match")):
+            result = self.shift_cli(*command, *args)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(reason, result.stderr)
+        self.assertEqual(self.api(route), captain)
+
+        path = Path(self.config["charter"])
+        path.write_text(path.read_text(encoding="utf-8").replace("Deliver the pilot", "Prioritize the pilot"),
+                        encoding="utf-8")
+        revised = advice("--canary", *native_reading)
+        self.assertNotEqual(revised["charter_revision"], captain["charter_revision"])
+        self.assertEqual(revised["recommendation"], "defer")
+        self.assertEqual(self.api(route), captain)
+
+
+class ShiftPickupTest(ShiftFixture, unittest.TestCase):
+    def test_failed_readiness_and_missing_registration_are_retried(self):
+        captain = shift.start(self.api, self.charter, "retry-captain")["captain"]["id"]
+        checkout = Path(self.config["repositories"]["repo"]["checkout"])
+        remote = workspaces.git(checkout, "remote", "get-url", "origin").strip()
+        git(checkout, "remote", "set-url", "origin", "https://example.test/wrong")
+        first = shift.heartbeat(self.api, self.charter, captain, config=self.config)
+        self.assertIn("Checkout blocked:", first["captain"]["pickup"]["repositories"]["repo"])
+        git(checkout, "remote", "set-url", "origin", remote)
+        recovered = shift.heartbeat(self.api, self.charter, captain, config=self.config)
+        self.assertIsNone(recovered["captain"]["pickup"]["repositories"]["repo"])
+        charter = {**self.charter, "repositories": ["new"]}
+        config = {**self.config, "repositories": {"new": self.config["repositories"]["repo"]}}
+        first = shift.pickup_scope(self.api, charter, config)
+        self.assertIn("not registered", first["repositories"]["new"])
+        self.assertEqual(self.request("/v1/repositories", OWNER, {"id": "new", "remote": remote})[0], 200)
+        self.assertIsNone(shift.pickup_scope(self.api, charter, config)["repositories"]["new"])
+
+    def test_normal_intake_enters_real_captain_discovery_without_named_charter_ids(self):
+        captain = shift.start(self.api, self.charter, "intake-captain", config=self.config)["captain"]["id"]
+        item = self.item()
+        excluded = self.item("other")
+        status = shift.status(self.api, self.charter, captain)
+        self.assertEqual(status["pickup_candidates"], [item["id"]])
+        self.assertTrue(status["items"][0]["pickup"]["eligible"])
+        self.assertEqual(status["excluded_items"], 1)
+        board = self.api(f"/v1/operator/items/{item['id']}")["item"]
+        self.assertEqual(board["pickup"], status["items"][0]["pickup"])
+        self.assertEqual(board["next_action"], "Next to run: a Captain dispatches a writer")
+        code, dashboard = self.request("/operator/api/items", OWNER, {
+            "repository_id": "repo", "goal": "Dashboard intake", "target": "report"},
+            headers={"Origin": self.url, "Sec-Fetch-Site": "same-origin"})
+        self.assertEqual(code, 201, dashboard)
+        self.assertIn(dashboard["id"], shift.status(self.api, self.charter, captain)["pickup_candidates"])
+        with write_transaction(self.database) as db:
+            db.execute("UPDATE executions SET ready_since=0 WHERE item_id=?", (item["id"],))
+        overdue = [flag for flag in self.api("/v1/flags")["flags"] if flag["item_id"] == item["id"]]
+        self.assertEqual([flag["kind"] for flag in overdue], ["captain_idle_with_work"])
+        launched = shift.launch(self.api, self.config, self.charter, captain, status["pickup_candidates"][0])
+        self.assertEqual(launched["status"], "running")
+        self.assertFalse(any(flag["item_id"] == item["id"] for flag in self.api("/v1/flags")["flags"]))
+        with self.assertRaisesRegex(shift.ShiftError, "outside the charter"):
+            shift.launch(self.api, self.config, self.charter, captain, excluded["id"])
+
+    def test_pickup_reasons_preserve_pause_dependencies_capacity_and_lane_holds(self):
+        captain = shift.start(self.api, self.charter, "policy-captain", config=self.config)["captain"]["id"]
+        first = self.item()
+        dependent = self.item(dependencies=[{"upstream_id": first["id"], "milestone": "report"}])
+
+        def decision(item, code, reason):
+            board = self.api(f"/v1/operator/items/{item['id']}")["item"]
+            status = shift.status(self.api, self.charter, captain)
+            discovery = next(row for row in status["items"] if row["item_id"] == item["id"])
+            self.assertEqual(board["pickup"], discovery["pickup"])
+            self.assertEqual(board["wait_reason"], discovery["wait_reason"])
+            self.assertEqual(board["pickup"]["code"], code)
+            self.assertIn(reason, board["wait_reason"])
+            self.assertNotIn(item["id"], status["pickup_candidates"])
+            with self.assertRaisesRegex(shift.ShiftError, reason):
+                shift.launch(self.api, self.config, self.charter, captain, item["id"])
+
+        decision(dependent, "dependency", first["id"])
+        self.assertEqual(self.request("/v1/dispatch/settings", OWNER, {"paused": True}, method="PUT")[0], 200)
+        decision(first, "paused", "Dispatch is paused")
+        self.assertEqual(self.request("/v1/dispatch/settings", OWNER, {"paused": False}, method="PUT")[0], 200)
+        reason = f"Lane serialized behind {dependent['id']}: owner requires ordered publication"
+        self.api(f"/v1/items/{first['id']}/captain-actions",
+                 body={"captain_id": captain, "action": "held", "reason": reason})
+        decision(first, "held", "Lane serialized behind")
+        self.api(f"/v1/items/{first['id']}/captain-actions",
+                 body={"captain_id": captain, "action": "released", "reason": "Owner cleared lane order"})
+        self.assertEqual(self.request("/v1/dispatch/settings", OWNER,
+                                     {"max_building_writers": 1, "max_writers": 2}, method="PUT")[0], 200)
+        shift.launch(self.api, self.config, self.charter, captain, first["id"])
+        queued = self.item()
+        decision(queued, "capacity", "Building capacity exhausted")
+        self.assertEqual(self.request("/v1/dispatch/settings", OWNER, {"max_writers": 1}, method="PUT")[0], 200)
+        decision(queued, "capacity", "Total capacity exhausted")
+
+    def test_scoped_pause_follows_the_captain_runtime_and_account(self):
+        config = {**self.config, "runtime": "codex", "account": "funded"}
+        captain = shift.start(self.api, self.charter, "scoped-captain", config=config)["captain"]
+        self.assertEqual((captain["pickup"]["runtime"], captain["pickup"]["account"]), ("codex", "funded"))
+        item = self.item()
+        env = {"PHALANX_OWNER_TOKEN": OWNER, "PHALANX_API_URL": self.url}
+        paused = run_cli(["dispatch", "pause", "--runtime", "codex", "--account", "funded",
+                          "--reason", "Codex quota exhausted"], env=env)
+        self.assertEqual(paused.returncode, 0, paused.stderr)
+        self.assertEqual(json.loads(paused.stdout)["paused_scopes"][0]["account"], "funded")
+        status = shift.status(self.api, self.charter, captain["id"])
+        self.assertNotIn(item["id"], status["pickup_candidates"])
+        self.assertEqual([row["runtime"] for row in status["dispatch_paused_scopes"]], ["codex"])
+        with self.assertRaisesRegex(shift.ShiftError, "Codex quota exhausted"):
+            shift.launch(self.api, config, self.charter, captain["id"], item["id"])
+        # The heartbeat keeps the declared scope; another account of the runtime is unaffected.
+        shift.heartbeat(self.api, self.charter, captain["id"], config={**config, "account": "other"})
+        self.assertIn(item["id"], shift.status(self.api, self.charter, captain["id"])["pickup_candidates"])
+        shift.heartbeat(self.api, self.charter, captain["id"], config=config)
+        resumed = run_cli(["dispatch", "resume", "--runtime", "codex", "--account", "funded"], env=env)
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        self.assertEqual(json.loads(resumed.stdout)["paused_scopes"], [])
+        self.assertEqual(shift.launch(self.api, config, self.charter, captain["id"], item["id"])["status"], "running")
+        refused = run_cli(["dispatch", "pause", "--runtime", "codex"], env=env)
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("HTTP 422", refused.stderr)
+        self.assertIn('"pause_scope","reason"', refused.stderr)
+
+    def test_quota_reports_follow_the_captain_scope_and_owner_threshold(self):
+        config = {**self.config, "runtime": "copilot-cli", "account": "team"}
+        captain = shift.start(self.api, self.charter, "quota-captain", config=config)["captain"]["id"]
+        item = self.item()
+        env = {"PHALANX_OWNER_TOKEN": OWNER, "PHALANX_API_URL": self.url}
+        for percent, expected in (("10", 10), ("0", None), ("10", 10)):
+            result = run_cli(["dispatch", "quota-threshold", percent], env=env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)["quota_pause_percent"], expected)
+        self.assertNotEqual(run_cli(["dispatch", "quota-threshold", "100"], env=env).returncode, 0)
+
+        def report(**source):
+            args = {"captain": captain, "codex_app_server": False, "codex_rate_limits": None,
+                    "copilot_quota": None, "unavailable": None, **source}
+            return shift_cli._quota_command(self.api, config, mock.Mock(**args))
+
+        recorded = Path(__file__).resolve().parent / "quota-fixtures" / "copilot-account-get-quota.json"
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        # A saved result is dated by its file time, so a freshly written copy is a fresh observation.
+        fixture = Path(directory.name) / "quota.json"
+        fixture.write_bytes(recorded.read_bytes())
+        saved = report(copilot_quota=fixture)
+        self.assertFalse(saved["stale"])
+        self.assertEqual((saved["runtime"], saved["account"]), ("copilot-cli", "team"))
+        self.assertIn("premium_interactions has 5% remaining", saved["applied_pause"])
+        status = shift.status(self.api, self.charter, captain)
+        self.assertNotIn(item["id"], status["pickup_candidates"])
+        self.assertEqual(status["quota_pause_percent"], 10)
+        self.assertEqual([(row["runtime"], row["snapshot"]["source"]) for row in status["dispatch_quotas"]],
+                         [("copilot-cli", "copilot_sdk_account_get_quota")])
+        unavailable = report(unavailable="No supported quota source in this runtime")
+        self.assertEqual((unavailable["snapshot"]["provider"], unavailable["snapshot"]["status"]),
+                         ("github-copilot", "unavailable"))
+        self.assertEqual(unavailable["applied_pause"], saved["applied_pause"])
+        self.assertEqual([row["account"] for row in shift.status(self.api, self.charter)["dispatch_paused_scopes"]],
+                         ["team"])
+        # An old saved file reports its own capture time, which is older than the stored observation.
+        old = datetime.now(UTC).timestamp() - 7200
+        os.utime(fixture, (old, old))
+        with self.assertRaisesRegex(APIError, "newer quota observation"):
+            report(copilot_quota=fixture)
+
+    def test_pickup_prioritizes_later_urgent_intake_and_preserves_fifo_within_priority(self):
+        captain = shift.start(self.api, self.charter, "priority-captain", config=self.config)["captain"]["id"]
+        low = self.item(priority="low")
+        normal = self.item()
+        urgent = self.item(priority="urgent")
+        later = self.item()
+        status = shift.status(self.api, self.charter, captain)
+        self.assertEqual(status["pickup_candidates"], [urgent["id"], normal["id"], later["id"], low["id"]])
+        launched = shift.launch(self.api, self.config, self.charter, captain, status["pickup_candidates"][0])
+        self.assertEqual(launched["item_id"], urgent["id"])
+        self.assertEqual(launched["status"], "running")
+        self.assertEqual(self.api(f"/v1/items/{normal['id']}")["execution"]["state"]["status"], "queued")
+
+    def test_fill_reserves_priority_batch_to_building_cap_and_reports_obligation(self):
+        captain = shift.start(self.api, self.charter, "fill-captain", config=self.config)["captain"]["id"]
+        self.request("/v1/dispatch/settings", OWNER,
+                     {"max_building_writers": 2, "max_writers": 4}, method="PUT")
+        normal, urgent, later = self.item(), self.item(priority="urgent"), self.item()
+        self.item("other")
+        beat = shift.heartbeat(self.api, self.charter, captain, config=self.config)
+        self.assertEqual(beat["launch_deficit"], 2)
+        self.assertIn("--fill", beat["required_fill_action"])
+        wake = shift.wake(self.api, self.charter, captain, config=self.config)
+        self.assertEqual(wake["launch_deficit"], 2)
+        self.assertEqual(wake["required_fill_action"], beat["required_fill_action"])
+        flags = self.api("/v1/flags")["flags"]
+        self.assertEqual({flag["item_id"] for flag in flags if flag["kind"] == "idle_capacity_with_queued_work"},
+                         {normal["id"], urgent["id"], later["id"]})
+        filled = self.shift_cli("launch", "--captain", captain, "--fill",
+                                "--independent-final-head-review", "--charter-revision", self.charter["revision"])
+        self.assertEqual(filled.returncode, 0, filled.stderr)
+        result = json.loads(filled.stdout)
+        self.assertEqual(result["errors"], [])
+        self.assertEqual([row["item_id"] for row in result["launches"]], [urgent["id"], normal["id"]])
+        for row in result["launches"]:
+            self.assertTrue(row["session_name"])
+            self.assertIn(row["session_identity"]["writer_nonce"], row["kickoff"])
+            self.assertIn('"independent_final_head_review": "required"', row["kickoff"])
+        status = shift.status(self.api, self.charter, captain)
+        self.assertEqual((status["building_writers"], status["active_writers"], status["launch_deficit"]), (2, 2, 0))
+        self.assertIsNone(status["required_fill_action"])
+        self.assertEqual(shift.launch_fill(self.api, self.config, self.charter, captain)["launches"], [])
+        self.assertFalse(any(flag["kind"] == "idle_capacity_with_queued_work"
+                             for flag in self.api("/v1/flags")["flags"]))
+
+    def test_fill_honors_total_cap_and_paused_or_held_pickup(self):
+        captain = shift.start(self.api, self.charter, "total-fill-captain", config=self.config)["captain"]["id"]
+        self.request("/v1/dispatch/settings", OWNER,
+                     {"max_building_writers": 3, "max_writers": 3}, method="PUT")
+        first = self.item()
+        writer = shift.launch(self.api, self.config, self.charter, captain, first["id"])["writer"]
+        with write_transaction(self.database) as db:
+            db.execute("UPDATE writers SET building=0 WHERE id=?", (writer["id"],))
+        items = [self.item() for _ in range(3)]
+        self.api(f"/v1/items/{items[0]['id']}/captain-actions",
+                 body={"captain_id": captain, "action": "held", "reason": "Explicit sequence prerequisite"})
+        self.request("/v1/dispatch/settings", OWNER, {"paused": True}, method="PUT")
+        self.assertEqual(shift.launch_fill(self.api, self.config, self.charter, captain)["launches"], [])
+        self.assertFalse(any(flag["kind"] == "idle_capacity_with_queued_work"
+                             for flag in self.api("/v1/flags")["flags"]))
+        self.request("/v1/dispatch/settings", OWNER, {"paused": False}, method="PUT")
+        filled = shift.launch_fill(self.api, self.config, self.charter, captain)
+        self.assertEqual([row["item_id"] for row in filled["launches"]], [item["id"] for item in items[1:]])
+        status = shift.status(self.api, self.charter, captain)
+        self.assertEqual((status["active_writers"], status["building_writers"], status["launch_deficit"]), (3, 2, 0))
+
+    def test_pickup_reports_mapping_and_persistent_runtime_trust_blocks(self):
+        captain = shift.start(self.api, self.charter, "readiness-captain", config=self.config)["captain"]["id"]
+        item = self.item()
+        shift.heartbeat(self.api, self.charter, captain, config=self.config,
+                        repository_blocks=[("repo", "Owner trust approval required for shared workspace")])
+        shift.heartbeat(self.api, self.charter, captain, config=self.config)
+        board = self.api(f"/v1/operator/items/{item['id']}")["item"]
+        self.assertEqual(board["pickup"]["code"], "repository_blocked")
+        self.assertIn("Owner trust approval required", board["wait_reason"])
+        shift.heartbeat(self.api, self.charter, captain, config=self.config, repository_ready=["repo"])
+        self.assertIn(item["id"], shift.status(self.api, self.charter, captain)["pickup_candidates"])
+        config = {**self.config, "repositories": {}}
+        shift.heartbeat(self.api, self.charter, captain, config=config)
+        board = self.api(f"/v1/operator/items/{item['id']}")["item"]
+        self.assertEqual(board["pickup"]["code"], "repository_blocked")
+        self.assertIn("no checkout mapping", board["wait_reason"])
+
+    def test_pickup_scope_expires_with_authority_and_never_guesses_a_changed_charter(self):
+        captain = shift.start(self.api, self.charter, "scope-captain", config=self.config)["captain"]["id"]
+        item = self.item()
+        route = f"/v1/captains/{captain}"
+        self.api(route, body={"charter_revision": self.charter["revision"], "wake_count": 1,
+                              "state": "active"}, method="PUT")
+        self.assertIn(item["id"], shift.status(self.api, self.charter, captain)["pickup_candidates"])
+        self.api(route, body={"charter_revision": "a-changed-charter-hash", "wake_count": 2,
+                              "state": "active"}, method="PUT")
+        board = self.api(f"/v1/operator/items/{item['id']}")["item"]
+        self.assertEqual(board["pickup"]["code"], "uninitialized")
+        shift.heartbeat(self.api, self.charter, captain, config=self.config)
+        self.assertIn(item["id"], shift.status(self.api, self.charter, captain)["pickup_candidates"])
+        with write_transaction(self.database) as db:
+            db.execute("UPDATE captains SET heartbeat_at=? WHERE id=?",
+                       ((datetime.now(UTC) - timedelta(minutes=16)).isoformat(), captain))
+        board = self.api(f"/v1/operator/items/{item['id']}")["item"]
+        self.assertEqual(board["pickup"]["code"], "no_captain")
+
+    def test_captain_reference_records_host_without_rewriting_legacy_identities(self):
+        native = "12345678-1234-1234-1234-123456789abc"
+        for runtime, prefix in (("copilot-app", "ghapp://sessions/"), ("codex", "codex://threads/"),
+                                ("unknown", "")):
+            with self.subTest(runtime=runtime):
+                captain = shift.start(self.api, self.charter, native, runtime=runtime)["captain"]
+                self.assertEqual(captain["session_ref"], prefix + native)
+                self.assertEqual(captain["session_availability"], "unverified")
+                heartbeat = shift.heartbeat(self.api, self.charter, captain["id"],
+                    sessions=[{"id": native, "name": "Captain [phx]", "availability": "present"}])
+                self.assertEqual(heartbeat["captain"]["session_availability"], "present")
+                flags = self.api("/v1/flags")["flags"]
+                self.assertFalse(any(flag["kind"] == "orphan_session" for flag in flags))
+                archived = self.api("/v1/session-archives?session_id=" + native)
+                self.assertTrue(archived["active"])
+        preserved = shift.start(self.api, self.charter, "legacy-opaque")["captain"]
+        self.assertEqual(preserved["session_ref"], "legacy-opaque")
+
+    def test_new_host_reference_does_not_reuse_an_ended_legacy_captain(self):
+        native = "abcdefab-1234-1234-1234-123456789abc"
+        ended = shift.start(self.api, self.charter, native)["captain"]
+        shift.heartbeat(self.api, self.charter, ended["id"], state="ended")
+        fresh = shift.start(self.api, self.charter, native, runtime="copilot-app")["captain"]
+        self.assertNotEqual(fresh["id"], ended["id"])
+        self.assertEqual(fresh["state"], "active")
+        self.assertEqual(shift.heartbeat(self.api, self.charter, fresh["id"], wake=True)["captain"]["wake_count"], 1)
+
+    def test_withdraw_reports_provider_exhaustion_and_pauses_only_its_runtime(self):
+        captain = shift.start(self.api, self.charter, "exhaust-captain", config=self.config)["captain"]["id"]
+        item = self.item()
+        launched = shift.launch(self.api, self.config, self.charter, captain, item["id"])
+        writer = launched["writer"]
+        route = f"/v1/items/{item['id']}/executions/{launched['execution_id']}/writer"
+        self.api(route, body={"captain_id": captain, "writer_id": writer["id"], "session_id": "s-quota"}, method="PATCH")
+        args = SimpleNamespace(captain=captain, item=item["id"], execution=launched["execution_id"],
+                               writer=writer["id"], reason="native session.error", stopped=False,
+                               exhaustion_signal="session_error_type:quota",
+                               exhaustion_evidence="You have exceeded your premium request quota",
+                               resume_at="2099-01-01T00:00:00Z")
+        with self.assertRaisesRegex(shift.ShiftError, "--stopped"):
+            shift_cli._withdraw_command(self.api, args)
+        args.stopped = True
+        invalid = SimpleNamespace(**{**vars(args), "exhaustion_signal": "",
+                                     "exhaustion_evidence": None, "resume_at": None})
+        with self.assertRaisesRegex(APIError, "HTTP 422"):
+            shift_cli._withdraw_command(self.api, invalid)
+        ended = shift_cli._withdraw_command(self.api, args)
+        self.assertIsNotNone(ended["writer"]["ended_at"])
+        self.assertEqual((ended["state"]["stage"], ended["state"]["status"]), ("report_drafting", "queued"))
+        self.assertEqual(shift.status(self.api, self.charter)["dispatch_paused_scopes"], [{
+            "runtime": "any-runtime", "account": "", "paused_at": mock.ANY,
+            "resume_at": "2099-01-01T00:00:00.000000+00:00",
+            "reason": f"Provider exhaustion (session_error_type:quota) reported by Captain {captain} for writer "
+                      f"{writer['id']}: You have exceeded your premium request quota"}])
+        with self.assertRaisesRegex(shift.ShiftError, "paused for runtime any-runtime until"):
+            shift.launch(self.api, self.config, self.charter, captain, item["id"])
+
+    def test_charter_and_heartbeats_do_not_restore_a_stale_limit(self):
+        charter = self.charter
+        captain = shift.start(self.api, charter, "chat")["captain"]["id"]
+        self.assertEqual(shift.status(self.api, charter)["max_writers"], 10)
+        self.request("/v1/dispatch/settings", OWNER, {"max_writers": 2, "max_building_writers": 2}, method="PUT")
+        shift.heartbeat(self.api, charter, captain, wake=True)
+        shift.launch(self.api, self.config, charter, captain, self.item()["id"])
+        shift.launch(self.api, self.config, charter, captain, self.item()["id"])
+        with self.assertRaisesRegex(ValueError, "max_writers=2"):
+            shift.launch(self.api, self.config, charter, captain, self.item()["id"])
+        status = shift.status(self.api, charter)
+        self.assertEqual((status["max_writers"], status["active_writers"]), (2, 2))

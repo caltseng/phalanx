@@ -35,15 +35,7 @@ RACE_LOCK = 0x504709
 WRITE_LOCK = 0x50484C5800000002
 
 
-class PostgresHTTPTest(WriterFixture, PostgresFixture, unittest.TestCase):
-    def test_decoded_nul_is_rejected_without_writing(self):
-        for field in ({"goal": "before\u0000after"}, {"extra": [{"key\u0000": "value"}]}):
-            payload = {"repository_id": "repo", "goal": "Valid", **field}
-            status, response = self.wire(0, "/v1/items", payload, key="nul")
-            self.assertEqual(status, 422, response)
-            self.assertIn(b"U+0000", response)
-        self.assertEqual(self.sql("SELECT count(*) FROM phalanx.work_items"), "0")
-
+class PostgresHTTPFixture(WriterFixture, PostgresFixture):
     def setUp(self):
         super().setUp()
         self.evidence = {}
@@ -179,6 +171,16 @@ class PostgresHTTPTest(WriterFixture, PostgresFixture, unittest.TestCase):
             if server.poll() is None:
                 server.kill()
                 server.wait(timeout=15)
+
+
+class PostgresHTTPTest(PostgresHTTPFixture, unittest.TestCase):
+    def test_decoded_nul_is_rejected_without_writing(self):
+        for field in ({"goal": "before\u0000after"}, {"extra": [{"key\u0000": "value"}]}):
+            payload = {"repository_id": "repo", "goal": "Valid", **field}
+            status, response = self.wire(0, "/v1/items", payload, key="nul")
+            self.assertEqual(status, 422, response)
+            self.assertIn(b"U+0000", response)
+        self.assertEqual(self.sql("SELECT count(*) FROM phalanx.work_items"), "0")
 
     def test_kill_before_commit_and_reconcile_original_key(self):
         key = 0x504706
@@ -643,6 +645,8 @@ class PostgresHTTPTest(WriterFixture, PostgresFixture, unittest.TestCase):
                    lambda value: value == "0", "Current-head observation failed to finish ready target")
         self.assertEqual(self.wire(0, "/v1/writer", token=token)[0], 401)
 
+
+class PostgresHTTPDeliveryTest(PostgresHTTPFixture, unittest.TestCase):
     def test_unchanged_cli_captain_writer_reconciler_and_scribe(self):
         source, checkout = self.root / "source", self.root / "checkout"
         source.mkdir()

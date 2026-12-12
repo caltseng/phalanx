@@ -10,7 +10,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from phalanx import muster, reconciler, registries, shift
+from phalanx import muster, reconciler, registries, shift_cli
+from phalanx.charter import ShiftError, load_config
 from phalanx.__main__ import main
 
 from fixtures import OWNER, RUNNER, ServerFixture, write_transaction
@@ -128,7 +129,7 @@ class LocatorTest(unittest.TestCase):
         self.files()
         root, path = muster.direct_config("shift", self.home)
         self.assertEqual(path, self.home / "shift.json")
-        self.assertEqual(shift.load_config(path, home=root)["charter"], str(self.home / "charter.toml"))
+        self.assertEqual(load_config(path, home=root)["charter"], str(self.home / "charter.toml"))
         self.assertEqual(os.environ["PHALANX_RUNNER_TOKEN"], RUNNER)
         os.environ["PHALANX_RUNNER_TOKEN"] = "already-set"
         muster.load_environment(self.home)
@@ -137,8 +138,8 @@ class LocatorTest(unittest.TestCase):
         for value in (None, "", "elsewhere.toml"):
             with self.subTest(charter=value):
                 path.write_text(json.dumps({**config, "charter": value}), encoding="utf-8")
-                with self.assertRaisesRegex(shift.ShiftError, "must use muster charter"):
-                    shift.load_config(path, home=root)
+                with self.assertRaisesRegex(ShiftError, "must use muster charter"):
+                    load_config(path, home=root)
         (self.home / "charter.toml").unlink()
         with self.assertRaisesRegex(muster.MusterError, "missing charter.toml"):
             muster.direct_config("shift", self.home)
@@ -180,7 +181,7 @@ class LocatorTest(unittest.TestCase):
         self.locate()
         for argv in (["phalanx", "shift", "--home", str(self.home), "charter"],
                      ["phalanx", "shift", "charter", "--home", str(self.home)]):
-            with self.subTest(argv=argv), patch("sys.argv", argv), patch.object(shift, "load_charter",
+            with self.subTest(argv=argv), patch("sys.argv", argv), patch.object(shift_cli, "load_charter",
                     return_value={"revision": "test"}), redirect_stdout(io.StringIO()):
                 main()
         with patch.object(reconciler, "Reconciler") as worker:
@@ -195,8 +196,8 @@ class LocatorTest(unittest.TestCase):
         with patch.object(muster, "resolve_home", side_effect=AssertionError("must not discover")):
             with patch("sys.argv", ["phalanx", "shift", "charter", "--config",
                                    str(self.home / "shift.json")]), patch.object(
-                    shift, "load_config", return_value={}), patch.object(
-                    shift, "load_charter", return_value={}), redirect_stdout(io.StringIO()):
+                    shift_cli, "load_config", return_value={}), patch.object(
+                    shift_cli, "load_charter", return_value={}), redirect_stdout(io.StringIO()):
                 main()
             with patch.object(reconciler, "Reconciler") as worker:
                 worker.return_value.run.return_value = {"errors": []}

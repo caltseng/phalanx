@@ -4,8 +4,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
-from phalanx import shift
 from phalanx.api_client import APIClient
+from phalanx.charter import load_charter
 
 from fixtures import OWNER, RUNNER, SharedServerFixture, git, run_cli
 
@@ -64,7 +64,7 @@ class ShiftRepositoryFixture:
         patch.start()
         self.addCleanup(patch.stop)
         self.api = APIClient(self.config["base_url"], RUNNER).call
-        self.charter = shift.load_charter(self.config)
+        self.charter = load_charter(self.config)
 
     def item(self, repository="repo", **options):
         status, item = self.request("/v1/items", OWNER, {"repository_id": repository, "goal": "Write the report",

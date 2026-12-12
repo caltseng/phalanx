@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from phalanx import shift, workspaces
+from phalanx import shift, shift_archive, workspaces
 from phalanx.api_client import APIClient
 from phalanx.work_cli import credential
 
@@ -32,16 +32,17 @@ class ArchiveRegistrationTest(unittest.TestCase):
 
         config = {"session_workspace": "workspace", "worktrees": "worktrees",
                   "repositories": {"repo": {"checkout": "checkout", "base_branch": "main"}}}
-        with mock.patch.object(shift, "WorkspaceManager") as manager:
-            shift.pickup_scope(api, {"repositories": ["repo"]}, config)
+        with mock.patch.object(shift_archive, "WorkspaceManager") as manager:
+            with mock.patch.object(shift, "WorkspaceManager", manager):
+                shift.pickup_scope(api, {"repositories": ["repo"]}, config)
             config["repositories"]["new"] = config["repositories"]["repo"]
             manager.return_value.inspect.side_effect = workspaces.WorkspaceError("live inspection reached")
-            missing = shift.archive_check(api, config, {"repositories": ["new"]}, "session", "creator", item_id="item")
+            missing = shift_archive.archive_check(api, config, {"repositories": ["new"]}, "session", "creator", item_id="item")
             self.assertFalse(missing["can_archive"])
             self.assertEqual(missing["reason"], "Repository new is not registered")
             manager.return_value.inspect.assert_not_called()
             registered.append({"id": "new", "remote": "https://example.test/new"})
-            recovered = shift.archive_check(api, config, {"repositories": ["new"]}, "session", "creator", item_id="item")
+            recovered = shift_archive.archive_check(api, config, {"repositories": ["new"]}, "session", "creator", item_id="item")
             self.assertFalse(recovered["can_archive"])
             self.assertEqual(recovered["reason"], "live inspection reached")
             manager.return_value.inspect.assert_called_once_with("item")
@@ -116,16 +117,16 @@ class ShiftArchiveTest(ShiftRepositoryFixture, ServerFixture, unittest.TestCase)
         return captain, item["id"], worktree
 
     def check_archive(self, item):
-        return shift.archive_check(self.api, self.config, self.charter, "worker", "creator", item_id=item)
+        return shift_archive.archive_check(self.api, self.config, self.charter, "worker", "creator", item_id=item)
 
     def assert_completed_archive_checks_once(self, item):
         manager = workspaces.WorkspaceManager(
             self.config["repositories"]["github"]["checkout"],
             "https://github.com/example/archive.git", self.config["worktrees"])
-        with (mock.patch.object(shift, "_completed_archive_revision",
-                                wraps=shift._completed_archive_revision) as revision,
-              mock.patch.object(shift, "_archive_preservation",
-                                wraps=shift._archive_preservation) as preservation,
+        with (mock.patch.object(shift_archive, "_completed_archive_revision",
+                                wraps=shift_archive._completed_archive_revision) as revision,
+              mock.patch.object(shift_archive, "_archive_preservation",
+                                wraps=shift_archive._archive_preservation) as preservation,
               mock.patch.object(workspaces.WorkspaceManager, "inspect_completed",
                                 wraps=manager.inspect_completed) as workspace,
               mock.patch.object(self, "api", wraps=self.api) as api):
@@ -293,7 +294,7 @@ class ShiftArchiveTest(ShiftRepositoryFixture, ServerFixture, unittest.TestCase)
                         mutate(value)
                     return value
 
-                checked = shift.archive_check(altered_api, self.config, self.charter,
+                checked = shift_archive.archive_check(altered_api, self.config, self.charter,
                                               "worker", "creator", item_id=item)
                 self.assertFalse(checked["can_archive"], checked)
         self.assertTrue(self.check_archive(item)["can_archive"])
@@ -383,7 +384,7 @@ class ShiftArchiveTest(ShiftRepositoryFixture, ServerFixture, unittest.TestCase)
         checked = self.check_archive(item)
         self.assertTrue(checked["can_archive"], checked)
         self.assertEqual(checked["session_id"], "worker")
-        shift.archive_result(self.api, "worker", "archived", "Archived worker", "creator")
+        shift_archive.archive_result(self.api, "worker", "archived", "Archived worker", "creator")
         owned = self.api(f"/v1/captains/{captain}")
         self.assertEqual((owned["ended_writers"], owned["cleanup_pending"]), ([], 0))
         self.assertFalse(self.check_archive(item)["can_archive"])
@@ -439,7 +440,7 @@ class ShiftArchiveTest(ShiftRepositoryFixture, ServerFixture, unittest.TestCase)
         self.assertTrue((git_dir / "rebase-merge").is_dir())
         self.assertEqual(git(worktree, "status", "--porcelain"), "")
         self.assertFalse(self.check_archive(item)["can_archive"])
-        checked = shift.archive_check(self.api, self.config, self.charter,
+        checked = shift_archive.archive_check(self.api, self.config, self.charter,
                                       "helper", "creator", worktree=worktree)
         self.assertFalse(checked["can_archive"])
         self.assertIn("in-progress Git operation", checked["reason"])
@@ -508,13 +509,13 @@ class ShiftArchiveTest(ShiftRepositoryFixture, ServerFixture, unittest.TestCase)
         self.assertIn("not pushed to origin/main", checked["reason"])
         self.assertEqual(self.api("/v1/session-archives?session_id=worker")["record"]["outcome"], "blocked")
         checkout = Path(self.config["repositories"]["repo"]["checkout"])
-        stale_base = shift.git(worktree, "rev-parse", "refs/remotes/origin/main").strip()
-        git(checkout, "push", "-q", "origin", f"{shift.git(worktree, 'rev-parse', 'HEAD').strip()}:main")
+        stale_base = shift_archive.git(worktree, "rev-parse", "refs/remotes/origin/main").strip()
+        git(checkout, "push", "-q", "origin", f"{shift_archive.git(worktree, 'rev-parse', 'HEAD').strip()}:main")
         git(worktree, "update-ref", "refs/remotes/origin/main", stale_base)
-        self.assertTrue(shift.git(worktree, "rev-list", "HEAD", "--not", "refs/remotes/origin/main").strip())
+        self.assertTrue(shift_archive.git(worktree, "rev-list", "HEAD", "--not", "refs/remotes/origin/main").strip())
         checked = self.check_archive(item)
         self.assertTrue(checked["can_archive"], checked)
-        shift.archive_result(self.api, "worker", "archived", "Creator archived after retry", "creator")
+        shift_archive.archive_result(self.api, "worker", "archived", "Creator archived after retry", "creator")
         self.assertEqual(self.api("/v1/session-archives?session_id=worker")["record"]["outcome"], "archived")
 
     def test_missing_topic_uses_item_target_branch_not_mapping_default(self):
@@ -544,15 +545,15 @@ class ShiftArchiveTest(ShiftRepositoryFixture, ServerFixture, unittest.TestCase)
 
     def test_archive_remote_lookup_and_fetch_failures_block(self):
         _, item, _ = self.ended_writer(push=False)
-        original_git = shift.git
+        original_git = shift_archive.git
         for operation in ("ls-remote", "fetch"):
             with self.subTest(operation=operation):
                 def failing_git(path, *args):
                     if args[0] == operation:
-                        raise shift.WorkspaceError(f"Git {operation} failed: temporary network failure")
+                        raise shift_archive.WorkspaceError(f"Git {operation} failed: temporary network failure")
                     return original_git(path, *args)
 
-                with mock.patch.object(shift, "git", side_effect=failing_git):
+                with mock.patch.object(shift_archive, "git", side_effect=failing_git):
                     checked = self.check_archive(item)
                 self.assertFalse(checked["can_archive"])
                 self.assertIn(f"Git {operation} failed: temporary network failure", checked["reason"])
@@ -561,9 +562,9 @@ class ShiftArchiveTest(ShiftRepositoryFixture, ServerFixture, unittest.TestCase)
     def test_refused_archive_persists_reason_and_flag_without_retry(self):
         captain, item, _ = self.ended_writer()
         self.assertTrue(self.check_archive(item)["can_archive"])
-        shift.archive_result(self.api, "worker", "refused", "Only the creator may archive", "creator")
+        shift_archive.archive_result(self.api, "worker", "refused", "Only the creator may archive", "creator")
         shift.heartbeat(self.api, self.charter, captain, state="ended", sessions=[])
-        with mock.patch.object(shift, "git", side_effect=AssertionError("Must not retry")):
+        with mock.patch.object(shift_archive, "git", side_effect=AssertionError("Must not retry")):
             checked = self.check_archive(item)
         self.assertFalse(checked["can_archive"])
         self.assertEqual((checked["outcome"], checked["reason"]),
@@ -571,16 +572,16 @@ class ShiftArchiveTest(ShiftRepositoryFixture, ServerFixture, unittest.TestCase)
         flags = self.api("/v1/flags")["flags"]
         self.assertTrue(any(flag["kind"] == "orphan_session"
                             and "Only the creator may archive" in flag["reason"] for flag in flags))
-        recorded = shift.archive_result(self.api, "worker", "blocked", "Do not replace refusal", "other")
+        recorded = shift_archive.archive_result(self.api, "worker", "blocked", "Do not replace refusal", "other")
         self.assertEqual(recorded["outcome"], "refused")
-        shift.archive_result(self.api, "worker", "archived", "Owner confirmed archived", "owner")
+        shift_archive.archive_result(self.api, "worker", "archived", "Owner confirmed archived", "owner")
         self.assertFalse(any(flag["kind"] == "orphan_session" for flag in self.api("/v1/flags")["flags"]))
 
     def test_archived_cleanup_notice_does_not_repeat_archive_check(self):
         _, item, _ = self.ended_writer()
         self.assertTrue(self.check_archive(item)["can_archive"])
-        shift.archive_result(self.api, "worker", "archived", "Creator archived worker", "creator")
-        with mock.patch.object(shift, "_archive_preservation",
+        shift_archive.archive_result(self.api, "worker", "archived", "Creator archived worker", "creator")
+        with mock.patch.object(shift_archive, "_archive_preservation",
                                side_effect=AssertionError("Archived sessions must not be rechecked")):
             checked = self.check_archive(item)
         self.assertFalse(checked["can_archive"])
@@ -590,18 +591,18 @@ class ShiftArchiveTest(ShiftRepositoryFixture, ServerFixture, unittest.TestCase)
         captain = shift.start(self.api, self.charter, "previous-captain")["captain"]["id"]
 
         def check():
-            return shift.archive_check(self.api, self.config, self.charter,
+            return shift_archive.archive_check(self.api, self.config, self.charter,
                                        "previous-captain", "keeper", no_worktree=True)
 
         self.assertFalse(check()["can_archive"])
         with self.assertRaisesRegex(ValueError, "HTTP 409"):
-            shift.archive_result(self.api, "previous-captain", "archived", "Too early", "keeper")
+            shift_archive.archive_result(self.api, "previous-captain", "archived", "Too early", "keeper")
         shift.handoff(self.api, self.charter, captain, "Clean handoff", "phx shift")
         shift.heartbeat(self.api, self.charter, captain, state="ended")
         self.assertFalse(check()["can_archive"])
         shift.start(self.api, self.charter, "successor", captain)
         self.assertTrue(check()["can_archive"])
-        shift.archive_result(self.api, "previous-captain", "archived",
+        shift_archive.archive_result(self.api, "previous-captain", "archived",
                              "Archived previous Captain", "keeper")
         self.assertFalse(check()["can_archive"])
 
@@ -614,11 +615,11 @@ class ShiftArchiveTest(ShiftRepositoryFixture, ServerFixture, unittest.TestCase)
             "captain_id": captain, "writer_id": launched["writer"]["id"], "session_id": "worker"})
         self.assertFalse(self.check_archive(item["id"])["can_archive"])
         with self.assertRaisesRegex(ValueError, "HTTP 409"):
-            shift.archive_result(self.api, "worker", "archived", "Still active", "creator")
+            shift_archive.archive_result(self.api, "worker", "archived", "Still active", "creator")
         self.api(route + "/withdraw", body={
             "captain_id": captain, "writer_id": launched["writer"]["id"],
             "reason": "Abandoned and stopped", "stopped": True})
-        checked = shift.archive_check(self.api, self.config, self.charter,
+        checked = shift_archive.archive_check(self.api, self.config, self.charter,
                                       "worker", "creator", no_worktree=True)
         self.assertFalse(checked["can_archive"])
         self.assertIn("registered writer", checked["reason"])

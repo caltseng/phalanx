@@ -11,7 +11,7 @@ from fixtures import OWNER, RUNNER, connect
 from writer_fixtures import BASE, HEAD, MERGE, OTHER, PR_URL, WriterBase
 
 
-class WriterDeliveryTest(WriterBase, unittest.TestCase):
+class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
     def test_queued_target_steering_preserves_output_type_and_versions(self):
         item_id, execution_id = self.pr_item("ready_for_check_in")
         binding = dict(self.ok(f"/v1/items/{item_id}", OWNER)["execution"], item_id=item_id)
@@ -280,6 +280,8 @@ class WriterDeliveryTest(WriterBase, unittest.TestCase):
         self.ok(route, OWNER, {"expected_version": stopping["version"],
                               "acceptance_criteria": ["Updated"]}, 409, method="PATCH")
 
+
+class WriterDeliveryTest(WriterBase, unittest.TestCase):
     def test_steered_check_in_waits_for_required_checks_and_records_the_merge(self):
         binding, token = self.publish("ready_for_check_in")
         binding = self.submit(token, binding, pr_url=PR_URL)

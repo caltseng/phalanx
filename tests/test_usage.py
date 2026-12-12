@@ -8,7 +8,7 @@ from secrets import token_urlsafe
 import unittest
 from unittest.mock import Mock, patch
 
-from phalanx import shift, work_cli
+from phalanx import shift_cli, work_cli
 
 from fixtures import OWNER, RUNNER, SharedServerFixture, digest, connect
 
@@ -264,11 +264,11 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
         snapshot["sequence"] = 2
         path.write_text(json.dumps(snapshot), encoding="utf-8")
         config = {"base_url": self.url, "runtime": "native-app"}
-        with (patch.object(shift, "load_config", return_value=config),
-              patch.object(shift, "load_charter", return_value={}),
+        with (patch.object(shift_cli, "load_config", return_value=config),
+              patch.object(shift_cli, "load_charter", return_value={}),
               patch.dict("os.environ", PHALANX_RUNNER_TOKEN=RUNNER), redirect_stdout(StringIO())):
-            shift.run_shift(Namespace(shift_command="usage", config=path, home=None, captain=self.captain,
-                                      item=self.item, execution=self.execution, writer=self.writer, file=path))
+            shift_cli.run_shift(Namespace(shift_command="usage", config=path, home=None, captain=self.captain,
+                                          item=self.item, execution=self.execution, writer=self.writer, file=path))
         observed = self.detail()["usage"]["execution"]["tokens"]
         self.assertEqual(observed["input"], 571954)
         self.assertEqual(observed["cache_write"], 63565)
@@ -285,7 +285,7 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
             work_cli.run_work(Namespace(work_command="usage", file=path))
         api.assert_called_once_with("/v1/writer/usage", body=snapshot)
         api = Mock()
-        shift._usage_command(api, Namespace(file=path, captain=self.captain,
+        shift_cli._usage_command(api, Namespace(file=path, captain=self.captain,
                                            item=self.item, execution=self.execution, writer=self.writer))
         api.assert_called_once_with(self.coordinator_route(),
                                     body={"captain_id": self.captain, "snapshot": snapshot})
@@ -300,7 +300,7 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "usage file must hold a JSON object"):
                     work_cli.run_work(Namespace(work_command="usage", file=path))
                 with self.assertRaisesRegex(ValueError, "usage file must hold a JSON object"):
-                    shift._usage_command(api, Namespace(file=path))
+                    shift_cli._usage_command(api, Namespace(file=path))
                 api.assert_not_called()
 
 
