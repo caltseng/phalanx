@@ -115,4 +115,6 @@ For the next additive version, update SQLite's `schema.sql` and its `user_versio
 add `upgrades/NNN.sql` (named for the destination version), and append the canonical
 DDL identity to `schemaIdentities`. Add the matching PostgreSQL migration. The importer
 uses the exact source identity to admit the store, then reads its logical table inventory
-from the SQLite catalog.
+from the SQLite catalog. For a column addition, use `ALTER TABLE … ADD COLUMN …` and
+copy SQLite's resulting `CREATE TABLE` DDL into `schema.sql` verbatim so historical
+fixtures can reverse the change without losing the released schema's formatting.

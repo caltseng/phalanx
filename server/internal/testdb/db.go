@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -29,21 +31,42 @@ func SchemaAt(t testing.TB, version int) string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, statement := range strings.SplitAfter(upgrade, ";\n") {
+		for _, statement := range slices.Backward(strings.SplitAfter(upgrade, ";\n")) {
 			statement = strings.TrimSpace(statement)
 			switch statement {
 			case "":
 			case fmt.Sprintf("PRAGMA user_version=%d;", from+1):
 				replace(statement, fmt.Sprintf("PRAGMA user_version=%d;", from))
-			case "ALTER TABLE dispatch_pauses ADD COLUMN resume_at TEXT;":
-				// SQLite folds the added column into the original CREATE TABLE.
-				replace("        paused_at TEXT NOT NULL, resume_at TEXT,\n", "        paused_at TEXT NOT NULL,\n")
 			default:
-				replace(statement+"\n\n", "")
+				if alter, ok := strings.CutPrefix(statement, "ALTER TABLE "); ok {
+					before, after := reverseAddedColumn(t, ddl, alter)
+					replace(before, after)
+				} else {
+					replace(statement+"\n\n", "")
+				}
 			}
 		}
 	}
 	return ddl
+}
+
+func reverseAddedColumn(t testing.TB, ddl, alter string) (string, string) {
+	t.Helper()
+	table, column, ok := strings.Cut(strings.TrimSuffix(alter, ";"), " ADD COLUMN ")
+	if !ok {
+		t.Fatalf("unsupported additive fixture statement: ALTER TABLE %s", alter)
+	}
+	start := regexp.MustCompile(`(?m)^CREATE TABLE ` + regexp.QuoteMeta(table) + `[ \t]*\(`).FindStringIndex(ddl)
+	if start == nil {
+		t.Fatalf("schema is missing the CREATE TABLE for %q", table)
+	}
+	body, _, ok := strings.Cut(ddl[start[0]:], ";\n")
+	// SQLite folds ADD COLUMN into CREATE TABLE with a comma and a space.
+	added := ", " + column
+	if !ok || strings.Count(body, added) != 1 {
+		t.Fatalf("schema does not contain added column %q exactly once in %q", column, table)
+	}
+	return body + ";", strings.Replace(body, added, "", 1) + ";"
 }
 
 func New(t testing.TB) (string, *sql.DB) {

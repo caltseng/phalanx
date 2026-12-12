@@ -80,6 +80,24 @@ func TestUpgradeFromReleasedSchemasMatchesCurrentSchema(t *testing.T) {
 	}
 }
 
+func TestReverseAddedColumn(t *testing.T) {
+	const previous = "CREATE TABLE target(id INTEGER PRIMARY KEY, label TEXT);"
+	_, db := NewFromSchema(t, previous)
+	const alter = "target ADD COLUMN extra TEXT DEFAULT 'new';"
+	if _, err := db.Exec("ALTER TABLE " + alter); err != nil {
+		t.Fatal(err)
+	}
+	var current string
+	if err := db.QueryRow("SELECT sql FROM sqlite_schema WHERE name='target'").Scan(&current); err != nil {
+		t.Fatal(err)
+	}
+	ddl := "CREATE TABLE target_archive(id INTEGER, extra TEXT DEFAULT 'new');\n\n" + current + ";\n"
+	_, restored := reverseAddedColumn(t, ddl, alter)
+	if restored != previous {
+		t.Fatalf("restored DDL %q, want %q", restored, previous)
+	}
+}
+
 func upgradeMatchesCurrent(t *testing.T, ddl string) {
 	t.Helper()
 	path, old := NewFromSchema(t, ddl)
