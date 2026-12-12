@@ -392,12 +392,16 @@ class AdditivePlanTest(unittest.TestCase):
         self.assertNotEqual(admin, reformatted)
         self.assertEqual(server_source.migration_ledger(reformatted, tree),
                          server_source.migration_ledger(admin, tree))
+        sliced = admin.replace("\n}\n\nfunc migrationSet", "\n}[:1]\n\nfunc migrationSet", 1)
+        self.assertNotEqual(admin, sliced)
+        with self.assertRaisesRegex(ValueError, "complete PostgreSQL migration ledger"):
+            server_source.migration_ledger(sliced, tree)
 
 
 class PackageIdentityTest(unittest.TestCase):
     def test_package_uses_committed_pins_and_rejects_either_mismatch(self):
         with tempfile.TemporaryDirectory() as directory:
-            parent = Path(directory)
+            parent = Path(directory).resolve()
             repo = parent / "repo"
             repo.mkdir()
             files = {"server/go.mod": "module test\n\ngo 1.99.8\n",

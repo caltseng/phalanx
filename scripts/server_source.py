@@ -53,15 +53,15 @@ def migration_ledger(admin, tree):
 
     flag = re.findall(r"(?m)^\s*const\s+AdditiveLedger\s*(?:bool\s+)?=\s*(true|false)[ \t]*(?:$|;)", code)
     entry = r'"(migrations/[0-9]{3}_[a-z0-9_]+\.sql)"'
-    modern = re.search(r"\bvar\s+migrationFiles\s*=\s*\[\s*\]\s*struct\s*\{[^{}]*\}\s*\{"
-                       r"((?:[^{}]|\{[^{}]*\})*)\}", code)
+    modern = re.search(r"(?m)^[ \t]*var\s+migrationFiles\s*=\s*\[\s*\]\s*struct\s*\{[^{}]*\}\s*\{"
+                       r"((?:[^{}]|\{[^{}]*\})*)\}[ \t]*(?:$|;)", code)
     if modern:
         pattern = r"\{\s*" + entry + r"\s*,\s*(true|false)\s*,?\s*\}"
         body = modern[1]
         entries = [(name, additive == "true") for name, additive in re.findall(pattern, body)]
     else:
         # Builds from before the additive ledger used a slice inline in migrationSet.
-        legacy = re.search(r"\brange\s+\[\s*\]\s*string\s*\{([^{}]*)\}", code)
+        legacy = re.search(r"\brange\s+\[\s*\]\s*string\s*\{([^{}]*)\}\s*\{", code)
         pattern = entry
         body = legacy[1] if legacy else ""
         entries = [(name, False) for name in re.findall(pattern, body)]
