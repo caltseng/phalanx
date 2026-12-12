@@ -8,18 +8,16 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net"
 	"net/url"
 	"os"
-	osExec "os/exec"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/caltseng/phalanx/server/internal/postgres"
+	"github.com/caltseng/phalanx/server/internal/postgres/pgtest"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -83,7 +81,7 @@ func TestPostgresBackupRoleContract(t *testing.T) {
 	exec(t, db, `CREATE ROLE "`+backup+`" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '`+secret+`'`)
 	t.Cleanup(func() { control(t, dsn, `DROP OWNED BY "`+backup+`"`, `DROP ROLE "`+backup+`"`) })
 	if _, err := db.Exec(`GRANT pg_read_all_data TO "` + backup + `"`); err != nil {
-		if os.Getenv("PHALANX_REQUIRE_POSTGRES_TESTS") == "1" {
+		if pgtest.Required() {
 			t.Fatal(postgres.Diagnostic("grant pg_read_all_data (control needs ADMIN on it)", err))
 		}
 		t.Skip("test control role cannot grant pg_read_all_data")
@@ -223,88 +221,6 @@ func TestPostgresBackupRoleContract(t *testing.T) {
 	}
 }
 
-type ownedCluster struct {
-	user, secret string
-	port         int
-}
-
-func (c ownedCluster) dsn(user, secret string) string {
-	return (&url.URL{Scheme: "postgres", User: url.UserPassword(user, secret),
-		Host: fmt.Sprintf("127.0.0.1:%d", c.port), Path: "/postgres", RawQuery: "sslmode=disable"}).String()
-}
-
-// pgTool runs a PostgreSQL client tool and returns redacted output.
-func pgTool(t *testing.T, bin string, env []string, redact []string, name string, args ...string) (string, error) {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
-	defer cancel()
-	log := filepath.Join(t.TempDir(), "tool.log")
-	file, err := os.OpenFile(log, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := osExec.CommandContext(ctx, filepath.Join(bin, name), args...)
-	cmd.Env = env
-	cmd.Stdout, cmd.Stderr = file, file
-	runErr := cmd.Run()
-	if err := file.Close(); err != nil {
-		t.Fatal(err)
-	}
-	raw, err := os.ReadFile(log)
-	if err != nil {
-		t.Fatal(err)
-	}
-	output := string(raw)
-	for _, secret := range redact {
-		output = strings.ReplaceAll(output, secret, "[redacted]")
-	}
-	if strings.Contains(output, "SCRAM-SHA-256$") {
-		output = "[output withheld: contains a password verifier]"
-	}
-	return output, runErr
-}
-
-func startOwnedCluster(t *testing.T, bin, user string) ownedCluster {
-	t.Helper()
-	root := t.TempDir()
-	cluster := ownedCluster{user: user, secret: randomSecret(t)}
-	data, pw := filepath.Join(root, "data"), filepath.Join(root, "password")
-	if err := os.WriteFile(pw, []byte(cluster.secret), 0600); err != nil {
-		t.Fatal(err)
-	}
-	env := append(os.Environ(), "PGPASSFILE="+os.DevNull)
-	if output, err := pgTool(t, bin, env, []string{cluster.secret}, "initdb", "-D", data, "-U", user, "--pwfile", pw,
-		"--auth-host=scram-sha-256", "--auth-local=scram-sha-256", "--encoding=UTF8", "--locale=C"); err != nil {
-		t.Fatal("synthetic cluster initialization failed", err, output)
-	}
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	cluster.port = listener.Addr().(*net.TCPAddr).Port
-	listener.Close()
-	file, err := os.OpenFile(filepath.Join(data, "postgresql.conf"), os.O_APPEND|os.O_WRONLY, 0600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, writeErr := fmt.Fprintf(file, "\nlisten_addresses='127.0.0.1'\nport=%d\nmax_connections=12\nunix_socket_directories=''\n", cluster.port)
-	if err := errors.Join(writeErr, file.Close()); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if output, err := pgTool(t, bin, env, nil, "pg_ctl", "-D", data, "-m", "immediate", "-w", "stop"); err != nil {
-			t.Error("synthetic cluster stop failed", err, output)
-		}
-	})
-	if output, err := pgTool(t, bin, env, nil, "pg_ctl", "-D", data, "-l", filepath.Join(root, "postgres.log"), "-w", "start"); err != nil {
-		t.Fatal("synthetic cluster start failed", err, output)
-	}
-	return cluster
-}
-
 type roleShape struct {
 	Super, Inherit, CreateRole, CreateDB, Login, Replication, BypassRLS bool
 	ConnLimit                                                           int
@@ -363,21 +279,17 @@ func fileSHA256(t *testing.T, path string) string {
 // The documented PG17 globals procedure onto a cluster whose bootstrap
 // superuser differs from the one that granted the archived memberships.
 func TestPostgresGlobalsRestoreDifferentBootstrap(t *testing.T) {
-	bin := os.Getenv("PHALANX_PG_BIN")
-	if bin == "" || (os.Getenv("PHALANX_TEST_POSTGRES_DSN") == "" &&
-		os.Getenv("PHALANX_REQUIRE_POSTGRES_TESTS") != "1") {
-		if os.Getenv("PHALANX_REQUIRE_POSTGRES_TESTS") == "1" {
-			t.Fatal("explicit disposable PostgreSQL tools required")
-		}
-		t.Skip("owned PostgreSQL acceptance cluster not selected")
-	}
+	bin := pgtest.RequireOwnedCluster(t)
 	ctx := context.Background()
-	origin := startOwnedCluster(t, bin, "synth_origin_boot")
-	destination := startOwnedCluster(t, bin, "synth_restore_boot")
+	const originUser, destinationUser = "synth_origin_boot", "synth_restore_boot"
+	origin := pgtest.StartCluster(t, bin, originUser, 12, "", nil)
+	destination := pgtest.StartCluster(t, bin, destinationUser, 12, "", nil)
+	sourceDSN := origin.URL(originUser, origin.Password).String()
+	targetDSN := destination.URL(destinationUser, destination.Password).String()
 	roles := []string{"synth_owner", "synth_backup"}
 	passwords := map[string]string{"synth_owner": randomSecret(t), "synth_backup": randomSecret(t)}
-	redact := []string{origin.secret, destination.secret, passwords["synth_owner"], passwords["synth_backup"]}
-	source, err := postgres.OpenAdmin(ctx, origin.dsn(origin.user, origin.secret))
+	redact := []string{origin.Password, destination.Password, passwords["synth_owner"], passwords["synth_backup"]}
+	source, err := postgres.OpenAdmin(ctx, sourceDSN)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,11 +300,11 @@ func TestPostgresGlobalsRestoreDifferentBootstrap(t *testing.T) {
 	wantShapes, wantMembers := roleEvidence(t, source, roles)
 
 	artifact := filepath.Join(t.TempDir(), "globals.sql")
-	sourceEnv, err := toolEnvironment(origin.dsn(origin.user, origin.secret))
+	sourceEnv, err := toolEnvironment(sourceDSN)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if output, err := pgTool(t, bin, sourceEnv, redact, "pg_dumpall", "--globals-only", "--file="+artifact); err != nil {
+	if output, err := pgtest.Tool(t, bin, sourceEnv, redact, "pg_dumpall", "--globals-only", "--file="+artifact); err != nil {
 		t.Fatal("synthetic globals backup failed", err, output)
 	}
 	if err := os.Chmod(artifact, 0400); err != nil {
@@ -413,21 +325,21 @@ func TestPostgresGlobalsRestoreDifferentBootstrap(t *testing.T) {
 		t.Fatal("pg_dumpall globals did not carry the origin grantor/bootstrap entries this procedure addresses")
 	}
 
-	destinationEnv, err := toolEnvironment(destination.dsn(destination.user, destination.secret))
+	destinationEnv, err := toolEnvironment(targetDSN)
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err := pgTool(t, bin, destinationEnv, redact, "psql", "-X", "-v", "ON_ERROR_STOP=1", "--single-transaction", "--file="+artifact)
+	output, err := pgtest.Tool(t, bin, destinationEnv, redact, "psql", "-X", "-v", "ON_ERROR_STOP=1", "--single-transaction", "--file="+artifact)
 	if err == nil || !strings.Contains(output, "ADMIN option on role \"pg_read_all_data\"") {
 		t.Fatal("verbatim replay onto a different bootstrap did not fail at the archived grantor", err, output)
 	}
-	target, err := postgres.OpenAdmin(ctx, destination.dsn(destination.user, destination.secret))
+	target, err := postgres.OpenAdmin(ctx, targetDSN)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer target.Close()
 	var leftovers int
-	if err := target.QueryRow("SELECT count(*) FROM pg_roles WHERE rolname LIKE 'synth\\_%' AND rolname<>$1", destination.user).Scan(&leftovers); err != nil || leftovers != 0 {
+	if err := target.QueryRow("SELECT count(*) FROM pg_roles WHERE rolname LIKE 'synth\\_%' AND rolname<>$1", destinationUser).Scan(&leftovers); err != nil || leftovers != 0 {
 		t.Fatal("failed verbatim replay was not rolled back", err, leftovers)
 	}
 
@@ -454,7 +366,7 @@ func TestPostgresGlobalsRestoreDifferentBootstrap(t *testing.T) {
 	if err := os.WriteFile(reviewed, []byte(strings.Join(adapted, "\n")+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if output, err := pgTool(t, bin, destinationEnv, redact, "psql", "-X", "-v", "ON_ERROR_STOP=1", "--single-transaction", "--file="+reviewed); err != nil {
+	if output, err := pgtest.Tool(t, bin, destinationEnv, redact, "psql", "-X", "-v", "ON_ERROR_STOP=1", "--single-transaction", "--file="+reviewed); err != nil {
 		t.Fatal("reviewed role restore failed", err, output)
 	}
 
@@ -462,18 +374,18 @@ func TestPostgresGlobalsRestoreDifferentBootstrap(t *testing.T) {
 	if !reflect.DeepEqual(wantShapes, gotShapes) {
 		t.Fatal("restored role attributes differ from the archived roles")
 	}
-	if len(wantMembers) != 1 || len(gotMembers) != 1 || wantMembers[0].Grantor != origin.user || gotMembers[0].Grantor != destination.user {
+	if len(wantMembers) != 1 || len(gotMembers) != 1 || wantMembers[0].Grantor != originUser || gotMembers[0].Grantor != destinationUser {
 		t.Fatal("unexpected membership grantors", wantMembers, gotMembers)
 	}
-	wantMembers[0].Grantor = destination.user // the only intentional adaptation
+	wantMembers[0].Grantor = destinationUser // the only intentional adaptation
 	if !reflect.DeepEqual(wantMembers, gotMembers) {
 		t.Fatal("restored membership options differ", wantMembers, gotMembers)
 	}
 	var originBootstrap bool
-	if err := target.QueryRow("SELECT EXISTS (SELECT FROM pg_roles WHERE rolname=$1)", origin.user).Scan(&originBootstrap); err != nil || originBootstrap {
+	if err := target.QueryRow("SELECT EXISTS (SELECT FROM pg_roles WHERE rolname=$1)", originUser).Scan(&originBootstrap); err != nil || originBootstrap {
 		t.Fatal("procedure recreated the origin bootstrap superuser", err)
 	}
-	restored, err := postgres.OpenAdmin(ctx, destination.dsn("synth_backup", passwords["synth_backup"]))
+	restored, err := postgres.OpenAdmin(ctx, destination.URL("synth_backup", passwords["synth_backup"]).String())
 	if err != nil {
 		t.Fatal("restored role cannot log in with its archived password verifier", err)
 	}
