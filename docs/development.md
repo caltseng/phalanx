@@ -89,24 +89,30 @@ startup never replays schema history or rewrites records.
 
 Schema27 adds `dispatch_pauses` for [scoped dispatch pauses](api.md#direct-writers-and-dispatch).
 `phalanx-server upgrade` converts an existing schema26 store offline, under the service
-lock and in one transaction, by applying the reviewed `upgrade27.sql`; it leaves a current
-store unchanged and refuses any other version or a non-canonical schema26 layout (import
-a retained-26 store into PostgreSQL instead). Take a backup first and follow the
+lock and in one transaction, starting with the reviewed `upgrades/027.sql`; it leaves a current
+store unchanged and refuses unsupported versions and non-canonical historical layouts
+(import a retained-26 store into PostgreSQL instead). Take a backup first and follow the
 [upgrade procedure](deployment.md#standing-authority-for-compatible-upgrades).
-`testdb.Schema26` derives the released schema26 DDL from the current schema, and
+`testdb.SchemaAt(t, 26)` derives the released schema26 DDL from the current schema, and
 `testdb.TestGoldenSchema` pins both digests. PostgreSQL applies the same change as
 migration 006.
 
 Schema28 adds the nullable `dispatch_pauses.resume_at` for
 [provider exhaustion](work-items.md#report-provider-exhaustion) pauses. `upgrade`
-also converts an exactly canonical schema27 store by applying the reviewed `upgrade28.sql`,
+also converts an exactly canonical schema27 store by applying the reviewed `upgrades/028.sql`,
 and converts a schema26 store through both steps in the same transaction.
-`testdb.Schema27` derives the released schema27 DDL, whose digest `TestGoldenSchema` also
+`testdb.SchemaAt(t, 27)` derives the released schema27 DDL, whose digest `TestGoldenSchema` also
 pins. PostgreSQL applies the column as migration 007.
 
 Schema29 adds `provider_quotas` and `quota_settings` for
 [provider quota monitoring](usage.md#provider-quota-monitoring). `upgrade` also converts an
-exactly canonical schema28 store by applying the reviewed `upgrade29.sql`, and older
-canonical stores through each step in the same transaction. `testdb.Schema28` derives the
+exactly canonical schema28 store by applying the reviewed `upgrades/029.sql`, and older
+canonical stores through each step in the same transaction. `testdb.SchemaAt(t, 28)` derives the
 released schema28 DDL, whose digest `TestGoldenSchema` also pins. PostgreSQL applies the
 tables as migration 008; reapply the runtime role's table grants after migrating.
+
+For the next additive version, update SQLite's `schema.sql` and its `user_version`,
+add `upgrades/NNN.sql` (named for the destination version), and append the canonical
+DDL identity to `schemaIdentities`. Add the matching PostgreSQL migration. The importer
+uses the exact source identity to admit the store, then reads its logical table inventory
+from the SQLite catalog.

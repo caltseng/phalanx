@@ -3,6 +3,7 @@ package testdb
 
 import (
 	"database/sql"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,75 +11,37 @@ import (
 	"github.com/caltseng/phalanx/server/internal/sqlite"
 )
 
-// Schema returns the canonical current DDL so tests can derive exact
-// historical variants from it.
-func Schema() string {
-	return sqlite.Schema()
-}
-
-// Schema29 derives the released canonical schema29 DDL by removing exactly the
-// statements the schema 30 upgrade adds.
-func Schema29(t testing.TB) string {
+// SchemaAt derives canonical historical DDL by reversing additive upgrades.
+func SchemaAt(t testing.TB, version int) string {
 	t.Helper()
-	ddl := strings.Replace(sqlite.Schema(), "PRAGMA user_version=30;", "PRAGMA user_version=29;", 1)
-	for _, statement := range strings.SplitAfter(sqlite.Upgrade30(), ";\n") {
-		statement = strings.TrimSpace(statement)
-		if statement == "" || strings.HasPrefix(statement, "PRAGMA") {
-			continue
-		}
-		if strings.Count(ddl, statement+"\n\n") != 1 {
-			t.Fatalf("current schema does not contain upgrade statement exactly once: %q", statement)
-		}
-		ddl = strings.Replace(ddl, statement+"\n\n", "", 1)
+	if version < sqlite.OldestUpgradableVersion || version > sqlite.SchemaVersion {
+		t.Fatalf("unsupported SQLite fixture version %d", version)
 	}
-	return ddl
-}
-
-// Schema28 derives the released canonical schema28 DDL by removing exactly the
-// statements the schema 29 upgrade adds.
-func Schema28(t testing.TB) string {
-	t.Helper()
-	ddl := strings.Replace(Schema29(t), "PRAGMA user_version=29;", "PRAGMA user_version=28;", 1)
-	for _, statement := range strings.SplitAfter(sqlite.Upgrade29(), ";\n") {
-		statement = strings.TrimSpace(statement)
-		if statement == "" || strings.HasPrefix(statement, "PRAGMA") {
-			continue
+	ddl := sqlite.Schema()
+	replace := func(old, new string) {
+		if strings.Count(ddl, old) != 1 {
+			t.Fatalf("schema does not contain upgrade fragment exactly once: %q", old)
 		}
-		if strings.Count(ddl, statement+"\n\n") != 1 {
-			t.Fatalf("current schema does not contain upgrade statement exactly once: %q", statement)
-		}
-		ddl = strings.Replace(ddl, statement+"\n\n", "", 1)
+		ddl = strings.Replace(ddl, old, new, 1)
 	}
-	return ddl
-}
-
-// Schema27 derives the released canonical schema27 DDL by removing exactly the
-// column the schema 28 upgrade adds, as SQLite records it in the table DDL.
-func Schema27(t testing.TB) string {
-	t.Helper()
-	const added, version = "        paused_at TEXT NOT NULL, resume_at TEXT,\n", "PRAGMA user_version=28;"
-	ddl := Schema28(t)
-	if strings.Count(ddl, added) != 1 || strings.Count(ddl, version) != 1 {
-		t.Fatal("current schema does not contain the schema 28 change exactly once")
-	}
-	ddl = strings.Replace(ddl, added, "        paused_at TEXT NOT NULL,\n", 1)
-	return strings.Replace(ddl, version, "PRAGMA user_version=27;", 1)
-}
-
-// Schema26 derives the previous canonical schema26 DDL by removing exactly the
-// statements the schema 27 upgrade adds.
-func Schema26(t testing.TB) string {
-	t.Helper()
-	ddl := strings.Replace(Schema27(t), "PRAGMA user_version=27;", "PRAGMA user_version=26;", 1)
-	for _, statement := range strings.SplitAfter(sqlite.Upgrade27(), ";\n") {
-		statement = strings.TrimSpace(statement)
-		if statement == "" || strings.HasPrefix(statement, "PRAGMA") {
-			continue
+	for from := sqlite.SchemaVersion - 1; from >= version; from-- {
+		upgrade, err := sqlite.UpgradeSQL(from)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if strings.Count(ddl, statement+"\n\n") != 1 {
-			t.Fatalf("current schema does not contain upgrade statement exactly once: %q", statement)
+		for _, statement := range strings.SplitAfter(upgrade, ";\n") {
+			statement = strings.TrimSpace(statement)
+			switch statement {
+			case "":
+			case fmt.Sprintf("PRAGMA user_version=%d;", from+1):
+				replace(statement, fmt.Sprintf("PRAGMA user_version=%d;", from))
+			case "ALTER TABLE dispatch_pauses ADD COLUMN resume_at TEXT;":
+				// SQLite folds the added column into the original CREATE TABLE.
+				replace("        paused_at TEXT NOT NULL, resume_at TEXT,\n", "        paused_at TEXT NOT NULL,\n")
+			default:
+				replace(statement+"\n\n", "")
+			}
 		}
-		ddl = strings.Replace(ddl, statement+"\n\n", "", 1)
 	}
 	return ddl
 }
