@@ -166,7 +166,10 @@ delivery remains disabled in this phase. Sample native
 
 The `shift wake` result reports the mode, whether a full reconciliation is required, pending
 revision/digest, `briefing_bytes`, `status_snapshot_bytes`, `change_count` and `unchanged`.
-These are canonical serialized data sizes/counts, not token or context measurements. Outside
+The server computes the snapshot digest and decides whether to replay a pending briefing.
+Upgrade the CLI and server together: briefing preparation no longer accepts a client digest,
+but acknowledgement still uses the digest returned by the server.
+Size fields measure compact JSON, not token or context usage. Outside
 canary, the result stays full-reconciliation and preserves existing full status/repository
 checks. A bounded `--canary` response includes `audit_status` so its change-only payload can be
 compared with the same wake's complete observation.

@@ -87,9 +87,6 @@ func (a *App) PrepareCaptainBriefing(ctx context.Context, id string, request con
 			return &BadRequest{"Invalid briefing cursor"}
 		}
 		digest := contract.Digest(request.SnapshotJSON)
-		if digest != request.SnapshotDigest {
-			return &BadRequest{"Briefing snapshot digest does not match its content"}
-		}
 		row, err := briefingRow(tx, id)
 		if err != nil {
 			return err
@@ -102,7 +99,8 @@ func (a *App) PrepareCaptainBriefing(ctx context.Context, id string, request con
 			row.PendingDigest != nil && row.PendingSnapshotJSON != nil &&
 			*row.PendingAuthority == request.AuthorityRevision && *row.PendingDigest == digest &&
 			*row.PendingSnapshotJSON == request.SnapshotJSON
-		if samePending && (!request.FullReconciliation || row.PendingFull) {
+		// A canary may fall back to full reconciliation only if its observation changed.
+		if samePending && (!request.FullReconciliation || row.PendingFull || request.ReconcilePending) {
 			result = map[string]any{"status": "pending", "briefing": json.RawMessage(*row.PendingPayloadJSON),
 				"replayed": true}
 			return nil
