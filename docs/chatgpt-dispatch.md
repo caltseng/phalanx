@@ -102,10 +102,11 @@ are checked first and behave as before; other routes never contact Google and an
   with the `resource_metadata` challenge above); an account that is not allowed gets 403
   `Account not authorized`; a Google outage gets 503 `Token verification unavailable` with
   `Retry-After` and is not cached.
-- A tool call re-sends the caller's own token to its route, so the route repeats the same
-  check (normally a cache hit). Tool arguments only fill that route's path, query and body;
-  an identifier that would reach another route is refused. A failed route answers the tool
-  call with `isError` and its HTTP status and body.
+- A tool call re-sends the caller's own token to its route. For verified Google intake
+  callers, the route rechecks Google authorization (normally a cache hit) without repeating
+  the writer lookup already performed by `/mcp`. Tool arguments only fill that route's
+  path, query and body; an identifier that would reach another route is refused. A failed
+  route answers the tool call with `isError` and its HTTP status and body.
 - The history records `actor` as `google:<email>` on intake and replies. Replies answer
   as the owner; `answered_by: captain` gets 403.
 - A Google-token reply without `Idempotency-Key` uses a key derived from the account, route
