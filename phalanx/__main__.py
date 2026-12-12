@@ -1,24 +1,41 @@
 import argparse
+from importlib import import_module
 import os
 from pathlib import Path
 from urllib.parse import urlencode
 
 from .api_client import APIClient, quote_segment
-from .deployment import add_deploy_command, run_deploy
-from .github import GitHubError
-from .issue_intake import ingest_issue
+from .cli_errors import GitHubError, ReconcilerError, WorkspaceError
 from .json_utils import print_json
-from .muster import add_muster_command, run_muster
-from .reconciler import ReconcilerError, add_reconcile_command, run_reconcile
-from .shift import add_shift_command, run_shift
-from .workspaces import WorkspaceError
-from .work_cli import add_work_command, run_work
 
 
 TARGET_HELP = ("checked_in (default) merges the PR once GitHub's required reviews and checks pass, "
                "ready_for_check_in stops at the ready PR; "
                "report delivers a Markdown report")
 TARGETS = ("report", "ready_for_check_in", "checked_in")
+DEFERRED_COMMANDS = (
+    ("work", "work_cli", "a registered worker session's commands (writer token)"),
+    ("reconcile", "reconciler", "observe GitHub and git for open items, run pre-PR checks, and notify on flags"),
+    ("shift", "shift", "a Captain's commands on the direct path (runner token)"),
+    ("muster", "muster", "inspect an existing direct muster (never initializes state)"),
+    ("deploy", "deployment", "explicit setup and foreground service entrypoints"),
+)
+
+
+class CommandParser(argparse.ArgumentParser):
+    def __init__(self, *args, deferred=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.deferred = deferred
+
+    def parse_known_args(self, args=None, namespace=None):
+        # argparse calls this only for the selected subparser, including its --help.
+        if self.deferred is not None:
+            command, module_name = self.deferred
+            module = import_module(f".{module_name}", __package__)
+            getattr(module, f"configure_{command}_parser")(self)
+            self.set_defaults(handler=getattr(module, f"run_{command}"))
+            self.deferred = None
+        return super().parse_known_args(args, namespace)
 
 
 def prerequisite(value):
@@ -32,7 +49,7 @@ def prerequisite(value):
 def build_parser():
     parser = argparse.ArgumentParser(prog="python -m phalanx")
     parser.add_argument("--api-url", default=os.environ.get("PHALANX_API_URL", "http://127.0.0.1:8000"))
-    commands = parser.add_subparsers(dest="command", required=True)
+    commands = parser.add_subparsers(dest="command", required=True, parser_class=CommandParser)
     register = commands.add_parser("register", help="register an expected repository remote")
     register.add_argument("repository")
     register.add_argument("remote")
@@ -103,11 +120,8 @@ def build_parser():
         "quota-threshold", help="pause a Captain scope when reported remaining quota falls to PERCENT; 0 turns it off")
     threshold.add_argument("percent", type=int, choices=range(100), metavar="PERCENT",
                            help="remaining-quota percentage from 1 to 99, or 0 to disable (the default)")
-    add_work_command(commands)
-    add_reconcile_command(commands)
-    add_shift_command(commands)
-    add_muster_command(commands)
-    add_deploy_command(commands)
+    for command, module, help_text in DEFERRED_COMMANDS:
+        commands.add_parser(command, help=help_text, deferred=(command, module))
     return parser
 
 
@@ -163,6 +177,7 @@ def _run_owner(args):
             body["label"] = args.label
         return api("/v1/items", key=args.key, body=body)
     if args.command == "ingest-issue":
+        from .issue_intake import ingest_issue
         return ingest_issue(api, args.repository, args.number, args.target,
                             key=args.key, publication_mode=args.publication_mode)
     if args.command == "inbox":
@@ -188,13 +203,13 @@ def _run_owner(args):
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
-    handlers = {
-        "deploy": run_deploy, "onboard": _run_onboard,
-        "work": run_work, "reconcile": run_reconcile, "shift": run_shift, "muster": run_muster,
-        **dict.fromkeys(OWNER_COMMANDS, _run_owner),
-    }
     try:
-        result = handlers[args.command](args)
+        if args.command in OWNER_COMMANDS:
+            result = _run_owner(args)
+        elif args.command == "onboard":
+            result = _run_onboard(args)
+        else:
+            result = args.handler(args)
         if args.command in {"deploy", "reconcile"}:
             if result:
                 parser.exit(result if args.command == "deploy" else 1)

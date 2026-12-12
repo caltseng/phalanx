@@ -18,6 +18,7 @@ import time
 from urllib.parse import urlencode
 
 from .api_client import APIClient, APIError, quote_segment
+from .cli_errors import ReconcilerError
 from .file_lock import try_file_lock
 from .git import run_git
 from .github import DEPLOYMENT_WINDOW, GitHubClient, GitHubError, github_repository, merge_method
@@ -37,10 +38,6 @@ HEARTBEAT_SECONDS = 60
 BACKOFF_SECONDS = 60
 MAX_REASON = 4000
 _HIDDEN = {"PHALANX_RUNNER_TOKEN", "PHALANX_OWNER_TOKEN", "PHALANX_GITHUB_TOKEN"}
-
-
-class ReconcilerError(RuntimeError):
-    pass
 
 
 git = partial(run_git, error=ReconcilerError)
@@ -391,9 +388,7 @@ def command_notifier(argv):
     return notify
 
 
-def add_reconcile_command(commands):
-    parser = commands.add_parser(
-        "reconcile", help="observe GitHub and git for open items, run pre-PR checks, and notify on flags")
+def configure_reconcile_parser(parser):
     parser.add_argument("--config", type=Path, help="reconciler configuration JSON (otherwise discover muster)")
     parser.add_argument("--state", type=Path, help="scratch directory outside every checkout")
     parser.add_argument("--home", help="existing muster directory (otherwise PHALANX_HOME or user locator)")

@@ -218,8 +218,7 @@ def run_service(config_path, config, env, service, *, once=False, go_binary=None
         return subprocess.call(command, env=env)
 
 
-def add_deploy_command(commands):
-    parser = commands.add_parser("deploy", help="explicit setup and foreground service entrypoints")
+def configure_deploy_parser(parser):
     actions = parser.add_subparsers(dest="deploy_command", required=True)
     init = actions.add_parser("init", help="create templates only; never overwrite an existing home")
     init.add_argument("--home", type=Path, help="new absolute directory (default: ~/.phalanx_muster)")

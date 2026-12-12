@@ -10,6 +10,11 @@ import re
 import subprocess
 import zipfile
 
+if __package__:
+    from .server_source import SQLITE_SCHEMA, go_version, read_source, sqlite_version
+else:
+    from server_source import SQLITE_SCHEMA, go_version, read_source, sqlite_version
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -25,7 +30,6 @@ def package(binary, output):
         env={key: value for key, value in os.environ.items() if not key.startswith("PHALANX_")}))
     revision = identity["revision"]
     if (not isinstance(revision, str) or not re.fullmatch("[0-9a-f]{40}", revision)
-            or identity["go"] != "go1.27.4" or identity["schema"] != 30
             or identity["application_id"] != 0x50484C58
             or identity["os"] not in ("windows", "linux", "darwin")):
         raise ValueError("Binary needs a pinned supported build identity")
@@ -33,6 +37,9 @@ def package(binary, output):
         ["git", "rev-parse", revision + "^{commit}"], cwd=ROOT, timeout=10).decode().strip()
     if actual != revision:
         raise ValueError("Binary revision is not a local immutable commit")
+    if (identity["go"] != go_version(read_source(ROOT, revision, "server/go.mod"))
+            or identity["schema"] != sqlite_version(read_source(ROOT, revision, SQLITE_SCHEMA))):
+        raise ValueError("Binary Go or schema version does not match its source revision")
     subprocess.run(["git", "diff", "--exit-code", revision, "--", "server",
                     "phalanx/deployment.py", "requirements.lock"],
                    cwd=ROOT, check=True, timeout=10,

@@ -84,8 +84,9 @@ scripts\server_package.py --binary <outside-checkout>\phalanx-server.exe --outpu
 scripts\server_release.py --package <package.zip> --output <new-outside-checkout-evidence-directory>
 ```
 
-Packaging requires an immutable revision, a supported build identity and unchanged
-release sources; the ZIP holds the binary, assets, modules, client/admin lockfile and
+Packaging requires an immutable revision and unchanged release sources. The binary's
+Go version and SQLite schema version must match `go.mod` and `internal/sqlite/schema.sql`
+at that revision. The ZIP holds the binary, assets, modules, client/admin lockfile and
 checksums, never databases, configuration or credentials. `scripts/server_release.py` verifies the
 package and runs the Go-backed regressions against the extracted binary. On POSIX,
 omit `.exe` and use native separators.
