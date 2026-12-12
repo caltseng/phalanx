@@ -51,7 +51,7 @@ reconciler does not launch sessions, write GitHub or merge PRs.
 | Execution host | Mapped checkouts, isolated item worktrees, Git credentials, prepared checks environments, scoped credential files and artifacts | [workspaces](../phalanx/workspaces.py), [configuration](configuration.md) |
 | Reconciler | Read provider facts independently, post timestamped observations, run trusted local checks serially and notify on owner-needed flags | [reconciler](../phalanx/reconciler.py), [validation policy](validation-policy.md) |
 | Observed usage | Optional allowlisted native writer measurements, separate from lifecycle state | [contract](usage.md), [native projection](../server/internal/application/usage.go) |
-| Provider quota | Captain-reported quota from verified provider sources per runtime/account, with an optional owner threshold that applies scoped pauses | [contract](usage.md#provider-quota-monitoring), [collectors](../phalanx/quota.py), [native projection](../server/internal/application/quota.go) |
+| Provider quota | Captain-reported quota from verified provider sources per runtime/account, with an optional owner threshold that applies scoped pauses | [contract](work-items.md#provider-quota-monitoring), [collectors](../phalanx/quota.py), [native projection](../server/internal/application/quota.go) |
 | Periodic issue scouting | Owner settings, cursor and fenced page claims on the server; the local credential verifies the configured identity; ordinary intake owns admitted work | [native server](../server/internal/application/scout.go), [wake client](../phalanx/issue_scout_client.py), [activation](direct-path.md#periodic-github-issue-scouting) |
 
 Execution clients never open the queue database; SQLite `phalanx-server initialize`, `backup` and

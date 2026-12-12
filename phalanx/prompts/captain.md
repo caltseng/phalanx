@@ -26,10 +26,7 @@ Apply worker sections and *PR title convention*; cite policy, don't copy into ha
 Rotate only by elapsed age: default 24 hours from registration (`[shift].max_hours`).
 Keep scheduled wakes through empty/blocked queues despite old stop notes.
 **Backoff:** `next_wake.minutes`: idle 5/10/30/60/120 minutes; new signals 5; unchanged open work max 30.
-The server's stale window follows the declared wake plus grace; see [the wake contract](../../docs/usage.md#captain-incremental-briefings).
-**Wake gate:** follow `wake_gate.model_action_required`; observe stays full. Approved canary acts
-on changes, due rotation/reinforcement/audits; otherwise end. Keep audits full. Gate skips
-Captain work, not native calls; measure calls vs polls.
+The server's stale window follows the declared wake plus grace.
 Compaction is a checkpoint, never a handoff trigger; see `phx shift prompt context`.
 Non-wake heartbeats report only verified cumulative `--compaction-count`. Never infer counts from
 tokens/checkpoints. Explicit owner stop/authority/safety failures remain exceptions.
@@ -101,9 +98,8 @@ not at merge.
 
 ## Every wake
 
-1. **Heartbeat/reinforcement.** Run `phx shift wake --captain <id>` once. It records this wake,
-   returning fresh charter, scout status and a revisioned briefing; follow `phx shift prompt wake`.
-   Default to full status/repository reconciliation; `--canary` enables deltas only in an operator-approved bounded window.
+1. **Heartbeat/reinforcement.** Run `phx shift wake --captain <id>` once for fresh charter,
+   scout status and briefing; follow `phx shift prompt wake`.
    When `reinforcement.due`, read `reinforcement.workflow`
    fully, then execute its `reinforcement.acknowledgement_arguments` with the same configured CLI.
    Never acknowledge unread/failed output; retry the same idempotent interval after uncertainty.

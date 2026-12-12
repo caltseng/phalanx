@@ -374,6 +374,13 @@ class CharterTest(unittest.TestCase):
                 self.assertIn("phalanx/prompts/worker.md", reference)
                 self.assertNotIn("test-set identity", reference)
 
+    def test_wake_prompt_cli_explains_compaction_and_briefing_acknowledgement(self):
+        result = run_cli(["shift", "prompt", "wake"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("`phx shift prompt context`, then `phx shift prompt captain`", result.stdout)
+        self.assertIn("After reconciliation, run the returned `briefing.acknowledgement_arguments`", result.stdout)
+        self.assertIn("`phx shift briefing-ack`", result.stdout)
+
     def test_prompt_budgets_and_long_lines_do_not_regress(self):
         root = Path(__file__).resolve().parents[1]
         prompts = root / "phalanx" / "prompts"
@@ -403,7 +410,7 @@ class CharterTest(unittest.TestCase):
         for name, limit in (("writer-operations.md", 2300), ("deployment.md", 1200),
                             ("recovery.md", 900), ("direct-path.md", 4000), ("api.md", 1800),
                             ("architecture.md", 1500), ("configuration.md", 1400),
-                            ("validation-policy.md", 300)):
+                            ("validation-policy.md", 300), ("usage.md", 750)):
             with self.subTest(document=name):
                 text = (root / "docs" / name).read_text(encoding="utf-8")
                 self.assertLessEqual(len(text.split()), limit)

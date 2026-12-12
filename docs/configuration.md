@@ -148,6 +148,4 @@ scheduler, not a CLI process.
 
 The shift repository mapping may additionally specify `checks_environment`, the exact prepared
 interpreter or command prefix included in writer kickoffs. It is not a runner validation-policy
-command and need not be Python. The [prepared checks environment guide](direct-path.md#prepared-checks-environments)
-documents the tracked npm wrapper, lockfile-staleness check and worktree `node_modules`
-junction. Only the operator provisions dependencies; writers never install them.
+command and need not be Python. See [npm launch provisioning](npm-provisioning.md).

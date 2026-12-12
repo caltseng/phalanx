@@ -96,7 +96,43 @@ Proactive quota pauses are off by default. The owner can set a remaining-quota t
 python -m phalanx dispatch quota-threshold 10
 ```
 
-The CLI sends `quota_pause_percent` to `PUT /v1/dispatch/settings`. When a Captain reports a fresh [provider quota observation](usage.md#provider-quota-monitoring) for its scope with any limited bucket at or below the threshold, the server pauses that runtime and account with a `Quota: …` reason, unless a pause already covers it. A later fresh observation with every limited bucket above the threshold, or any fresh observation after the threshold is turned off, lifts only a pause quota monitoring applied; an owner pause is never lifted or rewritten. Unavailable observations, buckets without a reported remaining percentage and observations already over 60 minutes old never resume a pause, and only fresh observed buckets apply one. Without a supported quota source, exhaustion is still handled reactively, with a scoped pause once the provider refuses work.
+The CLI sends `quota_pause_percent` to `PUT /v1/dispatch/settings`. When a Captain reports a fresh [provider quota observation](#provider-quota-monitoring) for its scope with any limited bucket at or below the threshold, the server pauses that runtime and account with a `Quota: …` reason, unless a pause already covers it. A later fresh observation with every limited bucket above the threshold, or any fresh observation after the threshold is turned off, lifts only a pause quota monitoring applied; an owner pause is never lifted or rewritten. Unavailable observations, buckets without a reported remaining percentage and observations already over 60 minutes old never resume a pause, and only fresh observed buckets apply one. Without a supported quota source, exhaustion is still handled reactively, with a scoped pause once the provider refuses work.
+
+### Provider quota monitoring
+
+Each Captain can report remaining quota for its own dispatch scope: the `runtime` and
+optional `account` from its shift config. Phalanx records only what a supported provider
+source reports and never estimates quota from tokens, history or billing multipliers.
+
+| Runtime | Supported source | Report with |
+| --- | --- | --- |
+| Codex | App-server [`account/rateLimits/read`](https://developers.openai.com/codex/app-server/) for the account the local Codex CLI is signed into; verified with codex-cli 0.87.0 | `phx shift quota --captain CAPTAIN --codex-app-server` |
+| Copilot SDK or CLI runtime | [`account.getQuota`](https://docs.github.com/en/copilot/how-tos/copilot-sdk/features/usage-and-billing) result, saved as JSON by the runtime agent | `phx shift quota --captain CAPTAIN --copilot-quota FILE` |
+| Copilot App, or any runtime without one | None | `phx shift quota --captain CAPTAIN --unavailable "REASON"` |
+
+The Codex collector starts `codex app-server`, initializes it, calls only
+`account/rateLimits/read` and exits; it starts no thread and reads no history. Each primary
+or secondary window becomes a bucket such as `codex.primary` with its window length and reset
+time, and remaining is exactly `100 - usedPercent`. Credit balances are not monitored. Set the
+Captain's `account` to the account that CLI is signed into; if the Captain's runtime uses a
+different account, report `--unavailable` instead. `--codex-rate-limits FILE` accepts a saved
+`account/rateLimits/read` result. For Copilot, each `quotaSnapshots` entry becomes a bucket
+with its remaining percentage, used and entitled requests and reset date; an entitlement of
+`-1` is unlimited and has no remaining percentage. The Copilot App gives its Captain no
+supported quota tool, so the App reports unavailable rather than attaching to App internals.
+
+`phx shift quota` sends the observation to `PUT /v1/captains/{id}/quota` with the runner
+token. Only an active Captain with a runtime scope can report, and an observation older than
+the stored one is refused. Observed snapshots need one of the two verified sources above with
+its provider and at least one provider-reported bucket; unavailable ones need a reason and no
+buckets. A saved result file is dated by its modification time, so an old file reports stale.
+Report on every wake, including while paused, so a quota pause lifts after the provider resets.
+
+Dispatch settings and muster status list the latest observation per scope as `quotas` and
+`dispatch_quotas`, with `observed_at`, `age_seconds`, `stale` after 60 minutes and any
+`applied_pause`; `shift status` lists `dispatch_quotas`, and the Scribe settings panel shows
+each scope's buckets and observation age. Unavailable scopes are labeled as having no supported
+source.
 
 ## Operator work board
 

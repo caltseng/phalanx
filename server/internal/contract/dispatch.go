@@ -1,18 +1,13 @@
 package contract
 
-import (
-	"encoding/json"
-	"math/big"
-)
-
 type DispatchUpdate struct {
 	Paused             *bool          `json:"paused,omitempty"`
-	MaxWriters         *json.Number   `json:"max_writers,omitempty"`
-	MaxBuildingWriters *json.Number   `json:"max_building_writers,omitempty"`
+	MaxWriters         *int64         `json:"max_writers,omitempty"`
+	MaxBuildingWriters *int64         `json:"max_building_writers,omitempty"`
 	PauseScope         *DispatchScope `json:"pause_scope,omitempty"`
 	ResumeScope        *DispatchScope `json:"resume_scope,omitempty"`
 	// QuotaPausePercent sets the remaining-quota threshold for proactive scoped pauses; 0 disables them.
-	QuotaPausePercent *json.Number `json:"quota_pause_percent,omitempty"`
+	QuotaPausePercent *int64 `json:"quota_pause_percent,omitempty"`
 }
 
 // DispatchScope names one Captain runtime and, optionally, one account of it.
@@ -46,18 +41,21 @@ func (v *validator) dispatchScope(value any, prefix []any, pausing bool) *Dispat
 	return &result
 }
 
-func (v *validator) dispatchLimit(value any, loc []any) *json.Number {
+func (v *validator) dispatchLimit(value any, loc []any) *int64 {
 	number, ok := v.integerType(value, loc)
 	if !ok {
 		return nil
 	}
-	integer, _ := new(big.Int).SetString(string(number), 10)
-	if integer.Sign() <= 0 {
+	if number == "0" || number[0] == '-' {
 		v.issue("Input should be greater than 0", loc)
-	} else if integer.Cmp(big.NewInt(2147483647)) > 0 {
-		v.issue("Input should be less than or equal to 2147483647", loc)
+		return nil
 	}
-	return &number
+	limit, err := number.Int64()
+	if err != nil || limit > 2147483647 {
+		v.issue("Input should be less than or equal to 2147483647", loc)
+		return nil
+	}
+	return &limit
 }
 
 func ValidateDispatchUpdate(value any, keys []string) (DispatchUpdate, []Issue) {
@@ -96,7 +94,7 @@ func ValidateDispatchUpdate(value any, keys []string) (DispatchUpdate, []Issue) 
 			if percent, err := number.Int64(); err != nil || percent < 0 || percent > 99 {
 				v.issue("Input should be an integer from 0 (off) to 99", at)
 			} else {
-				result.QuotaPausePercent = &number
+				result.QuotaPausePercent = &percent
 			}
 		}
 	}
