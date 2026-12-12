@@ -33,6 +33,12 @@ type Handler struct {
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h.serveHTTP(w, r, match)
+}
+
+// Pass the matcher through to MCP so tool calls can re-enter this pipeline without a
+// dependency from the route table's handlers back to the table initializer.
+func (h *Handler) serveHTTP(w http.ResponseWriter, r *http.Request, match routeMatcher) {
 	if !h.admit(w) {
 		return
 	}
@@ -47,7 +53,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Dispatched work survives caller disconnect, including admission.
-	q := &requestState{ctx: context.WithoutCancel(r.Context()), route: route}
+	q := &requestState{ctx: context.WithoutCancel(r.Context()), route: route, match: match}
 	if h.Operations != nil {
 		ctx, cancel := context.WithCancel(q.ctx)
 		stop := context.AfterFunc(h.Operations, cancel)

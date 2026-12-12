@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
@@ -186,16 +187,6 @@ type mcpError struct {
 	Message string `json:"message"`
 }
 
-// serveMCP dispatches tool calls back through the routes table, so it is bound here rather
-// than in the table's initializer, which would be an initialization cycle.
-func init() {
-	for i := range routes {
-		if routes[i].name == "mcp" {
-			routes[i].serve = (*Handler).serveMCP
-		}
-	}
-}
-
 func (h *Handler) serveMCP(w http.ResponseWriter, r *http.Request, q *requestState) {
 	message, ok := q.input.(map[string]any)
 	if !ok {
@@ -251,7 +242,7 @@ func (h *Handler) serveMCP(w http.ResponseWriter, r *http.Request, q *requestSta
 		}
 		result = map[string]any{"tools": tools}
 	case "tools/call":
-		result, failure = h.callMCPTool(r, params)
+		result, failure = h.callMCPTool(r, params, q.match)
 	default:
 		failure = &mcpError{-32601, "Method not found"}
 	}
@@ -265,7 +256,7 @@ func (h *Handler) serveMCP(w http.ResponseWriter, r *http.Request, q *requestSta
 }
 
 // callMCPTool serves a tool call through its intake REST route.
-func (h *Handler) callMCPTool(r *http.Request, params map[string]any) (any, *mcpError) {
+func (h *Handler) callMCPTool(r *http.Request, params map[string]any, match routeMatcher) (any, *mcpError) {
 	name, _ := params["name"].(string)
 	index := slices.IndexFunc(mcpTools, func(tool mcpTool) bool { return tool.name == name })
 	if index < 0 {
@@ -346,15 +337,15 @@ func (h *Handler) callMCPTool(r *http.Request, params map[string]any) (any, *mcp
 	request.URL = &url.URL{Path: path, RawQuery: query.Encode()}
 	request.RequestURI = request.URL.RequestURI()
 	request.Host, request.RemoteAddr, request.TLS, request.Header = r.Host, r.RemoteAddr, r.TLS, header
-	response := &mcpRecorder{header: http.Header{}}
-	h.ServeHTTP(response, request)
-	text := response.body.String()
-	if response.status >= 400 {
-		return mcpText(fmt.Sprintf("HTTP %d: %s", response.status, text), true), nil
+	response := httptest.NewRecorder()
+	h.serveHTTP(response, request, match)
+	text := response.Body.String()
+	if response.Code >= 400 {
+		return mcpText(fmt.Sprintf("HTTP %d: %s", response.Code, text), true), nil
 	}
 	result := mcpText(text, false)
 	var structured any
-	if json.Unmarshal(response.body.Bytes(), &structured) == nil {
+	if json.Unmarshal(response.Body.Bytes(), &structured) == nil {
 		if object, ok := structured.(map[string]any); ok {
 			result["structuredContent"] = object
 		}
@@ -364,26 +355,4 @@ func (h *Handler) callMCPTool(r *http.Request, params map[string]any) (any, *mcp
 
 func mcpText(text string, isError bool) map[string]any {
 	return map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}, "isError": isError}
-}
-
-// mcpRecorder captures a tool call's REST response.
-type mcpRecorder struct {
-	header http.Header
-	status int
-	body   bytes.Buffer
-}
-
-func (m *mcpRecorder) Header() http.Header { return m.header }
-
-func (m *mcpRecorder) WriteHeader(status int) {
-	if m.status == 0 {
-		m.status = status
-	}
-}
-
-func (m *mcpRecorder) Write(data []byte) (int, error) {
-	if m.status == 0 {
-		m.status = 200
-	}
-	return m.body.Write(data)
 }
