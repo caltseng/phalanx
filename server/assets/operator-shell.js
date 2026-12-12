@@ -87,6 +87,8 @@
         stage: row.stage,
         status: row.status,
         createdAt: row.created_at,
+        itemCreatedAt: row.item_created_at,
+        itemActiveStartedAt: row.item_active_started_at,
         activeStartedAt: row.active_started_at,
         stageStartedAt: row.stage_started_at,
         lastAdvancedAt: row.last_advanced_at,

@@ -149,9 +149,17 @@ replacements; reruns start a new clock. Before activation, **queued** age is ela
 execution age. Allocation alone is not proof of native launch.
 
 Closed outcomes are Merged, ready for check-in, draft published, report stored, failed
-or cancelled, with closed age, output and intake-to-close duration on mobile too. Show the
-wanted target only for a shortfall. Only display text maps `checked_in` to Merged;
-API, filter and storage values stay exact.
+or cancelled, with closed age and output on mobile too. For verified merges, foreground
+check-in time from the item's first persisted attempt to GitHub's merge timestamp,
+including rework, waits and reruns. Show initial queue time separately from original
+item enqueue to that same first attempt. Omit timings without valid endpoints; a recorded
+closure is not a substitute for a missing GitHub merge timestamp. Show the wanted target
+only for a shortfall. Only display text maps `checked_in` to Merged; API, filter and
+storage values stay exact.
+
+Operator rows expose original enqueue as `item_created_at`. Closed rows also expose
+`item_active_started_at`: the earliest persisted attempt through that execution, or
+null if unknown. Open age still uses the per-execution `active_started_at`.
 
 ### Item detail
 
