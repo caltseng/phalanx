@@ -67,6 +67,17 @@ launch and delivery evidence: reservation is not runtime proof; a green open PR 
 completion. Investigate unknown blockers, labeled unknown. Reconsider holds whose original
 batch reason no longer applies. Warning changes no title, deadline or authority.
 
+For each `next_wake.overdue_development_investigations` entry, inspect the exact writer and
+timestamped evidence to identify the current blocking step or test and its duration; label
+missing evidence unknown and obtain it. Distinguish a verified healthy wait from a stall.
+Choose an immediate scoped delivery remedy or a specific wait and verification trigger; record
+the evidence, actor, next action and trigger with `shift action`, and follow through on later
+wakes. Busy status, heartbeats, messages or a refreshed hold do not establish resolution.
+When evidence supports a recurring systemic cause, use existing intake for a scoped follow-up;
+do not speculate or block unrelated authorized work. Preserve CI, independent exact-head review,
+trust and privacy safeguards. Advancing out of development ends this development investigation,
+not any outstanding delivery or follow-up obligation.
+
 Use `shift action` and existing question/progress/handoff controls for unresolved blockers: concrete
 reason, responsible actor and resume trigger, next action/pending verification. Repeated failures
 need different evidence-based recovery or actionable questions for missing authority/access,
