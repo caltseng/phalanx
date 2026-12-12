@@ -4,7 +4,6 @@ import argparse
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 
@@ -148,38 +147,26 @@ def configuration(path):
 
 
 def server_backend(config_path, env):
-    """Validate the selected server store without opening it; return (storage, lock, identity).
-
-    SQLite keeps the Go server's `<db>.service.lock`. PostgreSQL takes no file lock in Go,
-    so deployment entrypoints fence one API per deployment.json with its own lock.
-    """
+    """Select the deployment lock; Go validates storage and owns the SQLite lock."""
     storage = env.get("PHALANX_STORAGE") or "sqlite"
-    if storage == "sqlite":
-        if env.get("PHALANX_POSTGRES_DSN") or env.get("PHALANX_PG_MAX_CONNECTIONS"):
-            raise ValueError("PostgreSQL settings conflict with SQLite storage selection")
-        database = env.get("PHALANX_DB", "")
-        if not database or not Path(database).is_absolute():
-            raise ValueError("Server requires an explicit absolute PHALANX_DB")
-        path = Path(database).resolve()
-        return storage, path.with_name(path.name + ".service.lock"), str(path)
-    if storage != "postgres":
-        raise ValueError("PHALANX_STORAGE must be sqlite or postgres")
-    if env.get("PHALANX_DB"):
-        raise ValueError("PHALANX_DB conflicts with PostgreSQL storage selection; unset it")
-    if not env.get("PHALANX_POSTGRES_DSN"):
-        raise ValueError("PostgreSQL storage requires a privately configured PHALANX_POSTGRES_DSN")
-    maximum = env.get("PHALANX_PG_MAX_CONNECTIONS")
-    if maximum is not None and (not re.fullmatch(r"\+?[0-9]+", maximum) or int(maximum) < 1):
-        raise ValueError("PHALANX_PG_MAX_CONNECTIONS must be a positive integer")
+    if storage == "postgres":
+        path = Path(config_path).resolve()
+        return storage, path.with_name(path.name + ".service.lock")
+    return storage, None
+
+
+def require_local_listen_mode(env):
     if env.get("PHALANX_LISTEN_MODE", "local") not in ("", "local"):
         raise ValueError("Deployment-managed servers use local loopback listen mode")
-    path = Path(config_path).resolve()
-    lock = path.with_name(path.name + ".service.lock")
-    return storage, lock, str(lock)
+
+
+def packaged_binary(binary, setting):
+    if binary is None or not Path(binary).is_absolute() or not Path(binary).is_file():
+        raise ValueError(f"Go requires an absolute packaged binary via {setting}")
+    return Path(binary).resolve()
 
 
 def client_environment(env):
-    # PHALANX_STORAGE stays so SQLite-only admin commands refuse a PostgreSQL deployment.
     return {key: value for key, value in env.items()
             if key == "PHALANX_STORAGE" or key not in SERVER_ONLY_SETTINGS}
 
@@ -193,22 +180,22 @@ def run_service(config_path, config, env, service, *, once=False, go_binary=None
         if once:
             command.append("--once")
         return subprocess.call(command, env=client_environment(env))
-    if go_binary is None:
-        go_binary = config["server"].get("go_binary")
-    storage, lock, _ = server_backend(config_path, env)
-    if storage == "sqlite" and not Path(env["PHALANX_DB"]).resolve().is_file():
-        raise ValueError("Recorded database is missing; refuse to create a replacement. "
-                         "For a new install only, run phalanx-server initialize")
-    if go_binary is None or not Path(go_binary).is_absolute() or not Path(go_binary).is_file():
-        raise ValueError("Go requires an absolute packaged --go-binary or server.go_binary")
-    binary = Path(go_binary).resolve()
+    require_local_listen_mode(env)
+    storage, lock = server_backend(config_path, env)
+    if storage == "sqlite":
+        database = Path(env.get("PHALANX_DB", ""))
+        if database.is_absolute() and not database.is_file():
+            raise ValueError("Recorded database is missing; refuse to create a replacement. "
+                             "For a new install only, run phalanx-server initialize")
+    binary = packaged_binary(
+        go_binary if go_binary is not None else config["server"].get("go_binary"),
+        "--go-binary or server.go_binary")
     command = [str(binary), "--host", config["server"]["host"],
                "--port", str(config["server"]["port"]),
                "--assets", str(binary.parent / "assets")]
     from .priority import foreground_priority
 
-    if storage == "sqlite":
-        # The Go child owns the same OS lock; acquiring it here would fence our child.
+    if lock is None:
         foreground_priority()
         return subprocess.call(command, env=env)
     with try_file_lock(lock) as acquired:
@@ -246,15 +233,17 @@ def run_deploy(args):
     path = args.config if args.config is not None else resolve_home(args.home) / "deployment.json"
     config, env = configuration(path)
     if args.deploy_command == "check":
-        storage, _, _ = server_backend(path, env)
-        if storage == "sqlite" and not Path(env["PHALANX_DB"]).is_file():
-            raise ValueError("Recorded absolute PHALANX_DB must exist; check never initializes it")
+        require_local_listen_mode(env)
         for name in ("shift_config", "reconciler_config"):
             if not Path(config[name]).is_file():
                 raise ValueError(f"Missing deployment {name}")
         if not all(env.get(key) for key in
                    ("PHALANX_OWNER_TOKEN", "PHALANX_RUNNER_TOKEN", "PHALANX_GITHUB_TOKEN")):
             raise ValueError("Configure owner, runner and GitHub credentials privately")
+        binary = packaged_binary(config["server"].get("go_binary"), "server.go_binary")
+        result = subprocess.call([str(binary), "--check-storage"], env=env)
+        if result:
+            return result
         print("Deployment paths and credentials present; no services started or state changed.")
         return 0
     if args.deploy_command == "cli":
