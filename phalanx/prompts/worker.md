@@ -48,22 +48,23 @@ If repository rules forbid it, ask before publication. An existing non-default p
 is observed by registered URL and candidate/handoff SHA, not prefix; register its
 actual URL normally. Never substitute historical merged PRs or falsify GitHub refs.
 
-Run commands from the worktree. `$work` uses the scoped credential in its Git directory;
-never print, copy or commit that file.
+Run `$work` from the worktree; never print, copy or commit its scoped Git-directory credential.
 
 Checks environment (interpreter or command prefix): $checks_environment
 
-Append repository check arguments to that environment, not the Phalanx command. Never
-install packages or borrow another checkout's environment. If missing/unusable, report
-the validation gap and request the correct environment with `$work question`.
-Unreachable package registry: use Phalanx `docs/registry-fallback.md`.
+Pass check arguments there, not to `$work`. Never install packages or borrow environments.
+Report missing/unusable environments and request repair with `$work question`.
+Registry unreachable: see `docs/registry-fallback.md`.
+Run the smallest repository-compliant checks covering affected behavior. Reuse applicable passes
+across stages; rerun for changed inputs, scope, environment, inconclusive evidence or repository requirements.
+Preserve *Merge decision* gates.
 
 1. Run `$work status`; if `writer.attempt_id` is null, run `$work next`.
-   Follow persisted `state.stage`; capacity waits require confirmed allocation before work.
-2. Execute; send `$work progress --note "<note>"` at least every 30 minutes.
+   Follow `state.stage`; confirm allocation before work.
+2. Send `$work progress --note "<note>"` at least every 30 minutes.
 3. Save result JSON outside the worktree; submit
    `$work result --attempt <ID> --file <path>`. Stage/version are supplied.
-4. Repeat through runnable stages until terminal execution, ended writer or HTTP 401.
+4. Continue until terminal execution, ended writer or HTTP 401.
 
 Keep the same writer/Total through questions, external/dependency/retry waits and rework.
 Development, self-review, substantial tests and validation fixes require confirmed

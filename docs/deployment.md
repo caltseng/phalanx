@@ -52,13 +52,15 @@ restoring a backup is a destructive owner decision. See
 
 ## Standing authority for compatible upgrades
 
-Authorized service operators may execute routine compatible reviewed/checks-green upgrades
-under standing owner deployment authority. Do not require repeated routine permission or a
-particular Captain/session. This does not let item writers use Captain credentials or stop
-services they do not own. If authority or exact service ownership is unknown, name the
-blocker and responsible operator. Destructive operations, possible data loss, schema
+Standing owner authority lets service operators apply routine compatible reviewed/checks-green
+upgrades without repeat permission or a particular Captain/session. Writers may not use
+Captain credentials or stop services they don't own. If authority, ownership or access is
+unknown, name the blocker and responsible operator. Destructive operations, possible data loss, schema
 downgrades, new services and credential-scope changes require explicit owner decisions.
 Trust/privacy and required review/CI remain hard.
+
+Use supported CLI/API/dashboard controls and configured role credentials for production queue
+operations, not direct SQL or interactive automation logins.
 
 The pipeline above performs routine production upgrades. Schema changes and local
 self-hosted upgrades go through the existing service owner:
