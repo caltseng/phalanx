@@ -28,7 +28,7 @@ from phalanx.transitions import item_branch
 from fixtures import OWNER, RUNNER, WAIT_SECONDS, WriterFixture, digest, git, run_cli
 from postgres_fixture import PostgresFixture
 from postgres_faults import CommitAckProxy
-from test_reconciler import FakeGitHub, pull_request
+from reconciler_fixtures import FakeGitHub, pull_request
 
 
 RACE_LOCK = 0x504709

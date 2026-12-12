@@ -8,7 +8,7 @@ from unittest import mock
 from phalanx import shift
 
 from fixtures import git
-from test_shift import CHARTER, DELEGATION
+from shift_fixtures import CHARTER, DELEGATION
 
 
 class CharterTest(unittest.TestCase):
