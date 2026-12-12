@@ -26,6 +26,7 @@ Apply worker sections and *PR title convention*; cite policy, don't copy into ha
 Rotate only by elapsed age: default 24 hours from registration (`[shift].max_hours`).
 Keep scheduled wakes through empty/blocked queues despite old stop notes.
 **Backoff:** `next_wake.minutes`: idle 5/10/30/60/120 minutes; new signals 5; unchanged open work max 30.
+The server's stale window follows the declared wake plus grace; see [the wake contract](../../docs/usage.md#captain-incremental-briefings).
 **Wake gate:** follow `wake_gate.model_action_required`; observe stays full. Approved canary acts
 on changes, due rotation/reinforcement/audits; otherwise end. Keep audits full. Gate skips
 Captain work, not native calls; measure calls vs polls.

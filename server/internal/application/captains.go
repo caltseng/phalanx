@@ -17,7 +17,6 @@ import (
 const (
 	captainHeartbeatTimeout      = 15 * time.Minute
 	captainWakeGrace             = 10 * time.Minute
-	captainBusyWakeSeconds       = 300
 	captainHandoffGrace          = 30 * time.Minute
 	captainReinforcementInterval = 90 * time.Minute
 	captainHoldDuration          = 30 * time.Minute
@@ -146,7 +145,7 @@ type captainWake struct {
 	NextWakeSeconds int64 `json:"next_wake_seconds"`
 }
 
-// captainTimeout is the staleness window after the current heartbeat. A declared idle
+// captainTimeout is the staleness window after the current heartbeat. A declared next
 // wake extends it to that wake plus grace, never past the two-hour cap plus grace.
 func captainTimeout(row storage.Captain) (time.Duration, error) {
 	if row.WakeJSON == nil {
@@ -335,19 +334,12 @@ func (a *App) CaptainHeartbeat(ctx context.Context, id string, request contract.
 	return result, err
 }
 
-// declareCaptainWake records the idle wake carried by one heartbeat. Captains with open
-// writers or launch intents keep the five-minute cadence, so their window never relaxes.
+// declareCaptainWake records the next wake carried by one heartbeat. Staleness follows
+// this declaration plus grace, so a Captain remains live through its scheduled wake.
 func declareCaptainWake(tx storage.Tx, id, heartbeatAt string, declared json.Number) error {
 	seconds, err := declared.Int64()
 	if err != nil {
 		return err
-	}
-	open, err := tx.CaptainHasOpenWriters(id)
-	if err != nil {
-		return err
-	}
-	if open {
-		seconds = min(seconds, captainBusyWakeSeconds)
 	}
 	key := storage.CaptainWakeKey(id, heartbeatAt)
 	if _, err := tx.Receipt(storage.CaptainWakeScope, key); err == nil {

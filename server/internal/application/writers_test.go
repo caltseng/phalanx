@@ -229,7 +229,7 @@ func TestDeclaredIdleWakeBoundsCaptainLiveness(t *testing.T) {
 		t.Fatal("undeclared Captain did not keep the 15-minute window")
 	}
 
-	// Open writers keep a busy Captain on the five-minute cadence.
+	// A quiet open writer's declared audit wake remains live until its next wake.
 	start = start.Add(time.Hour)
 	now = start
 	beat(nil)
@@ -237,9 +237,15 @@ func TestDeclaredIdleWakeBoundsCaptainLiveness(t *testing.T) {
 		CaptainID: "captain", Runtime: "synthetic-runtime", Nonce: "idle-wake-nonce-01", TokenDigest: contract.Digest("idle-wake")}); err != nil {
 		t.Fatal(err)
 	}
-	if view := beat(&capped); view.NextWakeSeconds == nil || *view.NextWakeSeconds != captainBusyWakeSeconds ||
-		view.StaleAt != timestamp(start.Add(captainHeartbeatTimeout)) {
-		t.Fatal("busy Captain relaxed its liveness", view.NextWakeSeconds, view.StaleAt)
+	quietWake := json.Number("1800")
+	quietLimit := 30*time.Minute + captainWakeGrace
+	if view := beat(&quietWake); view.NextWakeSeconds == nil || *view.NextWakeSeconds != 1800 ||
+		view.StaleAt != timestamp(start.Add(quietLimit)) {
+		t.Fatal("quiet writer wake did not extend Captain liveness", view.NextWakeSeconds, view.StaleAt)
+	}
+	if !routed(start.Add(30*time.Minute)) || !routed(start.Add(quietLimit-time.Microsecond)) ||
+		routed(start.Add(quietLimit)) {
+		t.Fatal("quiet Captain liveness did not track its declared wake")
 	}
 }
 

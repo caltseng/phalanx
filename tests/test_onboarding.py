@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from urllib.error import HTTPError
 from unittest.mock import patch
 
 from phalanx.api_client import APIClient, APIError, NoRedirect
@@ -112,6 +113,40 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual((sent.get_header("Authorization"), sent.get_header("Idempotency-key")),
                          ("Bearer token", "retry"))
         self.assertEqual(call.kwargs["timeout"], 30)
+
+    def test_api_client_retries_only_explicit_store_busy_refusal(self):
+        busy = HTTPError("http://localhost:8000/v1/items", 503, "Busy",
+                         {"Retry-After": "1"},
+                         io.BytesIO(b'{"detail":"SQLite store busy waiting for write admission; '
+                                    b'retry the same request"}'))
+        with patch("phalanx.api_client.build_opener") as opener, \
+                patch("phalanx.api_client.time.sleep") as sleep:
+            opener.return_value.open.side_effect = [busy, io.BytesIO(b'{"ok": true}')]
+            result = APIClient("http://localhost:8000", "token").call(
+                "/v1/items", {"goal": "report"}, method="POST", key="same-request")
+        self.assertEqual(result, {"ok": True})
+        calls = opener.return_value.open.call_args_list
+        self.assertEqual(len(calls), 2)
+        first, second = (call.args[0] for call in calls)
+        self.assertEqual((first.full_url, first.get_method(), first.data),
+                         (second.full_url, second.get_method(), second.data))
+        self.assertEqual(
+            (first.get_header("Authorization"), first.get_header("Content-type"),
+             first.get_header("Idempotency-key")),
+            (second.get_header("Authorization"), second.get_header("Content-type"),
+             second.get_header("Idempotency-key")),
+        )
+        sleep.assert_called_once_with(1)
+
+        with patch("phalanx.api_client.build_opener") as opener, \
+                patch("phalanx.api_client.time.sleep") as sleep:
+            opener.return_value.open.side_effect = HTTPError(
+                "http://localhost:8000/v1/items", 503, "Unavailable",
+                {"Retry-After": "1"}, io.BytesIO(b'{"detail":"upstream unavailable"}'))
+            with self.assertRaises(APIError):
+                APIClient("http://localhost:8000", "token").call("/v1/items")
+        opener.return_value.open.assert_called_once()
+        sleep.assert_not_called()
 
     def test_transport_preserves_unicode_and_reports_invalid_responses(self):
         payload = {"note": "\u6f22\u5b57 \U0001f6e1"}

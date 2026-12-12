@@ -128,7 +128,7 @@ class WakeBackoffTest(unittest.TestCase):
         self.assertEqual(forward["reason"], "new owner questions, new flags")
         self.assertEqual(forward, reversed_order)
 
-    def test_open_work_gets_bounded_audits_and_question_escalation_is_not_passed(self):
+    def test_next_wake_audits_quiet_open_work_and_escalates_questions(self):
         old = (self.NOW - timedelta(hours=1)).isoformat()
         quiet = self.recommend(7200, items=[
             self.item(writer={"state": "busy", "confirmed_at": old, "last_progress_at": old})],

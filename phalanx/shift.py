@@ -145,7 +145,7 @@ def heartbeat(api, charter, captain_id, *, wake=False, state=None, focus=None, s
     """Post a heartbeat with the charter's current revision. Omitted fields keep their last value.
 
     That includes the declared `next_wake_seconds`, which extends the server's staleness window;
-    the server holds a Captain with open writers to five minutes.
+    the server keeps the Captain live through that wake even when writers are open.
     """
     if current is None:
         current = api(f"/v1/captains/{_q(captain_id)}")
