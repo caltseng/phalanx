@@ -13,6 +13,14 @@ See `phx shift context --help` and `phx shift wake --help` for options. In the C
 `/context` and `/compact` are operator actions; verify the checkpoint prompt's readiness
 boundary before compaction.
 
+A routine wake shares one bounded open-work listing and one flag read across scheduling
+and briefing. The briefing refreshes both reads when the heartbeat changes scope or
+liveness, crosses the previous expiry deadline, or may park queued work outside the charter.
+It also refreshes when a non-active Captain wakes or a scout page may have admitted work.
+The briefing uses the scout's latest successful view; a scouting error still
+triggers recovery reads. A listing that exceeds its page limit fails rather than staging a
+briefing from partial work.
+
 Record the session, revisions, runtime, routing, workload, audit policy and sample
 references for matched baseline and canary windows. Measure native context separately
 from payload bytes, and model calls separately from API polls. Expand only on a measured

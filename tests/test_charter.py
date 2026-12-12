@@ -307,14 +307,16 @@ class CharterTest(unittest.TestCase):
         created = datetime(2026, 1, 1, tzinfo=UTC)
         charter = self.charter(CHARTER)
         captain = {"id": "captain", "created_at": created.isoformat(), "wake_count": 1,
+                   "state": "active", "next_wake_seconds": 300,
                    "heartbeat_at": (created + timedelta(hours=24)).isoformat(),
                    "reinforcement": {"due": False}}
-        api = mock.Mock(return_value=captain)
+        api = mock.Mock(side_effect=[captain, {"items": [], "next_cursor": None}, {"flags": []}])
         with (mock.patch.object(shift, "heartbeat", return_value={"captain": captain, "charter": charter}),
+              mock.patch.object(shift, "status", return_value={}),
               mock.patch.object(shift, "next_wake", return_value={
                   "seconds": 300, "step_seconds": 300, "actionable": False,
                   "periodic_audit_due": False, "overdue_development_investigations": []}),
-              mock.patch("phalanx.issue_scout_client.scout", return_value={"state": "disabled"}),
+              mock.patch("phalanx.issue_scout_client.scout_with_queue_effect", return_value=({"state": "disabled"}, False)),
               mock.patch.object(shift, "prepare_briefing", return_value={
                   "unchanged": True, "launch_deficit": 0, "required_fill_action": None})):
             result = shift.wake(api, charter, "captain", config=self.config, canary=True)
@@ -326,15 +328,17 @@ class CharterTest(unittest.TestCase):
         created = datetime.now(UTC) - timedelta(hours=1)
         charter = self.charter(CHARTER)
         captain = {"id": "captain", "created_at": created.isoformat(), "wake_count": 1,
+                   "state": "active", "next_wake_seconds": 300,
                    "heartbeat_at": (created + timedelta(minutes=1)).isoformat(),
                    "reinforcement": {"due": False}}
-        api = mock.Mock(return_value=captain)
+        api = mock.Mock(side_effect=[captain, {"items": [], "next_cursor": None}, {"flags": []}])
         with (mock.patch.object(shift, "heartbeat", return_value={"captain": captain, "charter": charter}),
+              mock.patch.object(shift, "status", return_value={}),
               mock.patch.object(shift, "next_wake", return_value={
                   "seconds": 300, "step_seconds": 300, "actionable": True,
                   "periodic_audit_due": False, "overdue_development_investigations": [],
                   "reason": "owner question escalation due"}),
-              mock.patch("phalanx.issue_scout_client.scout", return_value={"state": "disabled"}),
+              mock.patch("phalanx.issue_scout_client.scout_with_queue_effect", return_value=({"state": "disabled"}, False)),
               mock.patch.object(shift, "prepare_briefing", return_value={
                   "unchanged": True, "launch_deficit": 0, "required_fill_action": None})):
             result = shift.wake(api, charter, "captain", config=self.config, canary=True)
