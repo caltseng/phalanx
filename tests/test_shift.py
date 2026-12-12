@@ -374,12 +374,25 @@ class BriefingObservationTest(unittest.TestCase):
         self.assertEqual(delta["flags"][-1]["id"], ["stalled", "three", "e3", "c"])
         self.assertEqual(len(delta["flags"]), 1)
 
-    def test_digest_encoding_matches_server_ascii_and_exponent_canonicalization(self):
-        self.assertEqual(shift._canonical_json({"text": "雪", "small": 1e-5}),
-                         '{"small":1e-5,"text":"\\u96ea"}')
-
 
 class ShiftTest(ShiftFixture, unittest.TestCase):
+    def test_briefing_digest_matches_shared_golden_snapshot(self):
+        golden = (Path(__file__).resolve().parents[1] / "server" / "internal" / "contract"
+                  / "testdata" / "captain-briefing-snapshot.json").read_bytes().strip()
+        captain = shift.start(self.api, self.charter, "golden-briefing-session")["captain"]["id"]
+        route = f"/v1/captains/{captain}/briefing"
+        expected_digest = hashlib.sha256(golden).hexdigest()
+        body = {
+            "expected_revision": 0, "authority_revision": self.charter["revision"],
+            "snapshot": json.loads(golden), "payload": {}, "full_reconciliation": True,
+        }
+        briefing = self.api(route, method="PUT", body=body)["briefing"]
+        self.assertEqual(briefing["snapshot_digest"], expected_digest)
+        legacy = self.api(route, method="PUT", body={**body, "snapshot_digest": expected_digest})
+        self.assertTrue(legacy["replayed"])
+        with self.assertRaisesRegex(APIError, "Briefing snapshot digest does not match"):
+            self.api(route, method="PUT", body={**body, "snapshot_digest": "0" * 64})
+
     def test_revisioned_briefing_replays_until_ack_and_falls_back_for_gaps_or_authority_changes(self):
         captain = shift.start(self.api, self.charter, "briefing-session", config=self.config)["captain"]["id"]
         first = shift.prepare_briefing(self.api, self.charter, captain)
@@ -438,6 +451,12 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         ack = self.shift_cli("briefing-ack", "--captain", captain, "--revision", str(reconciled["revision"]),
                              "--snapshot-digest", reconciled["snapshot_digest"])
         self.assertEqual(ack.returncode, 0, ack.stderr)
+
+        self.item()
+        incremental = shift.prepare_briefing(self.api, self.charter, captain, canary=True)
+        observe = shift.prepare_briefing(self.api, self.charter, captain)
+        self.assertTrue(observe["full_reconciliation"])
+        self.assertGreater(observe["revision"], incremental["revision"])
 
         path = Path(self.config["charter"])
         path.write_text(path.read_text(encoding="utf-8").replace(
@@ -817,6 +836,24 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         git(checkout, "remote", "set-url", "origin", "https://example.test/wrong")
         with self.assertRaisesRegex(workspaces.WorkspaceError, "does not match"):
             shift.launch(api, self.config, self.charter, captain, self.item()["id"])
+
+    def test_wake_stages_phase_title_and_small_float(self):
+        self.item(goal="phase-02")
+        captain = shift.start(self.api, self.charter, "snapshot-encoding-session",
+                              config=self.config)["captain"]["id"]
+        self.api(f"/v1/captains/{captain}/quota", method="PUT", body={
+            "provider": "github-copilot", "source": "copilot_sdk_account_get_quota",
+            "observed_at": datetime.now(UTC).isoformat(), "status": "observed",
+            "buckets": [{"id": "premium_interactions", "remaining_percent": 1e-05}],
+        })
+        wake = self.shift_cli("wake", "--captain", captain)
+        self.assertEqual(wake.returncode, 0, wake.stderr)
+        briefing = json.loads(wake.stdout)["briefing"]
+        snapshot = shift.acknowledge_briefing(
+            self.api, captain, briefing["revision"], briefing["snapshot_digest"])["acknowledged_snapshot"]
+        self.assertEqual(snapshot["items"][0]["title"], "phase-02")
+        bucket = snapshot["capacity"]["dispatch_quotas"][0]["snapshot"]["buckets"][0]
+        self.assertEqual(bucket["remaining_percent"], 1e-05)
 
     def test_real_open_writer_uses_material_wakes_and_bounded_periodic_audits(self):
         captain = shift.start(self.api, self.charter, "wake-gate-captain", config=self.config)["captain"]

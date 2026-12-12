@@ -335,19 +335,19 @@ def _briefing_snapshot(observed, charter):
     }
 
 
-def _canonical_json(value):
-    encoded = json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    return re.sub(r"e([+-])0+(\d+)", r"e\1\2", encoded)
+def _json_size(value):
+    return len(json.dumps(value, separators=(",", ":"), allow_nan=False))
 
 
 def _entity_changes(previous, current, key):
     old = {key(row): row for row in previous}
     new = {key(row): row for row in current}
     changes = []
-    for identifier in sorted(old.keys() | new.keys(), key=_canonical_json):
+    for identifier in sorted(old.keys() | new.keys(), key=json.dumps):
         if old.get(identifier) == new.get(identifier):
             continue
-        changes.append({"id": list(identifier), "change": "removed" if identifier not in new else
+        changes.append({"id": list(identifier) if isinstance(identifier, tuple) else identifier,
+                        "change": "removed" if identifier not in new else
                         "added" if identifier not in old else "changed",
                         **({"current": new[identifier]} if identifier in new else {})})
     return changes
@@ -362,20 +362,17 @@ def _briefing_delta(previous, current, expected_revision):
         return None, "acknowledged cursor is incomplete; full reconciliation required"
     if previous["repositories"] != current["repositories"]:
         return None, "authority repository scope changed"
-    old_items = {item["execution_id"]: item for item in previous.get("items", [])}
-    new_items = {item["execution_id"]: item for item in current["items"]}
-    changes = []
-    for execution_id in sorted(old_items.keys() | new_items.keys()):
-        old, new = old_items.get(execution_id), new_items.get(execution_id)
-        if old == new:
+    old_versions = {item["execution_id"]: item["version"] for item in previous["items"]}
+    changes = _entity_changes(previous["items"], current["items"], lambda item: item["execution_id"])
+    for change in changes:
+        if change["change"] != "changed":
             continue
-        if old and new and new["version"] < old["version"]:
+        execution_id = change["id"]
+        step = change["current"]["version"] - old_versions[execution_id]
+        if step < 0:
             return None, f"out-of-order execution revision: {execution_id}"
-        if old and new and new["version"] > old["version"] + 1:
+        if step > 1:
             return None, f"execution revision gap: {execution_id}"
-        changes.append({"id": execution_id,
-                        "change": "removed" if new is None else "added" if old is None else "changed",
-                        **({"current": new} if new else {})})
     flag_identity = lambda flag: tuple(flag.get(key) for key in
                                        ("kind", "item_id", "execution_id", "captain_id"))
     flag_changes = _entity_changes(previous.get("flags", []), current["flags"], flag_identity)
@@ -396,52 +393,28 @@ def _briefing_delta(previous, current, expected_revision):
 
 
 def prepare_briefing(api, charter, captain_id, *, canary=False, captain=None):
-    state = api(f"/v1/captains/{_q(captain_id)}/briefing")
+    route = f"/v1/captains/{_q(captain_id)}/briefing"
+    state = api(route)
     observed = status(api, charter, captain_id, captain=captain)
-    def finish(result):
-        result.update(_launch_obligation(observed, captain_id))
-        return result
-
     snapshot = _briefing_snapshot(observed, charter)
-    snapshot_json = _canonical_json(snapshot)
-    digest = hashlib.sha256(snapshot_json.encode("utf-8")).hexdigest()
     acknowledged_revision = state["acknowledged_revision"]
-    pending = state.get("pending")
-    full_reason = None
-    delta = None
+    reconcile_pending = False
     if observed["observation_warnings"]:
         full_reason = "; ".join(observed["observation_warnings"])
     elif not state.get("acknowledged_snapshot"):
         full_reason = "new Captain or missing acknowledged cursor"
     elif state.get("acknowledged_authority_revision") != charter["revision"]:
         full_reason = "current authority revision changed"
-    elif pending:
-        if pending.get("snapshot_digest") != digest or pending.get("authority_revision") != charter["revision"]:
-            full_reason = "pending delivery differs from current observation"
-        elif not canary and not pending.get("full_reconciliation"):
-            full_reason = "incremental delivery disabled outside an approved canary"
-        else:
-            staged = api(f"/v1/captains/{_q(captain_id)}/briefing", method="PUT", body={
-                "expected_revision": acknowledged_revision,
-                "authority_revision": charter["revision"],
-                "snapshot_digest": digest, "snapshot": snapshot,
-                "payload": pending.get("payload", {}),
-                "full_reconciliation": pending.get("full_reconciliation", False),
-            })
-            return finish(_briefing_result(staged, captain_id, canary,
-                                    status_bytes=len(_canonical_json(observed).encode("utf-8")),
-                                    audit_status=observed if canary else None))
+    elif not canary:
+        full_reason = "incremental delivery disabled outside an approved canary"
+    elif state.get("pending"):
+        reconcile_pending = True
+        full_reason = "pending delivery differs from current observation"
     else:
-        if not canary:
-            full_reason = "incremental delivery disabled outside an approved canary"
-        else:
-            previous = state.get("acknowledged_snapshot")
-            delta, full_reason = _briefing_delta(previous, snapshot, acknowledged_revision)
-            if delta is not None:
-                delta_json = _canonical_json(delta)
-                if (len(delta["items"]) > 25 or len(delta["flags"]) > 25
-                        or len(delta_json.encode("utf-8")) > 16_384):
-                    full_reason = "incremental output exceeds the bounded briefing limit"
+        delta, full_reason = _briefing_delta(state["acknowledged_snapshot"], snapshot, acknowledged_revision)
+        if delta is not None and (len(delta["items"]) > 25 or len(delta["flags"]) > 25
+                                  or _json_size(delta) > 16_384):
+            full_reason = "incremental output exceeds the bounded briefing limit"
     full = full_reason is not None
     if full:
         payload = {
@@ -457,51 +430,34 @@ def prepare_briefing(api, charter, captain_id, *, canary=False, captain=None):
                    "change_count": 0, "unchanged": True}
     else:
         payload = delta
-    staged = api(f"/v1/captains/{_q(captain_id)}/briefing", method="PUT", body={
+    staged = api(route, method="PUT", body={
         "expected_revision": acknowledged_revision, "authority_revision": charter["revision"],
-        "snapshot_digest": digest, "snapshot": snapshot, "payload": payload,
-        "full_reconciliation": full,
+        "snapshot": snapshot, "payload": payload,
+        "full_reconciliation": full, "reconcile_pending": reconcile_pending,
     })
-    return finish(_briefing_result(staged, captain_id, canary, len(snapshot_json.encode("utf-8")),
-                            status_bytes=len(_canonical_json(observed).encode("utf-8")),
-                            audit_status=observed if canary else None))
-
-
-def _briefing_result(staged, captain_id, canary, snapshot_bytes=None, *, status_bytes=None, audit_status=None):
-    result = dict(staged)
-    result["mode"] = "canary" if canary else "observe"
-    result["supported"] = True
-    briefing = result.get("briefing")
+    briefing = staged.get("briefing")
+    result = {
+        **staged, **_launch_obligation(observed, captain_id),
+        "mode": "canary" if canary else "observe", "supported": True,
+        "status_snapshot_bytes": _json_size(observed), "snapshot_bytes": _json_size(snapshot),
+        **({"audit_status": observed} if canary else {}),
+    }
     if briefing:
         result["full_reconciliation"] = briefing["full_reconciliation"]
         result["revision"] = briefing["revision"]
         result["authority_revision"] = briefing["authority_revision"]
         result["snapshot_digest"] = briefing["snapshot_digest"]
-        result["briefing_bytes"] = len(_canonical_json(briefing["payload"]).encode("utf-8"))
+        result["briefing_bytes"] = _json_size(briefing["payload"])
         result["change_count"] = briefing["payload"].get("change_count")
-        if status_bytes is not None:
-            result["status_snapshot_bytes"] = status_bytes
-        if snapshot_bytes is not None:
-            result["snapshot_bytes"] = snapshot_bytes
-        if audit_status is not None:
-            result["audit_status"] = audit_status
         result["acknowledgement_arguments"] = [
             "shift", "briefing-ack", "--captain", captain_id,
             "--revision", str(briefing["revision"]), "--snapshot-digest", briefing["snapshot_digest"],
         ]
     else:
         result["full_reconciliation"] = False
-        result["authority_revision"] = staged.get("authority_revision")
-        result["revision"] = staged.get("revision")
         result["unchanged"] = True
         result["briefing_bytes"] = 0
         result["change_count"] = 0
-        if status_bytes is not None:
-            result["status_snapshot_bytes"] = status_bytes
-        if snapshot_bytes is not None:
-            result["snapshot_bytes"] = snapshot_bytes
-        if audit_status is not None:
-            result["audit_status"] = audit_status
     return result
 
 

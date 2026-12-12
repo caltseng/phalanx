@@ -19,6 +19,15 @@ from payload bytes, and model calls separately from API polls. Expand only on a 
 reduction in native context without delivery, stall detection, latency or safety regressions.
 Missing or unmatched evidence is inconclusive. Record the decision and next action.
 
+### Briefing digest rollout
+
+The server computes the snapshot digest and decides whether to replay a pending briefing.
+Upgrade the server first and verify that a briefing can be prepared without a client digest
+and acknowledged with the returned digest before upgrading the CLI. The upgraded server
+still validates any digest an older CLI supplies. Older servers require a client digest,
+so don't downgrade the server until the new CLI has been rolled back.
+Briefing and status size fields measure compact JSON, not native context usage.
+
 ### Legacy wakes
 
 After fresh deployment/source verification, operators may use

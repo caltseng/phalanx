@@ -1,9 +1,26 @@
 package contract
 
 import (
+	"bytes"
 	"encoding/json"
+	"os"
 	"testing"
 )
+
+func TestCanonicalBriefingSnapshot(t *testing.T) {
+	golden, err := os.ReadFile("testdata/captain-briefing-snapshot.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, _, err := Decode(golden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actual, err := Canonical(snapshot)
+	if err != nil || actual != string(bytes.TrimSpace(golden)) {
+		t.Fatalf("canonical snapshot: %q (%v); want %s", actual, err, golden)
+	}
+}
 
 func TestCanonicalNumbers(t *testing.T) {
 	for _, test := range []struct{ input, expected string }{
