@@ -73,14 +73,14 @@
   }
 
   function closedTiming(item) {
-    const queued = epoch(item.createdAt);
-    const activated = epoch(item.activeStartedAt);
+    const queued = epoch(item.itemCreatedAt);
+    const activated = epoch(item.itemActiveStartedAt);
     const merged = outcomeKey(item) === "checked_in" ? epoch(item.delivery?.mergedAt) : null;
     const closed = epoch(item.closedAt);
     const validActivation = activated != null &&
       (queued == null || queued <= activated) && (closed == null || activated <= closed);
     return h("span", { class: "dur" },
-      validActivation && merged != null && activated <= merged &&
+      validActivation && merged != null && activated <= merged && (closed == null || merged <= closed) &&
         h("strong", { class: "check-in-time", title: "Activated " + stamp(activated) + " · Merged " + stamp(merged) },
           "Check-in " + span(merged - activated)),
       validActivation && queued != null &&
@@ -201,7 +201,7 @@
    * source.list({kind, cursor, limit, signal}) resolves to {items, nextCursor}. kind is "open" or "closed".
    * Cursors are opaque strings or null. Closed items come newest first; open work puts input waits first.
    * Items contain string id, itemId?, version?, title (one line), goal?, target?, publicationMode?, repo, stage, status,
-   * createdAt?, activeStartedAt?, stageStartedAt?, lastAdvancedAt, lastProgressAt?, waitSince?,
+   * createdAt?, activeStartedAt?, itemCreatedAt?, itemActiveStartedAt?, stageStartedAt?, lastAdvancedAt, lastProgressAt?, waitSince?,
    * waitReason?, nextAction?, resumeTrigger?, retryAt? (epoch ms), primaryPrUrl?, closedAt?,
    * outcome?, output?: {kind: "pr"|"report", url?},
    * delivery?: {mergeCommit, method?, mergedAt?} once GitHub shows the PR merged,

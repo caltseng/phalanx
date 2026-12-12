@@ -49,7 +49,8 @@
   };
   const success = {
     ...failure, id: "done", title: "Verify rollout", status: "completed", outcome: "checked_in",
-    activeStartedAt: minutesBeforeClose(40), stageStartedAt: minutesBeforeClose(20),
+    itemCreatedAt: minutesBeforeClose(60), itemActiveStartedAt: minutesBeforeClose(40),
+    createdAt: minutesBeforeClose(33), activeStartedAt: minutesBeforeClose(30), stageStartedAt: minutesBeforeClose(20),
     output: { kind: "pr", url: "https://example.com/pull/1" },
     writer: { state: "ended", runtime: "codex", sessionId: nativeId, sessionLink: sessionLink(codexUrl) },
     delivery: { mergeCommit: "a40536e" + "0".repeat(33), method: "squash_or_rebase", mergedAt: minutesBeforeClose(15) }
@@ -57,6 +58,8 @@
   const historicalMerge = { ...success, id: "historical", delivery: { ...success.delivery, mergedAt: null } };
   const inconsistentMerge = { ...success, id: "inconsistent",
     delivery: { ...success.delivery, mergedAt: minutesBeforeClose(50) } };
+  const futureMerge = { ...success, id: "future",
+    delivery: { ...success.delivery, mergedAt: minutesBeforeClose(-5) } };
   const draft = {
     ...success, id: "draft", title: "Reviewable draft", outcome: "draft_published",
     publicationMode: "draft", delivery: undefined,
@@ -147,7 +150,7 @@
         return snapshot("open:" + cursor, { items: cursor ? [queued] : [waiting, running, ...layoutRows, queued, external, resumed], nextCursor: cursor ? null : "more-open" });
       }
       return snapshot("closed:" + cursor, { items: cursor ? [] :
-        [success, observed, ready, short, failure, draft, cancelled, report, historicalMerge, inconsistentMerge],
+        [success, observed, ready, short, failure, draft, cancelled, report, historicalMerge, inconsistentMerge, futureMerge],
       nextCursor: cursor ? null : "older-closed" });
     },
     async flags() {
@@ -219,11 +222,11 @@
     const secondary = timing("done").querySelector(".queue-time");
     assert(primary?.textContent === "Check-in 25m" && secondary?.textContent === "Initial queue 20m" &&
       timing("done").firstElementChild === primary,
-    "Check-in uses first activation and actual merge, not a later attempt or reconciliation; initial queue is secondary");
+    "Check-in uses first item activation and actual merge, not a rerun, retry or reconciliation; initial queue is secondary");
     assert([primary, secondary].every(node => node.scrollWidth <= node.clientWidth) &&
       primary.getBoundingClientRect().top < secondary.getBoundingClientRect().top,
     "Both timings are readable without clipping at " + innerWidth + "px");
-    for (const id of ["ready", "observed", "historical", "inconsistent"]) {
+    for (const id of ["ready", "observed", "historical", "inconsistent", "future"]) {
       assert(timing(id).textContent === "Initial queue 20m",
         "Queue remains meaningful without a verified, chronologically valid merge time: " + id);
     }

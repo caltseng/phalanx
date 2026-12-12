@@ -150,9 +150,9 @@ execution age. Allocation alone is not proof of native launch.
 
 Closed outcomes are Merged, ready for check-in, draft published, report stored, failed
 or cancelled, with closed age and output on mobile too. For verified merges, foreground
-check-in time from the first persisted attempt of this execution to GitHub's merge
-timestamp, including rework and waits. Show initial queue time separately from execution
-enqueue to that same first attempt. Omit timings without valid endpoints; a recorded
+check-in time from the item's first persisted attempt to GitHub's merge timestamp,
+including rework, waits and reruns. Show initial queue time separately from original
+item enqueue to that same first attempt. Omit timings without valid endpoints; a recorded
 closure is not a substitute for a missing GitHub merge timestamp. Show the wanted target
 only for a shortfall. Only display text maps `checked_in` to Merged; API, filter and
 storage values stay exact.
