@@ -103,6 +103,8 @@ The CLI sends `quota_pause_percent` to `PUT /v1/dispatch/settings`. When a Capta
 Each Captain can report remaining quota for its own dispatch scope: the `runtime` and
 optional `account` from its shift config. Phalanx records only what a supported provider
 source reports and never estimates quota from tokens, history or billing multipliers.
+The CLI submits all normalized buckets without clamping percentages or dropping buckets.
+Invalid observations are rejected by the API with field-specific validation details.
 
 | Runtime | Supported source | Report with |
 | --- | --- | --- |

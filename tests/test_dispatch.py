@@ -1,5 +1,6 @@
 """Direct dispatch settings and visible intake."""
 
+import json
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -9,12 +10,36 @@ from urllib.request import Request, urlopen
 
 from fixtures import (
     OWNER, RUNNER, SharedServerFixture, connect, digest, initialize, write_transaction)
+from phalanx import quota
+from phalanx.__main__ import _dispatch, build_parser
+from phalanx.api_client import APIClient, APIError
 
 
 class DispatchTest(SharedServerFixture, unittest.TestCase):
     def setUp(self):
         super().setUp()
         self.request("/v1/repositories", OWNER, {"id": "repo", "remote": "https://github.com/e/r.git"})
+
+    def test_dispatch_cli_surfaces_server_validation_without_changing_pause(self):
+        api = APIClient(self.url, OWNER).call
+        for arguments, field in (
+            (["quota-threshold", "100"], ["quota_pause_percent"]),
+            (["quota-threshold", "1.5"], ["quota_pause_percent"]),
+            (["pause", "--runtime", "codex"], ["pause_scope", "reason"]),
+            (["pause", "--account", "acct", "--reason", "hold"], ["pause_scope", "runtime"]),
+            (["resume", "--runtime", ""], ["resume_scope", "runtime"]),
+        ):
+            with self.subTest(arguments=arguments):
+                args = build_parser().parse_args(["dispatch", *arguments])
+                with self.assertRaises(APIError) as error:
+                    _dispatch(api, args)
+                self.assertEqual(error.exception.status, 422)
+                issues = json.loads(error.exception.detail)["detail"]
+                self.assertEqual(issues[0]["loc"], ["body", *field])
+        settings = api("/v1/dispatch/settings")
+        self.assertFalse(settings["paused"])
+        self.assertEqual(settings["paused_scopes"], [])
+        self.assertIsNone(settings["quota_pause_percent"])
 
     def test_settings_method_not_allowed_lists_read_and_write(self):
         for path in ("/v1/dispatch/settings", "/operator/api/dispatch/settings"):
@@ -209,6 +234,21 @@ class DispatchTest(SharedServerFixture, unittest.TestCase):
         return {"provider": "github-copilot", "source": "none", "status": "unavailable",
                 "observed_at": (datetime.now(UTC) - timedelta(minutes=minutes_ago)).isoformat(),
                 "reason": "The Copilot App exposes no supported quota source"}
+
+    def test_normalized_quota_surfaces_server_validation_without_mutating_observations(self):
+        codex = self.captain("codex-captain", "codex")
+        app = self.captain("app-captain", "copilot-app")
+        codex_view = {"rateLimits": {"primary": {"usedPercent": 101}}}
+        copilot_view = {"quotaSnapshots": {f"quota{i}": {"remainingPercentage": 50} for i in range(33)}}
+        for captain, snapshot, field in (
+            (codex, quota.codex_rate_limits(codex_view), ["buckets", 0, "used_percent"]),
+            (app, quota.copilot_account_quota(copilot_view), ["buckets"]),
+        ):
+            with self.subTest(field=field):
+                status, body = self.report_quota(captain, snapshot)
+                self.assertEqual(status, 422, body)
+                self.assertEqual(body["detail"][0]["loc"], ["body", *field])
+        self.assertEqual(self.get("/v1/dispatch/settings", RUNNER)[1]["quotas"], [])
 
     def test_quota_reports_are_validated_scoped_and_shown_with_freshness(self):
         plain = self.request("/v1/captains", RUNNER, {"session_ref": "plain", "charter_revision": "one"})[1]["id"]

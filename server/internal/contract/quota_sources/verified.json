@@ -1,0 +1,10 @@
+{
+  "codex": {
+    "provider": "openai-codex",
+    "source": "codex_app_server_account_rate_limits"
+  },
+  "copilot": {
+    "provider": "github-copilot",
+    "source": "copilot_sdk_account_get_quota"
+  }
+}

@@ -156,6 +156,25 @@ func TestOpenAPIDocumentsNativeValidationIssues(t *testing.T) {
 		!reflect.DeepEqual(schema.Required, []string{"loc", "msg"}) {
 		t.Fatal(schema)
 	}
+	var signal struct {
+		Enum []string `json:"enum"`
+	}
+	var buckets struct {
+		MaxItems int `json:"maxItems"`
+	}
+	schemas := document.Components.Schemas
+	if err := json.Unmarshal(schemas["Exhaustion"].Properties["signal"], &signal); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(schemas["QuotaSnapshot"].Properties["buckets"], &buckets); err != nil {
+		t.Fatal(err)
+	}
+	if got := signal.Enum; !reflect.DeepEqual(got, contract.ExhaustionSignals) {
+		t.Errorf("documented exhaustion signals %v, want %v", got, contract.ExhaustionSignals)
+	}
+	if got := buckets.MaxItems; got != contract.MaxQuotaBuckets {
+		t.Errorf("documented quota bucket limit %d, want %d", got, contract.MaxQuotaBuckets)
+	}
 }
 
 func TestValidationDetailsContainOnlyFieldLocationAndMessage(t *testing.T) {

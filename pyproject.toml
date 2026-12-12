@@ -12,9 +12,11 @@ dependencies = ["pydantic>=2,<3"]
 
 [tool.setuptools]
 include-package-data = false
+packages = ["phalanx", "phalanx._quota_sources"]
 
-[tool.setuptools.packages.find]
-include = ["phalanx"]
+[tool.setuptools.package-dir]
+"phalanx._quota_sources" = "server/internal/contract/quota_sources"
 
 [tool.setuptools.package-data]
 phalanx = ["prompts/*.md"]
+"phalanx._quota_sources" = ["verified.json"]

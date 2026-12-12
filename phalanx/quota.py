@@ -1,6 +1,6 @@
 """Provider quota observations from verified, documented sources.
 
-Only the sources listed in docs/usage.md#provider-quota-monitoring are read. A provider or
+Only the sources listed in docs/work-items.md#provider-quota-monitoring are read. A provider or
 runtime without one reports an explicit `unavailable` observation; Phalanx never estimates
 remaining quota from token counts, history or billing multipliers.
 """
@@ -8,19 +8,30 @@ remaining quota from token counts, history or billing multipliers.
 from datetime import UTC, datetime
 import json
 import math
+from pathlib import Path
 from queue import Empty, Queue
 import re
 import shutil
 import subprocess
 import threading
+import time
 
-CODEX_PROVIDER = "openai-codex"
-COPILOT_PROVIDER = "github-copilot"
-# Codex app-server `account/rateLimits/read` (https://developers.openai.com/codex/app-server/).
-CODEX_SOURCE = "codex_app_server_account_rate_limits"
-# Copilot SDK `account.getQuota` (GitHub Docs: Copilot SDK usage and billing metrics).
-COPILOT_SOURCE = "copilot_sdk_account_get_quota"
-NO_SOURCE = "none"
+
+def _quota_sources():
+    package = Path(__file__).resolve().parent
+    try:
+        return json.loads((package / "_quota_sources" / "verified.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        # Source checkouts use the same file that Go embeds and the wheel packages.
+        path = package.parent / "server" / "internal" / "contract" / "quota_sources" / "verified.json"
+        return json.loads(path.read_text(encoding="utf-8"))
+
+
+_SOURCES = _quota_sources()
+CODEX_PROVIDER = _SOURCES["codex"]["provider"]
+CODEX_SOURCE = _SOURCES["codex"]["source"]
+COPILOT_PROVIDER = _SOURCES["copilot"]["provider"]
+COPILOT_SOURCE = _SOURCES["copilot"]["source"]
 
 
 def now_iso():
@@ -35,7 +46,7 @@ def provider_for(runtime):
     return runtime
 
 
-def unavailable(provider, reason, *, observed_at=None, source=NO_SOURCE, source_version=None):
+def unavailable(provider, reason, *, observed_at=None, source="none", source_version=None):
     return {"provider": provider, "source": source, "source_version": source_version,
             "observed_at": observed_at or now_iso(), "status": "unavailable", "reason": reason, "buckets": []}
 
@@ -46,11 +57,6 @@ def _number(value):
 
 def _count(value):
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
-
-
-def _percent(value):
-    # Providers report percentages; only clamp them into the documented 0..100 range.
-    return min(100, max(0, value)) if _number(value) else None
 
 
 def _field(body, *names):
@@ -105,7 +111,8 @@ def codex_rate_limits(result, *, observed_at=None, source_version=None):
             values = view.get(window)
             if not isinstance(values, dict):
                 continue
-            used = _percent(values.get("usedPercent"))
+            used = values.get("usedPercent")
+            used = used if _number(used) else None
             minutes = values.get("windowDurationMins")
             buckets.append({
                 "id": f"{limit}.{window}", "label": label, "used_percent": used,
@@ -115,7 +122,7 @@ def codex_rate_limits(result, *, observed_at=None, source_version=None):
                 "resets_at": _epoch(values.get("resetsAt")),
                 "limit_reached": reached if isinstance(reached, str) and reached else None,
             })
-    return _observed(buckets[:32], CODEX_PROVIDER, CODEX_SOURCE, source_version, observed_at,
+    return _observed(buckets, CODEX_PROVIDER, CODEX_SOURCE, source_version, observed_at,
                      "Codex app-server returned no rate-limit windows for this account")
 
 
@@ -135,16 +142,16 @@ def copilot_account_quota(result, *, observed_at=None, source_version=None):
             continue
         entitlement = _field(values, "entitlementRequests", "entitlement_requests")
         unlimited = entitlement == -1
+        remaining = _field(values, "remainingPercentage", "remaining_percentage")
         buckets.append({
             "id": key, "label": None, "used_percent": None,
-            "remaining_percent": None if unlimited else _percent(
-                _field(values, "remainingPercentage", "remaining_percentage")),
+            "remaining_percent": remaining if not unlimited and _number(remaining) else None,
             "used": _count(_field(values, "usedRequests", "used_requests")),
             "entitlement": None if unlimited else _count(entitlement), "unlimited": unlimited,
             "window_minutes": None, "resets_at": _date(_field(values, "resetDate", "reset_date")),
             "limit_reached": None,
         })
-    return _observed(buckets[:32], COPILOT_PROVIDER, COPILOT_SOURCE, source_version, observed_at,
+    return _observed(buckets, COPILOT_PROVIDER, COPILOT_SOURCE, source_version, observed_at,
                      "Copilot account.getQuota returned no quota snapshots")
 
 
@@ -175,14 +182,17 @@ def collect_codex(command=None, *, timeout=30):
     lines = Queue()
     reader = threading.Thread(target=_rpc_reader, args=(process.stdout, lines), daemon=True)
     reader.start()
-    deadline = datetime.now(UTC).timestamp() + timeout
+    deadline = time.monotonic() + timeout
 
     def call(message, expected):
         process.stdin.write(json.dumps(message) + "\n")
         process.stdin.flush()
         while expected is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("codex app-server did not answer in time")
             try:
-                line = lines.get(timeout=max(0.1, deadline - datetime.now(UTC).timestamp()))
+                line = lines.get(timeout=remaining)
             except Empty:
                 raise TimeoutError("codex app-server did not answer in time") from None
             if line is None:

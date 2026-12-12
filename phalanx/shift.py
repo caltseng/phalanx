@@ -953,7 +953,7 @@ def configure_shift_parser(shift):
     withdraw = actions.choices["withdraw"]
     withdraw.add_argument("--reason", required=True)
     withdraw.add_argument("--stopped", action="store_true", help="attest that the session is stopped")
-    withdraw.add_argument("--exhaustion-signal", choices=EXHAUSTION_SIGNALS,
+    withdraw.add_argument("--exhaustion-signal",
                           help="the provider's verbatim quota or rate-limit code; requeues the attempt and pauses "
                                "the writer's runtime/account (requires --stopped and --exhaustion-evidence)")
     withdraw.add_argument("--exhaustion-evidence", help="the provider's error message for --exhaustion-signal")
@@ -1005,10 +1005,6 @@ def _usage_command(api, args):
     route = (f"/v1/items/{_q(args.item)}/executions/{_q(args.execution)}"
              f"/writers/{_q(args.writer)}/usage")
     return api(route, body={"captain_id": args.captain, "snapshot": snapshot})
-
-
-# Provider codes that prove quota or rate-limit exhaustion; see docs/work-items.md.
-EXHAUSTION_SIGNALS = ("codex_error_info:usageLimitExceeded", "session_error_type:quota", "session_error_type:rate_limit")
 
 
 def _withdraw_command(api, args):
