@@ -248,9 +248,9 @@ It reuses the bounded scheduling reads when safe and refreshes them if scouting 
 Captain pickup scope, liveness, or trust could have affected the queue. If
 `status_reuses_scheduling_observation` is true, queue items and flags predate scouting;
 follow the Captain workflow's fresh status read to catch independent changes.
-When switching to the updated CLI, remove the old `--canary` and `--legacy-server-revision`
-wake arguments from scheduled prompts. The server still supports older CLI clients during
-the transition. See [context checkpoints](captain-rollout.md) for compaction guidance.
+Wake no longer needs compatibility flags because it gets the Captain's status from the
+standard status API. When upgrading, replace saved wake commands with the recurring-wake
+prompt below. See [context checkpoints](captain-rollout.md) for compaction guidance.
 
 ### Intake routing and charter lanes
 
