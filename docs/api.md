@@ -135,7 +135,7 @@ requires the current writer ID and a stopped attestation. Writers have no timed 
 lowering a limit never ends writers or revokes allocations. While dispatch is paused, new
 registrations, attempts and acquisitions are refused; progress and results are
 accepted. [Scoped pauses](work-items.md#pause-dispatch-by-provider), including [exhaustion pauses](work-items.md#report-provider-exhaustion), cover one runtime/account;
-[quota monitoring](usage.md#provider-quota-monitoring) can apply them.
+[quota monitoring](work-items.md#provider-quota-monitoring) can apply them.
 
 A writer claims its next runnable stage, acquiring Building when needed. When Building is
 full it keeps its Total allocation and waits visibly. Capacity requests are idempotent.
