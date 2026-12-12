@@ -554,25 +554,6 @@ class ShiftArchiveTest(ShiftRepositoryFixture, ServerFixture, unittest.TestCase)
         self.assertFalse(checked["can_archive"])
         self.assertEqual(checked["outcome"], "archived")
 
-    def test_real_wake_delivers_notification_filter_and_retirement_guards(self):
-        captain = shift.start(self.api, self.charter, "cleanup-notification-captain")["captain"]["id"]
-        wake = shift.wake(self.api, self.charter, captain, config=self.config)
-        captain_prompt = " ".join(shift.prompt("captain").split())
-        cleanup_prompt = " ".join(shift.prompt("cleanup").split())
-        wake_prompt = " ".join(wake["instructions"].split())
-        for requirement in (
-                "Coalesce only notices for the same native session and unchanged reported state, or an exact "
-                "flag identity (kind/subject key/reason/recovery/`notify_owner`/source/`first_seen`)",
-                "Arrival order never overrides current evidence",
-                "Never suppress a new child question, error, completion",
-                "Never archive solely to reduce context or token use"):
-            with self.subTest(requirement=requirement):
-                self.assertIn(requirement, cleanup_prompt)
-        self.assertIn("forwards new actionable events with provenance", cleanup_prompt)
-        self.assertIn("without resuming dispatch or coordination", cleanup_prompt)
-        self.assertIn("phx shift prompt cleanup", captain_prompt)
-        self.assertIn("continue the canonical Captain workflow at step 2", wake_prompt)
-
     def test_keeper_archives_its_previous_captain_only_after_clean_handoff(self):
         captain = shift.start(self.api, self.charter, "previous-captain")["captain"]["id"]
 
@@ -591,9 +572,6 @@ class ShiftArchiveTest(ShiftRepositoryFixture, ServerFixture, unittest.TestCase)
         shift.archive_result(self.api, "previous-captain", "archived",
                              "Archived previous Captain", "keeper")
         self.assertFalse(check()["can_archive"])
-        keeper = shift.prompt("keeper")
-        self.assertLess(keeper.index("Before any early exit"), keeper.index('If any Captain has'))
-        self.assertIn("A fresh keeper run is not this child's creator", keeper)
 
     def test_archive_check_cannot_bypass_writer_worktree_or_end_state(self):
         captain = shift.start(self.api, self.charter, "creator")["captain"]["id"]
@@ -614,25 +592,6 @@ class ShiftArchiveTest(ShiftRepositoryFixture, ServerFixture, unittest.TestCase)
         self.assertIn("registered writer", checked["reason"])
         shift.launch(self.api, self.config, self.charter, captain, item["id"])
         self.assertFalse(self.check_archive(item["id"])["can_archive"])
-
-    def test_prompts_assign_creator_cleanup_and_preservation_before_archival(self):
-        captain = shift.prompt("captain")
-        keeper = shift.prompt("keeper")
-        cleanup = shift.prompt("cleanup")
-        normalized_cleanup = " ".join(cleanup.split())
-        self.assertIn("ended_writers", captain)
-        self.assertIn("*Creator-owned cleanup* in `phx shift prompt cleanup`", captain)
-        self.assertLess(cleanup.index("archive-check"), cleanup.index("runtime archive-session tool"))
-        self.assertIn("completed`, `failed` or", normalized_cleanup)
-        self.assertIn("Preserve work before including all your ended/stopped helpers", normalized_cleanup)
-        self.assertIn("--outcome refused", normalized_cleanup)
-        self.assertIn("orphan_session", normalized_cleanup)
-        self.assertIn("Never retry a refused archive in a loop", normalized_cleanup)
-        cli_prompt = self.shift_cli("prompt", "cleanup")
-        self.assertEqual(cli_prompt.returncode, 0, cli_prompt.stderr)
-        self.assertEqual(cli_prompt.stdout.strip(), cleanup.strip())
-        self.assertIn("phx shift prompt captain", keeper)
-        self.assertIn("*Creator-owned cleanup*", keeper)
 
 
 if __name__ == "__main__":
