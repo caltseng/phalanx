@@ -184,7 +184,7 @@ repeating Captain analysis between audits, but the native scheduled wake may alr
 the model; keep model-call counts distinct from deterministic API polling performed by the
 client. A heartbeat never establishes native-session liveness.
 
-Use the [wake procedure](../phalanx/prompts/wake.md#revisioned-briefings) for safe acknowledgement
+Use the [wake procedure](../phalanx/prompts/wake.md) for safe acknowledgement
 and rollback. Retain the sample IDs or manifest digest/count, workload strata (runnable,
 waiting/unchanged, stall/recovery), window, runtime, model/routing and audit policy. Compare
 status/briefing bytes and actionable versus unchanged wakes alongside exact-session context-size
