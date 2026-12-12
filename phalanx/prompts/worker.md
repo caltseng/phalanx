@@ -52,12 +52,11 @@ Run `$work` from the worktree; never print, copy or commit its scoped Git-direct
 
 Checks environment (interpreter or command prefix): $checks_environment
 
-Pass check arguments there, not to `$work`. Never install packages or borrow environments.
-Report missing/unusable environments and request repair with `$work question`.
-Registry unreachable: see `docs/registry-fallback.md`.
-Run the smallest repository-compliant checks covering affected behavior. Reuse applicable passes
-across stages; rerun for changed inputs, scope, environment, inconclusive evidence or repository requirements.
-Preserve *Merge decision* gates.
+Append repository check arguments to that environment, not the Phalanx command.
+Never install packages or borrow another checkout's
+environment. Request environment repair via `$work question`; see `docs/registry-fallback.md` for registry outages.
+Use focused repository checks. Reuse applicable passes; rerun for inconclusive evidence,
+changed inputs, scope or environment, or repository requirements. Preserve *Merge decision* gates.
 
 1. Run `$work status`; if `writer.attempt_id` is null, run `$work next`.
    Follow `state.stage`; confirm allocation before work.
