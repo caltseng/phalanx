@@ -245,6 +245,23 @@ class ShiftFixture(ShiftRepositoryFixture, SharedServerFixture):
 
 
 class BriefingObservationTest(unittest.TestCase):
+    def test_fill_preserves_partial_batch_and_stops_after_uncertain_admission(self):
+        observed = {"pickup_candidates": ["first", "uncertain", "third"], "launch_deficit": 3}
+        for error in (APIError("Connection lost", status=None), OSError("Credential promotion failed")):
+            with self.subTest(error=type(error).__name__), \
+                    mock.patch.object(shift, "status", return_value=observed), \
+                    mock.patch.object(shift, "launch", side_effect=[
+                        {"item_id": "first", "session_name": "First [phx]", "kickoff": "exact"}, error]) as launch:
+                result = shift.launch_fill(None, {}, {"revision": "current"}, "captain",
+                                           independent_final_head_review=True, charter_revision="current")
+            self.assertEqual(result["outcome"], "partial")
+            self.assertEqual(result["launches"][0]["kickoff"], "exact")
+            self.assertEqual(result["errors"][0]["item_id"], "uncertain")
+            self.assertIn("may have been accepted", result["errors"][0]["recovery"])
+            self.assertEqual(launch.call_count, 2)
+            self.assertTrue(launch.call_args.kwargs["independent_final_head_review"])
+            self.assertEqual(launch.call_args.kwargs["charter_revision"], "current")
+
     def test_time_derived_display_ages_do_not_create_briefing_changes(self):
         def snapshot(wait_age, quota_age):
             observed = {
@@ -1126,6 +1143,63 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(launched["status"], "running")
         self.assertEqual(self.api(f"/v1/items/{normal['id']}")["execution"]["state"]["status"], "queued")
 
+    def test_fill_reserves_priority_batch_to_building_cap_and_reports_obligation(self):
+        captain = shift.start(self.api, self.charter, "fill-captain", config=self.config)["captain"]["id"]
+        self.request("/v1/dispatch/settings", OWNER,
+                     {"max_building_writers": 2, "max_writers": 4}, method="PUT")
+        normal, urgent, later = self.item(), self.item(priority="urgent"), self.item()
+        self.item("other")
+        beat = shift.heartbeat(self.api, self.charter, captain, config=self.config)
+        self.assertEqual(beat["launch_deficit"], 2)
+        self.assertIn("--fill", beat["required_fill_action"])
+        wake = shift.wake(self.api, self.charter, captain, config=self.config, canary=True)
+        shift.acknowledge_briefing(self.api, captain, wake["briefing"]["revision"],
+                                   wake["briefing"]["snapshot_digest"])
+        unchanged = shift.wake(self.api, self.charter, captain, config=self.config, canary=True)
+        self.assertTrue(unchanged["wake_gate"]["model_action_required"])
+        self.assertEqual(unchanged["launch_deficit"], 2)
+        self.assertEqual(unchanged["required_fill_action"], beat["required_fill_action"])
+        flags = self.api("/v1/flags")["flags"]
+        self.assertEqual({flag["item_id"] for flag in flags if flag["kind"] == "idle_capacity_with_queued_work"},
+                         {normal["id"], urgent["id"], later["id"]})
+        filled = self.shift_cli("launch", "--captain", captain, "--fill",
+                                "--independent-final-head-review", "--charter-revision", self.charter["revision"])
+        self.assertEqual(filled.returncode, 0, filled.stderr)
+        result = json.loads(filled.stdout)
+        self.assertEqual(result["errors"], [])
+        self.assertEqual([row["item_id"] for row in result["launches"]], [urgent["id"], normal["id"]])
+        for row in result["launches"]:
+            self.assertTrue(row["session_name"])
+            self.assertIn(row["session_identity"]["writer_nonce"], row["kickoff"])
+            self.assertIn('"independent_final_head_review": "required"', row["kickoff"])
+        status = shift.status(self.api, self.charter, captain)
+        self.assertEqual((status["building_writers"], status["active_writers"], status["launch_deficit"]), (2, 2, 0))
+        self.assertIsNone(status["required_fill_action"])
+        self.assertEqual(shift.launch_fill(self.api, self.config, self.charter, captain)["launches"], [])
+        self.assertFalse(any(flag["kind"] == "idle_capacity_with_queued_work"
+                             for flag in self.api("/v1/flags")["flags"]))
+
+    def test_fill_honors_total_cap_and_paused_or_held_pickup(self):
+        captain = shift.start(self.api, self.charter, "total-fill-captain", config=self.config)["captain"]["id"]
+        self.request("/v1/dispatch/settings", OWNER,
+                     {"max_building_writers": 3, "max_writers": 3}, method="PUT")
+        first = self.item()
+        writer = shift.launch(self.api, self.config, self.charter, captain, first["id"])["writer"]
+        with write_transaction(self.database) as db:
+            db.execute("UPDATE writers SET building=0 WHERE id=?", (writer["id"],))
+        items = [self.item() for _ in range(3)]
+        self.api(f"/v1/items/{items[0]['id']}/captain-actions",
+                 body={"captain_id": captain, "action": "held", "reason": "Explicit sequence prerequisite"})
+        self.request("/v1/dispatch/settings", OWNER, {"paused": True}, method="PUT")
+        self.assertEqual(shift.launch_fill(self.api, self.config, self.charter, captain)["launches"], [])
+        self.assertFalse(any(flag["kind"] == "idle_capacity_with_queued_work"
+                             for flag in self.api("/v1/flags")["flags"]))
+        self.request("/v1/dispatch/settings", OWNER, {"paused": False}, method="PUT")
+        filled = shift.launch_fill(self.api, self.config, self.charter, captain)
+        self.assertEqual([row["item_id"] for row in filled["launches"]], [item["id"] for item in items[1:]])
+        status = shift.status(self.api, self.charter, captain)
+        self.assertEqual((status["active_writers"], status["building_writers"], status["launch_deficit"]), (3, 2, 0))
+
     def test_pickup_reports_mapping_and_persistent_runtime_trust_blocks(self):
         captain = shift.start(self.api, self.charter, "readiness-captain", config=self.config)["captain"]["id"]
         item = self.item()
@@ -1363,7 +1437,7 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
                 "continue the canonical Captain workflow at step 2",
                 "*Own progress and unblock delivery*", "*Ending a shift*",
                 "phx shift prompt captain", "*Resource hygiene and stale previews*",
-                "step 6", "`issue_scout` result", "*Shared API/control-plane outages*"):
+                "step 7", "`issue_scout` result", "*Shared API/control-plane outages*"):
             with self.subTest(delivery="ordinary", requirement=requirement):
                 self.assertIn(requirement, ordinary)
         with write_transaction(self.database) as db:

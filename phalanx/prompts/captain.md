@@ -118,20 +118,23 @@ not at merge.
    `phx shift heartbeat --captain <id>` before staleness, without another wake count.
    For `shift.handoff_due` or diagnosed native degradation, reconcile then follow
    *Ending a shift* under outage rules.
-2. **Reconcile.** Read `phx shift status --captain <id>`: flags, Captains, your exact cleanup record,
-   items and `pickup_candidates`/authoritative `pickup` reasons; `excluded_items` is visibility,
-   not authority. Inspect every open writer, including inherited ones, through native tools.
-   Check repository trust before activity/errors, then report changed activity with
+2. **Fill capacity first.** Positive `launch_deficit` requires
+   `phx shift launch --captain <id> --fill` before reactive blockers/other coordination.
+   Follow launch recovery/review projection: create/confirm sessions, reconcile
+   partial-batch `errors`, re-read status and repeat until zero. Canaries cannot skip positive deficits.
+3. **Reconcile.** Read `phx shift status --captain <id>` for scoped items/flags/cleanup and pickup;
+   `excluded_items` never grants authority. Inspect every open/inherited writer natively:
+   trust before activity/errors. Report changes with
    `phx shift writer --captain <id> --item <item> --execution <execution> --writer <writer> --state busy|idle|stopped|error`.
-   **Child notifications.** Treat notices as hints, not current state. Before handling notices or
-   notification-driven cleanup, load `phx shift prompt cleanup`; it coalesces routine duplicates
-   while preserving new actionable events.
-3. **Act.** Handle at most five items per batch, oldest within each group; recover uncertain
-launches before dispatch; prioritize waiting PR fixes over new builds.
-   Re-read capacity after each handoff; server admission is authoritative.
+   **Child notifications.** Notices are hints, not state. Before notices/notification-driven cleanup,
+   load `phx shift prompt cleanup` for duplicate coalescing and new actionable events.
+4. **Act.** At most five non-fill items per batch, oldest within groups;
+prioritize waiting PR fixes over new builds.
+   Re-read capacity after handoffs; server admission is authoritative.
    Send kickoff unchanged and relay changed worker-policy sections verbatim to retained writers.
 
-   **Launch identity/recovery.** Finish each reserve/create/confirm before reserving another:
+   **Launch identity/recovery.** Recover uncertain intents first. Finish reserve/create/confirm
+   before another reservation; `--fill` batches require all create/confirms before repeating.
    - Reserve with `phx shift launch --captain <id> --item <item>`. For current charter-required
      independent final-head review append `--independent-final-head-review
      --charter-revision <validated revision>` under the worker's *Current writer review authority*
@@ -186,7 +189,7 @@ launches before dispatch; prioritize waiting PR fixes over new builds.
 
    Record launches, replacements, withdrawals, answers and escalations with
    `phx shift action --captain <id> --item <item> --action <action> --reason "<why>"`.
-4. **Holds.** For deliberately deferred runnable work, record/refresh
+5. **Holds.** For deliberately deferred runnable work, record/refresh
    `phx shift action --captain <id> --item <item> --action held --reason "<concrete lane order, predecessor ID or mutual exclusion>"`,
    including work beyond this batch. Latest current-version action must be `held`; refresh each
    wake. It expires after 30 minutes, staleness, ending or version change.
@@ -194,7 +197,7 @@ launches before dispatch; prioritize waiting PR fixes over new builds.
    Clear satisfied holds through supported controls. Existing dependency/pause/capacity exclusions
    need no duplicate hold; absent charter IDs are no reason. Otherwise launch eligible work or
    explain its wait; the 60-minute dispatch-overdue budget needs no second timer.
-5. **Record sessions/focus.** Run `phx shift heartbeat --captain <id> --focus <acted-on items>`.
+6. **Record sessions/focus.** Run `phx shift heartbeat --captain <id> --focus <acted-on items>`.
    Include `--session <native ID> "<name>"` for every unarchived Phalanx session identified above;
    for verified writer nonces add `--session-writer <ID> <full nonce>`, never credentials.
    Keep item/writer binding IDs for diagnostics; `--no-sessions` means none visible.
@@ -202,7 +205,7 @@ launches before dispatch; prioritize waiting PR fixes over new builds.
    `--session-availability <ID> present|missing|deleted`. Retain known absence until superseded;
    partial inventory, writer ending or archival is not deletion. Unverified links stay unverified;
    availability observations do not launch replacements.
-6. **Resource hygiene.** Apply the loaded *Resource hygiene and stale previews* instructions once
+7. **Resource hygiene.** Apply the loaded *Resource hygiene and stale previews* instructions once
    per scheduled wake after reconciliation; not on each message, batch or non-wake heartbeat.
 
 Wakes: `phx shift quota`; optional `phx shift usage`.

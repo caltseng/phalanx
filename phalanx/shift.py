@@ -18,7 +18,7 @@ from string import Template
 import unicodedata
 from urllib.parse import urlencode
 
-from .api_client import APIClient, quote_segment as _q
+from .api_client import APIClient, APIError, quote_segment as _q
 from .charter import ShiftError, delegated_intake, load_charter, load_config
 from .work_cli import CREDENTIAL
 from .file_lock import wait_file_lock
@@ -141,7 +141,7 @@ def start(api, charter, session_ref, parent_id=None, *, runtime=None, config=Non
 
 def heartbeat(api, charter, captain_id, *, wake=False, state=None, focus=None, sessions=None,
               handoff_note=None, compaction_count=None, config=None, repository_blocks=(), repository_ready=(),
-              current=None, next_wake_seconds=None):
+              current=None, next_wake_seconds=None, include_launch=True):
     """Post a heartbeat with the charter's current revision. Omitted fields keep their last value.
 
     That includes the declared `next_wake_seconds`, which extends the server's staleness window;
@@ -181,7 +181,10 @@ def heartbeat(api, charter, captain_id, *, wake=False, state=None, focus=None, s
     if next_wake_seconds is not None:
         body["next_wake_seconds"] = next_wake_seconds
     captain = api(f"/v1/captains/{_q(captain_id)}", body=body, method="PUT")
-    return {"captain": captain, "charter": charter, "shift": shift_bounds(captain, charter)}
+    result = {"captain": captain, "charter": charter, "shift": shift_bounds(captain, charter)}
+    if include_launch:
+        result.update(_launch_obligation(status(api, charter, captain_id, captain=captain), captain_id))
+    return result
 
 
 def _summary(item):
@@ -242,7 +245,7 @@ def status(api, charter, captain_id=None, captain=None):
     created_at = {item["id"]: item["created_at"] for item in items}
     excluded = len(items) - len(scoped)
     capacity = api("/v1/dispatch/settings")
-    return {
+    result = {
         "issue_scout": api("/v1/issue-scout"),
         "flags": api("/v1/flags")["flags"],
         "captains": api("/v1/captains?limit=100")["captains"],
@@ -266,6 +269,22 @@ def status(api, charter, captain_id=None, captain=None):
         "observation_warnings": observation_warnings,
         **({"captain": captain if captain is not None else api(f"/v1/captains/{_q(captain_id)}")}
            if captain_id else {}),
+    }
+    result.update(_launch_obligation(result, captain_id))
+    return result
+
+
+def _launch_obligation(observed, captain_id):
+    deficit = max(0, min(observed["max_building_writers"] - observed["building_writers"],
+                         observed["max_writers"] - observed["active_writers"],
+                         len(observed["pickup_candidates"])))
+    return {
+        "launch_deficit": deficit,
+        "required_fill_action": (
+            f"Run phx shift launch --captain {captain_id or '<id>'} --fill; create/confirm each returned "
+            "native session, then repeat until launch_deficit is zero before other coordination. "
+            "Preserve current charter review requirements and recover uncertain launches by full nonce."
+            if deficit else None),
     }
 
 
@@ -376,6 +395,10 @@ def _briefing_delta(previous, current, expected_revision):
 def prepare_briefing(api, charter, captain_id, *, canary=False, captain=None):
     state = api(f"/v1/captains/{_q(captain_id)}/briefing")
     observed = status(api, charter, captain_id, captain=captain)
+    def finish(result):
+        result.update(_launch_obligation(observed, captain_id))
+        return result
+
     snapshot = _briefing_snapshot(observed, charter)
     snapshot_json = _canonical_json(snapshot)
     digest = hashlib.sha256(snapshot_json.encode("utf-8")).hexdigest()
@@ -402,9 +425,9 @@ def prepare_briefing(api, charter, captain_id, *, canary=False, captain=None):
                 "payload": pending.get("payload", {}),
                 "full_reconciliation": pending.get("full_reconciliation", False),
             })
-            return _briefing_result(staged, captain_id, canary,
+            return finish(_briefing_result(staged, captain_id, canary,
                                     status_bytes=len(_canonical_json(observed).encode("utf-8")),
-                                    audit_status=observed if canary else None)
+                                    audit_status=observed if canary else None))
     else:
         if not canary:
             full_reason = "incremental delivery disabled outside an approved canary"
@@ -436,9 +459,9 @@ def prepare_briefing(api, charter, captain_id, *, canary=False, captain=None):
         "snapshot_digest": digest, "snapshot": snapshot, "payload": payload,
         "full_reconciliation": full,
     })
-    return _briefing_result(staged, captain_id, canary, len(snapshot_json.encode("utf-8")),
+    return finish(_briefing_result(staged, captain_id, canary, len(snapshot_json.encode("utf-8")),
                             status_bytes=len(_canonical_json(observed).encode("utf-8")),
-                            audit_status=observed if canary else None)
+                            audit_status=observed if canary else None))
 
 
 def _briefing_result(staged, captain_id, canary, snapshot_bytes=None, *, status_bytes=None, audit_status=None):
@@ -735,6 +758,27 @@ def next_wake(api, charter, captain, now=None):
                 else "no work signal since the previous heartbeat")}
 
 
+def launch_fill(api, config, charter, captain_id, *, independent_final_head_review=False,
+                charter_revision=None):
+    """Reserve a bounded batch through the same atomic, replayable per-item admission."""
+    observed = status(api, charter, captain_id)
+    launches, errors = [], []
+    for item_id in observed["pickup_candidates"][:observed["launch_deficit"]]:
+        try:
+            launches.append(launch(api, config, charter, captain_id, item_id,
+                                   independent_final_head_review=independent_final_head_review,
+                                   charter_revision=charter_revision))
+        except (APIError, ShiftError, WorkspaceError, OSError) as error:
+            errors.append({"item_id": item_id, "reason": str(error),
+                           "recovery": "Reservation may have been accepted. Reconcile this item, its credential "
+                                       "and full-nonce native inventory before retrying --fill."})
+            break
+    return {"outcome": "partial" if errors else "succeeded",
+            "launches": launches, "errors": errors, "reserved_count": len(launches),
+            "initial_launch_deficit": observed["launch_deficit"],
+            "next_action": "Create/confirm returned sessions by full nonce, then re-read status and fill remaining capacity."}
+
+
 def wake(api, charter, captain_id, *, config, canary=False, legacy_server_revision=None):
     from .issue_scout_client import scout
 
@@ -748,7 +792,7 @@ def wake(api, charter, captain_id, *, config, canary=False, legacy_server_revisi
     current = api(f"/v1/captains/{_q(captain_id)}")
     upcoming = next_wake(api, charter, current)
     result = heartbeat(api, charter, captain_id, wake=True, config=config, current=current,
-                       next_wake_seconds=upcoming["step_seconds"])
+                       next_wake_seconds=upcoming["step_seconds"], include_launch=False)
     captain = result["captain"]
     result["next_wake"] = upcoming
     result["shift"] = shift_bounds(captain, charter, datetime.fromisoformat(captain["heartbeat_at"]))
@@ -772,7 +816,11 @@ def wake(api, charter, captain_id, *, config, canary=False, legacy_server_revisi
     else:
         result["briefing"] = prepare_briefing(api, charter, captain_id, canary=canary, captain=captain)
     briefing = result["briefing"]
+    result.update(_launch_obligation(briefing["legacy_status"], captain_id) if legacy_server_revision
+                  else {key: briefing[key] for key in ("launch_deficit", "required_fill_action")})
     wake_reasons = []
+    if result["launch_deficit"]:
+        wake_reasons.append("required capacity fill before other coordination")
     if briefing.get("full_reconciliation"):
         wake_reasons.append("full reconciliation required")
     elif briefing.get("change_count", 0):
@@ -1060,7 +1108,10 @@ def add_shift_command(commands):
     start_writer = actions.add_parser("launch", parents=[shared],
                                       help="prepare an item's worktree and register its writer intent")
     start_writer.add_argument("--captain", required=True)
-    start_writer.add_argument("--item", required=True)
+    selection = start_writer.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--item")
+    selection.add_argument("--fill", action="store_true",
+                           help="reserve eligible items up to both capacity limits in one batch")
     start_writer.add_argument("--independent-final-head-review", action="store_true",
                               help="project the current charter's required independent NON-AUTHOR exact-head review")
     start_writer.add_argument("--charter-revision",
@@ -1175,6 +1226,8 @@ def _writer_command(api, args):
 
 
 def run_shift(args):
+    if args.shift_command == "launch" and args.fill and args.replaces:
+        raise ShiftError("--fill cannot replace writers; recover each existing writer explicitly")
     if args.shift_command == "prompt":
         print(prompt(args.name))
         return
@@ -1224,7 +1277,9 @@ def run_shift(args):
             "archive-check": lambda: archive_check(api, config, charter, args.session, args.by,
                 item_id=args.item, worktree=args.worktree, no_worktree=args.no_worktree),
             "archive-result": lambda: archive_result(api, args.session, args.outcome, args.reason, args.by),
-            "launch": lambda: launch(api, config, charter, args.captain, args.item, replaces=args.replaces,
+            "launch": lambda: launch_fill(api, config, charter, args.captain,
+                independent_final_head_review=args.independent_final_head_review, charter_revision=args.charter_revision)
+                if args.fill else launch(api, config, charter, args.captain, args.item, replaces=args.replaces,
                 independent_final_head_review=args.independent_final_head_review, charter_revision=args.charter_revision),
             "usage": lambda: _usage_command(api, args),
             "quota": lambda: _quota_command(api, config, args),

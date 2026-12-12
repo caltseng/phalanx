@@ -511,7 +511,8 @@ class CharterTest(unittest.TestCase):
                   "seconds": 300, "step_seconds": 300, "actionable": False,
                   "periodic_audit_due": False, "overdue_development_investigations": []}),
               mock.patch("phalanx.issue_scout_client.scout", return_value={"state": "disabled"}),
-              mock.patch.object(shift, "prepare_briefing", return_value={"unchanged": True})):
+              mock.patch.object(shift, "prepare_briefing", return_value={
+                  "unchanged": True, "launch_deficit": 0, "required_fill_action": None})):
             result = shift.wake(api, charter, "captain", config=self.config, canary=True)
         self.assertEqual(result["shift"]["handoff_due"], ["shift age reached 24 h"])
         self.assertTrue(result["wake_gate"]["model_action_required"])
@@ -530,7 +531,8 @@ class CharterTest(unittest.TestCase):
                   "periodic_audit_due": False, "overdue_development_investigations": [],
                   "reason": "owner question escalation due"}),
               mock.patch("phalanx.issue_scout_client.scout", return_value={"state": "disabled"}),
-              mock.patch.object(shift, "prepare_briefing", return_value={"unchanged": True})):
+              mock.patch.object(shift, "prepare_briefing", return_value={
+                  "unchanged": True, "launch_deficit": 0, "required_fill_action": None})):
             result = shift.wake(api, charter, "captain", config=self.config, canary=True)
         self.assertTrue(result["wake_gate"]["model_action_required"])
         self.assertIn("owner question escalation due", result["wake_gate"]["reasons"][0])
