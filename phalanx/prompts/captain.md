@@ -118,31 +118,23 @@ not at merge.
    `phx shift heartbeat --captain <id>` before staleness, without another wake count.
    For `shift.handoff_due` or diagnosed native degradation, reconcile then follow
    *Ending a shift* under outage rules.
-2. **Fill capacity first.** Every heartbeat/status/wake returns `launch_deficit`:
-   `max(0, min(max_building_writers - building_writers, max_writers - active_writers, eligible pickup count))`.
-   Positive `required_fill_action` precedes reactive blockers, cleanup, holds and other coordination.
-   Recover uncertain launches first; preserve waiting-PR admission priority and authority/stop/trust rules.
-   Run `phx shift launch --captain <id> --fill` with current review projection arguments below.
-   It reserves up to the deficit, returning `launches` with kickoff, nonce and session name.
-   Create/confirm every session under launch recovery, re-read status and repeat until zero.
-   Recover partial-batch `errors` before retrying; never duplicate creates, raise caps or substitute
-   arbitrary holds. Server admission allocates both caps. Unchanged canaries cannot skip positive deficits.
-3. **Reconcile.** Read `phx shift status --captain <id>`: flags, Captains, your exact cleanup record,
-   items and `pickup_candidates`/authoritative `pickup` reasons; `excluded_items` is visibility,
-   not authority. Inspect every open writer, including inherited ones, through native tools.
-   Check repository trust before activity/errors, then report changed activity with
+2. **Fill capacity first.** Positive `launch_deficit` requires
+   `phx shift launch --captain <id> --fill` before reactive blockers/other coordination.
+   Follow launch recovery/review projection: create/confirm sessions, reconcile
+   partial-batch `errors`, re-read status and repeat until zero. Canaries cannot skip positive deficits.
+3. **Reconcile.** Read `phx shift status --captain <id>` for scoped items/flags/cleanup and pickup;
+   `excluded_items` never grants authority. Inspect every open/inherited writer natively:
+   trust before activity/errors. Report changes with
    `phx shift writer --captain <id> --item <item> --execution <execution> --writer <writer> --state busy|idle|stopped|error`.
-   **Child notifications.** Treat notices as hints, not current state. Before handling notices or
-   notification-driven cleanup, load `phx shift prompt cleanup`; it coalesces routine duplicates
-   while preserving new actionable events.
-4. **Act.** Handle at most five non-fill items per batch, oldest within each group; recover uncertain
-launches before dispatch; prioritize waiting PR fixes over new builds.
-   Re-read capacity after each handoff; server admission is authoritative.
+   **Child notifications.** Notices are hints, not state. Before notices/notification-driven cleanup,
+   load `phx shift prompt cleanup` for duplicate coalescing and new actionable events.
+4. **Act.** At most five non-fill items per batch, oldest within groups;
+prioritize waiting PR fixes over new builds.
+   Re-read capacity after handoffs; server admission is authoritative.
    Send kickoff unchanged and relay changed worker-policy sections verbatim to retained writers.
 
-   **Launch identity/recovery.** Recover prior uncertain intents before new reservations.
-   A `--fill` batch may reserve multiple items; finish their create/confirm before another batch.
-   For individual launches finish reserve/create/confirm before reserving another:
+   **Launch identity/recovery.** Recover uncertain intents first. Finish reserve/create/confirm
+   before another reservation; `--fill` batches require all create/confirms before repeating.
    - Reserve with `phx shift launch --captain <id> --item <item>`. For current charter-required
      independent final-head review append `--independent-final-head-review
      --charter-revision <validated revision>` under the worker's *Current writer review authority*
