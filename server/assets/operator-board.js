@@ -72,6 +72,22 @@
     return absolute.format(time) + " · " + new Date(time).toISOString().replace(".000", "");
   }
 
+  function closedTiming(item) {
+    const queued = epoch(item.createdAt);
+    const activated = epoch(item.activeStartedAt);
+    const merged = outcomeKey(item) === "checked_in" ? epoch(item.delivery?.mergedAt) : null;
+    const closed = epoch(item.closedAt);
+    const validActivation = activated != null &&
+      (queued == null || queued <= activated) && (closed == null || activated <= closed);
+    return h("span", { class: "dur" },
+      validActivation && merged != null && activated <= merged &&
+        h("strong", { class: "check-in-time", title: "Activated " + stamp(activated) + " · Merged " + stamp(merged) },
+          "Check-in " + span(merged - activated)),
+      validActivation && queued != null &&
+        h("span", { class: "queue-time", title: "Enqueued " + stamp(queued) + " · Activated " + stamp(activated) },
+          "Initial queue " + span(activated - queued)));
+  }
+
   // A relative age with the local and UTC time on hover.
   function ago(value, now, attrs = {}) {
     const time = epoch(value);
@@ -658,9 +674,7 @@
         h("span", { class: "stage", text: stateText }),
         h("span", { class: "age" }, "closed ", ago(item.closedAt, now)),
         prCell(item),
-        h("span", { class: "dur", title: "Intake " + stamp(item.createdAt) + " · Closed " + stamp(item.closedAt) },
-          epoch(item.createdAt) && epoch(item.closedAt) ? "took " + span(epoch(item.closedAt) - epoch(item.createdAt)) : "—",
-          h("span", { class: "sr-only", text: " · Intake " + stamp(item.createdAt) + " · Closed " + stamp(item.closedAt) })),
+        closedTiming(item),
         h("span", { class: "reason faint" }, item.writer && writerCell(item),
           item.writer && shortfall(item) ? " " : "", shortfall(item))
       ] : [

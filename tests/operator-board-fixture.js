@@ -4,6 +4,7 @@
   const result = document.querySelector("#result");
   const now = new Date().toISOString();
   const hourAgo = new Date(Date.now() - 3600000).toISOString();
+  const minutesBeforeClose = minutes => new Date(Date.parse(now) - minutes * 60000).toISOString();
   const nativeId = "12345678-1234-1234-1234-123456789abc";
   const copilotUrl = "ghapp://sessions/" + nativeId;
   const codexUrl = "codex://threads/" + nativeId;
@@ -48,10 +49,14 @@
   };
   const success = {
     ...failure, id: "done", title: "Verify rollout", status: "completed", outcome: "checked_in",
+    activeStartedAt: minutesBeforeClose(40), stageStartedAt: minutesBeforeClose(20),
     output: { kind: "pr", url: "https://example.com/pull/1" },
     writer: { state: "ended", runtime: "codex", sessionId: nativeId, sessionLink: sessionLink(codexUrl) },
-    delivery: { mergeCommit: "a40536e" + "0".repeat(33), method: "squash_or_rebase", mergedAt: now }
+    delivery: { mergeCommit: "a40536e" + "0".repeat(33), method: "squash_or_rebase", mergedAt: minutesBeforeClose(15) }
   };
+  const historicalMerge = { ...success, id: "historical", delivery: { ...success.delivery, mergedAt: null } };
+  const inconsistentMerge = { ...success, id: "inconsistent",
+    delivery: { ...success.delivery, mergedAt: minutesBeforeClose(50) } };
   const draft = {
     ...success, id: "draft", title: "Reviewable draft", outcome: "draft_published",
     publicationMode: "draft", delivery: undefined,
@@ -141,7 +146,9 @@
         if (!openReady) await firstOpen;
         return snapshot("open:" + cursor, { items: cursor ? [queued] : [waiting, running, ...layoutRows, queued, external, resumed], nextCursor: cursor ? null : "more-open" });
       }
-      return snapshot("closed:" + cursor, { items: cursor ? [] : [success, observed, ready, short, failure, draft, cancelled, report], nextCursor: cursor ? null : "older-closed" });
+      return snapshot("closed:" + cursor, { items: cursor ? [] :
+        [success, observed, ready, short, failure, draft, cancelled, report, historicalMerge, inconsistentMerge],
+      nextCursor: cursor ? null : "older-closed" });
     },
     async flags() {
       if (offline) throw new Error("API offline");
@@ -206,6 +213,22 @@
   const assert = (condition, message) => { if (!condition) throw new Error(message); };
   const button = name => root.querySelector('button[aria-label="' + name + '"]');
   const item = id => root.querySelector('button[data-item="' + id + '"]');
+  function checkClosedTiming() {
+    const timing = id => item(id).closest("li").querySelector(".dur");
+    const primary = timing("done").querySelector("strong");
+    const secondary = timing("done").querySelector(".queue-time");
+    assert(primary?.textContent === "Check-in 25m" && secondary?.textContent === "Initial queue 20m" &&
+      timing("done").firstElementChild === primary,
+    "Check-in uses first activation and actual merge, not a later attempt or reconciliation; initial queue is secondary");
+    assert([primary, secondary].every(node => node.scrollWidth <= node.clientWidth) &&
+      primary.getBoundingClientRect().top < secondary.getBoundingClientRect().top,
+    "Both timings are readable without clipping at " + innerWidth + "px");
+    for (const id of ["ready", "observed", "historical", "inconsistent"]) {
+      assert(timing(id).textContent === "Initial queue 20m",
+        "Queue remains meaningful without a verified, chronologically valid merge time: " + id);
+    }
+    assert(!timing("fail").textContent, "A missing activation cannot be replaced with enqueue or closure");
+  }
   const section = id => root.querySelector(".sec-" + id);
   const status = () => root.querySelector('[role="status"]').textContent;
   const refresh = () => root.querySelector('[data-action="refresh"]').click();
@@ -401,6 +424,7 @@
         summary.querySelector(".counts").textContent.includes("200 running"),
       "Live/source context and global summary metrics remain visible: " +
         JSON.stringify({ health: health.textContent, counts: summary.querySelector(".counts").textContent }));
+      checkClosedTiming();
       if (checkActiveLayout) {
         const rows = [...section("active").querySelectorAll(".line")];
         const cells = selector => rows.map(row => row.querySelector(selector));
@@ -840,8 +864,9 @@
     assert(root.querySelector(".fgroup .captain-ref.captain-ended .t-muted .mark-captain") &&
       root.querySelector(".fgroup .captain-ref.captain-ended").textContent.includes("ended"),
     "Flag Captain reference uses a muted helmet and distinguishes ended");
-    assert(/closed \d+s ago/.test(item("done").closest("li").querySelector(".age").textContent) &&
-      item("done").closest("li").querySelector(".dur").textContent.startsWith("took 1h"), "Closed times explain age and duration");
+    assert(/closed \d+s ago/.test(item("done").closest("li").querySelector(".age").textContent),
+      "Closed age remains independent of check-in time");
+    checkClosedTiming();
     ended().open = true;
     refresh();
     await tick();

@@ -292,7 +292,7 @@ body { margin: 0; }
 .line > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .items .line { cursor: pointer; }
 .items .line:hover, .fgroup > summary:hover { background: var(--hover); }
-.closed .line { grid-template-columns: 1rem minmax(14rem, 2.6fr) minmax(5rem, .7fr) 8.5rem 7rem 3.6rem 6rem minmax(8rem, 1.4fr); }
+.closed .line { grid-template-columns: 1rem minmax(0, 2.6fr) minmax(4rem, .7fr) 8.5rem 7rem 3.6rem 8.5rem minmax(0, 1.4fr); }
 .name { display: flex; align-items: center; gap: .4rem; }
 .name > button.title {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -304,6 +304,9 @@ body { margin: 0; }
 .age { color: var(--muted); }
 .sec-active .age { text-align: start; }
 .closed .age { text-align: left; }
+.closed .dur { display: grid; text-align: start; padding-block: .2rem; }
+.dur .check-in-time { color: var(--ink); }
+.dur .queue-time { color: var(--muted); font-size: 12px; }
 .reason { color: var(--muted); }
 .t-attn .reason, .t-fail .reason { color: var(--ink); }
 .writer.w-busy { color: var(--run); }
@@ -424,7 +427,6 @@ body { margin: 0; }
   .line > :not(.glyph, .name, .age) { order: 2; font-size: 12px; }
   .line > .repo { margin-left: 1.55rem; }
   .line > .reason { flex: 1 1 100%; padding-left: 1.55rem; }
-  .line > .dur { display: inline; }
   .captains .line > .stat:first-of-type { margin-left: 1.55rem; }
   /*
    * Item rows: the title shares its line with the PR and session targets, so each 44px target
@@ -438,7 +440,9 @@ body { margin: 0; }
   .items .line > .pr.faint { display: none; }
   .items .line a.writer, .closed .line > .reason > a { justify-content: flex-start; }
   .items .line > :is(.repo, .stage, .age, .dur) { order: 2; flex: 0 1 auto; font-size: 12px; color: var(--muted); }
-  .items .line > :is(.stage, .age, .dur)::before { content: "·"; margin-right: .55rem; color: var(--faint); }
+  .items .line > :is(.stage, .age)::before { content: "·"; margin-right: .55rem; color: var(--faint); }
+  .closed .line > .dur { flex: 0 0 100%; padding-block: 0; }
+  .closed .line > .dur:empty { display: none; }
   .items .line > .repo { margin-left: 0; }
   .items .line > .reason { order: 3; flex: 1 1 100%; padding-left: 0; }
   .closed .line > .reason { order: 2; flex: 1 1 auto; }
