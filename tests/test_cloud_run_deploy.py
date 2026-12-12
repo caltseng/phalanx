@@ -358,6 +358,7 @@ class PlanTest(unittest.TestCase):
             push_range = repo / ".git" / "range"
             for path in ("server/internal/httpapi/contract-docs/worker.md", "server/internal/postgres/migrations/x.sql",
                          "server/assets/guide.md", "server/go.sum", "server/Dockerfile.dockerignore",
+                         "server/.gitattributes",
                          ".github/workflows/deploy.yml", ".github/actions/setup-ci/action.yml",
                          "scripts/server_source.py"):
                 with self.subTest(path=path):
@@ -570,6 +571,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertNotIn("id-token:", classify)
         self.assertNotIn("gcloud ", classify)
         self.assertIn("run-id: ${{ github.event.workflow_run.id }}", classify)
+        self.assertIn("merge-multiple: true", classify)
         self.assertIn("CI_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}", classify)
         self.assertIn("CANDIDATE: ${{ github.event.workflow_run.head_sha }}", classify)
         self.assertIn("id-token: write", text)

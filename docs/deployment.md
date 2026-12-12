@@ -10,7 +10,8 @@ See [ownership](architecture.md#deployment-and-recovery-boundaries).
 
 [`deploy.yml`](../.github/workflows/deploy.yml) considers a `main` push only after CI
 succeeds for that exact commit. CI runs the usual tests on every `main` push, including
-docs-only pushes. Deploy compares the full push (`before` to `after`), not the head's
+docs-only pushes, and a newer push cannot cancel a pending run for an older push.
+Deploy compares the full push (`before` to `after`), not the head's
 first parent or the serving revision. It matches Docker build/context inputs (including
 vendored dependencies, embedded Markdown/SQL and shipped assets), Git attributes,
 Actions workflows and local actions, and the deploy scripts. When none changed, it
@@ -33,7 +34,9 @@ undelivered runtime change.
 
 Eligible deployments are serialized: a running deploy is never
 cancelled, a newer queued run replaces an older queued one, and commits already serving or
-superseded by a serving descendant are skipped. Each deploy:
+superseded by a serving descendant are skipped. If an out-of-order completion displaces
+an eligible run with a newer commit, rerun its canceled Deploy workflow using the same CI
+evidence; check the candidate SHA, not the order in which jobs queued. Each deploy:
 
 1. Authenticates through Workload Identity Federation; GitHub holds no keys or tokens.
 2. Requires one revision with all traffic, then reads its commit from the image's

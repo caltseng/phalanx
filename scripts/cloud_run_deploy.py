@@ -48,7 +48,7 @@ SECRET_NAME = re.compile(r"[A-Za-z0-9_-]{1,255}")
 ENV_DELIMITERS = ("|", "~", "#", "!", "%")
 DEPLOY_INPUTS = (
     "server/Dockerfile", "server/Dockerfile.dockerignore", ".dockerignore", ".gitattributes",
-    "server/go.mod", "server/go.sum", "server/cmd", "server/internal", "server/third_party",
+    "server/.gitattributes", "server/go.mod", "server/go.sum", "server/cmd", "server/internal", "server/third_party",
     "server/assets", ".github/workflows", ".github/actions",
     "scripts/cloud_run_deploy.py", "scripts/server_source.py",
 )
