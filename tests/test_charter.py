@@ -214,6 +214,7 @@ class CharterTest(unittest.TestCase):
                     "- `delivery`:", 1)[0].split())
                 delivery = " ".join(prompt.split("- `delivery`:", 1)[1].split())
                 self.assertIn(f"Target: {current}", prompt)
+                self.assertIn("Publication mode: ready", prompt)
                 self.assertIn("gh pr create --base release", publication)
                 self.assertIn("submit the PR URL and retain this writer in delivery", publication)
                 self.assertIn('{"outcome": "succeeded", "pr_url":', publication)
@@ -401,8 +402,15 @@ class PromptTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         prompts = root / "phalanx" / "prompts"
         sources = {path.stem: path.read_text(encoding="utf-8") for path in sorted(prompts.glob("*.md"))}
-        for name, source in sources.items():
+        help_result = run_cli(["shift", "prompt", "--help"])
+        self.assertEqual(help_result.returncode, 0, help_result.stderr)
+        choices = re.search(r"\{([\w-]+(?:,[\w-]+)*)\}", help_result.stdout)
+        self.assertIsNotNone(choices, help_result.stdout)
+        names = choices.group(1).split(",")
+        self.assertCountEqual(names, sources.keys())
+        for name in names:
             with self.subTest(prompt=name):
+                source = sources[name]
                 self.assertTrue(source.strip())
                 self.assertNotIn("python -m phalanx", source)
                 expected = source
