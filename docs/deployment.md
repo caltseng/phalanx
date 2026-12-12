@@ -59,8 +59,8 @@ unknown, name the blocker and responsible operator. Destructive operations, poss
 downgrades, new services and credential-scope changes require explicit owner decisions.
 Trust/privacy and required review/CI remain hard.
 
-Use supported CLI/API/dashboard controls and configured role credentials for production queue
-operations, not direct SQL or interactive automation logins.
+Use supported operator tooling and configured role credentials for production queue operations,
+diagnosis and recovery, not direct SQL or interactive automation logins.
 
 The pipeline above performs routine production upgrades. Schema changes and local
 self-hosted upgrades go through the existing service owner:
