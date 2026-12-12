@@ -35,6 +35,10 @@ in `tests/postgres_fixture.py`; test modules hold no shared fixtures. Register t
 directories with `self.enterContext(TemporaryDirectory())` before starting a server so
 cleanup stops the server before deleting its database.
 
+The shift archive tests share Git setup but start a fresh SQLite server per case.
+This keeps a preceding case's background jobs and pooled connections out of the
+next case's database setup; Python's online backup can keep retrying a busy target.
+
 `server/internal/sqlite/schema.sql` is the only SQLite DDL; `seed.sql` holds a new store's
 singleton rows. `phalanx-server initialize` applies both, `internal/testdb` builds DDL-only
 Go fixtures and Python HTTP tests create stores with `fixtures.initialize`.
