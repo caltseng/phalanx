@@ -2,6 +2,7 @@
 
 import json
 import unittest
+from unittest import mock
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from secrets import token_urlsafe
@@ -9,10 +10,38 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from fixtures import (
-    OWNER, RUNNER, SharedServerFixture, connect, digest, initialize, write_transaction)
+    OWNER, RUNNER, SharedServerFixture, connect, digest, initialize, run_cli, write_transaction)
 from phalanx import quota
 from phalanx.__main__ import _dispatch, build_parser
 from phalanx.api_client import APIClient, APIError
+
+
+class OwnerDispatchCliTest(unittest.TestCase):
+    def test_owner_dispatch_prints_once_and_quotes_complete_path_segments(self):
+        identifier = "part/ %?#"
+        encoded = "part%2F%20%25%3F%23"
+        for arguments, route in (
+                (["inspect", identifier], f"/v1/items/{encoded}"),
+                (["reply", identifier, identifier, "answer", "--version", "3", "--key", "reply"],
+                 f"/v1/items/{encoded}/executions/{encoded}/reply"),
+                (["cancel", identifier, "--reason", "stop"],
+                 f"/v1/items/{encoded}/executions/{encoded}/cancel"),
+                (["inbox", "--limit", "2", "--after-id", identifier],
+                 "/v1/owner/inbox?limit=2&after_time=&after_id=part%2F+%25%3F%23"),
+                (["register", "repo", "https://example.test/repo"], "/v1/repositories"),
+                (["intake", "repo", "goal", "--after", "upstream:report"], "/v1/items")):
+            response = {"execution": {"id": identifier, "version": 3}}
+            with (self.subTest(command=arguments[0]), mock.patch("phalanx.__main__.APIClient") as client):
+                client.return_value.call.return_value = response
+                result = run_cli(arguments, env={"PHALANX_OWNER_TOKEN": OWNER})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout), response)
+                self.assertEqual(client.return_value.call.call_args.args[0], route)
+                if arguments[0] == "cancel":
+                    self.assertEqual(client.return_value.call.call_args.kwargs["key"], f"cancel-{identifier}-3")
+                if arguments[0] == "intake":
+                    self.assertEqual(client.return_value.call.call_args.kwargs["body"]["dependencies"],
+                                     [{"upstream_id": "upstream", "milestone": "report"}])
 
 
 class DispatchTest(SharedServerFixture, unittest.TestCase):

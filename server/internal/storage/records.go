@@ -171,7 +171,7 @@ type OperatorRow struct {
 	Label, Goal, DisplayTitle, DependencyWait, TargetBranch    *string
 	QueuePriority                                              int64
 	LastAdvancedAt                                             string
-	WaitSince, ActiveStartedAt                                 *string
+	WaitSince, ActiveStartedAt, ItemActiveStartedAt            *string
 	RevisionRound                                              int64
 	PRURL, PRState, PRHeadSHA, PRCI, PRCIHeadSHA               *string
 	PRNumber, PRAdditions, PRDeletions, DuplicateCount         *Number

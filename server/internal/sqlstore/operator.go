@@ -20,6 +20,11 @@ func (tx *Tx) operatorSummary() string {
 	execution.queue_priority,execution.dependency_wait_json,` + tx.json("item.request_json", "target_branch") + `,
 	progress.last_advanced_at,progress.wait_since,progress.revision_round,
 	(SELECT ` + tx.aggregateText("min", "started_at") + ` FROM attempts WHERE execution_id=execution.id),
+	CASE WHEN execution.status IN ` + tx.terminalStatuses() + ` THEN
+		(SELECT ` + tx.aggregateText("min", "attempt.started_at") + ` FROM executions AS history
+		 JOIN attempts AS attempt ON attempt.execution_id=history.id
+		 WHERE history.item_id=item.id AND history.` + tx.ordinal() + `<=execution.` + tx.ordinal() + `)
+	END,
 	pr.url,pr.number,pr.state,pr.draft,pr.merged,pr.head_sha,pr.additions,pr.deletions,pr.ci,pr.ci_head_sha,pr.duplicate_count,
 	coalesce(json_array_length(` + tx.sql("execution.dependency_wait_json", "json_document(execution.dependency_wait_json)") + `),0),
 	writer.id,writer.state,writer.runtime,writer.captain_id,writer.session_id,writer.session_url,writer.last_progress_at,
@@ -44,6 +49,7 @@ func scanOperatorRow(row scanner) (storage.OperatorRow, error) {
 	err := row.Scan(&r.ID, &r.ItemID, &r.Version, &r.CreatedAt, &r.UpdatedAt, &r.Stage, &r.Status, &r.StateJSON,
 		&r.RetryAt, &r.HandoffHead, &r.ReadySince, &r.ItemCreatedAt, &r.Label, &r.RepositoryID, &r.Goal, &r.DisplayTitle,
 		&r.QueuePriority, &r.DependencyWait, &r.TargetBranch, &r.LastAdvancedAt, &r.WaitSince, &r.RevisionRound, &r.ActiveStartedAt,
+		&r.ItemActiveStartedAt,
 		&r.PRURL, &number, &r.PRState, &r.PRDraft, &r.PRMerged, &r.PRHeadSHA, &additions, &deletions,
 		&r.PRCI, &r.PRCIHeadSHA, &duplicates, &r.BlockedCount, &r.WriterID, &r.WriterState, &r.WriterRuntime,
 		&r.WriterCaptainID, &r.WriterSessionID, &r.WriterSessionURL, &r.WriterProgressAt, &r.WriterProgressNote, &r.WriterEndedAt,

@@ -206,6 +206,39 @@ class OperatorTest(SharedServerFixture, unittest.TestCase):
                                                   "merged_at": None})
         self.assertIsNone(results[1]["delivery"])
 
+    def test_closed_rerun_preserves_original_enqueue_and_first_attempt(self):
+        first_id, rerun_id, item_id = identifier(8), identifier(9008), identifier(100008)
+        activated = "2025-01-01T04:00:00.000000+00:00"
+        merged_at = "2025-01-02T18:00:00.000000+00:00"
+        ready = {**QUEUED, "target": Target.MERGED, "stage": Stage.DEVELOPMENT}
+        first_closed = {**ready, "target": Target.READY, "status": Status.COMPLETED, "stage": Stage.DELIVERY,
+                        "final_output": {"url": "https://github.com/example/project/pull/455",
+                                         "revision": {"head": "before", "base": "base"}}}
+        merged = {**ready, "status": Status.COMPLETED, "stage": Stage.DELIVERY, "final_output": {
+            "url": "https://github.com/example/project/pull/456", "revision": {"head": "head", "base": "base"},
+            "merge_commit": "merge", "merged_at": merged_at,
+        }}
+        with write_transaction(self.path) as db:
+            transition(db, 8, 2, first_closed, at=LATER)
+            db.execute("INSERT INTO attempts VALUES (?, ?, ?, ?, ?)",
+                       ("first-attempt", first_id, Stage.DEVELOPMENT, activated, LATER))
+            db.execute(
+                """INSERT INTO executions (id, item_id, previous_id, version, state_json, created_at, updated_at)
+                   VALUES (?, ?, ?, 1, ?, ?, ?)""",
+                (rerun_id, item_id, first_id, json.dumps(ready), LATER, LATER))
+            db.execute("INSERT INTO attempts VALUES (?, ?, ?, ?, ?)",
+                       ("rerun-attempt", rerun_id, Stage.DEVELOPMENT, LATER, LATEST))
+        route = f"/v1/operator/items/{item_id}"
+        opened = self.page(route)["item"]
+        self.assertEqual(opened["active_started_at"], LATER)
+        with write_transaction(self.path) as db:
+            transition(db, 9008, 2, merged, at=LATEST)
+        rerun = self.page(BOARD + "?kind=closed&limit=1")["items"][0]
+        self.assertEqual(rerun["id"], rerun_id)
+        self.assertEqual((rerun["created_at"], rerun["active_started_at"]), (LATER, LATER))
+        self.assertEqual((rerun["item_created_at"], rerun["item_active_started_at"]), (EARLY, activated))
+        self.assertEqual((rerun["closed_at"], rerun["delivery"]["merged_at"]), (LATEST, merged_at))
+
     def test_rows_carry_short_title_full_goal_target_and_created_at(self):
         goal = ("\n  Redesign the operator board for density. Then update DASHBOARD.md and the fixture.\n"
                 "Second line with more detail.")

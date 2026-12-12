@@ -19,6 +19,8 @@ type OperatorSummary struct {
 	PublicationMode          *PublicationMode  `json:"publication_mode"`
 	RepositoryID             string            `json:"repository_id"`
 	CreatedAt                string            `json:"created_at"`
+	ItemCreatedAt            string            `json:"item_created_at"`
+	ItemActiveStartedAt      *string           `json:"item_active_started_at"`
 	ActiveStartedAt          *string           `json:"active_started_at"`
 	ActiveAgeSeconds         *int64            `json:"active_age_seconds"`
 	StageStartedAt           *string           `json:"stage_started_at"`

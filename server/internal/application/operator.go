@@ -296,6 +296,7 @@ func operatorSummary(row storage.OperatorRow, now time.Time, current operatorCon
 		Priority: []string{"low", "normal", "urgent"}[priority], Label: row.Label, Target: state.Target,
 		TargetBranch: row.TargetBranch, PublicationMode: mode, RepositoryID: row.RepositoryID,
 		CreatedAt: row.CreatedAt, ActiveStartedAt: row.ActiveStartedAt, ActiveAgeSeconds: activeAge,
+		ItemCreatedAt: row.ItemCreatedAt, ItemActiveStartedAt: row.ItemActiveStartedAt,
 		StageStartedAt: stageStarted, Stage: row.Stage, Status: row.Status, RevisionRound: row.RevisionRound,
 		LastAdvancedAt: row.LastAdvancedAt, LastProgressAt: row.UpdatedAt, WaitReason: waitReason, Pickup: decision,
 		BlockedPrerequisiteCount: row.BlockedCount, BlockedBy: blockedBy, ResumeTrigger: trigger, NextAction: next,

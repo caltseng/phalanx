@@ -24,6 +24,38 @@ HEAD, OTHER, BASE, MERGE = "a" * 40, "b" * 40, "c" * 40, "d" * 40
 PR_URL = "https://github.com/e/r/pull/7"
 
 
+class WriterSessionNameTest(unittest.TestCase):
+    def test_writer_names_put_task_words_before_a_bounded_discovery_marker(self):
+        for goal, prefix in (
+                ("Fix writer recovery", "Fix writer recovery"),
+                ("# Fix writer recovery\nWith more context", "Fix writer recovery"),
+                ("Fix writer recovery " * 100, "Fix writer recovery"),
+                ("Give newly created Phalanx worker sessions concise human-readable task names",
+                 "Phalanx worker sessions"),
+                ("Implement unified concurrency configuration", "Implement unified concurrency"),
+                ("x" * 100, "x" * 20),
+                (None, "Phalanx task"), (" \n\t", "Phalanx task"),
+                ("\x00Fix\u202ewriter\t recovery", "Fix writer recovery"),
+                ("修复会话名称", "修复会话名称")):
+            with self.subTest(goal=goal):
+                name = shift.writer_session_name(goal)
+                self.assertTrue(name.startswith(prefix), name)
+                self.assertTrue(name.endswith(" [phx]"), name)
+                self.assertLessEqual(len(name), 40)
+        self.assertEqual(shift.writer_session_name("Fix recovery"), "Fix recovery [phx]")
+
+    def test_writer_names_redact_secrets_before_truncating(self):
+        for goal, secret in (
+                ("Fix ghp_1234567890abcdef leakage", "ghp_1234567890abcdef"),
+                ("Fix token=private-value exposure", "private-value"),
+                ("Fix Bearer private-value exposure", "private-value"),
+                ("Fix https://user:private-value@example.test/token leakage", "private-value")):
+            with self.subTest(goal=goal):
+                name = shift.writer_session_name(goal)
+                self.assertTrue(name.startswith("Fix [redacted]"), name)
+                self.assertNotIn(secret, name)
+
+
 class WriterBase(WriterFixture, SharedServerFixture):
     def setUp(self):
         super().setUp()
