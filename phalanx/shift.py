@@ -759,9 +759,10 @@ def launch_fill(api, config, charter, captain_id, *, independent_final_head_revi
             launches.append(launch(api, config, charter, captain_id, item_id,
                                    independent_final_head_review=independent_final_head_review,
                                    charter_revision=charter_revision))
-        except (APIError, ShiftError, WorkspaceError) as error:
+        except (APIError, ShiftError, WorkspaceError, OSError) as error:
             errors.append({"item_id": item_id, "reason": str(error),
-                           "recovery": "Reconcile this reservation and native inventory before retrying --fill."})
+                           "recovery": "Reservation may have been accepted. Reconcile this item, its credential "
+                                       "and full-nonce native inventory before retrying --fill."})
             break
     return {"outcome": "partial" if errors else "succeeded",
             "launches": launches, "errors": errors, "reserved_count": len(launches),

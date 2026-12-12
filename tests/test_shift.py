@@ -225,18 +225,20 @@ class ShiftFixture(SharedServerFixture):
 class BriefingObservationTest(unittest.TestCase):
     def test_fill_preserves_partial_batch_and_stops_after_uncertain_admission(self):
         observed = {"pickup_candidates": ["first", "uncertain", "third"], "launch_deficit": 3}
-        with mock.patch.object(shift, "status", return_value=observed), \
-                mock.patch.object(shift, "launch", side_effect=[
-                    {"item_id": "first", "session_name": "First [phx]", "kickoff": "exact"},
-                    APIError("Connection lost", status=None)]) as launch:
-            result = shift.launch_fill(None, {}, {"revision": "current"}, "captain",
-                                       independent_final_head_review=True, charter_revision="current")
-        self.assertEqual(result["outcome"], "partial")
-        self.assertEqual(result["launches"][0]["kickoff"], "exact")
-        self.assertEqual(result["errors"][0]["item_id"], "uncertain")
-        self.assertEqual(launch.call_count, 2)
-        self.assertTrue(launch.call_args.kwargs["independent_final_head_review"])
-        self.assertEqual(launch.call_args.kwargs["charter_revision"], "current")
+        for error in (APIError("Connection lost", status=None), OSError("Credential promotion failed")):
+            with self.subTest(error=type(error).__name__), \
+                    mock.patch.object(shift, "status", return_value=observed), \
+                    mock.patch.object(shift, "launch", side_effect=[
+                        {"item_id": "first", "session_name": "First [phx]", "kickoff": "exact"}, error]) as launch:
+                result = shift.launch_fill(None, {}, {"revision": "current"}, "captain",
+                                           independent_final_head_review=True, charter_revision="current")
+            self.assertEqual(result["outcome"], "partial")
+            self.assertEqual(result["launches"][0]["kickoff"], "exact")
+            self.assertEqual(result["errors"][0]["item_id"], "uncertain")
+            self.assertIn("may have been accepted", result["errors"][0]["recovery"])
+            self.assertEqual(launch.call_count, 2)
+            self.assertTrue(launch.call_args.kwargs["independent_final_head_review"])
+            self.assertEqual(launch.call_args.kwargs["charter_revision"], "current")
 
     def test_time_derived_display_ages_do_not_create_briefing_changes(self):
         def snapshot(wait_age, quota_age):
