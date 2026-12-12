@@ -61,8 +61,10 @@
     </details>
     <details id="operator-settings" hidden>
       <summary>Settings</summary>
-      <p id="operator-capacity" role="status">Open to load Building, Delivering and Total capacity.</p>
-      <p id="operator-quota" role="status"></p>
+      <ul id="operator-capacity" aria-label="Writer capacity" aria-live="polite">
+        <li>Open to load Building, Delivering and Total capacity.</li>
+      </ul>
+      <ul id="operator-quota" aria-label="Provider quota" aria-live="polite"></ul>
       <button id="operator-settings-refresh" type="button">Refresh capacity</button>
       <form id="operator-settings-form">
         <label for="operator-max-building-writers">Building writers</label>

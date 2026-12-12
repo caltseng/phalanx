@@ -4,7 +4,7 @@
   const ID = /^[0-9a-f]{32}$/;
   const CURSOR = /^[A-Za-z0-9_-]{1,512}$/;
   const EXECUTIONS = "/v1/operator/executions";
-  const { safeUrl, readSignal } = window.PhalanxOperatorHelpers;
+  const { h, safeUrl, readSignal, quotaRows } = window.PhalanxOperatorHelpers;
 
   const filters = new URLSearchParams(location.search);
   // The board applies the saved theme once mounted; apply it earlier so sign-in matches.
@@ -288,7 +288,8 @@
   let clearSettings;
   let reportRead;
 
-  function settingsPanel({ panel, form, refresh, status, fields, noun, saving, saved, read, request, write, display }) {
+  function settingsPanel({ panel, form, refresh, status, fields, noun, announceLoad = true,
+    saving, saved, read, request, write, display }) {
     const submit = form.querySelector('button[type="submit"]');
     const listening = new AbortController();
     let busy = false, generation = 0;
@@ -296,18 +297,18 @@
     async function run(action, task, prefix, failure) {
       const current = ++generation;
       enable(false);
-      status.textContent = action + "...";
+      if (action) status.textContent = action + "...";
       try {
         const value = await task();
         if (generation !== current) return;
-        status.textContent = "";
+        if (status.textContent) status.textContent = "";
         enable(display(value) !== false);
         if (prefix) status.textContent = prefix + (status.textContent && " " + status.textContent);
       } catch (error) {
         if (generation === current) status.textContent = failure(error.message);
       }
     }
-    const load = () => busy || run("Loading " + noun, () => read(readSignal()), "",
+    const load = () => busy || run(announceLoad ? "Loading " + noun : "", () => read(readSignal()), "",
       message => "Could not load " + noun + ". " + message);
     async function save(event) {
       event.preventDefault();
@@ -332,12 +333,22 @@
     };
   }
 
+  function updateList(list, rows) {
+    rows.forEach((text, index) => {
+      const row = list.children[index];
+      if (!row) list.append(h("li", { text }));
+      else if (row.textContent !== text) row.textContent = text;
+    });
+    while (list.children.length > rows.length) list.lastElementChild.remove();
+  }
+
   function settings(source) {
     const panel = document.querySelector("#operator-settings");
     const home = panel.parentElement;
     const maximum = document.querySelector("#operator-max-writers");
     const building = document.querySelector("#operator-max-building-writers");
     const capacity = document.querySelector("#operator-capacity");
+    const capacityPlaceholder = capacity.firstElementChild.textContent;
     const quota = document.querySelector("#operator-quota");
     const capacityStatus = document.querySelector("#operator-settings-status");
     const cadence = document.querySelector("#operator-scout-cadence");
@@ -349,7 +360,7 @@
       panel, status: capacityStatus, fields: [maximum, building],
       form: document.querySelector("#operator-settings-form"),
       refresh: document.querySelector("#operator-settings-refresh"),
-      noun: "capacity", saving: "concurrency", saved: "Concurrency saved.",
+      noun: "capacity", announceLoad: false, saving: "concurrency", saved: "Concurrency saved.",
       read: signal => source.capacity(signal),
       write: ([buildValue, value]) => source.saveCapacity(buildValue, value),
       request() {
@@ -362,10 +373,15 @@
       display(value) {
         const pauses = (value.paused_scopes || []).map(scope =>
           scope.runtime + (scope.account ? " (" + scope.account + ")" : ""));
-        capacity.textContent = "Building " + value.building_writers + "/" + value.max_building_writers +
-          " | Delivering " + value.delivering_writers + " | Total " + value.active_writers + "/" + value.max_writers +
-          (value.paused ? " | Dispatch paused" : "") + (pauses.length ? " | Paused: " + pauses.join(", ") : "");
-        quota.textContent = window.PhalanxOperatorHelpers.quotaSummary(value);
+        const rows = [
+          "Building " + value.building_writers + "/" + value.max_building_writers,
+          "Delivering " + value.delivering_writers,
+          "Total " + value.active_writers + "/" + value.max_writers
+        ];
+        if (value.paused) rows.push("Dispatch paused");
+        if (pauses.length) rows.push("Paused: " + pauses.join(", "));
+        updateList(capacity, rows);
+        updateList(quota, quotaRows(value));
         maximum.value = String(value.max_writers);
         building.value = String(value.max_building_writers);
       }
@@ -400,7 +416,8 @@
     return () => {
       for (const clear of panels) clear();
       panel.hidden = true;
-      quota.textContent = "";
+      updateList(capacity, [capacityPlaceholder]);
+      updateList(quota, []);
       maximum.value = "";
       building.value = "";
       delete source.concurrencyControl;

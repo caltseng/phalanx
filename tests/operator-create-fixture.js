@@ -288,18 +288,33 @@
     close();
     const settings = doc.querySelector("#operator-settings");
     const capacity = doc.querySelector("#operator-capacity");
+    const quota = doc.querySelector("#operator-quota");
     const capacityStatus = doc.querySelector("#operator-settings-status");
     const capacityForm = doc.querySelector("#operator-settings-form");
     const capacityInput = doc.querySelector("#operator-max-writers");
     const buildingInput = doc.querySelector("#operator-max-building-writers");
+    const refreshCapacity = doc.querySelector("#operator-settings-refresh");
+    const listRows = list => Array.from(list.querySelectorAll(":scope > li"), row => row.textContent);
     settings.open = true;
-    await until(() => capacity.textContent.includes("Building 2/2 | Delivering 1 | Total 3/5"));
-    assert(capacity.textContent.endsWith(" | Dispatch paused | Paused: codex"), "Global and scoped pauses are visible");
-    const quota = doc.querySelector("#operator-quota").textContent;
-    assert(quota.startsWith("Quota pause at 10% remaining | codex (funded): codex.primary 8% left, " +
-      "codex.secondary remaining not reported; observed 2 minutes ago; quota pause applied"), "Observed quota shows age: " + quota);
-    assert(quota.endsWith(" | copilot-app: no supported quota source (No supported source); observed 2 hours ago, stale"),
-      "Unavailable quota is marked, never estimated: " + quota);
+    await until(() => listRows(capacity)[0] === "Building 2/2");
+    assert(capacity.tagName === "UL" && quota.tagName === "UL" &&
+      JSON.stringify(listRows(capacity)) === JSON.stringify([
+        "Building 2/2", "Delivering 1", "Total 3/5", "Dispatch paused", "Paused: codex"
+      ]), "Capacity and global/scoped pauses have separate list items");
+    const [threshold, observed, unavailable] = listRows(quota);
+    assert(threshold === "Quota pause at 10% remaining" && observed === "codex (funded): codex.primary 8% left, " +
+      "codex.secondary remaining not reported; observed 2 minutes ago; quota pause applied", "Observed quota shows age");
+    assert(unavailable === "copilot-app: no supported quota source (No supported source); observed 2 hours ago, stale",
+      "Unavailable quota is marked, never estimated");
+    const mutations = [];
+    const observer = new win.MutationObserver(records => mutations.push(...records));
+    for (const region of [capacity, quota, capacityStatus]) {
+      observer.observe(region, { childList: true, characterData: true, subtree: true });
+    }
+    refreshCapacity.click();
+    await until(() => !capacityInput.disabled);
+    observer.disconnect();
+    assert(mutations.length === 0, "An unchanged refresh leaves capacity and quota live regions untouched");
     assert(doc.querySelector('label[for="operator-max-writers"]'), "Concurrency input is labelled");
     assert(doc.querySelector('label[for="operator-max-building-writers"]'), "Building input is labelled");
     buildingInput.value = "6";
@@ -313,14 +328,14 @@
     await until(() => capacityStatus.textContent.includes("HTTP 503"));
     assert(maximum === 5 && capacityStatus.textContent.includes("Refresh capacity"),
       "Settings save failure is explicit and preserves server state");
-    doc.querySelector("#operator-settings-refresh").click();
+    refreshCapacity.click();
     await until(() => capacityInput.value === "5");
     capacityInput.value = "2";
     buildingInput.value = "1";
     capacityForm.requestSubmit();
     await until(() => capacityStatus.textContent === "Concurrency saved.");
     assert(maximum === 2 && buildingMaximum === 1 &&
-      capacity.textContent.includes("Building 2/1 | Delivering 1 | Total 3/2"),
+      listRows(capacity).slice(0, 3).join(", ") === "Building 2/1, Delivering 1, Total 3/2",
       "Trusted dashboard can lower below current usage and sees authoritative result");
     assert(settingsWrites.every(write => ownerMode
       ? write.headers.Authorization === "Bearer " + "o".repeat(32)
@@ -329,9 +344,9 @@
     assert(Object.keys(changed).sort().join() === "max_building_writers,max_writers",
       "Saving sends exactly the atomic pair, not pause or aging");
     maximum = 7;
-    doc.querySelector("#operator-settings-refresh").click();
+    refreshCapacity.click();
     await until(() => capacityInput.value === "7");
-    assert(capacity.textContent.includes("Building 2/1 | Delivering 1 | Total 3/7"),
+    assert(listRows(capacity)[2] === "Total 3/7",
       "Refresh reads persisted effective capacity");
     const scoutForm = doc.querySelector("#operator-scout-form");
     const scoutCadence = doc.querySelector("#operator-scout-cadence");

@@ -17,7 +17,7 @@
     captain_idle_with_work: "Dispatch overdue",
     idle_capacity_with_queued_work: "Idle capacity with queued work" };
   const absolute = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
-  const { h, svg, safeUrl, readSignal } = window.PhalanxOperatorHelpers;
+  const { h, svg, safeUrl, readSignal, duration, relativeAge } = window.PhalanxOperatorHelpers;
   const BRAND_ASSET = new URL("phalanx-brand.svg", document.currentScript.src).href;
 
   function brand() {
@@ -55,17 +55,6 @@
     return Number.isFinite(time) ? time : null;
   }
 
-  function span(delta) {
-    const seconds = Math.max(0, Math.round(delta / 1000));
-    if (seconds < 60) return seconds + "s";
-    const minutes = Math.floor(seconds / 60);
-    if (minutes < 60) return minutes + "m";
-    const hours = Math.floor(minutes / 60);
-    if (hours < 10 && minutes % 60) return hours + "h " + (minutes % 60) + "m";
-    if (hours < 48) return hours + "h";
-    return Math.floor(hours / 24) + "d";
-  }
-
   function stamp(value) {
     const time = epoch(value);
     if (time == null) return "Unknown";
@@ -82,17 +71,17 @@
     return h("span", { class: "dur" },
       validActivation && merged != null && activated <= merged && (closed == null || merged <= closed) &&
         h("strong", { class: "check-in-time", title: "Activated " + stamp(activated) + " · Merged " + stamp(merged) },
-          "Check-in " + span(merged - activated)),
+          "Check-in " + duration(merged - activated)),
       validActivation && queued != null &&
         h("span", { class: "queue-time", title: "Enqueued " + stamp(queued) + " · Activated " + stamp(activated) },
-          "Initial queue " + span(activated - queued)));
+          "Initial queue " + duration(activated - queued)));
   }
 
   // A relative age with the local and UTC time on hover.
   function ago(value, now, attrs = {}) {
     const time = epoch(value);
     if (time == null) return h("span", { class: "faint", text: "—", ...attrs });
-    const text = span(now - time) + " ago";
+    const text = relativeAge(time - now, "compact");
     const { "aria-label": context, ...rest } = attrs;
     return h("time", { datetime: new Date(time).toISOString(), title: stamp(time), ...rest,
       "data-age-context": context,
@@ -726,7 +715,7 @@
         rail.append(h("li", { class: segment.back ? "back" : position === segments.length - 1 ? "now" : "" },
           segment.back ? h("span", { class: "loop", title: "Returned to an earlier stage", text: "↺ " }) : null,
           label(segment.stage), " ",
-          h("span", { class: "faint", text: segment.start != null ? span(until - segment.start) : "" })));
+          h("span", { class: "faint", text: segment.start != null ? duration(until - segment.start) : "" })));
       });
       const returns = segments.filter(segment => segment.back).length;
       return h("div", { class: "block" }, h("h4", { text: "Stage path" + (returns ? " · " + returns + " returns" : "") }), rail);
@@ -991,7 +980,7 @@
       if (!dated.length) {
         return failed ? { kind: "down", text: "Disconnected", note: "Refresh to retry." } : { kind: "wait", text: "Connecting…", note: "" };
       }
-      const note = "updated " + span(Date.now() - oldest) + " ago";
+      const note = "updated " + relativeAge(oldest - Date.now(), "compact");
       if (failed === visible.length) return { kind: "down", text: "Disconnected", note: "showing data from " + absolute.format(oldest), oldest };
       if (failed) return { kind: "stale", text: "Partial", note: "some reads failed · " + note, oldest };
       if (dated.length !== visible.length) return { kind: "wait", text: "Connecting…", note: "waiting for initial reads", oldest };
@@ -1369,7 +1358,7 @@
       const now = Date.now();
       for (const node of body.querySelectorAll("time[datetime]")) {
         const time = epoch(node.dateTime);
-        const text = span(now - time) + " ago";
+        const text = relativeAge(time - now, "compact");
         if (node.textContent === text) continue;
         node.textContent = text;
         node.setAttribute("aria-label", [node.dataset.ageContext, text, stamp(time)].filter(Boolean).join(" · "));
