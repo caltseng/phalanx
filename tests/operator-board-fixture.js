@@ -23,6 +23,17 @@
     writer: { state: "launching", runtime: "copilot-app", captainId: "cap-1", sessionId: nativeId,
       sessionLink: sessionLink(copilotUrl) }
   };
+  const checkActiveLayout = new URLSearchParams(location.search).has("header-only") &&
+    [1440, 921, 600].includes(innerWidth);
+  const layoutRows = checkActiveLayout ? [
+    { ...running, id: "layout-delivery", itemId: "item-layout-delivery", stage: "delivery",
+      title: "Check the release with a long title and two flags", activeStartedAt: hourAgo,
+      writer: { ...running.writer, state: "idle" } },
+    { ...running, id: "layout-development", itemId: "item-layout-development", stage: "development",
+      title: "Verify development with a longer relative age and no pull request",
+      activeStartedAt: new Date(Date.now() - (2 * 60 + 13) * 60000).toISOString(),
+      primaryPrUrl: null, writer: { ...running.writer, state: "busy" } }
+  ] : [];
   const queued = {
     id: "queue", itemId: "item-queue", title: "Tidy docs", repo: "example/docs",
     stage: "development", status: "queued", lastAdvancedAt: hourAgo, createdAt: hourAgo, publicationMode: "draft"
@@ -60,6 +71,9 @@
       reason: "Dispatch overdue: runnable for 60 min; 1 of 5 writer slots occupied",
       recovery: "A Captain launches it", firstSeen: hourAgo, notifyOwner: false },
     { kind: "head_drift", executionId: "run", reason: "Head moved", recovery: "Reconcile", firstSeen: now, notifyOwner: false },
+    ...["active_overdue", "checks_failed"].map(kind => ({
+      kind, executionId: "layout-delivery", reason: kind, recovery: "Reconcile", firstSeen: now, notifyOwner: false
+    })).filter(() => checkActiveLayout),
     { kind: "no_live_captain", reason: "No Captain heartbeat", recovery: "Start a Captain", firstSeen: now, notifyOwner: true },
     { kind: "captain_session", captainId: "cap-ended", reason: "Ended session", recovery: "Review handoff", firstSeen: now, notifyOwner: false }
   ];
@@ -125,7 +139,7 @@
       if (offline) throw new Error("API offline");
       if (kind === "open") {
         if (!openReady) await firstOpen;
-        return snapshot("open:" + cursor, { items: cursor ? [queued] : [waiting, running, queued, external, resumed], nextCursor: cursor ? null : "more-open" });
+        return snapshot("open:" + cursor, { items: cursor ? [queued] : [waiting, running, ...layoutRows, queued, external, resumed], nextCursor: cursor ? null : "more-open" });
       }
       return snapshot("closed:" + cursor, { items: cursor ? [] : [success, observed, ready, short, failure, draft, cancelled, report], nextCursor: cursor ? null : "older-closed" });
     },
@@ -387,6 +401,30 @@
         summary.querySelector(".counts").textContent.includes("200 running"),
       "Live/source context and global summary metrics remain visible: " +
         JSON.stringify({ health: health.textContent, counts: summary.querySelector(".counts").textContent }));
+      if (checkActiveLayout) {
+        const rows = [...section("active").querySelectorAll(".line")];
+        const cells = selector => rows.map(row => row.querySelector(selector));
+        const ages = cells(".age");
+        const ageStarts = ages.map(age => {
+          const prefix = document.createRange();
+          prefix.selectNode(age.firstChild);
+          return prefix.getBoundingClientRect().left;
+        });
+        assert(rows.length === 3 && new Set(ages.map(age => age.textContent)).size === 3,
+          "Active layout uses mixed states and relative age lengths");
+        if (innerWidth > 760) {
+          for (const selector of [".repo", ".stage", ".age", ".pr", ".writer", ".reason"]) {
+            assert(new Set(cells(selector).map(cell => box(cell).x)).size === 1,
+              "Active " + selector + " cells share a column");
+          }
+          assert(new Set(ageStarts).size === 1 && ageStarts[0] === box(ages[0]).x,
+            "Active age text starts at the column edge: " + ageStarts.join(", "));
+        } else {
+          assert(ages.every((age, i) => box(age).x > box(cells(".stage")[i]).x &&
+            Math.abs(box(age).y - box(cells(".stage")[i]).y) < 1 && age.scrollWidth <= age.clientWidth),
+          "Narrow Active rows keep complete ages inline after the stage");
+        }
+      }
       result.textContent = "PASS";
       result.dataset.status = "passed";
       return;

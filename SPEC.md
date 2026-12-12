@@ -157,7 +157,8 @@ The reconciler uses its own minimal `reconciler.json`, not an execution-runner c
   `failed` or `cancelled`, separate from stage. Every open state has an action, resume
   trigger or recovery path. Persist wait reasons; reconciler observations advance delivery waits.
 - `active_overdue` is a read-time flag after 90 minutes from the first persisted attempt
-  ([flags.go](server/internal/application/flags.go)); it adds no gate, deadline or cancellation.
+  ([flags.go](server/internal/application/flags.go)); overdue development appears as investigation
+  work on Captain wakes until the stage advances. It adds no gate, deadline or cancellation.
 - Results require the current writer binding, attempt, stage and expected version. A
   writer token has no timed expiry. Ended/replaced writers and stale attempts cannot submit.
   Retryable mutations are idempotent; reconcile uncertain remote effects first.

@@ -690,6 +690,14 @@ def next_wake(api, charter, captain, now=None):
             break
     signals = []
     flags = api("/v1/flags")["flags"]
+    overdue = {flag["execution_id"]: flag for flag in flags if flag.get("kind") == "active_overdue"}
+    investigations = [
+        {"item_id": item["item_id"], "execution_id": item["id"],
+         "status": item["status"], "wait_reason": item["wait_reason"],
+         "resume_trigger": item["resume_trigger"], "evidence": overdue[item["id"]]["reason"],
+         "recovery": overdue[item["id"]]["recovery"]}
+        for item in items if item.get("stage") == "development" and item.get("id") in overdue
+    ]
     if captain["state"] != "active":
         signals.append(f"Captain is {captain['state']}")
     open_writers = [item["writer"] for item in items
@@ -743,6 +751,7 @@ def next_wake(api, charter, captain, now=None):
     periodic_audit_due = bool(items or flags) and elapsed >= PERIODIC_AUDIT_SECONDS
     return {"seconds": seconds, "minutes": seconds // 60, "step_seconds": step, "idle": not signals,
             "actionable": bool(signals), "periodic_audit_due": periodic_audit_due,
+            "overdue_development_investigations": investigations,
             "audit_interval_seconds": PERIODIC_AUDIT_SECONDS,
             "reason": ", ".join(signals) or (
                 "periodic progress/stall audit" if items or flags
@@ -820,6 +829,8 @@ def wake(api, charter, captain_id, *, config, canary=False, legacy_server_revisi
         wake_reasons.append(f"actionable control-plane signal: {upcoming['reason']}")
     if upcoming["periodic_audit_due"]:
         wake_reasons.append("periodic progress/stall audit due")
+    if upcoming["overdue_development_investigations"]:
+        wake_reasons.append("overdue development investigation and follow-through required")
     if result["shift"]["handoff_due"]:
         wake_reasons.append("shift rotation due: " + ", ".join(result["shift"]["handoff_due"]))
     if result["reinforcement"]["due"]:

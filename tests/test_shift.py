@@ -169,8 +169,25 @@ class WakeBackoffTest(unittest.TestCase):
         self.assertEqual(self.recommend(3600, age=timedelta(minutes=1), max_hours=1)["seconds"], 3540)
         self.assertEqual(self.recommend(3600, age=timedelta(minutes=89, seconds=50))["seconds"], 60)
 
+    def test_overdue_investigation_preserves_wait_evidence_and_scope(self):
+        wait = {**self.item(status="waiting_for_external"), "id": "e1", "item_id": "i1",
+                "stage": "development", "wait_reason": "Dependency integration pending",
+                "resume_trigger": "Dependency merges"}
+        outside = {**wait, "id": "e2", "item_id": "i2", "repository_id": "other"}
+        review = {**wait, "id": "e3", "item_id": "i3", "stage": "self_review"}
+        flags = [{"kind": "active_overdue", "execution_id": key,
+                  "first_seen": (self.NOW - timedelta(minutes=5)).isoformat(),
+                  "reason": "Recorded wait: Dependency integration pending", "recovery": "Dependency merges"}
+                 for key in ("e1", "e2", "e3")]
+        result = self.recommend(items=[wait, outside, review], flags=flags)
+        investigation, = result["overdue_development_investigations"]
+        self.assertEqual(investigation["status"], "waiting_for_external")
+        self.assertEqual(investigation["wait_reason"], "Dependency integration pending")
+        self.assertEqual(investigation["resume_trigger"], "Dependency merges")
+        self.assertEqual(investigation["evidence"], flags[0]["reason"])
 
-class ShiftFixture(SharedServerFixture):
+
+class ShiftRepositoryFixture:
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
@@ -193,7 +210,6 @@ class ShiftFixture(SharedServerFixture):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
-        self.database = self.path
         checkout, remote = self.prepare_repository(root)
         (root / "charter").mkdir()
         charter = root / "charter" / "charter.toml"
@@ -220,6 +236,12 @@ class ShiftFixture(SharedServerFixture):
         config = Path(self.config["charter"]).parent / "shift.json"
         config.write_text(json.dumps(self.config), encoding="utf-8")
         return run_cli(["shift", "--config", str(config), *arguments])
+
+
+class ShiftFixture(ShiftRepositoryFixture, SharedServerFixture):
+    def setUp(self):
+        super().setUp()
+        self.database = self.path
 
 
 class BriefingObservationTest(unittest.TestCase):
@@ -822,6 +844,53 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(periodic["seconds"], shift.PERIODIC_AUDIT_SECONDS, periodic)
         self.assertTrue(periodic["periodic_audit_due"])
         self.assertFalse(periodic["actionable"])
+
+    def test_overdue_development_wake_requires_investigation_until_stage_advances(self):
+        captain = shift.start(self.api, self.charter, "investigation-captain", config=self.config)["captain"]
+        item = self.item(target="checked_in")
+        launched = shift.launch(self.api, self.config, self.charter, captain["id"], item["id"])
+        base_url, token = credential(Path(launched["worktree"]))
+        writer_api = APIClient(base_url, token).call
+        binding = writer_api("/v1/writer")
+
+        def set_age(minutes):
+            with write_transaction(self.database) as db:
+                db.execute("UPDATE attempts SET started_at=? WHERE execution_id=?",
+                           ((datetime.now(UTC) - timedelta(minutes=minutes)).isoformat(), binding["id"]))
+
+        set_age(89)
+        before = shift.wake(self.api, self.charter, captain["id"], config=self.config, canary=True)
+        self.assertEqual(before["next_wake"]["overdue_development_investigations"], [])
+        shift.acknowledge_briefing(self.api, captain["id"], before["briefing"]["revision"],
+                                   before["briefing"]["snapshot_digest"])
+
+        set_age(91)
+        first = shift.wake(self.api, self.charter, captain["id"], config=self.config, canary=True)
+        investigation, = first["next_wake"]["overdue_development_investigations"]
+        self.assertEqual(investigation["execution_id"], binding["id"])
+        self.assertIn("stage development", investigation["evidence"])
+        self.assertIn("assessment needed", investigation["evidence"])
+        self.assertTrue(first["wake_gate"]["model_action_required"])
+        self.api(f"/v1/items/{item['id']}/captain-actions", body={
+            "captain_id": captain["id"], "action": "investigation",
+            "reason": "Test X blocked for 91 minutes; writer isolates it; verify result on next wake"})
+        writer_api("/v1/writer/progress", body={"note": "Still busy"})
+        shift.acknowledge_briefing(self.api, captain["id"], first["briefing"]["revision"],
+                                   first["briefing"]["snapshot_digest"])
+        follow = shift.wake(self.api, self.charter, captain["id"], config=self.config, canary=True)
+        investigation, = follow["next_wake"]["overdue_development_investigations"]
+        self.assertIn("Test X blocked", investigation["evidence"])
+        self.assertIn("Still busy", investigation["evidence"])
+        self.assertIn("overdue development investigation and follow-through required",
+                      follow["wake_gate"]["reasons"])
+
+        binding = writer_api("/v1/writer")
+        writer_api(f"/v1/items/{item['id']}/executions/{binding['id']}/result", body={
+            "attempt_id": binding["writer"]["attempt_id"], "stage": "development",
+            "expected_version": binding["version"], "outcome": "succeeded", "candidate": "a" * 40})
+        after = shift.wake(self.api, self.charter, captain["id"], config=self.config)
+        self.assertEqual(after["next_wake"]["overdue_development_investigations"], [])
+        self.assertTrue(any(flag["kind"] == "active_overdue" for flag in self.api("/v1/flags")["flags"]))
 
     def test_wake_legacy_mode_requires_operator_assertion_and_is_available_to_scheduled_cli(self):
         captain = shift.start(self.api, self.charter, "legacy-briefing-captain")["captain"]["id"]
