@@ -105,7 +105,7 @@ and converts a schema26 store through both steps in the same transaction.
 pins. PostgreSQL applies the column as migration 007.
 
 Schema29 adds `provider_quotas` and `quota_settings` for
-[provider quota monitoring](usage.md#provider-quota-monitoring). `upgrade` also converts an
+[provider quota monitoring](work-items.md#provider-quota-monitoring). `upgrade` also converts an
 exactly canonical schema28 store by applying the reviewed `upgrades/029.sql`, and older
 canonical stores through each step in the same transaction. `testdb.SchemaAt(t, 28)` derives the
 released schema28 DDL, whose digest `TestGoldenSchema` also pins. PostgreSQL applies the

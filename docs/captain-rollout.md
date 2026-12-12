@@ -1,0 +1,27 @@
+# Captain checkpoints and incremental briefings
+
+Default to full reconciliation and observe-only checkpoints. Use `--canary` with
+`shift wake` or `shift context` only for an operator-approved, bounded window on one exact
+Captain session. When the window ends, or if the canary regresses, the native action is
+unsupported, or the evidence is inconclusive, omit the flag from both commands and stop
+elective compaction. Keep the same session and full audits, and reconcile effects without
+undoing them. Deploying a new server alone does not activate the canary.
+
+Follow [`shift prompt context`](../phalanx/prompts/context.md) for checkpoints and
+[`shift prompt wake`](../phalanx/prompts/wake.md) for briefing reconciliation and acknowledgement.
+See `phx shift context --help` and `phx shift wake --help` for options. In the Copilot app,
+`/context` and `/compact` are operator actions; verify the checkpoint prompt's readiness
+boundary before compaction.
+
+Record the session, revisions, runtime, routing, workload, audit policy and sample
+references for matched baseline and canary windows. Measure native context separately
+from payload bytes, and model calls separately from API polls. Expand only on a measured
+reduction in native context without delivery, stall detection, latency or safety regressions.
+Missing or unmatched evidence is inconclusive. Record the decision and next action.
+
+### Legacy wakes
+
+After fresh deployment/source verification, operators may use
+`--legacy-server-revision 3e7c7453c7fd51be42c15b7e01217c3a10894732` for the pre-briefing
+server without changing the wake schedule. The client does not verify this assertion.
+Legacy wakes return full status without staging or acknowledgement; errors never infer legacy.

@@ -6,9 +6,8 @@ Read the `issue_scout` result and continue the canonical Captain workflow at ste
 Follow *Own progress and unblock delivery*, *Ending a shift*, *Resource hygiene and stale previews* (step 7)
 and *Shared API/control-plane outages*.
 
-Reconcile full status and repositories by default. A bounded, operator-approved `--canary` uses deltas
-and skips Captain work when `wake_gate.model_action_required` is false; keep audits full
-and omit `--canary` to roll back. See [metrics](../../docs/usage.md#captain-incremental-briefings).
+Follow the [operator rollout rule](../../docs/captain-rollout.md). Reconcile status and repositories
+as directed by the briefing; skip Captain work only when `wake_gate.model_action_required` is false.
 
 After reconciliation, run the returned `briefing.acknowledgement_arguments` for
 `phx shift briefing-ack` exactly when present. Never acknowledge unread or failed output.

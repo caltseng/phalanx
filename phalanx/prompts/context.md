@@ -3,14 +3,13 @@
 Keep normal work around 50k-80k working-context tokens; consider a checkpoint at 60k,
 not a cap or a wake trigger. Use a fresh native reading of this session's context, not
 cumulative usage or prompt-input size. Observe only by default. Follow the operator's
-[bounded canary procedure](../../docs/usage.md#captain-context-checkpoints) before changing
+[bounded canary procedure](../../docs/captain-rollout.md) before changing
 behavior. Above 80k, record the reason and next safe opportunity for an exception (e.g.
 in-flight work, urgent delivery, shared outage, or unsupported telemetry/tool). Keep working.
 
 After a bounded batch, without delaying runnable work or liveness, check
 `phx shift context --captain <id> --session-ref <exact native ref>` with verified telemetry
-and method, and `--canary` only for the approved session/window. `prepare_checkpoint` is
-advice, not a receipt. Before elective compaction:
+and method. `prepare_checkpoint` is advice, not a receipt. Before elective compaction:
 
 1. Finish or fence in-flight effects; defer while a mutation is still in flight, authority
    cannot be verified, or a checkpoint cannot be retained. Read fresh `shift status --captain`

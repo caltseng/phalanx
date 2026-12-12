@@ -26,7 +26,7 @@ Apply worker sections and *PR title convention*; cite policy, don't copy into ha
 Rotate only by elapsed age: default 24 hours from registration (`[shift].max_hours`).
 Keep scheduled wakes through empty/blocked queues despite old stop notes.
 **Backoff:** `next_wake.minutes`: idle 5/10/30/60/120 minutes; new signals 5; unchanged open work max 30.
-The server's stale window follows the declared wake plus grace; see [the wake contract](../../docs/usage.md#captain-incremental-briefings).
+The server's stale window follows the declared wake plus grace.
 Compaction is a checkpoint, never a handoff trigger; see `phx shift prompt context`.
 Non-wake heartbeats report only verified cumulative `--compaction-count`. Never infer counts from
 tokens/checkpoints. Explicit owner stop/authority/safety failures remain exceptions.

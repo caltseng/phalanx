@@ -127,9 +127,6 @@ unavailable entry in later inventories until native inspection supersedes it.
 execution's** `state.target` in the writer kickoff. Without an environment, the kickoff
 says it is not configured; the [worker prompt](../phalanx/prompts/worker.md) covers the rest.
 
-See [Captain context checkpoints](usage.md#captain-context-checkpoints) for native support,
-measurement and bounded adoption.
-
 ### Prepared checks environments
 
 Keep each repository's prepared checks environment outside item worktrees and record its
@@ -246,15 +243,7 @@ for installed-source and instruction-receipt evidence.
 flag. A Captain's core loop is `shift start` once, then on each wake `shift wake`,
 `shift launch` plus `shift writer` to confirm each new worker session, and `shift handoff`
 at shift end; the [Captain prompt](../phalanx/prompts/captain.md) owns when to run the rest.
-`shift wake` prepares a full reconciliation by default; `shift briefing-ack` commits its exact
-revision only after it was read and reconciled. This preserves existing status and repository
-checks. Incremental change-only payloads require `shift wake --canary`, with full `audit_status`
-for comparison, and only in an operator-approved bounded window. Omit `--canary` to roll back
-to full reconciliation. See the canonical [wake procedure](../phalanx/prompts/wake.md).
-After fresh deployment/source verification, operators may assert pre-briefing
-`3e7c7453c7fd51be42c15b7e01217c3a10894732` via
-`--legacy-server-revision 3e7c7453c7fd51be42c15b7e01217c3a10894732`; the client does not verify
-it. It returns full status without staging/ack. Errors never infer legacy; default fails closed.
+See [checkpoints and incremental briefings](captain-rollout.md) for rollout and verified legacy wakes.
 
 ### Intake routing and charter lanes
 
@@ -328,7 +317,7 @@ and never claim an effect the runtime did not confirm.
 | Inspect a session's kickoff and list the full inventory (nonce checks, launch recovery) | Session tools: list sessions, read a session's kickoff/metadata | **Limitation:** no verified agent-callable thread listing or inspection. The owner supplies the thread's ID and its first message; absence is never inferred |
 | Autonomous mode for workers | Kickoff mode `autopilot` | Thread approval/sandbox settings that let the worker run its checks, Git and `gh` without prompts, as the owner's policy allows |
 | Recurring Captain wake on its own chat | Session automation (`save_session_automation`, every 5 minutes) | Thread automation on the Captain's thread, every 5 minutes |
-| Early wake when a worker goes idle | Idle notices may invoke model; coalesce unchanged cleanup | Codex: only 5-minute wakes verified |
+| Early wake when a worker goes idle | An idle notice may invoke the model, but coalesce cleanup when nothing changed. | Codex: only 5-minute wakes verified |
 | Scheduled keeper that starts a fresh run | App automation (`save_workflow`, `*/30 * * * *`) | Standalone or project automation every 30 minutes |
 | Keeper starts a Captain with its own wake | `create_session` with a 5-minute `schedule` | **Limitation:** same as worker start. The keeper gives the owner the Captain kickoff, including `--parent <most recent Captain ID>` when one exists; the owner starts it and adds its thread automation |
 | Ending Captain starts its successor | `create_session` with `shift handoff`'s `session_name` and `kickoff` | **Limitation:** same as worker start. The Captain gives the owner `session_name` and `kickoff` unchanged (the kickoff already names the parent), after checking its registered `successors` |
@@ -345,7 +334,7 @@ If your Codex version provides one, use it and keep the same ordering and eviden
 This is one worked example of the table above.
 
 1. Start a new chat. Ask it to run `python -m phalanx shift prompt captain --config <shift config>` and follow the printed prompt. Its first wake registers it with `shift start --session-ref <its native session ID>`. Use the ID listed by the runtime's session tools, not an app project-session/workspace ID; confusing them produces an incorrect registration even if the command succeeds.
-2. Have the Captain wake every 5 minutes (D5) with a session automation on its own chat (`save_session_automation`, interval `minutes`, `every_minutes` 5). Use the prompt "Wake: run `python -m phalanx shift wake --captain <your registered Captain ID> --config <shift config>`. Follow the briefing and fresh charter. When reinforcement is due, read the full canonical workflow, then run its acknowledgement arguments through the same configured CLI." Recurring wakes may append `--legacy-server-revision 3e7c7453c7fd51be42c15b7e01217c3a10894732` after fresh verification; no live schedule changes. Idle notifications from its worker sessions wake it sooner.
+2. Have the Captain wake every 5 minutes (D5) with a session automation on its own chat (`save_session_automation`, interval `minutes`, `every_minutes` 5). Use the prompt "Wake: run `python -m phalanx shift wake --captain <your registered Captain ID> --config <shift config>`. Follow the briefing and fresh charter. When reinforcement is due, read the full canonical workflow, then run its acknowledgement arguments through the same configured CLI." Idle notifications from workers can wake the Captain sooner.
 3. To launch a worker, the Captain runs `shift launch`, then creates one session with `create_session`:
    - `project_id` set to the returned `session_workspace`: the shift config's folder project for its `worktrees` folder. One project covers every item worktree, so the owner trusts it once. Registering each worktree as its own project would hold every launch on a trust prompt, and autopilot denies tools until it is answered;
    - `name` set to `session_name`;

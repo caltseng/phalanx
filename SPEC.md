@@ -217,7 +217,7 @@ the [API reference](docs/api.md#captain-workflow-reinforcement) defines reinforc
   rejected. No delivery quota, per-stage limits or alternate authoritative settings exist.
 - Pause blocks new registrations/attempts while existing progress/results continue.
 - Scoped pauses cover one Captain runtime/account. An owner quota threshold may apply them from
-  verified provider quota observations; see [quota monitoring](docs/usage.md#provider-quota-monitoring).
+  verified provider quota observations; see [quota monitoring](docs/work-items.md#provider-quota-monitoring).
 - Captains consider repo mappings, charter scope, dependencies and retry time.
 - Every Captain heartbeat/status/wake computes `launch_deficit` as the nonnegative minimum
   of free Building slots, free Total slots and eligible scoped pickup count, with a required
