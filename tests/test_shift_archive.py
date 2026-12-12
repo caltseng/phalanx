@@ -15,6 +15,38 @@ from fixtures import OWNER, ServerFixture, connect, git
 from test_shift import ShiftRepositoryFixture
 
 
+class ArchiveRegistrationTest(unittest.TestCase):
+    def test_archive_refreshes_new_registrations_and_reports_missing_ones(self):
+        registered = [{"id": "repo", "remote": "https://example.test/repo"}]
+
+        def api(route, body=None, **options):
+            if route == "/v1/repositories":
+                return list(registered)
+            if route.startswith("/v1/session-archives?"):
+                return {"record": None, "active": False, "writers": []}
+            if route == "/v1/items/item":
+                return {"repository_id": "new", "execution": {"state": {"status": "queued"}}}
+            if route == "/v1/session-archives":
+                return body
+            self.fail(f"Unexpected route {route}")
+
+        config = {"session_workspace": "workspace", "worktrees": "worktrees",
+                  "repositories": {"repo": {"checkout": "checkout", "base_branch": "main"}}}
+        with mock.patch.object(shift, "WorkspaceManager") as manager:
+            shift.pickup_scope(api, {"repositories": ["repo"]}, config)
+            config["repositories"]["new"] = config["repositories"]["repo"]
+            manager.return_value.inspect.side_effect = workspaces.WorkspaceError("live inspection reached")
+            missing = shift.archive_check(api, config, {"repositories": ["new"]}, "session", "creator", item_id="item")
+            self.assertFalse(missing["can_archive"])
+            self.assertEqual(missing["reason"], "Repository new is not registered")
+            manager.return_value.inspect.assert_not_called()
+            registered.append({"id": "new", "remote": "https://example.test/new"})
+            recovered = shift.archive_check(api, config, {"repositories": ["new"]}, "session", "creator", item_id="item")
+            self.assertFalse(recovered["can_archive"])
+            self.assertEqual(recovered["reason"], "live inspection reached")
+            manager.return_value.inspect.assert_called_once_with("item")
+
+
 class ShiftArchiveTest(ShiftRepositoryFixture, ServerFixture, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
