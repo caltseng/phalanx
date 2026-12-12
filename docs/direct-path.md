@@ -243,7 +243,10 @@ for installed-source and instruction-receipt evidence.
 flag. A Captain's core loop is `shift start` once, then on each wake `shift wake`,
 `shift launch` plus `shift writer` to confirm each new worker session, and `shift handoff`
 at shift end; the [Captain prompt](../phalanx/prompts/captain.md) owns when to run the rest.
-See [checkpoints and incremental briefings](captain-rollout.md) for rollout and verified legacy wakes.
+`shift wake` returns status after scouting, so newly admitted work can be picked up immediately.
+When switching to the updated CLI, remove the old `--canary` and `--legacy-server-revision`
+wake arguments from scheduled prompts. The server still supports older CLI clients during
+the transition. See [context checkpoints](captain-rollout.md) for compaction guidance.
 
 ### Intake routing and charter lanes
 
@@ -334,7 +337,7 @@ If your Codex version provides one, use it and keep the same ordering and eviden
 This is one worked example of the table above.
 
 1. Start a new chat. Ask it to run `python -m phalanx shift prompt captain --config <shift config>` and follow the printed prompt. Its first wake registers it with `shift start --session-ref <its native session ID>`. Use the ID listed by the runtime's session tools, not an app project-session/workspace ID; confusing them produces an incorrect registration even if the command succeeds.
-2. Have the Captain wake every 5 minutes (D5) with a session automation on its own chat (`save_session_automation`, interval `minutes`, `every_minutes` 5). Use the prompt "Wake: run `python -m phalanx shift wake --captain <your registered Captain ID> --config <shift config>`. Follow the briefing and fresh charter. When reinforcement is due, read the full canonical workflow, then run its acknowledgement arguments through the same configured CLI." Idle notifications from workers can wake the Captain sooner.
+2. Have the Captain wake every 5 minutes (D5) with a session automation on its own chat (`save_session_automation`, interval `minutes`, `every_minutes` 5). Use the prompt "Wake: run `python -m phalanx shift wake --captain <your registered Captain ID> --config <shift config>`. Follow the returned instructions, status and fresh charter." Idle notifications from workers can wake the Captain sooner.
 3. To launch a worker, the Captain runs `shift launch`, then creates one session with `create_session`:
    - `project_id` set to the returned `session_workspace`: the shift config's folder project for its `worktrees` folder. One project covers every item worktree, so the owner trusts it once. Registering each worktree as its own project would hold every launch on a trust prompt, and autopilot denies tools until it is answered;
    - `name` set to `session_name`;
