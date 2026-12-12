@@ -259,9 +259,10 @@ back later PostgreSQL writes. Use the PostgreSQL backup and verified restore for
 
 ## Retained-26 import variant
 
-The retained-26 variant adds `executions.queue_affinity` and
-`dispatch_settings.aging_seconds` to canonical schema26. The
-import keeps the canonical schema and copies those values byte-for-byte into
+The importer accepts only the exact layout reproduced by `retainedImportSource`
+in [`pgadmin/import_test.go`](pgadmin/import_test.go). It keeps the canonical
+target schema and copies the retained `executions.queue_affinity` and
+`dispatch_settings.aging_seconds` values byte-for-byte into
 the owner-only `retained_execution_affinity` and `retained_dispatch_aging`
 tables, which runtime never reads, and the manifest records
 `"source_variant": "retained-26"`. Verification rebuilds every source row from
