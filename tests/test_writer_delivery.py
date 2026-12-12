@@ -8,7 +8,7 @@ from phalanx import work_cli
 from phalanx.transitions import item_branch
 
 from fixtures import OWNER, RUNNER, connect
-from test_writers import BASE, HEAD, MERGE, OTHER, PR_URL, WriterBase
+from writer_fixtures import BASE, HEAD, MERGE, OTHER, PR_URL, WriterBase
 
 
 class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):

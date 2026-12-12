@@ -1,6 +1,7 @@
 """Shared test fixtures: Go HTTP servers, SQLite seeding, Git, writers and the CLI runner.
 
-Test modules and probes import these names from here; no test module holds shared fixtures.
+Test modules and probes import shared fixtures from here or sibling fixture modules,
+never from another test module.
 """
 
 from contextlib import chdir, closing, contextmanager, nullcontext, redirect_stderr, redirect_stdout

@@ -17,7 +17,7 @@ from phalanx.charter import delegated_intake, load_charter, load_config
 from phalanx.transitions import item_branch
 
 from fixtures import OWNER, RUNNER, run_cli
-from shift_fixture import CHARTER, DELEGATION, ShiftFixture
+from shift_fixtures import CHARTER, DELEGATION, ShiftFixture
 
 
 class ShiftConfigTest(unittest.TestCase):

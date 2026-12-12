@@ -1,5 +1,3 @@
-"""Shared repository and Captain setup for shift integration tests."""
-
 import json
 import os
 from pathlib import Path

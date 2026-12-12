@@ -9,7 +9,7 @@ from phalanx import shift
 from phalanx.charter import ShiftError, load_charter
 
 from fixtures import git
-from shift_fixture import CHARTER, DELEGATION
+from shift_fixtures import CHARTER, DELEGATION
 
 
 class CharterTest(unittest.TestCase):

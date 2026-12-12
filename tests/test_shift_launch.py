@@ -13,7 +13,7 @@ from phalanx.charter import load_charter
 from phalanx.work_cli import credential
 
 from fixtures import OWNER, git
-from shift_fixture import CHARTER, ShiftFixture
+from shift_fixtures import CHARTER, ShiftFixture
 
 
 class ShiftLaunchTest(ShiftFixture, unittest.TestCase):

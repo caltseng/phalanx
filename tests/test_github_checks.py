@@ -8,7 +8,7 @@ from phalanx.validation import (
     CheckKind, CheckOutcome, GateState, Phase, RequiredCheck,
 )
 
-from test_github import API, BASE, HEAD, MERGE, pull, response
+from github_fixtures import API, BASE, HEAD, MERGE, pull, response
 
 
 ROOT = f"{API}/repos/owner/repo"

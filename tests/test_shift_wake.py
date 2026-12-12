@@ -15,7 +15,7 @@ from phalanx.charter import load_charter
 from phalanx.work_cli import credential
 
 from fixtures import OWNER, RUNNER, connect, git, run_cli, write_transaction
-from shift_fixture import CHARTER, ShiftFixture
+from shift_fixtures import CHARTER, ShiftFixture
 
 
 class ShiftWakeTest(ShiftFixture, unittest.TestCase):
