@@ -1009,11 +1009,13 @@ def _usage_command(api, args):
 
 def _withdraw_command(api, args):
     body = {"captain_id": args.captain, "writer_id": args.writer, "reason": args.reason, "stopped": args.stopped}
-    if args.exhaustion_signal or args.exhaustion_evidence or args.resume_at:
-        if not (args.exhaustion_signal and args.exhaustion_evidence and args.stopped):
-            raise ShiftError("Exhaustion needs --exhaustion-signal, --exhaustion-evidence and --stopped")
-        body["exhaustion"] = {"signal": args.exhaustion_signal, "evidence": args.exhaustion_evidence,
-                              **({"resume_at": args.resume_at} if args.resume_at else {})}
+    exhaustion = {key: value for key, value in (
+        ("signal", args.exhaustion_signal), ("evidence", args.exhaustion_evidence), ("resume_at", args.resume_at)
+    ) if value is not None}
+    if exhaustion:
+        if not args.stopped:
+            raise ShiftError("Exhaustion needs --stopped")
+        body["exhaustion"] = exhaustion
     return api(_writer_route(args, "/withdraw"), body=body)
 
 

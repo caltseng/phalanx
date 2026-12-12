@@ -1201,6 +1201,10 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         with self.assertRaisesRegex(shift.ShiftError, "--stopped"):
             shift._withdraw_command(self.api, args)
         args.stopped = True
+        invalid = SimpleNamespace(**{**vars(args), "exhaustion_signal": "",
+                                     "exhaustion_evidence": None, "resume_at": None})
+        with self.assertRaisesRegex(APIError, "HTTP 422"):
+            shift._withdraw_command(self.api, invalid)
         ended = shift._withdraw_command(self.api, args)
         self.assertIsNotNone(ended["writer"]["ended_at"])
         self.assertEqual((ended["state"]["stage"], ended["state"]["status"]), ("report_drafting", "queued"))
