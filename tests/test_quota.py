@@ -12,6 +12,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 from phalanx import quota
 
@@ -96,6 +97,12 @@ class CodexCollectorTest(unittest.TestCase):
         snapshot = self.collect("ok")
         self.assertEqual((snapshot["status"], snapshot["source_version"]), ("observed", "codex-cli 0.87.0"))
         self.assertEqual([b["remaining_percent"] for b in snapshot["buckets"]], [97, 77])
+
+    def test_collection_stops_at_the_monotonic_deadline(self):
+        with patch.object(quota, "time", Mock(monotonic=Mock(side_effect=[10, 41]))):
+            snapshot = self.collect("ok")
+        self.assertEqual(snapshot["status"], "unavailable")
+        self.assertIn("did not answer in time", snapshot["reason"])
 
     def test_app_server_failures_are_unavailable(self):
         for mode, reason in (("error", "not signed in"), ("exit", "exited before answering")):

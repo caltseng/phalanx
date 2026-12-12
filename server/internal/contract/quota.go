@@ -1,6 +1,7 @@
 package contract
 
 import (
+	_ "embed"
 	"encoding/json"
 	"math"
 	"strconv"
@@ -10,11 +11,24 @@ import (
 // MaxQuotaBuckets bounds one provider quota observation.
 const MaxQuotaBuckets = 32
 
-// VerifiedQuotaSources maps each supported provider quota source to its provider. Only
-// these produce observed quota; every other report must be unavailable.
-var VerifiedQuotaSources = map[string]string{
-	"codex_app_server_account_rate_limits": "openai-codex",
-	"copilot_sdk_account_get_quota":        "github-copilot",
+//go:embed quota_sources/verified.json
+var quotaSourcesJSON []byte
+
+var verifiedQuotaSources = loadQuotaSources()
+
+func loadQuotaSources() map[string]string {
+	var adapters map[string]struct {
+		Provider string `json:"provider"`
+		Source   string `json:"source"`
+	}
+	if err := json.Unmarshal(quotaSourcesJSON, &adapters); err != nil {
+		panic(err)
+	}
+	sources := make(map[string]string, len(adapters))
+	for _, adapter := range adapters {
+		sources[adapter.Source] = adapter.Provider
+	}
+	return sources
 }
 
 // QuotaBucket is one provider-reported quota window or entitlement. Missing values stay
@@ -174,7 +188,7 @@ func ValidateCaptainQuota(value any, keys []string, now time.Time) (QuotaSnapsho
 		if !ok {
 			v.issue("Input should be a valid list", location(at, "buckets"))
 		} else if len(items) > MaxQuotaBuckets {
-			v.issue("List should have at most 32 items after validation, not "+strconv.Itoa(len(items)), location(at, "buckets"))
+			v.issue("List should have at most "+strconv.Itoa(MaxQuotaBuckets)+" items after validation, not "+strconv.Itoa(len(items)), location(at, "buckets"))
 		} else {
 			for index, item := range items {
 				result.Buckets = append(result.Buckets, v.quotaBucket(item, location(location(at, "buckets"), index)))
@@ -191,7 +205,7 @@ func ValidateCaptainQuota(value any, keys []string, now time.Time) (QuotaSnapsho
 			message = "Unavailable quota requires a reason and no buckets; never estimate"
 		case result.Status == "observed" && len(result.Buckets) == 0:
 			message = "Observed quota requires at least one provider-reported bucket; otherwise use unavailable"
-		case result.Status == "observed" && VerifiedQuotaSources[result.Source] != result.Provider:
+		case result.Status == "observed" && verifiedQuotaSources[result.Source] != result.Provider:
 			message = "Observed quota requires a verified provider source; report other sources as unavailable"
 		}
 		if message != "" {

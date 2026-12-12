@@ -118,8 +118,7 @@ def build_parser():
             parser_.add_argument("--reason", help="visible reason; required with --runtime")
     threshold = dispatch_actions.add_parser(
         "quota-threshold", help="pause a Captain scope when reported remaining quota falls to PERCENT; 0 turns it off")
-    threshold.add_argument("percent", type=int, choices=range(100), metavar="PERCENT",
-                           help="remaining-quota percentage from 1 to 99, or 0 to disable (the default)")
+    threshold.add_argument("percent", metavar="PERCENT", help="remaining-quota percentage, or 0 to disable")
     for command, module, help_text in DEFERRED_COMMANDS:
         commands.add_parser(command, help=help_text, deferred=(command, module))
     return parser
@@ -147,17 +146,20 @@ def _dispatch(api, args):
     if args.dispatch_action == "status":
         return api(route)
     if args.dispatch_action == "quota-threshold":
-        return api(route, body={"quota_pause_percent": args.percent}, method="PUT")
-    if args.account and not args.runtime:
-        raise ValueError("--account requires --runtime")
-    if not args.runtime:
+        try:
+            percent = int(args.percent)
+        except ValueError:
+            percent = args.percent
+        return api(route, body={"quota_pause_percent": percent}, method="PUT")
+    if args.runtime is None and args.account is None:
         return api(route, body={"paused": args.dispatch_action == "pause"}, method="PUT")
-    scope = {"runtime": args.runtime, **({"account": args.account} if args.account else {})}
+    scope = {field: value for field in ("runtime", "account")
+             if (value := getattr(args, field)) is not None}
     if args.dispatch_action == "resume":
         return api(route, body={"resume_scope": scope}, method="PUT")
-    if not args.reason:
-        raise ValueError("--reason is required to pause a runtime scope")
-    return api(route, body={"pause_scope": {**scope, "reason": args.reason}}, method="PUT")
+    if args.reason is not None:
+        scope["reason"] = args.reason
+    return api(route, body={"pause_scope": scope}, method="PUT")
 
 
 def _run_owner(args):
