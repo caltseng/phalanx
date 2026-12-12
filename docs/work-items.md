@@ -132,9 +132,9 @@ Report on every wake, including while paused, so a quota pause lifts after the p
 
 Dispatch settings and muster status list the latest observation per scope as `quotas` and
 `dispatch_quotas`, with `observed_at`, `age_seconds`, `stale` after 60 minutes and any
-`applied_pause`; `shift status` lists `dispatch_quotas`, and the Scribe settings panel shows
-each scope's buckets and observation age. Unavailable scopes are labeled as having no supported
-source.
+`applied_pause`; `shift status` lists `dispatch_quotas`, and the Scribe settings panel lists
+writer capacity and each scope's quota buckets and observation age. Refreshing unchanged rows
+does not announce them again. Unavailable scopes are labeled as having no supported source.
 
 ## Operator work board
 
