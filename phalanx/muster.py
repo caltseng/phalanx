@@ -111,8 +111,7 @@ def direct_config(kind, home=None):
     return root, path
 
 
-def add_muster_command(commands):
-    parser = commands.add_parser("muster", help="inspect an existing direct muster (never initializes state)")
+def configure_muster_parser(parser):
     parser.add_argument("--home", help="existing muster directory; overrides PHALANX_HOME and the locator")
     actions = parser.add_subparsers(dest="muster_command", required=True)
     status = actions.add_parser("status", help="read API identity, Captains, writers and reconciler freshness")

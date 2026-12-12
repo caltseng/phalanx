@@ -206,7 +206,7 @@ class LocatorTest(unittest.TestCase):
                 self.assertEqual(worker.call_args.args[1], self.root / "scratch")
         for argv in (["phalanx", "muster", "--home", str(self.home), "status"],
                      ["phalanx", "muster", "status", "--home", str(self.home)]):
-            with patch("sys.argv", argv), patch("phalanx.__main__.run_muster") as run:
+            with patch("sys.argv", argv), patch.object(muster, "run_muster") as run:
                 main()
                 self.assertEqual(run.call_args.args[0].home, str(self.home))
 

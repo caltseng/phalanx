@@ -9,13 +9,10 @@ import re
 import tempfile
 from urllib.parse import unquote, urlsplit
 
+from .cli_errors import WorkspaceError
 from .file_lock import wait_file_lock
 from .git import git_text, run_git
 from .transitions import item_branch
-
-class WorkspaceError(RuntimeError):
-    """Workspace preparation, verification, or cleanup could not proceed."""
-
 
 @dataclass(frozen=True)
 class Workspace:

@@ -14,6 +14,7 @@ from urllib.parse import urlencode, urljoin, urlsplit
 from urllib.request import Request, build_opener
 
 from .api_client import NoRedirect, quote_segment
+from .cli_errors import GitHubError
 
 _SHA = re.compile(r"[0-9a-fA-F]{40}")
 _NEXT_LINK = re.compile(r'<([^>]+)>\s*;\s*rel="next"')
@@ -33,17 +34,6 @@ def github_repository(remote, *, lowercase=True):
 def github_issue_key(repository_id, repository, number):
     identity = f"{repository_id}:{repository}:{number}"
     return f"github-issue:{sha256(identity.encode()).hexdigest()}"
-
-
-class GitHubError(Exception):
-    """Provider rejection or failed read."""
-
-    def __init__(self, operation: str, reason: str, status: int | None = None, *,
-                 retry_after_seconds: int | None = None):
-        self.status = status
-        self.operation = operation
-        self.retry_after_seconds = retry_after_seconds
-        super().__init__(f"{operation}: {reason}")
 
 
 @dataclass(frozen=True)

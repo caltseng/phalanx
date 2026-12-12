@@ -125,7 +125,7 @@ class WriterDeliveryTest(WriterBase, unittest.TestCase):
         delivery = self.submit(token, publication, pr_url=PR_URL)
         route = f"/v1/items/{delivery['item_id']}/executions/{delivery['id']}"
         parser = ArgumentParser()
-        work_cli.add_work_command(parser.add_subparsers())
+        work_cli.configure_work_parser(parser.add_subparsers().add_parser("work"))
         args = parser.parse_args([
             "work", "question", "Owner: explicit 1 GiB memory contract missed at 1.2 GiB after two rounds",
             "--option", "Keep contract; optimize memory", "--option", "Approve specified revised contract",

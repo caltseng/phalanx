@@ -169,8 +169,7 @@ def post_result(api, attempt, payload, key=None):
         resent = True
 
 
-def add_work_command(commands):
-    work = commands.add_parser("work", help="a registered worker session's commands (writer token)")
+def configure_work_parser(work):
     actions = work.add_subparsers(dest="work_command", required=True)
     actions.add_parser("status", help="show this writer, its execution and open attempt")
     actions.add_parser("next", help="open the next stage's attempt, or show the open one")
