@@ -1850,6 +1850,55 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         status = shift.status(self.api, charter)
         self.assertEqual((status["max_writers"], status["active_writers"]), (2, 2))
 
+    def test_launch_provisions_a_lockfile_before_registration_and_retries_failure(self):
+        captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
+        item = self.item()
+        mapping = self.config["repositories"]["repo"]
+        checkout = Path(mapping["checkout"])
+        remote = git(checkout, "config", "--get", "remote.origin.url")
+        manager = workspaces.WorkspaceManager(checkout, remote, Path(self.config["worktrees"]))
+        workspace = manager.prepare_from_origin(item["id"], branch="main")
+        (workspace.path / "package-lock.json").write_text('{"lockfileVersion":3}\n', encoding="utf-8")
+        git(workspace.path, "add", "package-lock.json")
+        git(workspace.path, "commit", "-m", "Add npm lockfile")
+
+        def install(argv, *, cwd, env, **kwargs):
+            self.assertEqual(cwd, workspace.path)
+            self.assertEqual(argv[:3], ["npm-test", "ci", "--ignore-scripts"])
+            self.assertIn("--include=dev", argv)
+            self.assertIn("--dry-run=false", argv)
+            self.assertIn("--package-lock-only=false", argv)
+            self.assertNotIn("PHALANX_RUNNER_TOKEN", env)
+            self.assertFalse(shift.credential_path(cwd).exists())
+            return mock.Mock(returncode=1, stderr=b"npm error code E401\nprivate registry detail")
+
+        with mock.patch("phalanx.shift._npm_command", return_value=["npm-test"]), \
+             mock.patch("phalanx.shift.subprocess", wraps=shift.subprocess) as npm, \
+             mock.patch.dict("os.environ", {"PHALANX_RUNNER_TOKEN": "not-for-npm"}):
+            mapping["checks_environment"] = "operator-prepared wrapper"
+            shift._prepare_npm(workspace.path, mapping)
+            npm.run.assert_not_called()
+            mapping["npm_dependencies"] = "local"
+
+            npm.run.side_effect = install
+            with self.assertRaisesRegex(shift.ShiftError, r"Cannot prepare workspace.*npm ci.*E401"):
+                shift.launch(self.api, self.config, self.charter, captain, item["id"])
+            self.assertEqual(shift.status(self.api, self.charter)["active_writers"], 0)
+
+            npm.run.side_effect = None
+            npm.run.return_value = mock.Mock(returncode=0)
+            launched = shift.launch(self.api, self.config, self.charter, captain, item["id"])
+            replayed = shift.launch(self.api, self.config, self.charter, captain, item["id"])
+            self.assertEqual(launched["writer"]["id"], replayed["writer"]["id"])
+            self.assertEqual(npm.run.call_count, 2)
+
+    def test_launch_without_node_lockfile_does_not_look_up_npm(self):
+        captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
+        item = self.item()
+        with mock.patch("phalanx.shift._npm_command") as command:
+            shift.launch(self.api, self.config, self.charter, captain, item["id"])
+            command.assert_not_called()
+
     def test_launch_kickoff_names_the_repository_checks_environment_or_its_absence(self):
         captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
         item = self.item()
