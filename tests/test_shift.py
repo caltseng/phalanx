@@ -1363,7 +1363,7 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         for requirement in (
                 "already recorded *Every wake*, step 1's heartbeat",
                 "returned charter/reinforcement instructions",
-                "continue with *Fill capacity first* at step 2",
+                "continue the canonical Captain workflow at step 2",
                 "*Own progress and unblock delivery*", "*Ending a shift*",
                 "phx shift prompt captain", "*Resource hygiene and stale previews*",
                 "step 7", "`issue_scout` result", "*Shared API/control-plane outages*"):
