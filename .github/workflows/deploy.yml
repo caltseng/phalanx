@@ -1,6 +1,6 @@
 name: Deploy
 
-# Deploys each main commit to Cloud Run after CI passes for that exact commit.
+# Deploys Cloud Run inputs from main pushes after CI passes for that exact commit.
 # See docs/deployment.md#automatic-cloud-run-deployment.
 
 on:
@@ -31,14 +31,66 @@ jobs:
       - name: Skip deployment
         run: echo "::notice::Cloud Run deployment skipped; the Workload Identity Federation variables are unset or PHALANX_DEPLOY_PAUSED is true."
 
-  deploy:
-    name: Deploy to Cloud Run
+  classify:
+    name: Check main push for Cloud Run inputs
     if: >-
       github.event.workflow_run.conclusion == 'success'
       && github.event.workflow_run.event == 'push'
       && github.event.workflow_run.head_branch == 'main'
       && vars.PHALANX_DEPLOY_WIF_PROVIDER != '' && vars.PHALANX_DEPLOY_SERVICE_ACCOUNT != ''
       && vars.PHALANX_DEPLOY_PAUSED != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      eligible: ${{ steps.inputs.outputs.eligible }}
+    steps:
+      - name: Find the unique range artifact from the successful CI attempt
+        id: range
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_RUN_ID: ${{ github.event.workflow_run.id }}
+          CI_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          if ! artifact=$(gh api \
+            "repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN_ID/artifacts?name=deploy-range-$CI_RUN_ATTEMPT" \
+            --jq 'select(.total_count == 1 and (.artifacts | length) == 1 and .artifacts[0].expired == false) | .artifacts[0].id'); then
+            echo "::error::Could not look up the push range for this CI attempt. See docs/deployment.md."
+            exit 1
+          fi
+          if [[ ! "$artifact" =~ ^[0-9]+$ ]]; then
+            echo "::error::Expected one unexpired push range artifact for this CI attempt. See docs/deployment.md."
+            exit 1
+          fi
+          echo "artifact=$artifact" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          artifact-ids: ${{ steps.range.outputs.artifact }}
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/push-range
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Compare the exact before and after commits
+        id: inputs
+        env:
+          CANDIDATE: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          python3 scripts/cloud_run_deploy.py push --range "$RUNNER_TEMP/push-range/deploy-range" \
+            --candidate "$CANDIDATE" | tee -a "$GITHUB_OUTPUT"
+
+  deploy:
+    name: Deploy to Cloud Run
+    needs: classify
+    if: needs.classify.outputs.eligible == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     # Job-level so only deployable runs queue here. One deploy at a time; a running

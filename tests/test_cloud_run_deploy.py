@@ -259,6 +259,11 @@ class PlanTest(unittest.TestCase):
             (root / "server/internal/postgres/admin.go").read_text(encoding="utf-8") + "\n// unrelated\n",
             encoding="utf-8")
         cls.commits["code"] = cls.commit("code")
+        for path in ("docs/deployment.md", "phalanx/prompts/worker.md"):
+            target = cls.repo / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("Local operator guidance.\n", encoding="utf-8")
+        cls.commits["docs"] = cls.commit("policy docs")
         sqlite = cls.repo / "server/internal/sqlite/schema.sql"
         sqlite.write_text(re.sub(r"(?<=user_version=)\d+", "987", sqlite.read_text(encoding="utf-8")),
                           encoding="utf-8")
@@ -307,6 +312,69 @@ class PlanTest(unittest.TestCase):
             with redirect_stderr(io.StringIO()):
                 self.assertEqual(deploy["main"](["plan", "--repo", str(self.repo), "--deployed-build",
                                                  str(build), "--candidate", self.commits["code"]]), 1)
+
+
+    def test_docs_push_does_not_retry_an_unpromoted_runtime_commit(self):
+        serving, unpromoted, docs = (self.commits[k] for k in ("base", "code", "docs"))
+        self.assertEqual(self.plan(serving, docs)[0], "deploy")
+        with tempfile.TemporaryDirectory() as directory:
+            push_range = Path(directory, "range")
+            for before, expected in ((unpromoted, "false"), (serving, "true")):
+                push_range.write_text(f"{before}\n{docs}\n", encoding="utf-8")
+                with redirect_stdout(io.StringIO()) as stdout, redirect_stderr(io.StringIO()) as stderr:
+                    code = deploy["main"](["push", "--repo", str(self.repo), "--range", str(push_range),
+                                           "--candidate", docs])
+                self.assertEqual(code, 0)
+                self.assertEqual(stdout.getvalue(), f"eligible={expected}\n")
+                self.assertEqual("::notice::" in stderr.getvalue(), expected == "false")
+
+    def test_bad_or_missing_push_evidence_never_enables_deploy(self):
+        before, after = self.commits["base"], self.commits["code"]
+        with tempfile.TemporaryDirectory() as directory:
+            push_range = Path(directory, "range")
+            for range_text, candidate in ((None, after), (f"{before}\n{after}\nextra\n", after),
+                                          (f"{before}\n{after}\n", before),
+                                          (f"{'0' * 40}\n{after}\n", after),
+                                          (f"{'f' * 40}\n{after}\n", after),
+                                          (f"{after}\n{before}\n", before)):
+                if range_text:
+                    push_range.write_text(range_text, encoding="utf-8")
+                with self.subTest(range=range_text), redirect_stdout(io.StringIO()) as stdout, \
+                        redirect_stderr(io.StringIO()) as stderr:
+                    code = deploy["main"](["push", "--repo", str(self.repo), "--range", str(push_range),
+                                           "--candidate", candidate])
+                    self.assertEqual(code, 1)
+                    self.assertEqual(stdout.getvalue(), "")
+                    self.assertIn("::error::", stderr.getvalue())
+
+    def test_embedded_docs_workflow_and_build_inputs_are_eligible(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            git(repo, "init", "-q")
+            git(repo, "config", "user.email", "test@example.com")
+            git(repo, "config", "user.name", "Test")
+            git(repo, "config", "commit.gpgsign", "false")
+            git(repo, "commit", "-qm", "baseline", "--allow-empty")
+            push_range = repo / ".git" / "range"
+            for path in ("server/internal/httpapi/contract-docs/worker.md", "server/internal/postgres/migrations/x.sql",
+                         "server/assets/guide.md", "server/go.sum", "server/Dockerfile.dockerignore",
+                         ".github/workflows/deploy.yml", ".github/actions/setup-ci/action.yml",
+                         "scripts/server_source.py"):
+                with self.subTest(path=path):
+                    before = git(repo, "rev-parse", "HEAD")
+                    target = repo / path
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text("new input\n", encoding="utf-8")
+                    git(repo, "add", "--", path)
+                    git(repo, "commit", "-qm", "new input")
+                    after = git(repo, "rev-parse", "HEAD")
+                    push_range.write_text(f"{before}\n{after}\n", encoding="utf-8")
+                    self.assertTrue(deploy["push_eligible"](str(repo), push_range, after))
+            git(repo, "mv", "--", "scripts/server_source.py", "former-source.md")
+            git(repo, "commit", "-qm", "move input out of build")
+            candidate = git(repo, "rev-parse", "HEAD")
+            push_range.write_text(f"{after}\n{candidate}\n", encoding="utf-8")
+            self.assertTrue(deploy["push_eligible"](str(repo), push_range, candidate))
 
 
 class AdditivePlanTest(unittest.TestCase):
@@ -497,6 +565,13 @@ class WorkflowTest(unittest.TestCase):
         self.assertNotRegex(text, r"(?m)^concurrency:")
         self.assertIn("workflows: [CI]", text)
         self.assertIn("github.event.workflow_run.conclusion == 'success'", text)
+        classify, deploy_job = text.split("\n  deploy:\n", 1)
+        self.assertIn("needs: classify\n    if: needs.classify.outputs.eligible == 'true'", deploy_job)
+        self.assertNotIn("id-token:", classify)
+        self.assertNotIn("gcloud ", classify)
+        self.assertIn("run-id: ${{ github.event.workflow_run.id }}", classify)
+        self.assertIn("CI_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}", classify)
+        self.assertIn("CANDIDATE: ${{ github.event.workflow_run.head_sha }}", classify)
         self.assertIn("id-token: write", text)
         self.assertNotRegex(text, r"secrets\.|credentials_json|OWNER_TOKEN")
         # Deploy, the commit check and the config comparison share the registry-resolved digest.

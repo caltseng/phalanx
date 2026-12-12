@@ -46,6 +46,12 @@ GOOGLE_VARIABLES = ("PHALANX_DEPLOY_GOOGLE_CLIENT_ID", "PHALANX_DEPLOY_GOOGLE_AL
 GOOGLE_CALLBACK = "/operator/auth/google/callback"
 SECRET_NAME = re.compile(r"[A-Za-z0-9_-]{1,255}")
 ENV_DELIMITERS = ("|", "~", "#", "!", "%")
+DEPLOY_INPUTS = (
+    "server/Dockerfile", "server/Dockerfile.dockerignore", ".dockerignore", ".gitattributes",
+    "server/go.mod", "server/go.sum", "server/cmd", "server/internal", "server/third_party",
+    "server/assets", ".github/workflows", ".github/actions",
+    "scripts/cloud_run_deploy.py", "scripts/server_source.py",
+)
 
 
 class Refusal(Exception):
@@ -214,6 +220,30 @@ def is_ancestor(repo: str, ancestor: str, descendant: str) -> bool:
                           capture_output=True).returncode == 0
 
 
+def push_eligible(repo: str, push_range: Path, candidate: str) -> bool:
+    try:
+        before, after = push_range.read_text(encoding="utf-8").splitlines()
+    except (OSError, ValueError) as error:
+        raise Refusal("Cannot read the exact CI push range; see docs/deployment.md") from error
+    if (not SHA.fullmatch(before) or not SHA.fullmatch(after) or before == "0" * 40
+            or after != candidate or before == after):
+        raise Refusal("CI push range is invalid or does not match the CI head; see docs/deployment.md")
+    try:
+        if (server_source.git(repo, "cat-file", "-t", before).strip() != "commit"
+                or server_source.git(repo, "cat-file", "-t", after).strip() != "commit"
+                or not is_ancestor(repo, before, after)):
+            raise Refusal("CI push range is not a forward commit range; see docs/deployment.md")
+        result = subprocess.run(
+            ["git", "-C", repo, "diff", "--quiet", "--no-ext-diff", "--no-textconv",
+             "--no-renames", before, after, "--", *DEPLOY_INPUTS],
+            capture_output=True, timeout=30)
+        if result.returncode not in (0, 1):
+            raise Refusal("Git could not compare the CI push range; see docs/deployment.md")
+    except (OSError, subprocess.SubprocessError) as error:
+        raise Refusal("Cannot verify the CI push range in Git; see docs/deployment.md") from error
+    return result.returncode == 1
+
+
 def schema_identity(repo: str, commit: str):
     """Everything that decides which PostgreSQL ledger a server build accepts."""
     try:
@@ -313,6 +343,10 @@ def main(argv=None) -> int:
     url.add_argument("--service", required=True)
     url.add_argument("--tag", required=True)
     url.add_argument("--revision", required=True)
+    push = commands.add_parser("push")
+    push.add_argument("--repo", default=".")
+    push.add_argument("--range", type=Path, required=True, help="the successful CI attempt's push range")
+    push.add_argument("--candidate", required=True)
     decide = commands.add_parser("plan")
     decide.add_argument("--repo", default=".")
     decide.add_argument("--deployed-build", required=True, help="the serving image's --version JSON")
@@ -339,6 +373,11 @@ def main(argv=None) -> int:
             print(f"revision={serving_revision(load(args.service))}")
         elif args.command == "tag-url":
             print(f"url={tag_url(load(args.service), args.tag, args.revision)}")
+        elif args.command == "push":
+            eligible = push_eligible(args.repo, args.range, args.candidate)
+            print(f"eligible={'true' if eligible else 'false'}")
+            if not eligible:
+                print("::notice::No Cloud Run inputs changed in this main push.", file=sys.stderr)
         elif args.command == "plan":
             try:
                 deployed = str(load(args.deployed_build).get("revision", ""))

@@ -1,6 +1,6 @@
 # Deployment
 
-Production runs on Cloud Run with Cloud SQL PostgreSQL; `main` deploys automatically.
+Production runs on Cloud Run with Cloud SQL PostgreSQL; eligible `main` pushes deploy automatically.
 The deployment CLI covers local self-hosting: templates, explicit environment loading and
 foreground entrypoints, not scheduling, trust grants or live changes. Keep revisions and
 private rollout receipts in the operator's runbook.
@@ -8,8 +8,30 @@ See [ownership](architecture.md#deployment-and-recovery-boundaries).
 
 ## Automatic Cloud Run deployment
 
-[`deploy.yml`](../.github/workflows/deploy.yml) deploys each `main` push after the CI
-workflow succeeds for that exact commit. Runs are serialized: a running deploy is never
+[`deploy.yml`](../.github/workflows/deploy.yml) considers a `main` push only after CI
+succeeds for that exact commit. CI runs the usual tests on every `main` push, including
+docs-only pushes. Deploy compares the full push (`before` to `after`), not the head's
+first parent or the serving revision. It matches Docker build/context inputs (including
+vendored dependencies, embedded Markdown/SQL and shipped assets), Git attributes,
+Actions workflows and local actions, and the deploy scripts. When none changed, it
+skips before Google authentication, deployment concurrency, image build, backup or
+any Cloud Run operation. The Python client prompts under `phalanx/prompts/` are not
+inputs to the Cloud Run image; a push limited to `docs/deployment.md` and
+`phalanx/prompts/worker.md` (such as policy PR #526) does not roll out after the filter
+is on `main`, provided that push has no other deployment inputs. The filter installation
+itself is eligible because it changes workflow and deployment inputs; it follows
+the same rollout safeguards as any other eligible push.
+
+If the triggering successful CI attempt lacks exactly one readable, matching push
+range or Git cannot establish a forward comparison, the release fails before cloud
+access. Rerun **all jobs** of CI for the original push to recreate missing/expired
+evidence; rerun Deploy for a transient comparison or rollout failure when the
+original evidence is intact. If the original CI definition or Git history cannot
+produce a valid range, review a new push containing genuine Cloud Run inputs or
+use an authorized operator recovery. A later docs-only push never retries an
+undelivered runtime change.
+
+Eligible deployments are serialized: a running deploy is never
 cancelled, a newer queued run replaces an older queued one, and commits already serving or
 superseded by a serving descendant are skipped. Each deploy:
 
