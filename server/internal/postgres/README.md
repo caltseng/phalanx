@@ -275,3 +275,8 @@ Run `go -C server test ./internal/postgres/... ./cmd/phalanx-postgres` with
 a live server; `PHALANX_REQUIRE_POSTGRES_TESTS=1` fails instead of skipping. CI's
 `postgres` job runs [`tests/postgres_acceptance.py`](../../../tests/postgres_acceptance.py),
 which owns its own cluster.
+
+Go tests in `postgres` and `pgadmin` share [`pgtest`](pgtest/fixture.go) for
+per-test databases and owned clusters. The TLS and role-restore tests start their
+own loopback clusters using tools from `PHALANX_PG_BIN`. In required mode those
+tests need the tools but not a DSN; tests that create a database still require a DSN.
