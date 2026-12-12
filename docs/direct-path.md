@@ -245,7 +245,9 @@ flag. A Captain's core loop is `shift start` once, then on each wake `shift wake
 at shift end; the [Captain prompt](../phalanx/prompts/captain.md) owns when to run the rest.
 `shift wake` returns status after scouting, so newly admitted work can be picked up immediately.
 It reuses the bounded scheduling reads when safe and refreshes them if scouting or changes to
-Captain pickup scope, liveness, or trust could have affected the queue.
+Captain pickup scope, liveness, or trust could have affected the queue. If
+`status_reuses_scheduling_observation` is true, queue items and flags predate scouting;
+follow the Captain workflow's fresh status read to catch independent changes.
 When switching to the updated CLI, remove the old `--canary` and `--legacy-server-revision`
 wake arguments from scheduled prompts. The server still supports older CLI clients during
 the transition. See [context checkpoints](captain-rollout.md) for compaction guidance.

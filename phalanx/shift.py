@@ -662,11 +662,11 @@ def wake(api, charter, captain_id, *, config):
     scope = set(charter["repositories"])
     may_have_parked_work = any(item["status"] == "queued" and item["repository_id"] not in scope
                                for item in open_work[0])
-    if (latest_captain["state"] != "active" or current.get("pickup") != captain.get("pickup")
-            or captain.get("pickup") != latest_captain.get("pickup")
-            or current.get("live") != captain.get("live") or captain.get("live") != latest_captain.get("live")
-            or crossed_stale_at
-            or may_have_parked_work or scout_may_have_changed_work):
+    refresh_work = (latest_captain["state"] != "active" or current.get("pickup") != captain.get("pickup")
+                    or captain.get("pickup") != latest_captain.get("pickup")
+                    or current.get("live") != captain.get("live") or captain.get("live") != latest_captain.get("live")
+                    or crossed_stale_at or may_have_parked_work or scout_may_have_changed_work)
+    if refresh_work:
         open_work = _open_executions(api)
         flags = api("/v1/flags")["flags"]
     # Successful scout writes return the same status view, plus claim-only metadata.
@@ -677,6 +677,7 @@ def wake(api, charter, captain_id, *, config):
     observed = status(api, charter, captain_id, captain=latest_captain, open_work=open_work, flags=flags,
                       issue_scout=scout_status)
     result["status"] = observed
+    result["status_reuses_scheduling_observation"] = not refresh_work
     result.update({key: observed[key] for key in ("launch_deficit", "required_fill_action")})
     return result
 

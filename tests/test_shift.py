@@ -648,6 +648,7 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         wake = json.loads(result.stdout)
 
         self.assertEqual(wake["status"]["pickup_candidates"], [wake["issue_scout"]["imported"]])
+        self.assertFalse(wake["status_reuses_scheduling_observation"])
         self.assertEqual(wake["launch_deficit"], 1)
         self.assertIn("--fill", wake["required_fill_action"])
         reads = [call.args[0] for call in api.call_args_list
@@ -713,6 +714,7 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         self.assertEqual([path for path in routes if path.startswith(listing)],
                          [listing, listing + "&cursor=next"])
         self.assertEqual(routes.count("/v1/issue-scout"), 1)
+        self.assertTrue(wake["status_reuses_scheduling_observation"])
         self.assertIn("pickup candidates", wake["next_wake"]["reason"])
         self.assertEqual(wake["launch_deficit"], 1)
         self.assertEqual(wake["captain"]["wake_count"], initial["wake_count"] + 1)

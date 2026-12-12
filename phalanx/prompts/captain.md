@@ -116,10 +116,13 @@ not at merge.
    *Ending a shift* under outage rules.
 2. **Fill capacity first.** Positive `launch_deficit` requires
    `phx shift launch --captain <id> --fill` before reactive blockers/other coordination.
+   If `status_reuses_scheduling_observation` is true, a zero deficit may miss new work;
+   run `phx shift status --captain <id>` before deciding no fill is needed.
    Follow launch recovery/review projection: create/confirm sessions, reconcile
    partial-batch `errors`, re-read status and repeat until zero.
-3. **Reconcile.** Use the wake's `status` for scoped items/flags/cleanup and pickup unless
-   coordination has since changed state; then re-read with `phx shift status --captain <id>`.
+3. **Reconcile.** Use the latest status for scoped items/flags/cleanup and pickup.
+   If the wake reused the scheduling observation or coordination has since changed state,
+   refresh with `phx shift status --captain <id>` unless step 2 already did so.
    `excluded_items` never grants authority. Inspect every open/inherited writer natively:
    trust before activity/errors. Report changes with
    `phx shift writer --captain <id> --item <item> --execution <execution> --writer <writer> --state busy|idle|stopped|error`.
