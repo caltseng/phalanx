@@ -45,9 +45,10 @@ class ShiftArchiveTest(ShiftRepositoryFixture, ServerFixture, unittest.TestCase)
                 ended = shift.heartbeat(second.api, second.charter, another["id"], state="ended")
                 self.assertEqual(ended["captain"]["state"], "ended")
         finally:
-            second.doCleanups()
+            cleaned = second.doCleanups()
+        self.assertTrue(cleaned, "Secondary archive fixture cleanup failed")
         self.assertEqual(second.server.poll(), 0)
-        self.assertFalse(second.database.exists())
+        self.assertFalse(second.database.parent.exists())
         ended = shift.heartbeat(self.api, self.charter, first["id"], state="ended")
         self.assertEqual(ended["captain"]["state"], "ended")
 
