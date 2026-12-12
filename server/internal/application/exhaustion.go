@@ -64,15 +64,13 @@ func exhaustedScope(tx storage.Tx, writer storage.WriterRecord) (string, string,
 // active pause of that exact scope; a nil resumeAt lasts until the owner resumes.
 func (a *App) pauseExhaustedScope(tx storage.Tx, runtime, account, reason string, resumeAt *string) error {
 	now := timestamp(a.Clock())
-	current, err := tx.DispatchSettings(now)
+	pauses, err := tx.DispatchPauses(now)
 	if err != nil {
 		return err
 	}
-	for _, pause := range current.PausedScopes {
-		if pause.Runtime == runtime && pause.Account == account &&
-			(pause.ResumeAt == nil || (resumeAt != nil && *pause.ResumeAt >= *resumeAt)) {
-			return nil
-		}
+	if pause := findPause(pauses, runtime, account, false); pause != nil &&
+		(pause.ResumeAt == nil || (resumeAt != nil && *pause.ResumeAt >= *resumeAt)) {
+		return nil
 	}
 	return tx.PauseDispatchScope(runtime, account, reason, now, resumeAt)
 }

@@ -352,9 +352,9 @@ func (a *App) RegisterWriter(ctx context.Context, itemID, executionID string, re
 		if err != nil {
 			return err
 		}
-		pause := pausedScope(admission.Capacity.PausedScopes, request.Runtime, account)
+		pause := findPause(admission.Capacity.PausedScopes, request.Runtime, account, true)
 		if pause == nil {
-			pause = pausedScope(admission.Capacity.PausedScopes, captainRuntime, account)
+			pause = findPause(admission.Capacity.PausedScopes, captainRuntime, account, true)
 		}
 		if pause != nil {
 			return &Conflict{describePause(*pause) + ". No new writers are registered in this scope until the owner " +
