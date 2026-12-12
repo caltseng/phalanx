@@ -14,6 +14,9 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
+import stat
+import subprocess
 from string import Template
 import unicodedata
 from urllib.parse import urlencode
@@ -514,6 +517,48 @@ def _read_credential(path):
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
 
+def _prepare_npm(worktree: Path, mapping: dict) -> None:
+    lockfile = worktree / "package-lock.json"
+    context = f"Cannot prepare workspace at {worktree}"
+    try:
+        lockfile_stat = lockfile.lstat()
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        raise ShiftError(f"{context}: cannot inspect package-lock.json: {exc}") from exc
+    mode = mapping.get("npm_dependencies", "local")
+    if mode == "prepared_environment" and mapping.get("checks_environment"):
+        return
+
+    if mode != "local":
+        raise ShiftError(f"{context}: npm_dependencies must be local or prepared_environment "
+                         "with a configured checks_environment")
+    if (not stat.S_ISREG(lockfile_stat.st_mode)
+            or not git(worktree, "ls-files", "--", "package-lock.json").strip()):
+        raise ShiftError(f"{context}: package-lock.json must be a tracked regular file")
+    modules = worktree / "node_modules"
+    if modules.is_symlink() or modules.is_junction():
+        raise ShiftError(f"{context}: node_modules is linked; configure the prepared checks environment")
+    npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
+    if npm is None:
+        raise ShiftError(f"{context}: npm is not on the Captain's PATH")
+    command = [npm, "ci", "--ignore-scripts", "--include=dev", "--no-audit",
+               "--no-fund", "--prefix=.", "--global=false"]
+    env = {key: value for key, value in os.environ.items() if not key.upper().startswith("PHALANX_")}
+    try:
+        result = subprocess.run(command, cwd=worktree, env=env, capture_output=True,
+                                stdin=subprocess.DEVNULL, timeout=300)
+    except subprocess.TimeoutExpired as exc:
+        raise ShiftError(f"{context}: npm ci --ignore-scripts timed out after 300 seconds") from exc
+    except OSError as exc:
+        raise ShiftError(f"{context}: could not start npm ci --ignore-scripts: {exc}") from exc
+    if result.returncode:
+        # Do not expose npm output, which may include private registry or package details.
+        code = re.search(rb"(?m)^npm (?:ERR!|error) code ([A-Z][A-Z0-9_]+)\r?$", result.stderr)
+        detail = f", {code[1].decode('ascii')}" if code else ""
+        raise ShiftError(f"{context}: npm ci --ignore-scripts failed (exit {result.returncode}{detail})")
+
+
 def kickoff(item, worktree, nonce, work_command, base, checks_environment=None, *, writer_authority=None,
             pr_footer_url=DEFAULT_PR_FOOTER_URL):
     criteria = item.get("acceptance_criteria") or []
@@ -614,6 +659,9 @@ def launch(api, config, charter, captain_id, item_id, *, replaces=None,
     # Concurrent Captains on one host share this worktree: without the lock, a losing launch can
     # overwrite the winner's staged credential before it is promoted.
     with wait_file_lock(path.with_name(LAUNCH_LOCK), error=ShiftError, timeout=LAUNCH_LOCK_SECONDS):
+        # npm ci replaces node_modules, so never run it over a current or replayable writer.
+        if not path.exists() and not pending.exists():
+            _prepare_npm(workspace.path, mapping)
         saved = next((data for data in map(_read_credential, (pending, path)) if matches(data)), None)
         # Another intent's staged credential, kept for its lost-reply replay if this launch is refused.
         prior = pending.read_bytes() if saved is None and pending.exists() else None

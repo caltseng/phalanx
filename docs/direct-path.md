@@ -132,13 +132,22 @@ measurement and bounded adoption.
 
 ### Prepared checks environments
 
+Before registering the first writer for a worktree with a root `package-lock.json`,
+`shift launch` provisions local dependencies with `npm ci --ignore-scripts`, including
+development dependencies. The Captain host needs npm on `PATH` and access to the
+configured registry. An install failure stops launch before writer registration; fix
+the error and retry launch. Replays and existing writer worktrees are not reinstalled.
+Worktrees without this lockfile do not invoke npm.
+
 Keep each repository's prepared checks environment outside item worktrees and record its
 exact interpreter or command prefix in the shift mapping. For Windows npm/Playwright checks,
 use a private shim that delegates to the tracked [`scripts/checks.ps1`](../scripts/checks.ps1)
-with `-EnvironmentRoot $PSScriptRoot` and `@args`:
+with `-EnvironmentRoot $PSScriptRoot` and `@args`. For this operator-provisioned
+alternative, set `npm_dependencies` to `prepared_environment` so preparation does not
+conflict with the wrapper's `node_modules` junction:
 
 ```json
-{"checks_environment": "& \"C:\\muster\\envs\\example\\checks.ps1\""}
+{"npm_dependencies": "prepared_environment", "checks_environment": "& \"C:\\muster\\envs\\example\\checks.ps1\""}
 ```
 
 Writers invoke it from their item worktree, for example
