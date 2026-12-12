@@ -165,26 +165,19 @@ func pickupDecisionForState(row storage.QueueProjection, state State, now time.T
 		return blockedPickup("out_of_scope", "Repository "+row.RepositoryID+" is outside active Captain charter scope",
 			"The owner assigns a Captain whose charter includes this repository"), nil
 	}
-	reasons, available := []string{}, []string{}
+	reasons, unpaused, paused := []string{}, []string{}, []string{}
 	for _, captain := range scoped {
 		if reason := captain.Repositories[row.RepositoryID]; reason != nil {
 			reasons = append(reasons, *reason)
-		} else {
-			available = append(available, captain.ID)
-		}
-	}
-	if len(available) == 0 {
-		return blockedPickup("repository_blocked", strings.Join(uniqueStrings(reasons), "; "),
-			"Resolve the checkout mapping or owner trust blocker; heartbeat readiness"), nil
-	}
-	unpaused, paused := []string{}, []string{}
-	for _, id := range available {
-		captain := scopedCaptain(scoped, id)
-		if pause := pausedScope(current.Capacity.PausedScopes, captain.Runtime, captain.Account); pause != nil {
+		} else if pause := findPause(current.Capacity.PausedScopes, captain.Runtime, captain.Account, true); pause != nil {
 			paused = append(paused, describePause(*pause))
 		} else {
-			unpaused = append(unpaused, id)
+			unpaused = append(unpaused, captain.ID)
 		}
+	}
+	if len(unpaused) == 0 && len(paused) == 0 {
+		return blockedPickup("repository_blocked", strings.Join(uniqueStrings(reasons), "; "),
+			"Resolve the checkout mapping or owner trust blocker; heartbeat readiness"), nil
 	}
 	if len(unpaused) == 0 {
 		return blockedPickup("paused", strings.Join(uniqueStrings(paused), "; "),
@@ -197,23 +190,13 @@ func pickupDecisionForState(row storage.QueueProjection, state State, now time.T
 		Trigger: "A Captain launches this item's writer"}, nil
 }
 
-func scopedCaptain(captains []pickupCaptain, id string) pickupCaptain {
-	for _, captain := range captains {
-		if captain.ID == id {
-			return captain
-		}
-	}
-	return pickupCaptain{}
-}
-
-// pausedScope returns the pause covering a Captain runtime and account, if any.
-// A pause with no account covers every account of its runtime.
-func pausedScope(pauses []storage.DispatchPause, runtime, account string) *storage.DispatchPause {
-	if runtime == "" {
+// findPause can treat an empty pause account as covering every account of its runtime.
+func findPause(pauses []storage.DispatchPause, runtime, account string, wildcard bool) *storage.DispatchPause {
+	if wildcard && runtime == "" {
 		return nil
 	}
 	for i := range pauses {
-		if pauses[i].Runtime == runtime && (pauses[i].Account == "" || pauses[i].Account == account) {
+		if pauses[i].Runtime == runtime && (pauses[i].Account == account || (wildcard && pauses[i].Account == "")) {
 			return &pauses[i]
 		}
 	}

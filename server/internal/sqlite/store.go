@@ -17,7 +17,6 @@ import (
 )
 
 const ApplicationID = 0x50484c58
-const SchemaVersion = 30
 const BusyTimeoutMS = 2000
 
 type AdmissionError struct{ Read bool }

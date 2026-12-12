@@ -176,16 +176,12 @@ func (tx *Tx) DispatchSettings(now string) (storage.DispatchSettings, error) {
 	if err != nil {
 		return result, err
 	}
-	result.PausedScopes, err = tx.dispatchPauses(now)
+	result.PausedScopes, err = tx.DispatchPauses(now)
 	if err != nil {
 		return result, err
 	}
-	var percent int64
-	switch err = tx.conn.QueryRowContext(tx.ctx, "SELECT pause_percent FROM quota_settings WHERE id=1").Scan(&percent); err {
-	case nil:
-		result.QuotaPausePercent = &percent
-	case storage.ErrNotFound:
-	default:
+	result.QuotaPausePercent, err = tx.QuotaPausePercent()
+	if err != nil {
 		return result, err
 	}
 	result.Quotas, err = tx.providerQuotas("", "", false)
@@ -235,6 +231,18 @@ func (tx *Tx) SaveProviderQuota(row storage.ProviderQuota) error {
 	return err
 }
 
+func (tx *Tx) QuotaPausePercent() (*int64, error) {
+	var percent int64
+	switch err := tx.conn.QueryRowContext(tx.ctx, "SELECT pause_percent FROM quota_settings WHERE id=1").Scan(&percent); err {
+	case nil:
+		return &percent, nil
+	case storage.ErrNotFound:
+		return nil, nil
+	default:
+		return nil, err
+	}
+}
+
 func (tx *Tx) SetQuotaPausePercent(percent *int64) error {
 	if percent == nil {
 		_, err := tx.conn.ExecContext(tx.ctx, "DELETE FROM quota_settings WHERE id=1")
@@ -245,7 +253,7 @@ func (tx *Tx) SetQuotaPausePercent(percent *int64) error {
 	return err
 }
 
-func (tx *Tx) dispatchPauses(now string) ([]storage.DispatchPause, error) {
+func (tx *Tx) DispatchPauses(now string) ([]storage.DispatchPause, error) {
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT runtime,account,reason,paused_at,resume_at FROM dispatch_pauses
 		WHERE resume_at IS NULL OR resume_at>? ORDER BY runtime,account`, now)
 	if err != nil {

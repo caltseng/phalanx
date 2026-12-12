@@ -179,12 +179,15 @@ type Tx interface {
 	LatestUsage(writerID string) (*LatestUsage, error)
 	// DispatchSettings omits scoped pauses whose resume time is at or before now.
 	DispatchSettings(now string) (DispatchSettings, error)
+	// DispatchPauses returns only the scoped pauses still active at now.
+	DispatchPauses(now string) ([]DispatchPause, error)
 	FirstRework(nowMS int64) (*string, error)
 	ActiveWriters() ([]WriterRecord, error)
 	ConfirmWriter(writerID, owner, state, now string, sessionID, sessionURL *string, confirming, abandon, stateReported bool) error
 	UpdateDispatch(paused *bool, maxWriters, maxBuilding *int64) error
 	PauseDispatchScope(runtime, account, reason, now string, resumeAt *string) error
 	ResumeDispatchScope(runtime, account string) error
+	QuotaPausePercent() (*int64, error)
 	SetQuotaPausePercent(percent *int64) error
 	ProviderQuota(runtime, account string) (*ProviderQuota, error)
 	SaveProviderQuota(row ProviderQuota) error

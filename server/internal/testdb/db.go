@@ -3,84 +3,70 @@ package testdb
 
 import (
 	"database/sql"
+	"fmt"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/caltseng/phalanx/server/internal/sqlite"
 )
 
-// Schema returns the canonical current DDL so tests can derive exact
-// historical variants from it.
-func Schema() string {
-	return sqlite.Schema()
-}
-
-// Schema29 derives the released canonical schema29 DDL by removing exactly the
-// statements the schema 30 upgrade adds.
-func Schema29(t testing.TB) string {
+// SchemaAt derives canonical historical DDL by reversing additive upgrades.
+func SchemaAt(t testing.TB, version int) string {
 	t.Helper()
-	ddl := strings.Replace(sqlite.Schema(), "PRAGMA user_version=30;", "PRAGMA user_version=29;", 1)
-	for _, statement := range strings.SplitAfter(sqlite.Upgrade30(), ";\n") {
-		statement = strings.TrimSpace(statement)
-		if statement == "" || strings.HasPrefix(statement, "PRAGMA") {
-			continue
+	if version < sqlite.OldestUpgradableVersion || version > sqlite.SchemaVersion {
+		t.Fatalf("unsupported SQLite fixture version %d", version)
+	}
+	ddl := sqlite.Schema()
+	replace := func(old, new string) {
+		if strings.Count(ddl, old) != 1 {
+			t.Fatalf("schema does not contain upgrade fragment exactly once: %q", old)
 		}
-		if strings.Count(ddl, statement+"\n\n") != 1 {
-			t.Fatalf("current schema does not contain upgrade statement exactly once: %q", statement)
+		ddl = strings.Replace(ddl, old, new, 1)
+	}
+	for from := sqlite.SchemaVersion - 1; from >= version; from-- {
+		upgrade, err := sqlite.UpgradeSQL(from)
+		if err != nil {
+			t.Fatal(err)
 		}
-		ddl = strings.Replace(ddl, statement+"\n\n", "", 1)
+		for _, statement := range slices.Backward(strings.SplitAfter(upgrade, ";\n")) {
+			statement = strings.TrimSpace(statement)
+			switch statement {
+			case "":
+			case fmt.Sprintf("PRAGMA user_version=%d;", from+1):
+				replace(statement, fmt.Sprintf("PRAGMA user_version=%d;", from))
+			default:
+				if alter, ok := strings.CutPrefix(statement, "ALTER TABLE "); ok {
+					before, after := reverseAddedColumn(t, ddl, alter)
+					replace(before, after)
+				} else {
+					replace(statement+"\n\n", "")
+				}
+			}
+		}
 	}
 	return ddl
 }
 
-// Schema28 derives the released canonical schema28 DDL by removing exactly the
-// statements the schema 29 upgrade adds.
-func Schema28(t testing.TB) string {
+func reverseAddedColumn(t testing.TB, ddl, alter string) (string, string) {
 	t.Helper()
-	ddl := strings.Replace(Schema29(t), "PRAGMA user_version=29;", "PRAGMA user_version=28;", 1)
-	for _, statement := range strings.SplitAfter(sqlite.Upgrade29(), ";\n") {
-		statement = strings.TrimSpace(statement)
-		if statement == "" || strings.HasPrefix(statement, "PRAGMA") {
-			continue
-		}
-		if strings.Count(ddl, statement+"\n\n") != 1 {
-			t.Fatalf("current schema does not contain upgrade statement exactly once: %q", statement)
-		}
-		ddl = strings.Replace(ddl, statement+"\n\n", "", 1)
+	table, column, ok := strings.Cut(strings.TrimSuffix(alter, ";"), " ADD COLUMN ")
+	if !ok {
+		t.Fatalf("unsupported additive fixture statement: ALTER TABLE %s", alter)
 	}
-	return ddl
-}
-
-// Schema27 derives the released canonical schema27 DDL by removing exactly the
-// column the schema 28 upgrade adds, as SQLite records it in the table DDL.
-func Schema27(t testing.TB) string {
-	t.Helper()
-	const added, version = "        paused_at TEXT NOT NULL, resume_at TEXT,\n", "PRAGMA user_version=28;"
-	ddl := Schema28(t)
-	if strings.Count(ddl, added) != 1 || strings.Count(ddl, version) != 1 {
-		t.Fatal("current schema does not contain the schema 28 change exactly once")
+	start := regexp.MustCompile(`(?m)^CREATE TABLE ` + regexp.QuoteMeta(table) + `[ \t]*\(`).FindStringIndex(ddl)
+	if start == nil {
+		t.Fatalf("schema is missing the CREATE TABLE for %q", table)
 	}
-	ddl = strings.Replace(ddl, added, "        paused_at TEXT NOT NULL,\n", 1)
-	return strings.Replace(ddl, version, "PRAGMA user_version=27;", 1)
-}
-
-// Schema26 derives the previous canonical schema26 DDL by removing exactly the
-// statements the schema 27 upgrade adds.
-func Schema26(t testing.TB) string {
-	t.Helper()
-	ddl := strings.Replace(Schema27(t), "PRAGMA user_version=27;", "PRAGMA user_version=26;", 1)
-	for _, statement := range strings.SplitAfter(sqlite.Upgrade27(), ";\n") {
-		statement = strings.TrimSpace(statement)
-		if statement == "" || strings.HasPrefix(statement, "PRAGMA") {
-			continue
-		}
-		if strings.Count(ddl, statement+"\n\n") != 1 {
-			t.Fatalf("current schema does not contain upgrade statement exactly once: %q", statement)
-		}
-		ddl = strings.Replace(ddl, statement+"\n\n", "", 1)
+	body, _, ok := strings.Cut(ddl[start[0]:], ";\n")
+	// SQLite folds ADD COLUMN into CREATE TABLE with a comma and a space.
+	added := ", " + column
+	if !ok || strings.Count(body, added) != 1 {
+		t.Fatalf("schema does not contain added column %q exactly once in %q", column, table)
 	}
-	return ddl
+	return body + ";", strings.Replace(body, added, "", 1) + ";"
 }
 
 func New(t testing.TB) (string, *sql.DB) {

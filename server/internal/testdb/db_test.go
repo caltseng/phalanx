@@ -41,19 +41,18 @@ func ddlDigest(t *testing.T, db *sql.DB) string {
 
 func TestGoldenSchema(t *testing.T) {
 	// SHA-256 of compact JSON schema.ddl in the golden-fresh corpus, including
-	// implicit indexes, SQL whitespace and NULL SQL values. Schema29, Schema28,
-	// Schema27 and Schema26 are derived from the current DDL and must reproduce
-	// the released schemas exactly.
+	// implicit indexes, SQL whitespace and NULL SQL values. Derived fixtures
+	// must reproduce the released schemas exactly.
 	for _, fixture := range []struct {
 		ddl     string
 		golden  string
 		version int64
 	}{
-		{Schema(), "03345e7bd5f00845d99b80b92d5daf328cf288dfe5f4ab009d2d683f6749781e", 30},
-		{Schema29(t), "b3fffdb48c8796c4044124017b4f435a4903f804a5b26c611dc961c440667924", 29},
-		{Schema28(t), "dd86c58528cd03f744352df9645def213d9afd0fab2fb1cfe0733c391cead32f", 28},
-		{Schema27(t), "248e92318aab7cd911f5778753adb7a99b196766fbc0cc50c371b5cf87aa6da7", 27},
-		{Schema26(t), "c8dd5872e18dad37d74f800028922a439814365bcc2fee6d4f3f8fa5c5f4e288", 26},
+		{SchemaAt(t, 30), "03345e7bd5f00845d99b80b92d5daf328cf288dfe5f4ab009d2d683f6749781e", 30},
+		{SchemaAt(t, 29), "b3fffdb48c8796c4044124017b4f435a4903f804a5b26c611dc961c440667924", 29},
+		{SchemaAt(t, 28), "dd86c58528cd03f744352df9645def213d9afd0fab2fb1cfe0733c391cead32f", 28},
+		{SchemaAt(t, 27), "248e92318aab7cd911f5778753adb7a99b196766fbc0cc50c371b5cf87aa6da7", 27},
+		{SchemaAt(t, 26), "c8dd5872e18dad37d74f800028922a439814365bcc2fee6d4f3f8fa5c5f4e288", 26},
 	} {
 		_, db := NewFromSchema(t, fixture.ddl)
 		if got := ddlDigest(t, db); got != fixture.golden {
@@ -76,8 +75,26 @@ func TestGoldenSchema(t *testing.T) {
 }
 
 func TestUpgradeFromReleasedSchemasMatchesCurrentSchema(t *testing.T) {
-	for _, released := range []func(testing.TB) string{Schema26, Schema27, Schema28} {
-		upgradeMatchesCurrent(t, released(t))
+	for version := sqlite.OldestUpgradableVersion; version < sqlite.SchemaVersion; version++ {
+		upgradeMatchesCurrent(t, SchemaAt(t, version))
+	}
+}
+
+func TestReverseAddedColumn(t *testing.T) {
+	const previous = "CREATE TABLE target(id INTEGER PRIMARY KEY, label TEXT);"
+	_, db := NewFromSchema(t, previous)
+	const alter = "target ADD COLUMN extra TEXT DEFAULT 'new';"
+	if _, err := db.Exec("ALTER TABLE " + alter); err != nil {
+		t.Fatal(err)
+	}
+	var current string
+	if err := db.QueryRow("SELECT sql FROM sqlite_schema WHERE name='target'").Scan(&current); err != nil {
+		t.Fatal(err)
+	}
+	ddl := "CREATE TABLE target_archive(id INTEGER, extra TEXT DEFAULT 'new');\n\n" + current + ";\n"
+	_, restored := reverseAddedColumn(t, ddl, alter)
+	if restored != previous {
+		t.Fatalf("restored DDL %q, want %q", restored, previous)
 	}
 }
 
@@ -109,7 +126,7 @@ func upgradeMatchesCurrent(t *testing.T, ddl string) {
 	if got, want := ddlDigest(t, db), ddlDigest(t, current); got != want {
 		t.Fatalf("upgraded DDL %s differs from current %s", got, want)
 	}
-	var version int64
+	var version int
 	var paused, total int
 	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != sqlite.SchemaVersion {
 		t.Fatal("upgraded version", version, err)
@@ -120,7 +137,7 @@ func upgradeMatchesCurrent(t *testing.T, ddl string) {
 }
 
 func TestUpgradeRefusesUnknownVersions(t *testing.T) {
-	path, db := NewFromSchema(t, Schema26(t))
+	path, db := NewFromSchema(t, SchemaAt(t, 26))
 	if _, err := db.Exec("PRAGMA user_version=25"); err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +159,7 @@ func TestUpgradeRefusesUnknownVersions(t *testing.T) {
 		t.Fatal("refused upgrade left partial DDL", pauses, err)
 	}
 	// A drifted schema28 store must import, never upgrade, and stays untouched.
-	path, db = NewFromSchema(t, Schema28(t))
+	path, db = NewFromSchema(t, SchemaAt(t, 28))
 	if _, err := db.Exec("CREATE INDEX drift ON dispatch_pauses(reason)"); err != nil {
 		t.Fatal(err)
 	}

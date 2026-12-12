@@ -53,7 +53,7 @@ func readPragmas(t *testing.T, path string) (appID, version int, rows []string) 
 }
 
 func TestAdminUpgradesSchema26UnderTheServiceLock(t *testing.T) {
-	path, db := testdb.NewFromSchema(t, testdb.Schema26(t))
+	path, db := testdb.NewFromSchema(t, testdb.SchemaAt(t, 26))
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
