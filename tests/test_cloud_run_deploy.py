@@ -6,15 +6,18 @@ from contextlib import redirect_stderr, redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import re
-import runpy
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
 from unittest import mock
 
 root = Path(__file__).resolve().parents[1]
-deploy = runpy.run_path(str(root / "scripts" / "cloud_run_deploy.py"))
+with mock.patch.object(sys, "path", [str(root), *sys.path]):
+    from scripts import cloud_run_deploy, server_package, server_source
+
+deploy = vars(cloud_run_deploy)
 Refusal = deploy["Refusal"]
 
 
@@ -246,10 +249,9 @@ class PlanTest(unittest.TestCase):
         git(cls.repo, "config", "user.email", "test@example.com")
         git(cls.repo, "config", "user.name", "Test")
         git(cls.repo, "config", "commit.gpgsign", "false")
-        for relative in ("server/internal/postgres/admin.go", "server/internal/sqlite/store.go",
-                         "server/internal/postgres/migrations/001_schema26.sql"):
-            source = root / relative
-            target = cls.repo / relative
+        for source in [root / "server/internal/postgres/admin.go", root / "server/internal/sqlite/schema.sql",
+                       *sorted((root / "server/internal/postgres/migrations").glob("*.sql"))]:
+            target = cls.repo / source.relative_to(root)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(source.read_bytes())
         cls.commits = {"base": cls.commit("base")}
@@ -257,6 +259,10 @@ class PlanTest(unittest.TestCase):
             (root / "server/internal/postgres/admin.go").read_text(encoding="utf-8") + "\n// unrelated\n",
             encoding="utf-8")
         cls.commits["code"] = cls.commit("code")
+        sqlite = cls.repo / "server/internal/sqlite/schema.sql"
+        sqlite.write_text(re.sub(r"(?<=user_version=)\d+", "987", sqlite.read_text(encoding="utf-8")),
+                          encoding="utf-8")
+        cls.commits["sqlite"] = cls.commit("sqlite")
         (cls.repo / "server/internal/postgres/migrations/006_new.sql").write_text("SELECT 1;\n")
         cls.commits["schema"] = cls.commit("schema")
 
@@ -280,15 +286,12 @@ class PlanTest(unittest.TestCase):
 
     def test_refuses_schema_changes_and_unprovable_serving_images(self):
         with self.assertRaisesRegex(Refusal, "different PostgreSQL schema"):
+            self.plan(self.commits["code"], self.commits["sqlite"])
+        with self.assertRaisesRegex(Refusal, "complete PostgreSQL migration ledger"):
             self.plan(self.commits["code"], self.commits["schema"])
         for deployed in ("unversioned", "f" * 40, ""):
             with self.subTest(deployed=deployed), self.assertRaisesRegex(Refusal, "known commit"):
                 self.plan(deployed, self.commits["code"])
-
-    def test_schema_identity_tracks_the_real_migration_list(self):
-        identity = deploy["schema_identity"](str(root), git(root, "rev-parse", "HEAD"))
-        self.assertTrue(any(re.match(r"const SchemaVersion = \d+", line) for line in identity))
-        self.assertTrue(any('"migrations/001_schema26.sql"' in line for line in identity))
 
     def test_plan_command_reads_the_serving_build_identity(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -317,19 +320,22 @@ class AdditivePlanTest(unittest.TestCase):
         git(cls.repo, "config", "user.email", "test@example.com")
         git(cls.repo, "config", "user.name", "Test")
         git(cls.repo, "config", "commit.gpgsign", "false")
-        for source in [root / "server/internal/postgres/admin.go", root / "server/internal/sqlite/store.go",
+        for source in [root / "server/internal/postgres/admin.go", root / "server/internal/sqlite/schema.sql",
                        *sorted((root / "server/internal/postgres/migrations").glob("*.sql"))]:
             target = cls.repo / source.relative_to(root)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(source.read_bytes())
         cls.admin = cls.repo / "server/internal/postgres/admin.go"
         original = cls.admin.read_text(encoding="utf-8")
-        cls.admin.write_text(original.replace("const AdditiveLedger = true\n", ""), encoding="utf-8")
+        cls.admin.write_text(original.replace("const AdditiveLedger = true", "const AdditiveLedger = false"),
+                             encoding="utf-8")
         cls.commits = {"intolerant": cls.commit("intolerant")}
         cls.admin.write_text(original, encoding="utf-8")
         cls.commits["tolerant"] = cls.commit("tolerant")
-        last = [line for line in original.splitlines() if deploy["MIGRATION_ENTRY"].fullmatch(line.strip())][-1]
-        number = int(re.search(r"/(\d{3})_", last)[1]) + 1
+        migrations = cls.repo / "server/internal/postgres/migrations"
+        latest = max(migrations.glob("*.sql"))
+        last = next(line for line in original.splitlines() if f'"migrations/{latest.name}"' in line)
+        number = int(latest.name.split("_", 1)[0]) + 1
         name = f"{number:03d}_future.sql"
         (cls.repo / "server/internal/postgres/migrations" / name).write_text("CREATE TABLE future(id int);\n")
         for kind in ("true", "false"):
@@ -340,6 +346,8 @@ class AdditivePlanTest(unittest.TestCase):
         first.write_text(first.read_text(encoding="utf-8") + "-- rewritten\n", encoding="utf-8")
         cls.admin.write_text(original.replace(last, f'{last}\n\t{{"migrations/{name}", true}},'), encoding="utf-8")
         cls.commits["rewritten"] = cls.commit("rewritten")
+        cls.admin.write_text(original.replace("var migrationFiles", "var renamedFiles"), encoding="utf-8")
+        cls.commits["unsupported"] = cls.commit("unsupported layout")
 
     @classmethod
     def commit(cls, message):
@@ -355,9 +363,15 @@ class AdditivePlanTest(unittest.TestCase):
         return deploy["plan"](str(self.repo), self.commits[deployed], self.commits[candidate])
 
     def test_deploys_declared_additive_migrations_past_a_tolerant_serving_build(self):
-        action, reason = self.plan("tolerant", "true")
+        with mock.patch("subprocess.check_output", wraps=subprocess.check_output) as git_calls:
+            action, reason = self.plan("tolerant", "true")
         self.assertEqual(action, "deploy")
         self.assertIn("_future.sql must already be applied", reason)
+        reads = [tuple(call.args[0][3:]) for call in git_calls.call_args_list]
+        for key in ("tolerant", "true"):
+            sha = self.commits[key]
+            self.assertEqual(reads.count(("show", f"{sha}:server/internal/postgres/admin.go")), 1)
+            self.assertEqual(reads.count(("ls-tree", "-r", sha, "--", "server/internal/postgres/migrations")), 1)
 
     def test_refuses_intolerant_serving_undeclared_or_rewritten_migrations(self):
         for deployed, candidate in (("intolerant", "true"), ("tolerant", "false"), ("tolerant", "rewritten")):
@@ -365,16 +379,59 @@ class AdditivePlanTest(unittest.TestCase):
                     self.assertRaisesRegex(Refusal, "different PostgreSQL schema"):
                 self.plan(deployed, candidate)
 
-    def test_real_admin_declares_dispatch_pause_migrations_additive(self):
-        admin = (root / "server/internal/postgres/admin.go").read_text(encoding="utf-8").splitlines()
-        self.assertIn("const AdditiveLedger = true", admin)
-        entries = [deploy["MIGRATION_ENTRY"].fullmatch(line.strip()) for line in admin]
-        declared = {entry[1] for entry in entries if entry and entry[2] == "true"}
-        self.assertTrue({"migrations/006_dispatch_pauses.sql", "migrations/007_dispatch_pause_resume.sql",
-                         "migrations/008_provider_quotas.sql"} <= declared)
-        listed = sorted(entry[1] for entry in entries if entry)
-        on_disk = sorted("migrations/" + path.name for path in (root / "server/internal/postgres/migrations").glob("*.sql"))
-        self.assertEqual(listed, on_disk)
+    def test_refuses_unrecognized_ledgers(self):
+        with self.assertRaisesRegex(Refusal, "complete PostgreSQL migration ledger"):
+            self.plan("tolerant", "unsupported")
+
+    def test_ledger_accepts_multiline_entries_and_comments(self):
+        sha = self.commits["tolerant"]
+        admin = git(self.repo, "show", f"{sha}:server/internal/postgres/admin.go")
+        tree = git(self.repo, "ls-tree", "-r", sha, "--", "server/internal/postgres/migrations")
+        reformatted = (admin.replace('{"migrations/', '{\n  "migrations/')
+                       .replace('.sql", ', '.sql", /* flag */ ').replace("false},", "false,\n},"))
+        self.assertNotEqual(admin, reformatted)
+        self.assertEqual(server_source.migration_ledger(reformatted, tree),
+                         server_source.migration_ledger(admin, tree))
+
+
+class PackageIdentityTest(unittest.TestCase):
+    def test_package_uses_committed_pins_and_rejects_either_mismatch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory)
+            repo = parent / "repo"
+            repo.mkdir()
+            files = {"server/go.mod": "module test\n\ngo 1.99.8\n",
+                     "server/internal/sqlite/schema.sql": "PRAGMA user_version=987;\n",
+                     "server/go.sum": "", "server/assets/example": "asset", "requirements.lock": ""}
+            for name, content in files.items():
+                path = repo / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
+            git(repo, "init", "-q")
+            git(repo, "add", "-A")
+            git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+                "-c", "commit.gpgsign=false", "commit", "-qm", "release")
+            revision = git(repo, "rev-parse", "HEAD")
+            binary = parent / "server"
+            binary.write_bytes(b"test binary")
+            output = parent / "package"
+            identity = {"revision": revision, "go": "go1.99.8", "schema": 987,
+                        "application_id": 0x50484C58, "os": "linux", "arch": "amd64"}
+            check_output = subprocess.check_output
+
+            def run(command, **kwargs):
+                if command == [str(binary), "--version"]:
+                    return json.dumps(identity)
+                return check_output(command, **kwargs)
+
+            with mock.patch.object(server_package, "ROOT", repo), \
+                    mock.patch("subprocess.check_output", side_effect=run), redirect_stdout(io.StringIO()):
+                for key, mismatch in (("go", "go1.99.9"), ("schema", 988)):
+                    with self.subTest(key=key), mock.patch.dict(identity, {key: mismatch}):
+                        with self.assertRaisesRegex(ValueError, "does not match its source revision"):
+                            server_package.package(binary, output)
+                        self.assertFalse(output.exists())
+                self.assertTrue(server_package.package(binary, output).is_file())
 
 
 class ProbeTest(unittest.TestCase):

@@ -15,7 +15,8 @@ superseded by a serving descendant are skipped. Each deploy:
 
 1. Authenticates through Workload Identity Federation; GitHub holds no keys or tokens.
 2. Requires one revision with all traffic, then reads its commit from the image's
-   `--version`. It refuses when that commit is unknown or the candidate's PostgreSQL
+   `--version`. It refuses when that commit is unknown, either migration ledger
+   cannot be read completely, or the candidate's PostgreSQL
    migrations, ledger list or logical schema differ, unless it only appends
    [additive migrations](../server/internal/postgres/README.md#additive-migrations) that the
    serving commit tolerates. It never migrates: apply schema
