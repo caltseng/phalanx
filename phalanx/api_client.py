@@ -2,6 +2,7 @@
 
 from http.client import HTTPException
 import json
+import time
 from urllib.error import HTTPError
 from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -37,6 +38,17 @@ def validate_api_url(base_url):
         raise ValueError("Use HTTPS or a loopback HTTP API URL without credentials")
 
 
+def _store_busy_retry(exc, detail):
+    if exc.code != 503 or exc.headers.get("Retry-After") != "1":
+        return False
+    try:
+        response = json.loads(detail)
+    except json.JSONDecodeError:
+        return False
+    message = response.get("detail") if isinstance(response, dict) else None
+    return isinstance(message, str) and message.endswith("; retry the same request")
+
+
 class APIClient:
     def __init__(self, base_url, token, *, timeout=30):
         try:
@@ -57,19 +69,23 @@ class APIClient:
             headers["Content-Type"] = "application/json"
         if key:
             headers["Idempotency-Key"] = key
-        call = Request(self.base_url + route, headers=headers, method=method,
-                       data=None if body is None else json.dumps(body).encode("utf-8"))
-        try:
-            with self.opener.open(call, timeout=self.timeout) as response:
-                return json.load(response)
-        except HTTPError as exc:
-            with exc:
-                detail = exc.read().decode("utf-8", errors="replace")
-            raise APIError(f"Phalanx API returned HTTP {exc.code}: {detail} (for {route})",
-                           exc.code, detail) from exc
-        except (OSError, HTTPException, ValueError) as exc:
-            raise APIError(
-                f"Phalanx API unavailable for {route}: {exc}. "
-                "Any mutation's acceptance is unknown; reconcile status before retrying. "
-                "This is not a stop or an authorization response."
-            ) from exc
+        data = None if body is None else json.dumps(body).encode("utf-8")
+        for attempt in range(2):
+            call = Request(self.base_url + route, headers=headers, method=method, data=data)
+            try:
+                with self.opener.open(call, timeout=self.timeout) as response:
+                    return json.load(response)
+            except HTTPError as exc:
+                with exc:
+                    detail = exc.read().decode("utf-8", errors="replace")
+                if attempt == 0 and _store_busy_retry(exc, detail):
+                    time.sleep(1)
+                    continue
+                raise APIError(f"Phalanx API returned HTTP {exc.code}: {detail} (for {route})",
+                               exc.code, detail) from exc
+            except (OSError, HTTPException, ValueError) as exc:
+                raise APIError(
+                    f"Phalanx API unavailable for {route}: {exc}. "
+                    "Any mutation's acceptance is unknown; reconcile status before retrying. "
+                    "This is not a stop or an authorization response."
+                ) from exc

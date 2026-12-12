@@ -174,8 +174,11 @@ compared with the same wake's complete observation.
 `next_wake` uses five minutes for a new writer confirmation/progress event, pickup candidate,
 new owner question or flag, and other actionable signals. Stable open work instead receives a
 progress/stall audit at most every 30 minutes; empty idle queues retain the existing
-5/10/30/60/120-minute ladder. Reinforcement, shift rotation and the 24-hour owner-question
-escalation continue to bound the next wake. `wake_gate.model_action_required` is false only when
+5/10/30/60/120-minute ladder. Each heartbeat declares its next wake; the server sets `stale_at`
+to at least the later of 15 minutes or that declared interval plus 10 minutes of grace. Thus
+quiet open work remains live through its 30-minute audit wake. Reinforcement, shift rotation
+and the 24-hour owner-question escalation continue to bound the next wake.
+`wake_gate.model_action_required` is false only when
 an approved canary has an unchanged briefing and no audit or reinforcement due. It avoids
 repeating Captain analysis between audits, but the native scheduled wake may already have invoked
 the model; keep model-call counts distinct from deterministic API polling performed by the
