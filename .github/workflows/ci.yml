@@ -15,7 +15,8 @@ env:
   CGO_ENABLED: "0"
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # A later main push cannot replace a pending push with its own release evidence.
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && format('push-{0}', github.run_id)) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -279,3 +280,18 @@ jobs:
           echo "::error::A required job did not succeed"
           echo "$NEEDS"
           exit 1
+
+      - name: Record the exact main push range for Deploy
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+        run: printf '%s\n' "$BEFORE" "$AFTER" > "$RUNNER_TEMP/deploy-range"
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: deploy-range-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/deploy-range
+          if-no-files-found: error

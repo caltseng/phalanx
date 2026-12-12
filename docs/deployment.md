@@ -1,6 +1,6 @@
 # Deployment
 
-Production runs on Cloud Run with Cloud SQL PostgreSQL; `main` deploys automatically.
+Production runs on Cloud Run with Cloud SQL PostgreSQL; [eligible `main` pushes deploy automatically](cloud-run-trigger.md).
 The deployment CLI covers local self-hosting: templates, explicit environment loading and
 foreground entrypoints, not scheduling, trust grants or live changes. Keep revisions and
 private rollout receipts in the operator's runbook.
@@ -8,10 +8,10 @@ See [ownership](architecture.md#deployment-and-recovery-boundaries).
 
 ## Automatic Cloud Run deployment
 
-[`deploy.yml`](../.github/workflows/deploy.yml) deploys each `main` push after the CI
-workflow succeeds for that exact commit. Runs are serialized: a running deploy is never
-cancelled, a newer queued run replaces an older queued one, and commits already serving or
-superseded by a serving descendant are skipped. Each deploy:
+[`deploy.yml`](../.github/workflows/deploy.yml) deploys eligible `main` pushes after CI
+succeeds for that exact commit. Runs are serialized: a running deploy is never cancelled,
+the latest arrival replaces a pending deploy, and a candidate already serving or
+superseded by a serving descendant is skipped. Each deploy:
 
 1. Authenticates through Workload Identity Federation; GitHub holds no keys or tokens.
 2. Requires one revision with all traffic, then reads its commit from the image's
