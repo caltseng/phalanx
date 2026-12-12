@@ -87,7 +87,7 @@ func retainedImportSource(t *testing.T) (string, *sql.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity, err := schemaIdentity(context.Background(), tx)
+	identity, err := sqlite.SchemaIdentity(context.Background(), tx)
 	tx.Rollback()
 	if err != nil || identity != sourceSchema26Retained {
 		t.Fatal("synthetic retained-26 fixture does not match the documented identity", identity, err)
@@ -186,7 +186,7 @@ func TestCanonicalImportIdentity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		actual, err := schemaIdentity(context.Background(), tx)
+		actual, err := sqlite.SchemaIdentity(context.Background(), tx)
 		tx.Rollback()
 		if want := sqlite.CanonicalIdentity(version); err != nil || actual != want {
 			t.Fatal("canonical schema identity changed; review exhaustive mapping", actual, want, err)
