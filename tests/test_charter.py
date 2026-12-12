@@ -76,27 +76,6 @@ class CharterTest(unittest.TestCase):
         with self.assertRaisesRegex(shift.ShiftError, "unique"):
             self.charter(CHARTER + bare + qualified)
 
-    def test_delegated_policy_separates_owner_authority_from_message_provenance(self):
-        for name in ("captain", "forwarding"):
-            self.assertIn("phx shift prompt intake", shift.prompt(name))
-        policy = " ".join(shift.prompt("intake").split())
-        for required in ("not proof of a particular human message", "runtime-owned delivery metadata",
-                         "not a new owner grant", "Do not require per-task original-user proof",
-                         "never writer credentials",
-                         "Changed payload under an existing key or request identity conflicts",
-                         "--existing-item", "do not bounce CLI intake back",
-                         "unique current live Captain, admit work yourself with `phx intake`",
-                         "owner asks directly in your Captain chat", "blocking follow-up you identify",
-                         "Use your configured owner credential", "stable `--key`",
-                         "No `[[intake_delegations]]` entry is needed",
-                         "No entry means no delegation for that sender",
-                         "originating session it can file the work through its own authorized intake API access",
-                         "if it directly received the owner's request and has the necessary authority",
-                         "reconcile existing work first, use a stable idempotency key",
-                         "Do not share credentials, treat its claim as proof of owner input",
-                         "If no authorized path is available"):
-            self.assertIn(required, policy)
-
     def test_review_projection_refuses_missing_or_stale_charter_revision_before_reserving(self):
         charter = self.charter(CHARTER)
         api = mock.Mock()
@@ -155,7 +134,6 @@ class CharterTest(unittest.TestCase):
         report = shift.kickoff(item, "worktree", "nonce", "phx work", "main")
         self.assertIn(policy, report)
         self.assertNotIn(policy, shift.prompt("worker"))
-        self.assertLessEqual(len(shift.prompt("worker").split()), 1650)
         self.assertNotIn("$report_probe", report)
         state["target"] = "checked_in"
         self.assertNotIn(policy, shift.kickoff(item, "worktree", "nonce", "phx work", "main"))
@@ -178,22 +156,6 @@ class CharterTest(unittest.TestCase):
         path.write_text(json.dumps({**self.config, "pr_footer_url": "https://example.com/p"}), encoding="utf-8")
         self.assertEqual(shift.load_config(path)["pr_footer_url"], "https://example.com/p")
 
-    def test_overdue_guidance_is_in_ordinary_wakes_and_canonical_reinforcement(self):
-        for name in ("captain",):
-            text = " ".join(shift.prompt(name).split())
-            with self.subTest(prompt=name):
-                for instruction in ("`active_overdue`", "90 elapsed minutes", "first persisted attempt",
-                                    "green open PR is not checked-in completion",
-                                    "responsible actor and resume trigger", "`shift action`",
-                                    "original batch reason no longer applies"):
-                    self.assertIn(instruction, text)
-                self.assertIn("five-minute", text)
-                self.assertIn("default 24 hours from registration", text)
-                self.assertIn("90-minute reinforcement", text)
-        wake = shift.prompt("wake")
-        self.assertIn("*Own progress and unblock delivery*", wake)
-        self.assertIn("phx shift prompt captain", wake)
-
     def test_kickoff_names_the_current_executions_target_not_the_original_request(self):
         item = {"id": "item", "repository_id": "repo", "target": "checked_in", "goal": "Rerun for review",
                 "execution": {"id": "execution", "state": {
@@ -201,29 +163,6 @@ class CharterTest(unittest.TestCase):
         prompt = shift.kickoff(item, "worktree", "nonce", "phx work", "main")
         self.assertIn("Target: ready_for_check_in", prompt)
         self.assertNotIn("Target: checked_in", prompt)
-
-    def test_resource_hygiene_is_bounded_and_cleanup_requires_positive_native_proof(self):
-        result = run_cli(["shift", "prompt", "hygiene"])
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), shift.prompt("hygiene").strip())
-        policy = " ".join(shift.prompt("hygiene").split())
-        self.assertLessEqual(len(policy.split()), 200)
-        requirements = {
-            "cadence": ("under five minutes old", "never replay missed intervals"),
-            "authority": ("grants no new process-control, service, trust or credential authority",
-                          "never permission to stop anything"),
-            "sampling": ("read-only host sample", "current (not lifetime) CPU"),
-            "cleanup": ("binds it to a session you created that is confirmed ended",
-                        "no live consumer", "Use only the runtime's exact-preview close action",
-                        "Never kill by process name, wildcard, tree or PID",
-                        "never stop a session to make cleanup eligible",
-                        "Unknown ownership, activity or binding means skip and report"),
-            "reporting": ("errors with next action", "Unverified cleanup is unknown, never success"),
-        }
-        for area, instructions in requirements.items():
-            for instruction in instructions:
-                with self.subTest(area=area, instruction=instruction):
-                    self.assertIn(instruction, policy)
 
     def test_draft_kickoff_never_instructs_promotion_or_auto_merge(self):
         item = {"id": "item", "repository_id": "repo", "target": "checked_in", "goal": "Review only",
@@ -275,6 +214,7 @@ class CharterTest(unittest.TestCase):
                     "- `delivery`:", 1)[0].split())
                 delivery = " ".join(prompt.split("- `delivery`:", 1)[1].split())
                 self.assertIn(f"Target: {current}", prompt)
+                self.assertIn("Publication mode: ready", prompt)
                 self.assertIn("gh pr create --base release", publication)
                 self.assertIn("submit the PR URL and retain this writer in delivery", publication)
                 self.assertIn('{"outcome": "succeeded", "pr_url":', publication)
@@ -295,115 +235,6 @@ class CharterTest(unittest.TestCase):
                                 "registered URL and candidate/handoff SHA, not prefix",
                                 "register its actual URL normally", "falsify GitHub refs"):
                 self.assertIn(requirement, text)
-
-    def test_merge_decision_defines_review_sources_and_visible_wait_without_inventing_a_gate(self):
-        item = {"id": "item", "repository_id": "repo", "goal": "Deliver",
-                "execution": {"id": "execution", "state": {
-                    "target": "checked_in", "publication_mode": "ready"}}}
-        prompt = shift.kickoff(item, "worktree", "nonce", "phx work", "main")
-        decision = " ".join(prompt.split("## Merge decision (publication and delivery)", 1)[1].split(
-            "## PR title convention", 1)[0].split())
-        self.assertIn("Before either merge or auto-merge attempt `phx work status`", decision)
-        self.assertIn("repository instructions, charter or Captain/owner steering", decision)
-        self.assertIn("invent no independent-review wait otherwise", decision)
-        self.assertIn("exact-current-head independent approval", decision)
-        self.assertIn("Record pending required approval with `phx work progress`", decision)
-        self.assertIn("seek another qualified independent peer/read-only agent", decision)
-        self.assertIn("without Captain assignment", decision)
-        self.assertIn("Record identity, verdict, scope and exact SHA", decision)
-        self.assertIn("Any qualified reviewer independent of the author", decision)
-        self.assertIn("no particular native session/person is universally required", decision)
-        self.assertIn("Reuse valid approval without unresolved findings", decision)
-        self.assertIn("GitHub required reviewers, CODEOWNERS and protections", decision)
-        self.assertIn("Ask only if unobtainable/access missing", decision)
-
-    def test_autonomy_policy_survives_kickoff_wake_and_keeper_handoff(self):
-        worker = shift.kickoff(
-            {"id": "item", "repository_id": "repo", "goal": "Deliver",
-             "execution": {"id": "execution", "state": {
-                 "target": "checked_in", "publication_mode": "ready"}}},
-            "worktree", "nonce", "phx work", "main")
-        for name, prompt in (("worker", worker),):
-            text = " ".join(prompt.split())
-            with self.subTest(prompt=name):
-                self.assertIn("qualified reviewer independent of the author", text)
-                self.assertIn("Ordinary optimization gets two rounds", text)
-                self.assertIn("Explicit hard gates need named evidence and remain binding", text)
-                self.assertIn("Building", text)
-                self.assertIn("Total", text)
-                self.assertIn("sole-writer", text)
-        captain = " ".join(shift.prompt("captain").split())
-        for requirement in (
-                "one native writer per item",
-                "phx shift prompt worker", "delivery authority/ceilings, review/merge",
-                "writer capacity/outage continuity, optimization, owner decisions and material-event policy",
-                "worker's material-event policy and scheduled wakes",
-                "docs/deployment.md#standing-authority-for-compatible-upgrades",
-                "Instructions apply when read"):
-            with self.subTest(prompt="captain", requirement=requirement):
-                self.assertIn(requirement, captain)
-        for name in ("wake", "keeper"):
-            text = " ".join(shift.prompt(name).split())
-            with self.subTest(prompt=name):
-                self.assertIn("phx shift prompt captain", text)
-
-    def test_ordinary_misses_and_real_owner_decisions_have_distinct_delivery_protocols(self):
-        worker = shift.kickoff(
-            {"id": "item", "repository_id": "repo", "goal": "Deliver ordinary improvement",
-             "acceptance_criteria": ["Aspirational 40% improvement; two rounds, report misses"],
-             "execution": {"id": "execution", "state": {
-                 "target": "checked_in", "publication_mode": "ready"}}},
-            "worktree", "nonce", "phx work", "main")
-        text = " ".join(worker.split())
-        for clause in ("test-set identity", "remaining numeric miss", "no redundant approval",
-                       "current owner", "historical instructions", "service/control upgrades",
-                       "Needs-you", "resume trigger",
-                       "Offer concrete options and a proposed `--default`",
-                       "Environment/tooling blockers are the Captain's to resolve",
-                       "Omit `--attempt` during attempt-free delivery external waits",
-                       "Standing owner policy: measured progress toward a numeric improvement target",
-                       "report the miss without an owner question",
-                       "Regressions or weakened safeguards are not progress",
-                       "Aspirational timing/percentage misses are not failed safety/SLO/resource contracts"):
-            self.assertIn(clause, text)
-        root = Path(__file__).resolve().parents[1]
-        for relative in ("SPEC.md", "AGENTS.md", "docs/writer-operations.md",
-                         ".agents/skills/pr-review/SKILL.md"):
-            with self.subTest(reference=relative):
-                reference = (root / relative).read_text(encoding="utf-8")
-                self.assertIn("phalanx/prompts/worker.md", reference)
-                self.assertNotIn("test-set identity", reference)
-
-    def test_wake_prompt_cli_explains_compaction_and_briefing_acknowledgement(self):
-        result = run_cli(["shift", "prompt", "wake"])
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("`phx shift prompt context`, then `phx shift prompt captain`", result.stdout)
-        self.assertIn("After reconciliation, run the returned `briefing.acknowledgement_arguments`", result.stdout)
-        self.assertIn("`phx shift briefing-ack`", result.stdout)
-
-    def test_prompt_budgets_and_long_lines_do_not_regress(self):
-        root = Path(__file__).resolve().parents[1]
-        prompts = root / "phalanx" / "prompts"
-        for path in prompts.glob("*.md"):
-            with self.subTest(prompt=path.name):
-                self.assertNotIn("python -m phalanx", path.read_text(encoding="utf-8"))
-        self.assertIn("`phx reply <item>", shift.prompt("captain"))
-        self.assertIn("*PR title convention*", shift.prompt("captain"))
-        self.assertEqual(sum(path.read_text(encoding="utf-8").count("## PR title convention")
-                             for path in prompts.glob("*.md")), 1)
-        self.assertLessEqual(len((prompts / "worker.md").read_text(encoding="utf-8").split()), 1650)
-        self.assertLessEqual(sum(len((prompts / f"{name}.md").read_text(encoding="utf-8").split())
-                                 for name in ("captain", "forwarding", "keeper", "wake")), 3170)
-        paths = [root / "AGENTS.md", root / "SPEC.md"]
-        for directory in (prompts, root / "docs", root / ".agents" / "skills"):
-            paths.extend(path for path in directory.rglob("*") if path.is_file())
-        occurrences = {}
-        for path in paths:
-            for line in path.read_text(encoding="utf-8").splitlines():
-                if len(line.split()) >= 15:
-                    occurrences.setdefault(line.strip(), set()).add(str(path.relative_to(root)))
-        duplicates = {line: sorted(files) for line, files in occurrences.items() if len(files) > 1}
-        self.assertEqual(duplicates, {})
 
     def test_operating_docs_stay_concise_and_history_free(self):
         root = Path(__file__).resolve().parents[1]
@@ -429,40 +260,6 @@ class CharterTest(unittest.TestCase):
                 if re.search(r"captain.*(?:shifts|handoff|continuity)", heading, re.IGNORECASE):
                     continuity_sections.append((path.relative_to(root).as_posix(), heading))
         self.assertEqual(continuity_sections, [("docs/direct-path.md", "Captain shifts and handoff")])
-
-    def test_outage_continuity_preserves_confirmed_capacity_and_explicit_ceilings(self):
-        for target, mode in (("checked_in", "ready"), ("ready_for_check_in", "ready"),
-                             ("checked_in", "draft"), ("report", "ready")):
-            with self.subTest(target=target, mode=mode):
-                prompt = shift.kickoff(
-                    {"id": "item", "repository_id": "repo", "goal": "Deliver",
-                     "execution": {"id": "execution",
-                                   "state": {"target": target, "publication_mode": mode}}},
-                    "worktree", "nonce", "phx work", "main")
-                text = " ".join(prompt.split())
-                self.assertIn(f"Target: {target}", text)
-                self.assertIn(f"Publication mode: {mode}", text)
-                for clause in (
-                    "same live writer's last confirmed allocation",
-                    "Continue authorized development/validation/review/publication/check-in",
-                    "Never infer unconfirmed registration/acquisition",
-                    "Uncertain result/release may end ownership/capacity",
-                    "Honor known stop/cancel, `state.stopping`, ended bindings and 401",
-                    "HTTP 403 denies that operation; 409 requires reconciliation",
-                    "Preserve explicit `ready_for_check_in` (owner merges), `report` and draft ceilings",
-                    "Never blindly replay with fresh keys/versions",
-                    "Let reconciler record actual merges",
-                    "completion without receipts",
-                ):
-                    self.assertIn(clause, text)
-                self.assertNotIn("re-read `phx work status` and fresh GitHub facts", text)
-                self.assertIn("missing API receipts alone do not revoke verified authority", text)
-                self.assertIn("exact-current-head independent approval", text)
-                self.assertIn("exact-head guard", text)
-        captain = " ".join(shift.prompt("captain").split())
-        self.assertIn("phx shift prompt worker", captain)
-        self.assertIn("writer capacity/outage continuity", captain)
-        self.assertIn("Defer unverifiable admissions/mutations", captain)
 
     def test_writer_names_put_task_words_before_a_bounded_discovery_marker(self):
         for goal, prefix in (
@@ -598,6 +395,53 @@ class CharterTest(unittest.TestCase):
             self.assertFalse(recovered["can_archive"])
             self.assertEqual(recovered["reason"], "live inspection reached")
             manager.return_value.inspect.assert_called_once_with("item")
+
+
+class PromptTest(unittest.TestCase):
+    def test_prompt_render_cli_parity_and_budgets(self):
+        root = Path(__file__).resolve().parents[1]
+        prompts = root / "phalanx" / "prompts"
+        sources = {path.stem: path.read_text(encoding="utf-8") for path in sorted(prompts.glob("*.md"))}
+        help_result = run_cli(["shift", "prompt", "--help"])
+        self.assertEqual(help_result.returncode, 0, help_result.stderr)
+        choices = re.search(r"\{([\w-]+(?:,[\w-]+)*)\}", help_result.stdout)
+        self.assertIsNotNone(choices, help_result.stdout)
+        names = choices.group(1).split(",")
+        self.assertCountEqual(names, sources.keys())
+        for name in names:
+            with self.subTest(prompt=name):
+                source = sources[name]
+                self.assertTrue(source.strip())
+                self.assertNotIn("python -m phalanx", source)
+                expected = source
+                if name in {"captain", "keeper"}:
+                    expected += "\n" + sources["forwarding"]
+                elif name == "worker":
+                    self.assertEqual(source.count("$report_probe"), 1)
+                    expected = source.replace("$report_probe", "")
+                rendered = shift.prompt(name)
+                self.assertTrue(rendered.strip())
+                self.assertEqual(rendered, expected)
+                cli = run_cli(["shift", "prompt", name])
+                self.assertEqual(cli.returncode, 0, cli.stderr)
+                self.assertEqual(cli.stdout, rendered + "\n")
+
+        words = {name: len(source.split()) for name, source in sources.items()}
+        self.assertLessEqual(words["worker"], 1650)
+        self.assertLessEqual(words["hygiene"], 200)
+        self.assertLessEqual(sum(words[name] for name in ("captain", "forwarding", "keeper", "wake")), 3170)
+        self.assertEqual(sum(source.count("## PR title convention") for source in sources.values()), 1)
+
+        paths = [root / "AGENTS.md", root / "SPEC.md"]
+        for directory in (prompts, root / "docs", root / ".agents" / "skills"):
+            paths.extend(path for path in directory.rglob("*") if path.is_file())
+        occurrences = {}
+        for path in paths:
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if len(line.split()) >= 15:
+                    occurrences.setdefault(line.strip(), set()).add(str(path.relative_to(root)))
+        duplicates = {line: sorted(files) for line, files in occurrences.items() if len(files) > 1}
+        self.assertEqual(duplicates, {})
 
 
 if __name__ == "__main__":

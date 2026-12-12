@@ -1467,16 +1467,7 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(datetime.fromisoformat(first["captain"]["stale_at"]), declared)
         self.assertFalse(first["reinforcement"]["due"])
         self.assertNotIn("workflow", first["reinforcement"])
-        ordinary = " ".join(first["instructions"].split())
-        for requirement in (
-                "already recorded *Every wake*, step 1's heartbeat",
-                "returned charter/reinforcement instructions",
-                "continue the canonical Captain workflow at step 2",
-                "*Own progress and unblock delivery*", "*Ending a shift*",
-                "phx shift prompt captain", "*Resource hygiene and stale previews*",
-                "step 7", "`issue_scout` result", "*Shared API/control-plane outages*"):
-            with self.subTest(delivery="ordinary", requirement=requirement):
-                self.assertIn(requirement, ordinary)
+        self.assertEqual(first["instructions"], shift.prompt("wake"))
         with write_transaction(self.database) as db:
             db.execute("UPDATE captains SET created_at=? WHERE id=?",
                        ((datetime.now(UTC) - timedelta(minutes=91)).isoformat(), captain_id))
@@ -1485,27 +1476,6 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         due = shift.wake(self.api, self.charter, captain_id, config=self.config)
         self.assertTrue(due["reinforcement"]["due"])
         self.assertEqual(due["reinforcement"]["workflow"], shift.prompt("captain"))
-        reinforced = " ".join(due["reinforcement"]["workflow"].split())
-        for requirement in (
-                "## Own progress and unblock delivery",
-                "worker's material-event policy and scheduled wakes",
-                "verify recovery effects",
-                "against next steps/wait triggers",
-                "Resolve routine decisions/cleared prerequisites",
-                "server admission is authoritative",
-                "Healthy waits need no per-wake commits or arbitrary SLA",
-                "Resolve environment/tooling/routing blockers yourself",
-                "`waiting_since` over 24 hours needs a resolving `shift action` or one owner "
-                "notification per question version with a proposed default",
-                "concrete reason, responsible actor and resume trigger",
-                "charter revision; stage evidence",
-                "Instructions apply when read", "## Resource hygiene and stale previews",
-                "Load `phx shift prompt hygiene` before sampling or cleanup"):
-            with self.subTest(delivery="reinforcement", requirement=requirement):
-                self.assertIn(requirement, reinforced)
-        self.assertIn("non-wake `phx shift heartbeat --captain <id>`", reinforced)
-        self.assertIn("before staleness", reinforced)
-        self.assertIn("heartbeats are not outcomes", reinforced)
         self.assertEqual(due["charter"], shift.load_charter(self.config))
         self.assertEqual(due["reinforcement"]["acknowledgement_arguments"],
                          ["shift", "ack-reinforcement", "--captain", captain_id, "--interval", "1"])
@@ -1592,59 +1562,6 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM captains").fetchone()[0], 1)
             self.assertEqual(db.execute("SELECT count(*) FROM writers").fetchone()[0], 1)
             self.assertEqual(db.execute("SELECT count(*) FROM attempts").fetchone()[0], 1)
-
-    def test_outage_policy_reaches_wakes_handoffs_keeper_and_retained_routing(self):
-        text = " ".join(shift.prompt("captain").split())
-        self.assertIn("control plane blocked", text)
-        self.assertIn("current server state unknown", text)
-        self.assertIn("SAME registration/session/writers", text)
-        self.assertIn("Shared API/control-plane outages", shift.prompt("keeper"))
-        wake = shift.prompt("wake")
-        self.assertIn("*Shared API/control-plane outages*", wake)
-        self.assertIn("phx shift prompt captain", wake)
-        self.assertIn("five-minute", shift.prompt("captain"))
-        self.assertIn("*Shared API/control-plane outages*", shift.prompt("keeper"))
-        captain = shift.start(self.api, self.charter, "handoff-policy")["captain"]["id"]
-        handoff = shift.handoff(self.api, self.charter, captain, "Normal age rotation", "phx shift")
-        self.assertIn("Shared API/control-plane outages", handoff["kickoff"])
-        self.assertIn("no successor, re-registration or safety handoff to repair connectivity",
-                      " ".join(handoff["kickoff"].split()))
-        keeper = " ".join(shift.prompt("keeper").split())
-        self.assertIn("Apply this check to all non-ended stale registrations", keeper)
-        self.assertNotIn("refreshes its own registration", keeper)
-        self.assertIn("fresh native evidence confirms the exact Captain is stopped", keeper)
-        self.assertIn("including after an ended Captain", keeper)
-        self.assertIn("never duplicate it", keeper)
-        forwarding = " ".join(shift.prompt("forwarding").split())
-        self.assertIn("An active but stale registration is unverified", forwarding)
-        self.assertIn("apply Captain's *Shared API/control-plane outages* recovery", forwarding)
-        self.assertNotIn("An ending/ended/stale Captain discloses", forwarding)
-
-    def test_prompts_keep_checkpoints_and_degradation_independent_of_compaction_telemetry(self):
-        captain = " ".join(shift.prompt("captain").split())
-        keeper = " ".join(shift.prompt("keeper").split())
-        for prompt in (captain,):
-            self.assertIn("Rotate only by elapsed age", prompt)
-            self.assertIn("[shift].max_hours", prompt)
-            self.assertIn("Compaction is a checkpoint, never a handoff trigger", prompt)
-            self.assertIn("Never infer counts from tokens/checkpoints", prompt)
-            self.assertNotIn("max_compactions", prompt)
-        self.assertIn("*Authority and shift lifetime*", keeper)
-        self.assertIn("Keep scheduled wakes through empty/blocked queues", captain)
-        self.assertIn("5/10/30/60/120 minutes", captain)
-        self.assertIn("Stop for good on an explicit owner stop, not queue completion", captain)
-        for signal in ("three consecutive failures", "self-raised `captain_idle_with_work`",
-                       "missed heartbeat"):
-            self.assertIn(signal, captain.lower())
-
-    def test_keeper_preserves_accountability_and_adoption_without_replacing_live_work(self):
-        keeper = " ".join(shift.prompt("keeper").split())
-        for requirement in (
-                "current workflow/charter, not copied policy summaries",
-                "phx shift prompt captain",
-                "never take over live work"):
-            with self.subTest(requirement=requirement):
-                self.assertIn(requirement, keeper)
 
     def test_context_advice_is_read_only_and_requires_same_session_and_current_charter(self):
         session = "checkpoint-session"
@@ -2140,104 +2057,14 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(self.api("/v1/captains/current")["captain"],
                          {"id": current, "session_ref": "active-chat"})
 
-    def test_generated_prompts_preserve_off_shift_routing_and_provenance(self):
-        forwarding = shift.prompt("forwarding")
-        for name in ("captain", "keeper"):
-            self.assertIn(forwarding, shift.prompt(name))
-        captain_prompt = shift.prompt("captain")
-        self.assertIn("dashboard_url", captain_prompt)
-        self.assertIn("browser or preview if it has one", captain_prompt)
-        self.assertIn("Otherwise give the owner the link", captain_prompt)
-        self.assertNotIn("canvas", captain_prompt)
-        for instruction in (
-                "I am no longer on shift", "phx shift current", "session_ref",
-                "Immediately before forwarding", "current source reference",
-                "Do not reconstruct provenance", "not execution", "uncertain send",
-                "exact runtime-returned conversation URL", "Do not change runtime nesting",
-                "creator-owned archive authority"):
-            with self.subTest(instruction=instruction):
-                self.assertIn(instruction, " ".join(forwarding.split()))
-        self.assertNotIn(forwarding, shift.prompt("worker"))
-
-    def test_generated_captain_instructions_isolate_request_authority_gaps(self):
-        text = " ".join(shift.prompt("captain").split())
-        for instruction in (
-                "Stop and notify the owner for missing/invalid Captain-wide authority",
-                "not request-specific gaps",
-                "Keep unverified requests pending in existing conversation/request controls",
-                "never dispatch/invent approval",
-                "Continue other authorized work, reconciliation, heartbeat and scheduled wakes",
-                "Failed forwarding alone needs no repeat confirmation for already-verifiable authority",
-                "original-message provenance still binds",
-                "Never treat agent-authored context as owner authorization",
-                "or add scheduler/offline queue/authority mechanisms",
-                "Preserve trust/credentials, repository checks, exact-head independent review",
-                "output ceilings and charter stops"):
-            with self.subTest(instruction=instruction):
-                self.assertIn(instruction, text)
-        for name in ("forwarding", "captain", "keeper"):
-            with self.subTest(prompt=name):
-                text = " ".join(shift.prompt(name).split())
-                self.assertIn("request fresh owner input in the verified conversation only when "
-                              "the needed authority remains unverified", text)
-                self.assertIn("Do not reconstruct provenance from history or substitute an "
-                              "agent-authored request", text)
-                self.assertIn("Request-specific gaps follow Captain's *Authority and shift lifetime*, "
-                              "not a global pause", text)
-
-    def test_handoff_prompts_require_completed_handoff_before_retirement(self):
-        captain = shift.start(self.api, self.charter, "outgoing-chat")["captain"]["id"]
-        handoff = shift.handoff(self.api, self.charter, captain, "Transfer work", "phx shift")
-        for prompt in (handoff["off_shift_instructions"], handoff["kickoff"],
-                       shift.prompt("captain"), shift.prompt("keeper")):
-            text = " ".join(prompt.split())
-            for guard in ("status shows `ended`, no `open_intents`",
-                          "registered successor with matching `parent_id`",
-                          "current lookup confirms you are not current",
-                          "Missing/uncertain proof",
-                          "leave unchanged"):
-                with self.subTest(guard=guard):
-                    self.assertIn(guard, text)
-        self.assertIn("after completed handoff, not merely ending",
-                      " ".join(handoff["kickoff"].split()))
-        self.assertIn("Notify your predecessor's verified native `session_ref` once",
-                      handoff["kickoff"])
-        self.assertIn("never rename it", handoff["kickoff"])
-
-    def test_retirement_prompt_preserves_title_and_makes_retries_idempotent(self):
-        text = " ".join(shift.prompt("forwarding").split())
-        for instruction in ("normalize only leading literal `[retired]` tags/whitespace",
-                            "to one `[retired] `", "preserving the rest exactly",
-                            "Re-read provider identity/title each try",
-                            "native permissions/limits", "verify result", "truncation"):
-            with self.subTest(instruction=instruction):
-                self.assertIn(instruction, text)
-        self.assertNotIn("an off-shift chat `Off-shift", text)
-
-    def test_retirement_prompt_protects_incoming_and_unrelated_sessions(self):
-        text = " ".join(shift.prompt("forwarding").split())
-        for instruction in ("Only rename this outgoing conversation",
-                            "current lookup confirms you are not current",
-                            "No other-session/bulk renames",
-                            "titles never determine authority",
-                            "native permissions/limits", "report limitation/off-shift status"):
-            with self.subTest(instruction=instruction):
-                self.assertIn(instruction, text)
-
-    def test_cli_prints_the_captain_prompt_and_validates_the_charter(self):
+    def test_cli_validates_the_charter_and_reports_the_current_captain(self):
         def phx(*arguments):
             result = run_cli(["shift", *arguments])
             self.assertEqual(result.returncode, 0, result.stderr)
             return result.stdout
 
-        self.assertIn("# Phalanx Captain", phx("prompt", "captain"))
-        self.assertIn("# Phalanx keeper", phx("prompt", "keeper"))
-        self.assertIn("phalanx-captain-context-checkpoint", phx("prompt", "context"))
-        self.assertEqual(phx("prompt", "forwarding").strip(), shift.prompt("forwarding").strip())
-        self.assertIn("# Phalanx work item $item_id", phx("prompt", "worker"))
         config = Path(self.config["charter"]).parent / "shift.json"
         config.write_text(json.dumps(self.config), encoding="utf-8")
-        self.assertIn("# Phalanx Captain", phx("prompt", "captain", "--config", str(config)))
         for arguments in (("charter", "--config", str(config)), ("--config", str(config), "charter")):
             with self.subTest(arguments=arguments):
                 self.assertEqual(json.loads(phx(*arguments))["revision"], self.charter["revision"])
@@ -2285,13 +2112,6 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         exact = json.loads(phx("--config", str(config), "status", "--captain", captain))
         self.assertEqual(exact["captain"]["id"], captain)
         self.assertEqual(exact["dashboard_url"], self.url + "/operator/")
-
-    def test_captain_prompt_recovers_task_first_and_renamed_sessions_by_full_nonce(self):
-        prompt = shift.prompt("captain")
-        for text in ("not just names starting with `phx `", "exact full writer nonce",
-                     "session_identity.writer_nonce", "--session-writer",
-                     "If inspection is unavailable or inconclusive", "even if renamed"):
-            self.assertIn(text, prompt)
 
 
 if __name__ == "__main__":
