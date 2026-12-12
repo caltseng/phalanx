@@ -512,8 +512,9 @@ class CharterTest(unittest.TestCase):
         captain = {"id": "captain", "created_at": created.isoformat(), "wake_count": 1,
                    "heartbeat_at": (created + timedelta(hours=24)).isoformat(),
                    "reinforcement": {"due": False}}
-        api = mock.Mock(return_value=captain)
+        api = mock.Mock(side_effect=[captain, {"items": [], "next_cursor": None}, {"flags": []}])
         with (mock.patch.object(shift, "heartbeat", return_value={"captain": captain, "charter": charter}),
+              mock.patch.object(shift, "status", return_value={}),
               mock.patch.object(shift, "next_wake", return_value={
                   "seconds": 300, "step_seconds": 300, "actionable": False,
                   "periodic_audit_due": False, "overdue_development_investigations": []}),
@@ -531,8 +532,9 @@ class CharterTest(unittest.TestCase):
         captain = {"id": "captain", "created_at": created.isoformat(), "wake_count": 1,
                    "heartbeat_at": (created + timedelta(minutes=1)).isoformat(),
                    "reinforcement": {"due": False}}
-        api = mock.Mock(return_value=captain)
+        api = mock.Mock(side_effect=[captain, {"items": [], "next_cursor": None}, {"flags": []}])
         with (mock.patch.object(shift, "heartbeat", return_value={"captain": captain, "charter": charter}),
+              mock.patch.object(shift, "status", return_value={}),
               mock.patch.object(shift, "next_wake", return_value={
                   "seconds": 300, "step_seconds": 300, "actionable": True,
                   "periodic_audit_due": False, "overdue_development_investigations": [],

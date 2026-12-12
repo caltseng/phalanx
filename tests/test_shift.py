@@ -47,7 +47,8 @@ class WakeBackoffTest(unittest.TestCase):
 
         def api(path):
             if path.startswith("/v1/operator/executions?"):
-                return {"items": list(items), "next_cursor": None}
+                return {"items": [{"id": str(i), "version": 1, **item} for i, item in enumerate(items)],
+                        "next_cursor": None}
             self.assertEqual(path, "/v1/flags")
             return {"flags": list(flags)}
         charter = {**self.CHARTER, "shift": {"max_hours": max_hours}}
@@ -346,6 +347,11 @@ class BriefingObservationTest(unittest.TestCase):
         self.assertTrue(any("cursor repeated" in warning for warning in warnings))
         with self.assertRaisesRegex(shift.ShiftError, "observation is incomplete"):
             shift._open_executions(lambda _: {"items": []})
+
+    def test_open_work_pager_raises_when_page_bound_is_exceeded(self):
+        pages = iter({"items": [], "next_cursor": str(i)} for i in range(100))
+        with self.assertRaisesRegex(shift.ShiftError, "exceeded the 100-page reconciliation bound"):
+            shift._open_executions(lambda _: next(pages))
 
     def test_briefing_revision_gap_and_stale_item_force_full_reconciliation(self):
         current = self.snapshot(version=4)
@@ -799,6 +805,10 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
                  if call.kwargs.get("body") is None and call.kwargs.get("method", "GET") == "GET"]
         self.assertEqual(reads.count(f"/v1/captains/{captain}"), 1)
         self.assertEqual(reads.count("/v1/repositories"), 1)
+        listing = "/v1/operator/executions?kind=open&limit=100"
+        self.assertEqual([path for path in reads if path.startswith(listing)], [listing])
+        self.assertEqual(reads.count("/v1/flags"), 1)
+        self.assertEqual(reads.count("/v1/issue-scout"), 1)
         api.reset_mock()
         shift.heartbeat(api, charter, captain, config=self.config)
         self.assertEqual([call.args[0] for call in api.call_args_list].count("/v1/repositories"), 1)
@@ -817,6 +827,37 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         git(checkout, "remote", "set-url", "origin", "https://example.test/wrong")
         with self.assertRaisesRegex(workspaces.WorkspaceError, "does not match"):
             shift.launch(api, self.config, self.charter, captain, self.item()["id"])
+
+    def test_wake_reuses_all_pages_and_uses_the_post_scout_view(self):
+        captain = shift.start(self.api, self.charter, "paginated-wake")["captain"]["id"]
+        self.item()
+        listing = "/v1/operator/executions?kind=open&limit=100"
+        routes = []
+        scout_view = self.api("/v1/issue-scout")
+        scout_view = {**scout_view, "settings": {**scout_view["settings"], "enabled": True},
+                      "state": "configured"}
+
+        def api(path, **options):
+            routes.append(path)
+            if path == listing:
+                return {"items": [], "next_cursor": "next"}
+            if path == listing + "&cursor=next":
+                return self.api(listing)
+            if path == "/v1/issue-scout":
+                return {**scout_view, "state": "due"}
+            if path == "/v1/issue-scout/claim":
+                return {**scout_view, "claim": None, "blocked_reason": "test reason"}
+            return self.api(path, **options)
+
+        wake = shift.wake(api, self.charter, captain, config=self.config,
+                          legacy_server_revision=shift.LEGACY_BRIEFING_SERVER_REVISION)
+        self.assertEqual([path for path in routes if path.startswith(listing)],
+                         [listing, listing + "&cursor=next"])
+        self.assertEqual(routes.count("/v1/issue-scout"), 1)
+        self.assertIn("pickup candidates", wake["next_wake"]["reason"])
+        self.assertEqual(len(wake["briefing"]["legacy_status"]["items"]), 1)
+        self.assertEqual(wake["briefing"]["legacy_status"]["issue_scout"], scout_view)
+        self.assertEqual(wake["issue_scout"]["blocked_reason"], "test reason")
 
     def test_real_open_writer_uses_material_wakes_and_bounded_periodic_audits(self):
         captain = shift.start(self.api, self.charter, "wake-gate-captain", config=self.config)["captain"]
