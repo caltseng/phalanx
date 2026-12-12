@@ -1866,6 +1866,8 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
             self.assertEqual(cwd, workspace.path)
             self.assertEqual(argv[:3], ["npm-test", "ci", "--ignore-scripts"])
             self.assertIn("--include=dev", argv)
+            self.assertIn("--dry-run=false", argv)
+            self.assertIn("--package-lock-only=false", argv)
             self.assertNotIn("PHALANX_RUNNER_TOKEN", env)
             self.assertFalse(shift.credential_path(cwd).exists())
             return mock.Mock(returncode=1, stderr=b"npm error code E401\nprivate registry detail")

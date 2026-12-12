@@ -557,7 +557,8 @@ def _prepare_npm(worktree: Path, mapping: dict) -> None:
         raise ShiftError(f"{context}: node_modules is linked; configure the prepared checks environment")
     try:
         command = _npm_command() + ["ci", "--ignore-scripts", "--include=dev", "--no-audit",
-                                    "--no-fund", "--prefix=.", "--global=false"]
+                                    "--no-fund", "--prefix=.", "--global=false",
+                                    "--dry-run=false", "--package-lock-only=false"]
     except ShiftError as exc:
         raise ShiftError(f"{context}: {exc}") from exc
     env = {key: value for key, value in os.environ.items()
