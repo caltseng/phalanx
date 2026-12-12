@@ -3,6 +3,7 @@ import hashlib
 from pathlib import Path
 from shutil import copytree
 import subprocess
+from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
@@ -10,16 +11,45 @@ from phalanx import shift, workspaces
 from phalanx.api_client import APIClient
 from phalanx.work_cli import credential
 
-from fixtures import OWNER, git
-from test_shift import ShiftFixture
+from fixtures import OWNER, ServerFixture, connect, git
+from test_shift import ShiftRepositoryFixture
 
 
-class ShiftArchiveTest(ShiftFixture, unittest.TestCase):
+class ShiftArchiveTest(ShiftRepositoryFixture, ServerFixture, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
         cls.remote = cls.source.parent / "origin.git"
         git(cls.source.parent, "clone", "-q", "--bare", "--shared", str(cls.source), str(cls.remote))
+
+    def setUp(self):
+        # A live SQLite backup can keep retrying a busy target while the prior
+        # case's Go server still owns connections and runs background jobs.
+        directory = self.enterContext(TemporaryDirectory())
+        self.database = Path(directory) / "queue.sqlite3"
+        self.server = self.start_server(self.database)
+        super().setUp()
+
+    def test_archive_fixture_isolates_sqlite_and_releases_server_on_cleanup(self):
+        first = shift.start(self.api, self.charter, "first")["captain"]
+        second = type(self)()
+        try:
+            second.setUp()
+            self.assertNotEqual(second.database, self.database)
+            self.assertNotEqual(second.server.pid, self.server.pid)
+            with connect(self.database) as locked:
+                # Closing this connection rolls back even if an assertion fails.
+                locked.execute("BEGIN IMMEDIATE")
+                another = shift.start(second.api, second.charter, "first")["captain"]
+                self.assertNotEqual(another["id"], first["id"])
+                ended = shift.heartbeat(second.api, second.charter, another["id"], state="ended")
+                self.assertEqual(ended["captain"]["state"], "ended")
+        finally:
+            second.doCleanups()
+        self.assertEqual(second.server.poll(), 0)
+        self.assertFalse(second.database.exists())
+        ended = shift.heartbeat(self.api, self.charter, first["id"], state="ended")
+        self.assertEqual(ended["captain"]["state"], "ended")
 
     def prepare_repository(self, root):
         bare, checkout = root / "origin.git", root / "checkout"
@@ -39,15 +69,17 @@ class ShiftArchiveTest(ShiftFixture, unittest.TestCase):
         if push:
             git(worktree, "push", "-q", "origin", "HEAD")
         base_url, token = credential(worktree)
-        binding = APIClient(base_url, token).call("/v1/writer")
+        writer_api = APIClient(base_url, token).call
+        binding = writer_api("/v1/writer")
         report = "# Finished\n"
-        while binding["state"]["status"] not in ("completed", "failed", "cancelled"):
-            body = {"attempt_id": binding["writer"]["attempt_id"], "stage": binding["state"]["stage"],
-                    "expected_version": binding["version"], "outcome": "succeeded"}
-            body.update({"report_markdown": report} if body["stage"] == "report_drafting"
-                        else {"report_revision": hashlib.sha256(report.encode()).hexdigest()})
-            binding = APIClient(base_url, token).call(f"/v1/items/{item['id']}/executions/{binding['id']}/result",
-                              body=body)
+        for stage in ("report_drafting", "report_review", "report_storage"):
+            self.assertEqual(binding["state"]["stage"], stage, binding["state"])
+            body = {"attempt_id": binding["writer"]["attempt_id"], "stage": stage,
+                    "expected_version": binding["version"], "outcome": "succeeded",
+                    **({"report_markdown": report} if stage == "report_drafting"
+                       else {"report_revision": hashlib.sha256(report.encode()).hexdigest()})}
+            binding = writer_api(f"/v1/items/{item['id']}/executions/{binding['id']}/result", body=body)
+        self.assertEqual(binding["state"]["status"], "completed", binding["state"])
         return captain, item["id"], worktree
 
     def check_archive(self, item):

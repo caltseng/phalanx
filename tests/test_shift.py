@@ -170,7 +170,7 @@ class WakeBackoffTest(unittest.TestCase):
         self.assertEqual(self.recommend(3600, age=timedelta(minutes=89, seconds=50))["seconds"], 60)
 
 
-class ShiftFixture(SharedServerFixture):
+class ShiftRepositoryFixture:
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
@@ -193,7 +193,6 @@ class ShiftFixture(SharedServerFixture):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
-        self.database = self.path
         checkout, remote = self.prepare_repository(root)
         (root / "charter").mkdir()
         charter = root / "charter" / "charter.toml"
@@ -220,6 +219,12 @@ class ShiftFixture(SharedServerFixture):
         config = Path(self.config["charter"]).parent / "shift.json"
         config.write_text(json.dumps(self.config), encoding="utf-8")
         return run_cli(["shift", "--config", str(config), *arguments])
+
+
+class ShiftFixture(ShiftRepositoryFixture, SharedServerFixture):
+    def setUp(self):
+        super().setUp()
+        self.database = self.path
 
 
 class BriefingObservationTest(unittest.TestCase):
