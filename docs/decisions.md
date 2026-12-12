@@ -15,8 +15,8 @@ Numbers are never reused; history is in Git.
 | 48 | A workspace is the tenancy boundary with owner, member and viewer roles; Git credentials stay off the server | Captain |
 | 49 | [DASHBOARD.md](../DASHBOARD.md) is the accepted dashboard design | Caleb |
 | 51 | Finish, validate and polish v1 before multi-user or dashboard work; [ROADMAP.md](../ROADMAP.md) orders the stages | Caleb |
-| 53 | v1 is polished when PH-V1b and PH-V1c pass with `main` CI green; fix only blocking findings first | Caleb |
-| 57 | Build and accept PH-29 (D1) on the local server first; add sign-in when it is hosted | Caleb |
+| 53 | v1 is polished when the live backlog run and clean acceptance batch pass with `main` CI green; fix only blocking findings first | Caleb |
+| 57 | Build and accept the first dashboard phase on the local server before adding hosted sign-in | Caleb |
 | 59 | The opt-in local board allows tokenless loopback reads and same-origin actions; see [configuration](configuration.md#environment-variables) | Caleb |
 | 63 | Keep working until you really can't: one registered writer carries an item across runnable stages | Caleb |
 | 67 | No migrations or backwards-compatibility machinery unless requested; never delete live data; see [AGENTS.md](../AGENTS.md) | Caleb |
@@ -47,7 +47,7 @@ Numbers are never reused; history is in Git.
 | 101 | Idle Captain wakes back off 5, 10, 30, 60 then 120 minutes; see the [Captain prompt](../phalanx/prompts/captain.md#authority-and-shift-lifetime) | Caleb |
 | 102 | Every `main` push deploys to Cloud Run after CI; see [deployment](deployment.md#automatic-cloud-run-deployment) | Caleb |
 | 103 | The live Captain may file work through owner-authenticated intake; see the [intake prompt](../phalanx/prompts/intake.md) | Caleb |
-| 104 | Go rejects the approved malformed requests before routing, auth or storage with a UTF-8 plain-text HTTP/1.1 400 (501 for unsupported transfer encoding) and closes the connection without durable effects; parsed HTTP/1.0 gets HTTP/1.1 with `Connection: close` by default, with a native reply permitted only for the exact hostless case; all other contracts bind except generated Date, Server, length and chunking; see the [pinned transport cases](https://github.com/caltseng/phalanx/blob/e6e8cba9a8d7/server/conformance/framework.py#L14) | Caleb |
+| 104 | Go rejects the [pinned malformed requests](https://github.com/caltseng/phalanx/blob/e6e8cba9a8d7/server/conformance/framework.py#L14-L43) before routing, auth or storage with UTF-8 plain-text HTTP/1.1 400 (501 for unsupported transfer encoding) and closes the connection without durable effects; parsed HTTP/1.0 defaults to HTTP/1.1 with `Connection: close`, but the exact hostless health request may return HTTP/1.0 200 with no explicit `Connection` header and unchanged health JSON; only generated Date, Server, length and chunking may otherwise differ | Caleb |
 | 105 | Superseded by 106 | Caleb |
 | 106 | Phone dispatch uses a ChatGPT custom MCP plugin whose Google access token grants only the intake role; see [ChatGPT dispatch](chatgpt-dispatch.md) | Caleb |
 | 107 | Only owners can pause new pickup and registration for a Captain runtime and optional account without interrupting running writers; see [scoped pauses](work-items.md#pause-dispatch-by-provider) | Captain; owner requested scoped pauses |
