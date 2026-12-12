@@ -136,6 +136,8 @@ restart loops. On Windows run the API and reconciler tasks at Normal priority.
 
 **Never run `deploy init` on a live home, rename it, change its locator or relocate its
 database.** `deploy check --config <file>` checks paths and credential presence read-only.
+It uses the configured `server.go_binary` to validate storage settings without opening the
+store, acquiring a lock, or starting a server.
 Upgrade and roll back through the [upgrade procedure](#standing-authority-for-compatible-upgrades):
 select the verified package with [package selection](configuration.md#http-package-selection);
 rollback selects the verified previous package on compatible current data. Retire an old

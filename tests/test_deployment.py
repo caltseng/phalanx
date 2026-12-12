@@ -306,38 +306,48 @@ class DeploymentTest(unittest.TestCase):
             self.assertFalse({"PHALANX_POSTGRES_DSN", "PHALANX_PG_MAX_CONNECTIONS",
                               "PHALANX_PG_BIN"} & set(client))
             self.assertEqual(client["PHALANX_STORAGE"], "postgres")
-        with patch.object(deployment.subprocess, "call") as call, \
-                redirect_stdout(io.StringIO()) as output:
-            self.assertEqual(deployment.run_deploy(
-                Namespace(deploy_command="check", config=path, home=None)), 0)
-            call.assert_not_called()
-        self.assertNotIn(POSTGRES_DSN, output.getvalue())
 
-    def test_postgres_misconfiguration_never_launches_or_prints_dsn(self):
-        home, binary = self.postgres_install()
+    def test_go_rejects_invalid_storage_for_check_and_run_without_printing_dsn(self):
+        home, _ = self.postgres_install()
         path = home / "deployment.json"
         config, env = deployment.configuration(path)
+        config["server"]["go_binary"] = str(self.binary)
         sqlite = {key: value for key, value in env.items() if key != "PHALANX_STORAGE"}
         sqlite["PHALANX_DB"] = str(self.root / "phalanx.sqlite3")
+        Path(sqlite["PHALANX_DB"]).touch()
         cases = (
-            ({**env, "PHALANX_DB": str(self.root / "phalanx.sqlite3")}, {}, "conflicts"),
-            ({key: value for key, value in env.items() if key != "PHALANX_POSTGRES_DSN"}, {},
+            ({**env, "PHALANX_DB": sqlite["PHALANX_DB"]}, "conflicts"),
+            ({key: value for key, value in env.items() if key != "PHALANX_POSTGRES_DSN"},
              "requires"),
-            ({**env, "PHALANX_STORAGE": "mysql"}, {}, "sqlite or postgres"),
-            ({**env, "PHALANX_PG_MAX_CONNECTIONS": "0"}, {}, "positive"),
-            ({**env, "PHALANX_PG_MAX_CONNECTIONS": "-1"}, {}, "positive"),
-            ({**env, "PHALANX_LISTEN_MODE": "container"}, {}, "loopback"),
-            (sqlite, {}, "conflict with SQLite"),
+            ({**env, "PHALANX_STORAGE": "mysql"}, "sqlite or postgres"),
+            ({**env, "PHALANX_PG_MAX_CONNECTIONS": "0"}, "positive"),
+            (sqlite, "conflict with SQLite"),
         )
-        for case_env, options, message in cases:
-            with self.subTest(message=message), \
-                    patch.object(deployment.subprocess, "call") as call:
-                with self.assertRaisesRegex(ValueError, message) as caught:
-                    deployment.run_service(path, config, case_env, "server", go_binary=binary,
-                                           **options)
-                call.assert_not_called()
-                self.assertNotIn("never-print-dsn", str(caught.exception))
-        self.assertFalse(path.with_name("deployment.json.service.lock").exists())
+
+        def launch(command, *, env):
+            result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=WAIT_SECONDS)
+            self.assertIn(message, result.stderr)
+            self.assertNotIn(POSTGRES_DSN, result.stdout + result.stderr)
+            return result.returncode
+
+        lock = path.with_name("deployment.json.service.lock")
+        with patch.object(deployment.subprocess, "call", side_effect=launch):
+            for case_env, message in cases:
+                with self.subTest(message=message), patch.object(
+                        deployment, "configuration", return_value=(config, case_env)):
+                    self.assertNotEqual(deployment.run_deploy(Namespace(
+                        deploy_command="check", config=path, home=None)), 0)
+            self.assertFalse(lock.exists())
+            for case_env, message in cases:
+                with self.subTest(message=message):
+                    self.assertNotEqual(deployment.run_service(path, config, case_env, "server"), 0)
+        with try_file_lock(lock) as acquired:
+            self.assertTrue(acquired)
+
+        with patch.object(deployment.subprocess, "call") as call:
+            with self.assertRaisesRegex(ValueError, "loopback"):
+                deployment.run_service(path, config, {**env, "PHALANX_LISTEN_MODE": "container"}, "server")
+            call.assert_not_called()
 
     def test_server_only_settings_stay_out_of_direct_client_environment(self):
         home, _ = self.postgres_install()
@@ -365,19 +375,21 @@ class DeploymentTest(unittest.TestCase):
 
     def test_read_only_check_has_no_service_or_database_side_effects(self):
         home = self.install()
-        args = Namespace(deploy_command="check", config=home / "deployment.json", home=None)
-        with patch.object(deployment.subprocess, "call") as call:
-            with self.assertRaisesRegex(ValueError, "must exist"):
-                deployment.run_deploy(args)
+        path = home / "deployment.json"
+        config = json.loads(path.read_text())
+        config["server"]["go_binary"] = str(self.binary)
+        path.write_text(json.dumps(config))
+        args = Namespace(deploy_command="check", config=path, home=None)
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertNotEqual(deployment.run_deploy(args), 0)
             database = home / "db" / "phalanx.sqlite3"
+            self.assertFalse(database.parent.exists())
             database.parent.mkdir()
             database.write_bytes(b"identity")
             before = {str(p): p.read_bytes() for p in home.rglob("*") if p.is_file()}
-            with redirect_stdout(io.StringIO()) as output:
-                self.assertEqual(deployment.run_deploy(args), 0)
+            self.assertEqual(deployment.run_deploy(args), 0)
             self.assertNotIn("example-test-credential", output.getvalue())
             self.assertEqual({str(p): p.read_bytes() for p in home.rglob("*") if p.is_file()}, before)
-            call.assert_not_called()
 
     def test_invalid_config_and_environment_never_launch_anything(self):
         home = self.install()
