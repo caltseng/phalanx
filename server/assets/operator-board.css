@@ -302,6 +302,7 @@ body { margin: 0; }
 .repo, .stage, .writer, .stat { color: var(--muted); }
 .age, .dur, .pr { font-variant-numeric: tabular-nums; text-align: right; }
 .age { color: var(--muted); }
+.sec-active .age { text-align: start; }
 .closed .age { text-align: left; }
 .reason { color: var(--muted); }
 .t-attn .reason, .t-fail .reason { color: var(--ink); }
