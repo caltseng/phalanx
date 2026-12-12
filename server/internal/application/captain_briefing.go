@@ -9,6 +9,11 @@ import (
 	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
+var (
+	errBriefingCursor   = errors.New("Stored Captain briefing cursor is incomplete or invalid; full reconciliation required")
+	errBriefingDelivery = errors.New("Stored Captain briefing delivery is incomplete or invalid; full reconciliation required")
+)
+
 type captainBriefingEnvelope struct {
 	Revision           int64           `json:"revision"`
 	BaseRevision       int64           `json:"base_revision"`
@@ -34,28 +39,28 @@ func briefingView(row storage.CaptainBriefing) (map[string]any, error) {
 	}
 	if row.AcknowledgedRevision > 0 {
 		if row.AcknowledgedAuthority == nil || row.AcknowledgedDigest == nil || row.AcknowledgedSnapshotJSON == nil {
-			return nil, errors.New("Stored Captain briefing cursor is incomplete or invalid; full reconciliation required")
+			return nil, errBriefingCursor
 		}
 		result["acknowledged_authority_revision"] = *row.AcknowledgedAuthority
 		result["acknowledged_digest"] = *row.AcknowledgedDigest
 		var snapshot json.RawMessage = []byte(*row.AcknowledgedSnapshotJSON)
 		if !json.Valid(snapshot) || contract.Digest(string(snapshot)) != *row.AcknowledgedDigest {
-			return nil, errors.New("Stored Captain briefing cursor is incomplete or invalid; full reconciliation required")
+			return nil, errBriefingCursor
 		}
 		result["acknowledged_snapshot"] = snapshot
 	} else if row.AcknowledgedAuthority != nil || row.AcknowledgedDigest != nil || row.AcknowledgedSnapshotJSON != nil {
-		return nil, errors.New("Stored Captain briefing cursor is incomplete or invalid; full reconciliation required")
+		return nil, errBriefingCursor
 	}
 	if row.PendingRevision != nil {
 		if row.PendingAuthority == nil || row.PendingDigest == nil || row.PendingSnapshotJSON == nil ||
 			row.PendingPayloadJSON == nil || contract.Digest(*row.PendingSnapshotJSON) != *row.PendingDigest ||
 			!json.Valid([]byte(*row.PendingPayloadJSON)) {
-			return nil, errors.New("Stored Captain briefing delivery is incomplete or invalid; full reconciliation required")
+			return nil, errBriefingDelivery
 		}
 		result["pending"] = json.RawMessage(*row.PendingPayloadJSON)
 	} else if row.PendingAuthority != nil || row.PendingDigest != nil || row.PendingSnapshotJSON != nil ||
 		row.PendingPayloadJSON != nil || row.PendingFull {
-		return nil, errors.New("Stored Captain briefing delivery is incomplete or invalid; full reconciliation required")
+		return nil, errBriefingDelivery
 	}
 	return result, nil
 }
@@ -83,7 +88,7 @@ func (a *App) PrepareCaptainBriefing(ctx context.Context, id string, request con
 			return err
 		}
 		expected, err := request.ExpectedRevision.Int64()
-		if err != nil || expected > 9007199254740991 {
+		if err != nil {
 			return &BadRequest{"Invalid briefing cursor"}
 		}
 		digest := contract.Digest(request.SnapshotJSON)
@@ -137,16 +142,12 @@ func (a *App) PrepareCaptainBriefing(ctx context.Context, id string, request con
 		if err != nil {
 			return err
 		}
-		authority := request.AuthorityRevision
-		pendingRevision := revision
-		pendingDigest := digest
-		pendingSnapshot := request.SnapshotJSON
 		pendingPayload := string(envelope)
 		row.IssuedRevision = revision
-		row.PendingRevision = &pendingRevision
-		row.PendingAuthority = &authority
-		row.PendingDigest = &pendingDigest
-		row.PendingSnapshotJSON = &pendingSnapshot
+		row.PendingRevision = &revision
+		row.PendingAuthority = &request.AuthorityRevision
+		row.PendingDigest = &digest
+		row.PendingSnapshotJSON = &request.SnapshotJSON
 		row.PendingPayloadJSON = &pendingPayload
 		row.PendingFull = request.FullReconciliation
 		row.UpdatedAt = timestamp(a.Clock())
@@ -167,7 +168,7 @@ func (a *App) AcknowledgeCaptainBriefing(ctx context.Context, id string, request
 			return err
 		}
 		revision, err := request.Revision.Int64()
-		if err != nil || revision > 9007199254740991 {
+		if err != nil {
 			return &BadRequest{"Invalid briefing revision"}
 		}
 		row, err := briefingRow(tx, id)
