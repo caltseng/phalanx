@@ -11,6 +11,7 @@ import (
 )
 
 type routeHandler func(*Handler, http.ResponseWriter, *http.Request, *requestState)
+type routeMatcher func(path, method string) (route, string)
 
 type routeOptions uint8
 
@@ -64,6 +65,7 @@ type route struct {
 type requestState struct {
 	ctx            context.Context
 	route          route
+	match          routeMatcher
 	input          any
 	keys           []string
 	key            *string
@@ -111,7 +113,7 @@ var routes = []routeSpec{
 	{"/operator/auth/signout", "POST", "signOut", public, noOrigin, noOptions, (*Handler).serveSignOut},
 	{"/openapi.json", "GET", "documentation", public, noOrigin, noOptions, (*Handler).serveDocumentationRoute},
 	{"/openapi.json", "HEAD", "documentation", public, noOrigin, noOptions, (*Handler).serveDocumentationRoute},
-	{"/mcp", "POST", "mcp", ownerOnly, noOrigin, jsonBody | intakeScope, nil}, // serveMCP, bound in init
+	{"/mcp", "POST", "mcp", ownerOnly, noOrigin, jsonBody | intakeScope, (*Handler).serveMCP},
 	{"/mcp", "GET", "mcpStream", ownerOnly, noOrigin, intakeScope, (*Handler).serveMCPStream},
 	{"/.well-known/oauth-protected-resource", "GET", "mcpMetadata", public, noOrigin, noOptions, (*Handler).serveMCPMetadata},
 	{"/.well-known/oauth-protected-resource/mcp", "GET", "mcpMetadata", public, noOrigin, noOptions, (*Handler).serveMCPMetadata},
