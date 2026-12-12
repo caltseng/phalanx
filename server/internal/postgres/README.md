@@ -1,7 +1,9 @@
 # PostgreSQL schema administration
 
 This package owns the PostgreSQL 17 schema, its explicit administration and the
-store the Go HTTP server opens with `PHALANX_STORAGE=postgres`. Offline SQLite import and\nbackup/restore live in [`pgadmin`](pgadmin), which only the admin command links, so the\nruntime store does not depend on the SQLite backend. PostgreSQL is the
+store the Go HTTP server opens with `PHALANX_STORAGE=postgres`. Offline SQLite import and
+backup/restore live in [`pgadmin`](pgadmin), which only the admin command links, so the
+runtime store does not depend on the SQLite backend. PostgreSQL is the
 production backend ([storage and deployment modes](../../../README.md#storage-and-deployment-modes));
 local servers default to SQLite. Import, backup and restore follow the
 [offline recovery procedure](#offline-recovery);
@@ -55,9 +57,9 @@ A migration is **additive** when every earlier build's queries keep working afte
 it adds tables, indexes, triggers, or nullable or defaulted columns, and drops,
 renames, retypes, constrains or rewrites nothing. Its author declares it in
 `migrationFiles`, one entry per line; reviewers check the declaration against the SQL.
-Migrations 006, 007 and 008 are additive. SQLite declares additive `upgradeSteps`
-(`server/internal/sqlite/admin.go`) and `upgrade` records them in `additive_upgrades`,
-which the schema identity ignores.
+Starting with 006, the released migrations are declared additive in `migrationFiles`.
+SQLite's `upgrade` records additive upgrades in `additive_upgrades`, which the schema
+identity ignores.
 
 - A build with `const AdditiveLedger = true` serves a ledger whose newer versions are all
   recorded additive and refuses unknown, undeclared, gapped or drifted ones; `version`
@@ -73,8 +75,8 @@ which the schema identity ignores.
   as the admin owner, with `PHALANX_POSTGRES_RUNTIME_ROLE` set (see
   [roles and grants](#roles-and-grants)). Retry if it reports the schema in use.
 
-**First rollout of 006-008.** Production serves `5df2936`, which refuses a newer
-ledger, so a tolerant build must serve before migrating:
+**First rollout of 006-008.** The starting revision, `5df2936`, refuses a newer
+ledger, so this rollout requires a tolerant build before migrating:
 
 1. Through the [operator upgrade procedure](../../../docs/deployment.md#standing-authority-for-compatible-upgrades),
    deploy a serving-line backport: `5df2936` plus only the ledger tolerance
@@ -170,16 +172,12 @@ if ($LASTEXITCODE -ne 0) { throw "Import failed; inspect the sanitized verificat
 
 Do not initialize the import target. The importer holds the SQLite service lock,
 reads one consistent read-only snapshot, and refuses unknown DDL, a failed
-integrity or foreign-key check, or anything other than exactly canonical schema28,
-canonical schema27, canonical schema26 or the documented
-[retained-26 variant](#retained-26-import-variant); any other drift is
-refused before writing. Schema26 sources predate `dispatch_pauses`, which imports
-empty; schema27 pauses import without a `resume_at`. Sources before schema29 predate
-`provider_quotas` and `quota_settings`, which import empty. A retained-26 source keeps its retired
-`executions.queue_affinity` and `dispatch_settings.aging_seconds` values in the
-migration-5 preservation tables, and the manifest records
-`"source_variant": "retained-26"`. Schema, all
-rows, sequence heads and one import receipt commit in a single transaction,
+integrity or foreign-key check, or an unsupported version before writing. It accepts
+exactly canonical schema26 through the importer's current SQLite schema, plus the
+documented [retained-26 variant](#retained-26-import-variant). Tables absent from an
+older source keep their initialized PostgreSQL state (empty for tables such as
+`captain_briefings`); absent columns keep their target defaults.
+Schema, all rows, sequence heads and one import receipt commit in a single transaction,
 and only after every table's source and target row counts and logical digests
 match. The sanitized manifest omits paths, DSNs, tokens and row contents.
 An interrupted import leaves nothing behind. A retry refuses a nonempty target
@@ -194,10 +192,10 @@ their versions and never passes the DSN or password on the command line.
 
 ```powershell
 $env:PHALANX_PG_BIN = "C:\reviewed-postgresql17\bin"
-C:\private\phalanx-postgres.exe backup C:\muster\backups\new-pg-backup
+C:\private\phalanx-postgres.exe backup C:\muster\backups\pg-backup
 if ($LASTEXITCODE -ne 0) { throw "Backup failed" }
 # Privately point PHALANX_POSTGRES_DSN at another NEW EMPTY database.
-C:\private\phalanx-postgres.exe restore C:\muster\backups\new-pg-backup
+C:\private\phalanx-postgres.exe restore C:\muster\backups\pg-backup
 if ($LASTEXITCODE -ne 0) { throw "Restore failed; the target stays fenced" }
 ```
 
@@ -261,11 +259,13 @@ back later PostgreSQL writes. Use the PostgreSQL backup and verified restore for
 
 ## Retained-26 import variant
 
-`import-sqlite` accepts canonical schema26 and one retained-26 variant, which
-adds `executions.queue_affinity` and `dispatch_settings.aging_seconds`. The
-import keeps the canonical schema and copies those values byte-for-byte into
+The importer accepts only the exact layout reproduced by `retainedImportSource`
+in [`pgadmin/import_test.go`](pgadmin/import_test.go). It keeps the canonical
+target schema and copies the retained `executions.queue_affinity` and
+`dispatch_settings.aging_seconds` values byte-for-byte into
 the owner-only `retained_execution_affinity` and `retained_dispatch_aging`
-tables, which runtime never reads. Verification rebuilds every source row from
+tables, which runtime never reads, and the manifest records
+`"source_variant": "retained-26"`. Verification rebuilds every source row from
 them, so any lost value rolls back the whole import. Any other DDL drift is refused.
 
 ## Tests

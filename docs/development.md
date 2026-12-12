@@ -84,37 +84,24 @@ Release packaging checks are in [the server guide](../server/README.md#build-a-p
 Follow [AGENTS.md](../AGENTS.md) and decision 67 before adding schema changes; do not
 add migrations or compatibility machinery without authorization. `sqlite.Initialize`
 creates the canonical SQL in `schema.sql` transactionally on an empty database.
-An existing database must have the current application ID and schema version;
+An existing database must have the expected application ID and a supported schema;
 startup never replays schema history or rewrites records.
 
-Schema27 adds `dispatch_pauses` for [scoped dispatch pauses](api.md#direct-writers-and-dispatch).
-`phalanx-server upgrade` converts an existing schema26 store offline, under the service
-lock and in one transaction, starting with the reviewed `upgrades/027.sql`; it leaves a current
-store unchanged and refuses unsupported versions and non-canonical historical layouts
-(import a retained-26 store into PostgreSQL instead). Take a backup first and follow the
+`phalanx-server upgrade` converts older canonical stores from `OldestUpgradableVersion`
+onward, offline under the service lock. In one transaction it checks the DDL identity
+before each step and applies the reviewed SQL for the next version from `upgrades/`.
+It leaves a current store unchanged and refuses unsupported versions and non-canonical
+historical layouts; use the [PostgreSQL importer](../server/internal/postgres/README.md#retained-26-import-variant)
+for a retained-26 store. Take a backup first and follow the
 [upgrade procedure](deployment.md#standing-authority-for-compatible-upgrades).
-`testdb.SchemaAt(t, 26)` derives the released schema26 DDL from the current schema, and
-`testdb.TestGoldenSchema` pins both digests. PostgreSQL applies the same change as
-migration 006.
-
-Schema28 adds the nullable `dispatch_pauses.resume_at` for
-[provider exhaustion](work-items.md#report-provider-exhaustion) pauses. `upgrade`
-also converts an exactly canonical schema27 store by applying the reviewed `upgrades/028.sql`,
-and converts a schema26 store through both steps in the same transaction.
-`testdb.SchemaAt(t, 27)` derives the released schema27 DDL, whose digest `TestGoldenSchema` also
-pins. PostgreSQL applies the column as migration 007.
-
-Schema29 adds `provider_quotas` and `quota_settings` for
-[provider quota monitoring](work-items.md#provider-quota-monitoring). `upgrade` also converts an
-exactly canonical schema28 store by applying the reviewed `upgrades/029.sql`, and older
-canonical stores through each step in the same transaction. `testdb.SchemaAt(t, 28)` derives the
-released schema28 DDL, whose digest `TestGoldenSchema` also pins. PostgreSQL applies the
-tables as migration 008; reapply the runtime role's table grants after migrating.
+`testdb.SchemaAt(t, version)` derives released schemas from the current DDL, and
+`TestGoldenSchema` verifies their pinned identities.
 
 For the next additive version, update SQLite's `schema.sql` and its `user_version`,
 add `upgrades/NNN.sql` (named for the destination version), and append the canonical
-DDL identity to `schemaIdentities`. Add the matching PostgreSQL migration. The importer
-uses the exact source identity to admit the store, then reads its logical table inventory
-from the SQLite catalog. For a column addition, use `ALTER TABLE … ADD COLUMN …` and
+DDL identity to `schemaIdentities`. Add the matching PostgreSQL migration and follow
+the [runtime grant requirements](../server/internal/postgres/README.md#roles-and-grants).
+The importer uses the exact source identity to admit the store, then reads its logical
+table inventory from the SQLite catalog. For a column addition, use `ALTER TABLE … ADD COLUMN …` and
 copy SQLite's resulting `CREATE TABLE` DDL into `schema.sql` verbatim so historical
 fixtures can reverse the change without losing the released schema's formatting.

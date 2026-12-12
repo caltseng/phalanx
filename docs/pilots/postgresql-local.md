@@ -45,7 +45,7 @@ owns its generated-credential cluster and removes only its own fixtures; the
 output directory must be new.
 
 ```powershell
-python tests\postgres_acceptance.py --pg-bin C:\approved-postgresql17\bin --output C:\private\new-proof --go-command powershell.exe --go-command=-NoProfile --go-command=-File --go-command C:\prepared\checks.ps1 --go-command go
+python tests\postgres_acceptance.py --pg-bin C:\approved-postgresql17\bin --output C:\private\phalanx-proof --go-command powershell.exe --go-command=-NoProfile --go-command=-File --go-command C:\prepared\checks.ps1 --go-command go
 ```
 
 ```sh

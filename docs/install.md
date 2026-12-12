@@ -89,9 +89,9 @@ export PHALANX_LOCAL_BOARD=1
 
 Replace example package paths with the verified extracted package. `phalanx-server initialize`
 is offline new-store administration: it requires an absolute `PHALANX_DB`, creates
-schema29 under the shared service lock and refuses every existing file. Go requires
-that existing supported database and never creates, migrates or restores one; convert an
-existing schema26, schema27 or schema28 store offline with `phalanx-server upgrade` (see
+the binary's current schema under the shared service lock and refuses every existing file.
+The server requires an existing supported database and never creates, migrates or restores one;
+convert a supported older canonical store offline with `phalanx-server upgrade` (see
 [SQLite offline administration](development.md#sqlite-offline-administration)).
 For managed setup use [deployment templates and foreground entrypoints](deployment.md#new-installation)
 with an absolute `server.go_binary`. An explicit `--go-binary` overrides that saved
