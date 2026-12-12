@@ -105,12 +105,8 @@ func Open(path string) (*Store, error) {
 		return nil, errors.Join(err, store.read.Close())
 	}
 	err = store.readTransaction(context.Background(), func(ctx context.Context, conn *sql.Conn) error {
-		var appID, version int
-		var journal string
-		if err := conn.QueryRowContext(ctx, "PRAGMA application_id").Scan(&appID); err != nil {
-			return err
-		}
-		if err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		appID, version, err := readIdentity(ctx, conn)
+		if err != nil {
 			return err
 		}
 		if appID != ApplicationID || version < SchemaVersion {
@@ -121,13 +117,7 @@ func Open(path string) (*Store, error) {
 				return err
 			}
 		}
-		if err := conn.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&journal); err != nil {
-			return err
-		}
-		if journal != "delete" {
-			return errors.New("Phalanx requires SQLite DELETE journal mode")
-		}
-		return nil
+		return requireDeleteJournal(ctx, conn, readJournalMode)
 	})
 	if err != nil {
 		return nil, errors.Join(err, store.Close())

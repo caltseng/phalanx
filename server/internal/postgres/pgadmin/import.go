@@ -4,12 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash"
 	"net/url"
 	"path/filepath"
 	"slices"
@@ -87,17 +85,6 @@ type sourceTable struct {
 }
 
 func quoted(name string) string { return `"` + strings.ReplaceAll(name, `"`, `""`) + `"` }
-
-func hashField(h hash.Hash, body []byte) {
-	var size [8]byte
-	binary.BigEndian.PutUint64(size[:], uint64(len(body)))
-	h.Write(size[:])
-	h.Write(body)
-}
-
-func schemaIdentity(ctx context.Context, tx *sql.Tx) (string, error) {
-	return sqlite.SchemaIdentity(ctx, tx)
-}
 
 func sourceInventory(ctx context.Context, tx *sql.Tx, variant sourceVariant) ([]sourceTable, error) {
 	// The caller has already verified the exact DDL, so the catalog is the
@@ -257,10 +244,10 @@ func scanLogical(ctx context.Context, tx *sql.Tx, table sourceTable, pg bool, vi
 				h.Write([]byte{0})
 			case int64:
 				h.Write([]byte{1})
-				hashField(h, []byte(strconv.FormatInt(value, 10)))
+				sqlite.HashField(h, []byte(strconv.FormatInt(value, 10)))
 			case []byte:
 				h.Write([]byte{2})
-				hashField(h, value)
+				sqlite.HashField(h, value)
 			}
 		}
 		if visit != nil {
@@ -412,7 +399,7 @@ func importSQLite(ctx context.Context, db *sql.DB, source, revision string, afte
 	if invalid || err != nil {
 		return result, errors.New("SQLite source foreign key check failed")
 	}
-	result.SourceSchema, err = schemaIdentity(ctx, src)
+	result.SourceSchema, err = sqlite.SchemaIdentity(ctx, src)
 	var variant sourceVariant
 	switch {
 	case err == nil && result.SourceSchema == sqlite.CanonicalIdentity(version):
@@ -438,15 +425,15 @@ func importSQLite(ctx context.Context, db *sql.DB, source, revision string, afte
 		return result, errors.New("SQLite schema26 variant columns are incomplete; no compatible import mapping")
 	}
 	fingerprint := sha256.New()
-	hashField(fingerprint, []byte(result.SourceSchema))
+	sqlite.HashField(fingerprint, []byte(result.SourceSchema))
 	for _, table := range tables {
 		digest, err := scanLogical(ctx, src, table, false, nil)
 		if err != nil {
 			return result, err
 		}
 		result.Tables[table.name] = digest
-		hashField(fingerprint, []byte(table.name))
-		hashField(fingerprint, []byte(fmt.Sprintf("%d:%s", digest.Rows, digest.SHA256)))
+		sqlite.HashField(fingerprint, []byte(table.name))
+		sqlite.HashField(fingerprint, []byte(fmt.Sprintf("%d:%s", digest.Rows, digest.SHA256)))
 	}
 	result.SourceFingerprint = hex.EncodeToString(fingerprint.Sum(nil))
 	target, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})

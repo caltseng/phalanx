@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"os"
 	"path/filepath"
 
@@ -80,13 +81,18 @@ func SchemaIdentity(ctx context.Context, q schemaQuerier) (string, error) {
 			return "", errors.New("cannot decode SQLite schema")
 		}
 		for _, value := range []string{kind, name, table, ddl} {
-			var size [8]byte
-			binary.BigEndian.PutUint64(size[:], uint64(len(value)))
-			h.Write(size[:])
-			h.Write([]byte(value))
+			HashField(h, []byte(value))
 		}
 	}
 	return hex.EncodeToString(h.Sum(nil)), rows.Err()
+}
+
+// HashField writes the length-prefixed field format used in store fingerprints.
+func HashField(h hash.Hash, body []byte) {
+	var size [8]byte
+	binary.BigEndian.PutUint64(size[:], uint64(len(body)))
+	h.Write(size[:])
+	h.Write(body)
 }
 
 // Schema returns the canonical current DDL, including its identity pragmas,
@@ -101,7 +107,52 @@ func UpgradeSQL(from int) (string, error) {
 	return string(body), err
 }
 
-var errUnsupported = errors.New("Unsupported Phalanx database identity or schema version; existing stores require explicit offline conversion")
+var (
+	errUnsupported = errors.New("Unsupported Phalanx database identity or schema version; existing stores require explicit offline conversion")
+	errJournalMode = errors.New("Phalanx requires SQLite DELETE journal mode")
+)
+
+const readJournalMode = "PRAGMA journal_mode"
+
+func readIdentity(ctx context.Context, conn *sql.Conn) (appID, version int, err error) {
+	if err = conn.QueryRowContext(ctx, "PRAGMA application_id").Scan(&appID); err != nil {
+		return
+	}
+	err = conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version)
+	return
+}
+
+func requireDeleteJournal(ctx context.Context, conn *sql.Conn, pragma string) error {
+	var journal string
+	if err := conn.QueryRowContext(ctx, pragma).Scan(&journal); err != nil {
+		return err
+	}
+	if journal != "delete" {
+		return errJournalMode
+	}
+	return nil
+}
+
+func immediate(ctx context.Context, conn *sql.Conn, perform func() error) (result error) {
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, err := conn.ExecContext(ctx, "ROLLBACK")
+			result = errors.Join(result, err)
+		}
+	}()
+	if err := perform(); err != nil {
+		return err
+	}
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return err
+	}
+	committed = true
+	return nil
+}
 
 // Initialize creates the canonical schema and its singleton rows on an empty
 // database, creating the file if needed. A current store is left unchanged; it
@@ -121,51 +172,30 @@ func Initialize(path string) (result error) {
 		return err
 	}
 	defer conn.Close()
-	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
-		return err
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			_, err := conn.ExecContext(ctx, "ROLLBACK")
-			result = errors.Join(result, err)
-		}
-	}()
-	var appID, version int
-	var journal string
-	if err := conn.QueryRowContext(ctx, "PRAGMA application_id").Scan(&appID); err != nil {
-		return err
-	}
-	if err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
-		return err
-	}
-	if version == 0 {
-		var objects int
-		if err := conn.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema").Scan(&objects); err != nil {
+	return immediate(ctx, conn, func() error {
+		appID, version, err := readIdentity(ctx, conn)
+		if err != nil {
 			return err
 		}
-		if appID != 0 || objects != 0 {
-			return errors.New("Database is not an empty SQLite database or a Phalanx store")
+		if version == 0 {
+			var objects int
+			if err := conn.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema").Scan(&objects); err != nil {
+				return err
+			}
+			if appID != 0 || objects != 0 {
+				return errors.New("Database is not an empty SQLite database or a Phalanx store")
+			}
+		} else if appID != ApplicationID || version != SchemaVersion {
+			return errUnsupported
 		}
-	} else if appID != ApplicationID || version != SchemaVersion {
-		return errUnsupported
-	}
-	if err := conn.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&journal); err != nil {
-		return err
-	}
-	if journal != "delete" {
-		return errors.New("Phalanx requires SQLite DELETE journal mode")
-	}
-	if version == 0 {
-		if _, err := conn.ExecContext(ctx, schema+seed); err != nil {
+		if err := requireDeleteJournal(ctx, conn, readJournalMode); err != nil {
 			return err
 		}
-	}
-	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		if version == 0 {
+			_, err = conn.ExecContext(ctx, schema+seed)
+		}
 		return err
-	}
-	committed = true
-	return nil
+	})
 }
 
 // Upgrade converts a supported canonical store to the current schema in
@@ -184,60 +214,43 @@ func Upgrade(path string) (changed bool, result error) {
 		return false, err
 	}
 	defer conn.Close()
-	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
-		return false, err
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			_, err := conn.ExecContext(ctx, "ROLLBACK")
-			result = errors.Join(result, err)
-		}
-	}()
-	var appID, version int
-	var journal string
-	if err := conn.QueryRowContext(ctx, "PRAGMA application_id").Scan(&appID); err != nil {
-		return false, err
-	}
-	if err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
-		return false, err
-	}
-	if appID != ApplicationID || version < OldestUpgradableVersion || version > SchemaVersion {
-		return false, errUnsupported
-	}
-	if err := conn.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&journal); err != nil {
-		return false, err
-	}
-	if journal != "delete" {
-		return false, errors.New("Phalanx requires SQLite DELETE journal mode")
-	}
-	for from := version; from < SchemaVersion; from++ {
-		identity, err := SchemaIdentity(ctx, conn)
+	err = immediate(ctx, conn, func() error {
+		appID, version, err := readIdentity(ctx, conn)
 		if err != nil {
-			return false, err
+			return err
 		}
-		if identity != CanonicalIdentity(from) {
-			return false, fmt.Errorf("Upgrade requires exactly canonical schema%d; import a retained or other schema%d variant into PostgreSQL before upgrading", from, from)
+		if appID != ApplicationID || version < OldestUpgradableVersion || version > SchemaVersion {
+			return errUnsupported
 		}
-		statements, err := UpgradeSQL(from)
-		if err != nil {
-			return false, err
+		if err := requireDeleteJournal(ctx, conn, readJournalMode); err != nil {
+			return err
 		}
-		if _, err := conn.ExecContext(ctx, statements); err != nil {
-			return false, err
+		for from := version; from < SchemaVersion; from++ {
+			identity, err := SchemaIdentity(ctx, conn)
+			if err != nil {
+				return err
+			}
+			if identity != CanonicalIdentity(from) {
+				return fmt.Errorf("Upgrade requires exactly canonical schema%d; import a retained or other schema%d variant into PostgreSQL before upgrading", from, from)
+			}
+			statements, err := UpgradeSQL(from)
+			if err != nil {
+				return err
+			}
+			if _, err := conn.ExecContext(ctx, statements); err != nil {
+				return err
+			}
+			if _, err := conn.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS "+AdditiveTable+" (version INTEGER PRIMARY KEY) WITHOUT ROWID"); err != nil {
+				return err
+			}
+			if _, err := conn.ExecContext(ctx, "INSERT OR IGNORE INTO "+AdditiveTable+" VALUES (?)", from+1); err != nil {
+				return err
+			}
 		}
-		if _, err := conn.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS "+AdditiveTable+" (version INTEGER PRIMARY KEY) WITHOUT ROWID"); err != nil {
-			return false, err
-		}
-		if _, err := conn.ExecContext(ctx, "INSERT OR IGNORE INTO "+AdditiveTable+" VALUES (?)", from+1); err != nil {
-			return false, err
-		}
-	}
-	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
-		return false, err
-	}
-	committed = true
-	return version != SchemaVersion, nil
+		changed = version != SchemaVersion
+		return nil
+	})
+	return changed && err == nil, err
 }
 
 // Snapshot copies a validated online backup of source to a new destination
@@ -311,11 +324,8 @@ func validateSnapshot(path string) (result error) {
 		return err
 	}
 	defer conn.Close()
-	var appID, version int
-	if err := conn.QueryRowContext(ctx, "PRAGMA application_id").Scan(&appID); err != nil {
-		return err
-	}
-	if err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+	appID, version, err := readIdentity(ctx, conn)
+	if err != nil {
 		return err
 	}
 	if appID != ApplicationID || version != SchemaVersion {
@@ -340,12 +350,5 @@ func validateSnapshot(path string) (result error) {
 	if len(results) != 1 || results[0] != "ok" {
 		return errors.New("SQLite snapshot failed integrity_check")
 	}
-	var journal string
-	if err := conn.QueryRowContext(ctx, "PRAGMA journal_mode = DELETE").Scan(&journal); err != nil {
-		return err
-	}
-	if journal != "delete" {
-		return errors.New("Phalanx requires SQLite DELETE journal mode")
-	}
-	return nil
+	return requireDeleteJournal(ctx, conn, readJournalMode+" = DELETE")
 }
