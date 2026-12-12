@@ -635,7 +635,6 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         self.assertIn("--fill", wake["required_fill_action"])
         reads = [call.args[0] for call in api.call_args_list
                  if call.kwargs.get("body") is None and call.kwargs.get("method", "GET") == "GET"]
-        self.assertEqual(reads.count(f"/v1/captains/{captain}"), 1)
         self.assertEqual(reads.count("/v1/repositories"), 1)
         self.assertEqual([call.args[0] for call in api.call_args_list
                           if call.kwargs.get("method") == "PUT"], [f"/v1/captains/{captain}"])
@@ -657,8 +656,8 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
             wake = shift.wake(self.api, self.charter, captain, config=self.config)
         self.assertEqual(wake["launch_deficit"], 0)
         self.assertEqual(wake["status"]["pickup_candidates"], [])
-        current = self.api(f"/v1/captains/{captain}")
-        self.assertEqual(current["pickup"]["repositories"]["repo"], "Runtime blocked: needs trust approval")
+        self.assertEqual(wake["status"]["captain"]["pickup"]["repositories"]["repo"],
+                         "Runtime blocked: needs trust approval")
 
     def test_launch_rechecks_checkout_after_wake(self):
         captain = shift.start(self.api, self.charter, "launch-checkout-captain")["captain"]["id"]

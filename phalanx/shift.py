@@ -653,8 +653,8 @@ def wake(api, charter, captain_id, *, config):
             "shift", "ack-reinforcement", "--captain", captain_id,
             "--interval", str(result["reinforcement"]["interval"])]
     result["issue_scout"] = scout(api, captain_id)
-    # Scouting can admit work; use the post-scout status for this wake's fill.
-    observed = status(api, charter, captain_id, captain=captain)
+    # Scouting can admit work, and trust can change while it runs.
+    observed = status(api, charter, captain_id)
     result["status"] = observed
     result.update({key: observed[key] for key in ("launch_deficit", "required_fill_action")})
     return result
