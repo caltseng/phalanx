@@ -1005,12 +1005,11 @@ def _writer_route(args, suffix=""):
     return f"/v1/items/{_q(args.item)}/executions/{_q(args.execution)}/writer{suffix}"
 
 
-def add_shift_command(commands):
+def configure_shift_parser(shift):
     # --config is accepted before or after the action. The action's copy only overrides when given.
     shared = ArgumentParser(add_help=False)
     shared.add_argument("--config", type=Path, default=SUPPRESS, help="shift config JSON")
     shared.add_argument("--home", default=SUPPRESS, help="existing muster directory")
-    shift = commands.add_parser("shift", help="a Captain's commands on the direct path (runner token)")
     shift.add_argument("--config", type=Path, default=os.environ.get("PHALANX_SHIFT_CONFIG"),
                        help="shift config JSON (default: PHALANX_SHIFT_CONFIG)")
     shift.add_argument("--home", help="existing muster directory (otherwise PHALANX_HOME or user locator)")
