@@ -353,6 +353,17 @@ class BriefingObservationTest(unittest.TestCase):
         with self.assertRaisesRegex(shift.ShiftError, "exceeded the 100-page reconciliation bound"):
             shift._open_executions(lambda _: next(pages))
 
+    def test_standalone_wake_schedule_surfaces_a_repeated_cursor(self):
+        captain = {"id": "captain", "state": "active",
+                   "heartbeat_at": WakeBackoffTest.NOW.isoformat(), "created_at": WakeBackoffTest.NOW.isoformat()}
+
+        def api(route):
+            return {"flags": []} if route == "/v1/flags" else {"items": [], "next_cursor": "same"}
+
+        with self.assertLogs("phalanx.shift", level="WARNING") as logs:
+            shift.next_wake(api, WakeBackoffTest.CHARTER, captain, WakeBackoffTest.NOW)
+        self.assertIn("cursor repeated", logs.output[0])
+
     def test_briefing_revision_gap_and_stale_item_force_full_reconciliation(self):
         current = self.snapshot(version=4)
         previous = self.snapshot(version=1)
@@ -829,8 +840,8 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
             shift.launch(api, self.config, self.charter, captain, self.item()["id"])
 
     def test_wake_reuses_all_pages_and_uses_the_post_scout_view(self):
-        captain = shift.start(self.api, self.charter, "paginated-wake")["captain"]["id"]
-        self.item()
+        initial = shift.start(self.api, {**self.charter, "repositories": []}, "paginated-wake")["captain"]
+        captain = initial["id"]
         listing = "/v1/operator/executions?kind=open&limit=100"
         routes = []
         scout_view = self.api("/v1/issue-scout")
@@ -846,6 +857,7 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
             if path == "/v1/issue-scout":
                 return {**scout_view, "state": "due"}
             if path == "/v1/issue-scout/claim":
+                self.item()
                 return {**scout_view, "claim": None, "blocked_reason": "test reason"}
             return self.api(path, **options)
 
@@ -855,6 +867,9 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
                          [listing, listing + "&cursor=next"])
         self.assertEqual(routes.count("/v1/issue-scout"), 1)
         self.assertIn("pickup candidates", wake["next_wake"]["reason"])
+        self.assertEqual(wake["launch_deficit"], 1)
+        self.assertEqual(wake["captain"]["wake_count"], initial["wake_count"] + 1)
+        self.assertEqual(wake["captain"]["next_wake_seconds"], wake["next_wake"]["step_seconds"])
         self.assertEqual(len(wake["briefing"]["legacy_status"]["items"]), 1)
         self.assertEqual(wake["briefing"]["legacy_status"]["issue_scout"], scout_view)
         self.assertEqual(wake["issue_scout"]["blocked_reason"], "test reason")

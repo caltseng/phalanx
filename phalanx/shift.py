@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 import hashlib
 from importlib import resources
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -144,7 +145,7 @@ def start(api, charter, session_ref, parent_id=None, *, runtime=None, config=Non
 
 def heartbeat(api, charter, captain_id, *, wake=False, state=None, focus=None, sessions=None,
               handoff_note=None, compaction_count=None, config=None, repository_blocks=(), repository_ready=(),
-              current=None, next_wake_seconds=None, include_launch=True):
+              current=None, next_wake_seconds=None, include_launch=True, scope=None):
     """Post a heartbeat with the charter's current revision. Omitted fields keep their last value.
 
     That includes the declared `next_wake_seconds`, which extends the server's staleness window;
@@ -155,7 +156,8 @@ def heartbeat(api, charter, captain_id, *, wake=False, state=None, focus=None, s
     if sessions is None:
         sessions = [{key: value for key, value in session.items() if key != "first_seen"}
                     for session in current["sessions"]]
-    scope = pickup_scope(api, charter, config)
+    if scope is None:
+        scope = pickup_scope(api, charter, config)
     body = {
         "charter_revision": charter["revision"],
         "wake_count": current["wake_count"] + int(wake),
@@ -751,7 +753,9 @@ def next_wake(api, charter, captain, now=None, *, items=None, flags=None):
     heartbeat_at = datetime.fromisoformat(captain["heartbeat_at"])
     scope = set(charter["repositories"])
     if items is None:
-        items, _ = _open_executions(api)
+        items, warnings = _open_executions(api)
+        for warning in warnings:
+            logging.getLogger(__name__).warning("%s", warning)
     items = [item for item in items if item["repository_id"] in scope]
     signals = []
     if flags is None:
@@ -856,12 +860,17 @@ def wake(api, charter, captain_id, *, config, canary=False, legacy_server_revisi
     workflow = prompt("captain")
     instructions = prompt("wake")
     current = api(f"/v1/captains/{_q(captain_id)}")
+    result = heartbeat(api, charter, captain_id, wake=True, config=config, current=current, include_launch=False)
+    captain = result["captain"]
+    scouting = result["issue_scout"] = scout(api, captain_id)
+    # Pickup decisions need the refreshed Captain scope and any work admitted by scouting.
     open_work = _open_executions(api)
     flags = api("/v1/flags")["flags"]
     upcoming = next_wake(api, charter, current, items=open_work[0], flags=flags)
-    result = heartbeat(api, charter, captain_id, wake=True, config=config, current=current,
-                       next_wake_seconds=upcoming["step_seconds"], include_launch=False)
-    captain = result["captain"]
+    if captain["state"] == "active" and captain.get("next_wake_seconds") != upcoming["step_seconds"]:
+        result.update(heartbeat(api, charter, captain_id, current=captain, scope=captain["pickup"],
+                                next_wake_seconds=upcoming["step_seconds"], include_launch=False))
+        captain = result["captain"]
     result["next_wake"] = upcoming
     result["shift"] = shift_bounds(captain, charter, datetime.fromisoformat(captain["heartbeat_at"]))
     result["instructions"] = instructions
@@ -871,7 +880,6 @@ def wake(api, charter, captain_id, *, config, canary=False, legacy_server_revisi
         result["reinforcement"]["acknowledgement_arguments"] = [
             "shift", "ack-reinforcement", "--captain", captain_id,
             "--interval", str(result["reinforcement"]["interval"])]
-    scouting = result["issue_scout"] = scout(api, captain_id)
     # Successful scout writes return the same status view, plus claim-only metadata.
     scout_status = (None if "observation_error" in scouting else
                     {key: value for key, value in scouting.items() if key not in ("claim", "blocked_reason")})

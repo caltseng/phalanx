@@ -510,6 +510,7 @@ class CharterTest(unittest.TestCase):
         created = datetime(2026, 1, 1, tzinfo=UTC)
         charter = self.charter(CHARTER)
         captain = {"id": "captain", "created_at": created.isoformat(), "wake_count": 1,
+                   "state": "active", "next_wake_seconds": 300,
                    "heartbeat_at": (created + timedelta(hours=24)).isoformat(),
                    "reinforcement": {"due": False}}
         api = mock.Mock(side_effect=[captain, {"items": [], "next_cursor": None}, {"flags": []}])
@@ -530,6 +531,7 @@ class CharterTest(unittest.TestCase):
         created = datetime.now(UTC) - timedelta(hours=1)
         charter = self.charter(CHARTER)
         captain = {"id": "captain", "created_at": created.isoformat(), "wake_count": 1,
+                   "state": "active", "next_wake_seconds": 300,
                    "heartbeat_at": (created + timedelta(minutes=1)).isoformat(),
                    "reinforcement": {"due": False}}
         api = mock.Mock(side_effect=[captain, {"items": [], "next_cursor": None}, {"flags": []}])
