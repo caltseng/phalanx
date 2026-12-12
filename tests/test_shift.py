@@ -1870,9 +1870,14 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
             self.assertFalse(shift.credential_path(cwd).exists())
             return mock.Mock(returncode=1, stderr=b"npm error code E401\nprivate registry detail")
 
-        with mock.patch("phalanx.shift.shutil.which", return_value="npm-test"), \
+        with mock.patch("phalanx.shift._npm_command", return_value=["npm-test"]), \
              mock.patch("phalanx.shift.subprocess", wraps=shift.subprocess) as npm, \
              mock.patch.dict("os.environ", {"PHALANX_RUNNER_TOKEN": "not-for-npm"}):
+            mapping["checks_environment"] = "operator-prepared wrapper"
+            shift._prepare_npm(workspace.path, mapping)
+            npm.run.assert_not_called()
+            mapping["npm_dependencies"] = "local"
+
             npm.run.side_effect = install
             with self.assertRaisesRegex(shift.ShiftError, r"Cannot prepare workspace.*npm ci.*E401"):
                 shift.launch(self.api, self.config, self.charter, captain, item["id"])
@@ -1888,9 +1893,9 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
     def test_launch_without_node_lockfile_does_not_look_up_npm(self):
         captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
         item = self.item()
-        with mock.patch("phalanx.shift.shutil.which") as which:
+        with mock.patch("phalanx.shift._npm_command") as command:
             shift.launch(self.api, self.config, self.charter, captain, item["id"])
-            which.assert_not_called()
+            command.assert_not_called()
 
     def test_launch_kickoff_names_the_repository_checks_environment_or_its_absence(self):
         captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]

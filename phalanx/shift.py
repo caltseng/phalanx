@@ -517,6 +517,21 @@ def _read_credential(path):
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
 
+def _npm_command() -> list[str]:
+    npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
+    node = shutil.which("node")
+    if not npm or not node:
+        raise ShiftError("Node.js and npm are required on the Captain's PATH")
+    cli = Path(npm).resolve()
+    if os.name == "nt":
+        cli = cli.parent / "node_modules" / "npm" / "bin" / "npm-cli.js"
+    if not cli.is_file():
+        raise ShiftError(f"Cannot locate npm's JavaScript CLI at {cli}")
+    # Older npm versions can attempt to run Git dependency scripts despite --ignore-scripts.
+    # Start the CLI directly with Node's child-process permission denied, even on Windows.
+    return [node, "--experimental-permission", "--allow-fs-read=*", "--allow-fs-write=*", str(cli)]
+
+
 def _prepare_npm(worktree: Path, mapping: dict) -> None:
     lockfile = worktree / "package-lock.json"
     context = f"Cannot prepare workspace at {worktree}"
@@ -526,7 +541,8 @@ def _prepare_npm(worktree: Path, mapping: dict) -> None:
         return
     except OSError as exc:
         raise ShiftError(f"{context}: cannot inspect package-lock.json: {exc}") from exc
-    mode = mapping.get("npm_dependencies", "local")
+    default_mode = "prepared_environment" if mapping.get("checks_environment") else "local"
+    mode = mapping.get("npm_dependencies", default_mode)
     if mode == "prepared_environment" and mapping.get("checks_environment"):
         return
 
@@ -539,12 +555,13 @@ def _prepare_npm(worktree: Path, mapping: dict) -> None:
     modules = worktree / "node_modules"
     if modules.is_symlink() or modules.is_junction():
         raise ShiftError(f"{context}: node_modules is linked; configure the prepared checks environment")
-    npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
-    if npm is None:
-        raise ShiftError(f"{context}: npm is not on the Captain's PATH")
-    command = [npm, "ci", "--ignore-scripts", "--include=dev", "--no-audit",
-               "--no-fund", "--prefix=.", "--global=false"]
-    env = {key: value for key, value in os.environ.items() if not key.upper().startswith("PHALANX_")}
+    try:
+        command = _npm_command() + ["ci", "--ignore-scripts", "--include=dev", "--no-audit",
+                                    "--no-fund", "--prefix=.", "--global=false"]
+    except ShiftError as exc:
+        raise ShiftError(f"{context}: {exc}") from exc
+    env = {key: value for key, value in os.environ.items()
+           if not key.upper().startswith("PHALANX_") and key.upper() != "NODE_OPTIONS"}
     try:
         result = subprocess.run(command, cwd=worktree, env=env, capture_output=True,
                                 stdin=subprocess.DEVNULL, timeout=300)
@@ -555,7 +572,10 @@ def _prepare_npm(worktree: Path, mapping: dict) -> None:
     if result.returncode:
         # Do not expose npm output, which may include private registry or package details.
         code = re.search(rb"(?m)^npm (?:ERR!|error) code ([A-Z][A-Z0-9_]+)\r?$", result.stderr)
-        detail = f", {code[1].decode('ascii')}" if code else ""
+        if b"bad option: --experimental-permission" in result.stderr:
+            detail = ", Node.js 20+ with permission support is required"
+        else:
+            detail = f", {code[1].decode('ascii')}" if code else ""
         raise ShiftError(f"{context}: npm ci --ignore-scripts failed (exit {result.returncode}{detail})")
 
 
