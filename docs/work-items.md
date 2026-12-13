@@ -16,7 +16,8 @@ Run any command with `--help` for its options. Retrying `cancel` after a lost re
 Use `cancel --execution <id> --version <version>` when the cancellation depends on an
 earlier inspection, so it cannot apply to a changed or replaced execution.
 For verified redundant intake, add `--repair-retirement` to also reject live reservations,
-attempts and possible publication effects in the cancellation transaction.
+attempts, possible publication effects and existing dependent links in the cancellation
+transaction. New dependencies must point to the verified replacement, not the retired intake.
 
 Register the expected remote without credentials. Intake targets are `report` for a stored Markdown field report, `ready_for_check_in` for a reviewed PR, and `checked_in` for a verified merge (the default). The writer merges only a current `checked_in` target after the [merge decision gates](writer-operations.md#merge-decision-before-auto-merge) pass. Reuse `--key` when retrying the same request. The [API reference](api.md#work-items-and-executions) covers the full intake body and steering.
 

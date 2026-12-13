@@ -310,6 +310,19 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
         self.assertIn("HTTP 409", stale.stderr)
         self.assertEqual(self.get(f"/v1/items/{now_active['id']}", OWNER)[1]["execution"]["state"]["status"],
                          "running")
+        dependency = {"upstream_id": wrong["id"], "milestone": "checked_in"}
+        status, dependent = self.submit("/v1/items", {"repository_id": "correct", "goal": "Dependent",
+                                                      "dependencies": [dependency]})
+        self.assertEqual(status, 201)
+        stranded = retire(wrong, prior["version"])
+        self.assertEqual(stranded.returncode, 1)
+        self.assertIn("would strand prerequisite", stranded.stderr)
+        dependency_execution = dependent["execution"]
+        route = f"/v1/items/{dependent['id']}/executions/{dependency_execution['id']}"
+        status, _ = self.request(route, OWNER, {
+            "expected_version": dependency_execution["version"],
+            "dependencies": [{**dependency, "upstream_id": repaired["id"]}]}, method="PATCH")
+        self.assertEqual(status, 200)
         cancelled = retire(wrong, prior["version"])
         self.assertEqual(cancelled.returncode, 0, cancelled.stderr)
         self.assertEqual(json.loads(cancelled.stdout)["state"]["status"], "cancelled")
@@ -317,6 +330,10 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
         events = self.get(timeline + "/timeline", OWNER)[1]
         self.assertEqual([event["details"]["reason"] for event in events if event["event"] == "cancel"], [reason])
         self.assertTrue(next(event["details"]["repair_retirement"] for event in events if event["event"] == "cancel"))
+        status, rejection = self.submit("/v1/items", {"repository_id": "correct", "goal": "New dependent",
+                                                       "dependencies": [dependency]})
+        self.assertEqual(status, 409)
+        self.assertIn("retired after intake repair", json.dumps(rejection))
         self.assertEqual(self.get(f"/v1/items/{repaired['id']}", OWNER)[1]["execution"], repaired["execution"])
 
     def test_report_review_loop_and_verified_output_survive_restart(self):

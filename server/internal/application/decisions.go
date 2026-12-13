@@ -132,6 +132,7 @@ type State struct {
 	ReportDraft          *string         `json:"report_draft"`
 	Wait                 *Wait           `json:"wait"`
 	ExternalHold         *Wait           `json:"external_hold,omitempty"`
+	RepairRetired        bool            `json:"repair_retired,omitempty"`
 	Stopping             *Status         `json:"stopping"`
 	PendingOutput        *Status         `json:"pending_output"`
 	ReadyRevision        *Revision       `json:"ready_revision"`

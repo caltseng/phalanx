@@ -241,16 +241,10 @@ func (a *App) RequestStop(ctx context.Context, itemID, executionID string, reque
 			}
 			details := map[string]any{"reason": request.Reason}
 			if request.RepairRetirement {
-				if event != Cancel || state.Stage == Publication || state.Stage == Delivery || state.Stopping != nil || state.PendingOutput != nil {
-					return nil, &Conflict{"Repair retirement requires cancellation before any possible publication or finalization"}
-				}
-				outstanding, err := tx.HasOutstandingWork(executionID)
-				if err != nil {
+				if err := checkRepairRetirement(tx, itemID, executionID, state, event); err != nil {
 					return nil, err
 				}
-				if outstanding || state.Status == Running {
-					return nil, &Conflict{"Repair retirement cannot cancel work with an active reservation or attempt"}
-				}
+				state.RepairRetired = true
 				details["repair_retirement"] = true
 			}
 			updated, err := a.apply(tx, itemID, row, state, event, details, DecisionOptions{}, nil, nil)
@@ -281,6 +275,35 @@ func (a *App) RequestStop(ctx context.Context, itemID, executionID string, reque
 		return nil, err
 	}
 	return a.finishResponse(ctx, result)
+}
+
+func checkRepairRetirement(tx storage.Tx, itemID, executionID string, state State, event Event) error {
+	if event != Cancel || present(state.PrimaryPR) || state.Stage == Publication || state.Stage == Delivery ||
+		state.Stopping != nil || state.PendingOutput != nil {
+		return &Conflict{"Repair retirement requires cancellation before any possible publication or finalization"}
+	}
+	published, err := tx.AttemptStageExists(executionID, string(Publication))
+	if err != nil {
+		return err
+	}
+	if published {
+		return &Conflict{"Repair retirement cannot cancel work with a prior publication attempt"}
+	}
+	outstanding, err := tx.HasOutstandingWork(executionID)
+	if err != nil {
+		return err
+	}
+	if outstanding || state.Status == Running {
+		return &Conflict{"Repair retirement cannot cancel work with an active reservation or attempt"}
+	}
+	dependents, err := tx.DependentItems(itemID, "", 1)
+	if err != nil {
+		return err
+	}
+	if len(dependents) != 0 {
+		return &Conflict{"Repair retirement would strand prerequisite for item " + dependents[0] + "; resolve its link first"}
+	}
+	return nil
 }
 
 func (a *App) RetryFinalization(ctx context.Context, itemID, executionID string, request contract.Versioned, key *string) (any, error) {

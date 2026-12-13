@@ -34,6 +34,9 @@ func replaceDependencies(tx storage.Tx, itemID string, dependencies []contract.P
 		if err != nil {
 			return err
 		}
+		if state.RepairRetired {
+			return &Conflict{"Prerequisite " + dependency.UpstreamID + " was retired after intake repair; use the verified replacement"}
+		}
 		if (state.Target == ReportTarget) != (dependency.Milestone == "report") {
 			return &Conflict{"Prerequisite " + dependency.UpstreamID + " has an incompatible output type"}
 		}

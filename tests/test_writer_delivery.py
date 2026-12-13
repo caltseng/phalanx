@@ -101,6 +101,19 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
         self.assertIn("active reservation", json.dumps(response))
         self.assertEqual(self.version(item), inspected)
 
+    def test_repair_retirement_refuses_a_published_draft_back_in_self_review(self):
+        publication, token = self.publish("ready_for_check_in", publication_mode="draft")
+        delivery = self.submit(token, publication, pr_url=PR_URL)
+        rework = self.observe(delivery, draft=True, head_sha=OTHER)
+        self.assertEqual(rework["state"]["stage"], "self_review")
+        self.withdraw_binding(delivery)
+        inspected = self.version(delivery["item_id"])
+        route = f"/v1/items/{delivery['item_id']}/executions/{delivery['id']}"
+        response = self.ok(route + "/cancel", OWNER, {
+            "expected_version": inspected, "reason": "Alleged duplicate", "repair_retirement": True}, 409)
+        self.assertIn("before any possible publication", json.dumps(response))
+        self.assertEqual(self.version(delivery["item_id"]), inspected)
+
     def test_queued_target_steering_preserves_output_type_and_versions(self):
         item_id, execution_id = self.pr_item("ready_for_check_in")
         binding = dict(self.ok(f"/v1/items/{item_id}", OWNER)["execution"], item_id=item_id)

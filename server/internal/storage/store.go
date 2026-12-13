@@ -83,6 +83,7 @@ type Tx interface {
 	ExecutionStatus(executionID string) (string, error)
 	InsertReport(executionID, markdown string) error
 	AttemptCounts(executionID string) (string, error)
+	AttemptStageExists(executionID, stage string) (bool, error)
 	FinalizationSavepoint(perform func() error) error
 	OperatorOpenPage(after, through *OperatorCursor, size int, filter OperatorFilter) ([]OperatorRow, error)
 	OperatorOpenCandidates(after *OperatorCursor, size int) ([]OperatorCursor, error)
