@@ -181,6 +181,26 @@ These trigger existing bounded reconciliation/refill with scheduled-wake fallbac
 coalesce duplicates, preserve atomic Building/Total admission and sole-writer fencing.
 No new scheduler/watchdog/polling framework, quota or blanket serialization.
 
+## Delivery blockers
+
+During attempt-free ready delivery, use `phx work wait --version <current version>
+--actor "<responsible role>" --reason "<specific external blocker>" --trigger "<observable
+resume event>"` for known external waits instead of a generic GitHub wait or progress note.
+Verify the prerequisite before `phx work wait --version <current version> --clear`; a wait or
+its clearance grants no approval. For missing release/deployment authority use `work question`
+instead. Do not arm auto-merge while a substantive hold applies.
+
+Use `work question --decision-head <full PR head>` only for a release decision that would
+cease to apply if that exact head needs rework. If fresh exact-head review requires changes
+or the head was superseded and code needs rework, record the evidence with
+`phx work resume-rework --version <active question version> --decision-head <question head>
+--reason "<review finding or superseding head and required rework>"`. This retires that
+question without an answer, keeps the same writer, and resumes delivery work only; obtain
+Building before editing. Do not retire a still-applicable question or use this for unbound
+questions, standing authority, trust, privacy or hard contracts. Re-ask any still-required
+release decision for the new head after rework. Independent approval and required CI must
+verify the new head; old approval, retirement and reported evidence do not satisfy them.
+
 ## PR title convention
 
 Read title, `isDraft` and status/flags each publication/delivery/status pass: use `[Blocked] `

@@ -284,6 +284,38 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual(again.returncode, 1)
         self.assertIn("HTTP 409", again.stderr)
 
+    def test_wrong_repo_intake_repair_reuses_receipt_and_only_retires_inspected_work(self):
+        wrong, _, _, timeline = self.create(target="checked_in")
+        self.assertEqual(self.submit("/v1/repositories", {
+            "id": "correct", "remote": "https://github.com/example/correct.git"})[0], 200)
+        context = "Canonical issue: https://github.com/example/correct/issues/42"
+        intended = {"repository_id": "correct", "goal": "Fix issue #42", "context_links": [context]}
+        status, repaired = self.submit("/v1/items", intended, key="repair-correct-42")
+        self.assertEqual(status, 201)
+        self.assertEqual(self.submit("/v1/items", intended, key="repair-correct-42"), (201, repaired))
+        prior = wrong["execution"]
+        reason = f"{context}; duplicate of {repaired['id']}; no attempt or native writer launched"
+
+        def retire(item, version):
+            return run_cli(["--api-url", self.url, "cancel", item["id"], "--execution", item["execution"]["id"],
+                            "--version", str(version), "--reason", reason], env={"PHALANX_OWNER_TOKEN": OWNER})
+
+        _, now_active = self.submit("/v1/items", {"repository_id": "example", "goal": "Other alleged duplicate"},
+                                    key="other-alleged-duplicate")
+        self.claim(now_active, now_active["execution"]["id"])
+        stale = retire(now_active, now_active["execution"]["version"])
+        self.assertEqual(stale.returncode, 1)
+        self.assertIn("HTTP 409", stale.stderr)
+        self.assertEqual(self.get(f"/v1/items/{now_active['id']}", OWNER)[1]["execution"]["state"]["status"],
+                         "running")
+        cancelled = retire(wrong, prior["version"])
+        self.assertEqual(cancelled.returncode, 0, cancelled.stderr)
+        self.assertEqual(json.loads(cancelled.stdout)["state"]["status"], "cancelled")
+        self.assertEqual(json.loads(retire(wrong, prior["version"]).stdout), json.loads(cancelled.stdout))
+        events = self.get(timeline + "/timeline", OWNER)[1]
+        self.assertEqual([event["details"]["reason"] for event in events if event["event"] == "cancel"], [reason])
+        self.assertEqual(self.get(f"/v1/items/{repaired['id']}", OWNER)[1]["execution"], repaired["execution"])
+
     def test_report_review_loop_and_verified_output_survive_restart(self):
         item, _, base, route = self.create()
         path = route + "/result"

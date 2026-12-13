@@ -118,22 +118,24 @@ def refuse_base_candidate(candidate, cwd=None):
             "`git config user.name` and `user.email`) and submit the new HEAD. Nothing was posted.")
 
 
-def post_result(api, attempt, payload, key=None):
-    """Post the pinned attempt's result or a version-pinned attempt-free delivery question.
+def post_result(api, attempt, payload, key=None, *, version=None):
+    """Post a pinned attempt result or a version-pinned delivery control.
 
     The attempt is pinned by the caller, so a resend after a lost reply can never land on the
-    next stage: once the attempt has ended, the post is refused instead. Attempt-free questions
-    require a fresh delivery external wait; an already-open question is not renewed. An unknown
+    next stage: once the attempt has ended, the post is refused instead. Attempt-free delivery
+    controls require the matching wait. An unknown
     outcome (no response or HTTP 5xx) is resent a bounded number of times with the identical body
     and idempotency key, so an accepted first send replays its receipt; a 409 is never resent.
     """
     binding = api("/v1/writer")
-    if attempt is None and not (
-        binding["state"]["stage"] == "delivery"
-        and binding["state"]["status"] == "waiting_for_external"
-        and payload.get("outcome") == "needs_input"
-    ):
-        raise ValueError("An attempt ID is required except for a delivery question during an external wait")
+    if version is not None and binding["version"] != version:
+        raise ValueError("The inspected wait version changed; read status before taking action")
+    outcome = payload.get("outcome")
+    if attempt is None:
+        expected_status = {"question_obsolete": "waiting_for_input", "needs_input": "waiting_for_external",
+                           "external_wait": "waiting_for_external"}.get(outcome)
+        if binding["state"]["stage"] != "delivery" or binding["state"]["status"] != expected_status:
+            raise ValueError("An attempt ID is required except for a delivery control during its matching wait")
     if binding["writer"]["attempt_id"] != attempt:
         raise ValueError(f"Attempt {attempt} is not open; its result may already be accepted. "
                          "Check `phx work status` before posting again")
@@ -143,7 +145,8 @@ def post_result(api, attempt, payload, key=None):
             "expected_version": binding["version"], **payload}
     route = (f"/v1/items/{quote_segment(binding['item_id'])}"
              f"/executions/{quote_segment(binding['id'])}/result")
-    default_key = f"{attempt}-result" if attempt else f"{binding['id']}-question-{binding['version']}"
+    control = "question" if outcome == "needs_input" else outcome
+    default_key = f"{attempt}-result" if attempt else f"{binding['id']}-{control}-{binding['version']}"
     key = key or default_key
     resent = False
     for delay in (*RESULT_RESEND_DELAYS, None):
@@ -190,7 +193,18 @@ def configure_work_parser(work):
     question.add_argument("--handoff", required=True, help="context a fresh session needs to resume")
     question.add_argument("--option", action="append", default=[], dest="options")
     question.add_argument("--default", dest="proposed_default")
+    question.add_argument("--decision-head", help="full PR head for a revocable exact-head release decision only")
     question.add_argument("--key", help="idempotency key; defaults to one per attempt or delivery version")
+    wait = actions.add_parser("wait", help="record or clear a concrete external blocker during ready delivery")
+    wait.add_argument("--version", type=int, required=True, help="inspected execution version")
+    wait.add_argument("--reason")
+    wait.add_argument("--actor", help="role responsible for the next action")
+    wait.add_argument("--trigger", help="observable event that resumes delivery")
+    wait.add_argument("--clear", action="store_true", help="restore normal GitHub observation")
+    rework = actions.add_parser("resume-rework", help="retire an obsolete exact-head delivery question without a reply")
+    rework.add_argument("--version", type=int, required=True, help="inspected active question version")
+    rework.add_argument("--decision-head", required=True, help="full PR head named by the question")
+    rework.add_argument("--reason", required=True, help="fresh evidence the decision no longer applies and code needs rework")
 
 
 def run_work(args):
@@ -221,10 +235,26 @@ def run_work(args):
         if not isinstance(payload, dict):
             raise ValueError("The result file must hold a JSON object")
         result = post_result(api, args.attempt, payload, args.key)
+    elif args.work_command == "wait":
+        fields = (args.reason, args.actor, args.trigger)
+        if (args.clear and any(field is not None for field in fields)) or (
+            not args.clear and not all(field and field.strip() for field in fields)
+        ):
+            raise ValueError("Use --clear alone or provide --reason, --actor and --trigger")
+        wait = None if args.clear else {"reason": f"{args.actor.strip()}: {args.reason.strip()}",
+                                        "trigger": args.trigger.strip()}
+        result = post_result(api, None, {"outcome": "external_wait", "wait": wait}, version=args.version)
+    elif args.work_command == "resume-rework":
+        result = post_result(api, None, {
+            "outcome": "question_obsolete", "decision_head": args.decision_head,
+            "wait": {"reason": args.reason, "trigger": "The same writer obtains Building before code rework"},
+        }, version=args.version)
     else:
         question = {"prompt": args.prompt, "options": args.options, "handoff": args.handoff}
         if args.proposed_default:
             question["proposed_default"] = args.proposed_default
-        result = post_result(api, args.attempt,
-                             {"outcome": "needs_input", "question": question}, args.key)
+        payload = {"outcome": "needs_input", "question": question}
+        if args.decision_head:
+            payload["decision_head"] = args.decision_head
+        result = post_result(api, args.attempt, payload, args.key)
     print_json(result)

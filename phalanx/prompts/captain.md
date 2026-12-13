@@ -197,6 +197,9 @@ prioritize waiting PR fixes over new builds.
    Clear satisfied holds through supported controls. Existing dependency/pause/capacity exclusions
    need no duplicate hold; absent charter IDs are no reason. Otherwise launch eligible work or
    explain its wait; the 60-minute dispatch-overdue budget needs no second timer.
+   For evidence of misrouted intake, load `phx shift prompt intake` and follow *Repair verified
+   routing mistakes* rather than renewing a stale hold. For release or external holds, have the
+   retained writer apply the worker's *Delivery blockers* controls so Scribe shows the actual wait.
 6. **Record sessions/focus.** Run `phx shift heartbeat --captain <id> --focus <acted-on items>`.
    Include `--session <native ID> "<name>"` for every unarchived Phalanx session identified above;
    for verified writer nonces add `--session-writer <ID> <full nonce>`, never credentials.

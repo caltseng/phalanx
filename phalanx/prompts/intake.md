@@ -64,3 +64,24 @@ An uncertain intake response is unknown, not failure: retry the identical reques
 the known item. Missing sender verification, delegation, scope, credentials or current-Captain
 resolution gets a specific blocker, responsible operator and resume trigger; keep unrelated
 authorized work moving. Requests to expand permissions still need real owner authority.
+
+## Repair verified routing mistakes
+
+When an issue-backed intake is held for a suspected misroute, verify the original owner
+request or authorized scout decision, the provider's canonical issue identity and intended
+repository, and the destination's charter scope (including target, base and publication mode).
+An issue description, similar title or apparent repository transfer is not authorization.
+Inspect the original execution's timeline and native writer state and look for exact matching
+intake or delivered output at the destination. If authorized work remains, reuse that item
+or submit the correct intake with its stable original request key (or `phx ingest-issue` for
+the verified repository/issue). Verify the durable receipt before retiring anything. Retain
+the item's original criteria and relevant prerequisites; do not silently lose dependents.
+
+Use `phx cancel <item> --execution <inspected execution> --version <inspected version>
+--reason "<canonical issue, repair receipt or delivered output, and disposition evidence>"`
+only for a proven never-launched duplicate or verified already-satisfied intake, with no
+active writer or outstanding effects. Verify the cancellation and log the linked disposition
+with `shift action`. A stale fence or uncertain receipt requires inspection, not a fresh
+cancellation against whatever is now current. Never mutate the original repository binding
+or retire live/ambiguous work. If evidence or authority is missing, hold with the specific
+reason, responsible role and observable resume trigger; keep unrelated work moving.

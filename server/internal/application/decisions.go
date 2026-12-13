@@ -49,10 +49,12 @@ const (
 	Finalize      Event = "finalize"
 	Uncovered     Event = "uncovered"
 
-	Succeeded       Outcome = "succeeded"
-	ChangesRequired Outcome = "changes_required"
-	NeedsInput      Outcome = "needs_input"
-	FailureOutcome  Outcome = "failed"
+	Succeeded        Outcome = "succeeded"
+	ChangesRequired  Outcome = "changes_required"
+	NeedsInput       Outcome = "needs_input"
+	FailureOutcome   Outcome = "failed"
+	ExternalWait     Outcome = "external_wait"
+	QuestionObsolete Outcome = "question_obsolete"
 )
 
 func Terminal(status Status) bool {
@@ -129,6 +131,7 @@ type State struct {
 	PrimaryPR            *string         `json:"primary_pr"`
 	ReportDraft          *string         `json:"report_draft"`
 	Wait                 *Wait           `json:"wait"`
+	DeliveryHeld         bool            `json:"delivery_held,omitempty"`
 	Stopping             *Status         `json:"stopping"`
 	PendingOutput        *Status         `json:"pending_output"`
 	ReadyRevision        *Revision       `json:"ready_revision"`
@@ -178,7 +181,7 @@ func queue(state State, stage Stage) State {
 	if stage != "" {
 		state.Stage = stage
 	}
-	state.Status, state.Wait = Queued, nil
+	state.Status, state.Wait, state.DeliveryHeld = Queued, nil, false
 	return state
 }
 
@@ -186,7 +189,7 @@ func waiting(state State, status Status, wait *Wait) (State, error) {
 	if wait == nil {
 		return State{}, &Conflict{"Waiting requires a reason and resume trigger"}
 	}
-	state.Status, state.Wait = status, wait
+	state.Status, state.Wait, state.DeliveryHeld = status, wait, false
 	return state, nil
 }
 
@@ -203,6 +206,7 @@ func closeState(state State, status Status, output FinalOutput) (State, error) {
 	}
 	state.Status, state.FinalOutput = status, &output
 	state.Wait, state.Stopping, state.PendingOutput = nil, nil, nil
+	state.DeliveryHeld = false
 	return state, nil
 }
 
@@ -275,7 +279,7 @@ func prObserved(state State, evidence Evidence) (State, error) {
 		state.ReadyRevision = nil
 		return waiting(state, WaitingForInput, &Wait{pr.URL + " was closed without merging", "owner reply"})
 	}
-	if !evidence.PRReady || evidence.OffBase {
+	if !evidence.PRReady || evidence.OffBase || state.DeliveryHeld {
 		state.ReadyRevision = nil
 		return state, nil
 	}
@@ -432,8 +436,23 @@ func Decide(state State, event Event, options DecisionOptions) (State, error) {
 		}
 		return queue(state, ""), nil
 	}
-	if event == Result && state.Stage == Delivery && state.Status == WaitingForExternal && options.Outcome == NeedsInput {
-		return waiting(state, WaitingForInput, options.Wait)
+	if event == Result && state.Stage == Delivery {
+		if state.Status == WaitingForExternal && options.Outcome == NeedsInput {
+			return waiting(state, WaitingForInput, options.Wait)
+		}
+		if state.Status == WaitingForExternal && options.Outcome == ExternalWait {
+			state.ReadyRevision = nil
+			state.DeliveryHeld = options.Wait != nil
+			state.Wait = options.Wait
+			if state.Wait == nil {
+				state.Wait = deliveryWait(state)
+			}
+			return state, nil
+		}
+		if state.Status == WaitingForInput && options.Outcome == QuestionObsolete {
+			state.ReadyRevision = nil
+			return queue(state, Delivery), nil
+		}
 	}
 	if event != Result || state.Status != Running {
 		return State{}, &Conflict{"Stage results require a running attempt"}

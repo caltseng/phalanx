@@ -12,6 +12,66 @@ from writer_fixtures import BASE, HEAD, MERGE, OTHER, PR_URL, WriterBase
 
 
 class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
+    def work(self, token, *arguments):
+        parser = ArgumentParser()
+        work_cli.configure_work_parser(parser)
+        with patch.object(work_cli, "credential", return_value=(self.url, token)), patch("builtins.print") as output:
+            work_cli.run_work(parser.parse_args(arguments))
+        return json.loads(output.call_args.args[0])
+
+    def test_external_release_hold_survives_github_observation_and_is_visible(self):
+        publication, token = self.publish("ready_for_check_in")
+        delivery = self.submit(token, publication, pr_url=PR_URL)
+        held = self.work(token, "wait", "--version", str(delivery["version"]),
+                         "--actor", "Release operator", "--reason", "Change window is closed",
+                         "--trigger", "Approved change window opens")
+        observed = self.observe(held)
+        self.assertEqual(observed["state"]["status"], "waiting_for_external")
+        self.assertIsNone(observed["state"]["ready_revision"])
+        board = self.ok(f"/v1/operator/executions/{held['id']}/timeline", OWNER)
+        self.assertEqual(board["item"]["wait_reason"], "Release operator: Change window is closed")
+        self.assertEqual(board["item"]["resume_trigger"], "Approved change window opens")
+        self.assertEqual(self.ok("/v1/owner/inbox", OWNER), [])
+        with self.assertRaisesRegex(ValueError, "version changed"):
+            self.work(token, "wait", "--clear", "--version", str(delivery["version"]))
+        cleared = self.work(token, "wait", "--clear", "--version", str(observed["version"]))
+        self.assertEqual(cleared["writer"]["id"], held["writer"]["id"])
+        self.assertEqual(self.observe(cleared)["state"]["status"], "completed")
+
+    def test_exact_head_decision_can_be_retired_for_rework_without_owner_approval(self):
+        publication, token = self.publish("checked_in")
+        delivery = self.submit(token, publication, pr_url=PR_URL)
+        route = f"/v1/items/{delivery['item_id']}/executions/{delivery['id']}"
+        question = {"prompt": "Release this exact candidate?", "handoff": "Keep CI and review gates intact"}
+        result = {"stage": "delivery", "outcome": "needs_input", "question": question,
+                  "expected_version": delivery["version"]}
+        self.ok(route + "/result", token, {**result, "decision_head": OTHER}, 409)
+        asked = self.work(token, "question", question["prompt"], "--handoff", question["handoff"],
+                          "--decision-head", HEAD)
+        self.assertEqual(len(self.ok("/v1/owner/inbox", OWNER)), 1)
+        retire = {"stage": "delivery", "outcome": "question_obsolete", "expected_version": asked["version"],
+                  "wait": {"reason": "Independent review requires code changes", "trigger": "Acquire Building"}}
+        self.ok(route + "/result", token, {**retire, "decision_head": OTHER}, 409)
+        self.ok(route + "/result", token, {**retire, "decision_head": HEAD,
+                                           "expected_version": delivery["version"]}, 409)
+        resumed = self.work(token, "resume-rework", "--version", str(asked["version"]),
+                            "--decision-head", HEAD, "--reason", retire["wait"]["reason"])
+        self.assertEqual(resumed["writer"]["id"], asked["writer"]["id"])
+        self.assertIsNone(resumed["last_reply"])
+        self.assertIsNone(resumed["state"]["ready_revision"])
+        self.assertFalse(resumed["writer"]["building"])
+        self.assertEqual(self.ok("/v1/owner/inbox", OWNER), [])
+        self.ok(route + "/reply", OWNER, {"answer": "Release", "expected_version": asked["version"]}, 409,
+                headers={"Idempotency-Key": "late-release"})
+        self.assertNotEqual(self.observe(resumed)["state"]["status"], "completed")
+        self.assertTrue(self.capacity(token, "building")["writer"]["building"])
+        timeline = self.ok(route + "/timeline", OWNER)
+        obsolete = next(event["details"] for event in timeline
+                        if event["details"].get("outcome") == "question_obsolete")
+        self.assertEqual(obsolete["decision_head"], HEAD)
+        self.assertEqual(obsolete["wait"]["reason"], retire["wait"]["reason"])
+        self.assertFalse(any(event["event"] == "reply" for event in timeline))
+
     def test_queued_target_steering_preserves_output_type_and_versions(self):
         item_id, execution_id = self.pr_item("ready_for_check_in")
         binding = dict(self.ok(f"/v1/items/{item_id}", OWNER)["execution"], item_id=item_id)
@@ -158,6 +218,9 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
         board = self.ok(f"/v1/operator/executions/{delivery['id']}/timeline", OWNER)
         self.assertEqual(board["question"], inbox[0]["question"])
         self.assertEqual(self.observe(delivery)["state"]["status"], "waiting_for_input")
+        self.ok(route + "/result", token, {"stage": "delivery", "outcome": "question_obsolete",
+               "expected_version": asked["version"], "decision_head": HEAD,
+               "wait": {"reason": "Attempt to bypass the contract", "trigger": "Acquire Building"}}, 409)
         with patch.object(work_cli, "credential", return_value=(self.url, token)):
             with self.assertRaisesRegex(ValueError, "An attempt ID is required"):
                 work_cli.run_work(args)

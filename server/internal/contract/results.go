@@ -29,6 +29,7 @@ type WriterResult struct {
 	RetryAfterSeconds *json.Number `json:"retry_after_seconds"`
 	Wait              *WaitInput   `json:"wait"`
 	Question          *Question    `json:"question"`
+	DecisionHead      *string      `json:"decision_head,omitempty"`
 	FailureReason     *string      `json:"failure_reason"`
 	Candidate         *string      `json:"candidate"`
 	ReportMarkdown    *string      `json:"report_markdown"`
@@ -144,7 +145,7 @@ func ValidateWriterResult(value any, keys []string) (WriterResult, []Issue) {
 		result.Stage = v.choice(x, location(prefix, "stage"), stages)
 	}
 	if x, ok := v.required(body, "outcome", prefix); ok {
-		result.Outcome = v.choice(x, location(prefix, "outcome"), []string{"succeeded", "changes_required", "needs_input", "failed"})
+		result.Outcome = v.choice(x, location(prefix, "outcome"), []string{"succeeded", "changes_required", "needs_input", "failed", "external_wait", "question_obsolete"})
 	}
 	if x, ok := body["retry_after_seconds"]; ok && x != nil {
 		at := location(prefix, "retry_after_seconds")
@@ -160,6 +161,10 @@ func ValidateWriterResult(value any, keys []string) (WriterResult, []Issue) {
 	}
 	if x, ok := body["question"]; ok && x != nil {
 		result.Question = v.question(x, location(prefix, "question"))
+	}
+	if x, ok := body["decision_head"]; ok && x != nil {
+		text := v.text(x, location(prefix, "decision_head"), false, 0, 0, sha)
+		result.DecisionHead = &text
 	}
 	result.FailureReason = v.optionalText(body, "failure_reason", prefix)
 	result.Candidate = v.optionalText(body, "candidate", prefix)
@@ -179,10 +184,23 @@ func ValidateWriterResult(value any, keys []string) (WriterResult, []Issue) {
 		result.PRURL = &text
 	}
 	v.extras(keys, []string{"expected_version", "attempt_id", "stage", "outcome", "retry_after_seconds", "wait", "question",
-		"failure_reason", "candidate", "report_markdown", "report_revision", "report_review_notes", "reviewed_candidate", "review_notes", "pr_url"}, prefix)
-	if len(v.issues) == 0 && result.AttemptID == nil &&
-		!(result.Stage == "delivery" && result.Outcome == "needs_input" && result.Question != nil) {
-		v.issue("Value error, An attempt is required except for a delivery question", prefix)
+		"decision_head", "failure_reason", "candidate", "report_markdown", "report_revision", "report_review_notes", "reviewed_candidate", "review_notes", "pr_url"}, prefix)
+	if len(v.issues) == 0 {
+		deliveryControl := result.Stage == "delivery" && result.AttemptID == nil
+		if result.DecisionHead != nil && !(deliveryControl && (result.Outcome == "needs_input" || result.Outcome == "question_obsolete")) {
+			v.issue("An exact decision head is only accepted for an attempt-free delivery question or its retirement", prefix)
+		}
+		switch result.Outcome {
+		case "external_wait", "question_obsolete":
+			if !deliveryControl || result.Question != nil ||
+				(result.Outcome == "question_obsolete" && (result.DecisionHead == nil || result.Wait == nil)) {
+				v.issue("A delivery wait or obsolete-question result requires attempt-free delivery; retirement requires a head, reason and trigger", prefix)
+			}
+		default:
+			if result.AttemptID == nil && !(deliveryControl && result.Outcome == "needs_input" && result.Question != nil) {
+				v.issue("Value error, An attempt is required except for a delivery question", prefix)
+			}
+		}
 	}
 	return result, v.issues
 }
