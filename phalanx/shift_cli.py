@@ -11,7 +11,6 @@ from .api_client import APIClient, quote_segment as _q
 from .charter import ShiftError, delegated_intake, load_charter, load_config
 from .json_utils import print_json
 from .muster import direct_config
-from .session_links import session_reference
 from .shift_archive import archive_check, archive_result
 
 
@@ -63,13 +62,6 @@ def configure_shift_parser(shift):
                       help="clear a runtime blocker after native verification")
     show_status = actions.add_parser("status", parents=[shared], help="flags, Captains and the charter's open items")
     show_status.add_argument("--captain", help="also read this Captain, including ended-writer cleanup")
-    context = actions.add_parser("context", parents=[shared], help="read-only Captain context checkpoint advice")
-    context.add_argument("--captain", required=True)
-    context.add_argument("--session-ref", required=True, help="exact native Captain session measured")
-    context.add_argument("--used-tokens", type=int, help="native working-context tokens; omit if unavailable")
-    context.add_argument("--runtime-method", choices=["native", "operator"],
-                         help="verified native tool or operator UI command; omit if unavailable")
-    context.add_argument("--canary", action="store_true", help="advise under an operator-approved bounded canary")
     actions.add_parser("current", parents=[shared],
                        help="resolve the unique live active Captain and native session binding")
     intake = actions.add_parser("intake", parents=[shared],
@@ -260,9 +252,6 @@ def run_shift(args):
             "heartbeat": lambda: _heartbeat_command(api, config, charter, args),
             "status": lambda: {**shift.status(api, charter, args.captain),
                                "dashboard_url": config["base_url"].rstrip("/") + "/operator/"},
-            "context": lambda: shift.context_advice(api, charter, args.captain,
-                session_reference(args.session_ref, config["runtime"]), used_tokens=args.used_tokens,
-                runtime_method=args.runtime_method, canary=args.canary),
             "current": lambda: api("/v1/captains/current"),
             "action": lambda: api(f"/v1/items/{_q(args.item)}/captain-actions", body={
                 "captain_id": args.captain, "action": args.action, "reason": args.reason}),

@@ -401,44 +401,6 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM writers").fetchone()[0], 1)
             self.assertEqual(db.execute("SELECT count(*) FROM attempts").fetchone()[0], 1)
 
-    def test_context_advice_is_read_only_and_requires_same_session_and_current_charter(self):
-        session = "checkpoint-session"
-        captain = shift.start(self.api, self.charter, session)["captain"]
-        route = f"/v1/captains/{captain['id']}"
-        command = ("context", "--captain", captain["id"], "--session-ref", session)
-
-        def advice(*arguments):
-            result = self.shift_cli(*command, *arguments)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            return json.loads(result.stdout)
-
-        native_reading = ("--used-tokens", "81000", "--runtime-method", "operator")
-        self.assertEqual(advice(*native_reading)["recommendation"], "observe")
-        self.assertEqual(advice("--canary", "--used-tokens", "81000")["recommendation"], "unavailable")
-        unknown = advice("--canary", "--runtime-method", "operator")
-        self.assertIsNone(unknown["used_tokens"])
-        self.assertEqual(unknown["recommendation"], "unavailable")
-        below = advice("--canary", "--used-tokens", "59999", "--runtime-method", "operator")
-        self.assertEqual(below["recommendation"], "continue")
-        active = advice("--canary", *native_reading)
-        self.assertEqual(active["recommendation"], "prepare_checkpoint")
-        self.assertTrue(active["exception_required"])
-        self.assertEqual(active["charter_revision"], self.charter["revision"])
-        for args, reason in ((("--used-tokens", "-1"), "non-negative"),
-                             (("--session-ref", "other-session"), "does not match")):
-            result = self.shift_cli(*command, *args)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn(reason, result.stderr)
-        self.assertEqual(self.api(route), captain)
-
-        path = Path(self.config["charter"])
-        path.write_text(path.read_text(encoding="utf-8").replace("Deliver the pilot", "Prioritize the pilot"),
-                        encoding="utf-8")
-        revised = advice("--canary", *native_reading)
-        self.assertNotEqual(revised["charter_revision"], captain["charter_revision"])
-        self.assertEqual(revised["recommendation"], "defer")
-        self.assertEqual(self.api(route), captain)
-
 
 class ShiftPickupTest(ShiftFixture, unittest.TestCase):
     def test_failed_readiness_and_missing_registration_are_retried(self):
