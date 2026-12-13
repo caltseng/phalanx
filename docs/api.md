@@ -128,9 +128,9 @@ Attempt-free delivery results require the bound writer, `stage: "delivery"` and 
 - `needs_input` opens a question during `waiting_for_external`. Only an exact-head release
   decision in ready mode may include `decision_head` (the current candidate SHA).
 - `external_wait` during ready `waiting_for_external` stores `wait.reason` (include the
-  responsible role) and `wait.trigger` and marks `state.delivery_held`. Omit `wait` to restore ordinary observation.
+  responsible role) and `wait.trigger` in `state.external_hold`. Omit `wait` to restore ordinary observation.
   An explicit wait prevents an open PR from completing ready delivery but never hides a
-  verified merge.
+  verified merge. It is retained across separate questions and rework.
 - `question_obsolete` during `waiting_for_input` requires the active question's
   `decision_head` and `wait` with the rework evidence and resume trigger. It queues the
   same writer without creating a reply, changing authority or satisfying a merge gate.

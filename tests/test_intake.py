@@ -290,6 +290,7 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
             "id": "correct", "remote": "https://github.com/example/correct.git"})[0], 200)
         context = "Canonical issue: https://github.com/example/correct/issues/42"
         intended = {"repository_id": "correct", "goal": "Fix issue #42", "context_links": [context]}
+        self.assertEqual(self.submit("/v1/items", intended, key="first")[0], 409)
         status, repaired = self.submit("/v1/items", intended, key="repair-correct-42")
         self.assertEqual(status, 201)
         self.assertEqual(self.submit("/v1/items", intended, key="repair-correct-42"), (201, repaired))
@@ -298,7 +299,8 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
 
         def retire(item, version):
             return run_cli(["--api-url", self.url, "cancel", item["id"], "--execution", item["execution"]["id"],
-                            "--version", str(version), "--reason", reason], env={"PHALANX_OWNER_TOKEN": OWNER})
+                            "--version", str(version), "--repair-retirement", "--reason", reason],
+                           env={"PHALANX_OWNER_TOKEN": OWNER})
 
         _, now_active = self.submit("/v1/items", {"repository_id": "example", "goal": "Other alleged duplicate"},
                                     key="other-alleged-duplicate")
@@ -314,6 +316,7 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual(json.loads(retire(wrong, prior["version"]).stdout), json.loads(cancelled.stdout))
         events = self.get(timeline + "/timeline", OWNER)[1]
         self.assertEqual([event["details"]["reason"] for event in events if event["event"] == "cancel"], [reason])
+        self.assertTrue(next(event["details"]["repair_retirement"] for event in events if event["event"] == "cancel"))
         self.assertEqual(self.get(f"/v1/items/{repaired['id']}", OWNER)[1]["execution"], repaired["execution"])
 
     def test_report_review_loop_and_verified_output_survive_restart(self):

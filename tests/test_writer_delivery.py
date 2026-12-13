@@ -32,6 +32,16 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
         self.assertEqual(board["item"]["wait_reason"], "Release operator: Change window is closed")
         self.assertEqual(board["item"]["resume_trigger"], "Approved change window opens")
         self.assertEqual(self.ok("/v1/owner/inbox", OWNER), [])
+        asked = self.work(token, "question", "Owner: clarify documentation scope",
+                          "--handoff", "This decision is unrelated to the change window")
+        route = f"/v1/items/{held['item_id']}/executions/{held['id']}"
+        self.ok(route + "/reply", OWNER, {"answer": "Keep the original scope", "expected_version": asked["version"]},
+                headers={"Idempotency-Key": "scope-reply"})
+        resumed = self.ok("/v1/writer/attempt", token, method="POST")
+        held_again = self.submit(token, resumed)
+        observed = self.observe(held_again)
+        self.assertEqual(observed["state"]["wait"], held["state"]["wait"])
+        self.assertEqual(observed["state"]["status"], "waiting_for_external")
         with self.assertRaisesRegex(ValueError, "version changed"):
             self.work(token, "wait", "--clear", "--version", str(delivery["version"]))
         cleared = self.work(token, "wait", "--clear", "--version", str(observed["version"]))
@@ -49,12 +59,15 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
         asked = self.work(token, "question", question["prompt"], "--handoff", question["handoff"],
                           "--decision-head", HEAD)
         self.assertEqual(len(self.ok("/v1/owner/inbox", OWNER)), 1)
-        retire = {"stage": "delivery", "outcome": "question_obsolete", "expected_version": asked["version"],
+        current = self.steer(asked, "ready_for_check_in")["execution"]
+        board = self.ok(f"/v1/operator/executions/{asked['id']}/timeline", OWNER)
+        self.assertEqual(board["question"]["prompt"], question["prompt"])
+        retire = {"stage": "delivery", "outcome": "question_obsolete", "expected_version": current["version"],
                   "wait": {"reason": "Independent review requires code changes", "trigger": "Acquire Building"}}
         self.ok(route + "/result", token, {**retire, "decision_head": OTHER}, 409)
         self.ok(route + "/result", token, {**retire, "decision_head": HEAD,
-                                           "expected_version": delivery["version"]}, 409)
-        resumed = self.work(token, "resume-rework", "--version", str(asked["version"]),
+                                           "expected_version": asked["version"]}, 409)
+        resumed = self.work(token, "resume-rework", "--version", str(current["version"]),
                             "--decision-head", HEAD, "--reason", retire["wait"]["reason"])
         self.assertEqual(resumed["writer"]["id"], asked["writer"]["id"])
         self.assertIsNone(resumed["last_reply"])
@@ -71,6 +84,22 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
         self.assertEqual(obsolete["decision_head"], HEAD)
         self.assertEqual(obsolete["wait"]["reason"], retire["wait"]["reason"])
         self.assertFalse(any(event["event"] == "reply" for event in timeline))
+
+    def test_repair_retirement_refuses_new_reservation_without_a_version_change(self):
+        item, execution = self.item()
+        initial, token, _ = self.register(item, execution)
+        asked = self.submit(token, initial, outcome="needs_input", question={
+            "prompt": "Would this report be redundant?", "handoff": "Inspect the canonical source"})
+        self.withdraw_binding(asked)
+        inspected = self.version(item)
+        reserved, _, _ = self.register(item, execution)
+        self.assertEqual(reserved["version"], inspected)
+        self.assertIsNone(reserved["writer"]["attempt_id"])
+        route = f"/v1/items/{item}/executions/{execution}"
+        response = self.ok(route + "/cancel", OWNER, {
+            "expected_version": inspected, "reason": "Verified same output elsewhere", "repair_retirement": True}, 409)
+        self.assertIn("active reservation", json.dumps(response))
+        self.assertEqual(self.version(item), inspected)
 
     def test_queued_target_steering_preserves_output_type_and_versions(self):
         item_id, execution_id = self.pr_item("ready_for_check_in")

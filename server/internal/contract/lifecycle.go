@@ -7,8 +7,9 @@ type Versioned struct {
 }
 
 type Cancellation struct {
-	ExpectedVersion json.Number `json:"expected_version"`
-	Reason          string      `json:"reason"`
+	ExpectedVersion  json.Number `json:"expected_version"`
+	Reason           string      `json:"reason"`
+	RepairRetirement bool        `json:"repair_retirement,omitempty"`
 }
 
 func ValidateVersioned(value any, keys []string) (Versioned, []Issue) {
@@ -40,6 +41,9 @@ func ValidateCancellation(value any, keys []string) (Cancellation, []Issue) {
 	if x, ok := v.required(body, "reason", prefix); ok {
 		result.Reason = v.text(x, location(prefix, "reason"), true, 1, 16000, nil)
 	}
-	v.extras(keys, []string{"expected_version", "reason"}, prefix)
+	if x, ok := body["repair_retirement"]; ok {
+		result.RepairRetirement = v.boolean(x, location(prefix, "repair_retirement"), true)
+	}
+	v.extras(keys, []string{"expected_version", "reason", "repair_retirement"}, prefix)
 	return result, v.issues
 }

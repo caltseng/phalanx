@@ -131,7 +131,7 @@ type State struct {
 	PrimaryPR            *string         `json:"primary_pr"`
 	ReportDraft          *string         `json:"report_draft"`
 	Wait                 *Wait           `json:"wait"`
-	DeliveryHeld         bool            `json:"delivery_held,omitempty"`
+	ExternalHold         *Wait           `json:"external_hold,omitempty"`
 	Stopping             *Status         `json:"stopping"`
 	PendingOutput        *Status         `json:"pending_output"`
 	ReadyRevision        *Revision       `json:"ready_revision"`
@@ -181,7 +181,7 @@ func queue(state State, stage Stage) State {
 	if stage != "" {
 		state.Stage = stage
 	}
-	state.Status, state.Wait, state.DeliveryHeld = Queued, nil, false
+	state.Status, state.Wait = Queued, nil
 	return state
 }
 
@@ -189,7 +189,7 @@ func waiting(state State, status Status, wait *Wait) (State, error) {
 	if wait == nil {
 		return State{}, &Conflict{"Waiting requires a reason and resume trigger"}
 	}
-	state.Status, state.Wait, state.DeliveryHeld = status, wait, false
+	state.Status, state.Wait = status, wait
 	return state, nil
 }
 
@@ -206,7 +206,7 @@ func closeState(state State, status Status, output FinalOutput) (State, error) {
 	}
 	state.Status, state.FinalOutput = status, &output
 	state.Wait, state.Stopping, state.PendingOutput = nil, nil, nil
-	state.DeliveryHeld = false
+	state.ExternalHold = nil
 	return state, nil
 }
 
@@ -219,6 +219,9 @@ func finalizeReport(state State, status Status, report *StoredReport) (State, er
 }
 
 func deliveryWait(state State) *Wait {
+	if state.ExternalHold != nil {
+		return state.ExternalHold
+	}
 	if state.PublicationMode == DraftMode {
 		return &Wait{"Verify the primary PR is an open draft at the reviewed candidate and target base", "reconciler observation"}
 	}
@@ -279,7 +282,7 @@ func prObserved(state State, evidence Evidence) (State, error) {
 		state.ReadyRevision = nil
 		return waiting(state, WaitingForInput, &Wait{pr.URL + " was closed without merging", "owner reply"})
 	}
-	if !evidence.PRReady || evidence.OffBase || state.DeliveryHeld {
+	if !evidence.PRReady || evidence.OffBase || state.ExternalHold != nil {
 		state.ReadyRevision = nil
 		return state, nil
 	}
@@ -442,12 +445,8 @@ func Decide(state State, event Event, options DecisionOptions) (State, error) {
 		}
 		if state.Status == WaitingForExternal && options.Outcome == ExternalWait {
 			state.ReadyRevision = nil
-			state.DeliveryHeld = options.Wait != nil
-			state.Wait = options.Wait
-			if state.Wait == nil {
-				state.Wait = deliveryWait(state)
-			}
-			return state, nil
+			state.ExternalHold = options.Wait
+			return waiting(state, WaitingForExternal, deliveryWait(state))
 		}
 		if state.Status == WaitingForInput && options.Outcome == QuestionObsolete {
 			state.ReadyRevision = nil
