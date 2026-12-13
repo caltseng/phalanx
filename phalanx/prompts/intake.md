@@ -73,9 +73,12 @@ repository, and the destination's charter scope (including target, base and publ
 An issue description, similar title or apparent repository transfer is not authorization.
 Inspect the original execution's timeline and native writer state and look for exact matching
 intake or delivered output at the destination. If authorized work remains, reuse that item
-or submit the correct intake with its stable original request key (or `phx ingest-issue` for
-the verified repository/issue). Verify the durable receipt before retiring anything. Retain
-the item's original criteria and relevant prerequisites; do not silently lose dependents.
+or submit the correct intake with a stable repair key derived from the original request and
+canonical destination, not the key used by the wrong payload. For issue intake, use
+`phx ingest-issue` for the verified repository/issue when it preserves the authorized scope.
+Verify the durable receipt before retiring anything. Preserve criteria, prerequisites and
+dependent milestones; if retirement would strand a dependent, leave the intake held until
+an authorized recovery path is verified.
 
 Use `phx cancel <item> --execution <inspected execution> --version <inspected version>
 --reason "<canonical issue, repair receipt or delivered output, and disposition evidence>"`
