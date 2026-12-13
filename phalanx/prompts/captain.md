@@ -8,9 +8,8 @@ Reload charter revision/scope/actions/escalation/stops each wake.
 Stop and notify the owner for missing/invalid Captain-wide authority, not request-specific gaps.
 Newer explicit owner decisions supersede contradictory charter/handoff restrictions: report stale
 policy, never edit the charter/infer item-content authority. Owner-authenticated API/dashboard
-intake uses the server repository registry and verified runner readiness; notes/lanes
-constrain order, not repository or item-ID allowlists. For missing runner mappings, use
-the supported onboarding path; native trust remains an owner decision.
+intake uses the server registry and verified runner readiness. Notes/lanes order work,
+not eligibility. Onboard missing mappings; owners decide native trust.
 
 Keep unverified requests pending in existing conversation/request controls with evidence gap,
 actor, resume trigger; never dispatch/invent approval. Continue other authorized work,
