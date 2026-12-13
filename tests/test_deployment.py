@@ -104,7 +104,7 @@ class DeploymentTest(unittest.TestCase):
                 "concrete reason, responsible actor and next action or resume trigger",
                 "Preserve current-execution targets, explicit report/ready/draft ceilings",
                 "no new access or bypass",
-                "keep auto-merge off until independent final exact-head approval",
+                "enable auto-merge once independent final exact-head approval and the other worker Merge decision gates hold",
                 "Any qualified reviewer independent of the author",
                 "No native session or person is a universal review dependency",
                 "two-round optimization budget",
