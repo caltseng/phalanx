@@ -204,10 +204,8 @@ prioritize waiting PR fixes over new builds.
    Explicit native present/missing/deleted evidence adds matching
    `--session-availability <ID> present|missing|deleted`. Retain known absence until superseded;
    partial inventory, writer ending or archival is not deletion. Unverified links stay unverified;
-   availability observations do not launch replacements. When the runtime's own session lookup
-   resolves another ID (such as an app-session reference) to the same session, add
-   `--session-alias <ID> <other ID>`; never infer aliases from titles or quoted IDs, and omit them
-   when lookup is unavailable or ambiguous.
+   availability observations do not launch replacements. Add `--session-alias <ID> <other ID>`
+   only for IDs its runtime session lookup resolves to it.
 7. **Resource hygiene.** Apply the loaded *Resource hygiene and stale previews* instructions once
    per scheduled wake after reconciliation; not on each message, batch or non-wake heartbeat.
 
