@@ -153,11 +153,6 @@ class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
             {"id": "unrelated", "name": launched["session_name"], "writer_nonce": "other_nonce_123456"},
             {"id": "created", "name": "Renamed task", "writer_nonce": original["nonce"]},
         ])
-        checkpoint = self.shift_cli("context", "--captain", captain, "--session-ref", "chat-1",
-                                    "--canary", "--used-tokens", "60000", "--runtime-method", "operator")
-        self.assertEqual(checkpoint.returncode, 0, checkpoint.stderr)
-        self.assertEqual(json.loads(checkpoint.stdout)["recommendation"], "prepare_checkpoint")
-
         # Resume with a fresh CLI process and the existing API after an interrupted native create.
         resumed = self.shift_cli("status", "--captain", captain)
         self.assertEqual(resumed.returncode, 0, resumed.stderr)

@@ -37,8 +37,6 @@ WAKE_STEPS_SECONDS = (300, 600, 1800, 3600, 7200)
 PERIODIC_AUDIT_SECONDS = 30 * 60
 REINFORCEMENT_SECONDS = 90 * 60
 QUESTION_ESCALATION_SECONDS = 24 * 60 * 60
-CONTEXT_TARGET_TOKENS = (50_000, 80_000)
-CONTEXT_CHECKPOINT_AT = 60_000
 # A launch's staged intent. It becomes the live credential once the server accepts its nonce.
 PENDING = "phalanx-writer.pending.json"
 # Serializes staging, registration and promotion of that credential across local Captains.
@@ -57,40 +55,6 @@ def shift_bounds(captain, charter, now=None):
     compactions = captain.get("compaction_count")
     return {"age_minutes": int(age.total_seconds() // 60), "wakes": captain["wake_count"], **bounds,
             "compaction_count": compactions, "handoff_due": due}
-
-
-def context_advice(api, charter, captain_id, session_ref, *, used_tokens, runtime_method, canary):
-    """Advise at a safe boundary; do not change registration, work, or native context."""
-    if used_tokens is not None and used_tokens < 0:
-        raise ShiftError("--used-tokens must be non-negative")
-    captain = api(f"/v1/captains/{_q(captain_id)}")
-    if captain["session_ref"] != session_ref:
-        raise ShiftError("--session-ref does not match the registered Captain session")
-
-    if captain["state"] != "active" or not captain["live"] or captain["successors"]:
-        advice = "defer", "Reconcile the existing registration before elective compaction"
-    elif captain["charter_revision"] != charter["revision"]:
-        advice = "defer", "Apply current charter authority through the normal wake before compaction"
-    elif shift_bounds(captain, charter)["handoff_due"]:
-        advice = "defer", "Follow normal age-based rotation instead of elective compaction"
-    elif used_tokens is None:
-        advice = "unavailable", "Get working-context size from the exact native session, not usage totals"
-    elif runtime_method is None:
-        advice = "unavailable", "Verify a supported same-session method; see Captain context checkpoints"
-    elif not canary:
-        advice = "observe", "Baseline only; do not change existing compaction behavior"
-    elif used_tokens < CONTEXT_CHECKPOINT_AT:
-        advice = "continue", "Below the elective checkpoint threshold"
-    else:
-        advice = "prepare_checkpoint", "Preserve state at a safe boundary before using the verified native method"
-    recommendation, reason = advice
-    return {
-        "captain_id": captain["id"], "session_ref": session_ref, "charter_revision": charter["revision"],
-        "mode": "canary" if canary else "observe", "used_tokens": used_tokens,
-        "runtime_method": runtime_method, "normal_range_tokens": CONTEXT_TARGET_TOKENS,
-        "exception_required": None if used_tokens is None else used_tokens > CONTEXT_TARGET_TOKENS[1],
-        "recommendation": recommendation, "reason": reason,
-    }
 
 
 def _repositories(api):
