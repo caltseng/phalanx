@@ -91,5 +91,6 @@ Only collaborators who can dispatch workflows can run it, and the token is read-
    repository's checks that do not need the registry, and commit. Record in progress notes
    that the lockfile came from the fallback run, with its URL.
 
-If the workflow is missing and cannot be added under the repository's rules, ask with
-`work question`, naming the dependency change that is blocked.
+If the workflow is missing and cannot be added under the repository's rules, tell the
+Captain which dependency change is blocked; ask with `work question` only when no other
+route can produce the lockfile.

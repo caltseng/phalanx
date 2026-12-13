@@ -175,7 +175,7 @@ class ShiftPromptTest(unittest.TestCase):
             prompt = shift.kickoff(item, "worktree", "nonce", "phx work", "release")
             self.assertIn(f"- Prepared branch: `{item_branch('item')}`", prompt)
             text = " ".join(prompt.split())
-            for requirement in ("prefix rules for NEW branches", "ask before publication",
+            for requirement in ("prefix rules for NEW branches", "publish a compliant branch and continue",
                                 "registered URL and candidate/handoff SHA, not prefix",
                                 "register its actual URL normally", "falsify GitHub refs"):
                 self.assertIn(requirement, text)

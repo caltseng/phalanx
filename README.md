@@ -39,8 +39,9 @@ move through self-review and publication, and the first PR merges.
 
 <a href="https://phalanx.main-branch.com/operator/assets/landing/question.mp4"><img src="server/assets/landing/question.webp" alt="Scribe dashboard: a writer's question with options and a proposed default under Needs you" width="640"></a>
 
-**Needs you.** A writer asks instead of guessing: the question, options and a proposed
-default appear under Needs you, and the same writer resumes after your reply.
+**Needs you.** Writers resolve routine choices and keep going. When a decision truly needs
+you, the question, options and a proposed default appear under Needs you, and the same
+writer resumes after your reply.
 
 <a href="https://phalanx.main-branch.com/operator/assets/landing/delivery.mp4"><img src="server/assets/landing/delivery.webp" alt="Scribe dashboard timeline: CI on the exact head and an independent approval before the recorded merge" width="640"></a>
 
@@ -91,7 +92,7 @@ run in your configured runtime on an execution host with the required checkouts.
 | **Deterministic deploys** | An optional pipeline deploys CI-green main commits one at a time: pinned image digest, database backup, tagged health checks, then traffic, with automatic rollback. |
 | **Scheduling and backoff** | Priority and age order pickup. Building and Total limits share capacity across Captains and repositories; retries back off and every wait shows its resume trigger. |
 | **Many repositories, one board** | Run independent work in parallel across repositories, even within one, with isolated worktrees, explicit dependencies and per-repository rules. |
-| **Questions, not guesses** | When judgment matters, writers ask with concrete options and a proposed default. Your reply resumes the same writer with its context intact. |
+| **Forward by default** | Writers and Captains resolve routine decisions and blockers themselves. Only genuine owner decisions or missing authority reach you, with concrete options and a proposed default; your reply resumes the same writer with its context intact. |
 | **Durable and resumable** | Work state lives behind the API, not in a chat. When a session ends, a Captain changes or CI fails, work resumes from recorded evidence. |
 
 ## Architecture and lifecycle
@@ -144,7 +145,8 @@ The same writer stays registered during delivery waits and fixes actionable prob
 
 GitHub's required checks, reviews and merge rules apply. Before merging or enabling
 auto-merge, writers satisfy the [merge decision gates](docs/writer-operations.md#merge-decision-before-auto-merge).
-Publication may proceed with auto-merge off while gates remain outstanding. Questions,
+Writers publish early and enable auto-merge once those gates hold, letting GitHub wait for
+required CI and reviews. Questions,
 dependencies and retries preserve context; failure and cancellation reports retain partial
 results and recovery information.
 

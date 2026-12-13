@@ -225,7 +225,7 @@ func (a *App) advanceObservation(tx storage.Tx, itemID string, row storage.Execu
 		details["pr_state"] = "merged"
 	}
 	if next.Status == WaitingForInput {
-		action := "Reopen it and reply to resume delivery, or cancel the item. Phalanx never opens a replacement PR"
+		action := "Reply so the writer reopens it and resumes delivery, or cancel the item. Phalanx never opens a replacement PR"
 		if pr.MergeCommit != nil {
 			action = "A merge can't be undone. Rerun the item to deliver into " + targetBase + ", or cancel it"
 		}

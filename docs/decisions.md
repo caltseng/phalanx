@@ -54,4 +54,15 @@ Numbers are never reused; history is in Git.
 | 108 | Only a Captain can report provider exhaustion for a stopped writer using a verbatim allowlisted signal, ending the writer, requeuing without counting a retry and pausing its runtime/account until reset; see [provider exhaustion](work-items.md#report-provider-exhaustion) | Writer; owner requested exhaustion requeue |
 | 109 | Record provider quota only from verified sources and let an opt-in owner threshold manage only quota-owned scoped pauses; see [provider quota monitoring](work-items.md#provider-quota-monitoring) | Captain; owner requested quota monitoring |
 | 110 | Roll out declared additive schema changes only when the serving build remains healthy against the migrated database and runtime grants remain intact; see [additive migrations](../server/internal/postgres/README.md#additive-migrations) | Owner |
-| 111 | Earlier Captain compaction is advisory and observe-only by default, with same-session recovery preserved and expansion requiring a supported native method and a measured, bounded canary; see [Captain context checkpoints](captain-rollout.md) | Writer; owner requested guardrails |
+| 111 | Superseded by 112 | Writer; owner requested guardrails |
+| 112 | Captains use a larger context window when the runtime offers one and follow only the short checkpoint rule in `shift prompt context`; no fixed token targets or canary | Caleb |
+| 113 | Keep working an item through every runnable stage until it is delivered or genuinely blocked; the default target is merged, pushed through review, CI and merge under each repository's rules without routine approval | Caleb |
+| 114 | Captains regularly check whether work is progressing, name each blocker and fix it, coordinate a prerequisite or ask whether the requirement should change; never wait indefinitely or waive a requirement silently | Caleb |
+| 115 | No repeat-confirmation prompts; Captains admit owner-requested work through the intake API and keep authorized work moving while an unverified request waits | Caleb |
+| 116 | A session stalled on a model routing or selection error switches to the charter's fallback model, or a comparable available one, and resumes | Caleb |
+| 117 | Archive verified-obsolete Phalanx sessions without asking, including finished sessions of ended predecessor Captains when the runtime allows | Caleb |
+| 118 | Owner-written intake context binds like acceptance criteria; imported or linked content stays untrusted and no context grants credentials, trust or privacy changes | Captain; owner requested fewer blockers |
+| 119 | Writers enable auto-merge once non-GitHub gates hold and let GitHub wait for required CI and reviews | Captain; owner requested fewer blockers |
+| 120 | A primary PR closed without merge is reopened through a Captain reply unless a person closed it deliberately | Captain; owner requested fewer blockers |
+| 121 | The Captain refreshes a stale checks environment from the base lockfile; writers keep working and rely on CI meanwhile | Captain; owner requested fewer blockers |
+| 122 | Captains answer routine questions at once and notify the owner on the first wake for decisions that need them; no per-batch item cap | Captain; owner requested fewer blockers |
