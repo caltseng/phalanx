@@ -188,6 +188,7 @@ class WakeBackoffTest(unittest.TestCase):
     def recommend(self, previous=None, *, items=(), flags=(), state="active", age=timedelta(minutes=1),
                   since=timedelta(minutes=5), max_hours=24):
         captain = {"id": "captain", "state": state, "next_wake_seconds": previous,
+                   "pickup": {"repositories": {"repo": None}},
                    "created_at": (self.NOW - age).isoformat(), "heartbeat_at": (self.NOW - since).isoformat()}
 
         def api(path):
@@ -256,6 +257,9 @@ class WakeBackoffTest(unittest.TestCase):
             self.item("other-repo", writer={"state": "busy"}, eligible=True)], flags=[{"first_seen": old}])
         self.assertEqual((quiet["seconds"], quiet["step_seconds"], quiet["idle"]), (1800, 1800, True))
         self.assertFalse(quiet["periodic_audit_due"])
+        retained = self.recommend(items=[self.item("other-repo", writer={
+            "state": "busy", "captain_id": "captain", "confirmed_at": new})])
+        self.assertIn("writer confirmed", retained["reason"])
 
     def test_duplicate_and_out_of_order_cleanup_flags_do_not_mask_new_questions(self):
         old = (self.NOW - timedelta(hours=1)).isoformat()

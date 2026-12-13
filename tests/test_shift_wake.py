@@ -162,9 +162,10 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         captain = shift.start(self.api, charter, "covering-wake", config=self.config)["captain"]["id"]
         owner = APIClient(self.url, OWNER).call
         legacy, genuine = self.item(), self.item()
+        explicit = self.item(target_branch="legacy-target")
         reason = "Repository repo is outside every live Captain's charter scope, so no Captain will pick up this item."
         with write_transaction(self.database) as db:
-            for item, event in ((legacy, "uncovered"), (genuine, "result")):
+            for item, event in ((legacy, "uncovered"), (genuine, "result"), (explicit, "uncovered")):
                 execution = item["execution"]
                 state = {**execution["state"], "status": "waiting_for_input",
                          "wait": {"reason": reason, "trigger": "owner reply"}}
@@ -177,23 +178,39 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
                             json.dumps({"question": {"prompt": reason}}), json.dumps(state), execution["updated_at"]))
         missing = {**self.config, "repositories": {}}
         shift.heartbeat(self.api, charter, captain, config=missing)
-        self.assertEqual(len(owner("/v1/owner/inbox")), 2)
+        self.assertEqual(len(owner("/v1/owner/inbox")), 3)
+        bad_base = {**self.config, "repositories": {"repo": {
+            **self.config["repositories"]["repo"], "base_branch": "unavailable-base"}}}
+        blocked = shift.heartbeat(self.api, charter, captain, config=bad_base)
+        self.assertIn("origin/unavailable-base", blocked["captain"]["pickup"]["repositories"]["repo"])
+        self.assertEqual(len(owner("/v1/owner/inbox")), 3)
         shift.heartbeat(self.api, charter, captain, config=self.config, repository_blocks=[("repo", "native trust required")])
-        self.assertEqual(len(owner("/v1/owner/inbox")), 2)
+        self.assertEqual(len(owner("/v1/owner/inbox")), 3)
         api = mock.Mock(wraps=self.api)
         captain = shift.start(self.api, charter, "ready-runner", config=self.config)["captain"]["id"]
+        execution = legacy["execution"]
+        with self.assertRaisesRegex(APIError, "coverage wait must be reconciled"):
+            self.api(f"/v1/items/{legacy['id']}/executions/{execution['id']}/writer", body={
+                "expected_version": execution["version"] + 1, "captain_id": captain,
+                "runtime": self.config["runtime"], "nonce": "legacy-wait-writer", "token_digest": "a" * 64})
         with self.assertRaisesRegex(shift.ShiftError, "waiting for input"):
             shift.launch(self.api, self.config, charter, captain, legacy["id"])
-        wake = shift.wake(api, charter, captain, config=self.config)
+        with self.assertLogs("phalanx.shift", level="WARNING") as logs:
+            wake = shift.wake(api, charter, captain, config=self.config)
+        self.assertIn("origin/legacy-target", "\n".join(logs.output))
         reads = [call.args[0] for call in api.call_args_list]
         self.assertEqual(reads.count("/v1/flags"), 2)
         self.assertEqual(wake["status"]["pickup_candidates"], [legacy["id"]])
-        self.assertEqual([entry["item_id"] for entry in owner("/v1/owner/inbox")], [genuine["id"]])
+        self.assertEqual({entry["item_id"] for entry in owner("/v1/owner/inbox")}, {genuine["id"], explicit["id"]})
         queued = self.api(f"/v1/items/{legacy['id']}")["execution"]
         shift.heartbeat(self.api, charter, captain, config=self.config)
         self.assertEqual(self.api(f"/v1/items/{legacy['id']}")["execution"], queued)
         self.assertIsNone(self.api(f"/v1/operator/items/{legacy['id']}")["item"]["writer"])
         self.assertEqual(queued["state"]["stage"], legacy["execution"]["state"]["stage"])
+        checkout = Path(self.config["repositories"]["repo"]["checkout"])
+        git(checkout, "push", "origin", "HEAD:refs/heads/legacy-target")
+        shift.wake(self.api, charter, captain, config=self.config)
+        self.assertEqual([entry["item_id"] for entry in owner("/v1/owner/inbox")], [genuine["id"]])
 
     def test_real_open_writer_uses_material_wakes_and_bounded_periodic_audits(self):
         captain = shift.start(self.api, self.charter, "wake-gate-captain", config=self.config)["captain"]

@@ -286,7 +286,10 @@ to register or verify its checkout, configure its runtime mapping and set up val
 A ready Captain checkout does not configure delivery observation. For PR work, also
 configure the repository in `reconciler.json` and its trusted validation policy, then
 start or restart the reconciler with that configuration as needed.
-A ready heartbeat safely requeues obsolete coverage questions without answering owner questions.
+A ready heartbeat safely requeues obsolete coverage questions without answering owner
+questions. It checks the configured local origin base; a wake also verifies any explicit
+target named by a legacy wait. If the branch exists on the remote but is missing locally,
+fetch its origin-tracking ref on the mapped runner before retrying the wake.
 Update the server before deploying the Captain client that sends `charter_repositories`.
 Publish a natively observed repository-wide trust block with
 `shift heartbeat --captain ID --repository-blocked REPOSITORY "owner approval needed: ..."`;

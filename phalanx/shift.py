@@ -97,22 +97,47 @@ def _repositories(api):
     return {entry["id"]: entry["remote"] for entry in api("/v1/repositories")}
 
 
-def pickup_scope(api, charter, config=None):
+def pickup_scope(api, charter, config=None, *, legacy_waits=()):
     repositories = {}
+    verified_targets = []
     if config is not None:
         registered = _repositories(api)
+        explicit_targets = {}
+        for item in legacy_waits:
+            if item.get("target_branch"):
+                explicit_targets.setdefault(item["repository_id"], []).append(item)
         for repository, mapping in config["repositories"].items():
             if repository not in registered:
                 continue
             reason = _mapping_block(config, repository, mapping)
             if reason is None:
+                manager = WorkspaceManager(Path(mapping["checkout"]), registered[repository],
+                                           Path(config["worktrees"]))
+                base = mapping["base_branch"]
                 try:
-                    WorkspaceManager(Path(mapping["checkout"]), registered[repository],
-                                     Path(config["worktrees"])).verify_checkout()
+                    manager.resolve_origin_base(base)
                 except WorkspaceError as error:
-                    reason = f"Checkout blocked: {error}"
+                    reason = f"Checkout blocked: {repository} on origin/{base}: {error}"
+                if reason is None:
+                    verified = {base: True}
+                    for item in explicit_targets.get(repository, []):
+                        target = item["target_branch"]
+                        if target not in verified:
+                            try:
+                                manager.resolve_origin_base(target)
+                            except WorkspaceError as error:
+                                verified[target] = False
+                                logging.getLogger(__name__).warning(
+                                    "Cannot recover legacy pickup for %s until origin/%s is available: %s",
+                                    repository, target, error)
+                            else:
+                                verified[target] = True
+                        if verified[target]:
+                            verified_targets.append(item["id"])
             repositories[repository] = reason
     scope = {"repositories": repositories, "charter_repositories": charter["repositories"]}
+    if verified_targets:
+        scope["verified_recovery_executions"] = verified_targets
     # Provider scope for owner-set scoped dispatch pauses; account is optional operator config.
     if config is not None:
         for key in ("runtime", "account"):
@@ -147,7 +172,7 @@ def start(api, charter, session_ref, parent_id=None, *, runtime=None, config=Non
 
 def heartbeat(api, charter, captain_id, *, wake=False, state=None, focus=None, sessions=None,
               handoff_note=None, compaction_count=None, config=None, repository_blocks=(), repository_ready=(),
-              current=None, next_wake_seconds=None, include_launch=True):
+              current=None, next_wake_seconds=None, include_launch=True, legacy_waits=()):
     """Post a heartbeat with the charter's current revision. Omitted fields keep their last value.
 
     That includes the declared `next_wake_seconds`, which extends the server's staleness window;
@@ -167,7 +192,7 @@ def heartbeat(api, charter, captain_id, *, wake=False, state=None, focus=None, s
         "handoff_note": current["handoff_note"] if handoff_note is None else handoff_note,
     }
     if config is not None or current["charter_revision"] != charter["revision"]:
-        scope = pickup_scope(api, charter, config)
+        scope = pickup_scope(api, charter, config, legacy_waits=legacy_waits)
         repositories = dict(scope["repositories"])
         # Native trust observations persist until the runtime explicitly confirms readiness.
         for repository, reason in current["pickup"]["repositories"].items():
@@ -549,6 +574,9 @@ def next_wake(api, charter, captain, now=None, *, items=None, flags=None):
         items, warnings = _open_executions(api)
         for warning in warnings:
             logging.getLogger(__name__).warning("%s", warning)
+    mappings = captain["pickup"]["repositories"]
+    items = [item for item in items if item["repository_id"] in mappings
+             or (item["writer"] and item["writer"].get("captain_id") == captain["id"])]
     signals = []
     if flags is None:
         flags = api("/v1/flags")["flags"]
@@ -648,10 +676,13 @@ def wake(api, charter, captain_id, *, config):
     instructions = prompt("wake")
     current = api(f"/v1/captains/{_q(captain_id)}")
     open_work = _open_executions(api)
+    legacy_waits = [item for item in open_work[0] if item["status"] == "waiting_for_input"
+                    and (item["wait_reason"] or "").startswith(
+                        f"Repository {item['repository_id']} is outside every live Captain's charter scope")]
     flags = api("/v1/flags")["flags"]
     upcoming = next_wake(api, charter, current, items=open_work[0], flags=flags)
     result = heartbeat(api, charter, captain_id, wake=True, config=config, current=current,
-                       next_wake_seconds=upcoming["step_seconds"], include_launch=False)
+                       next_wake_seconds=upcoming["step_seconds"], include_launch=False, legacy_waits=legacy_waits)
     captain = result["captain"]
     result["next_wake"] = upcoming
     result["shift"] = shift_bounds(captain, charter, datetime.fromisoformat(captain["heartbeat_at"]))
@@ -667,15 +698,10 @@ def wake(api, charter, captain_id, *, config):
     latest_captain = api(f"/v1/captains/{_q(captain_id)}")
     stale_at = current.get("stale_at")
     crossed_stale_at = stale_at and datetime.fromisoformat(stale_at) <= datetime.fromisoformat(captain["heartbeat_at"])
-    may_have_recovered_work = any(
-        item["status"] == "waiting_for_input"
-        and (item["wait_reason"] or "").startswith(
-            f"Repository {item['repository_id']} is outside every live Captain's charter scope")
-        for item in open_work[0])
     refresh_work = (latest_captain["state"] != "active" or current.get("pickup") != captain.get("pickup")
                     or captain.get("pickup") != latest_captain.get("pickup")
                     or current.get("live") != captain.get("live") or captain.get("live") != latest_captain.get("live")
-                    or crossed_stale_at or may_have_recovered_work or scout_may_have_changed_work)
+                    or crossed_stale_at or legacy_waits or scout_may_have_changed_work)
     if refresh_work:
         open_work = _open_executions(api)
         flags = api("/v1/flags")["flags"]

@@ -111,6 +111,7 @@ type CaptainHold struct{ ExecutionID, CaptainID, Reason string }
 type UncoveredWait struct {
 	RepositoryID, ItemID, ExecutionID string
 	Version                           int64
+	TargetBranch                      *string
 }
 
 type UnresolvedArchive struct{ SessionID, Outcome, Reason, UpdatedAt string }

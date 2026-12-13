@@ -360,7 +360,7 @@ func (a *App) RegisterWriter(ctx context.Context, itemID, executionID string, re
 			return &Conflict{describePause(*pause) + ". No new writers are registered in this scope until the owner " +
 				"resumes it; a Captain in an unpaused scope may take the item"}
 		}
-		_, state, err := checkCurrent(tx, itemID, executionID, request.ExpectedVersion)
+		initial, state, err := checkCurrent(tx, itemID, executionID, request.ExpectedVersion)
 		if err != nil {
 			return err
 		}
@@ -388,6 +388,15 @@ func (a *App) RegisterWriter(ctx context.Context, itemID, executionID string, re
 			return &Conflict{"The writer to replace is no longer registered"}
 		}
 		if current == nil {
+			if state.Status == WaitingForInput {
+				uncovered, err := tx.HasUncoveredWait(executionID, initial.Version)
+				if err != nil {
+					return err
+				}
+				if uncovered {
+					return &Conflict{"Legacy repository coverage wait must be reconciled before registering a new writer"}
+				}
+			}
 			wait := admissionReason(admission.Capacity, admission.Rework, state.Stage)
 			if wait != nil {
 				active, err := tx.ActiveWriters()
