@@ -7,6 +7,35 @@ import (
 	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
+func (tx *Tx) UncoveredWaits() ([]storage.UncoveredWait, error) {
+	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT r.id,e.item_id,e.id,e.version FROM executions e
+		JOIN transition_history h ON h.execution_id=e.id AND h.version=e.version
+		JOIN repositories r ON r.id=e.queue_repository
+		WHERE e.status=`+tx.text("waiting_for_input")+` AND h.event=`+tx.text("uncovered")+`
+		AND h.attempt_id IS NULL ORDER BY e.updated_at,e.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	waits := []storage.UncoveredWait{}
+	for rows.Next() {
+		var wait storage.UncoveredWait
+		if err := rows.Scan(&wait.RepositoryID, &wait.ItemID, &wait.ExecutionID, &wait.Version); err != nil {
+			return nil, err
+		}
+		waits = append(waits, wait)
+	}
+	return waits, rows.Err()
+}
+
+func (tx *Tx) HasUncoveredWait(executionID string, version int64) (bool, error) {
+	var found bool
+	err := tx.conn.QueryRowContext(tx.ctx, `SELECT EXISTS (SELECT 1 FROM transition_history
+		WHERE execution_id=? AND version=? AND event=`+tx.text("uncovered")+` AND attempt_id IS NULL)`,
+		executionID, version).Scan(&found)
+	return found, err
+}
+
 func (tx *Tx) Inbox(limit int, afterTime, afterID string) ([]storage.InboxEntry, error) {
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT queued.item_id, queued.id, queued.stage, queued.version,
 		queued.updated_at, queued.state_json, history.details_json FROM (

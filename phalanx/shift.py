@@ -61,33 +61,69 @@ def _repositories(api):
     return {entry["id"]: entry["remote"] for entry in api("/v1/repositories")}
 
 
-def pickup_scope(api, charter, config=None):
-    repositories = {repository: None for repository in charter["repositories"]}
+def pickup_scope(api, charter, config=None, *, legacy_waits=()):
+    repositories = {}
+    verified_targets = []
     if config is not None:
         registered = _repositories(api)
-        for repository in repositories:
-            mapping = config["repositories"].get(repository)
-            remote = registered.get(repository)
-            if not mapping:
-                repositories[repository] = f"Repository {repository} has no checkout mapping"
-            elif not mapping.get("checkout") or not mapping.get("base_branch"):
-                repositories[repository] = f"Repository {repository} mapping needs checkout and base_branch"
-            elif remote is None:
-                repositories[repository] = f"Repository {repository} is not registered"
-            elif not config.get("session_workspace"):
-                repositories[repository] = "Native session_workspace is not configured"
-            else:
+        recovery_targets = {}
+        for item in legacy_waits:
+            recovery_targets.setdefault(item["repository_id"], []).append(item)
+        for repository, mapping in config["repositories"].items():
+            if repository not in registered:
+                continue
+            reason = _mapping_block(config, repository, mapping)
+            if reason is None:
+                manager = WorkspaceManager(Path(mapping["checkout"]), registered[repository],
+                                           Path(config["worktrees"]))
+                base = mapping["base_branch"]
                 try:
-                    WorkspaceManager(Path(mapping["checkout"]), remote, Path(config["worktrees"])).verify_checkout()
+                    manager.resolve_origin_base(base)
                 except WorkspaceError as error:
-                    repositories[repository] = f"Checkout blocked: {error}"
-    scope = {"repositories": repositories}
+                    reason = f"Checkout blocked: {repository} on origin/{base}: {error}"
+                if reason is None:
+                    verified = {}
+                    for item in recovery_targets.get(repository, []):
+                        target = item.get("target_branch") or base
+                        if target not in verified:
+                            try:
+                                if target != base:
+                                    manager.resolve_origin_base(target)
+                                ref = f"refs/heads/{target}"
+                                refs = git(manager.checkout, "ls-remote", "--exit-code", "--refs", "origin", ref)
+                                if not any(line.partition("\t")[2] == ref for line in refs.splitlines()):
+                                    raise WorkspaceError(f"{ref} is not available on origin")
+                            except WorkspaceError as error:
+                                verified[target] = False
+                                logging.getLogger(__name__).warning(
+                                    "Cannot recover legacy pickup for %s until origin/%s is available: %s",
+                                    repository, target, error)
+                            else:
+                                verified[target] = True
+                        if verified[target]:
+                            verified_targets.append(item["id"])
+            repositories[repository] = reason
+    scope = {"repositories": repositories, "charter_repositories": charter["repositories"]}
+    if verified_targets:
+        scope["verified_recovery_executions"] = verified_targets
     # Provider scope for owner-set scoped dispatch pauses; account is optional operator config.
     if config is not None:
         for key in ("runtime", "account"):
             if config.get(key):
                 scope[key] = config[key]
     return scope
+
+
+def _mapping_block(config, repository, mapping):
+    if not mapping:
+        return f"Repository {repository} has no checkout mapping on this runner; use `python -m phalanx onboard`"
+    if not mapping.get("checkout") or not mapping.get("base_branch"):
+        return f"Repository {repository} mapping needs checkout and base_branch; use `python -m phalanx onboard`"
+    if not Path(mapping["checkout"]).is_dir():
+        return f"Repository {repository} checkout {mapping['checkout']} is missing; use `python -m phalanx onboard`"
+    if not config.get("session_workspace"):
+        return "Native session_workspace is not configured on this runner"
+    return None
 
 
 def start(api, charter, session_ref, parent_id=None, *, runtime=None, config=None):
@@ -104,7 +140,7 @@ def start(api, charter, session_ref, parent_id=None, *, runtime=None, config=Non
 
 def heartbeat(api, charter, captain_id, *, wake=False, state=None, focus=None, sessions=None,
               handoff_note=None, compaction_count=None, config=None, repository_blocks=(), repository_ready=(),
-              current=None, next_wake_seconds=None, include_launch=True):
+              current=None, next_wake_seconds=None, include_launch=True, legacy_waits=()):
     """Post a heartbeat with the charter's current revision. Omitted fields keep their last value.
 
     That includes the declared `next_wake_seconds`, which extends the server's staleness window;
@@ -115,7 +151,6 @@ def heartbeat(api, charter, captain_id, *, wake=False, state=None, focus=None, s
     if sessions is None:
         sessions = [{key: value for key, value in session.items() if key != "first_seen"}
                     for session in current["sessions"]]
-    scope = pickup_scope(api, charter, config)
     body = {
         "charter_revision": charter["revision"],
         "wake_count": current["wake_count"] + int(wake),
@@ -123,20 +158,28 @@ def heartbeat(api, charter, captain_id, *, wake=False, state=None, focus=None, s
         "focus": current["focus"] if focus is None else focus,
         "sessions": sessions,
         "handoff_note": current["handoff_note"] if handoff_note is None else handoff_note,
-        "pickup": {**scope, "repositories": dict(scope["repositories"])},
     }
-    # Native trust observations persist until the runtime explicitly confirms readiness.
-    for repository, reason in current["pickup"]["repositories"].items():
-        if reason and reason.startswith("Runtime blocked:") and repository in body["pickup"]["repositories"]:
-            body["pickup"]["repositories"][repository] = reason
-    for repository in repository_ready:
-        if repository not in body["pickup"]["repositories"]:
-            raise ShiftError(f"Repository {repository} is outside the charter")
-        body["pickup"]["repositories"][repository] = scope["repositories"][repository]
-    for repository, reason in repository_blocks:
-        if repository not in body["pickup"]["repositories"]:
-            raise ShiftError(f"Repository {repository} is outside the charter")
-        body["pickup"]["repositories"][repository] = f"Runtime blocked: {reason}"
+    if config is not None or current["charter_revision"] != charter["revision"]:
+        scope = pickup_scope(api, charter, config, legacy_waits=legacy_waits)
+        repositories = dict(scope["repositories"])
+        # Native trust observations persist until the runtime explicitly confirms readiness.
+        for repository, reason in current["pickup"]["repositories"].items():
+            if reason and reason.startswith("Runtime blocked:"):
+                repositories[repository] = reason
+        for repository in repository_ready:
+            if repository not in repositories:
+                raise ShiftError(f"Repository {repository} has no reported runner readiness")
+            if repository in scope["repositories"]:
+                repositories[repository] = scope["repositories"][repository]
+            else:
+                del repositories[repository]
+        for repository, reason in repository_blocks:
+            if repository not in repositories:
+                raise ShiftError(f"Repository {repository} has no reported runner readiness")
+            repositories[repository] = f"Runtime blocked: {reason}"
+        body["pickup"] = {**scope, "repositories": repositories}
+    elif repository_ready or repository_blocks:
+        raise ShiftError("Runner configuration is required to report repository readiness")
     if compaction_count is not None:
         body["compaction_count"] = compaction_count
     if next_wake_seconds is None:
@@ -200,24 +243,20 @@ def _open_executions(api):
 
 
 def status(api, charter, captain_id=None, captain=None, *, open_work=None, flags=None, issue_scout=None):
-    """Flags, Captains and the charter's open items: what a wake reconciles."""
+    """Flags, Captains and registered open items: what a wake reconciles."""
     items, observation_warnings = _open_executions(api) if open_work is None else open_work
-    scope = set(charter["repositories"])
-    scoped = sorted((_summary(item) for item in items if item["repository_id"] in scope),
-                    key=lambda item: item["execution_id"])
+    summaries = sorted(map(_summary, items), key=lambda item: item["execution_id"])
     created_at = {item["id"]: item["created_at"] for item in items}
-    excluded = len(items) - len(scoped)
     capacity = api("/v1/dispatch/settings")
     result = {
         "issue_scout": api("/v1/issue-scout") if issue_scout is None else issue_scout,
         "flags": api("/v1/flags")["flags"] if flags is None else flags,
         "captains": api("/v1/captains?limit=100")["captains"],
-        "items": scoped,
-        "excluded_items": excluded,
+        "items": summaries,
         "pickup_candidates": [item["item_id"] for item in sorted(
-                                  scoped, key=lambda item: (("urgent", "normal", "low").index(item["priority"]),
-                                                            created_at[item["execution_id"]],
-                                                            item["execution_id"]))
+                                  summaries, key=lambda item: (("urgent", "normal", "low").index(item["priority"]),
+                                                               created_at[item["execution_id"]],
+                                                               item["execution_id"]))
                               if item["pickup"] and item["pickup"]["eligible"]
                               and (not captain_id or captain_id in item["pickup"]["captain_ids"])],
         "active_writers": capacity["active_writers"],
@@ -390,26 +429,31 @@ def launch(api, config, charter, captain_id, item_id, *, replaces=None,
         raise ShiftError("Independent final-head review projection requires --charter-revision")
     item = api(f"/v1/items/{_q(item_id)}")
     repository = item["repository_id"]
-    if repository not in charter["repositories"]:
-        raise ShiftError(f"Repository {repository} is outside the charter")
+    remote = _repositories(api).get(repository)
+    if remote is None:
+        raise ShiftError(f"Repository {repository} is not registered; the owner must register it first")
+    mapping = config["repositories"].get(repository)
+    reason = _mapping_block(config, repository, mapping)
+    if reason is not None:
+        raise ShiftError(reason)
     writer_authority = {
         "charter_revision": charter["revision"],
         "repository": repository,
         "independent_final_head_review": "required" if independent_final_head_review else "unspecified",
     }
     execution = item["execution"]
-    if replaces is None and execution["state"]["status"] == "queued":
-        decision = api(f"/v1/operator/items/{_q(item_id)}")["item"]["pickup"]
+    execution_status = execution["state"]["status"]
+    if replaces is None and execution_status in {"queued", "waiting_for_input"}:
+        observed = api(f"/v1/operator/items/{_q(item_id)}")["item"]
+        writer = observed["writer"]
+        if execution_status == "waiting_for_input" and not (writer and writer["state"] != "ended"):
+            raise ShiftError("Execution is waiting for input; reconcile the wait before reserving a writer")
+        decision = observed["pickup"]
         if decision and not decision["eligible"]:
             raise ShiftError(decision["reason"])
         if decision and captain_id not in decision["captain_ids"]:
-            raise ShiftError("This Captain's scope, repository readiness or a scoped dispatch pause excludes pickup")
-    mapping = config["repositories"].get(repository)
-    if not mapping:
-        raise ShiftError(f"Repository {repository} has no checkout mapping")
-    remote = _repositories(api).get(repository)
-    if remote is None:
-        raise ShiftError(f"Repository {repository} is not registered")
+            raise ShiftError("This runner is not eligible for pickup; use a Captain with a verified checkout, "
+                             "native trust and an unpaused dispatch scope")
     manager = WorkspaceManager(Path(mapping["checkout"]), remote, Path(config["worktrees"]))
     base = item.get("target_branch") or mapping["base_branch"]
     workspace = manager.prepare_from_origin(item_id, branch=base)
@@ -494,12 +538,13 @@ def next_wake(api, charter, captain, now=None, *, items=None, flags=None):
     first = WAKE_STEPS_SECONDS[0]
     elapsed = _since(captain["heartbeat_at"], now)
     heartbeat_at = datetime.fromisoformat(captain["heartbeat_at"])
-    scope = set(charter["repositories"])
     if items is None:
         items, warnings = _open_executions(api)
         for warning in warnings:
             logging.getLogger(__name__).warning("%s", warning)
-    items = [item for item in items if item["repository_id"] in scope]
+    mappings = captain["pickup"]["repositories"]
+    items = [item for item in items if item["repository_id"] in mappings
+             or (item["writer"] and item["writer"].get("captain_id") == captain["id"])]
     signals = []
     if flags is None:
         flags = api("/v1/flags")["flags"]
@@ -599,10 +644,13 @@ def wake(api, charter, captain_id, *, config):
     instructions = prompt("wake")
     current = api(f"/v1/captains/{_q(captain_id)}")
     open_work = _open_executions(api)
+    legacy_waits = [item for item in open_work[0] if item["status"] == "waiting_for_input"
+                    and (item["wait_reason"] or "").startswith(
+                        f"Repository {item['repository_id']} is outside every live Captain's charter scope")]
     flags = api("/v1/flags")["flags"]
     upcoming = next_wake(api, charter, current, items=open_work[0], flags=flags)
     result = heartbeat(api, charter, captain_id, wake=True, config=config, current=current,
-                       next_wake_seconds=upcoming["step_seconds"], include_launch=False)
+                       next_wake_seconds=upcoming["step_seconds"], include_launch=False, legacy_waits=legacy_waits)
     captain = result["captain"]
     result["next_wake"] = upcoming
     result["shift"] = shift_bounds(captain, charter, datetime.fromisoformat(captain["heartbeat_at"]))
@@ -618,14 +666,10 @@ def wake(api, charter, captain_id, *, config):
     latest_captain = api(f"/v1/captains/{_q(captain_id)}")
     stale_at = current.get("stale_at")
     crossed_stale_at = stale_at and datetime.fromisoformat(stale_at) <= datetime.fromisoformat(captain["heartbeat_at"])
-    # A heartbeat can park uncovered queued work even when its own pickup scope is unchanged.
-    scope = set(charter["repositories"])
-    may_have_parked_work = any(item["status"] == "queued" and item["repository_id"] not in scope
-                               for item in open_work[0])
     refresh_work = (latest_captain["state"] != "active" or current.get("pickup") != captain.get("pickup")
                     or captain.get("pickup") != latest_captain.get("pickup")
                     or current.get("live") != captain.get("live") or captain.get("live") != latest_captain.get("live")
-                    or crossed_stale_at or may_have_parked_work or scout_may_have_changed_work)
+                    or crossed_stale_at or legacy_waits or scout_may_have_changed_work)
     if refresh_work:
         open_work = _open_executions(api)
         flags = api("/v1/flags")["flags"]

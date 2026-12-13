@@ -60,9 +60,9 @@ gates decide when it ships. Every step is durable, visible and resumable.
 3. Writers implement, check, self-review and publish. A reconciler follows GitHub,
    flags actionable problems and supplies evidence for verified delivery.
 
-Ordinary authorized API and Scribe intake in a charter repository enters Captain pickup
-without listing every item in charter notes. Notes may order or constrain work; excluded
-items show a concrete pickup reason in Captain status and Scribe.
+Ordinary authorized API and Scribe intake uses the server repository registry for pickup.
+Captains still need a usable local checkout and native trust. Charter notes may order work;
+Captain status and Scribe show the actual prerequisite when a repository cannot be picked up.
 
 Phalanx is runtime-neutral: Codex, GitHub Copilot CLI or app, Claude Code, and other
 runtimes with visible sessions can follow the [direct-session contract](docs/direct-sessions.md).

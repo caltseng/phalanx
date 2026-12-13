@@ -78,8 +78,7 @@ A Captain is an agent chat in any runtime that can start visible sessions. It la
 
 The Captain's commands are `python -m phalanx shift ...`. They need `PHALANX_RUNNER_TOKEN` and a shift config, passed with `--config` (before or after the action) or set in `PHALANX_SHIFT_CONFIG`. Alternatively, the [per-user muster locator](configuration.md#direct-muster-discovery-and-status) derives `shift.json`, `charter.toml`, `reconciler.json` and `private.env` from an existing muster directory (`--home`, then `PHALANX_HOME`, then `~/.phalanx/muster.json`). With that layout, `shift status`, `reconcile` and `muster status` need no explicit config paths. Discovery/status never initialize or migrate state.
 
-Each Captain command reads repository registrations once and checks checkout readiness
-against current Git state.
+Captain start, heartbeat and launch check registered mappings against current Git state.
 
 Example shift config:
 
@@ -256,17 +255,13 @@ prompt below. `phx shift prompt context` gives the compaction checkpoint rule.
 ### Intake routing and charter lanes
 
 Intake defaults to `checked_in`; explicit ready-only and report targets are preserved.
-Owner-authenticated intake through `POST /v1/items` or Scribe's **+** enters Captain pickup
-when its repository is in the charter's `repositories`; no per-item charter edit is needed.
-Out-of-scope repositories remain excluded.
+Registered repositories enter normal owner pickup once a live runner is ready.
+Only delegated or other charter-scoped operations retain separate charter limits.
 
-Captain start/heartbeat publishes a small `pickup` snapshot: charter repository scope,
-verified checkout readiness and concrete runtime blockers. The API never reads local charter
-files or checkout paths. `shift status --captain ID` exposes `pickup_candidates`, ordered by
-urgent/normal/low priority and FIFO within each, plus each unbound queued item's `pickup`
-decision; `excluded_items` are never launch candidates. Scribe
-and operator API reads use the same decision and `wait_reason`. Normal dispatch uses
-`shift launch`, which checks that decision.
+Start and heartbeat publish runner readiness in `pickup.repositories`, separately from
+`charter_repositories`. `shift status --captain ID` lists urgent/normal/low FIFO
+`pickup_candidates`. Status, launch, Scribe and the operator API share the unbound
+execution's `pickup` decision and `wait_reason`.
 
 Lane order and mutual exclusion belong to the charter and the Captain's selection, not a
 server setting. The Captain records `held` actions for deliberately deferred runnable work as
@@ -279,8 +274,8 @@ immediately; `captain_idle_with_work` marks 60-minute dispatch overdue. Fill cap
 `queue_backlogged` budget; scope, uninitialized authority and repository/trust blockers use
 the 30-minute `pickup_blocked` flag with owner notification.
 
-Missing checkout mappings and origin mismatches become visible repository blockers rather
-than blocking the whole charter. Publish a natively observed repository-wide trust block with
+Resolve checkout blockers through [onboarding](install.md#onboard-a-repository-in-one-step).
+Report native trust blocks with
 `shift heartbeat --captain ID --repository-blocked REPOSITORY "owner approval needed: ..."`;
 ordinary heartbeats retain it until native verification clears it with
 `--repository-ready REPOSITORY`. Never grant trust on the owner's behalf.

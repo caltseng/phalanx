@@ -13,6 +13,7 @@ import (
 type pickupCaptain struct {
 	ID           string
 	Repositories map[string]*string
+	Initialized  bool
 	RawPickup    json.RawMessage
 	Runtime      string
 	Account      string
@@ -45,7 +46,7 @@ func pickupSnapshot(tx storage.Tx, now time.Time) (pickupContext, error) {
 		if row.State != "active" {
 			continue
 		}
-		scope, err := captainScope(row)
+		pickup, err := captainPickup(row)
 		if err != nil {
 			return result, err
 		}
@@ -53,8 +54,9 @@ func pickupSnapshot(tx storage.Tx, now time.Time) (pickupContext, error) {
 		if err != nil {
 			return result, err
 		}
-		result.Captains = append(result.Captains, pickupCaptain{ID: row.ID, Repositories: scope,
-			RawPickup: json.RawMessage(row.PickupJSON), Runtime: runtime, Account: account})
+		result.Captains = append(result.Captains, pickupCaptain{ID: row.ID, Repositories: pickup.Repositories,
+			Initialized: pickup.CharterRepositories != nil,
+			RawPickup:   json.RawMessage(row.PickupJSON), Runtime: runtime, Account: account})
 	}
 	holds, err := tx.ActiveCaptainHolds(timestamp(now.Add(-captainHoldDuration)))
 	if err != nil {
@@ -138,7 +140,7 @@ func pickupDecisionForState(row storage.QueueProjection, state State, now time.T
 	}
 	captains, unknown := []pickupCaptain{}, []string{}
 	for _, captain := range current.Captains {
-		if len(captain.Repositories) == 0 {
+		if !captain.Initialized && len(captain.Repositories) == 0 {
 			unknown = append(unknown, captain.ID)
 		} else {
 			captains = append(captains, captain)
@@ -158,12 +160,8 @@ func pickupDecisionForState(row storage.QueueProjection, state State, now time.T
 		}
 	}
 	if len(scoped) == 0 {
-		if len(unknown) > 0 {
-			return blockedPickup("uninitialized", "Repository has no reported pickup scope; Captain scope/readiness is uninitialized: "+strings.Join(unknown, ", "),
-				"An updated Captain heartbeat publishes the current charter and readiness"), nil
-		}
-		return blockedPickup("out_of_scope", "Repository "+row.RepositoryID+" is outside active Captain charter scope",
-			"The owner assigns a Captain whose charter includes this repository"), nil
+		return blockedPickup("repository_blocked", "Registered repository "+row.RepositoryID+" has no checkout mapping on a live Captain runner",
+			"Use `python -m phalanx onboard` on an eligible runner, then heartbeat its readiness"), nil
 	}
 	reasons, unpaused, paused := []string{}, []string{}, []string{}
 	for _, captain := range scoped {
@@ -177,7 +175,7 @@ func pickupDecisionForState(row storage.QueueProjection, state State, now time.T
 	}
 	if len(unpaused) == 0 && len(paused) == 0 {
 		return blockedPickup("repository_blocked", strings.Join(uniqueStrings(reasons), "; "),
-			"Resolve the checkout mapping or owner trust blocker; heartbeat readiness"), nil
+			"Use `python -m phalanx onboard` to repair checkout placement, or resolve native trust in the runtime; then heartbeat readiness"), nil
 	}
 	if len(unpaused) == 0 {
 		return blockedPickup("paused", strings.Join(uniqueStrings(paused), "; "),
