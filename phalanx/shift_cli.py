@@ -55,6 +55,9 @@ def configure_shift_parser(shift):
                       help="a reported session's full writer nonce, verified from its kickoff; repeat for each")
     beat.add_argument("--session-availability", nargs=2, action="append", metavar=("ID", "STATE"),
                       help="explicit native lookup result: present, missing or deleted; requires --session")
+    beat.add_argument("--session-alias", nargs=2, action="append", metavar=("ID", "ALIAS"),
+                      help="another ID the runtime's own session lookup resolved to the same session; "
+                           "never a title or quoted ID; requires --session")
     beat.add_argument("--no-sessions", action="store_true", help="report that no such session is visible")
     beat.add_argument("--handoff-note")
     beat.add_argument("--repository-blocked", nargs=2, action="append", metavar=("REPOSITORY", "REASON"),
@@ -157,7 +160,8 @@ def configure_shift_parser(shift):
 
 
 def _heartbeat_command(api, config, charter, args):
-    if args.no_sessions and (args.sessions or args.session_writer or args.session_availability):
+    if args.no_sessions and (args.sessions or args.session_writer or args.session_availability
+                             or args.session_alias):
         raise ShiftError("Pass --session or --no-sessions, not both")
     sessions = [] if args.no_sessions else args.sessions and [
         {"id": session_id, "name": name, "runtime": config["runtime"]} for session_id, name in args.sessions]
@@ -170,6 +174,10 @@ def _heartbeat_command(api, config, charter, args):
         if session_id not in by_id or availability not in ("present", "missing", "deleted"):
             raise ShiftError("--session-availability requires a matching --session and present, missing or deleted")
         by_id[session_id]["availability"] = availability
+    for session_id, alias in args.session_alias or []:
+        if session_id not in by_id or alias == session_id:
+            raise ShiftError("--session-alias requires a matching --session and a different alias")
+        by_id[session_id].setdefault("aliases", []).append(alias)
     return shift.heartbeat(api, charter, args.captain, wake=args.wake, state=args.state,
                      focus=args.focus, sessions=sessions, handoff_note=args.handoff_note,
                      compaction_count=args.compaction_count, config=config,

@@ -862,12 +862,14 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         beat = self.cli_json(*command, "--session", "s-task", "Fix recovery [phx]",
                              "--session", "s-2", "phx captain", "--compaction-count", "1",
                              "--session-writer", "s-task", "abcdef0123456789",
-                             "--session-availability", "s-task", "missing")["captain"]
+                             "--session-availability", "s-task", "missing",
+                             "--session-alias", "s-2", "chat-1")["captain"]
         sessions = beat["sessions"]
         self.assertEqual([(entry["id"], entry["name"]) for entry in sessions],
                          [("s-task", "Fix recovery [phx]"), ("s-2", "phx captain")])
         self.assertEqual(sessions[0]["writer_nonce"], "abcdef0123456789")
         self.assertEqual(sessions[0]["availability"], "missing")
+        self.assertEqual(sessions[1]["aliases"], ["chat-1"])
         self.assertEqual(self.cli_json(*command)["captain"]["sessions"], sessions)
         cleared = self.cli_json(*command, "--no-sessions")["captain"]
         self.assertEqual(cleared["sessions"], [])
@@ -879,7 +881,9 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         for arguments in (("--session-writer", "missing", "nonce"),
                           ("--no-sessions", "--session-writer", "s-task", "nonce"),
                           ("--session-availability", "missing", "deleted"),
-                          ("--session", "s-task", "Task", "--session-availability", "s-task", "unknown")):
+                          ("--session", "s-task", "Task", "--session-availability", "s-task", "unknown"),
+                          ("--session-alias", "missing", "chat-1"),
+                          ("--session", "s-task", "Task", "--session-alias", "s-task", "s-task")):
             with self.subTest(arguments=arguments):
                 result = self.shift_cli("heartbeat", "--captain", captain, *arguments)
                 self.assertNotEqual(result.returncode, 0)

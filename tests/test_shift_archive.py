@@ -626,6 +626,16 @@ class ShiftArchiveTest(ShiftRepositoryFixture, ServerFixture, unittest.TestCase)
         shift.launch(self.api, self.config, self.charter, captain, item["id"])
         self.assertFalse(self.check_archive(item["id"])["can_archive"])
 
+    def test_reported_alias_protects_a_live_captain_from_archival(self):
+        captain = shift.start(self.api, self.charter, "app-captain")["captain"]["id"]
+        shift.heartbeat(self.api, self.charter, captain, sessions=[
+            {"id": "native-captain", "name": "Captain chat", "aliases": ["app-captain"]}])
+        checked = shift_archive.archive_check(self.api, self.config, self.charter,
+                                              "native-captain", "keeper", no_worktree=True)
+        self.assertFalse(checked["can_archive"])
+        with self.assertRaisesRegex(ValueError, "HTTP 409"):
+            shift_archive.archive_result(self.api, "native-captain", "archived", "Looks orphaned", "keeper")
+
 
 if __name__ == "__main__":
     unittest.main()
