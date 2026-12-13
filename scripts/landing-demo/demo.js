@@ -143,7 +143,7 @@
       put("lint", { title: "Enable strict lint rules", repo: "acme/web", stage: "development", status: "queued", createdAt: at(2) });
       refresh();
       await sleep(1600);
-      say("A writer hits a real decision and asks instead of guessing.");
+      say("A writer hits a decision only the owner can make and asks.");
       question = { prompt: "Existing reports were written in local time. Should the migration convert old rows to UTC, or only new ones?",
         options: ["Convert all rows", "New rows only"], proposedDefault: "New rows only" };
       await step(() => advance("tz", "development", "waiting_for_input", "Writer asked the owner a question",

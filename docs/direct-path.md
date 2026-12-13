@@ -141,12 +141,13 @@ Writers invoke it from their item worktree, for example
 `& "C:\muster\envs\example\checks.ps1" npm run ci`. `checks.ps1` is Windows-only;
 macOS/Linux use a POSIX prefix such as `/srv/muster/envs/example/run npm run ci`.
 
-The **operator**, not a writer, provisions or refreshes the environment: run `npm ci` there
-from the intended revision's `package.json`/`package-lock.json`, install the required
-Playwright browsers into its `ms-playwright` directory, and write the lockfile's lowercase
-SHA-256 (LF-normalized, UTF-8 without BOM) to `lock.sha256`. A missing or changed worktree
-lockfile fails the check; the writer reports it with `phx work question` and the operator
-reprovisions. Keep paths and installed versions in the private runbook.
+The Captain or operator, never a writer, provisions and refreshes the environment: run
+`npm ci` there from the base branch's `package.json`/`package-lock.json`, install the
+required Playwright browsers into its `ms-playwright` directory, and write the lockfile's
+lowercase SHA-256 (LF-normalized, UTF-8 without BOM) to `lock.sha256`. A differing worktree
+lockfile fails the local check; that writer keeps working, relies on repository CI and tells
+the Captain, which refreshes the environment after the change lands on the base branch.
+Keep paths and installed versions in the private runbook.
 
 ### Captain and delegated intake
 
@@ -249,7 +250,7 @@ Captain pickup scope, liveness, or trust could have affected the queue. If
 follow the Captain workflow's fresh status read to catch independent changes.
 Wake no longer needs compatibility flags because it gets the Captain's status from the
 standard status API. When upgrading, replace saved wake commands with the recurring-wake
-prompt below. See [context checkpoints](captain-rollout.md) for compaction guidance.
+prompt below. `phx shift prompt context` gives the compaction checkpoint rule.
 
 ### Intake routing and charter lanes
 
@@ -299,8 +300,8 @@ stay `refused`, are escalated once and keep the durable `orphan_session` flag un
 archival; neither records nor flags change execution state. The
 [Captain workflow](../phalanx/prompts/captain.md#creator-owned-cleanup) owns the procedure,
 including cleanup-only wakes for ending Captains. A creator, including a keeper run, archives
-its Captain only after a clean handoff; staleness alone is insufficient, and a successor does
-not inherit creator-only authority.
+its Captain only after a clean handoff; staleness alone is insufficient. The current Captain may
+also archive verified-finished sessions of ended predecessors.
 
 ### Runtime capabilities
 

@@ -104,7 +104,7 @@ class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(replay["writer_authority"]["charter_revision"], changed["revision"])
         omitted = shift.launch(self.api, self.config, changed, captain, item["id"])
         self.assertEqual(omitted["writer_authority"]["independent_final_head_review"], "unspecified")
-        self.assertIn("is not a waiver", omitted["kickoff"])
+        self.assertIn("adds no review wait", omitted["kickoff"])
 
     def test_interrupted_registration_reply_replays_the_pending_reservation(self):
         captain = shift.start(self.api, self.charter, "chat-1", config=self.config)["captain"]["id"]

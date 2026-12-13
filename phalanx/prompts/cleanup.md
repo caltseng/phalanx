@@ -2,36 +2,39 @@
 
 ## Routine child notifications
 
-Treat idle/archived notices and repeated `orphan_session` flags as hints, not authority or current
-state. Coalesce only notices for the same native session and unchanged reported state, or an exact
-flag identity (kind/subject key/reason/recovery/`notify_owner`/source/`first_seen`); reconcile once per
-group against the latest complete native inventory and Phalanx status. Arrival order never overrides
-current evidence. If fresh status is unavailable, preserve uncertainty and do not archive. Do not
-repeat cleanup or owner escalation for an unchanged flag. Archived and refused records are terminal;
-retry a blocked archive only after its concrete
-preservation blocker changes. Never suppress a new child question, error, completion, writer-binding
-change or changed/new flag. A retired Captain forwards new actionable events with provenance to its
-registered successor/owner without resuming dispatch or coordination. Never archive solely to reduce
-context or token use.
+Idle or archived notices and repeated `orphan_session` flags are hints, not authority or
+current state. Group notices for the same native session and unchanged state, or for the same
+flag identity (kind, subject key, reason, recovery, `notify_owner`, source and `first_seen`),
+and reconcile each group once against the latest complete native inventory and Phalanx status;
+current evidence beats arrival order. Without fresh status, don't archive. Don't repeat cleanup
+or owner escalation for an unchanged flag. Archived and refused records are final; retry a
+blocked archive only after its preservation blocker changes. Never suppress a new child
+question, error, completion, writer-binding change or new or changed flag. A retired Captain
+forwards new actionable events with provenance to its successor or the owner without resuming
+coordination. Never archive just to reduce context or token use.
 
 ## Creator-owned cleanup
 
-Only the runtime creator may archive a session. Read your exact Captain record using
-`phx shift status --captain <id>` even after ending; recent lists age out. Eligible sessions must be
-natively ended/stopped, not merely idle/waiting/stale/trust-blocked: writers need `completed`,
-`failed` or `cancelled` executions, or ended abandoned/replaced bindings with confirmed native stop;
-Captains need `ended`, no `open_intents`, zero `cleanup_pending` and a registered successor or
-recorded charter stop. Stale alone is not a clean handoff. Preserve work before including all your
-ended/stopped helpers. Do not stop a still-running terminal writer merely to archive it.
+Archive finished Phalanx sessions without asking. You may archive sessions you created and,
+when the runtime allows it, finished sessions created by ended predecessor Captains. Read your
+exact record with `phx shift status --captain <id>` (even after ending; recent lists age out)
+and each predecessor's record for its `ended_writers`.
 
-1. Verify native creator, session state and workspace removal scope. Immediately run
+A session is finished only when natively ended or stopped, not merely idle, waiting, stale or
+trust-blocked. Writers need a `completed`, `failed` or `cancelled` execution, or an ended
+abandoned or replaced binding with a confirmed native stop. Captains need `ended`, no
+`open_intents`, zero `cleanup_pending` and a registered successor or recorded charter stop;
+staleness is not a clean handoff. Never treat a live writer or successor as a helper, and don't
+stop a still-running writer just to archive it.
+
+1. Verify the session's state and workspace scope, then immediately run
    `phx shift archive-check --session <ID> --by <your native session ID> --item <item>`.
-   For helpers/Captains substitute `--worktree <actual Git worktree>`, or `--no-worktree` only
-   after native inspection proves no Git worktree/persistent work. The check fetches the origin
-   branch and requires clean/pushed work. Never reset/delete/discard work to pass.
-   If `can_archive` is false, preserve the session/work; local-work failures retain `orphan_session`.
+   For helpers and Captains use `--worktree <actual Git worktree>`, or `--no-worktree` only after
+   native inspection proves there is no Git worktree or persistent work. The check fetches the
+   origin branch and requires clean, pushed work; never reset, delete or discard work to pass
+   it. If `can_archive` is false, keep the session; local-work failures keep `orphan_session`.
 2. If true, call the runtime archive-session tool once, then record
    `phx shift archive-result --session <ID> --by <your native session ID> --outcome archived --reason "<native confirmation>"`.
-   Refused/uncertain calls leave the session alone: record `--outcome refused` and exact reason,
-   notify the owner once; durable `orphan_session` remains. Never retry a refused archive in a loop;
-   later checks suppress it. Record archived later only after native proof of owner/creator archival.
+   If the call is refused or uncertain, leave the session, record `--outcome refused` with the
+   exact reason and notify the owner once; the `orphan_session` flag remains. Never retry a
+   refused archive in a loop. Record `archived` later only on native proof that someone archived it.
