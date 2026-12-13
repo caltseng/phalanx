@@ -41,6 +41,10 @@ class CharterTest(unittest.TestCase):
                 self.charter(text)
         self.assertEqual(self.charter(CHARTER.replace('["repo"]', '["repo", "other"]'))["repositories"],
                          ["repo", "other"])
+        without_scope = CHARTER.replace('repositories = ["repo"]\n', "")
+        self.assertEqual(self.charter(without_scope)["repositories"], [])
+        with self.assertRaisesRegex(ShiftError, "delegation repositories must be inside the charter"):
+            self.charter(without_scope + DELEGATION)
 
     def test_charter_rejects_unsupported_shift_settings(self):
         for field in ("max_writers", "max_building_writers", "max_wakes", "max_compactions", "unknown"):

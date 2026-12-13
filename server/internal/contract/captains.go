@@ -7,7 +7,8 @@ import (
 )
 
 type Pickup struct {
-	Repositories map[string]*string `json:"repositories"`
+	Repositories        map[string]*string `json:"repositories"`
+	CharterRepositories *[]string          `json:"charter_repositories,omitempty"`
 	// Runtime and Account identify the Captain's provider scope for scoped dispatch pauses.
 	Runtime *string `json:"runtime,omitempty"`
 	Account *string `json:"account,omitempty"`
@@ -146,7 +147,20 @@ func (v *validator) pickup(value any, prefix []any) Pickup {
 			*field.dest = &text
 		}
 	}
-	v.extras(ObjectKeys(value), []string{"repositories", "runtime", "account"}, prefix)
+	if input, exists := body["charter_repositories"]; exists {
+		at := location(prefix, "charter_repositories")
+		entries, ok := input.([]any)
+		if !ok {
+			v.issue("Input should be a valid list", at)
+		} else {
+			repositories := make([]string, 0, len(entries))
+			for index, entry := range entries {
+				repositories = append(repositories, v.text(entry, location(at, index), false, 0, 0, identifier))
+			}
+			result.CharterRepositories = &repositories
+		}
+	}
+	v.extras(ObjectKeys(value), []string{"repositories", "charter_repositories", "runtime", "account"}, prefix)
 	return result
 }
 

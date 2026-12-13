@@ -67,6 +67,7 @@ type Tx interface {
 	Draft(executionID, revision string) (string, error)
 	Timeline(executionID string) ([]TimelineEvent, error)
 	Inbox(limit int, afterTime, afterID string) ([]InboxEntry, error)
+	UncoveredWaits() ([]UncoveredWait, error)
 	UpdateExecution(id string, version int64, state, now string, readySince, retryAt *int64, retryCount int64) error
 	RecordHistory(id string, version int64, attemptID *string, event, details, state, now string) error
 	HistoryDetails(id string, version int64) (string, error)

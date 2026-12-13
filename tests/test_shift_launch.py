@@ -18,12 +18,12 @@ from shift_fixtures import CHARTER, ShiftFixture
 
 class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
     def test_captain_launches_a_replayable_writer_and_counts_wakes(self):
-        started = shift.start(self.api, self.charter, "chat-1")
+        started = shift.start(self.api, self.charter, "chat-1", config=self.config)
         captain = started["captain"]["id"]
-        self.assertEqual(shift.start(self.api, self.charter, "chat-1")["captain"]["id"], captain)
+        self.assertEqual(shift.start(self.api, self.charter, "chat-1", config=self.config)["captain"]["id"], captain)
         self.assertEqual(started["captain"]["charter_revision"], self.charter["revision"])
         item = self.item()
-        self.item("other")
+        other = self.item("other")
 
         with mock.patch("phalanx.workspaces.git", wraps=workspaces.git) as calls:
             launched = shift.launch(self.api, self.config, self.charter, captain, item["id"])
@@ -59,9 +59,9 @@ class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
         self.api(route, body={"captain_id": captain, "writer_id": fresh["id"], "session_id": "s-1"}, method="PATCH")
 
         status = shift.status(self.api, self.charter)
-        self.assertEqual([entry["item_id"] for entry in status["items"]], [item["id"]])
-        self.assertEqual(status["items"][0]["writer"]["session_id"], "s-1")
-        self.assertEqual(status["excluded_items"], 1)
+        by_id = {entry["item_id"]: entry for entry in status["items"]}
+        self.assertEqual(by_id[item["id"]]["writer"]["session_id"], "s-1")
+        self.assertEqual(by_id[other["id"]]["pickup"]["code"], "repository_blocked")
 
         beat = shift.heartbeat(self.api, self.charter, captain, wake=True, focus=[item["id"]],
                                sessions=[{"id": "s-1", "name": launched["session_name"]}])
@@ -107,7 +107,7 @@ class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
         self.assertIn("is not a waiver", omitted["kickoff"])
 
     def test_interrupted_registration_reply_replays_the_pending_reservation(self):
-        captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
+        captain = shift.start(self.api, self.charter, "chat-1", config=self.config)["captain"]["id"]
         item = self.item()
         committed = []
 
@@ -140,7 +140,7 @@ class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
 
     def test_native_creation_before_confirmation_recovers_the_same_full_nonce_at_capacity(self):
         self.request("/v1/dispatch/settings", OWNER, {"max_writers": 1, "max_building_writers": 1}, method="PUT")
-        captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
+        captain = shift.start(self.api, self.charter, "chat-1", config=self.config)["captain"]["id"]
         item = self.item()
         held = self.item()
         reason = f"Owner requires ordered delivery behind {item['id']}"
@@ -204,8 +204,8 @@ class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
 
     def test_writer_cap_counts_intents_and_confirmed_writers_across_captains(self):
         self.request("/v1/dispatch/settings", OWNER, {"max_writers": 1, "max_building_writers": 1}, method="PUT")
-        captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
-        other = shift.start(self.api, self.charter, "chat-2")["captain"]["id"]
+        captain = shift.start(self.api, self.charter, "chat-1", config=self.config)["captain"]["id"]
+        other = shift.start(self.api, self.charter, "chat-2", config=self.config)["captain"]["id"]
         item, queued = self.item(), self.item()
         launched = shift.launch(self.api, self.config, self.charter, captain, item["id"])
         writer = launched["writer"]
@@ -230,7 +230,7 @@ class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
 
     def test_replacement_at_writer_cap_releases_only_the_replaced_writer(self):
         self.request("/v1/dispatch/settings", OWNER, {"max_writers": 1, "max_building_writers": 1}, method="PUT")
-        captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
+        captain = shift.start(self.api, self.charter, "chat-1", config=self.config)["captain"]["id"]
         item = self.item()
         launched = shift.launch(self.api, self.config, self.charter, captain, item["id"])
         replacement = shift.launch(self.api, self.config, self.charter, captain, item["id"],
@@ -245,7 +245,7 @@ class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
 
     def test_unmapped_replacement_preserves_writer_and_capacity(self):
         self.request("/v1/dispatch/settings", OWNER, {"max_writers": 1, "max_building_writers": 1}, method="PUT")
-        captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
+        captain = shift.start(self.api, self.charter, "chat-1", config=self.config)["captain"]["id"]
         item = self.item()
         launched = shift.launch(self.api, self.config, self.charter, captain, item["id"])
         route = f"/v1/items/{item['id']}/executions/{launched['execution_id']}/writer"
@@ -280,7 +280,7 @@ class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
 
     def test_completed_writer_releases_a_place(self):
         self.request("/v1/dispatch/settings", OWNER, {"max_writers": 1, "max_building_writers": 1}, method="PUT")
-        captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
+        captain = shift.start(self.api, self.charter, "chat-1", config=self.config)["captain"]["id"]
         launched = shift.launch(self.api, self.config, self.charter, captain, self.item()["id"])
         base_url, token = credential(Path(launched["worktree"]))
         binding = APIClient(base_url, token).call("/v1/writer")
@@ -297,7 +297,7 @@ class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
         shift.launch(self.api, self.config, self.charter, captain, self.item()["id"])
 
     def test_launch_provisions_a_lockfile_before_registration_and_retries_failure(self):
-        captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
+        captain = shift.start(self.api, self.charter, "chat-1", config=self.config)["captain"]["id"]
         item = self.item()
         mapping = self.config["repositories"]["repo"]
         checkout = Path(mapping["checkout"])
@@ -339,14 +339,14 @@ class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
             self.assertEqual(npm.run.call_count, 2)
 
     def test_launch_without_node_lockfile_does_not_look_up_npm(self):
-        captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
+        captain = shift.start(self.api, self.charter, "chat-1", config=self.config)["captain"]["id"]
         item = self.item()
         with mock.patch("phalanx.shift._npm_command") as command:
             shift.launch(self.api, self.config, self.charter, captain, item["id"])
             command.assert_not_called()
 
     def test_launch_kickoff_names_the_repository_checks_environment_or_its_absence(self):
-        captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
+        captain = shift.start(self.api, self.charter, "chat-1", config=self.config)["captain"]["id"]
         item = self.item()
         mapping = self.config["repositories"]["repo"]
         for environment in (None, r'& "C:\checks env\Scripts\python.exe"', "uv run --no-sync python"):
@@ -366,8 +366,8 @@ class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
         self.assertIn("`Spearheaded by [Phalanx](https://example.com/fork)`", prompt)
 
     def test_refused_launch_leaves_the_live_credential_untouched(self):
-        first = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
-        second = shift.start(self.api, self.charter, "chat-2")["captain"]["id"]
+        first = shift.start(self.api, self.charter, "chat-1", config=self.config)["captain"]["id"]
+        second = shift.start(self.api, self.charter, "chat-2", config=self.config)["captain"]["id"]
         item = self.item()
         launched = shift.launch(self.api, self.config, self.charter, first, item["id"])
         worktree = Path(launched["worktree"])
@@ -384,8 +384,8 @@ class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(live.read_bytes(), before)
 
     def test_concurrent_captain_launch_cannot_displace_the_registered_credential(self):
-        first = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
-        second = shift.start(self.api, self.charter, "chat-2")["captain"]["id"]
+        first = shift.start(self.api, self.charter, "chat-1", config=self.config)["captain"]["id"]
+        second = shift.start(self.api, self.charter, "chat-2", config=self.config)["captain"]["id"]
         item = self.item()
         outcome = {}
 
@@ -415,8 +415,8 @@ class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(APIClient(base_url, token).call("/v1/writer")["writer"]["id"], launched["writer"]["id"])
 
     def test_refused_rival_launch_preserves_a_lost_reply_replay(self):
-        first = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
-        second = shift.start(self.api, self.charter, "chat-2")["captain"]["id"]
+        first = shift.start(self.api, self.charter, "chat-1", config=self.config)["captain"]["id"]
+        second = shift.start(self.api, self.charter, "chat-2", config=self.config)["captain"]["id"]
         item = self.item()
 
         def lost_reply(path, **options):

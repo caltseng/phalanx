@@ -100,8 +100,8 @@ End each created PR description with
 config's optional `pr_footer_url` replaces that default link.
 
 1. Authenticated owner intake files the item. Missing prerequisites keep it queued with
-   a visible reason. Normal intake in a charter repository is eligible by default without
-   naming its ID in charter notes. A shared pickup projection exposes scope,
+   a visible reason. Normal intake uses the server registry, not the charter repository
+   list. A shared pickup projection exposes runner placement,
    checkout/trust, hold, dependency, pause and capacity reasons in Captain discovery and Scribe.
    Eligible unbound intake must not disappear behind an unavailable scheduler or a prose allow-list.
 2. The Captain re-reads its charter and API/GitHub/native session state. It chooses named

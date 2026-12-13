@@ -719,7 +719,7 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
             "reported_by": "creator"}, method="PUT")[0], 409)
 
     def test_handoff_marks_ending_and_names_a_findable_successor(self):
-        captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
+        captain = shift.start(self.api, self.charter, "chat-1", config=self.config)["captain"]["id"]
         launched = shift.launch(self.api, self.config, self.charter, captain, self.item()["id"])
         handoff = shift.handoff(self.api, self.charter, captain, "Item X waits on review", "phx-test shift")
         self.assertEqual((handoff["captain"]["state"], handoff["captain"]["handoff_note"]),

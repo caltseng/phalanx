@@ -109,7 +109,7 @@ stateDiagram-v2
     running --> waiting_for_input: Question
     running --> waiting_for_external: External result or finalization
     running --> completed: Output verified
-    waiting_for_input --> queued: Reply
+    waiting_for_input --> queued: Reply or verified recovery of legacy coverage wait
     waiting_for_external --> queued: GitHub observation requires self-review
     waiting_for_external --> waiting_for_input: Owner action
     waiting_for_external --> completed: Output verified
@@ -130,7 +130,7 @@ stateDiagram-v2
 | Provider exhaustion | Only a stopped-session Captain withdrawal carrying a verbatim provider quota/rate-limit signal qualifies. Atomically requeue the open attempt at its stage without counting a retry, record the signal and checkpoint, pause only that runtime/account until the reported reset, and end the writer so an unpaused Captain registers the next one. See [provider exhaustion](docs/work-items.md#report-provider-exhaustion). |
 | Prerequisite satisfied | Re-evaluate durable milestones in bounded batches and at claim time. Unrelated items remain runnable. Failed/cancelled upstream work never qualifies through its disposition report. |
 | Human judgment | Save question/options/default/handoff and notify. A bound writer in attempt-free `delivery`/`waiting_for_external` may submit versioned `needs_input` through the same result route without an attempt, transitioning to `waiting_for_input` and Needs-you without changing allocations. Refuse stale versions, stops/finalization, other stages/outcomes and open attempts; do not renew an already-open question. Captain replies record `answered_by: captain`; owner is the default. Reply queues the same stage, retaining its writer and context; `work next` opens the fresh attempt. |
-| Uncovered repository | When live active Captains exist, all with charter scopes, and none covers the repository, intake and each Captain heartbeat move queued work there to `waiting_for_input` with an owner question (extend a charter or cancel). Captain-held work is skipped. Reply requeues; work still uncovered is asked again on the next wake. |
+| Repository pickup | A registered repository without an eligible runner stays queued with a checkout, placement or trust reason. An active Captain heartbeat reporting ready for the repository requeues a legacy `uncovered` coverage wait only if it is still the current transition and no writer or attempt is active. This records `coverage_recovered` without an owner reply or reservation. |
 | External wait | Store the delivery or finalization reason and resume trigger. Reconciler observations advance delivery without another attempt; report finalization retries independently. |
 | Interrupted writer | No timed expiry. Verify native state, exact session and preserved local work. Discover uncertain launch by nonce before launching. Replacement must name the current writer and attest it stopped; atomically transfer allocations/pending requests and revoke the old credential. |
 | Repeated lack of progress | Bound retries/repeated findings and ask for a decision with prior attempts and next action. Silence and stale-progress flags alone do not authorize replacing a writer. |

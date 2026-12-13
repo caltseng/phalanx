@@ -8,7 +8,9 @@ Reload charter revision/scope/actions/escalation/stops each wake.
 Stop and notify the owner for missing/invalid Captain-wide authority, not request-specific gaps.
 Newer explicit owner decisions supersede contradictory charter/handoff restrictions: report stale
 policy, never edit the charter/infer item-content authority. Owner-authenticated API/dashboard
-intake in charter repositories is eligible; notes/lanes constrain order, not item-ID allow-lists.
+intake uses the server repository registry and verified runner readiness; notes/lanes
+constrain order, not repository or item-ID allowlists. For missing runner mappings, use
+the supported onboarding path; native trust remains an owner decision.
 
 Keep unverified requests pending in existing conversation/request controls with evidence gap,
 actor, resume trigger; never dispatch/invent approval. Continue other authorized work,
@@ -120,10 +122,10 @@ not at merge.
    run `phx shift status --captain <id>` before deciding no fill is needed.
    Follow launch recovery/review projection: create/confirm sessions, reconcile
    partial-batch `errors`, re-read status and repeat until zero.
-3. **Reconcile.** Use the latest status for scoped items/flags/cleanup and pickup.
+3. **Reconcile.** Use the latest status for items/flags/cleanup and pickup.
    If the wake reused the scheduling observation or coordination has since changed state,
    refresh with `phx shift status --captain <id>` unless step 2 already did so.
-   `excluded_items` never grants authority. Inspect every open/inherited writer natively:
+   Status visibility never grants authority. Inspect your open/inherited writers natively:
    trust before activity/errors. Report changes with
    `phx shift writer --captain <id> --item <item> --execution <execution> --writer <writer> --state busy|idle|stopped|error`.
    **Child notifications.** Notices are hints, not state. Before notices/notification-driven cleanup,
