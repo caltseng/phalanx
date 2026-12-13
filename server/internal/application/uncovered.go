@@ -4,13 +4,7 @@ import "github.com/caltseng/phalanx/server/internal/storage"
 
 // Requeue only the server's obsolete coverage questions, never a writer or owner decision.
 func (a *App) recoverUncovered(tx storage.Tx, captainID string, readiness map[string]*string, verifiedTargets []string) error {
-	ready := map[string]bool{}
-	for repositoryID, reason := range readiness {
-		if reason == nil {
-			ready[repositoryID] = true
-		}
-	}
-	if len(ready) == 0 {
+	if len(verifiedTargets) == 0 {
 		return nil
 	}
 	verified := map[string]bool{}
@@ -22,7 +16,8 @@ func (a *App) recoverUncovered(tx storage.Tx, captainID string, readiness map[st
 		return err
 	}
 	for _, wait := range waits {
-		if !ready[wait.RepositoryID] || (present(wait.TargetBranch) && !verified[wait.ExecutionID]) {
+		reason, reported := readiness[wait.RepositoryID]
+		if !reported || reason != nil || !verified[wait.ExecutionID] {
 			continue
 		}
 		row, err := tx.CurrentExecution(wait.ItemID)

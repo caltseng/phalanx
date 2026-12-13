@@ -209,6 +209,12 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(queued["state"]["stage"], legacy["execution"]["state"]["stage"])
         checkout = Path(self.config["repositories"]["repo"]["checkout"])
         git(checkout, "push", "origin", "HEAD:refs/heads/legacy-target")
+        git(self.source, "update-ref", "-d", "refs/heads/legacy-target")
+        git(checkout, "show-ref", "--verify", "refs/remotes/origin/legacy-target")
+        with self.assertLogs("phalanx.shift", level="WARNING"):
+            shift.wake(self.api, charter, captain, config=self.config)
+        self.assertEqual({entry["item_id"] for entry in owner("/v1/owner/inbox")}, {genuine["id"], explicit["id"]})
+        git(checkout, "push", "origin", "HEAD:refs/heads/legacy-target")
         shift.wake(self.api, charter, captain, config=self.config)
         self.assertEqual([entry["item_id"] for entry in owner("/v1/owner/inbox")], [genuine["id"]])
 

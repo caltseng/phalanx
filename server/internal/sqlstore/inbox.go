@@ -8,9 +8,8 @@ import (
 )
 
 func (tx *Tx) UncoveredWaits() ([]storage.UncoveredWait, error) {
-	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT r.id,e.item_id,e.id,e.version,`+tx.json("i.request_json", "target_branch")+` FROM executions e
+	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT r.id,e.item_id,e.id,e.version FROM executions e
 		JOIN transition_history h ON h.execution_id=e.id AND h.version=e.version
-		JOIN work_items i ON i.id=e.item_id
 		JOIN repositories r ON r.id=e.queue_repository
 		WHERE e.status=`+tx.text("waiting_for_input")+` AND h.event=`+tx.text("uncovered")+`
 		AND h.attempt_id IS NULL ORDER BY e.updated_at,e.id`)
@@ -21,7 +20,7 @@ func (tx *Tx) UncoveredWaits() ([]storage.UncoveredWait, error) {
 	waits := []storage.UncoveredWait{}
 	for rows.Next() {
 		var wait storage.UncoveredWait
-		if err := rows.Scan(&wait.RepositoryID, &wait.ItemID, &wait.ExecutionID, &wait.Version, &wait.TargetBranch); err != nil {
+		if err := rows.Scan(&wait.RepositoryID, &wait.ItemID, &wait.ExecutionID, &wait.Version); err != nil {
 			return nil, err
 		}
 		waits = append(waits, wait)

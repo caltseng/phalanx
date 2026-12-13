@@ -102,10 +102,9 @@ def pickup_scope(api, charter, config=None, *, legacy_waits=()):
     verified_targets = []
     if config is not None:
         registered = _repositories(api)
-        explicit_targets = {}
+        recovery_targets = {}
         for item in legacy_waits:
-            if item.get("target_branch"):
-                explicit_targets.setdefault(item["repository_id"], []).append(item)
+            recovery_targets.setdefault(item["repository_id"], []).append(item)
         for repository, mapping in config["repositories"].items():
             if repository not in registered:
                 continue
@@ -119,12 +118,17 @@ def pickup_scope(api, charter, config=None, *, legacy_waits=()):
                 except WorkspaceError as error:
                     reason = f"Checkout blocked: {repository} on origin/{base}: {error}"
                 if reason is None:
-                    verified = {base: True}
-                    for item in explicit_targets.get(repository, []):
-                        target = item["target_branch"]
+                    verified = {}
+                    for item in recovery_targets.get(repository, []):
+                        target = item.get("target_branch") or base
                         if target not in verified:
                             try:
-                                manager.resolve_origin_base(target)
+                                if target != base:
+                                    manager.resolve_origin_base(target)
+                                ref = f"refs/heads/{target}"
+                                refs = git(manager.checkout, "ls-remote", "--exit-code", "--refs", "origin", ref)
+                                if not any(line.partition("\t")[2] == ref for line in refs.splitlines()):
+                                    raise WorkspaceError(f"{ref} is not available on origin")
                             except WorkspaceError as error:
                                 verified[target] = False
                                 logging.getLogger(__name__).warning(
