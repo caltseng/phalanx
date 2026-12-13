@@ -394,6 +394,7 @@ class StatusObservationTest(unittest.TestCase):
 
     def test_standalone_wake_schedule_surfaces_a_repeated_cursor(self):
         captain = {"id": "captain", "state": "active",
+                   "pickup": {"repositories": {}},
                    "heartbeat_at": WakeBackoffTest.NOW.isoformat(), "created_at": WakeBackoffTest.NOW.isoformat()}
 
         def api(route):
