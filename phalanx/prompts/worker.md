@@ -167,13 +167,17 @@ blocks a stage; retry on the next pass.
 - `publication`: push to `origin` and $publication
   Never reuse a previous execution's merged PR or create a second open PR. Follow repository
   rules; end the description with `Spearheaded by [Phalanx]($pr_footer_url)`.
-  Submit `{"outcome": "succeeded", "pr_url": "https://github.com/<owner>/<repo>/pull/<number>"}`.
+  For each GitHub issue in `context_links` that the PR fully resolves, add
+  `Fixes <owner>/<repo>#<number>` to the description so the merge closes it; use `Refs` for
+  partial work. Submit `{"outcome": "succeeded", "pr_url": "https://github.com/<owner>/<repo>/pull/<number>"}`.
 - `delivery`: inspect status and GitHub at least every 30 minutes; act on flags under Merge
   decision. Fix a ready PR on the same branch and writer without an attempt or result. If
   queued, resume the loop. Draft delivery verifies the reviewed candidate and base without
   ready-only CI; necessary pushes queue self-review, then resubmit the PR URL. When a reply
   queues delivery, act on `last_reply` (for a closed primary PR, reopen it, restoring its
   branch if needed), then submit `{"outcome": "succeeded"}` to return to observation.
+  After a verified target merge, check each issue marked `Fixes`; if one is still open (for
+  example, `$base` isn't the default branch), close it with a comment linking the merged PR.
 - Technical failure: `{"outcome": "failed", "failure_reason": "<reason>"}`. Outages alone are
   not failed stages. For an unknown stage, ask.
 
