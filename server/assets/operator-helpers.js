@@ -47,7 +47,28 @@
   const scoutLocalTime = new Intl.DateTimeFormat(undefined, {
     dateStyle: "medium", timeStyle: "long"
   });
-  const scoutRelativeTime = new Intl.RelativeTimeFormat(undefined, { numeric: "always" });
+  const relativeTime = new Intl.RelativeTimeFormat(undefined, { numeric: "always" });
+  const SECOND = 1000, MINUTE = 60 * SECOND, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
+
+  function duration(delta) {
+    const elapsed = Math.max(0, Math.round(delta / SECOND)) * SECOND;
+    if (elapsed < MINUTE) return elapsed / SECOND + "s";
+    const minutes = Math.floor(elapsed / MINUTE);
+    if (elapsed < HOUR) return minutes + "m";
+    const hours = Math.floor(elapsed / HOUR);
+    if (hours < 10 && minutes % 60) return hours + "h " + (minutes % 60) + "m";
+    if (elapsed < 2 * DAY) return hours + "h";
+    return Math.floor(elapsed / DAY) + "d";
+  }
+
+  function relativeAge(delta, style = "scheduled") {
+    if (style === "compact") return duration(-delta) + " ago";
+    const elapsed = style === "elapsed";
+    const distance = elapsed ? -delta : Math.abs(delta);
+    const [unit, divisor] = distance < MINUTE ? ["second", SECOND] : distance < HOUR ? ["minute", MINUTE]
+      : distance < DAY ? ["hour", HOUR] : ["day", DAY];
+    return relativeTime.format(elapsed ? -Math.round(distance / divisor) : Math.round(delta / divisor), unit);
+  }
 
   function scoutTiming(scout, now = Date.now()) {
     const settings = scout.settings;
@@ -62,11 +83,7 @@
       const time = Date.parse(value);
       if (!Number.isFinite(time)) return null;
       const delta = time - now;
-      const unit = Math.abs(delta) < 60000 ? "second" : Math.abs(delta) < 3600000 ? "minute"
-        : Math.abs(delta) < 86400000 ? "hour" : "day";
-      const divisor = { second: 1000, minute: 60000, hour: 3600000, day: 86400000 }[unit];
-      return { due: delta <= 0, text: scoutLocalTime.format(time) + " (" +
-        scoutRelativeTime.format(Math.round(delta / divisor), unit) + ")" };
+      return { due: delta <= 0, text: scoutLocalTime.format(time) + " (" + relativeAge(delta) + ")" };
     };
     if (pending && scout.state === "running") {
       return "Scan in progress. Pages advance on Captain wakes. " + next;
@@ -104,7 +121,7 @@
   }
 
   // Provider-reported quota per Captain scope with its observation age; never an estimate.
-  function quotaSummary(settings) {
+  function quotaRows(settings) {
     const threshold = Number.isSafeInteger(settings.quota_pause_percent) && settings.quota_pause_percent > 0
       ? "Quota pause at " + settings.quota_pause_percent + "% remaining" : "Quota pause off";
     const rows = (settings.quotas || []).map(entry => {
@@ -114,15 +131,15 @@
       const detail = snapshot.status === "observed" ? buckets.join(", ")
         : "no supported quota source (" + (snapshot.reason || "unavailable") + ")";
       const seconds = entry.age_seconds;
-      const unit = !Number.isFinite(seconds) ? null : seconds < 60 ? "second" : seconds < 3600 ? "minute"
-        : seconds < 86400 ? "hour" : "day";
-      const age = unit ? "observed " + scoutRelativeTime.format(
-        -Math.round(seconds / { second: 1, minute: 60, hour: 3600, day: 86400 }[unit]), unit) : "observation age unknown";
+      const age = Number.isFinite(seconds) ? "observed " + relativeAge(-seconds * SECOND, "elapsed")
+        : "observation age unknown";
       return entry.runtime + (entry.account ? " (" + entry.account + ")" : "") + ": " + detail + "; " + age +
         (entry.stale ? ", stale" : "") + (entry.applied_pause ? "; quota pause applied" : "");
     });
-    return [threshold, ...(rows.length ? rows : ["No provider quota reported"])].join(" | ");
+    return [threshold, ...(rows.length ? rows : ["No provider quota reported"])];
   }
 
-  window.PhalanxOperatorHelpers = { h, svg, safeUrl, readSignal, copyText, scoutTiming, quotaSummary, endpoint, readOnly };
+  window.PhalanxOperatorHelpers = {
+    h, svg, safeUrl, readSignal, copyText, duration, relativeAge, scoutTiming, quotaRows, endpoint, readOnly
+  };
 })();

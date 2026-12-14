@@ -1,11 +1,14 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/caltseng/phalanx/server/internal/storage"
 	"github.com/caltseng/phalanx/server/internal/testdb"
 )
 
@@ -57,6 +60,57 @@ func (r mcpReply) text() string {
 		return ""
 	}
 	return r.Result.Content[0].Text
+}
+
+type countingMCPStore struct {
+	storage.Store
+	storage.Tx
+	reads, writerLookups int
+	writerErr            error
+}
+
+func (s *countingMCPStore) Read(_ context.Context, read func(storage.Tx) error) error {
+	s.reads++
+	return read(s)
+}
+
+func (s *countingMCPStore) Writer(string) (storage.Writer, error) {
+	s.writerLookups++
+	return storage.Writer{ID: "writer", ItemID: "item"}, s.writerErr
+}
+
+func (*countingMCPStore) Repositories() ([]storage.Repository, error) {
+	return []storage.Repository{}, nil
+}
+
+func TestMCPToolWriterLookupPrecedence(t *testing.T) {
+	for _, tc := range []struct {
+		name                        string
+		writerErr                   error
+		status, reads, googleChecks int
+		body                        string
+	}{
+		{"verified intake", storage.ErrNotFound, 200, 2, 1,
+			`{"id":7,"jsonrpc":"2.0","result":{"content":[{"text":"[]","type":"text"}],"isError":false}}`},
+		{"active writer", nil, 403, 1, 0, `{"detail":"This writer token is scoped to another item"}`},
+		{"lookup failed", errors.New("store unavailable"), 500, 1, 0, "Internal Server Error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newIntakeFixture(t)
+			store := &countingMCPStore{writerErr: tc.writerErr}
+			f.handler.App.Store = store
+			response, _ := f.mcp("ya29.synthetic-access-token", "tools/call", map[string]any{"name": "listRepositories"})
+			if response.Code != tc.status || response.Body.String() != tc.body {
+				t.Errorf("response = %d %q, want %d %q", response.Code, response.Body, tc.status, tc.body)
+			}
+			if store.writerLookups != 1 || store.reads != tc.reads {
+				t.Errorf("got %d writer lookups in %d reads, want 1 in %d", store.writerLookups, store.reads, tc.reads)
+			}
+			if calls := f.verifications(); calls != tc.googleChecks {
+				t.Errorf("Google verification calls = %d, want %d", calls, tc.googleChecks)
+			}
+		})
+	}
 }
 
 // The five MCP tools file, read and answer work through the intake routes as the token's email.

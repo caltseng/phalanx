@@ -273,7 +273,7 @@ func TestGoogleViewerSessionIsBoardReadOnly(t *testing.T) {
 		request.Header.Set("Sec-Fetch-Site", "same-origin")
 		q := requestState{route: target}
 		response := httptest.NewRecorder()
-		allowed := f.handler.authorize(response, request, &q)
+		allowed := f.handler.authorize(response, request, &q, false)
 		return allowed, q.role
 	}
 	id := strings.Repeat("a", 32)
@@ -433,7 +433,7 @@ func TestGoogleSessionAcceptsConfiguredPublicOriginBehindProxy(t *testing.T) {
 		"https://evil.example": false, "http://evil.example": false, "https://phalanx.example:8443": false} {
 		q := requestState{route: target}
 		response := httptest.NewRecorder()
-		if got := f.handler.authorize(response, proxied(cancel, origin), &q); got != allowed || !q.session {
+		if got := f.handler.authorize(response, proxied(cancel, origin), &q, false); got != allowed || !q.session {
 			t.Errorf("session write from %q: authorized %v session %v (%d %s)", origin, got, q.session, response.Code, response.Body)
 		}
 		response = httptest.NewRecorder()
