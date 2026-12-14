@@ -13,7 +13,8 @@
     id: "wait", itemId: "item-wait", title: "<img src=x> Choose deployment target",
     goal: "<img src=x> Choose deployment target.\nTwo targets match.", repo: "example/service",
     stage: "development", status: "waiting_for_input", lastAdvancedAt: hourAgo, createdAt: hourAgo,
-    waitReason: "Two targets match the work request.", primaryPrUrl: "javascript:alert(1)"
+    waitReason: "Two targets match the work request.", primaryPrUrl: "javascript:alert(1)",
+    writer: { state: "idle", runtime: "codex", captainId: "cap-2", sessionLink: sessionLink(codexUrl) }
   };
   const running = {
     id: "run", itemId: "item-run", title: "Update telemetry", goal: "Update telemetry", target: "checked_in",
@@ -41,7 +42,7 @@
   };
   const external = { ...queued, id: "external", title: "Await CI", status: "waiting_for_external" };
   const resumed = { ...queued, id: "resumed", title: "Resumed work",
-    writer: { state: "ended", runtime: "codex", sessionId: nativeId, sessionLink: sessionLink(codexUrl) } };
+    writer: { state: "ended", runtime: "codex", captainId: "cap-ended", sessionId: nativeId, sessionLink: sessionLink(codexUrl) } };
   const failure = {
     id: "fail", title: "Audit build", repo: "example/service", stage: "report_drafting",
     status: "failed", outcome: "failed", target: "checked_in", closedAt: now, createdAt: hourAgo,
@@ -87,11 +88,13 @@
   ];
   const captains = [
     { id: "cap-ended", state: "ended", live: false, stale: false, heartbeatAt: hourAgo, compactionCount: 2 },
-    { id: "cap-stale", sessionRef: codexUrl, sessionLink: sessionLink(codexUrl),
+    { id: "cap-stale", sessionRef: codexUrl, sessionLink: sessionLink(codexUrl), runtime: "codex", machineName: "laptop",
       state: "active", live: false, stale: true, heartbeatAt: hourAgo },
     { id: "cap-1", sessionRef: copilotUrl, state: "active", live: true, stale: false, heartbeatAt: now,
-      sessionLink: sessionLink(copilotUrl),
-      wakeCount: 3, compactionCount: 0, charterRevision: "abcdef1234", focus: ["item-run"] }
+      sessionLink: sessionLink(copilotUrl), runtime: "copilot-app", machineName: "workstation",
+      wakeCount: 3, compactionCount: 0, charterRevision: "abcdef1234", focus: ["item-run"] },
+    { id: "cap-2", state: "active", live: true, heartbeatAt: now, sessionLink: sessionLink(codexUrl),
+      runtime: "codex", machineName: "workstation" }
   ];
   let offline = false;
   let pending;
@@ -102,7 +105,9 @@
   const usageSummary = { tokens: usageTokens, field_sessions: { input: 1, output: 1, cache_read: 0,
     cache_write: 0, reasoning: 0, total: 0 }, covered_sessions: 1, bound_sessions: 2, status: "partial" };
   const usageFixture = {
-    execution: usageSummary, item: usageSummary,
+    execution: { ...usageSummary, status: "observed", bound_sessions: 1,
+      credits: { amount: "2.3", unit: "Codex credits", basis: "estimated", source: "thread estimate" } },
+    item: usageSummary,
     overhead: "Captain/shared reviewer usage unallocated; not included",
     capabilities: { "codex-app": "Automatic App-bound export unverified" },
     sessions: [{
@@ -223,9 +228,17 @@
     assert(primary?.textContent === "Check-in 25m" && secondary?.textContent === "Initial queue 20m" &&
       timing("done").firstElementChild === primary,
     "Check-in uses first item activation and actual merge, not a rerun, retry or reconciliation; initial queue is secondary");
+    const doneLine = item("done").closest(".line");
+    const doneWriter = doneLine.querySelector(".reason .writer");
     assert([primary, secondary].every(node => node.scrollWidth <= node.clientWidth) &&
-      primary.getBoundingClientRect().top < secondary.getBoundingClientRect().top,
-    "Both timings are readable without clipping at " + innerWidth + "px");
+      (innerWidth > 760
+        ? primary.getBoundingClientRect().top < secondary.getBoundingClientRect().top
+        : Math.abs(primary.getBoundingClientRect().top - secondary.getBoundingClientRect().top) < 1 &&
+          secondary.getBoundingClientRect().left > primary.getBoundingClientRect().right &&
+          (!doneWriter || Math.abs(doneWriter.getBoundingClientRect().top +
+            doneWriter.getBoundingClientRect().height / 2 - (primary.getBoundingClientRect().top +
+            primary.getBoundingClientRect().height / 2)) < 2)),
+    "Both timings are readable without clipping at " + innerWidth + "px; narrow rows keep them and the writer on one line");
     for (const id of ["ready", "observed", "historical", "inconsistent", "future"]) {
       assert(timing(id).textContent === "Initial queue 20m",
         "Queue remains meaningful without a verified, chronologically valid merge time: " + id);
@@ -622,6 +635,12 @@
     "Home counts cover the entire queue, not the loaded page");
     assert(item("run").closest("li").querySelector(".reason").textContent === running.nextAction,
       "Running rows retain the server's next action");
+    const manager = id => item(id).closest("li").querySelector(".item-captain").textContent;
+    assert(manager("run") === "Captain cap-1 · GitHub Copilot app · workstation" &&
+      manager("wait") === "Captain cap-2 · Codex · workstation",
+      "Running and waiting rows identify different Captains sharing a machine");
+    assert(manager("queue") === "Captain unassigned" && manager("resumed") === "Captain unassigned",
+      "A never-assigned item and an item with an ended writer both show as unassigned");
     const target = window.PhalanxOperatorBoard.sessionTarget;
     assert(target({ sessionLink: sessionLink(copilotUrl) }).url === copilotUrl &&
       target({ sessionLink: sessionLink(codexUrl) }).url === codexUrl, "Server-resolved links retain their host");
@@ -800,6 +819,9 @@
       "Unavailable refreshed telemetry removes only the compaction badge");
     captains[2].compactionCount = 1;
     assert(section("captains").querySelector(".captains li").textContent.includes("cap-1"), "Live Captains sort first");
+    assert([...section("captains").querySelectorAll(".captain-environment")].map(node => node.textContent).join("|") ===
+      "GitHub Copilot app · workstation|Codex · workstation|Codex · laptop|Tooling unknown · Machine unknown",
+      "Captain rows expose tooling, the machine and unknown metadata for older registrations");
     assert(/heartbeat \d+s ago/.test(section("captains").textContent), "Heartbeat age has context and ago");
     assert(section("captains").querySelector("time").getAttribute("aria-label").includes("T"), "Absolute time accessible");
     const formation = item("run").closest("li").querySelector(".mark-run");
@@ -905,7 +927,7 @@
     "An unchanged poll rebuilds no sections and preserves expanded detail and focused row nodes");
     retainSnapshots = false;
     const usageText = detail().textContent;
-    for (const text of ["Observed usage", "Current execution writer subtotal", "All executions item writer subtotal",
+    for (const text of ["Observed usage", "Current execution writer subtotal", "All executions item writer subtotal", "Credits: 2.3 Codex credits (estimated; thread estimate)",
       "input tokens: 123", "output tokens: 0", "cache write tokens: unavailable", "1/2 bound sessions",
       "model unavailable", "Window ", "observed ", "1.25 provider credit (estimated", "money: unavailable",
       "Captain/shared reviewer usage unallocated", "App-bound export unverified", "Final native turn not observed"]) {
@@ -924,6 +946,8 @@
     assert(detail().querySelector(".captain-ref .t-attn .mark-captain") &&
       detail().querySelector(".captain-ref").textContent.includes("stale"),
     "Stale Captain reference keeps its helmet and explicit state");
+    assert(manager("run") === "Captain cap-stal · Codex · laptop · stale",
+      "The row follows its new writer binding and shows the Captain's machine and health");
     running.writer.captainId = "cap-unlisted";
     refresh();
     await tick();

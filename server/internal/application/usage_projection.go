@@ -14,7 +14,9 @@ type usageSession struct {
 	ExecutionID      string                  `json:"execution_id"`
 	Runtime          string                  `json:"runtime"`
 	SessionID        *string                 `json:"session_id"`
+	CreatedAt        string                  `json:"created_at"`
 	EndedAt          *string                 `json:"ended_at"`
+	UniqueBinding    bool                    `json:"unique_binding"`
 	Included         bool                    `json:"included"`
 	Status           string                  `json:"status"`
 	Reason           string                  `json:"reason"`
@@ -32,7 +34,8 @@ func projectedUsage(row storage.UsageProjectionRow) (usageSession, error) {
 		return usageSession{}, err
 	}
 	result := usageSession{WriterID: row.WriterID, ExecutionID: row.ExecutionID, Runtime: row.Runtime,
-		SessionID: row.SessionID, EndedAt: row.EndedAt, Status: "unavailable",
+		SessionID: row.SessionID, CreatedAt: row.CreatedAt, EndedAt: row.EndedAt,
+		UniqueBinding: row.Bindings == 1, Status: "unavailable",
 		Reason:   "No authorized native usage observation; retry at an ordinary runtime observation",
 		Snapshot: snapshot, AcquisitionError: failure}
 	if snapshot != nil {
@@ -98,8 +101,12 @@ func usageSubtotal(sessions []usageSession) (map[string]any, error) {
 	} else if len(statuses) == 1 && statuses["observed"] && included == len(sessions) {
 		status = "observed"
 	}
-	return map[string]any{"tokens": tokens, "field_sessions": covered, "covered_sessions": included,
-		"bound_sessions": len(sessions), "status": status}, nil
+	result := map[string]any{"tokens": tokens, "field_sessions": covered, "covered_sessions": included,
+		"bound_sessions": len(sessions), "status": status}
+	if status == "observed" && len(sessions) == 1 && sessions[0].Snapshot.Credits != nil {
+		result["credits"] = sessions[0].Snapshot.Credits
+	}
+	return result, nil
 }
 
 func usageProjection(tx storage.Tx, itemID, executionID string) (map[string]any, error) {
@@ -130,7 +137,7 @@ func usageProjection(tx storage.Tx, itemID, executionID string) (map[string]any,
 		"overhead": "Captain/shared reviewer usage unallocated; not included",
 		"credits":  "Unavailable unless explicitly supplied by an attributable provider source; never inferred from tokens",
 		"capabilities": map[string]string{
-			"copilot-app": "Read-only native session metadata transport; no automatic CLI/SDK attachment or credit feed",
-			"codex-app":   "Automatic App-bound export unverified; authorized native observation required",
+			"copilot-app": "Session tokens and available provider credits from the authorized local usage aggregate",
+			"codex":       "Exact-thread token counts and provider credit estimates when the local app-server exposes them",
 		}}, nil
 }

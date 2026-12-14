@@ -99,11 +99,13 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
                 return {**scout_view, "claim": None, "blocked_reason": "test reason"}
             return self.api(path, **options)
 
-        wake = shift.wake(api, self.charter, captain, config=self.config)
+        with mock.patch("phalanx.shift.socket.gethostname", return_value="workstation.office.example"):
+            wake = shift.wake(api, self.charter, captain, config=self.config)
         self.assertEqual([path for path in routes if path.startswith(listing)],
                          [listing, listing + "&cursor=next"])
         self.assertEqual(routes.count("/v1/issue-scout"), 1)
         self.assertTrue(wake["status_reuses_scheduling_observation"])
+        self.assertEqual(wake["captain"]["machine_name"], "workstation")
         self.assertIn("pickup candidates", wake["next_wake"]["reason"])
         self.assertEqual(wake["launch_deficit"], 1)
         self.assertEqual(wake["captain"]["wake_count"], initial["wake_count"] + 1)

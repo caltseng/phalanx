@@ -122,6 +122,8 @@ type CaptainView struct {
 	SessionRef          string            `json:"session_ref"`
 	CharterRevision     string            `json:"charter_revision"`
 	Pickup              json.RawMessage   `json:"pickup"`
+	Runtime             string            `json:"runtime,omitempty"`
+	MachineName         *string           `json:"machine_name,omitempty"`
 	SessionAvailability string            `json:"session_availability"`
 	SessionLink         SessionLink       `json:"session_link"`
 	ParentID            *string           `json:"parent_id"`
@@ -144,6 +146,11 @@ type CaptainView struct {
 }
 
 func captainViewWithContext(row storage.Captain, now time.Time, live bool, reports map[sessionKey]string, details storage.CaptainDetails) (CaptainView, error) {
+	pickup, err := captainPickup(row)
+	if err != nil {
+		return CaptainView{}, err
+	}
+	runtime := recordedSessionKey(row.SessionRef, textValue(pickup.Runtime)).runtime
 	observed := reports[recordedSessionKey(row.SessionRef, "")]
 	if observed == "" {
 		observed = "unverified"
@@ -170,6 +177,7 @@ func captainViewWithContext(row storage.Captain, now time.Time, live bool, repor
 	}
 	return CaptainView{
 		ID: row.ID, SessionRef: row.SessionRef, CharterRevision: row.CharterRevision, Pickup: json.RawMessage(row.PickupJSON),
+		Runtime: runtime, MachineName: pickup.MachineName,
 		SessionAvailability: observed, SessionLink: sessionTarget(row.SessionRef, "", "", observed, false),
 		ParentID: row.ParentID, State: row.State, WakeCount: row.WakeCount, CompactionCount: row.CompactionCount,
 		Reinforcement: reinforced, Focus: json.RawMessage(row.FocusJSON), Sessions: json.RawMessage(row.SessionsJSON), HandoffNote: row.HandoffNote,

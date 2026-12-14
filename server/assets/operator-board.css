@@ -308,6 +308,10 @@ body { margin: 0; }
 .dur .check-in-time { color: var(--ink); }
 .dur .queue-time { color: var(--muted); font-size: 12px; }
 .reason { color: var(--muted); }
+.item-context { display: grid; padding-block: .2rem; }
+.item-context > .reason { overflow: hidden; text-overflow: ellipsis; }
+.item-captain, .captain-environment { color: var(--muted); white-space: normal; overflow-wrap: anywhere; }
+.item-captain { font-size: 12px; }
 .t-attn .reason, .t-fail .reason { color: var(--ink); }
 .writer.w-busy { color: var(--run); }
 .writer.w-launching { color: var(--muted); }
@@ -356,6 +360,8 @@ body { margin: 0; }
 .flist .line { grid-template-columns: 1rem minmax(12rem, 1.4fr) minmax(10rem, 4fr) 3.4rem; min-height: 1.6rem; color: var(--muted); }
 
 .captains .line { grid-template-columns: 1rem minmax(10rem, 1.2fr) 11rem 4.5rem max-content minmax(0, 4fr); }
+.captains .captain-name { display: block; padding-block: .2rem; }
+.captain-environment { display: block; font-size: 12px; }
 
 /* Inline detail: keeps the row in place. */
 .detail {
@@ -426,11 +432,12 @@ body { margin: 0; }
   .line > .age { order: 1; flex: none; }
   .line > :not(.glyph, .name, .age) { order: 2; font-size: 12px; }
   .line > .repo { margin-left: 1.55rem; }
-  .line > .reason { flex: 1 1 100%; padding-left: 1.55rem; }
+  .line > :is(.reason, .item-context) { flex: 1 1 100%; padding-left: 1.55rem; }
   .captains .line > .stat:first-of-type { margin-left: 1.55rem; }
   /*
    * Item rows: the title shares its line with the PR and session targets, so each 44px target
-   * costs one line; repository, stage, age and duration follow as one compact line, then the reason.
+   * costs one line; repository, stage and age follow as one compact line, then closed-row timings
+   * beside the writer link, or the reason.
    */
   .items .line { padding: 0 .6rem .45rem 2.15rem; }
   .items .line > .glyph { margin-left: -1.55rem; }
@@ -441,11 +448,17 @@ body { margin: 0; }
   .items .line a.writer, .closed .line > .reason > a { justify-content: flex-start; }
   .items .line > :is(.repo, .stage, .age, .dur) { order: 2; flex: 0 1 auto; font-size: 12px; color: var(--muted); }
   .items .line > :is(.stage, .age)::before { content: "·"; margin-right: .55rem; color: var(--faint); }
-  .closed .line > .dur { flex: 0 0 100%; padding-block: 0; }
+  /* Closed rows: both timings share one line, leaving room for the writer link beside them. */
+  .closed .line > .dur {
+    display: flex; flex: none; min-width: calc(100% - 6rem); column-gap: .55rem; padding-block: 0;
+  }
+  .closed .line > .dur > .check-in-time + .queue-time::before {
+    content: "·"; margin-right: .55rem; color: var(--faint);
+  }
   .closed .line > .dur:empty { display: none; }
   .items .line > .repo { margin-left: 0; }
-  .items .line > .reason { order: 3; flex: 1 1 100%; padding-left: 0; }
-  .closed .line > .reason { order: 2; flex: 1 1 auto; }
+  .items .line > :is(.reason, .item-context) { order: 3; flex: 1 1 100%; padding-left: 0; }
+  .closed .line > .reason { order: 2; flex: 1 1 auto; text-align: end; }
   .detail { padding-left: .9rem; }
   /* The header scrolls away on phones instead of covering a third of the screen. */
   .bar { position: static; gap: .35rem; backdrop-filter: none; }

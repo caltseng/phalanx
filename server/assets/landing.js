@@ -13,7 +13,7 @@
       } catch { /* Keep the signed-out label. */ }
     }
     if (!signedIn) return;
-    for (const link of document.querySelectorAll("[data-dashboard]")) link.textContent = "Open my dashboard";
+    for (const link of document.querySelectorAll("[data-dashboard]")) link.textContent = "Dashboard";
     for (const hint of document.querySelectorAll("[data-dashboard-hint]")) hint.textContent = "You're signed in on this browser.";
   }
 

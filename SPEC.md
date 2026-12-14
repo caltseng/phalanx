@@ -86,7 +86,9 @@ pickup if local pickup is unavailable. The current Captain may also admit delega
 through ordinary owner-authenticated intake; see [the workflow](docs/direct-path.md#captain-and-delegated-intake)
 and [intake policy](phalanx/prompts/intake.md); receipt compatibility is in
 [the intake handler](server/internal/application/application.go). Observed native-session usage is display-only
-and never changes lifecycle, dispatch or capacity; see [the usage contract](docs/usage.md).
+and never changes lifecycle, dispatch or capacity. Captains can publish a provider-specific
+observation for a completed execution with one exclusive, confirmed native writer. Keep
+missing counters absent and provider credit estimates labeled; see [the usage contract](docs/usage.md).
 
 ### Dispatch flow
 
@@ -195,6 +197,11 @@ review and storage always reference the exact immutable draft revision.
 
 Captain operation follows [the single shift/handoff reference](docs/direct-path.md#captain-shifts-and-handoff);
 the [API reference](docs/api.md#captain-workflow-reinforcement) defines reinforcement and telemetry fields.
+
+Scribe identifies each Captain by registration, native runtime and the short hostname its
+client reports. Open rows show the Captain bound to the current open writer, including
+when work is waiting. Items without an open writer are unassigned. Reassignment appears
+when the server updates that binding or registers a replacement writer.
 
 ## Settings and dispatch gates
 

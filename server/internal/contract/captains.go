@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/big"
+	"strings"
 )
 
 type Pickup struct {
@@ -13,6 +14,8 @@ type Pickup struct {
 	// Runtime and Account identify the Captain's provider scope for scoped dispatch pauses.
 	Runtime *string `json:"runtime,omitempty"`
 	Account *string `json:"account,omitempty"`
+	// MachineName is the short hostname advertised by the Captain for display.
+	MachineName *string `json:"machine_name,omitempty"`
 }
 
 type CaptainRegistration struct {
@@ -150,6 +153,14 @@ func (v *validator) pickup(value any, prefix []any) Pickup {
 			*field.dest = &text
 		}
 	}
+	if value, exists := body["machine_name"]; exists && value != nil {
+		at := location(prefix, "machine_name")
+		name := v.text(value, at, true, 1, 63, nil)
+		if strings.Contains(name, ".") {
+			v.issue("Input should be a short hostname without a domain", at)
+		}
+		result.MachineName = &name
+	}
 	if input, exists := body["charter_repositories"]; exists {
 		at := location(prefix, "charter_repositories")
 		entries, ok := input.([]any)
@@ -175,7 +186,7 @@ func (v *validator) pickup(value any, prefix []any) Pickup {
 			}
 		}
 	}
-	v.extras(ObjectKeys(value), []string{"repositories", "charter_repositories", "verified_recovery_executions", "runtime", "account"}, prefix)
+	v.extras(ObjectKeys(value), []string{"repositories", "charter_repositories", "verified_recovery_executions", "runtime", "account", "machine_name"}, prefix)
 	return result
 }
 
