@@ -67,6 +67,7 @@ def configure_shift_parser(shift):
                       help="clear a runtime blocker after native verification")
     show_status = actions.add_parser("status", parents=[shared], help="flags, Captains and the charter's open items")
     show_status.add_argument("--captain", help="also read this Captain, including ended-writer cleanup")
+    show_status.add_argument("--as-captain", help="attribute this call to your own Captain registration")
     actions.add_parser("current", parents=[shared],
                        help="resolve the unique live active Captain and native session binding")
     intake = actions.add_parser("intake", parents=[shared],
@@ -291,8 +292,12 @@ def run_shift(args):
         if not token:
             raise ShiftError("Set PHALANX_RUNNER_TOKEN for Captain commands")
         # Explicit heartbeat workflows retain their existing timing and wake semantics.
-        captain_id = (None if args.shift_command in {"heartbeat", "wake", "handoff"}
-                      else getattr(args, "captain", None))
+        if args.shift_command == "status":
+            captain_id = args.as_captain
+        elif args.shift_command in {"heartbeat", "wake", "handoff"}:
+            captain_id = None
+        else:
+            captain_id = getattr(args, "captain", None)
         captain_session = (session_reference(args.by, config["runtime"])
                            if args.shift_command in {"archive-check", "archive-result"} else None)
         api = APIClient(config["base_url"], token, captain_id=captain_id, captain_session=captain_session).call
@@ -303,7 +308,7 @@ def run_shift(args):
             "start": lambda: shift.start(api, charter, args.session_ref, args.parent,
                                          runtime=config["runtime"], config=config),
             "heartbeat": lambda: _heartbeat_command(api, config, charter, args),
-            "status": lambda: {**shift.status(api, charter, args.captain),
+            "status": lambda: {**shift.status(api, charter, args.captain or args.as_captain),
                                "dashboard_url": config["base_url"].rstrip("/") + "/operator/"},
             "current": lambda: api("/v1/captains/current"),
             "action": lambda: api(f"/v1/items/{_q(args.item)}/captain-actions", body={

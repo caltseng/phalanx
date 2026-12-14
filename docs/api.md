@@ -32,8 +32,10 @@ clients identify the acting Captain with `X-Phalanx-Captain-ID` or, for archive 
 `X-Phalanx-Captain-Session` (the registered native session reference). Captain actions and
 writer registration, updates and withdrawals use their validated `captain_id` instead.
 These fields attribute activity; they do not grant authorization. Unattributed calls and
-ended or removed registrations do not refresh liveness. If the activity write fails, the
-original response is preserved and carries `X-Phalanx-Liveness: unconfirmed`.
+ended or removed registrations do not refresh liveness. Use `shift status --as-captain ID`
+to attribute status to yourself; `--captain ID` selects a read subject without attributing
+activity to it. If the activity write fails, the original response is preserved and carries
+`X-Phalanx-Liveness: unconfirmed`, which the CLI reports without retrying the operation.
 
 Board reads (`/v1/operator/*`, `/v1/flags`, `/v1/captains`, dispatch settings and stored
 reports) accept every authenticated role. With `PHALANX_LOCAL_BOARD=1`, direct loopback

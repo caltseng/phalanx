@@ -2,6 +2,7 @@
 
 from http.client import HTTPException
 import json
+import logging
 import time
 from urllib.error import HTTPError
 from urllib.parse import quote, urlsplit
@@ -80,6 +81,10 @@ class APIClient:
             call = Request(self.base_url + route, headers=headers, method=method, data=data)
             try:
                 with self.opener.open(call, timeout=self.timeout) as response:
+                    if ((self.captain_id or self.captain_session)
+                            and response.headers.get("X-Phalanx-Liveness") == "unconfirmed"):
+                        logging.getLogger(__name__).warning(
+                            "Captain liveness refresh was not confirmed; the API operation succeeded.")
                     return json.load(response)
             except HTTPError as exc:
                 with exc:
