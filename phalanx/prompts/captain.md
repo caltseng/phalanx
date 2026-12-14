@@ -181,7 +181,8 @@ native Captain is lost or degraded warrants safety recovery.
    above, plus `--session-writer <ID> <full nonce>` for verified writer nonces (never
    credentials); `--no-sessions` means none are visible. Explicit native evidence adds
    `--session-availability <ID> present|missing|deleted`; keep known absence until superseded.
-   Partial inventory, writer ending or archival is not deletion.
+   Partial inventory, writer ending or archival is not deletion. Add `--session-alias <ID> <other ID>`
+   only for IDs its runtime session lookup resolves to it.
 7. **Resource hygiene.** Apply *Resource hygiene and stale previews* once per scheduled wake
    after reconciliation, not on each message, batch or non-wake heartbeat.
 

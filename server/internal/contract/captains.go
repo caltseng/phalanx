@@ -28,6 +28,8 @@ type NativeSession struct {
 	WriterNonce  *string `json:"writer_nonce,omitempty"`
 	Availability *string `json:"availability,omitempty"`
 	Runtime      *string `json:"runtime,omitempty"`
+	// Aliases are other identifiers the reporting runtime's own session lookup resolved to this session.
+	Aliases []string `json:"aliases,omitempty"`
 }
 
 type CaptainHeartbeat struct {
@@ -227,7 +229,27 @@ func (v *validator) nativeSession(value any, at []any) NativeSession {
 		text := v.text(value, location(at, "runtime"), true, 1, 200, nil)
 		result.Runtime = &text
 	}
-	v.extras(ObjectKeys(value), []string{"id", "name", "writer_nonce", "availability", "runtime"}, at)
+	if value, exists := body["aliases"]; exists && value != nil {
+		list := location(at, "aliases")
+		values, ok := value.([]any)
+		if !ok {
+			v.issue("Input should be a valid list", list)
+		} else {
+			start := len(v.issues)
+			for index, entry := range values {
+				before := len(v.issues)
+				alias := v.text(entry, location(list, index), true, 1, 200, nil)
+				if alias == result.ID && len(v.issues) == before {
+					v.issue("Alias should differ from the session id", location(list, index))
+				}
+				result.Aliases = append(result.Aliases, alias)
+			}
+			if len(v.issues) == start && len(values) > 10 {
+				v.tooLong(list, 10, len(values))
+			}
+		}
+	}
+	v.extras(ObjectKeys(value), []string{"id", "name", "writer_nonce", "availability", "runtime", "aliases"}, at)
 	return result
 }
 
