@@ -38,9 +38,9 @@ unrelated work or follow-up turns. Take the observation before archiving. Scribe
 the session row, current-execution subtotal and all-executions subtotal.
 
 **Codex Desktop.** Use the same local account and a Codex CLI whose App Server supports
-`account/usage/read` with `threadId`. Phalanx uses only `thread/read` metadata and the exact
-returned `threadUsage` object. It ignores account totals, consumes no turns and does not resume
-threads or read local history files.
+`account/usage/read` with `threadId`. Phalanx uses the exact returned `threadUsage` object and
+checks `thread/read` plus the most recent turn's metadata with turn items omitted. It ignores
+account totals, consumes no turns and does not resume threads or read local history files.
 
 ```text
 phx shift usage --captain CAPTAIN --item ITEM --execution EXECUTION --writer WRITER --codex-app-server
@@ -49,9 +49,10 @@ phx shift usage --captain CAPTAIN --item ITEM --execution EXECUTION --writer WRI
 A provider billing route may have no thread result. The command records unavailable and can be
 retried on a later ordinary observation. If available, credit estimates use the provider's
 thread estimate and are labeled estimated. Token counts retain the fields the provider reported
-across all breakdown groups. The native final turn may settle after Phalanx closure. The reported
-cutoff identifies the completed ownership boundary and the observation time records when the
-finished thread was measured.
+across all breakdown groups. Codex reports lifetime totals. The command re-reads native
+metadata after fetching usage and only attributes a quiet thread whose last-activity second
+falls entirely within writer ownership. If the final turn or subsequent activity extends past
+that boundary, leave usage unavailable or submit a separately verified bounded snapshot.
 
 **GitHub Copilot app.** Verify the actual session through the supported native metadata tool.
 Run the following with the App's read-only `session_store_sql` tool, source `local`, using the

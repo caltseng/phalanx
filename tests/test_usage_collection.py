@@ -31,7 +31,9 @@ class NativeUsageTest(unittest.TestCase):
         self.api = Mock(side_effect=[self.detail, {"accepted": True}])
         self.args = Namespace(item="item", execution="execution", writer="writer", captain="captain",
                               file=None, codex_app_server=True, copilot_app_session=None)
-        self.codex_metadata = {"thread": {"id": SESSION, "createdAt": 1797069600, "path": "local history"}}
+        self.codex_metadata = {"thread": {"id": SESSION, "createdAt": 1797069600, "updatedAt": 1797069898,
+                                          "status": {"type": "notLoaded"}, "path": "local history"}}
+        self.codex_history = {"data": [{"status": "completed", "completedAt": 1797069898, "items": []}]}
         self.codex_usage = {"summary": {"lifetimeTokens": 9999999}, "threadUsage": {
             "threadId": SESSION, "estimatedUsageCreditsMicros": 1250000,
             "groups": [{"inputTokens": 30, "outputTokens": 4, "cachedInputTokens": 2, "totalTokens": 34},
@@ -40,20 +42,30 @@ class NativeUsageTest(unittest.TestCase):
 
     def test_codex_requests_exact_thread_and_publishes_attributed_estimate(self):
         with patch.object(usage_collection, "codex_read",
-                          return_value=([self.codex_metadata, self.codex_usage], "codex-cli 0.177.4")) as native:
+                          return_value=([self.codex_usage, self.codex_metadata, self.codex_history], "codex-cli 0.177.4")) as native:
             self.assertTrue(shift_cli._usage_command(self.api, self.args, {"runtime": "codex"})["accepted"])
         native.assert_called_once_with([
-            ("thread/read", {"threadId": SESSION}), ("account/usage/read", {"threadId": SESSION}),
+            ("account/usage/read", {"threadId": SESSION}), ("thread/read", {"threadId": SESSION}),
+            ("thread/turns/list", {"threadId": SESSION, "limit": 1, "sortDirection": "desc", "itemsView": "notLoaded"}),
         ])
         route = self.api.call_args.args[0]
         self.assertEqual(route, "/v1/items/item/executions/execution/writers/writer/usage")
         snapshot = self.api.call_args.kwargs["body"]["snapshot"]
         self.assertEqual(snapshot["session_id"], SESSION)
         self.assertEqual(snapshot["tokens"], {"input": 50, "output": 4, "total": 54})
-        self.assertEqual((snapshot["credits"]["amount"], snapshot["credits"]["basis"]), ("1.250000", "estimated"))
+        self.assertEqual((snapshot["credits"]["amount"], snapshot["credits"]["basis"]), ("1.25", "estimated"))
         self.assertEqual((snapshot["status"], snapshot["cutoff"]), ("observed", END))
         self.assertNotIn("lifetimeTokens", str(snapshot))
         self.assertNotIn("local history", str(snapshot))
+
+    def test_codex_can_report_credits_without_token_breakdown(self):
+        result = {"threadUsage": {"threadId": SESSION, "estimatedUsageCreditsMicros": 0, "groups": []}}
+        with patch.object(usage_collection, "codex_read",
+                          return_value=([result, self.codex_metadata, self.codex_history], "fixture")):
+            shift_cli._usage_command(self.api, self.args, {"runtime": "codex"})
+        snapshot = self.api.call_args.kwargs["body"]["snapshot"]
+        self.assertEqual((snapshot["status"], snapshot["tokens"], snapshot["credits"]["amount"]),
+                         ("observed", {}, "0"))
 
     def test_codex_null_or_wrong_thread_never_publishes_account_usage(self):
         for thread in (None, {**self.codex_usage["threadUsage"], "threadId": "elsewhere"}):
@@ -61,11 +73,33 @@ class NativeUsageTest(unittest.TestCase):
                 self.api.side_effect = [self.detail, {"accepted": True}]
                 result = {**self.codex_usage, "threadUsage": thread}
                 with patch.object(usage_collection, "codex_read",
-                                  return_value=([self.codex_metadata, result], "codex-cli 0.177.4")):
+                                  return_value=([result, self.codex_metadata, self.codex_history], "codex-cli 0.177.4")):
                     shift_cli._usage_command(self.api, self.args, {"runtime": "codex"})
                 snapshot = self.api.call_args.kwargs["body"]["snapshot"]
                 self.assertEqual((snapshot["status"], snapshot["tokens"], snapshot["credits"]),
                                  ("unavailable", {}, None))
+
+    def test_codex_refuses_lifetime_totals_after_closure_or_with_uncertain_activity(self):
+        for changed in ({"updatedAt": 1797069910}, {"updatedAt": 1797069900}, {"updatedAt": None},
+                        {"status": {"type": "active"}}):
+            with self.subTest(changed=changed):
+                self.api.side_effect = [self.detail, {"accepted": True}]
+                metadata = {"thread": {**self.codex_metadata["thread"], **changed}}
+                with patch.object(usage_collection, "codex_read",
+                                  return_value=([self.codex_usage, metadata, self.codex_history], "codex-cli 0.177.4")):
+                    shift_cli._usage_command(self.api, self.args, {"runtime": "codex"})
+                snapshot = self.api.call_args.kwargs["body"]["snapshot"]
+                self.assertEqual((snapshot["status"], snapshot["tokens"], snapshot["credits"]),
+                                 ("unavailable", {}, None))
+                self.assertIn("bounded", snapshot["reason"])
+
+    def test_codex_ready_metadata_cannot_mask_an_in_progress_latest_turn(self):
+        history = {"data": [{"status": "inProgress", "completedAt": None, "items": []}]}
+        with patch.object(usage_collection, "codex_read",
+                          return_value=([self.codex_usage, self.codex_metadata, history], "codex-cli 0.177.4")):
+            shift_cli._usage_command(self.api, self.args, {"runtime": "codex"})
+        snapshot = self.api.call_args.kwargs["body"]["snapshot"]
+        self.assertEqual((snapshot["status"], snapshot["credits"]), ("unavailable", None))
 
     def test_reused_or_multiple_bindings_never_query_the_provider(self):
         for sessions in ([dict(self.row, unique_binding=False)], [self.row, self.row]):
@@ -89,7 +123,7 @@ class NativeUsageTest(unittest.TestCase):
         self.row["status"] = "partial"
         self.api.side_effect = [self.detail, {"accepted": True}]
         with patch.object(usage_collection, "codex_read",
-                          return_value=([self.codex_metadata, self.codex_usage], "codex-cli 0.177.4")):
+                          return_value=([self.codex_usage, self.codex_metadata, self.codex_history], "codex-cli 0.177.4")):
             shift_cli._usage_command(self.api, self.args, {"runtime": "codex"})
         self.assertEqual(self.api.call_args.kwargs["body"]["snapshot"]["sequence"], 5)
 
@@ -122,7 +156,7 @@ class NativeUsageTest(unittest.TestCase):
             file = Path(directory) / "copilot.json"
             self.args.codex_app_server = False
             self.args.copilot_app_session = file
-            for amount in ("1.250000000", None):
+            for amount in ("1.25", None):
                 with self.subTest(credits=amount):
                     result = dict(db.execute(query).fetchone(), source_version="fixture app build")
                     file.write_text(json.dumps(result), encoding="utf-8")

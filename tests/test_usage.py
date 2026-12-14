@@ -1,6 +1,6 @@
 from argparse import Namespace
 from copy import deepcopy
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -199,6 +199,11 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
                 session_view = self.detail()["usage"]["sessions"][0]
                 self.assertTrue(session_view["unique_binding"])
                 created = datetime.fromisoformat(session_view["created_at"])
+                if runtime == "codex":
+                    # Whole-second provider metadata needs an unambiguous close boundary.
+                    with connect(self.path) as connection:
+                        created -= timedelta(seconds=2)
+                        connection.execute("UPDATE writers SET created_at=? WHERE id=?", (created.isoformat(), self.writer))
                 provider_file = None
                 if runtime == "copilot-app":
                     provider_file = Path(directory) / "native-aggregate.json"
@@ -210,11 +215,14 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
                     }), encoding="utf-8")
                 args = Namespace(file=None, codex_app_server=runtime == "codex", copilot_app_session=provider_file,
                                  item=self.item, execution=self.execution, writer=self.writer, captain=self.captain)
-                metadata = {"thread": {"id": session, "createdAt": int(created.timestamp())}}
+                metadata = {"thread": {"id": session, "createdAt": int(created.timestamp()),
+                                       "updatedAt": int(created.timestamp()) + 1, "status": {"type": "notLoaded"}}}
                 result = {"threadUsage": {"threadId": session, "estimatedUsageCreditsMicros": 1245000,
                                           "groups": [{"inputTokens": 100, "outputTokens": 12}]}}
+                history = {"data": [{"status": "completed", "completedAt": int(created.timestamp()) + 1,
+                                     "items": []}]}
                 before = self.lifecycle()
-                with patch("phalanx.usage_collection.codex_read", return_value=([metadata, result], "fixture")):
+                with patch("phalanx.usage_collection.codex_read", return_value=([result, metadata, history], "fixture")):
                     self.assertTrue(shift_cli._usage_command(api, args, {"runtime": runtime})["accepted"])
                     self.assertFalse(shift_cli._usage_command(api, args, {"runtime": runtime})["accepted"])
                 self.assertEqual(self.lifecycle(), before)
