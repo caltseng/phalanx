@@ -173,6 +173,7 @@ blocks a stage; retry on the next pass.
   once and is the final content, preserving the model line and unrelated PR body content.
   For each GitHub issue in `context_links` that the PR fully resolves, add
   `Fixes <owner>/<repo>#<number>` to the description so the merge closes it; use `Refs` for
+  partial work.
   Submit `{"outcome": "succeeded", "pr_url": "https://github.com/<owner>/<repo>/pull/<number>"}`.
 - `delivery`: inspect status and GitHub at least every 30 minutes; act on flags under Merge
   decision. Fix a ready PR on the same branch and writer without an attempt or result. If

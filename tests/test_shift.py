@@ -59,6 +59,7 @@ class ShiftConfigTest(unittest.TestCase):
         self.assertIn("`Spearheaded by [Phalanx](https://github.com/caltseng/phalanx)`", default)
         self.assertIn("`Model:` line immediately before the final", default)
         self.assertIn("say so rather than guessing", default)
+        self.assertIn("ensure the footer occurs exactly once", " ".join(default.split()))
         custom = shift.kickoff(item, "worktree", "nonce", "phx work", "main",
                                pr_footer_url="https://example.com/fork/phalanx")
         self.assertIn("`Spearheaded by [Phalanx](https://example.com/fork/phalanx)`", custom)
