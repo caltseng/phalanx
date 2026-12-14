@@ -8,6 +8,42 @@ existing scoped status command under the [task-context policy](../phalanx/prompt
 Use [Direct path](direct-path.md) for installation and Captain commands, and
 [architecture](architecture.md) for API/execution-host boundaries.
 
+## Delivery blockers
+
+Follow the [Captain's routing policy](../phalanx/prompts/captain.md#keep-work-moving) and
+the [writer's merge gates](../phalanx/prompts/worker.md#merge-decision-publication-and-delivery).
+At ready publication, include any known delivery blocker (including missing release or
+deployment authority) as `wait.reason` (with the responsible role) and `wait.trigger`
+alongside `pr_url`. This records the hold before reconciliation can complete delivery.
+The retained writer then uses the control that matches the blocker:
+
+- **External prerequisite:** During attempt-free ready delivery, use `phx work wait
+  --version <version> --actor "<role>" --reason "<blocker>" --trigger "<event>"`.
+  After verifying the event, run `phx work wait --version <version> --clear`.
+- **Missing release or deployment authority:** Use `work question` after registering the
+  PR. Add `--decision-head <full PR head>` only if the decision becomes obsolete when
+  that head needs rework. Otherwise wait for a versioned reply.
+- **Obsolete exact-head release question:** When review or a superseding head requires
+  rework, run `phx work resume-rework --version <active question version>
+  --decision-head <question head> --reason "<evidence and required rework>"`. Obtain
+  Building before editing and re-ask any decision required for the new head. Never retire
+  a still-applicable or unbound question, or one involving standing authority, trust,
+  privacy or hard contracts. Resuming rework grants no release authority.
+
+### Attempt-free delivery results
+
+Use the bound writer, `stage: "delivery"` and exact `expected_version`; omit `attempt_id`.
+
+- `needs_input` opens a question during `waiting_for_external`. A head-bound release
+  decision requires ready mode and the current candidate SHA in `decision_head`.
+- `external_wait` records `wait.reason` (including responsible role) and `wait.trigger`
+  in `state.external_hold` during ready `waiting_for_external`; omit `wait` to clear it.
+  The hold survives separate questions and rework. It prevents open-PR readiness from
+  completing delivery but never hides a verified merge.
+- `question_obsolete` during `waiting_for_input` requires the question's `decision_head`
+  and `wait` with evidence and resume trigger. It queues the same writer without recording
+  a reply. Unbound questions still need a [normal reply](work-items.md#answer-a-waiting-item).
+
 ## Writers
 
 The Captain prepares an isolated worktree with `shift launch`, registers the nonce and
@@ -75,12 +111,6 @@ delivery predicate, and a recorded merge receipt is not review approval.
 
 The [optimization and decisions policy](../phalanx/prompts/worker.md#bounded-optimization-and-decisions)
 owns the budget, evidence, hard-gate boundary and authority rules.
-
-### Visible owner decisions during delivery
-
-`work question` submits `needs_input`, pinning the attempt or, during an attempt-free
-delivery wait, the execution version, stage and writer. The owner's versioned reply queues
-the same stage and populates `last_reply`.
 
 ### Versioned acceptance-criteria steering
 

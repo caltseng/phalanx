@@ -13,6 +13,11 @@ python -m phalanx cancel <item_id> --reason "Superseded by a newer item"
 ```
 
 Run any command with `--help` for its options. Retrying `cancel` after a lost response is safe: it is bound to the execution version it read.
+Use `cancel --execution <id> --version <version>` when the cancellation depends on an
+earlier inspection, so it cannot apply to a changed or replaced execution.
+For verified redundant intake, add `--repair-retirement` to also reject live reservations,
+attempts, possible publication effects and existing dependent links in the cancellation
+transaction. New dependencies must point to the verified replacement, not the retired intake.
 
 Register the expected remote without credentials. Intake targets are `report` for a stored Markdown field report, `ready_for_check_in` for a reviewed PR, and `checked_in` for a verified merge (the default). The writer merges only a current `checked_in` target after the [merge decision gates](writer-operations.md#merge-decision-before-auto-merge) pass. Reuse `--key` when retrying the same request. The [API reference](api.md#work-items-and-executions) covers the full intake body and steering.
 
@@ -132,9 +137,9 @@ Report on every wake, including while paused, so a quota pause lifts after the p
 
 Dispatch settings and muster status list the latest observation per scope as `quotas` and
 `dispatch_quotas`, with `observed_at`, `age_seconds`, `stale` after 60 minutes and any
-`applied_pause`; `shift status` lists `dispatch_quotas`, and the Scribe settings panel shows
-each scope's buckets and observation age. Unavailable scopes are labeled as having no supported
-source.
+`applied_pause`; `shift status` lists `dispatch_quotas`, and the Scribe settings panel lists
+writer capacity and each scope's quota buckets and observation age. Refreshing unchanged rows
+does not announce them again. Unavailable scopes are labeled as having no supported source.
 
 ## Operator work board
 

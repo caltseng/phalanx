@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -74,6 +75,28 @@ func stalledRework(tx storage.Tx, executionID string, next State) (map[string]an
 	}, nil
 }
 
+func checkDeliveryDecision(tx storage.Tx, row storage.Execution, state State, outcome Outcome, head *string) error {
+	if outcome == QuestionObsolete {
+		raw, err := tx.HistoryDetails(row.ID, row.Version)
+		if err != nil {
+			return err
+		}
+		var details struct {
+			DecisionHead *string            `json:"decision_head"`
+			Question     *contract.Question `json:"question"`
+		}
+		if err := json.Unmarshal([]byte(raw), &details); err != nil {
+			return err
+		}
+		if details.Question == nil || !present(head) || !sameText(details.DecisionHead, head) {
+			return &Conflict{"Only the active question for this exact decision head can be retired without a reply"}
+		}
+	} else if head != nil && !sameText(state.Candidate, head) {
+		return &Conflict{"The decision head must match the current delivery candidate"}
+	}
+	return nil
+}
+
 func (a *App) result(tx storage.Tx, itemID, executionID, writerID string, request contract.WriterResult) (storage.Execution, error) {
 	row, state, err := checkCurrent(tx, itemID, executionID, request.ExpectedVersion)
 	if err != nil {
@@ -89,10 +112,18 @@ func (a *App) result(tx storage.Tx, itemID, executionID, writerID string, reques
 		if err != nil {
 			return storage.Execution{}, err
 		}
+		external := state.Status == WaitingForExternal &&
+			(outcome == NeedsInput && request.Question != nil || outcome == ExternalWait)
+		obsolete := state.Status == WaitingForInput && outcome == QuestionObsolete && request.Wait != nil
 		if writer.EndedAt != nil || writer.AttemptID != nil || active != nil || state.Stage != Delivery ||
-			request.Stage != string(state.Stage) || state.Status != WaitingForExternal ||
-			outcome != NeedsInput || request.Question == nil {
-			return storage.Execution{}, &Conflict{"An attempt-free question requires this writer's delivery external wait"}
+			request.Stage != string(state.Stage) || state.Stopping != nil || state.PendingOutput != nil || !(external || obsolete) {
+			return storage.Execution{}, &Conflict{"An attempt-free delivery result requires the matching active wait and writer"}
+		}
+		if state.PublicationMode != ReadyMode && (outcome == ExternalWait || request.DecisionHead != nil) {
+			return storage.Execution{}, &Conflict{"Release waits and exact-head decisions require ready delivery"}
+		}
+		if err := checkDeliveryDecision(tx, row, state, outcome, request.DecisionHead); err != nil {
+			return storage.Execution{}, err
 		}
 	} else if err := checkAttempt(tx, writerID, executionID, state, *request.AttemptID, request.Stage); err != nil {
 		return storage.Execution{}, err
@@ -130,6 +161,9 @@ func (a *App) result(tx storage.Tx, itemID, executionID, writerID string, reques
 	}
 	if request.Question != nil {
 		details["question"] = request.Question
+	}
+	if request.DecisionHead != nil {
+		details["decision_head"] = request.DecisionHead
 	}
 	if request.ReviewNotes != nil {
 		details["review_notes"] = request.ReviewNotes

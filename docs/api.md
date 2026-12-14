@@ -122,10 +122,7 @@ Prerequisites name an upstream item and a milestone. A successful claim returns 
 returned on claim replay even if the upstream is later rerun. Large fan-outs refresh in
 batches, so later dependents can become eligible after the upstream commits.
 
-The only attempt-free result is a `needs_input` question from the bound writer during
-`delivery`/`waiting_for_external`: omit `attempt_id`, keep `stage: "delivery"` and the exact
-`expected_version`. An open question cannot be replaced, and the owner's reply queues
-delivery for the same writer. See [answering a waiting item](work-items.md#answer-a-waiting-item).
+See [attempt-free delivery results](writer-operations.md#attempt-free-delivery-results).
 
 ## Direct writers and dispatch
 

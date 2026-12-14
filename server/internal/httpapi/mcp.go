@@ -15,7 +15,7 @@ import (
 // The remote MCP endpoint (streamable HTTP transport, JSON responses only) lets a ChatGPT
 // custom MCP plugin file and answer work with a Google access token. Each tool call is
 // served by the matching intake REST route with the caller's own Authorization header, so
-// authentication, the intake scope, validation, idempotency and limits stay identical.
+// the intake scope, validation, idempotency and limits stay identical.
 
 const (
 	mcpPath           = "/mcp"
@@ -242,7 +242,7 @@ func (h *Handler) serveMCP(w http.ResponseWriter, r *http.Request, q *requestSta
 		}
 		result = map[string]any{"tools": tools}
 	case "tools/call":
-		result, failure = h.callMCPTool(r, params, q.match)
+		result, failure = h.callMCPTool(r, params, q)
 	default:
 		failure = &mcpError{-32601, "Method not found"}
 	}
@@ -256,7 +256,7 @@ func (h *Handler) serveMCP(w http.ResponseWriter, r *http.Request, q *requestSta
 }
 
 // callMCPTool serves a tool call through its intake REST route.
-func (h *Handler) callMCPTool(r *http.Request, params map[string]any, match routeMatcher) (any, *mcpError) {
+func (h *Handler) callMCPTool(r *http.Request, params map[string]any, q *requestState) (any, *mcpError) {
 	name, _ := params["name"].(string)
 	index := slices.IndexFunc(mcpTools, func(tool mcpTool) bool { return tool.name == name })
 	if index < 0 {
@@ -296,7 +296,7 @@ func (h *Handler) callMCPTool(r *http.Request, params map[string]any, match rout
 		delete(arguments, parameter)
 	}
 	// Identifiers cannot redirect the call: the path must still match this tool's route.
-	if target, _ := match(path, tool.method); target.routeSpec == nil || target.name != tool.route ||
+	if target, _ := q.match(path, tool.method); target.routeSpec == nil || target.name != tool.route ||
 		target.method != tool.method || !target.has(intakeScope) {
 		return mcpText("Invalid item_id or execution_id", true), nil
 	}
@@ -338,7 +338,7 @@ func (h *Handler) callMCPTool(r *http.Request, params map[string]any, match rout
 	request.RequestURI = request.URL.RequestURI()
 	request.Host, request.RemoteAddr, request.TLS, request.Header = r.Host, r.RemoteAddr, r.TLS, header
 	response := httptest.NewRecorder()
-	h.serveHTTP(response, request, match)
+	h.serveHTTP(response, request, q.match, q.role == "intake")
 	text := response.Body.String()
 	if response.Code >= 400 {
 		return mcpText(fmt.Sprintf("HTTP %d: %s", response.Code, text), true), nil

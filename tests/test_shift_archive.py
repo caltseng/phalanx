@@ -93,7 +93,7 @@ class ShiftArchiveTest(ShiftRepositoryFixture, ServerFixture, unittest.TestCase)
         return checkout, bare.as_uri()
 
     def ended_writer(self, *, push=True, **options):
-        captain = shift.start(self.api, self.charter, "creator")["captain"]["id"]
+        captain = shift.start(self.api, self.charter, "creator", config=self.config)["captain"]["id"]
         item = self.item(**options)
         launched = shift.launch(self.api, self.config, self.charter, captain, item["id"])
         route = f"/v1/items/{item['id']}/executions/{launched['execution_id']}/writer"
@@ -148,7 +148,7 @@ class ShiftArchiveTest(ShiftRepositoryFixture, ServerFixture, unittest.TestCase)
         self.assertEqual(self.request("/v1/repositories", OWNER, {"id": "github", "remote": remote})[0], 200)
         self.config["repositories"]["github"] = self.config["repositories"]["repo"]
         self.charter["repositories"].append("github")
-        captain = shift.start(self.api, self.charter, "creator")["captain"]["id"]
+        captain = shift.start(self.api, self.charter, "creator", config=self.config)["captain"]["id"]
         item = self.item(repository="github", target="checked_in", target_branch="main")
         launched = shift.launch(self.api, self.config, self.charter, captain, item["id"])
         route = f"/v1/items/{item['id']}/executions/{launched['execution_id']}"
@@ -607,7 +607,7 @@ class ShiftArchiveTest(ShiftRepositoryFixture, ServerFixture, unittest.TestCase)
         self.assertFalse(check()["can_archive"])
 
     def test_archive_check_cannot_bypass_writer_worktree_or_end_state(self):
-        captain = shift.start(self.api, self.charter, "creator")["captain"]["id"]
+        captain = shift.start(self.api, self.charter, "creator", config=self.config)["captain"]["id"]
         item = self.item()
         launched = shift.launch(self.api, self.config, self.charter, captain, item["id"])
         route = f"/v1/items/{item['id']}/executions/{launched['execution_id']}/writer"

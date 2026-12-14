@@ -175,7 +175,7 @@ class ShiftPromptTest(unittest.TestCase):
             prompt = shift.kickoff(item, "worktree", "nonce", "phx work", "release")
             self.assertIn(f"- Prepared branch: `{item_branch('item')}`", prompt)
             text = " ".join(prompt.split())
-            for requirement in ("prefix rules for NEW branches", "ask before publication",
+            for requirement in ("prefix rules for NEW branches", "publish a compliant branch and continue",
                                 "registered URL and candidate/handoff SHA, not prefix",
                                 "register its actual URL normally", "falsify GitHub refs"):
                 self.assertIn(requirement, text)
@@ -188,6 +188,7 @@ class WakeBackoffTest(unittest.TestCase):
     def recommend(self, previous=None, *, items=(), flags=(), state="active", age=timedelta(minutes=1),
                   since=timedelta(minutes=5), max_hours=24):
         captain = {"id": "captain", "state": state, "next_wake_seconds": previous,
+                   "pickup": {"repositories": {"repo": None}},
                    "created_at": (self.NOW - age).isoformat(), "heartbeat_at": (self.NOW - since).isoformat()}
 
         def api(path):
@@ -256,6 +257,9 @@ class WakeBackoffTest(unittest.TestCase):
             self.item("other-repo", writer={"state": "busy"}, eligible=True)], flags=[{"first_seen": old}])
         self.assertEqual((quiet["seconds"], quiet["step_seconds"], quiet["idle"]), (1800, 1800, True))
         self.assertFalse(quiet["periodic_audit_due"])
+        retained = self.recommend(items=[self.item("other-repo", writer={
+            "state": "busy", "captain_id": "captain", "confirmed_at": new})])
+        self.assertIn("writer confirmed", retained["reason"])
 
     def test_duplicate_and_out_of_order_cleanup_flags_do_not_mask_new_questions(self):
         old = (self.NOW - timedelta(hours=1)).isoformat()
@@ -390,6 +394,7 @@ class StatusObservationTest(unittest.TestCase):
 
     def test_standalone_wake_schedule_surfaces_a_repeated_cursor(self):
         captain = {"id": "captain", "state": "active",
+                   "pickup": {"repositories": {}},
                    "heartbeat_at": WakeBackoffTest.NOW.isoformat(), "created_at": WakeBackoffTest.NOW.isoformat()}
 
         def api(route):
@@ -719,7 +724,7 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
             "reported_by": "creator"}, method="PUT")[0], 409)
 
     def test_handoff_marks_ending_and_names_a_findable_successor(self):
-        captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
+        captain = shift.start(self.api, self.charter, "chat-1", config=self.config)["captain"]["id"]
         launched = shift.launch(self.api, self.config, self.charter, captain, self.item()["id"])
         handoff = shift.handoff(self.api, self.charter, captain, "Item X waits on review", "phx-test shift")
         self.assertEqual((handoff["captain"]["state"], handoff["captain"]["handoff_note"]),

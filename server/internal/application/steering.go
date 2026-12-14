@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
@@ -32,6 +33,9 @@ func replaceDependencies(tx storage.Tx, itemID string, dependencies []contract.P
 		state, err := readState(row.State)
 		if err != nil {
 			return err
+		}
+		if state.RepairRetired {
+			return &Conflict{"Prerequisite " + dependency.UpstreamID + " was retired after intake repair; use the verified replacement"}
 		}
 		if (state.Target == ReportTarget) != (dependency.Milestone == "report") {
 			return &Conflict{"Prerequisite " + dependency.UpstreamID + " has an incompatible output type"}
@@ -165,6 +169,19 @@ func (a *App) Steer(ctx context.Context, itemID, executionID string, request con
 			record := map[string]any{"before": previous, "after": request.Edits, "steered_by": request.SteeredBy}
 			if request.Actor != "" {
 				record["actor"] = request.Actor
+			}
+			if state.Status == WaitingForInput {
+				raw, err := tx.HistoryDetails(executionID, row.Version)
+				if err != nil {
+					return nil, err
+				}
+				var active map[string]json.RawMessage
+				if err := json.Unmarshal([]byte(raw), &active); err != nil {
+					return nil, err
+				}
+				if head, bound := active["decision_head"]; bound {
+					record["decision_head"], record["question"] = head, active["question"]
+				}
 			}
 			details, err := contract.Canonical(record)
 			if err != nil {

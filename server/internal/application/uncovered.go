@@ -1,102 +1,49 @@
 package application
 
-import (
-	"time"
+import "github.com/caltseng/phalanx/server/internal/storage"
 
-	"github.com/caltseng/phalanx/server/internal/storage"
-)
-
-// coverageScopes returns the charter scopes of live active Captains.
-func coverageScopes(tx storage.Tx, now time.Time) ([]pickupCaptain, error) {
-	_, live, err := liveSnapshot(tx, now)
-	if err != nil {
-		return nil, err
-	}
-	captains := []pickupCaptain{}
-	for _, row := range live {
-		if row.State != "active" {
-			continue
-		}
-		scope, err := captainScope(row)
-		if err != nil {
-			return nil, err
-		}
-		captains = append(captains, pickupCaptain{ID: row.ID, Repositories: scope})
-	}
-	return captains, nil
-}
-
-// uncoveredRepository is true only when initialized live active Captains exist and none charters the repository.
-func uncoveredRepository(repositoryID string, captains []pickupCaptain) bool {
-	if len(captains) == 0 {
-		return false
-	}
-	for _, captain := range captains {
-		if len(captain.Repositories) == 0 {
-			return false
-		}
-		if _, exists := captain.Repositories[repositoryID]; exists {
-			return false
-		}
-	}
-	return true
-}
-
-func uncoveredWarning(repositoryID string) string {
-	return "Repository " + repositoryID + " is outside every live Captain's charter scope, so no Captain will pick up this item. It is waiting in the owner inbox."
-}
-
-// parkUncovered moves a queued execution in an uncovered repository into an owner input wait.
-func (a *App) parkUncovered(tx storage.Tx, itemID, executionID, repositoryID string) error {
-	row, err := tx.Execution(itemID, executionID)
-	if err != nil {
-		return err
-	}
-	state, err := readState(row.State)
-	if err != nil {
-		return err
-	}
-	if state.Status != Queued || state.Stopping != nil || state.PendingOutput != nil {
+// Requeue only the server's obsolete coverage questions, never a writer or owner decision.
+func (a *App) recoverUncovered(tx storage.Tx, captainID string, readiness map[string]*string, verifiedTargets []string) error {
+	if len(verifiedTargets) == 0 {
 		return nil
 	}
-	prompt := "Repository " + repositoryID + " is outside every live Captain's charter scope, so no Captain will pick up this item. Extend a Captain charter to include " + repositoryID + " and reply to requeue it, or cancel the item."
-	question := map[string]any{
-		"prompt":  prompt,
-		"options": []string{"Extend a Captain charter to cover " + repositoryID + ", then reply", "Cancel the item"},
-		"handoff": "Queued in stage " + string(state.Stage) + " with no covering Captain. A reply requeues the same stage; if the repository is still uncovered the next Captain wake asks again.",
+	verified := map[string]bool{}
+	for _, id := range verifiedTargets {
+		verified[id] = true
 	}
-	_, err = a.apply(tx, itemID, row, state, Uncovered, map[string]any{"repository_id": repositoryID, "question": question},
-		DecisionOptions{Wait: &Wait{prompt, "owner reply"}}, nil, nil)
-	return err
-}
-
-// parkUncoveredQueue surfaces runnable queued work that no live Captain charter covers.
-func (a *App) parkUncoveredQueue(tx storage.Tx, now time.Time) error {
-	captains, err := coverageScopes(tx, now)
-	if err != nil || len(captains) == 0 {
-		return err
-	}
-	holds, err := tx.ActiveCaptainHolds(timestamp(now.Add(-captainHoldDuration)))
+	waits, err := tx.UncoveredWaits()
 	if err != nil {
 		return err
 	}
-	live := map[string]bool{}
-	for _, captain := range captains {
-		live[captain.ID] = true
-	}
-	held := map[string]bool{}
-	for _, hold := range holds {
-		held[hold.ExecutionID] = held[hold.ExecutionID] || live[hold.CaptainID]
-	}
-	rows, err := tx.OverdueQueue(now.UnixMilli())
-	if err != nil {
-		return err
-	}
-	for _, row := range rows {
-		if held[row.ID] || !uncoveredRepository(row.RepositoryID, captains) {
+	for _, wait := range waits {
+		reason, reported := readiness[wait.RepositoryID]
+		if !reported || reason != nil || !verified[wait.ExecutionID] {
 			continue
 		}
-		if err := a.parkUncovered(tx, row.ItemID, row.ID, row.RepositoryID); err != nil {
+		row, err := tx.CurrentExecution(wait.ItemID)
+		if err != nil {
+			return err
+		}
+		if row.ID != wait.ExecutionID || row.Version != wait.Version {
+			continue
+		}
+		state, err := readState(row.State)
+		if err != nil {
+			return err
+		}
+		if state.Stopping != nil || state.PendingOutput != nil {
+			continue
+		}
+		outstanding, err := tx.HasOutstandingWork(row.ID)
+		if err != nil {
+			return err
+		}
+		if outstanding {
+			continue
+		}
+		if _, err := a.apply(tx, wait.ItemID, row, state, CoverageRecovered, map[string]any{
+			"captain_id": captainID, "repository_id": wait.RepositoryID, "wait_version": row.Version,
+		}, DecisionOptions{}, nil, nil); err != nil {
 			return err
 		}
 	}

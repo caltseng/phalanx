@@ -97,15 +97,27 @@ func (a *App) RemoveCaptain(ctx context.Context, id string, request contract.Cap
 	return result, err
 }
 
-func captainScope(row storage.Captain) (map[string]*string, error) {
+func captainPickup(row storage.Captain) (contract.Pickup, error) {
 	var pickup contract.Pickup
 	if err := json.Unmarshal([]byte(row.PickupJSON), &pickup); err != nil {
-		return nil, err
+		return pickup, err
 	}
 	if pickup.Repositories == nil {
-		return nil, errors.New("Stored Captain repositories are not an object")
+		return pickup, errors.New("Stored Captain repositories are not an object")
 	}
-	return pickup.Repositories, nil
+	return pickup, nil
+}
+
+func captainScope(row storage.Captain) (map[string]*string, error) {
+	pickup, err := captainPickup(row)
+	if err != nil || pickup.CharterRepositories == nil {
+		return pickup.Repositories, err
+	}
+	scope := make(map[string]*string, len(*pickup.CharterRepositories))
+	for _, id := range *pickup.CharterRepositories {
+		scope[id] = pickup.Repositories[id]
+	}
+	return scope, nil
 }
 
 // captainDispatchScope returns the Captain's declared runtime and account, inferring
@@ -257,6 +269,7 @@ func (a *App) CaptainHeartbeat(ctx context.Context, id string, request contract.
 			pickup := contract.Pickup{Repositories: map[string]*string{}}
 			if request.Pickup != nil {
 				pickup = *request.Pickup
+				pickup.VerifiedRecoveryExecutions = nil
 			}
 			text, err := contract.Canonical(pickup)
 			if err != nil {
@@ -321,8 +334,10 @@ func (a *App) CaptainHeartbeat(ctx context.Context, id string, request contract.
 				return err
 			}
 		}
-		if err := a.parkUncoveredQueue(tx, a.Clock()); err != nil {
-			return err
+		if request.State == "active" && request.Pickup != nil && request.Pickup.CharterRepositories != nil {
+			if err := a.recoverUncovered(tx, id, request.Pickup.Repositories, request.Pickup.VerifiedRecoveryExecutions); err != nil {
+				return err
+			}
 		}
 		row, err = captainRow(tx, id)
 		if err != nil {

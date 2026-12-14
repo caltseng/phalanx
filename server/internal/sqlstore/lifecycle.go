@@ -134,6 +134,13 @@ func (tx *Tx) InsertReport(executionID, markdown string) error {
 	return err
 }
 
+func (tx *Tx) AttemptStageExists(executionID, stage string) (bool, error) {
+	var found bool
+	err := tx.conn.QueryRowContext(tx.ctx,
+		"SELECT EXISTS (SELECT 1 FROM attempts WHERE execution_id=? AND stage=?)", executionID, stage).Scan(&found)
+	return found, err
+}
+
 func (tx *Tx) AttemptCounts(executionID string) (string, error) {
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT stage, count(*) FROM attempts WHERE execution_id=?
 		GROUP BY stage ORDER BY stage`, executionID)

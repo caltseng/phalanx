@@ -29,8 +29,9 @@ are hints to verify against current API, GitHub and native state, never another 
    IDs, full nonce and kickoff. Names redact recognized credentials/URLs and normalize
    whitespace; identical goals may share names. Identity is the registered session ID/full
    nonce, never title text. The kickoff distinguishes the Phalanx control command from the
-   repository's prepared checks prefix. Missing/unusable checks environments require a
-   visible question, not borrowing environments or installing packages.
+   repository's prepared checks prefix. When the checks environment is missing or stale,
+   the writer keeps working, relies on repository CI and tells the Captain, which refreshes
+   it; writers never borrow environments or install packages.
 3. Launch one native session and confirm its ID and returned link. Complete
    reserve/create/confirm before reserving another item. A reservation's `running` state
    does not prove a native session ran. After interruption, inspect **all** native inventory,
@@ -99,7 +100,8 @@ for prepared branches and repository instructions.
 | Observed fact | Server behavior |
 | --- | --- |
 | Primary PR merged into target by anyone using merge/squash/rebase | Verify delivery; record final head, merge commit, time and method. |
-| Closed without merge, or merged into the wrong base | Ask the owner; never silently replace the primary PR. |
+| Closed without merge | The Captain replies so the writer reopens the same PR, restoring its branch if needed. Ask the owner only when a person deliberately closed it. Never open a replacement silently. |
+| Merged into the wrong base | Ask the owner with a proposed default. |
 | Ready primary head on target with required checks green, no feedback/conflict | Complete ready-only work, or retain checked-in work awaiting merge. |
 | Head drift, conflicts, failed checks or actionable feedback | Raise evidence/flags for the retained writer. A moved target tip alone is not a conflict. |
 | Item branch reachable from base without a PR | Flag only. |
