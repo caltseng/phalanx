@@ -161,7 +161,7 @@ class WorkspaceManager:
             raise WorkspaceError(f"Workspace path is occupied without a Git registration: {path}")
         return found
 
-    def _snapshot(self, path: Path, branch: str, common: Path) -> Workspace:
+    def _identity(self, path: Path, branch: str, common: Path) -> tuple[Path, str]:
         top, actual_common, git_dir, head = _rev_parse(
             path, "--show-toplevel", "--path-format=absolute", "--git-common-dir",
             "--absolute-git-dir", "--verify", "HEAD^{commit}", count=4,
@@ -181,6 +181,10 @@ class WorkspaceManager:
             raise WorkspaceError(f"Cannot verify workspace registration for {path}: {exc}") from exc
         if (git_dir / backlink).resolve() != path / ".git":
             raise WorkspaceError(f"Workspace Git metadata points to a different checkout: {path}")
+        return git_dir, head
+
+    def _snapshot(self, path: Path, branch: str, common: Path) -> Workspace:
+        _, head = self._identity(path, branch, common)
         # Ignored build output cannot change the candidate, so it is not dirty.
         dirty = bool(status(path))
         return Workspace(path, branch, head, dirty)

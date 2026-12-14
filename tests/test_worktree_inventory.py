@@ -33,7 +33,8 @@ class WorktreeInventoryTests(unittest.TestCase):
         git(self.checkout, "push", "origin", "main")
         self.manager = WorkspaceManager(self.checkout, str(self.origin), folder / "direct")
         self.workspace = self.manager.prepare_from_origin("item", branch="main")
-        self.retirement = Retirement("item", "execution", "writer", "session", self.workspace.head)
+        self.retirement = Retirement("item", "execution", "writer", "session", self.workspace.head,
+                                     self.manager._verify_checkout(), self.workspace.path)
 
     @contextmanager
     def isolated_fixture(self, request):
@@ -66,6 +67,17 @@ class WorktreeInventoryTests(unittest.TestCase):
         with self.assertRaisesRegex(WorkspaceError, "reservation"):
             self.reclaim()
         self.assertTrue(self.workspace.path.exists())
+
+    def test_refuses_guard_for_another_checkout_with_the_same_item_and_head(self):
+        checkout = self.checkout.parent / "other-checkout"
+        git(self.origin, "clone", str(self.origin), str(checkout))
+        other_manager = WorkspaceManager(checkout, str(self.origin), self.manager.root)
+        other = other_manager.prepare_from_origin("item", branch="main")
+        self.assertEqual(other.head, self.workspace.head)
+        with self.assertRaisesRegex(WorkspaceError, "different local checkout"):
+            reclaim(other_manager, self.retirement, self.isolated_fixture, base_branch="main")
+        self.assertTrue(self.workspace.path.exists())
+        self.assertTrue(other.path.exists())
 
     def test_refuses_ignored_data_and_unclassified_metadata_without_reading_it(self):
         ignored = self.workspace.path / "ignored"
@@ -123,6 +135,10 @@ class WorktreeInventoryTests(unittest.TestCase):
 
         config = {"worktrees": self.manager.root, "repositories": {
             "repo": {"checkout": self.checkout, "base_branch": "main"}}}
+        (self.manager._verify_checkout() / "info" / "attributes").write_bytes(b"source filter=tripwire\n")
+        git(self.checkout, "config", "filter.tripwire.required", "true")
+        git(self.checkout, "config", "filter.tripwire.clean", "nonexistent-phalanx-test-filter")
+        (self.workspace.path / "source").write_bytes(b"changed synthetic data\n")
         report = inventory(api, config, {"repositories": {"repo"}}, {"repo": str(self.origin)})
         self.assertEqual(report["errors"], {})
         self.assertEqual(report["unmapped_entries"], [str(unknown)])
@@ -130,6 +146,10 @@ class WorktreeInventoryTests(unittest.TestCase):
         self.assertEqual((row["item"], row["head"]), ("item", self.workspace.head))
         self.assertEqual(row["executions"][0]["session"], "session")
         self.assertFalse(row["executions"][0]["writer_active"])
+        self.assertEqual(row["historical_writer_sessions"], "unknown")
+        self.assertEqual(row["tracked_cleanliness"], "unknown")
         self.assertEqual(row["preservation"], "head_reachable_from_current_origin")
         self.assertGreaterEqual(row["logical_bytes"], len(b"original\n"))
         self.assertIn("No exclusive runtime and launch retirement guard", row["reclamation_blockers"])
+        with self.assertRaisesRegex(WorkspaceError, "checkout filter"):
+            self.reclaim()
