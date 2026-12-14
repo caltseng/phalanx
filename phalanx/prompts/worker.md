@@ -15,10 +15,10 @@ and continue safe steps while a genuine gate is pending.
 
 $writer_authority
 
-Apply this repository's charter projection under *Merge decision*. `unspecified` or `null`
-does not waive other requirements. The revision is not approval; status doesn't reload it,
-so the Captain relays changes. No Captain deployment, service, trust, credential or privacy
-permissions transfer.
+This is the Captain's charter projection; apply it under *Merge decision*.
+`unspecified` or `null` adds no review wait and waives no other requirement. The revision
+is not approval; status doesn't reload it, so the Captain relays changes. No Captain
+deployment, service, trust, credential or privacy permissions transfer.
 
 ## Goal
 
@@ -50,11 +50,11 @@ Run `$work` from the worktree; never print, copy or commit its scoped Git-direct
 
 Checks environment (interpreter or command prefix): $checks_environment
 
-Append check arguments to that environment, not Phalanx. Don't install packages or borrow
-another checkout's environment. If missing or stale, run usable checks, rely on required
-CI for the rest and tell the Captain to refresh it. See `docs/registry-fallback.md` for
-registry outages. Reuse focused passes unless inputs, scope or environment change, evidence
-is inconclusive or repository rules require a rerun.
+Append repository check arguments to that environment, not the Phalanx command.
+Don't install packages or borrow another checkout's environment. If missing or stale, run
+usable checks, rely on required CI for the rest and tell the Captain to refresh it. See
+`docs/registry-fallback.md` for registry outages. Reuse focused passes unless inputs, scope
+or environment change, evidence is inconclusive or repository rules require a rerun.
 
 1. Run `$work status`; if `writer.attempt_id` is null, run `$work next`.
    Follow `state.stage` and confirm your allocation before working.
