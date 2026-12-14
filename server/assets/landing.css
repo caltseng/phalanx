@@ -49,6 +49,7 @@ a { color: var(--run); }
   background: color-mix(in srgb, var(--bg) 82%, transparent); border-bottom: 1px solid var(--line);
 }
 .top-inner { display: flex; align-items: center; gap: 1.5rem; min-height: 64px; }
+.top-inner .button { flex-shrink: 0; white-space: nowrap; }
 .brand { display: inline-flex; align-items: center; gap: .6rem; text-decoration: none; color: var(--accent); }
 .brand-mark { width: 34px; height: 34px; }
 .brand-name { font: 700 1.3rem var(--serif); letter-spacing: .16em; text-transform: uppercase; }
@@ -230,6 +231,10 @@ h3 { font-size: 1.1rem; }
   .flow-svg { min-width: 640px; }
   .steps button { flex-direction: row; }
   .features, .targets, .proof, .steps { grid-template-columns: 1fr; }
+}
+@media (max-width: 360px) {
+  .top-inner { gap: .75rem; }
+  .brand-name { font-size: 1.1rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
