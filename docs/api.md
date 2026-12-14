@@ -158,13 +158,9 @@ destinations. Only a fresh heartbeat from the same registration restores routing
 The server keeps the greatest reported Captain `compaction_count`; omitting it or sending
 `null` preserves it.
 
-### Captain identity in Scribe
-
-Captain detail and list reads expose `runtime` from the declared pickup scope or a recognized native
-session reference. A configured Captain client reports the local short hostname as
-`pickup.machine_name` on heartbeat. Both reads expose that value as `machine_name`.
-Unavailable identity fields are omitted. Deploy the server before updating Captain
-clients to report the machine name.
+Captain detail and list reads expose `runtime` and `machine_name` when known.
+Heartbeats report the short hostname as `pickup.machine_name`. Upgrade the server
+before clients begin reporting it.
 
 ### Captain workflow reinforcement
 
