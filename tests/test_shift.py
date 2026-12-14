@@ -479,23 +479,32 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
 
     def test_delegated_intake_cli_uses_existing_owner_endpoint_and_validates_before_writes(self):
         Path(self.config["charter"]).write_text(CHARTER + DELEGATION, encoding="utf-8")
+        self.config["runtime"] = "copilot-app"
         charter = load_charter(self.config)
-        captain = shift.start(self.api, charter, "captain", config=self.config)["captain"]["id"]
+        binding = "ghapp://sessions/11111111-2222-3333-4444-555555555555"
+        captain = shift.start(self.api, charter, binding, config=self.config)["captain"]["id"]
+        other = shift.start(self.api, charter, "codex://threads/11111111-2222-3333-4444-555555555555",
+                            config=dict(self.config, runtime="codex"))["captain"]["id"]
         root = Path(self.config["charter"]).parent
         config = root / "shift.json"
         config.write_text(json.dumps(self.config), encoding="utf-8")
         payload = root / "request.json"
         payload.write_text(json.dumps({"repository_id": "repo", "goal": "Implement player"}), encoding="utf-8")
-        command = ["shift", "--config", str(config), "intake", "--captain", captain,
+        command = ["shift", "--config", str(config), "intake", "--captain-session", binding,
                    "--source-session", "coordinator-session", "--request-id", "stable-request",
                    "--file", str(payload)]
+        env = {"PHALANX_RUNNER_TOKEN": RUNNER, "PHALANX_OWNER_TOKEN": OWNER}
+        refused = run_cli([*command, "--captain", other], env=env)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("exact current live Captain", refused.stderr)
+        command.extend(["--captain", captain])
         for _ in range(2):
-            result = run_cli(command, env={"PHALANX_RUNNER_TOKEN": RUNNER, "PHALANX_OWNER_TOKEN": OWNER})
+            result = run_cli(command, env=env)
             self.assertEqual(result.returncode, 0, result.stderr)
             receipt = json.loads(result.stdout)
             self.assertEqual(receipt["status"], "queued")
         payload.write_text(json.dumps({"repository_id": "other", "goal": "Outside scope"}), encoding="utf-8")
-        result = run_cli(command, env={"PHALANX_RUNNER_TOKEN": RUNNER, "PHALANX_OWNER_TOKEN": OWNER})
+        result = run_cli(command, env=env)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("outside", result.stderr)
         with closing(sqlite3.connect(self.database)) as db:
@@ -846,6 +855,59 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         self.assertNotIn(current, {entry["id"] for entry in self.api("/v1/captains?limit=100")["captains"]})
         self.assertEqual(self.api("/v1/captains/current")["captain"],
                          {"id": current, "session_ref": "active-chat"})
+
+    def test_scoped_current_matches_only_the_exact_live_native_binding(self):
+        native_id = "11111111-2222-3333-4444-555555555555"
+        local = "ghapp://sessions/" + native_id
+        remote = "codex://threads/" + native_id
+
+        def start(reference, runtime):
+            return self.api("/v1/captains", body={"session_ref": reference,
+                "charter_revision": self.charter["revision"],
+                "pickup": {"runtime": runtime, "repositories": {"repo": None}}})["id"]
+
+        app = start(local, "copilot-app")
+        codex = start(remote, "codex")
+        start(local, "codex")
+        self.assertEqual(self.cli_json("current")["status"], "ambiguous")
+        for ref, captain in ((local, app), (remote, codex)):
+            self.assertEqual(self.cli_json("current", "--session-ref", ref)["captain"],
+                             {"id": captain, "session_ref": ref})
+        local_item = self.item(goal="Pick up in the receiving runtime")
+        selected = self.cli_json("current", "--session-ref", local)["captain"]["id"]
+        launch = shift.launch(self.api, dict(self.config, runtime="copilot-app"), self.charter,
+                              selected, local_item["id"])
+        self.assertEqual(launch["writer"]["captain_id"], app)
+        for ref in (native_id, "ghapp://sessions/not-a-session"):
+            self.assertIsNone(self.cli_json("current", "--session-ref", ref)["captain"])
+        for query in ("session_ref=", "session_ref=%", "session_ref=a&session_ref=b", "runtime=codex"):
+            self.assertEqual(self.request(f"/v1/captains/current?{query}", RUNNER)[0], 422)
+
+        duplicate = start(local, "copilot-app")
+        current = self.cli_json("current", "--session-ref", local)
+        self.assertEqual((current["status"], current["captain"]), ("ambiguous", None))
+        self.assertEqual({candidate["id"] for candidate in current["candidates"]}, {app, duplicate})
+        shift.heartbeat(self.api, self.charter, duplicate, state="ending")
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE captains SET heartbeat_at=? WHERE id=?", ("2000-01-01T00:00:00+00:00", app))
+        current = self.cli_json("current", "--session-ref", local)
+        self.assertEqual((current["status"], current["captain"]), ("stale", None))
+        self.assertEqual([row["id"] for row in current["stale"]], [app])
+        self.assertEqual(self.cli_json("current", "--session-ref", remote)["captain"]["id"], codex)
+        self.assertEqual(self.cli_json("current")["status"], "ambiguous")
+        intake = ["--api-url", self.url, "intake", "repo", "Queue when local pickup is stale",
+                  "--target", "report", "--key", "verified-direct-request"]
+        receipts = []
+        for _ in range(2):
+            receipt = run_cli(intake, env={"PHALANX_OWNER_TOKEN": OWNER})
+            self.assertEqual(receipt.returncode, 0, receipt.stderr)
+            receipts.append(json.loads(receipt.stdout))
+        self.assertEqual(*receipts)
+        launch = shift.launch(self.api, dict(self.config, runtime="codex"), self.charter,
+                              codex, receipts[0]["id"])
+        self.assertEqual(launch["writer"]["captain_id"], codex)
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM work_items").fetchone()[0], 2)
 
     def cli_json(self, *arguments):
         result = self.shift_cli(*arguments)

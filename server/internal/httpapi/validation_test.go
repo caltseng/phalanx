@@ -141,6 +141,17 @@ func TestOpenAPIDocumentsNativeValidationIssues(t *testing.T) {
 	response := httptest.NewRecorder()
 	(&Handler{}).ServeHTTP(response, httptest.NewRequest("GET", "/openapi.json", nil))
 	var document struct {
+		Paths map[string]map[string]struct {
+			Parameters []struct {
+				Name     string `json:"name"`
+				In       string `json:"in"`
+				Required bool   `json:"required"`
+				Schema   struct {
+					Type string `json:"type"`
+				} `json:"schema"`
+			} `json:"parameters"`
+			Responses map[string]json.RawMessage `json:"responses"`
+		} `json:"paths"`
 		Components struct {
 			Schemas map[string]struct {
 				Properties map[string]json.RawMessage `json:"properties"`
@@ -150,6 +161,15 @@ func TestOpenAPIDocumentsNativeValidationIssues(t *testing.T) {
 	}
 	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &document) != nil {
 		t.Fatal(response.Code, response.Body.String())
+	}
+	routing := document.Paths["/v1/captains/current"]["get"]
+	if len(routing.Parameters) != 1 {
+		t.Fatalf("expected one Captain lookup parameter, got %+v", routing.Parameters)
+	}
+	selector := routing.Parameters[0]
+	if selector.Name != "session_ref" || selector.In != "query" || selector.Required || selector.Schema.Type != "string" ||
+		routing.Responses["422"] == nil {
+		t.Errorf("expected an optional string session_ref query and a validation response, got %+v", selector)
 	}
 	schema := document.Components.Schemas["ValidationError"]
 	if len(schema.Properties) != 2 || schema.Properties["loc"] == nil || schema.Properties["msg"] == nil ||

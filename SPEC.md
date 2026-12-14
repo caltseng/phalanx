@@ -79,8 +79,11 @@ Operational detail lives in its canonical home:
 
 ## Dispatch and execution
 
-The current Captain may admit owner-requested or delegated work through ordinary
-owner-authenticated intake; see [the workflow](docs/direct-path.md#captain-and-delegated-intake)
+An authorized direct request prefers pickup by the receiving runtime's verified live Captain,
+using its exact native binding rather than global uniqueness. The idempotent owner intake
+receipt does not depend on resolving a Captain and leaves work eligible for shared-queue
+pickup if local pickup is unavailable. The current Captain may also admit delegated work
+through ordinary owner-authenticated intake; see [the workflow](docs/direct-path.md#captain-and-delegated-intake)
 and [intake policy](phalanx/prompts/intake.md); receipt compatibility is in
 [the intake handler](server/internal/application/application.go). Observed native-session usage is display-only
 and never changes lifecycle, dispatch or capacity. Captains can publish a provider-specific
