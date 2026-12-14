@@ -142,13 +142,7 @@ Writers invoke it from their item worktree, for example
 `& "C:\muster\envs\example\checks.ps1" npm run ci`. `checks.ps1` is Windows-only;
 macOS/Linux use a POSIX prefix such as `/srv/muster/envs/example/run npm run ci`.
 
-The Captain or operator, never a writer, provisions and refreshes the environment: run
-`npm ci` there from the base branch's `package.json`/`package-lock.json`, install the
-required Playwright browsers into its `ms-playwright` directory, and write the lockfile's
-lowercase SHA-256 (LF-normalized, UTF-8 without BOM) to `lock.sha256`. A differing worktree
-lockfile fails the local check; that writer keeps working, relies on repository CI and tells
-the Captain, which refreshes the environment after the change lands on the base branch.
-Keep paths and installed versions in the private runbook.
+The [Captain wake automatically refreshes managed npm environments](npm-provisioning.md#prepared-checks-refresh); writers use CI while their local environment is stale.
 
 ### Captain and delegated intake
 

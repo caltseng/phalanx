@@ -502,7 +502,11 @@ class ChecksWrapperTest(unittest.TestCase):
             (tree / "package-lock.json").write_bytes(lock.replace("\n", "\r\n").encode())
             probe = tree / "probe.py"
             probe.write_text(
-                "import os,sys\nprint(os.environ['PLAYWRIGHT_BROWSERS_PATH'])\n"
+                "import os,sys\nfrom pathlib import Path\n"
+                "browsers = Path(os.environ['PLAYWRIGHT_BROWSERS_PATH'])\nprint(browsers)\n"
+                "stamp = browsers.parent / 'lock.sha256'\n"
+                "try:\n    stamp.rename(stamp.with_suffix('.retired'))\n"
+                "except PermissionError:\n    print('stamp protected during check')\n"
                 "print(sys.argv[1])\nsys.exit(7)\n")
             script = Path(__file__).resolve().parents[1] / "scripts" / "checks.ps1"
             command = ["powershell", "-NoProfile", "-File", str(script),
@@ -511,6 +515,7 @@ class ChecksWrapperTest(unittest.TestCase):
             self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
             self.assertIn(str(environment / "ms-playwright"), result.stdout)
             self.assertIn("two words", result.stdout)
+            self.assertIn("stamp protected during check", result.stdout)
             self.assertEqual((tree / "node_modules").resolve(), (environment / "node_modules").resolve())
             (tree / "package-lock.json").write_text("changed")
             result = subprocess.run(command, cwd=tree, capture_output=True, text=True)

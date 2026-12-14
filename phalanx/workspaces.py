@@ -233,10 +233,10 @@ class WorkspaceManager:
                     raise WorkspaceError("Completed workspace origin does not match the registered remote")
             return snapshot
 
-    def resolve_origin_base(self, branch: str) -> str:
+    def resolve_origin_base(self, branch: str, *, fetch: bool = False) -> str:
         """Pin the configured origin tracking branch before preparing development."""
         self._verify_checkout()
-        return self._resolve_origin_base(branch)
+        return self._resolve_origin_base(branch, fetch=fetch)
 
     def _resolve_origin_base(self, branch: str, *, fetch: bool = False) -> str:
         ref = f"refs/remotes/origin/{branch}"
@@ -244,7 +244,8 @@ class WorkspaceManager:
             raise WorkspaceError("A development base branch is required")
         git(self.checkout, "check-ref-format", f"refs/heads/{branch}")
         if fetch:
-            git(self.checkout, "fetch", "--quiet", "origin", f"+refs/heads/{branch}:{ref}")
+            git(self.checkout, "-c", "credential.interactive=false", "fetch", "--quiet",
+                "origin", f"+refs/heads/{branch}:{ref}")
         sha = git(self.checkout, "show-ref", "--verify", "--hash", ref).strip()
         if git(self.checkout, "--no-replace-objects", "cat-file", "-t", sha).strip() != "commit":
             raise WorkspaceError("The exact origin tracking ref must point to a commit")

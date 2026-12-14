@@ -313,30 +313,30 @@ class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
             self.assertFalse(shift.credential_path(cwd).exists())
             return mock.Mock(returncode=1, stderr=b"npm error code E401\nprivate registry detail")
 
-        with mock.patch("phalanx.shift._npm_command", return_value=["npm-test"]), \
-             mock.patch("phalanx.shift.subprocess", wraps=shift.subprocess) as npm, \
+        with mock.patch("phalanx.prepared_checks._npm_command", return_value=["npm-test"]), \
+             mock.patch("phalanx.prepared_checks.subprocess.run") as npm, \
              mock.patch.dict("os.environ", {"PHALANX_RUNNER_TOKEN": "not-for-npm"}):
             mapping["checks_environment"] = "operator-prepared wrapper"
             shift._prepare_npm(workspace.path, mapping)
-            npm.run.assert_not_called()
+            npm.assert_not_called()
             mapping["npm_dependencies"] = "local"
 
-            npm.run.side_effect = install
+            npm.side_effect = install
             with self.assertRaisesRegex(shift.ShiftError, r"Cannot prepare workspace.*npm ci.*E401"):
                 shift.launch(self.api, self.config, self.charter, captain, item["id"])
             self.assertEqual(shift.status(self.api, self.charter)["active_writers"], 0)
 
-            npm.run.side_effect = None
-            npm.run.return_value = mock.Mock(returncode=0)
+            npm.side_effect = None
+            npm.return_value = mock.Mock(returncode=0)
             launched = shift.launch(self.api, self.config, self.charter, captain, item["id"])
             replayed = shift.launch(self.api, self.config, self.charter, captain, item["id"])
             self.assertEqual(launched["writer"]["id"], replayed["writer"]["id"])
-            self.assertEqual(npm.run.call_count, 2)
+            self.assertEqual(npm.call_count, 2)
 
     def test_launch_without_node_lockfile_does_not_look_up_npm(self):
         captain = shift.start(self.api, self.charter, "chat-1", config=self.config)["captain"]["id"]
         item = self.item()
-        with mock.patch("phalanx.shift._npm_command") as command:
+        with mock.patch("phalanx.prepared_checks._npm_command") as command:
             shift.launch(self.api, self.config, self.charter, captain, item["id"])
             command.assert_not_called()
 

@@ -1,5 +1,6 @@
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -19,6 +20,94 @@ from shift_fixtures import CHARTER, ShiftFixture
 
 
 class ShiftWakeTest(ShiftFixture, unittest.TestCase):
+    def _prepared_web(self):
+        root = Path(self.config["worktrees"]).parent
+        origin = root / "web-origin"
+        origin.mkdir()
+        git(origin, "init", "-q", "-b", "main")
+        (origin / "package.json").write_text('{"name":"web"}\n', encoding="utf-8")
+        (origin / "package-lock.json").write_text('{"lockfileVersion":3}\n', encoding="utf-8")
+        git(origin, "add", "package.json", "package-lock.json")
+        git(origin, "commit", "-m", "Initial web")
+        checkout = root / "web-checkout"
+        git(root, "clone", "-q", str(origin), str(checkout))
+        environment = root / "prepared checks"
+        environment.mkdir()
+        (environment / "node_modules").mkdir()
+        (environment / "node_modules" / "old").touch()
+        (environment / "lock.sha256").write_text(
+            hashlib.sha256(b'{"lockfileVersion":3}\n').hexdigest() + "\n", encoding="ascii")
+        self.assertEqual(self.request("/v1/repositories", OWNER, {
+            "id": "web", "remote": origin.as_uri()})[0], 200)
+        self.config["repositories"]["web"] = {
+            "checkout": str(checkout), "base_branch": "main",
+            "checks_environment": f'& "{environment / "checks.ps1"}"',
+        }
+        return origin, checkout, environment
+
+    def test_wake_refreshes_from_remote_base_not_the_dirty_checkout_and_skips_a_current_hash(self):
+        origin, checkout, environment = self._prepared_web()
+        captain = shift.start(self.api, self.charter, "checks-refresh", config=self.config)["captain"]["id"]
+        (checkout / "package-lock.json").write_text("dirty", encoding="utf-8")
+        lockfile = b'\xef\xbb\xbf{"lockfileVersion":3,"name":"web"}\r\n'
+        (origin / "package-lock.json").write_bytes(lockfile)
+        git(origin, "-c", "core.autocrlf=false", "add", "package-lock.json")
+        git(origin, "commit", "-m", "Change base lockfile")
+
+        def install(staging):
+            self.assertEqual((staging / "package.json").read_text(encoding="utf-8"), '{"name":"web"}\n')
+            self.assertEqual((staging / "package-lock.json").read_bytes(), lockfile)
+            playwright = staging / "node_modules" / "playwright"
+            playwright.mkdir(parents=True)
+            (playwright / "cli.js").touch()
+
+        with (mock.patch("phalanx.prepared_checks.install_npm", side_effect=install) as npm,
+              mock.patch("phalanx.prepared_checks.shutil.which", return_value="node-test"),
+              mock.patch("phalanx.prepared_checks._install", return_value=SimpleNamespace(returncode=0)) as run):
+            for _ in range(2):
+                result = shift.wake(self.api, self.charter, captain, config=self.config)
+                self.assertFalse(any(flag["kind"].startswith("checks_refresh_failed_")
+                                     for flag in result["status"]["flags"]))
+        npm.assert_called_once()
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0][-1], "install")
+        self.assertEqual(run.call_args.args[2]["PLAYWRIGHT_BROWSERS_PATH"],
+                         str(run.call_args.args[1] / "ms-playwright"))
+        digest = hashlib.sha256(b'{"lockfileVersion":3,"name":"web"}\n').hexdigest()
+        self.assertEqual((environment / "lock.sha256").read_text(encoding="ascii").strip(), digest)
+        self.assertTrue((environment / "node_modules" / "playwright" / "cli.js").is_file())
+        self.assertFalse((environment / "node_modules" / "old").exists())
+        self.assertEqual((checkout / "package-lock.json").read_text(encoding="utf-8"), "dirty")
+
+    def test_refresh_failure_is_one_non_gating_flag_and_clears_after_recovery(self):
+        origin, _, environment = self._prepared_web()
+        before = (environment / "lock.sha256").read_bytes()
+        captain = shift.start(self.api, self.charter, "checks-retry", config=self.config)["captain"]["id"]
+        item = self.item("web")
+        (origin / "package-lock.json").write_text('{"lockfileVersion":3,"name":"next"}\n', encoding="utf-8")
+        git(origin, "commit", "-am", "Change lockfile")
+        api = mock.Mock(wraps=self.api)
+        with mock.patch("phalanx.prepared_checks._install_browsers",
+                        side_effect=shift.ShiftError("Playwright browser installation failed")), \
+             mock.patch("phalanx.prepared_checks.install_npm"):
+            for _ in range(2):
+                wake = shift.wake(api, self.charter, captain, config=self.config)
+                flags = [flag for flag in wake["status"]["flags"] if flag["kind"].startswith("checks_refresh_failed_")]
+                self.assertEqual(len(flags), 1)
+                self.assertIn("web: prepared checks refresh failed: Playwright", flags[0]["reason"])
+                self.assertIn("next wake retries", flags[0]["recovery"])
+                self.assertFalse(flags[0]["notify_owner"])
+                self.assertIn(item["id"], wake["status"]["pickup_candidates"])
+        self.assertEqual((environment / "lock.sha256").read_bytes(), before)
+        self.assertTrue((environment / "node_modules" / "old").is_file())
+        self.assertEqual(sum(call.args == ("/v1/flags",) and call.kwargs.get("method") == "PUT"
+                             for call in api.call_args_list), 1)
+        with mock.patch("phalanx.prepared_checks.install_npm"):
+            recovered = shift.wake(api, self.charter, captain, config=self.config)
+        self.assertFalse(any(flag["kind"].startswith("checks_refresh_failed_")
+                             for flag in recovered["status"]["flags"]))
+        self.assertNotEqual((environment / "lock.sha256").read_bytes(), before)
+
     def test_wake_returns_post_scout_status_without_staging_or_a_second_heartbeat(self):
         self.assertEqual(self.request("/v1/repositories", OWNER, {
             "id": "second", "remote": "https://github.com/e/second.git"})[0], 200)
