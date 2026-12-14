@@ -296,12 +296,28 @@ func checkRepairRetirement(tx storage.Tx, itemID, executionID string, state Stat
 	if outstanding || state.Status == Running {
 		return &Conflict{"Repair retirement cannot cancel work with an active reservation or attempt"}
 	}
-	dependents, err := tx.DependentItems(itemID, "", 1)
-	if err != nil {
-		return err
-	}
-	if len(dependents) != 0 {
-		return &Conflict{"Repair retirement would strand prerequisite for item " + dependents[0] + "; resolve its link first"}
+	for cursor := ""; ; {
+		dependents, err := tx.DependentItems(itemID, cursor, refreshBatchSize)
+		if err != nil {
+			return err
+		}
+		for _, dependentID := range dependents {
+			current, err := tx.CurrentExecution(dependentID)
+			if err != nil {
+				return err
+			}
+			dependent, err := readState(current.State)
+			if err != nil {
+				return err
+			}
+			if !Terminal(dependent.Status) {
+				return &Conflict{"Repair retirement would strand prerequisite for item " + dependentID + "; resolve its link first"}
+			}
+		}
+		if len(dependents) < refreshBatchSize {
+			break
+		}
+		cursor = dependents[len(dependents)-1]
 	}
 	return nil
 }

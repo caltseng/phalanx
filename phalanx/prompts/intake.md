@@ -85,7 +85,9 @@ Use `phx cancel <item> --execution <inspected execution> --version <inspected ve
 only for a proven never-launched duplicate or verified already-satisfied intake, with no
 active writer or outstanding effects. Verify the cancellation and log the linked disposition
 with `shift action`. The server also refuses active reservations, attempts, possible
-publication, or links from dependents atomically.
+publication, or links from dependents with non-terminal current executions atomically.
+Terminal (cancelled, completed or failed) dependents do not block retirement; their links
+remain intact for history.
 A stale fence or uncertain receipt requires inspection, not a fresh
 cancellation against whatever is now current. Never mutate the original repository binding
 or retire live/ambiguous work. If evidence or authority is missing, hold with the specific
