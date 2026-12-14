@@ -19,7 +19,6 @@ const (
 	captainWakeGrace             = 10 * time.Minute
 	captainHandoffGrace          = 30 * time.Minute
 	captainReinforcementInterval = 90 * time.Minute
-	captainHoldDuration          = 30 * time.Minute
 )
 
 func captainRow(tx storage.Tx, id string) (storage.Captain, error) {

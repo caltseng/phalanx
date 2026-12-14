@@ -108,13 +108,13 @@ func (tx *Tx) OverdueQueue(cutoffMS int64) ([]storage.QueueProjection, error) {
 	return result, rows.Err()
 }
 
-func (tx *Tx) ActiveCaptainHolds(cutoff string) ([]storage.CaptainHold, error) {
+func (tx *Tx) ActiveCaptainHolds() ([]storage.CaptainHold, error) {
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT action.execution_id,action.captain_id,action.reason
 		FROM captain_actions AS action JOIN executions AS execution ON execution.id=action.execution_id
-		WHERE action.action=`+tx.text("held")+` AND action.created_at>? AND execution.status=`+tx.text("queued")+` AND action.version=execution.version
+		WHERE action.action=`+tx.text("held")+` AND execution.status=`+tx.text("queued")+` AND action.version=execution.version
 		AND NOT EXISTS(SELECT 1 FROM captain_actions AS latest
 			WHERE latest.execution_id=action.execution_id AND latest.version=action.version
-			AND (latest.created_at,latest.`+tx.ordinal()+`)>(action.created_at,action.`+tx.ordinal()+`))`, cutoff)
+			AND (latest.created_at,latest.`+tx.ordinal()+`)>(action.created_at,action.`+tx.ordinal()+`))`)
 	if err != nil {
 		return nil, err
 	}

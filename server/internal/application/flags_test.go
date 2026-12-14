@@ -198,6 +198,55 @@ func TestScopedPausePicksOnlyUnpausedCaptains(t *testing.T) {
 	}
 }
 
+func TestCaptainHoldPersistsUntilSupersededOrVersionChanges(t *testing.T) {
+	app, db := writerStore(t, 2, 1)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	record := func(id, action string, version int64, age time.Duration) {
+		t.Helper()
+		if err := app.Store.Write(ctx, func(tx storage.Tx) error {
+			return tx.InsertCaptainAction(id, "execution", "captain", version, action, "Lane order", timestamp(now.Add(-age)))
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	held := func(wake time.Time) bool {
+		t.Helper()
+		if _, err := db.Exec("UPDATE captains SET heartbeat_at=?", timestamp(wake)); err != nil {
+			t.Fatal(err)
+		}
+		var found bool
+		if err := app.Store.Read(ctx, func(tx storage.Tx) error {
+			current, err := pickupSnapshot(tx, wake)
+			_, found = current.Holds["execution"]
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	record("hold", "held", 1, 0)
+	for _, wake := range []time.Duration{0, 31 * time.Minute, 6 * time.Hour} {
+		if !held(now.Add(wake)) {
+			t.Fatal("deliberate hold lapsed on a later wake", wake)
+		}
+	}
+	record("released", "released", 1, -time.Minute)
+	if held(now.Add(2 * time.Minute)) {
+		t.Fatal("a later action did not supersede the hold")
+	}
+	record("rehold", "held", 1, -2*time.Minute)
+	if !held(now.Add(3 * time.Minute)) {
+		t.Fatal("a fresh hold on the current version was ignored")
+	}
+	if _, err := db.Exec("UPDATE executions SET version=2 WHERE id='execution'"); err != nil {
+		t.Fatal(err)
+	}
+	if held(now.Add(4 * time.Minute)) {
+		t.Fatal("hold survived a version change")
+	}
+}
+
 func TestPickupBlockNamesStaleReadyCaptains(t *testing.T) {
 	now := time.Now().UTC()
 	ready := now.UnixMilli() - 1

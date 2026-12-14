@@ -108,7 +108,7 @@ func operatorWait(row storage.OperatorRow, state State, now time.Time, current o
 			return &Wait{"Retry scheduled for " + automaticISO(at), "The retry delay elapses"}, since, nil, nil
 		}
 		if hold := current.Pickup.Holds[row.ID]; hold != "" {
-			return &Wait{hold, "A Captain launches it or the hold expires"}, since, nil, nil
+			return &Wait{hold, "A Captain launches it, records another action or the version changes"}, since, nil, nil
 		}
 	}
 	if row.Status == "running" && state.Stopping == nil && present(row.WriterID) &&

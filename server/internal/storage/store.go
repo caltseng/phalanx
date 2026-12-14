@@ -53,7 +53,7 @@ type Tx interface {
 	ClearFlag(kind, itemID, executionID, captainID string) (bool, error)
 	FlagWriters(executionID string) ([]FlagWriter, error)
 	OverdueQueue(cutoffMS int64) ([]QueueProjection, error)
-	ActiveCaptainHolds(cutoff string) ([]CaptainHold, error)
+	ActiveCaptainHolds() ([]CaptainHold, error)
 	OldestOpenWork() (*string, error)
 	RegisteredSessionReferences() ([]string, error)
 	AllArchivedSessions() (map[string]bool, error)
