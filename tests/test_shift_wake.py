@@ -64,6 +64,25 @@ class PreparedChecksTest(unittest.TestCase):
             prepared_checks._require_script_free(
                 b'{"scripts":{"prepare":"node patch-dependencies.js"}}', '{"packages":{}}')
 
+    def test_publication_refuses_unowned_sibling_and_recovers_owned_unstamped_tree(self):
+        with TemporaryDirectory() as temporary:
+            parent = Path(temporary).resolve()
+            legacy, target = parent / "checks", parent / "checks.phalanx-npm"
+            target.mkdir()
+            stamp = target / "lock.sha256"
+            stamp.write_text("unrelated", encoding="ascii")
+            staging = parent / "staging" / "next"
+            (staging / "node_modules").mkdir(parents=True)
+            with self.assertRaisesRegex(shift.ShiftError, "not owned by this environment"):
+                prepared_checks._publish(legacy, target, staging, "new")
+            self.assertEqual(stamp.read_text(encoding="ascii"), "unrelated")
+            # A stopped publisher may already have retired the stamp.
+            stamp.unlink()
+            (target / ".phalanx-npm-owner").write_text(str(legacy) + "\n", encoding="utf-8")
+            prepared_checks._publish(legacy, target, staging, "new")
+            self.assertEqual(stamp.read_text(encoding="ascii"), "new\n")
+            self.assertTrue((target / "node_modules").is_dir())
+
 
 class ShiftWakeTest(ShiftFixture, unittest.TestCase):
     def _prepared_web(self):

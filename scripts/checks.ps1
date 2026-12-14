@@ -23,7 +23,16 @@ try {
 $managed = $envRoot + '.phalanx-npm'
 $stamp = $null
 try {
-    foreach ($directory in @($managed, $envRoot)) {
+    $directories = @($envRoot)
+    if (Test-Path -LiteralPath $managed -PathType Container) {
+        $marker = Join-Path $managed '.phalanx-npm-owner'
+        if (-not ((Get-Item -LiteralPath $managed -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+            (Test-Path -LiteralPath $marker -PathType Leaf) -and
+            [IO.File]::ReadAllText($marker).TrimEnd("`r", "`n") -eq $envRoot) {
+            $directories = @($managed, $envRoot)
+        }
+    }
+    foreach ($directory in $directories) {
         $stampPath = Join-Path $directory 'lock.sha256'
         if (-not (Test-Path -LiteralPath $stampPath -PathType Leaf)) { continue }
         # Readers share the stamp; refresh cannot retire it until managed checks finish.
@@ -48,7 +57,7 @@ try {
             throw 'existing node_modules does not point to the prepared environment; refusing to replace it'
         }
         $current = [IO.Path]::GetFullPath([string]$item.Target)
-        $preparedTargets = @((Join-Path $envRoot 'node_modules'), (Join-Path $managed 'node_modules'))
+        $preparedTargets = @($directories | ForEach-Object { Join-Path $_ 'node_modules' })
         if ($current -notin $preparedTargets) {
             throw 'existing node_modules does not point to the prepared environment; refusing to replace it'
         }

@@ -21,6 +21,7 @@ MANIFEST = "package.json"
 LOCKFILE = "package-lock.json"
 STAMP = "lock.sha256"
 MANAGED_SUFFIX = ".phalanx-npm"
+MANAGED_OWNER = ".phalanx-npm-owner"
 REFRESH_LOCK = ".phalanx-refresh.lock"
 CURSOR = ".phalanx-checks-refresh.json"
 REFRESH_INSTALL_SECONDS = 180
@@ -130,14 +131,24 @@ def _base_inputs(manager, branch):
         raise ShiftError("Cannot fetch or read the registered base branch; check origin access and the base mapping") from exc
 
 
-def _publish(target, staging, digest):
+def _check_managed_owner(root, target):
+    if not os.path.lexists(target):
+        return
+    owner = target / MANAGED_OWNER
+    if (target.is_symlink() or target.is_junction() or not target.is_dir()
+            or owner.is_symlink() or not owner.is_file()
+            or os.path.normcase(owner.read_text(encoding="utf-8").rstrip("\n")) != os.path.normcase(str(root))):
+        raise ShiftError(f"The {MANAGED_SUFFIX} sibling is not owned by this environment; free the reserved path")
+
+
+def _publish(root, target, staging, digest):
+    _check_managed_owner(root, target)
     stamp = target / STAMP
     previous = staging.parent / "previous"
     previous_stamp = staging.parent / "previous-stamp"
-    if target.is_symlink() or target.is_junction() or (target.exists() and not target.is_dir()):
-        raise ShiftError("The managed npm path must be a real directory")
-    if target.exists() and (stamp.is_symlink() or not stamp.is_file()):
-        raise ShiftError(f"The managed npm directory needs its regular {STAMP}; check the reserved sibling path")
+    if os.path.lexists(stamp) and (stamp.is_symlink() or not stamp.is_file()):
+        raise ShiftError(f"Prepared {STAMP} must be a regular file")
+    (staging / MANAGED_OWNER).write_text(str(root) + "\n", encoding="utf-8")
     (staging / STAMP).write_text(digest + "\n", encoding="ascii")
     try:
         # Legacy readers use separate files. Managed readers hold the stamp open
@@ -172,6 +183,7 @@ def _refresh(root, remote, mapping, worktrees):
         manifest, lock = inputs
         lock_text = lock.decode("utf-8-sig").replace("\r\n", "\n")
         digest = hashlib.sha256(lock_text.encode()).hexdigest()
+        _check_managed_owner(root, target)
         for directory in (target, root):
             stamp = directory / STAMP
             try:
@@ -189,7 +201,7 @@ def _refresh(root, remote, mapping, worktrees):
             install_npm(staging, timeout=REFRESH_INSTALL_SECONDS)
             (staging / "node_modules").mkdir(exist_ok=True)
             _require_prepared_browsers(root, staging)
-            _publish(target, staging, digest)
+            _publish(root, target, staging, digest)
     return True
 
 
