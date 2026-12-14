@@ -119,7 +119,8 @@ Full-width desktop Captain and work rows stay on one line. Stable colored helmet
 identify Captains across active and completed work and link only eligible recorded
 chats; Copilot app and Codex runtimes show their vendors' unmodified app icons
 (sources and terms in `server/assets/runtime-icons/SOURCES.md`), other tooling a
-generic named glyph. Captain rows alone show reported machine markers,
+generic named glyph. Work rows reserve fixed icon slots before the title so the
+helmet and tool icon align even when titles truncate. Captain rows alone show reported machine markers,
 with a separate icon/machine legend. Missing historical machine identity is omitted,
 never guessed. Older installed Captain clients need a normal client upgrade and wake
 to report `pickup.machine_name`; no re-registration or historical backfill is needed.
