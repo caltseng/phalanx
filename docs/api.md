@@ -1,12 +1,8 @@
 # API reference
 
-The HTTP API is the only path to queue state. Every running server publishes its
-route, request and schema contract at `/openapi.json`, with interactive views at
-[`/docs`](https://phalanx.main-branch.com/docs) and `/redoc`. The source is
-[`server/internal/httpapi/contract-docs/openapi.json`](../server/internal/httpapi/contract-docs/openapi.json),
-and validation lives in [`server/internal/contract`](../server/internal/contract).
-Use the spec for paths, fields and enums. This page covers only what the spec cannot
-express: roles, idempotency, fencing and conflict semantics.
+Queue state is HTTP-only. See `/openapi.json` ([source](../server/internal/httpapi/contract-docs/openapi.json)),
+[`/docs`](https://phalanx.main-branch.com/docs), and `/redoc` for paths, fields and schemas.
+Validation lives in [`server/internal/contract`](../server/internal/contract).
 
 Outside the JSON contract:
 `GET`/`HEAD /` (landing page), the Scribe shell pages (`/operator/`, `/operator/queue`,
@@ -26,35 +22,28 @@ themselves. A route test fails if any other route is missing from the spec.
 | Viewer | Google session for an email in `PHALANX_GOOGLE_VIEWER_EMAILS` | Board reads only; other routes return 403 `Read-only viewer access` |
 | Intake | Google access token ([ChatGPT dispatch](chatgpt-dispatch.md)) | Repositories, item create/read, owner inbox and replies only |
 
-Successful requests made by a Captain with an owner or runner bearer refresh only that
-Captain's `heartbeat_at`, retaining the declared wake and the existing stale window. Shift
-clients identify the acting Captain with `X-Phalanx-Captain-ID` or, for archive calls, with
-`X-Phalanx-Captain-Session` (the registered native session reference). Captain actions and
-writer registration, updates and withdrawals use their validated `captain_id` instead.
-These fields attribute activity; they do not grant authorization. Unattributed calls and
-ended or removed registrations do not refresh liveness. Use `shift status --as-captain ID`
-to attribute status to yourself; `--captain ID` selects a read subject without attributing
-activity to it. If the activity write fails, the original response is preserved and carries
-`X-Phalanx-Liveness: unconfirmed`, which the CLI reports without retrying the operation.
+Successful owner/runner bearer calls refresh only the acting Captain's `heartbeat_at`,
+preserving wakes and the stale window. Attribution (not authorization) uses
+`X-Phalanx-Captain-ID`, `X-Phalanx-Captain-Session` (native reference), or validated
+`captain_id` for Captain actions and writer registration/update/withdrawal. Unattributed
+calls and ended/removed registrations never renew. `shift status --as-captain ID` attributes
+activity; `--captain ID` selects a read subject. `X-Phalanx-Liveness: unconfirmed` preserves
+the operation's response; the CLI warns without retrying.
 
-Board reads (`/v1/operator/*`, `/v1/flags`, `/v1/captains`, dispatch settings and stored
-reports) accept every authenticated role. With `PHALANX_LOCAL_BOARD=1`, direct loopback
-requests with a local Host can also read them without a token. The `/operator/api/*`
-adapters give Scribe narrow owner actions with the same bodies and responses as their
-`/v1` equivalents; tokenless local writes additionally require an exact same `Origin`.
-Other owner routes, including Captain removal, never accept tokenless local authority.
-A supplied credential is always validated, never replaced with local authority. Do not
-enable local mode behind proxies or tunnels or on shared deployments; see
+All authenticated roles can read board data (`/v1/operator/*`, `/v1/flags`, `/v1/captains`,
+dispatch settings, stored reports). `PHALANX_LOCAL_BOARD=1` also allows tokenless direct
+loopback reads with a local Host, and same-`Origin` writes to `/operator/api/*` adapters
+using their `/v1` contracts. Other owner routes, including Captain removal, require credentials.
+Supplied credentials are always validated. Never enable local mode behind proxies or tunnels
+or on shared deployments; see
 [the local board](work-items.md#operator-work-board).
 
-Browser writes authenticated by the owner token or a session require a same-origin
-`Origin` and no cross-site `Sec-Fetch-Site`. Nonbrowser clients without those headers
-are unaffected.
+Owner-token or session browser writes require same-origin `Origin` and no cross-site
+`Sec-Fetch-Site`. Nonbrowser clients without those headers are unaffected.
 
-The server records the authenticated principal as `actor` on intake, rerun, steer, reply
-and issue-scout settings changes: `google:<email>` for a session or Google token, otherwise the role
-(`owner` or `local`). Declared roles such as `steered_by` and `answered_by` are separate,
-and clients cannot set `actor`.
+Intake, rerun, steer, reply and issue-scout settings record the server-derived `actor`:
+`google:<email>` for a session or Google token, otherwise `owner` or `local`.
+`steered_by` and `answered_by` are separate client fields.
 
 ### Scribe Google sign-in
 
