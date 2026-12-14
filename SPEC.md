@@ -66,7 +66,9 @@ Operational detail lives in its canonical home:
   number. The local client reads the issue/comments with its credential, then posts an
   immutable owner-authenticated snapshot. Stable per-repo issue idempotency prevents
   duplicate retry intake; edited snapshots conflict. Issue content cannot grant authority
-  or edit config. This manual path remains distinct from optional periodic scouting.
+  or edit config. This manual path remains distinct from optional periodic scouting. A PR
+  that fully resolves a linked issue closes it on merge under the
+  [writer policy](phalanx/prompts/worker.md#stage-results).
 - Owner-configured periodic GitHub scouting persists its configuration, verified login and
   numeric user ID, cursor, claims and decisions in the server store and runs inside the
   existing Captain wake. Only open issues from that identity enter intake automatically;
