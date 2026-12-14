@@ -160,9 +160,9 @@ The server keeps the greatest reported Captain `compaction_count`; omitting it o
 
 ### Captain identity in Scribe
 
-Captain reads expose `runtime` from the declared pickup scope or a recognized native
+Captain detail and list reads expose `runtime` from the declared pickup scope or a recognized native
 session reference. A configured Captain client reports the local short hostname as
-`pickup.machine_name` on heartbeat. Captain reads expose that value as `machine_name`.
+`pickup.machine_name` on heartbeat. Both reads expose that value as `machine_name`.
 Unavailable identity fields are omitted. Deploy the server before updating Captain
 clients to report the machine name.
 
