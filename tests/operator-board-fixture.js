@@ -26,7 +26,7 @@
       sessionLink: sessionLink(copilotUrl) }
   };
   const checkActiveLayout = new URLSearchParams(location.search).has("header-only") &&
-    [1440, 921, 600].includes(innerWidth);
+    [1920, 1440, 921, 600].includes(innerWidth);
   const layoutRows = checkActiveLayout ? [
     { ...running, id: "layout-delivery", itemId: "item-layout-delivery", stage: "delivery",
       title: "Check the release with a long title and two flags", activeStartedAt: hourAgo,
@@ -38,7 +38,8 @@
   ] : [];
   const queued = {
     id: "queue", itemId: "item-queue", title: "Tidy docs", repo: "example/docs",
-    stage: "development", status: "queued", lastAdvancedAt: hourAgo, createdAt: hourAgo, publicationMode: "draft"
+    stage: "development", status: "queued", lastAdvancedAt: hourAgo, createdAt: hourAgo, publicationMode: "draft",
+    nextAction: "Waiting on a prerequisite with a very long explanation that must stay discoverable without stacking desktop metadata"
   };
   const external = { ...queued, id: "external", title: "Await CI", status: "waiting_for_external" };
   const resumed = { ...queued, id: "resumed", title: "Resumed work",
@@ -53,7 +54,7 @@
     itemCreatedAt: minutesBeforeClose(672), itemActiveStartedAt: minutesBeforeClose(78),
     createdAt: minutesBeforeClose(33), activeStartedAt: minutesBeforeClose(30), stageStartedAt: minutesBeforeClose(20),
     output: { kind: "pr", url: "https://example.com/pull/1" },
-    writer: { state: "ended", runtime: "codex", sessionId: nativeId, sessionLink: sessionLink(codexUrl) },
+    writer: { state: "ended", runtime: "codex", captainId: "cap-1", sessionId: nativeId, sessionLink: sessionLink(codexUrl) },
     delivery: { mergeCommit: "a40536e" + "0".repeat(33), method: "squash_or_rebase", mergedAt: minutesBeforeClose(15) }
   };
   const longMerge = {
@@ -106,6 +107,8 @@
     { id: "cap-2", state: "active", live: true, heartbeatAt: now, sessionLink: sessionLink(codexUrl),
       runtime: "codex", machineName: "workstation" }
   ];
+  if (checkActiveLayout) captains[2].handoffNote =
+    "A long representative Captain handoff explains the next delivery action without creating a second desktop row";
   let offline = false;
   let pending;
   let pendingSignal;
@@ -261,7 +264,8 @@
         }
       }
       if (innerWidth >= 360) {
-        assert(bands.length <= (innerWidth > 760 ? 1 : 2),
+        const mobileLines = row.querySelector(".reason").textContent ? 3 : 2;
+        assert(bands.length <= (innerWidth > 760 ? 1 : mobileLines),
           "Closed row uses too many lines at " + innerWidth + "px: " + row.textContent);
       }
       assert(!row.querySelector(".writer"), "Closed row omits the ended writer");
@@ -280,11 +284,66 @@
           "Shortfall does not move the closed " + selector + " column");
       }
     }
-    if (innerWidth >= 1280) {
+    if (innerWidth >= 1920) {
       assert(item("long").scrollWidth <= item("long").clientWidth, "Desktop gives the long title enough room");
     }
   }
   const section = id => root.querySelector(".sec-" + id);
+  function checkCompactRows() {
+    const line = id => item(id).closest("li").querySelector(".line");
+    const captain = root.querySelector('[data-focus="captain-helmet:cap-1"]');
+    const color = node => getComputedStyle(node.querySelector(".mark-captain")).color;
+    const active = line("run").querySelector(".captain-helmet");
+    const closed = line("done").querySelector(".captain-helmet");
+    assert(color(captain) === color(active) && color(active) === color(closed),
+      "Captain color follows the same identity across active and completed rows");
+    const helmets = [...root.querySelectorAll(".captains .captain-helmet")];
+    assert(new Set(helmets.map(color)).size === helmets.length, "Captain identities have distinct colors");
+    const hue = node => Number(/hsl\(([\d.]+)/.exec(node.getAttribute("style"))[1]);
+    const difference = Math.abs(hue(captain) - hue(root.querySelector('[data-focus="captain-helmet:cap-2"]')));
+    assert(Math.min(difference, 360 - difference) > 20, "Adjacent Captain IDs do not receive nearly identical colors");
+    assert(active.getAttribute("href") === copilotUrl && closed.getAttribute("href") === copilotUrl,
+      "Active and completed helmets use only the recorded Captain link");
+    assert(!root.querySelector(".sec-queued .machine-marker") &&
+      !root.querySelector(".items .machine-marker") &&
+      !root.querySelector(".items .captain-environment"), "Work items never repeat machine attribution");
+    assert([...root.querySelectorAll(".captain-environment .runtime-icon")].every(node =>
+      node.getAttribute("aria-label") && node.title && !node.textContent.trim()),
+    "Tool icons retain accessible names without runtime text filler");
+    assert(root.querySelector(".identity-legend").textContent.includes("workstation") &&
+      !root.querySelector(".captains .captain-ended .machine-marker"),
+    "Machine legend describes reported markers without inventing historical identity");
+    const machines = [...root.querySelectorAll('.machine-marker[aria-label="Machine: workstation"]')];
+    assert(machines.length >= 2 && machines.every(node =>
+      getComputedStyle(node).getPropertyValue("--identity-color").trim()) &&
+      new Set(machines.map(node => getComputedStyle(node).color)).size === 1,
+    "Machine and legend colors survive the production style policy");
+    assert(!line("resumed").querySelector(".captain-helmet"),
+      "An ended open-work binding does not claim a current Captain");
+    assert(line("resumed").querySelector(".writer").textContent === "session",
+      "Historical session links do not repeat meaningless ended labels");
+    if (innerWidth > 760) {
+      for (const selector of [".captains", ".sec-active .items", ".sec-queued .items", ".closed"]) {
+        const rows = [...root.querySelectorAll(selector + " > .row > .line")];
+        assert(rows.length, "Geometry covers " + selector);
+        for (const row of rows) {
+          assert(row.getBoundingClientRect().height <= 40,
+            "Desktop row remains one line at " + innerWidth + "px: " + row.textContent);
+          const visible = [...row.querySelectorAll(".captain-name > *, .item-context > *, .dur > *")]
+            .filter(node => node.getClientRects().length);
+          const bounds = row.getBoundingClientRect();
+          assert(visible.every(node => {
+            const rect = node.getBoundingClientRect();
+            return rect.top >= bounds.top && rect.bottom <= bounds.bottom;
+          }), "Nested row metadata stays on the same desktop line");
+        }
+      }
+    } else {
+      assert(document.documentElement.scrollWidth <= innerWidth, "Mobile has no horizontal page overflow");
+      assert(getComputedStyle(line("run").querySelector(".reason")).whiteSpace === "normal",
+        "Mobile explanations can wrap rather than disappear");
+    }
+  }
   const status = () => root.querySelector('[role="status"]').textContent;
   const refresh = () => root.querySelector('[data-action="refresh"]').click();
   const contrastEvidence = [];
@@ -318,8 +377,8 @@
       document.documentElement.dataset.theme = theme;
       const colors = selector => getComputedStyle(root.querySelector(selector)).color;
       assert(colors(".captains .t-run .mark-captain") !== colors(".mark-run"), theme + ": Captain is not Active blue");
-      surface.style.color = theme === "light" ? "#886000" : "#ecc46d";
-      assert(colors(".captains .t-run .mark-captain") === getComputedStyle(surface).color, theme + ": approved gold reaches the live helmet");
+      assert(new Set([...root.querySelectorAll(".captains .mark-captain")].map(node =>
+        getComputedStyle(node).color)).size > 1, theme + ": Captain identities use distinct helmet colors");
       surface.style.color = theme === "light" ? "#1d5fbf" : "#79b8ff";
       assert(colors(".mark-run") === getComputedStyle(surface).color, theme + ": approved blue reaches Active spears");
       assert(colors(".glyph.t-wait") === colors(".glyph.t-idle") &&
@@ -480,6 +539,7 @@
       "Live/source context and global summary metrics remain visible: " +
         JSON.stringify({ health: health.textContent, counts: summary.querySelector(".counts").textContent }));
       checkClosedTiming();
+      checkCompactRows();
       if (checkActiveLayout) {
         const rows = [...section("active").querySelectorAll(".line")];
         const cells = selector => rows.map(row => row.querySelector(selector));
@@ -674,11 +734,10 @@
     "Home counts cover the entire queue, not the loaded page");
     assert(item("run").closest("li").querySelector(".reason").textContent === running.nextAction,
       "Running rows retain the server's next action");
-    const manager = id => item(id).closest("li").querySelector(".item-captain").textContent;
-    assert(manager("run") === "Captain cap-1 · GitHub Copilot app · workstation" &&
-      manager("wait") === "Captain cap-2 · Codex · workstation",
-      "Running and waiting rows identify different Captains sharing a machine");
-    assert(manager("queue") === "Captain unassigned" && manager("resumed") === "Captain unassigned",
+    const manager = id => item(id).closest("li").querySelector(".item-captain");
+    assert(manager("run").title === "cap-1" && manager("wait").title === "cap-2",
+      "Running and waiting rows identify distinct Captains without repeating their machine");
+    assert(manager("queue").title === "Captain unassigned" && manager("resumed").title === "Captain unassigned",
       "A never-assigned item and an item with an ended writer both show as unassigned");
     const target = window.PhalanxOperatorBoard.sessionTarget;
     assert(target({ sessionLink: sessionLink(copilotUrl) }).url === copilotUrl &&
@@ -857,9 +916,10 @@
       "Unavailable refreshed telemetry removes only the compaction badge");
     captains[2].compactionCount = 1;
     assert(section("captains").querySelector(".captains li").textContent.includes("cap-1"), "Live Captains sort first");
-    assert([...section("captains").querySelectorAll(".captain-environment")].map(node => node.textContent).join("|") ===
-      "GitHub Copilot app · workstation|Codex · workstation|Codex · laptop|Tooling unknown · Machine unknown",
-      "Captain rows expose tooling, the machine and unknown metadata for older registrations");
+    assert([...section("captains").querySelectorAll(".captain-environment")].map(node => node.title).join("|") ===
+      "GitHub Copilot app · workstation|Codex · workstation|Codex · laptop|Tooling unknown · Machine not reported by this Captain client",
+      "Captain icons expose tooling and honest unknown metadata in details");
+    checkCompactRows();
     assert(/heartbeat \d+s ago/.test(section("captains").textContent), "Heartbeat age has context and ago");
     assert(section("captains").querySelector("time").getAttribute("aria-label").includes("T"), "Absolute time accessible");
     const formation = item("run").closest("li").querySelector(".mark-run");
@@ -931,9 +991,11 @@
       "Closed age remains independent of check-in time");
     checkClosedTiming();
     ended().open = true;
+    root.querySelector(".identity-legend").open = true;
     refresh();
     await tick();
     assert(ended().open, "Ended expansion survives refresh");
+    assert(root.querySelector(".identity-legend").open, "Icon legend stays open across refresh");
     assert(item("wait").textContent === waiting.title && !root.querySelector("img"), "Untrusted text stays text");
     assert(!root.querySelector('a[href^="javascript:"]'), "Unsafe link omitted");
     assert(root.querySelector('a[href="' + success.output.url + '"]')?.textContent === "#1", "Closed PR link");
@@ -984,8 +1046,9 @@
     assert(detail().querySelector(".captain-ref .t-attn .mark-captain") &&
       detail().querySelector(".captain-ref").textContent.includes("stale"),
     "Stale Captain reference keeps its helmet and explicit state");
-    assert(manager("run") === "Captain cap-stal · Codex · laptop · stale",
-      "The row follows its new writer binding and shows the Captain's machine and health");
+    assert(manager("run").title === "cap-stale" &&
+      manager("run").querySelector(".captain-helmet").title.includes("stale"),
+      "The compact row follows its new writer binding and exposes Captain health on hover");
     running.writer.captainId = "cap-unlisted";
     refresh();
     await tick();
@@ -995,6 +1058,17 @@
     running.writer.captainId = "cap-1";
     assert(detail().textContent.includes("Merged") && detail().querySelector(".chip .mark-flag"), "Mapped target and flag in details");
     assert(!detail().textContent.includes("Which target?"), "Late detail ignored");
+    item("wait").click();
+    await tick();
+    pending(detailData(waiting, null));
+    await tick();
+    const waitingDetail = root.querySelector("#detail-wait");
+    assert(waitingDetail.querySelector(".captain-ref").textContent.includes("cap-2") &&
+      !waitingDetail.textContent.includes("workstation") &&
+      !waitingDetail.querySelector(".machine-marker, .captain-environment"),
+    "Expanded waiting work with a known Captain does not repeat machine metadata");
+    item("run").click();
+    await tick();
     button("Next history page").click();
     button("Next open work page").click();
     button("Next recent outcomes page").click();
