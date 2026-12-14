@@ -282,23 +282,25 @@ ordinary heartbeats retain it until native verification clears it with
 
 ### Creator-owned session cleanup
 
-The runtime's session tools, not Phalanx, archive sessions. Each Captain archives the writer
-sessions it **created** after the execution is completed, failed or cancelled, or an
-abandoned/replaced writer has ended and its session is confirmed stopped. Idle, waiting,
-stale and trust-blocked sessions are not finished. `shift status` lists each Captain's
-`ended_writers` (including closed items) and `cleanup_pending` count.
+The runtime's session tools, not Phalanx, archive sessions. The canonical
+[cleanup policy](../phalanx/prompts/cleanup.md#creator-owned-cleanup) defines eligibility,
+including the narrowly scoped Copilot App completed-idle-writer exception to a separate native
+end/stop. Idle alone, waiting, staleness or a trust block never proves a session finished.
+`shift status` lists each Captain's `ended_writers` (including closed items) and
+`cleanup_pending` count.
 
 Immediately before archiving, the creator runs `shift archive-check` with the writer's
 `--item` (`--worktree` for a helper or Captain with a Git worktree; `--no-worktree` only after
 runtime inspection confirms no Git worktree or persistent work). It fails closed unless the
 session's work is preserved on origin and its worktree is clean; it changes only
 remote-tracking refs. `can_archive: true` is preservation evidence, not authority: the
-creator also verifies ownership and that the session has stopped.
+creator also verifies ownership, runtime authority and fresh native/Phalanx eligibility under
+the cleanup policy. A passing check alone cannot authorize an archive.
 
 Record each archive call's outcome with `shift archive-result`. Refused or uncertain archives
 stay `refused`, are escalated once and keep the durable `orphan_session` flag until verified
 archival; neither records nor flags change execution state. The
-[Captain workflow](../phalanx/prompts/captain.md#creator-owned-cleanup) owns the procedure,
+[cleanup policy](../phalanx/prompts/cleanup.md#creator-owned-cleanup) owns the procedure,
 including cleanup-only wakes for ending Captains. A creator, including a keeper run, archives
 its Captain only after a clean handoff; staleness alone is insufficient. The current Captain may
 also archive verified-finished sessions of ended predecessors.

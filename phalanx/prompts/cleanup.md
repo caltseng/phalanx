@@ -20,12 +20,25 @@ when the runtime allows it, finished sessions created by ended predecessor Capta
 exact record with `phx shift status --captain <id>` (even after ending; recent lists age out)
 and each predecessor's record for its `ended_writers`.
 
-A session is finished only when natively ended or stopped, not merely idle, waiting, stale or
+A session normally must be natively ended or stopped, not merely idle, waiting, stale or
 trust-blocked. Writers need a `completed`, `failed` or `cancelled` execution, or an ended
 abandoned or replaced binding with a confirmed native stop. Captains need `ended`, no
 `open_intents`, zero `cleanup_pending` and a registered successor or recorded charter stop;
 staleness is not a clean handoff. Never treat a live writer or successor as a helper, and don't
 stop a still-running writer just to archive it.
+
+**Copilot App completed writers only:** a freshly verified native idle writer may be archived
+without a separate stop when fresh Phalanx status binds that exact native session and writer
+to its exact `completed` execution and retired binding. Verify creator ownership (or permitted
+ended-predecessor ownership), runtime archive authority and workspace scope. Native and Phalanx
+inspection must show no active writer, open PR, queued work, attached automation, pending trust
+decision or unanswered input/plan. Immediately run the preservation check below and require
+`can_archive: true`: all work must be pushed or durably saved, with no unsaved draft or other
+persistent session work left at risk. A stored report does not waive clean/pushed Git checks.
+Re-read native and Phalanx state before the archive call; any change or unknown means keep it.
+Idle alone is never sufficient. This exception does not cover failed, cancelled, abandoned or
+replaced writers, helpers, Captains or other runtimes; their native end/stop rules still apply.
+It changes no execution state, writer release, authorization, preservation or refusal guard.
 
 1. Verify the session's state and workspace scope, then immediately run
    `phx shift archive-check --session <ID> --by <your native session ID> --item <item>`.
