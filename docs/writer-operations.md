@@ -12,13 +12,14 @@ Use [Direct path](direct-path.md) for installation and Captain commands, and
 
 Follow the [Captain's routing policy](../phalanx/prompts/captain.md#keep-work-moving) and
 the [writer's merge gates](../phalanx/prompts/worker.md#merge-decision-publication-and-delivery).
-The retained writer uses the control that matches the blocker:
+At ready publication, include any known delivery blocker (including missing release or
+deployment authority) as `wait.reason` (with the responsible role) and `wait.trigger`
+alongside `pr_url`. This records the hold before reconciliation can complete delivery.
+The retained writer then uses the control that matches the blocker:
 
 - **External prerequisite:** During attempt-free ready delivery, use `phx work wait
   --version <version> --actor "<role>" --reason "<blocker>" --trigger "<event>"`.
   After verifying the event, run `phx work wait --version <version> --clear`.
-  If already known at publication, include `wait.reason` (with the role) and
-  `wait.trigger` alongside `pr_url` to register both atomically.
 - **Missing release or deployment authority:** Use `work question` after registering the
   PR. Add `--decision-head <full PR head>` only if the decision becomes obsolete when
   that head needs rework. Otherwise wait for a versioned reply.
