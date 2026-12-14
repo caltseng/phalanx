@@ -1131,6 +1131,35 @@ class WriterCaptainTest(WriterBase, unittest.TestCase):
         self.assertEqual(self.ok("/v1/reconcilers/r-1", RUNNER, method="DELETE")["retired"], False)
         self.assertNotIn("reconciler_stale", {entry["kind"] for entry in self.ok("/v1/flags", OWNER)["flags"]})
 
+    def test_runtime_verified_alias_reconciles_a_registered_captain_session(self):
+        app_id = "6a84f054-0000-4000-8000-000000000001"
+        captain = self.ok("/v1/captains", RUNNER, {
+            "session_ref": f"ghapp://sessions/{app_id}", "charter_revision": "c1"}, 201)
+
+        def orphans(*sessions):
+            self.ok(f"/v1/captains/{captain['id']}", RUNNER, {
+                "charter_revision": "c1", "wake_count": 1, "state": "active", "sessions": list(sessions)},
+                method="PUT")
+            return {entry["reason"].split()[1] for entry in self.ok("/v1/flags", OWNER)["flags"]
+                    if entry["kind"] == "orphan_session"}
+
+        def session(id, runtime="copilot-app", *aliases):
+            return {"id": id, "name": "Captain chat", "runtime": runtime, "aliases": list(aliases)}
+
+        self.assertEqual(orphans(session("native", "copilot-app"), session("stray")), {"native", "stray"})
+        self.assertEqual(orphans(session("native", "copilot-app", app_id), session("stray", "copilot-app", "chat-9")),
+                         {"stray"})
+        self.assertEqual(orphans(session("native", "copilot-app", f"ghapp://sessions/{app_id}")), set())
+        self.assertEqual(orphans(session("native", "codex", app_id)), {"native"})
+        self.assertEqual(orphans(session("native", "copilot-app", f"codex://threads/{app_id}")), {"native"})
+        self.assertEqual(orphans(session("native", "copilot-app", app_id), session("other", "copilot-app", app_id)),
+                         {"native", "other"})
+        self.assertEqual(orphans(session("native", "copilot-app", app_id), session(app_id, "copilot-app")),
+                         {"native"})
+        self.ok(f"/v1/captains/{captain['id']}", RUNNER, {
+            "charter_revision": "c1", "wake_count": 1, "state": "active",
+            "sessions": [session("native", "copilot-app", "native")]}, 422, method="PUT")
+
     def test_task_first_inventory_uses_full_nonce_not_duplicate_titles(self):
         first_item, first_execution = self.item()
         second_item, second_execution = self.item()
