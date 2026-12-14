@@ -21,8 +21,12 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
 
     def test_external_release_hold_survives_github_observation_and_is_visible(self):
         publication, token = self.publish("ready_for_check_in")
-        delivery = self.submit(token, publication, pr_url=PR_URL)
-        held = self.work(token, "wait", "--version", str(delivery["version"]),
+        initial = {"reason": "Release operator: Change window is closed", "trigger": "Approved change window opens"}
+        held = self.submit(token, publication, pr_url=PR_URL, wait=initial)
+        first_observed = self.observe(held)
+        self.assertEqual(first_observed["state"]["status"], "waiting_for_external")
+        self.assertEqual(first_observed["state"]["wait"], initial)
+        held = self.work(token, "wait", "--version", str(first_observed["version"]),
                          "--actor", "Release operator", "--reason", "Change window is closed",
                          "--trigger", "Approved change window opens")
         observed = self.observe(held)
@@ -43,7 +47,7 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
         self.assertEqual(observed["state"]["wait"], held["state"]["wait"])
         self.assertEqual(observed["state"]["status"], "waiting_for_external")
         with self.assertRaisesRegex(ValueError, "version changed"):
-            self.work(token, "wait", "--clear", "--version", str(delivery["version"]))
+            self.work(token, "wait", "--clear", "--version", str(first_observed["version"]))
         cleared = self.work(token, "wait", "--clear", "--version", str(observed["version"]))
         self.assertEqual(cleared["writer"]["id"], held["writer"]["id"])
         self.assertEqual(self.observe(cleared)["state"]["status"], "completed")

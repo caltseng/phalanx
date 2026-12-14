@@ -295,7 +295,7 @@ func prObserved(state State, evidence Evidence) (State, error) {
 	return state, nil
 }
 
-func successful(state State, evidence Evidence) (State, error) {
+func successful(state State, evidence Evidence, wait *Wait) (State, error) {
 	switch state.Stage {
 	case Development:
 		if !present(evidence.Candidate) {
@@ -308,6 +308,12 @@ func successful(state State, evidence Evidence) (State, error) {
 			return State{}, &Conflict{"Publication requires the published PR's URL"}
 		}
 		state.Stage, state.PrimaryPR = Delivery, evidence.PublishedPR
+		if wait != nil {
+			if state.PublicationMode != ReadyMode {
+				return State{}, &Conflict{"An initial release hold requires ready publication"}
+			}
+			state.ExternalHold = wait
+		}
 		return waiting(state, WaitingForExternal, deliveryWait(state))
 	case Delivery:
 		return waiting(state, WaitingForExternal, deliveryWait(state))
@@ -460,7 +466,7 @@ func Decide(state State, event Event, options DecisionOptions) (State, error) {
 	}
 	switch options.Outcome {
 	case Succeeded:
-		return successful(state, evidence)
+		return successful(state, evidence, options.Wait)
 	case ChangesRequired:
 		return changes(state, evidence)
 	case FailureOutcome:

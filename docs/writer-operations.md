@@ -15,6 +15,10 @@ role, blocker and observable resume event with `phx work wait --version <version
 --actor "<role>" --reason "<blocker>" --trigger "<event>"`. Verify the prerequisite
 before `phx work wait --version <version> --clear`. For missing release or deployment
 authority, use `work question` instead. Keep auto-merge off during a substantive hold.
+If the blocker is already known when publishing, include `wait.reason` (with the role)
+and `wait.trigger` in the successful ready publication result alongside `pr_url`.
+The server records the hold and primary PR together, before reconciliation can complete
+delivery. Ask any associated release question after registering the PR.
 
 Use `work question --decision-head <full PR head>` only for a release decision that
 would cease to apply if that exact head needs rework. When review finds changes or a
