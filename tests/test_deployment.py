@@ -490,8 +490,11 @@ class DeploymentTest(unittest.TestCase):
 @unittest.skipUnless(os.name == "nt", "Windows prepared npm environment wrapper")
 class ChecksWrapperTest(unittest.TestCase):
     def test_normalized_hash_link_target_arguments_and_exit_status(self):
+        import ctypes
+        from ctypes import wintypes
+
         with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+            root = Path(temporary).resolve()
             environment = root / "prepared environment"
             tree = root / "worktree"
             environment.mkdir()
@@ -517,6 +520,14 @@ class ChecksWrapperTest(unittest.TestCase):
             self.assertIn("two words", result.stdout)
             self.assertIn("stamp protected during check", result.stdout)
             self.assertEqual((tree / "node_modules").resolve(), (environment / "node_modules").resolve())
+            short_path = ctypes.WinDLL("kernel32", use_last_error=True).GetShortPathNameW
+            short_path.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
+            short_path.restype = wintypes.DWORD
+            buffer = ctypes.create_unicode_buffer(32768)
+            count = short_path(str(environment), buffer, len(buffer))
+            if not 0 < count < len(buffer):
+                raise ctypes.WinError(ctypes.get_last_error())
+            command[5] = buffer.value
             managed = environment.with_name(environment.name + ".phalanx-npm")
             (managed / "node_modules").mkdir(parents=True)
             new_lock = '{"lockfileVersion":3,"name":"new"}\n'

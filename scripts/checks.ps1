@@ -7,7 +7,7 @@ $Command = $args
 if (-not $EnvironmentRoot -or -not $Command) {
     throw 'usage: checks.ps1 -EnvironmentRoot <prepared environment> <command> [args...]'
 }
-$envRoot = (Resolve-Path -LiteralPath $EnvironmentRoot).Path
+$envRoot = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $EnvironmentRoot).Path)
 $lock = Join-Path (Get-Location) 'package-lock.json'
 if (-not (Test-Path -LiteralPath $lock -PathType Leaf)) {
     throw 'checks env stale: package-lock.json is missing'
@@ -42,7 +42,7 @@ try {
         # Readers share the stamp; refresh cannot retire it until managed checks finish.
         $stamp = [IO.StreamReader]::new([IO.File]::Open($stampPath, 'Open', 'Read', 'Read'))
         if ($actual -eq $stamp.ReadToEnd().Trim().ToLowerInvariant()) {
-            $target = Join-Path $directory 'node_modules'
+            $target = [IO.Path]::GetFullPath((Join-Path $directory 'node_modules'))
             break
         }
         $stamp.Dispose()
@@ -61,7 +61,7 @@ try {
             throw 'existing node_modules does not point to the prepared environment; refusing to replace it'
         }
         $current = [IO.Path]::GetFullPath([string]$item.Target)
-        $preparedTargets = @($directories | ForEach-Object { Join-Path $_ 'node_modules' })
+        $preparedTargets = @($directories | ForEach-Object { [IO.Path]::GetFullPath((Join-Path $_ 'node_modules')) })
         if ($current -notin $preparedTargets) {
             throw 'existing node_modules does not point to the prepared environment; refusing to replace it'
         }
