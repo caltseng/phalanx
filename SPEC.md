@@ -119,7 +119,7 @@ config's optional `pr_footer_url` replaces that default link.
    does not launch/stop sessions, mutate GitHub, or require a worker attempt.
 
 During an attempt-free delivery external wait the bound writer may still ask a versioned
-question; see [owner decisions during delivery](docs/writer-operations.md#visible-owner-decisions-during-delivery).
+question; see [delivery blockers](docs/writer-operations.md#delivery-blockers).
 Event-driven coordination follows the [worker event policy](phalanx/prompts/worker.md#bounded-optimization-and-decisions).
 Deployment and adoption use [the deployment guide](docs/deployment.md#standing-authority-for-compatible-upgrades).
 

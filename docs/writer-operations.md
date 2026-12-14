@@ -10,24 +10,24 @@ Use [Direct path](direct-path.md) for installation and Captain commands, and
 
 ## Delivery blockers
 
-For a known external blocker during attempt-free ready delivery, record the responsible
-role, blocker and observable resume event with `phx work wait --version <version>
---actor "<role>" --reason "<blocker>" --trigger "<event>"`. Verify the prerequisite
-before `phx work wait --version <version> --clear`. For missing release or deployment
-authority, use `work question` instead. Keep auto-merge off during a substantive hold.
-If the blocker is already known when publishing, include `wait.reason` (with the role)
-and `wait.trigger` in the successful ready publication result alongside `pr_url`.
-The server records the hold and primary PR together, before reconciliation can complete
-delivery. Ask any associated release question after registering the PR.
+Follow the [Captain's routing policy](../phalanx/prompts/captain.md#keep-work-moving) and
+the [writer's merge gates](../phalanx/prompts/worker.md#merge-decision-publication-and-delivery).
+The retained writer uses the control that matches the blocker:
 
-Use `work question --decision-head <full PR head>` only for a release decision that
-would cease to apply if that exact head needs rework. When review finds changes or a
-superseding head requires rework, use `phx work resume-rework --version <active question
-version> --decision-head <question head> --reason "<evidence and required rework>"`.
-Obtain Building before editing. Do not retire a still-applicable or unbound question,
-or one involving standing authority, trust, privacy or hard contracts. Re-ask any required
-decision for the new head. Clearance and retirement grant no authority; obtain fresh
-independent approval and CI as required.
+- **External prerequisite:** During attempt-free ready delivery, use `phx work wait
+  --version <version> --actor "<role>" --reason "<blocker>" --trigger "<event>"`.
+  After verifying the event, run `phx work wait --version <version> --clear`.
+  If already known at publication, include `wait.reason` (with the role) and
+  `wait.trigger` alongside `pr_url` to register both atomically.
+- **Missing release or deployment authority:** Use `work question` after registering the
+  PR. Add `--decision-head <full PR head>` only if the decision becomes obsolete when
+  that head needs rework. Otherwise wait for a versioned reply.
+- **Obsolete exact-head release question:** When review or a superseding head requires
+  rework, run `phx work resume-rework --version <active question version>
+  --decision-head <question head> --reason "<evidence and required rework>"`. Obtain
+  Building before editing and re-ask any decision required for the new head. Never retire
+  a still-applicable or unbound question, or one involving standing authority, trust,
+  privacy or hard contracts. Resuming rework grants no release authority.
 
 ### Attempt-free delivery results
 
@@ -110,12 +110,6 @@ delivery predicate, and a recorded merge receipt is not review approval.
 
 The [optimization and decisions policy](../phalanx/prompts/worker.md#bounded-optimization-and-decisions)
 owns the budget, evidence, hard-gate boundary and authority rules.
-
-### Visible owner decisions during delivery
-
-`work question` submits `needs_input`, pinning the attempt or, during an attempt-free
-delivery wait, the execution version, stage and writer. The owner's versioned reply queues
-the same stage and populates `last_reply`.
 
 ### Versioned acceptance-criteria steering
 
