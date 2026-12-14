@@ -521,12 +521,15 @@ class ChecksWrapperTest(unittest.TestCase):
             (managed / "node_modules").mkdir(parents=True)
             new_lock = '{"lockfileVersion":3,"name":"new"}\n'
             (managed / "lock.sha256").write_text(hashlib.sha256(new_lock.encode()).hexdigest())
+            owner = '"0123456789abcdef0123456789abcdef"'
+            (environment / ".phalanx-npm-owner").write_text(owner, encoding="ascii")
+            (managed / ".phalanx-npm-owner").write_text('"different-owner"', encoding="ascii")
             (tree / "package-lock.json").write_text(new_lock)
             result = subprocess.run(command, cwd=tree, capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 7)
             self.assertIn("checks env stale", result.stderr)
             self.assertEqual((tree / "node_modules").resolve(), (environment / "node_modules").resolve())
-            (managed / ".phalanx-npm-owner").write_text(str(environment.resolve()) + "\n", encoding="utf-8")
+            (managed / ".phalanx-npm-owner").write_text(owner, encoding="ascii")
             result = subprocess.run(command, cwd=tree, capture_output=True, text=True)
             self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
             self.assertIn("stamp protected during check", result.stdout)

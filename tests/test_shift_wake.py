@@ -68,6 +68,7 @@ class PreparedChecksTest(unittest.TestCase):
         with TemporaryDirectory() as temporary:
             parent = Path(temporary).resolve()
             legacy, target = parent / "checks", parent / "checks.phalanx-npm"
+            legacy.mkdir()
             target.mkdir()
             stamp = target / "lock.sha256"
             stamp.write_text("unrelated", encoding="ascii")
@@ -76,9 +77,13 @@ class PreparedChecksTest(unittest.TestCase):
             with self.assertRaisesRegex(shift.ShiftError, "not owned by this environment"):
                 prepared_checks._publish(legacy, target, staging, "new")
             self.assertEqual(stamp.read_text(encoding="ascii"), "unrelated")
+            target.rename(parent / "unrelated")
+            prepared_checks._publish(legacy, target, staging, "first")
+            self.assertEqual((legacy / ".phalanx-npm-owner").read_bytes(),
+                             (target / ".phalanx-npm-owner").read_bytes())
             # A stopped publisher may already have retired the stamp.
             stamp.unlink()
-            (target / ".phalanx-npm-owner").write_text(str(legacy) + "\n", encoding="utf-8")
+            (staging / "node_modules").mkdir(parents=True)
             prepared_checks._publish(legacy, target, staging, "new")
             self.assertEqual(stamp.read_text(encoding="ascii"), "new\n")
             self.assertTrue((target / "node_modules").is_dir())

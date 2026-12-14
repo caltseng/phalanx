@@ -9,6 +9,7 @@ import shutil
 import socket
 import subprocess
 from tempfile import TemporaryDirectory
+from uuid import uuid4
 
 from .charter import ShiftError
 from .file_lock import try_file_lock
@@ -132,23 +133,35 @@ def _base_inputs(manager, branch):
 
 
 def _check_managed_owner(root, target):
-    if not os.path.lexists(target):
-        return
-    owner = target / MANAGED_OWNER
-    if (target.is_symlink() or target.is_junction() or not target.is_dir()
-            or owner.is_symlink() or not owner.is_file()
-            or os.path.normcase(owner.read_text(encoding="utf-8").rstrip("\n")) != os.path.normcase(str(root))):
-        raise ShiftError(f"The {MANAGED_SUFFIX} sibling is not owned by this environment; free the reserved path")
+    marker = root / MANAGED_OWNER
+    owner = None
+    if os.path.lexists(marker):
+        if marker.is_symlink() or not marker.is_file():
+            raise ShiftError(f"Prepared {MANAGED_OWNER} must be a regular file")
+        owner = marker.read_bytes()
+        if not re.fullmatch(rb'"[0-9a-f]{32}"', owner):
+            raise ShiftError(f"Prepared {MANAGED_OWNER} is invalid; check the environment ownership marker")
+    if os.path.lexists(target):
+        sibling = target / MANAGED_OWNER
+        if (target.is_symlink() or target.is_junction() or not target.is_dir() or owner is None
+                or sibling.is_symlink() or not sibling.is_file() or sibling.read_bytes() != owner):
+            raise ShiftError(f"The {MANAGED_SUFFIX} sibling is not owned by this environment; free the reserved path")
+    return owner
 
 
 def _publish(root, target, staging, digest):
-    _check_managed_owner(root, target)
+    owner = _check_managed_owner(root, target)
     stamp = target / STAMP
     previous = staging.parent / "previous"
     previous_stamp = staging.parent / "previous-stamp"
     if os.path.lexists(stamp) and (stamp.is_symlink() or not stamp.is_file()):
         raise ShiftError(f"Prepared {STAMP} must be a regular file")
-    (staging / MANAGED_OWNER).write_text(str(root) + "\n", encoding="utf-8")
+    if owner is None:
+        # A paired marker binds the directories even when Windows uses an 8.3 path alias.
+        marker = root / MANAGED_OWNER
+        write_json(marker, uuid4().hex)
+        owner = marker.read_bytes()
+    (staging / MANAGED_OWNER).write_bytes(owner)
     (staging / STAMP).write_text(digest + "\n", encoding="ascii")
     try:
         # Legacy readers use separate files. Managed readers hold the stamp open

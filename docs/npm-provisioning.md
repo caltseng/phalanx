@@ -28,8 +28,9 @@ root `package-lock.json` (UTF-8 without BOM, LF-normalized) to the prepared stam
 lockfile means no npm refresh. For a new hash, it stages `npm ci --ignore-scripts` from
 the exact base manifest and lockfile and publishes the stamp and dependencies in an
 adjacent `<environment>.phalanx-npm` directory. Reserve that sibling path and make the
-parent writable by the Captain. Refresh leaves unowned directories alone and retries
-interrupted publication. Separating the trees keeps Node from resolving dependencies
+parent writable by the Captain. Keep the paired `.phalanx-npm-owner` files with their
+directories. Refresh leaves unowned directories alone and retries interrupted
+publication. Separating the trees keeps Node from resolving dependencies
 through the legacy tree and leaves already running checks and older shims safe.
 
 Automatic refresh reuses the already provisioned `ms-playwright` browser cache only

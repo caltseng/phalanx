@@ -26,10 +26,14 @@ try {
     $directories = @($envRoot)
     if (Test-Path -LiteralPath $managed -PathType Container) {
         $marker = Join-Path $managed '.phalanx-npm-owner'
+        $owner = Join-Path $envRoot '.phalanx-npm-owner'
         if (-not ((Get-Item -LiteralPath $managed -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -and
             (Test-Path -LiteralPath $marker -PathType Leaf) -and
-            [IO.File]::ReadAllText($marker).TrimEnd("`r", "`n") -eq $envRoot) {
-            $directories = @($managed, $envRoot)
+            (Test-Path -LiteralPath $owner -PathType Leaf)) {
+            $token = [IO.File]::ReadAllText($owner)
+            if ($token -cmatch '^"[0-9a-f]{32}"$' -and [IO.File]::ReadAllText($marker) -ceq $token) {
+                $directories = @($managed, $envRoot)
+            }
         }
     }
     foreach ($directory in $directories) {
