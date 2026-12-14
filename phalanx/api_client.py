@@ -2,6 +2,7 @@
 
 from http.client import HTTPException
 import json
+import logging
 import time
 from urllib.error import HTTPError
 from urllib.parse import quote, urlsplit
@@ -50,7 +51,7 @@ def _store_busy_retry(exc, detail):
 
 
 class APIClient:
-    def __init__(self, base_url, token, *, timeout=30):
+    def __init__(self, base_url, token, *, timeout=30, captain_id=None, captain_session=None):
         try:
             validate_api_url(base_url)
         except ValueError as exc:
@@ -62,9 +63,15 @@ class APIClient:
         self.token = token
         self.timeout = timeout
         self.opener = build_opener(NoRedirect())
+        self.captain_id = captain_id
+        self.captain_session = captain_session
 
     def call(self, route, body=None, *, method=None, key=None):
         headers = {"Authorization": f"Bearer {self.token}"}
+        if self.captain_id:
+            headers["X-Phalanx-Captain-ID"] = self.captain_id
+        elif self.captain_session:
+            headers["X-Phalanx-Captain-Session"] = self.captain_session
         if body is not None:
             headers["Content-Type"] = "application/json"
         if key:
@@ -74,6 +81,10 @@ class APIClient:
             call = Request(self.base_url + route, headers=headers, method=method, data=data)
             try:
                 with self.opener.open(call, timeout=self.timeout) as response:
+                    if ((self.captain_id or self.captain_session)
+                            and response.headers.get("X-Phalanx-Liveness") == "unconfirmed"):
+                        logging.getLogger(__name__).warning(
+                            "Captain liveness refresh was not confirmed; the API operation succeeded.")
                     return json.load(response)
             except HTTPError as exc:
                 with exc:

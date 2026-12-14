@@ -250,10 +250,10 @@ def _open_executions(api):
 
 def status(api, charter, captain_id=None, captain=None, *, open_work=None, flags=None, issue_scout=None):
     """Flags, Captains and registered open items: what a wake reconciles."""
+    capacity = api("/v1/dispatch/settings")
     items, observation_warnings = _open_executions(api) if open_work is None else open_work
     summaries = sorted(map(_summary, items), key=lambda item: item["execution_id"])
     created_at = {item["id"]: item["created_at"] for item in items}
-    capacity = api("/v1/dispatch/settings")
     result = {
         "issue_scout": api("/v1/issue-scout") if issue_scout is None else issue_scout,
         "flags": api("/v1/flags")["flags"] if flags is None else flags,

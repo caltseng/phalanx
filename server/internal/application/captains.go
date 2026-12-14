@@ -254,6 +254,50 @@ func (a *App) RegisterCaptain(ctx context.Context, request contract.CaptainRegis
 	return result, err
 }
 
+// CaptainActivity records a successful request attributed to a Captain without
+// changing the registration, readiness or scheduled wake.
+func (a *App) CaptainActivity(ctx context.Context, id, sessionRef string) error {
+	return a.Store.Write(ctx, func(tx storage.Tx) error {
+		var row storage.Captain
+		if id != "" {
+			var err error
+			row, err = tx.Captain(id)
+			if err == storage.ErrNotFound {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+		} else {
+			rows, err := tx.AllCaptains()
+			if err != nil {
+				return err
+			}
+			for _, candidate := range rows {
+				if candidate.SessionRef != sessionRef || candidate.State == "ended" || candidate.RegistryRemovalJSON != nil {
+					continue
+				}
+				if row.ID != "" {
+					return nil // Ambiguous native session; do not renew either registration.
+				}
+				row = candidate
+			}
+		}
+		if row.ID == "" || row.State == "ended" || row.RegistryRemovalJSON != nil {
+			return nil
+		}
+		now := a.Clock().Truncate(time.Microsecond)
+		previous, err := time.Parse(time.RFC3339Nano, row.HeartbeatAt)
+		if err != nil {
+			return err
+		}
+		if !now.After(previous) {
+			return nil
+		}
+		return tx.RefreshCaptainHeartbeat(row.ID, row.HeartbeatAt, timestamp(now))
+	})
+}
+
 func (a *App) CaptainHeartbeat(ctx context.Context, id string, request contract.CaptainHeartbeat) (any, error) {
 	var result any
 	err := a.Store.Write(ctx, func(tx storage.Tx) error {
