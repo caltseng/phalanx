@@ -306,7 +306,7 @@ body { margin: 0; }
   .rows.closed {
     grid-template-columns: 1.6rem minmax(8rem, 3fr) minmax(4rem, .7fr) 8.5rem max-content 3.6rem max-content fit-content(5rem);
   }
-  .rows.closed, .closed > .row > .line { column-gap: .5rem; }
+  .rows.closed, .items .line { column-gap: .5rem; }
   .closed .name > .title:not(:only-child) { min-width: 4.5rem; }
   .closed-prefix { display: none; }
 }
@@ -324,9 +324,10 @@ body { margin: 0; }
 .dur .worked-time { color: var(--ink); }
 .dur .queue-time { color: var(--muted); }
 .reason { color: var(--muted); }
-.item-context { display: flex; align-items: center; gap: .5rem; }
-.item-context > .reason { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.item-captain, .captain-environment { display: inline-flex; align-items: center; gap: .4rem; flex: none; }
+.item-captain, .captain-environment { display: inline-grid; align-items: center; gap: .4rem; flex: none; }
+.item-captain { grid-template-columns: var(--helmet-width, 16px) 16px; }
+.captain-environment { grid-template-columns: repeat(2, 16px); }
+.item-captain > .captain-helmet { justify-content: center; }
 .captain-helmet, .runtime-icon, .machine-marker { display: inline-flex; align-items: center; flex: none; }
 .runtime-icon img { display: block; width: 16px; height: 16px; }
 .captain-helmet .mark-captain, .machine-marker { color: var(--identity-color); }
@@ -455,7 +456,7 @@ body { margin: 0; }
   .line > .age { order: 1; flex: none; }
   .line > :not(.glyph, .name, .age) { order: 2; font-size: 12px; }
   .line > .repo { margin-left: 1.55rem; }
-  .line > :is(.reason, .item-context) { flex: 1 1 100%; padding-left: 1.55rem; }
+  .line > .reason { flex: 1 1 100%; padding-left: 1.55rem; }
   .captains .line > .stat:first-of-type { margin-left: 1.55rem; }
   /*
    * Item rows: the title shares its line with the PR and session targets, so each 44px target
@@ -471,11 +472,12 @@ body { margin: 0; }
   .items .line > :is(.repo, .stage, .age, .dur) { order: 2; flex: 0 1 auto; font-size: 12px; color: var(--muted); }
   .items .line > :is(.stage, .age)::before { content: "·"; margin-right: .55rem; color: var(--faint); }
   .items .line > .repo { margin-left: 0; }
-  .items .line > :is(.reason, .item-context) { order: 3; flex: 1 1 100%; padding-left: 0; }
-  .item-context > .reason { white-space: normal; overflow-wrap: anywhere; }
+  .items .line > .reason {
+    order: 3; flex: 1 1 100%; padding-left: 0; white-space: normal; overflow-wrap: anywhere;
+  }
   .captains .captain-name { flex-wrap: wrap; }
-  .captains .line > .captain-helmet { flex: none; }
-  .name > .item-captain a { min-width: 44px; }
+  .captains .line > .captain-helmet { order: 0; flex: 0 0 44px; justify-content: center; }
+  .item-captain { --helmet-width: 44px; }
   /* Closed rows: title, repository and output above the outcome, age and worked/queued time. */
   .closed .line > .repo { order: 0; max-width: 30%; }
   .closed .line > .reason { order: 3; flex: 1 1 100%; }

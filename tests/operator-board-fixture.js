@@ -304,6 +304,27 @@
     assert(Math.min(difference, 360 - difference) > 20, "Adjacent Captain IDs do not receive nearly identical colors");
     assert(active.getAttribute("href") === copilotUrl && closed.getAttribute("href") === copilotUrl,
       "Active and completed helmets use only the recorded Captain link");
+    const workRows = ["wait", "run", "done", "long", ...layoutRows.map(row => row.id)].map(line);
+    for (const selector of [".item-captain .mark-captain", ".item-captain .runtime-icon"]) {
+      const offsets = workRows.map(row => row.querySelector(selector).getBoundingClientRect().left);
+      assert(Math.max(...offsets) - Math.min(...offsets) < 1,
+        selector + " aligns across short and long work titles at " + innerWidth + "px: " + offsets.join(", "));
+    }
+    const captainTools = [...root.querySelectorAll(".captains .captain-environment .runtime-icon")]
+      .filter(node => node.getClientRects().length).map(node => node.getBoundingClientRect().left);
+    assert(captainTools.length > 1 && Math.max(...captainTools) - Math.min(...captainTools) < 1,
+      "Captain tool icons align across live and stale rows");
+    for (const row of workRows) {
+      const icons = row.querySelector(".item-captain").getBoundingClientRect();
+      const repo = row.querySelector(".repo").getBoundingClientRect();
+      assert(icons.right <= repo.left || icons.bottom <= repo.top || repo.bottom <= icons.top,
+        "Work-row icons do not overlap repository metadata");
+    }
+    if (innerWidth <= 760) {
+      const longTitle = item("long");
+      assert(longTitle.scrollWidth > longTitle.clientWidth &&
+        getComputedStyle(longTitle).textOverflow === "ellipsis", "Long closed title truncates with an ellipsis");
+    }
     assert(!root.querySelector(".sec-queued .machine-marker") &&
       !root.querySelector(".items .machine-marker") &&
       !root.querySelector(".items .captain-environment"), "Work items never repeat machine attribution");
@@ -351,7 +372,7 @@
         for (const row of rows) {
           assert(row.getBoundingClientRect().height <= 40,
             "Desktop row remains one line at " + innerWidth + "px: " + row.textContent);
-          const visible = [...row.querySelectorAll(".captain-name > *, .item-context > *, .dur > *")]
+          const visible = [...row.querySelectorAll(".captain-name > *, .item-captain > *, .dur > *")]
             .filter(node => node.getClientRects().length);
           const bounds = row.getBoundingClientRect();
           assert(visible.every(node => {

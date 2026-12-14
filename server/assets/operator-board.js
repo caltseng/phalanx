@@ -742,12 +742,11 @@
             { "aria-label": item.activeStartedAt ? "Active since" : "Queued since" })),
         prCell(item),
         writerCell(item),
-        h("span", { class: "item-context" }, itemCaptain(item),
-          h("span", { class: "reason", title: rowReason(item, flags), text: rowReason(item, flags) }))
+        h("span", { class: "reason", title: rowReason(item, flags), text: rowReason(item, flags) })
       ];
       const line = h("div", { class: "line" },
         glyph(itemTone, stateText),
-        h("span", { class: "name" }, title, chips(flags), closed && itemCaptain(item)),
+        h("span", { class: "name" }, itemCaptain(item), title, chips(flags)),
         h("span", { class: "repo", title: item.repo, text: item.repo }),
         cells);
       const changedAt = state.changed.get(item.id);
@@ -1029,11 +1028,11 @@
       return h("li", { class: "row t-" + health + (captain.state === "ended" ? " captain-ended" : "") }, h("div", { class: "line" },
         captainHelmet(captain.id, captain, "captain-helmet:" + captain.id),
         h("span", { class: "name captain-name" },
+          h("span", { class: "captain-environment", title: captainEnvironment(captain) },
+            runtimeIcon(captain.runtime), machineMarker(captain.machineName)),
           sessionNode(captain, { "aria-label": "Open Captain " + short(captain.id),
             "data-focus": "captain:" + captain.id }, h("strong", { text: "Captain " + short(captain.id) })),
-          h("span", { class: "faint", text: word }),
-          h("span", { class: "captain-environment", title: captainEnvironment(captain) },
-            runtimeIcon(captain.runtime), machineMarker(captain.machineName))),
+          h("span", { class: "faint", text: word })),
         h("span", { class: "stat" }, h("span", { class: captain.live ? "beat" : "", "aria-hidden": "true", text: "♥" }),
           " heartbeat ", ago(captain.heartbeatAt, now)),
         h("span", { class: "stat", text: "wakes " + (captain.wakeCount ?? 0) }),
