@@ -303,6 +303,8 @@ including cleanup-only wakes for ending Captains. A creator, including a keeper 
 its Captain only after a clean handoff; staleness alone is insufficient. The current Captain may
 also archive verified-finished sessions of ended predecessors.
 
+For local storage accounting, see [direct worktree inventory and retention](worktree-inventory.md).
+
 ### Runtime capabilities
 
 The Captain, keeper and worker prompts describe capabilities, not one runtime's tools. Map each

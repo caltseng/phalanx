@@ -12,6 +12,7 @@ from .charter import ShiftError, delegated_intake, load_charter, load_config
 from .json_utils import print_json
 from .muster import direct_config
 from .shift_archive import archive_check, archive_result
+from .worktree_inventory import inventory
 
 
 def _writer_route(args, suffix=""):
@@ -54,6 +55,9 @@ def configure_shift_parser(shift):
                       help="a reported session's full writer nonce, verified from its kickoff; repeat for each")
     beat.add_argument("--session-availability", nargs=2, action="append", metavar=("ID", "STATE"),
                       help="explicit native lookup result: present, missing or deleted; requires --session")
+    beat.add_argument("--session-alias", nargs=2, action="append", metavar=("ID", "ALIAS"),
+                      help="another ID the runtime's own session lookup resolved to the same session; "
+                           "never a title or quoted ID; requires --session")
     beat.add_argument("--no-sessions", action="store_true", help="report that no such session is visible")
     beat.add_argument("--handoff-note")
     beat.add_argument("--repository-blocked", nargs=2, action="append", metavar=("REPOSITORY", "REASON"),
@@ -91,6 +95,8 @@ def configure_shift_parser(shift):
     location.add_argument("--item")
     location.add_argument("--worktree", type=Path)
     location.add_argument("--no-worktree", action="store_true")
+    actions.add_parser("worktree-inventory", parents=[shared],
+                       help="report direct worktree storage and lifecycle evidence without removing anything")
     archived = actions.add_parser("archive-result", parents=[shared],
                                   help="record a runtime archive result, without invoking the runtime")
     archived.add_argument("--session", required=True)
@@ -149,7 +155,8 @@ def configure_shift_parser(shift):
 
 
 def _heartbeat_command(api, config, charter, args):
-    if args.no_sessions and (args.sessions or args.session_writer or args.session_availability):
+    if args.no_sessions and (args.sessions or args.session_writer or args.session_availability
+                             or args.session_alias):
         raise ShiftError("Pass --session or --no-sessions, not both")
     sessions = [] if args.no_sessions else args.sessions and [
         {"id": session_id, "name": name, "runtime": config["runtime"]} for session_id, name in args.sessions]
@@ -162,6 +169,10 @@ def _heartbeat_command(api, config, charter, args):
         if session_id not in by_id or availability not in ("present", "missing", "deleted"):
             raise ShiftError("--session-availability requires a matching --session and present, missing or deleted")
         by_id[session_id]["availability"] = availability
+    for session_id, alias in args.session_alias or []:
+        if session_id not in by_id or alias == session_id:
+            raise ShiftError("--session-alias requires a matching --session and a different alias")
+        by_id[session_id].setdefault("aliases", []).append(alias)
     return shift.heartbeat(api, charter, args.captain, wake=args.wake, state=args.state,
                      focus=args.focus, sessions=sessions, handoff_note=args.handoff_note,
                      compaction_count=args.compaction_count, config=config,
@@ -261,6 +272,7 @@ def run_shift(args):
             "archive-check": lambda: archive_check(api, config, charter, args.session, args.by,
                 item_id=args.item, worktree=args.worktree, no_worktree=args.no_worktree),
             "archive-result": lambda: archive_result(api, args.session, args.outcome, args.reason, args.by),
+            "worktree-inventory": lambda: inventory(api, config, charter, shift._repositories(api)),
             "launch": lambda: shift.launch_fill(api, config, charter, args.captain,
                 independent_final_head_review=args.independent_final_head_review, charter_revision=args.charter_revision)
                 if args.fill else shift.launch(api, config, charter, args.captain, args.item, replaces=args.replaces,
