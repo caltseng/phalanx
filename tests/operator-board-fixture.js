@@ -102,7 +102,9 @@
   const usageSummary = { tokens: usageTokens, field_sessions: { input: 1, output: 1, cache_read: 0,
     cache_write: 0, reasoning: 0, total: 0 }, covered_sessions: 1, bound_sessions: 2, status: "partial" };
   const usageFixture = {
-    execution: usageSummary, item: usageSummary,
+    execution: { ...usageSummary, status: "observed", bound_sessions: 1,
+      credits: { amount: "2.3", unit: "Codex credits", basis: "estimated", source: "thread estimate" } },
+    item: usageSummary,
     overhead: "Captain/shared reviewer usage unallocated; not included",
     capabilities: { "codex-app": "Automatic App-bound export unverified" },
     sessions: [{
@@ -905,7 +907,7 @@
     "An unchanged poll rebuilds no sections and preserves expanded detail and focused row nodes");
     retainSnapshots = false;
     const usageText = detail().textContent;
-    for (const text of ["Observed usage", "Current execution writer subtotal", "All executions item writer subtotal",
+    for (const text of ["Observed usage", "Current execution writer subtotal", "All executions item writer subtotal", "Credits: 2.3 Codex credits (estimated; thread estimate)",
       "input tokens: 123", "output tokens: 0", "cache write tokens: unavailable", "1/2 bound sessions",
       "model unavailable", "Window ", "observed ", "1.25 provider credit (estimated", "money: unavailable",
       "Captain/shared reviewer usage unallocated", "App-bound export unverified", "Final native turn not observed"]) {

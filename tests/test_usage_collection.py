@@ -1,0 +1,155 @@
+from argparse import Namespace
+from datetime import UTC, datetime, timedelta
+import json
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import Mock, patch
+
+from phalanx import shift_cli
+from phalanx import usage_collection
+
+
+START = "2026-12-12T10:00:00.020000Z"
+CREATED = "2026-12-12T10:00:00.025Z"
+END = "2026-12-12T10:05:00.010000Z"
+SESSION = "bound-native-session"
+
+
+class NativeUsageTest(unittest.TestCase):
+    def setUp(self):
+        self.row = {
+            "writer_id": "writer", "execution_id": "execution", "session_id": SESSION,
+            "runtime": "codex", "created_at": START, "ended_at": END, "unique_binding": True,
+            "status": "unavailable", "snapshot": None, "acquisition_error": None,
+        }
+        self.detail = {
+            "item": {"item_id": "item", "status": "completed"},
+            "usage": {"sessions": [self.row]},
+        }
+        self.api = Mock(side_effect=[self.detail, {"accepted": True}])
+        self.args = Namespace(item="item", execution="execution", writer="writer", captain="captain",
+                              file=None, codex_app_server=True, copilot_app_session=None)
+        self.codex_metadata = {"thread": {"id": SESSION, "createdAt": 1797069600, "path": "local history"}}
+        self.codex_usage = {"summary": {"lifetimeTokens": 9999999}, "threadUsage": {
+            "threadId": SESSION, "estimatedUsageCreditsMicros": 1250000,
+            "groups": [{"inputTokens": 30, "outputTokens": 4, "cachedInputTokens": 2, "totalTokens": 34},
+                       {"inputTokens": 20, "outputTokens": 0, "totalTokens": 20}],
+        }}
+
+    def test_codex_requests_exact_thread_and_publishes_attributed_estimate(self):
+        with patch.object(usage_collection, "codex_read",
+                          return_value=([self.codex_metadata, self.codex_usage], "codex-cli 0.177.4")) as native:
+            self.assertTrue(shift_cli._usage_command(self.api, self.args, {"runtime": "codex"})["accepted"])
+        native.assert_called_once_with([
+            ("thread/read", {"threadId": SESSION}), ("account/usage/read", {"threadId": SESSION}),
+        ])
+        route = self.api.call_args.args[0]
+        self.assertEqual(route, "/v1/items/item/executions/execution/writers/writer/usage")
+        snapshot = self.api.call_args.kwargs["body"]["snapshot"]
+        self.assertEqual(snapshot["session_id"], SESSION)
+        self.assertEqual(snapshot["tokens"], {"input": 50, "output": 4, "total": 54})
+        self.assertEqual((snapshot["credits"]["amount"], snapshot["credits"]["basis"]), ("1.250000", "estimated"))
+        self.assertEqual((snapshot["status"], snapshot["cutoff"]), ("observed", END))
+        self.assertNotIn("lifetimeTokens", str(snapshot))
+        self.assertNotIn("local history", str(snapshot))
+
+    def test_codex_null_or_wrong_thread_never_publishes_account_usage(self):
+        for thread in (None, {**self.codex_usage["threadUsage"], "threadId": "elsewhere"}):
+            with self.subTest(provider=thread):
+                self.api.side_effect = [self.detail, {"accepted": True}]
+                result = {**self.codex_usage, "threadUsage": thread}
+                with patch.object(usage_collection, "codex_read",
+                                  return_value=([self.codex_metadata, result], "codex-cli 0.177.4")):
+                    shift_cli._usage_command(self.api, self.args, {"runtime": "codex"})
+                snapshot = self.api.call_args.kwargs["body"]["snapshot"]
+                self.assertEqual((snapshot["status"], snapshot["tokens"], snapshot["credits"]),
+                                 ("unavailable", {}, None))
+
+    def test_reused_or_multiple_bindings_never_query_the_provider(self):
+        for sessions in ([dict(self.row, unique_binding=False)], [self.row, self.row]):
+            with self.subTest(sessions=sessions):
+                self.detail["usage"]["sessions"] = sessions
+                self.api.side_effect = [self.detail]
+                with patch.object(usage_collection, "codex_read") as native:
+                    with self.assertRaisesRegex(ValueError, "unique session|one writer"):
+                        shift_cli._usage_command(self.api, self.args, {"runtime": "codex"})
+                    native.assert_not_called()
+
+    def test_already_observed_is_no_op_and_unavailable_can_retry(self):
+        self.row["snapshot"] = {"source": "account/usage/read", "origin": "app-server", "account": "local",
+                                "scope": "item_exclusive", "sequence": 3}
+        self.row["status"] = "observed"
+        with patch.object(usage_collection, "codex_read") as native:
+            result = shift_cli._usage_command(self.api, self.args, {"runtime": "codex"})
+            self.assertFalse(result["accepted"])
+            native.assert_not_called()
+        self.row["acquisition_error"] = dict(self.row["snapshot"], sequence=4)
+        self.row["status"] = "partial"
+        self.api.side_effect = [self.detail, {"accepted": True}]
+        with patch.object(usage_collection, "codex_read",
+                          return_value=([self.codex_metadata, self.codex_usage], "codex-cli 0.177.4")):
+            shift_cli._usage_command(self.api, self.args, {"runtime": "codex"})
+        self.assertEqual(self.api.call_args.kwargs["body"]["snapshot"]["sequence"], 5)
+
+    def test_copilot_documented_sql_only_counts_the_verified_window_and_full_credits(self):
+        # Use the exact operator query and today's date to exercise its creation window.
+        now = datetime.now(UTC).replace(microsecond=0)
+        date_before = (now - timedelta(seconds=1)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        inside = now.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        end = (now + timedelta(seconds=1)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        after = (now + timedelta(seconds=2)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        query = (Path(__file__).parents[1] / "docs" / "usage.md").read_text(encoding="utf-8")
+        query = query.split("```sql\n", 1)[1].split("\n```", 1)[0]
+        query = query.replace("<ended-at>", end).replace("<confirmed-native-session-id>", SESSION)
+        with sqlite3.connect(":memory:") as db, TemporaryDirectory() as directory:
+            db.row_factory = sqlite3.Row
+            db.executescript("""
+                CREATE TABLE sessions(id TEXT, created_at TEXT);
+                CREATE TABLE assistant_usage_events(session_id TEXT, created_at TEXT, input_tokens INTEGER,
+                    output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER,
+                    reasoning_tokens INTEGER, total_nano_aiu INTEGER);
+            """)
+            db.execute("INSERT INTO sessions VALUES(?,?)", (SESSION, inside))
+            db.executemany("INSERT INTO assistant_usage_events VALUES(?,?,?,?,?,?,?,?)", [
+                (SESSION, inside, 30, 5, 2, 0, 1, 1000000000),
+                (SESSION, inside, 20, 0, None, 0, 0, 250000000),
+                (SESSION, after, 1000, 1000, 1000, 1000, 1000, 1000000000),
+                ("different", inside, 1000, 1000, 1000, 1000, 1000, 1000000000),
+            ])
+            self.row.update(runtime="copilot-app", created_at=date_before, ended_at=end)
+            file = Path(directory) / "copilot.json"
+            self.args.codex_app_server = False
+            self.args.copilot_app_session = file
+            for amount in ("1.250000000", None):
+                with self.subTest(credits=amount):
+                    result = dict(db.execute(query).fetchone(), source_version="fixture app build")
+                    file.write_text(json.dumps(result), encoding="utf-8")
+                    self.api.side_effect = [self.detail, {"accepted": True}]
+                    shift_cli._usage_command(self.api, self.args, {"runtime": "copilot-app"})
+                    snapshot = self.api.call_args.kwargs["body"]["snapshot"]
+                    self.assertEqual(snapshot["tokens"], {
+                        "input": 50, "output": 5, "cache_read": None, "cache_write": 0, "reasoning": 1,
+                    })
+                    if amount is None:
+                        self.assertIsNone(snapshot["credits"])
+                    else:
+                        self.assertEqual(snapshot["credits"]["amount"], amount)
+                        self.assertEqual(snapshot["credits"]["basis"], "provider_reported")
+                    db.execute("UPDATE assistant_usage_events SET total_nano_aiu=NULL WHERE input_tokens=20")
+
+    def test_copilot_mismatched_session_or_cutoff_is_refused(self):
+        self.row["runtime"] = "copilot-app"
+        with TemporaryDirectory() as directory:
+            file = Path(directory) / "copilot.json"
+            self.args.codex_app_server = False
+            self.args.copilot_app_session = file
+            for fields, message in (({"session_id": "wrong"}, "confirmed session"), ({"cutoff": CREATED}, "cutoff")):
+                with self.subTest(fields=fields):
+                    result = dict(dict(session_id=SESSION, session_created_at=CREATED, cutoff=END,
+                                       source_version="fixture app build"), **fields)
+                    file.write_text(json.dumps(result), encoding="utf-8")
+                    self.api.side_effect = [self.detail]
+                    with self.assertRaisesRegex(ValueError, message):
+                        shift_cli._usage_command(self.api, self.args, {"runtime": "copilot-app"})

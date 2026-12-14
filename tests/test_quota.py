@@ -14,7 +14,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from phalanx import quota
+from phalanx import codex_rpc, quota
 
 FIXTURES = Path(__file__).resolve().parent / "quota-fixtures"
 OBSERVED = "2026-12-07T15:00:00+00:00"
@@ -99,7 +99,7 @@ class CodexCollectorTest(unittest.TestCase):
         self.assertEqual([b["remaining_percent"] for b in snapshot["buckets"]], [97, 77])
 
     def test_collection_stops_at_the_monotonic_deadline(self):
-        with patch.object(quota, "time", Mock(monotonic=Mock(side_effect=[10, 41]))):
+        with patch.object(codex_rpc, "time", Mock(monotonic=Mock(side_effect=[10, 41]))):
             snapshot = self.collect("ok")
         self.assertEqual(snapshot["status"], "unavailable")
         self.assertIn("did not answer in time", snapshot["reason"])

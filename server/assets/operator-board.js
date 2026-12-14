@@ -730,10 +730,12 @@
       const tokens = value => Object.entries(value.tokens).map(([name, count]) =>
         name.replaceAll("_", " ") + " tokens: " + (count == null ? "unavailable" : String(count)) +
         " (" + value.field_sessions[name] + "/" + value.bound_sessions + " sessions)").join("; ");
+      const quantity = value => value.amount + " " + value.unit + " (" + value.basis + "; " + value.source + ")";
       for (const [title, value] of [["Current execution writer subtotal", usage.execution],
         ["All executions item writer subtotal", usage.item]]) {
         box.append(h("p", { text: title + " · " + label(value.status) + " · " +
-          value.covered_sessions + "/" + value.bound_sessions + " bound sessions covered. " + tokens(value) }));
+          value.covered_sessions + "/" + value.bound_sessions + " bound sessions covered. " + tokens(value) +
+          (value.credits ? " � Credits: " + quantity(value.credits) : "") }));
       }
       box.append(h("p", { text: "Credits and money are unavailable unless explicitly reported below; never token-derived. " + usage.overhead }));
       for (const session of usage.sessions) {
@@ -751,8 +753,7 @@
             name.replaceAll("_", " ") + " tokens: " + (count == null ? "unavailable" : String(count))).join("; "),
           ...["credits", "money"].map(name => {
             const value = snapshot?.[name];
-            return name + ": " + (value ? value.amount + " " + value.unit + " (" + value.basis +
-              "; " + value.source + "; same window)" : "unavailable");
+            return name + ": " + (value ? quantity(value) : "unavailable");
           }),
           session.acquisition_error && ("Latest acquisition unavailable at " +
             session.acquisition_error.observed_at + ": " + session.acquisition_error.reason)

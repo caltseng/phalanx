@@ -9,12 +9,8 @@ from datetime import UTC, datetime
 import json
 import math
 from pathlib import Path
-from queue import Empty, Queue
-import re
-import shutil
-import subprocess
-import threading
-import time
+
+from .codex_rpc import codex_read
 
 
 def _quota_sources():
@@ -155,80 +151,13 @@ def copilot_account_quota(result, *, observed_at=None, source_version=None):
                      "Copilot account.getQuota returned no quota snapshots")
 
 
-def _rpc_reader(stream, queue):
-    for line in stream:
-        queue.put(line)
-    queue.put(None)
-
-
 def collect_codex(command=None, *, timeout=30):
-    """Read the signed-in Codex account's rate limits through `codex app-server` (stdio JSON-RPC).
-
-    Only initializes the app-server and calls `account/rateLimits/read`; it starts no
-    thread or turn and reads no session history. `command` overrides the app-server argv.
-    """
-    if command is None:
-        executable = shutil.which("codex")
-        if not executable:
-            return unavailable(CODEX_PROVIDER, "Codex CLI not found on PATH; account rate limits are unavailable",
-                               source=CODEX_SOURCE)
-        command = [executable, "app-server"]
+    """Read account rate limits without starting or resuming any thread."""
+    observed_at = now_iso()
     try:
-        process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                   stderr=subprocess.DEVNULL, text=True, encoding="utf-8")
-    except OSError as error:
-        return unavailable(CODEX_PROVIDER, f"Cannot start codex app-server: {error.strerror or error}",
-                           source=CODEX_SOURCE)
-    lines = Queue()
-    reader = threading.Thread(target=_rpc_reader, args=(process.stdout, lines), daemon=True)
-    reader.start()
-    deadline = time.monotonic() + timeout
-
-    def call(message, expected):
-        process.stdin.write(json.dumps(message) + "\n")
-        process.stdin.flush()
-        while expected is not None:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError("codex app-server did not answer in time")
-            try:
-                line = lines.get(timeout=remaining)
-            except Empty:
-                raise TimeoutError("codex app-server did not answer in time") from None
-            if line is None:
-                raise ConnectionError("codex app-server exited before answering")
-            try:
-                reply = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(reply, dict) and reply.get("id") == expected:
-                if "error" in reply:
-                    error = reply["error"]
-                    message = error.get("message") if isinstance(error, dict) else None
-                    raise LookupError(str(message or "request failed")[:300])
-                return reply.get("result")
-
-    try:
-        hello = call({"method": "initialize", "id": 0,
-                      "params": {"clientInfo": {"name": "phalanx", "title": "Phalanx", "version": "1"}}}, 0)
-        call({"method": "initialized"}, None)
-        observed_at = now_iso()
-        result = call({"method": "account/rateLimits/read", "id": 1}, 1)
+        (result,), version = codex_read([("account/rateLimits/read", None)], command=command, timeout=timeout)
     except (OSError, TimeoutError, ConnectionError, LookupError) as error:
         return unavailable(CODEX_PROVIDER, f"Codex account/rateLimits/read failed: {error}", source=CODEX_SOURCE)
-    finally:
-        try:
-            process.stdin.close()
-        except OSError:
-            pass
-        process.kill()
-        process.wait(timeout=10)
-        reader.join(timeout=10)
-        if not reader.is_alive():
-            process.stdout.close()
-    agent = hello.get("userAgent") if isinstance(hello, dict) else None
-    match = re.search(r"/([0-9][^ ]*)", agent) if isinstance(agent, str) else None
-    version = f"codex-cli {match.group(1)}" if match else None
     if not isinstance(result, dict):
         return unavailable(CODEX_PROVIDER, "Codex account/rateLimits/read returned no result object",
                            observed_at=observed_at, source=CODEX_SOURCE, source_version=version)
