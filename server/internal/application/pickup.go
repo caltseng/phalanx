@@ -58,7 +58,7 @@ func pickupSnapshot(tx storage.Tx, now time.Time) (pickupContext, error) {
 			Initialized: pickup.CharterRepositories != nil,
 			RawPickup:   json.RawMessage(row.PickupJSON), Runtime: runtime, Account: account})
 	}
-	holds, err := tx.ActiveCaptainHolds(timestamp(now.Add(-captainHoldDuration)))
+	holds, err := tx.ActiveCaptainHolds()
 	if err != nil {
 		return result, err
 	}
@@ -136,7 +136,7 @@ func pickupDecisionForState(row storage.QueueProjection, state State, now time.T
 		return blockedPickup("not_ready", fmt.Sprintf("Execution scheduled for %d ms since epoch", *row.ReadySince), "The scheduling delay elapses"), nil
 	}
 	if hold := current.Holds[row.ID]; hold != "" {
-		return blockedPickup("held", hold, "The Captain clears the hold or it expires"), nil
+		return blockedPickup("held", hold, "A Captain launches it, records another action or the version changes"), nil
 	}
 	captains, unknown := []pickupCaptain{}, []string{}
 	for _, captain := range current.Captains {

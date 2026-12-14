@@ -174,10 +174,12 @@ native Captain is lost or degraded warrants safety recovery.
    `phx shift action --captain <id> --item <item> --action <action> --reason "<why>"`.
 5. **Dispatch exceptions.** For runnable work deliberately deferred (lane order, named
    predecessor or mutual exclusion), use `phx shift action --captain <id> --item <item>
-   --action held --reason "<reason>"`. It suppresses idle flags only as the latest action
-   on the current version, until 30 minutes, staleness or ending. Re-record only if still
-   applicable. Dependency, pause and capacity exclusions need no hold; a missing charter
-   ID is not a reason. Launch other eligible work; use the existing 60-minute dispatch timer.
+   --action held --reason "<reason>"` once. While it is the latest action on the current
+   version, it suppresses idle and dispatch-overdue flags with no expiry until the version
+   changes, the item ends, its Captain ends or goes stale, or another action supersedes it;
+   don't re-record it each wake. Dependency, pause and capacity exclusions need no hold; a
+   missing charter ID is not a reason. Launch other eligible work; use the existing 60-minute
+   dispatch timer.
 6. **Record sessions and focus.** Run `phx shift heartbeat --captain <id> --focus <acted-on items>`.
    Include `--session <native ID> "<name>"` for every unarchived Phalanx session identified
    above, plus `--session-writer <ID> <full nonce>` for verified writer nonces (never
