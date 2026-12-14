@@ -105,6 +105,10 @@ def build_parser():
     cancel = commands.add_parser("cancel", help="cancel an item's current execution")
     cancel.add_argument("item_id")
     cancel.add_argument("--reason", required=True)
+    cancel.add_argument("--execution", help="pin cancellation to this inspected execution ID; requires --version")
+    cancel.add_argument("--version", type=int, help="pin cancellation to this inspected execution version")
+    cancel.add_argument("--repair-retirement", action="store_true",
+                        help="retire verified redundant intake only if no writer or attempt is active")
     dispatch = commands.add_parser("dispatch", help="show or change dispatch pauses")
     dispatch_actions = dispatch.add_subparsers(dest="dispatch_action", required=True)
     dispatch_actions.add_parser("status", help="show capacity, global and scoped pauses, and provider quota")
@@ -194,11 +198,20 @@ def _run_owner(args):
         return api(f"/v1/items/{item}/executions/{quote_segment(args.execution_id)}/reply", key=args.key,
                    body={"expected_version": args.version, "answer": args.answer, "answered_by": args.answered_by})
     if args.command == "cancel":
-        execution = api(f"/v1/items/{item}")["execution"]
-        # Bind retries to the observed version, never a later execution.
-        return api(f"/v1/items/{item}/executions/{quote_segment(execution['id'])}/cancel",
-                   key=f"cancel-{execution['id']}-{execution['version']}",
-                   body={"expected_version": execution["version"], "reason": args.reason})
+        if (args.execution is None) != (args.version is None):
+            raise ValueError("Specify both --execution and --version to cancel an inspected execution")
+        if args.repair_retirement and args.execution is None:
+            raise ValueError("Repair retirement requires the inspected --execution and --version")
+        execution_id, version = args.execution, args.version
+        if execution_id is None:
+            execution = api(f"/v1/items/{item}")["execution"]
+            execution_id, version = execution["id"], execution["version"]
+        body = {"expected_version": version, "reason": args.reason}
+        if args.repair_retirement:
+            body["repair_retirement"] = True
+        return api(f"/v1/items/{item}/executions/{quote_segment(execution_id)}/cancel",
+                   key=f"cancel-{execution_id}-{version}",
+                   body=body)
     return api(f"/v1/items/{item}")
 
 

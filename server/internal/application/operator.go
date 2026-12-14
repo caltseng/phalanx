@@ -52,6 +52,10 @@ func automaticISO(value time.Time) string {
 
 func operatorWait(row storage.OperatorRow, state State, now time.Time, current operatorContext) (*Wait, *string, *PickupDecision, error) {
 	since := row.WaitSince
+	if state.Wait != nil && (state.Stopping != nil || state.PendingOutput != nil ||
+		state.Status == WaitingForExternal && state.ExternalHold != nil) {
+		return state.Wait, since, nil, nil
+	}
 	if row.Status == "queued" && (row.WriterID == nil || row.WriterEndedAt != nil) {
 		decision, err := pickupDecisionForState(storage.QueueProjection{ID: row.ID, ItemID: row.ItemID, RepositoryID: row.RepositoryID,
 			Stage: row.Stage, ReadySince: row.ReadySince, RetryAt: row.RetryAt,

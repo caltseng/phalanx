@@ -185,6 +185,8 @@ not when merged.
    pause and capacity exclusions need no hold, and a missing charter ID is no reason. Otherwise
    launch eligible work or explain its wait; the 60-minute dispatch-overdue budget needs no
    second timer.
+   Repair verified misroutes per `phx shift prompt intake`. For release or external holds,
+   have the retained writer follow [Delivery blockers](../../docs/writer-operations.md#delivery-blockers).
 6. **Record sessions and focus.** Run `phx shift heartbeat --captain <id> --focus <acted-on items>`.
    Include `--session <native ID> "<name>"` for every unarchived Phalanx session identified
    above, plus `--session-writer <ID> <full nonce>` for verified writer nonces (never

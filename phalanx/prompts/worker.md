@@ -151,8 +151,8 @@ Name the Captain as the responsible actor for environment and tooling blockers. 
 `--attempt` during attempt-free delivery waits. Keep your writer and allocations, check status
 until the item is queued, then act on the versioned reply and resume; a reply is not a passed gate.
 
-Tell the Captain about material changes with the next action: stage results, Building
-release, questions, replies, and dependency, CI, review or merge events. Coalesce duplicates.
+Report material stage, capacity, question, reply, dependency, CI, review and merge changes
+with next actions; coalesce duplicates. Follow [delivery blockers](docs/writer-operations.md#delivery-blockers).
 
 ## PR title convention
 

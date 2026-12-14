@@ -50,10 +50,12 @@ const (
 
 	CoverageRecovered Event = "coverage_recovered"
 
-	Succeeded       Outcome = "succeeded"
-	ChangesRequired Outcome = "changes_required"
-	NeedsInput      Outcome = "needs_input"
-	FailureOutcome  Outcome = "failed"
+	Succeeded        Outcome = "succeeded"
+	ChangesRequired  Outcome = "changes_required"
+	NeedsInput       Outcome = "needs_input"
+	FailureOutcome   Outcome = "failed"
+	ExternalWait     Outcome = "external_wait"
+	QuestionObsolete Outcome = "question_obsolete"
 )
 
 func Terminal(status Status) bool {
@@ -130,6 +132,8 @@ type State struct {
 	PrimaryPR            *string         `json:"primary_pr"`
 	ReportDraft          *string         `json:"report_draft"`
 	Wait                 *Wait           `json:"wait"`
+	ExternalHold         *Wait           `json:"external_hold,omitempty"`
+	RepairRetired        bool            `json:"repair_retired,omitempty"`
 	Stopping             *Status         `json:"stopping"`
 	PendingOutput        *Status         `json:"pending_output"`
 	ReadyRevision        *Revision       `json:"ready_revision"`
@@ -204,6 +208,7 @@ func closeState(state State, status Status, output FinalOutput) (State, error) {
 	}
 	state.Status, state.FinalOutput = status, &output
 	state.Wait, state.Stopping, state.PendingOutput = nil, nil, nil
+	state.ExternalHold = nil
 	return state, nil
 }
 
@@ -216,6 +221,9 @@ func finalizeReport(state State, status Status, report *StoredReport) (State, er
 }
 
 func deliveryWait(state State) *Wait {
+	if state.ExternalHold != nil {
+		return state.ExternalHold
+	}
 	if state.PublicationMode == DraftMode {
 		return &Wait{"Verify the primary PR is an open draft at the reviewed candidate and target base", "reconciler observation"}
 	}
@@ -276,7 +284,7 @@ func prObserved(state State, evidence Evidence) (State, error) {
 		state.ReadyRevision = nil
 		return waiting(state, WaitingForInput, &Wait{pr.URL + " was closed without merging", "owner reply"})
 	}
-	if !evidence.PRReady || evidence.OffBase {
+	if !evidence.PRReady || evidence.OffBase || state.ExternalHold != nil {
 		state.ReadyRevision = nil
 		return state, nil
 	}
@@ -287,7 +295,7 @@ func prObserved(state State, evidence Evidence) (State, error) {
 	return state, nil
 }
 
-func successful(state State, evidence Evidence) (State, error) {
+func successful(state State, evidence Evidence, wait *Wait) (State, error) {
 	switch state.Stage {
 	case Development:
 		if !present(evidence.Candidate) {
@@ -300,6 +308,12 @@ func successful(state State, evidence Evidence) (State, error) {
 			return State{}, &Conflict{"Publication requires the published PR's URL"}
 		}
 		state.Stage, state.PrimaryPR = Delivery, evidence.PublishedPR
+		if wait != nil {
+			if state.PublicationMode != ReadyMode {
+				return State{}, &Conflict{"An initial release hold requires ready publication"}
+			}
+			state.ExternalHold = wait
+		}
 		return waiting(state, WaitingForExternal, deliveryWait(state))
 	case Delivery:
 		return waiting(state, WaitingForExternal, deliveryWait(state))
@@ -433,15 +447,26 @@ func Decide(state State, event Event, options DecisionOptions) (State, error) {
 		}
 		return queue(state, ""), nil
 	}
-	if event == Result && state.Stage == Delivery && state.Status == WaitingForExternal && options.Outcome == NeedsInput {
-		return waiting(state, WaitingForInput, options.Wait)
+	if event == Result && state.Stage == Delivery {
+		if state.Status == WaitingForExternal && options.Outcome == NeedsInput {
+			return waiting(state, WaitingForInput, options.Wait)
+		}
+		if state.Status == WaitingForExternal && options.Outcome == ExternalWait {
+			state.ReadyRevision = nil
+			state.ExternalHold = options.Wait
+			return waiting(state, WaitingForExternal, deliveryWait(state))
+		}
+		if state.Status == WaitingForInput && options.Outcome == QuestionObsolete {
+			state.ReadyRevision = nil
+			return queue(state, Delivery), nil
+		}
 	}
 	if event != Result || state.Status != Running {
 		return State{}, &Conflict{"Stage results require a running attempt"}
 	}
 	switch options.Outcome {
 	case Succeeded:
-		return successful(state, evidence)
+		return successful(state, evidence, options.Wait)
 	case ChangesRequired:
 		return changes(state, evidence)
 	case FailureOutcome:
