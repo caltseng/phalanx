@@ -50,15 +50,21 @@
   };
   const success = {
     ...failure, id: "done", title: "Verify rollout", status: "completed", outcome: "checked_in",
-    itemCreatedAt: minutesBeforeClose(60), itemActiveStartedAt: minutesBeforeClose(40),
+    itemCreatedAt: minutesBeforeClose(672), itemActiveStartedAt: minutesBeforeClose(78),
     createdAt: minutesBeforeClose(33), activeStartedAt: minutesBeforeClose(30), stageStartedAt: minutesBeforeClose(20),
     output: { kind: "pr", url: "https://example.com/pull/1" },
     writer: { state: "ended", runtime: "codex", sessionId: nativeId, sessionLink: sessionLink(codexUrl) },
     delivery: { mergeCommit: "a40536e" + "0".repeat(33), method: "squash_or_rebase", mergedAt: minutesBeforeClose(15) }
   };
-  const historicalMerge = { ...success, id: "historical", delivery: { ...success.delivery, mergedAt: null } };
+  const longMerge = {
+    ...success, id: "long", title: "Restore recently closed timing without hiding the outcome or age",
+    closedAt: minutesBeforeClose(90), itemCreatedAt: minutesBeforeClose(8260), itemActiveStartedAt: minutesBeforeClose(751),
+    delivery: { ...success.delivery, mergedAt: minutesBeforeClose(92) }
+  };
+  const historicalMerge = { ...success, id: "historical", itemCreatedAt: minutesBeforeClose(98),
+    delivery: { ...success.delivery, mergedAt: null } };
   const inconsistentMerge = { ...success, id: "inconsistent",
-    delivery: { ...success.delivery, mergedAt: minutesBeforeClose(50) } };
+    delivery: { ...success.delivery, mergedAt: minutesBeforeClose(100) } };
   const futureMerge = { ...success, id: "future",
     delivery: { ...success.delivery, mergedAt: minutesBeforeClose(-5) } };
   const draft = {
@@ -155,7 +161,8 @@
         return snapshot("open:" + cursor, { items: cursor ? [queued] : [waiting, running, ...layoutRows, queued, external, resumed], nextCursor: cursor ? null : "more-open" });
       }
       return snapshot("closed:" + cursor, { items: cursor ? [] :
-        [success, observed, ready, short, failure, draft, cancelled, report, historicalMerge, inconsistentMerge, futureMerge],
+        [success, observed, ready, short, failure, draft, cancelled, report,
+          historicalMerge, inconsistentMerge, futureMerge, longMerge],
       nextCursor: cursor ? null : "older-closed" });
     },
     async flags() {
@@ -222,28 +229,50 @@
   const button = name => root.querySelector('button[aria-label="' + name + '"]');
   const item = id => root.querySelector('button[data-item="' + id + '"]');
   function checkClosedTiming() {
-    const timing = id => item(id).closest("li").querySelector(".dur");
-    const primary = timing("done").querySelector("strong");
-    const secondary = timing("done").querySelector(".queue-time");
-    assert(primary?.textContent === "Check-in 25m" && secondary?.textContent === "Initial queue 20m" &&
-      timing("done").firstElementChild === primary,
-    "Check-in uses first item activation and actual merge, not a rerun, retry or reconciliation; initial queue is secondary");
-    const doneLine = item("done").closest(".line");
-    const doneWriter = doneLine.querySelector(".reason .writer");
-    assert([primary, secondary].every(node => node.scrollWidth <= node.clientWidth) &&
-      (innerWidth > 760
-        ? primary.getBoundingClientRect().top < secondary.getBoundingClientRect().top
-        : Math.abs(primary.getBoundingClientRect().top - secondary.getBoundingClientRect().top) < 1 &&
-          secondary.getBoundingClientRect().left > primary.getBoundingClientRect().right &&
-          (!doneWriter || Math.abs(doneWriter.getBoundingClientRect().top +
-            doneWriter.getBoundingClientRect().height / 2 - (primary.getBoundingClientRect().top +
-            primary.getBoundingClientRect().height / 2)) < 2)),
-    "Both timings are readable without clipping at " + innerWidth + "px; narrow rows keep them and the writer on one line");
-    for (const id of ["ready", "observed", "historical", "inconsistent", "future"]) {
-      assert(timing(id).textContent === "Initial queue 20m",
-        "Queue remains meaningful without a verified, chronologically valid merge time: " + id);
+    const line = id => item(id).closest(".line");
+    const timing = id => line(id).querySelector(".dur");
+    assert(timing("done").textContent === "Worked 1h 3m (Queued 9h)",
+      "Worked uses first activation and actual merge; initial queue uses original enqueue");
+    assert(timing("long").textContent === "Worked 10h (Queued 125h)", "Long durations show whole hours");
+    for (const id of ["ready", "observed", "inconsistent", "future"]) {
+      assert(timing(id).textContent === "Queued 9h",
+        "Queue remains meaningful without a verified, chronologically valid merge: " + id);
     }
-    assert(!timing("fail").textContent, "A missing activation cannot be replaced with enqueue or closure");
+    assert(timing("historical").textContent === "Queued 20m", "Sub-hour queue keeps minutes");
+    for (const id of ["fail", "report", "cancelled"]) {
+      assert(!timing(id).textContent, "Missing activation must not become a fabricated duration: " + id);
+    }
+    for (const row of root.querySelectorAll(".closed .line")) {
+      const bands = [];
+      for (const cell of row.children) {
+        const { top, height, width } = cell.getBoundingClientRect();
+        if (!width || !height) continue;
+        const mid = top + height / 2;
+        if (!bands.some(other => Math.abs(mid - other) < 3)) bands.push(mid);
+        if (cell.matches(".glyph, .stage, .age, .dur, .pr")) {
+          assert(cell.scrollWidth <= cell.clientWidth + 1,
+            "Closed cell clips at " + innerWidth + "px: " + cell.textContent);
+        }
+      }
+      if (innerWidth >= 360) {
+        assert(bands.length <= (innerWidth > 760 ? 1 : 2),
+          "Closed row uses too many lines at " + innerWidth + "px: " + row.textContent);
+      }
+      assert(!row.querySelector(".writer"), "Closed row omits the ended writer");
+    }
+    assert(line("long").querySelector(".age").textContent.includes("closed 1h 30m ago"),
+      "A two-unit closed age remains distinct from worked and queued time");
+    if (innerWidth > 760) {
+      for (const selector of [".repo", ".stage", ".age", ".pr", ".dur"]) {
+        const starts = [...root.querySelectorAll(".closed .line > " + selector)]
+          .map(cell => cell.getBoundingClientRect().left);
+        assert(Math.max(...starts) - Math.min(...starts) < 1,
+          "Shortfall does not move the closed " + selector + " column");
+      }
+    }
+    if (innerWidth >= 1280) {
+      assert(item("long").scrollWidth <= item("long").clientWidth, "Desktop gives the long title enough room");
+    }
   }
   const section = id => root.querySelector(".sec-" + id);
   const status = () => root.querySelector('[role="status"]').textContent;
@@ -665,8 +694,7 @@
       "Keyboard activation retains native browser external-app confirmation");
     assert(item("run").closest("li").querySelector('a.writer[href="' + copilotUrl + '"]') &&
       item("resumed").closest(".sec-queued").querySelector('a.writer[href="' + codexUrl + '"]') &&
-      item("done").closest("li").querySelector('a.writer[href="' + codexUrl + '"]') &&
-      !item("queue").closest("li").querySelector("a.writer"), "Active, resumed and closed sessions link; unlaunched queue stays unlinked");
+      !item("queue").closest("li").querySelector("a.writer"), "Only writer-bound open rows link to sessions");
     const concurrency = source.concurrencyControl;
     const settingsSummary = concurrency.querySelector("summary");
     const settingsInput = concurrency.querySelector("input");

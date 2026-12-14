@@ -508,7 +508,7 @@
       path.includes("closed_after=2026-01-01") && path.includes("q=%237") && path.includes("cursor=saved_cursor")),
     "History restores filters and cursor from URL");
     assert(!app.doc.querySelector(".sec-queued"), "History is a dedicated closed page");
-    assert(app.doc.querySelector('.closed a.writer[href="' + writerUrl + '"]'), "History rows retain ended writer sessions");
+    assert(!app.doc.querySelector(".closed .line .writer"), "History rows omit ended writer sessions");
     app.doc.querySelector('[data-action="refresh"]').click();
     await until(() => calls.filter(path => path.includes("cursor=saved_cursor")).length >= 2);
 
@@ -792,7 +792,7 @@
       frame.style.width = width + "px";
       await new Promise(resolve => {
         frame.onload = resolve;
-        frame.src = "operator-board-fixture.html?preview=1";
+        frame.src = "operator-board-fixture.html?preview=1&header-only=1";
       });
       await until(() => ["passed", "failed"].includes(
         frame.contentDocument.querySelector("#result")?.dataset.status), 30000);
