@@ -122,19 +122,7 @@ Prerequisites name an upstream item and a milestone. A successful claim returns 
 returned on claim replay even if the upstream is later rerun. Large fan-outs refresh in
 batches, so later dependents can become eligible after the upstream commits.
 
-Attempt-free delivery results require the bound writer, `stage: "delivery"` and the exact
-`expected_version`; omit `attempt_id`:
-
-- `needs_input` opens a question during `waiting_for_external`. Only an exact-head release
-  decision in ready mode may include `decision_head` (the current candidate SHA).
-- `external_wait` during ready `waiting_for_external` stores `wait.reason` (include the
-  responsible role) and `wait.trigger` in `state.external_hold`. Omit `wait` to restore ordinary observation.
-  An explicit wait prevents an open PR from completing ready delivery but never hides a
-  verified merge. It is retained across separate questions and rework.
-- `question_obsolete` during `waiting_for_input` requires the active question's
-  `decision_head` and `wait` with the rework evidence and resume trigger. It queues the
-  same writer without creating a reply, changing authority or satisfying a merge gate.
-  Unbound questions still need a [normal owner reply](work-items.md#answer-a-waiting-item).
+See [attempt-free delivery results](writer-operations.md#attempt-free-delivery-results).
 
 ## Direct writers and dispatch
 

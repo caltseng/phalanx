@@ -283,30 +283,21 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
         self.assertEqual(self.ok(f"/v1/items/{delivery['item_id']}", OWNER)["acceptance_criteria"],
                          ["Explicit hard resource contract: peak memory <= 1 GiB"])
 
-    def test_uncovered_repository_work_is_surfaced_in_owner_inbox(self):
+    def test_missing_runner_mapping_keeps_registered_work_queued_without_an_owner_question(self):
         self.assertEqual(self.request("/v1/repositories", OWNER, {"id": "other", "remote": "https://github.com/e/o.git"})[0], 200)
         captain = f"/v1/captains/{self.captain['id']}"
         beat = {"charter_revision": "c1", "wake_count": 1, "state": "active"}
-        covered = self.ok("/v1/items", OWNER, {"repository_id": "repo", "goal": "Covered"}, 201)
-        self.assertNotIn("warnings", covered)
-        self.assertEqual(covered["execution"]["state"]["status"], "queued")
-        filed = self.ok("/v1/items", OWNER, {"repository_id": "other", "goal": "Uncovered"}, 201)
-        self.assertIn("outside every live Captain's charter scope", filed["warnings"][0])
-        self.assertEqual(filed["execution"]["state"]["status"], "waiting_for_input")
-        inbox = self.ok("/v1/owner/inbox", OWNER)
-        self.assertEqual([entry["item_id"] for entry in inbox], [filed["id"]])
-        self.assertIn("Extend a Captain charter", inbox[0]["question"]["prompt"])
-        self.assertEqual(inbox[0]["wait"]["trigger"], "owner reply")
-        route = f"/v1/items/{filed['id']}/executions/{filed['execution']['id']}"
-        self.ok(route + "/reply", OWNER, {"expected_version": filed["execution"]["version"], "answer": "Extending"},
-                headers={"Idempotency-Key": "coverage-reply"})
+        filed = self.ok("/v1/items", OWNER, {"repository_id": "other", "goal": "Registered, unmapped"}, 201)
+        route = f"/v1/operator/items/{filed['id']}"
+        item = self.ok(route, OWNER)["item"]
+        self.assertEqual(item["status"], "queued")
+        self.assertEqual(item["pickup"]["code"], "repository_blocked")
+        self.assertIn("no checkout mapping on a live Captain runner", item["pickup"]["reason"])
+        self.assertIn("phalanx onboard", item["pickup"]["trigger"])
         self.assertEqual(self.ok("/v1/owner/inbox", OWNER), [])
-        self.ok(captain, RUNNER, {**beat, "pickup": {"repositories": {"repo": None, "other": None}}}, method="PUT")
-        self.assertEqual(self.ok("/v1/owner/inbox", OWNER), [])
-        self.ok(captain, RUNNER, {**beat, "wake_count": 2, "pickup": {"repositories": {"repo": None}}}, method="PUT")
-        inbox = self.ok("/v1/owner/inbox", OWNER)
-        self.assertEqual([entry["item_id"] for entry in inbox], [filed["id"]])
-        self.assertEqual(self.ok(f"/v1/items/{covered['id']}", OWNER)["execution"]["state"]["status"], "queued")
+        self.ok(captain, RUNNER, {**beat, "pickup": {
+            "repositories": {"repo": None, "other": None}, "charter_repositories": ["repo"]}}, method="PUT")
+        self.assertEqual(self.ok(route, OWNER)["item"]["pickup"]["captain_ids"], [self.captain["id"]])
 
     def test_attempt_free_question_cannot_bypass_attempt_stage_version_or_stop_fences(self):
         publication, token = self.publish("checked_in")

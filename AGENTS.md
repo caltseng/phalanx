@@ -10,6 +10,7 @@
 
 ## Design priorities
 
+- Push every item forward to completion with as few barriers and blockers as possible. Keep working until an item is delivered or genuinely blocked, and resolve blockers rather than waiting on them.
 - Prioritize reliable delivery and simplicity. Choose the smallest design that keeps state correct and lets interrupted work resume. Design and test for a large queue and many concurrent workers on one machine. Multi-device execution and handoff are P2.
 - Prioritize simplicity. Don't add database migrations, legacy-schema support or backwards-compatibility machinery unless the owner asks for it: change the schema, API or format directly and update its callers. This doesn't permit deleting or resetting live data, and checks, trust and authorization still apply.
 - Keep Phalanx usable by others, not coupled to any individual's identity. Use roles in operating instructions and operator-configured identities, credentials, paths and repository mappings rather than personal defaults. Preserve identity verification, authorization, privacy and ownership checks, including the configured issue-scout author identity. Historical attribution and canonical project URLs are not personal configuration.
@@ -55,6 +56,5 @@
     - store, claims, leases, fencing or dispatch: `test_dispatch`, `test_writers`, `test_writer_delivery` and `test_bootstrap`
     - Captain sessions or recovery: `test_shift`, `test_charter`, `test_shift_archive`, `test_writers`, `test_writer_delivery` and `test_reconciler`
     - workspaces, Git publication or check-in: `test_workspaces`, `test_writers`, `test_writer_delivery` and `test_reconciler`
-  - Run the full suite locally when you change shared test fixtures (`tests/fixtures.py`, `tests/shard.py`, `tests/envelope_probe.py`), dependencies or the CI workflow.
 - For Phalanx work items, record the report or PR and its verification. Check in only when authorized by the work item or repository policy and after the current PR head satisfies the required checks and approvals.
 - End PR descriptions that Phalanx creates with `Spearheaded by [Phalanx](https://github.com/caltseng/phalanx)`. Preserve the footer across updates and retries.

@@ -1,29 +1,21 @@
 ## Authorized report evidence probe
 
-Report stages retain Building and Total; do not request `capacity delivering` for them.
-A report writer may push an isolated evidence-only commit and run the specified hosted
-workflow without a PR handoff only when the current owner-authorized item or versioned
-owner steering explicitly authorizes that operation and identifies the repository, exact
-non-protected temporary branch, workflow, permitted changes and data. A context link,
-general report target, or this policy alone is not authorization. If any scope or
-authority is missing, use the normal question protocol before acting.
+Report stages keep Building and Total; don't request `capacity delivering` for them. A report
+writer may push an isolated evidence-only commit and run a hosted workflow without a PR only
+when the owner-authorized item or versioned owner steering explicitly names the repository,
+an exact non-protected temporary branch, the workflow, the permitted changes and the data. A
+context link, the report target or this policy alone is not authorization; otherwise ask first.
 
-Use only the assigned worktree and live fenced writer. Before the push or workflow
-dispatch, confirm the same active report attempt, Building allocation and absence of
-stop/closure via scoped status; if status cannot be confirmed, wait. Review the exact
-commit and run applicable local checks before pushing; obtain independent exact-head
-review if required by the repository or current charter. Use only authorized synthetic or
-otherwise expressly permitted data. Do not expose credentials, private data or unrelated
-content. Follow repository protections, workflow permissions, environment approvals,
-privacy rules and existing CI/review gates; do not bypass or alter them. Do not push to
-the target/base branch, open or merge a PR, deploy, or expand the approved scope under
-this exception. Push only the reviewed commit to the authorized branch without overwriting
-an existing ref. Confirm the remote branch and the workflow run resolve to that exact
-commit; a mismatch is not evidence for the reviewed probe.
+Before pushing, confirm through scoped status that the same report attempt and Building
+allocation are active and nothing is stopping, review the exact commit, run applicable checks
+and get any required independent exact-head review. Use only permitted synthetic data and
+expose no credentials or private content. Follow repository protections, workflow permissions
+and CI or review gates without bypassing them. Never push to the base branch, open or merge a
+PR, deploy, overwrite an existing ref or widen the approved scope. Confirm the branch and
+workflow run resolve to the reviewed commit; a mismatch, inconclusive or blocked run is not
+evidence.
 
-Record authorization, review and check evidence, exact commit and branch, workflow run
-and outcome in the report. An inconclusive or blocked run is not successful evidence.
-Reconcile uncertain external effects before retrying; cleanup or deletion requires its
-own authority. Continue normal report drafting, exact-revision review and storage.
-This exception is a writer policy, not a server-enforced Git permission or a change to
-the report delivery ceiling.
+Record the authorization, review, checks, commit, branch, run and outcome in the report, and
+reconcile uncertain effects before retrying; cleanup needs its own authority. Then continue
+normal report drafting, review and storage. This is writer policy, not a server-enforced Git
+permission or a change to the report ceiling.

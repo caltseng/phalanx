@@ -122,7 +122,7 @@ func observedFlags(row storage.ObservationProjection, state State, observation p
 	}
 	if pull.State == "closed" && !pull.Merged {
 		result = append(result, serverFlag("pr_closed", pull.URL+" was closed without merging",
-			"A Captain asks the owner whether to reopen it; never open a replacement", row.ObservedAt, subject, false))
+			"A Captain replies so the writer reopens it, or asks the owner if a person closed it deliberately; never open a replacement", row.ObservedAt, subject, false))
 	}
 	writerRecovery := "The writer acts on it, or a Captain relaunches the item"
 	if current && pull.State == "open" && pull.Mergeable != nil && !*pull.Mergeable {

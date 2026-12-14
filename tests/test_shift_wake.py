@@ -116,9 +116,9 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         listing = "/v1/operator/executions?kind=open&limit=100"
         for scope_changed in (True, False):
             with self.subTest(scope_changed=scope_changed):
-                initial_charter = {**self.charter, "repositories": []} if scope_changed else self.charter
-                captain = shift.start(self.api, initial_charter, f"refresh-{scope_changed}",
-                                      config=self.config)["captain"]["id"]
+                initial_config = {**self.config, "repositories": {}} if scope_changed else self.config
+                captain = shift.start(self.api, self.charter, f"refresh-{scope_changed}",
+                                      config=initial_config)["captain"]["id"]
                 api = mock.Mock(wraps=self.api)
                 admitted = [self.item()["id"]] if scope_changed else []
 
@@ -157,22 +157,66 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(routes.count(listing), 2)
         self.assertIn(item, wake["status"]["pickup_candidates"])
 
-    def test_wake_refreshes_flags_when_heartbeat_can_park_uncovered_work(self):
-        self.assertEqual(self.request("/v1/repositories", OWNER, {
-            "id": "uncovered", "remote": "https://github.com/e/uncovered.git"})[0], 200)
-        captain = shift.start(self.api, self.charter, "covering-wake", config=self.config)["captain"]["id"]
-        other_charter = {**self.charter, "repositories": ["uncovered"]}
-        other = shift.start(self.api, other_charter, "expired-wake")["captain"]["id"]
-        item = self.item(repository="uncovered")["id"]
+    def test_wake_requeues_only_legacy_coverage_wait_on_ready_runner(self):
+        charter = {**self.charter, "repositories": []}
+        captain = shift.start(self.api, charter, "covering-wake", config=self.config)["captain"]["id"]
+        owner = APIClient(self.url, OWNER).call
+        legacy, genuine = self.item(), self.item()
+        explicit = self.item(target_branch="legacy-target")
+        reason = "Repository repo is outside every live Captain's charter scope, so no Captain will pick up this item."
         with write_transaction(self.database) as db:
-            db.execute("UPDATE captains SET heartbeat_at=? WHERE id=?", ("2000-01-01T00:00:00+00:00", other))
+            for item, event in ((legacy, "uncovered"), (genuine, "result"), (explicit, "uncovered")):
+                execution = item["execution"]
+                state = {**execution["state"], "status": "waiting_for_input",
+                         "wait": {"reason": reason, "trigger": "owner reply"}}
+                db.execute("UPDATE executions SET version=version+1,state_json=?,ready_since=NULL WHERE id=?",
+                           (json.dumps(state), execution["id"]))
+                db.execute("INSERT INTO transition_history "
+                           "(execution_id,version,event,details_json,state_json,created_at) "
+                           "VALUES (?,?,?,?,?,?)",
+                           (execution["id"], execution["version"] + 1, event,
+                            json.dumps({"question": {"prompt": reason}}), json.dumps(state), execution["updated_at"]))
+        missing = {**self.config, "repositories": {}}
+        shift.heartbeat(self.api, charter, captain, config=missing)
+        self.assertEqual(len(owner("/v1/owner/inbox")), 3)
+        bad_base = {**self.config, "repositories": {"repo": {
+            **self.config["repositories"]["repo"], "base_branch": "unavailable-base"}}}
+        blocked = shift.heartbeat(self.api, charter, captain, config=bad_base)
+        self.assertIn("origin/unavailable-base", blocked["captain"]["pickup"]["repositories"]["repo"])
+        self.assertEqual(len(owner("/v1/owner/inbox")), 3)
+        shift.heartbeat(self.api, charter, captain, config=self.config, repository_blocks=[("repo", "native trust required")])
+        self.assertEqual(len(owner("/v1/owner/inbox")), 3)
         api = mock.Mock(wraps=self.api)
-        wake = shift.wake(api, self.charter, captain, config=self.config)
+        captain = shift.start(self.api, charter, "ready-runner", config=self.config)["captain"]["id"]
+        execution = legacy["execution"]
+        with self.assertRaisesRegex(APIError, "coverage wait must be reconciled"):
+            self.api(f"/v1/items/{legacy['id']}/executions/{execution['id']}/writer", body={
+                "expected_version": execution["version"] + 1, "captain_id": captain,
+                "runtime": self.config["runtime"], "nonce": "legacy-wait-writer", "token_digest": "a" * 64})
+        with self.assertRaisesRegex(shift.ShiftError, "waiting for input"):
+            shift.launch(self.api, self.config, charter, captain, legacy["id"])
+        with self.assertLogs("phalanx.shift", level="WARNING") as logs:
+            wake = shift.wake(api, charter, captain, config=self.config)
+        self.assertIn("origin/legacy-target", "\n".join(logs.output))
         reads = [call.args[0] for call in api.call_args_list]
         self.assertEqual(reads.count("/v1/flags"), 2)
-        self.assertEqual(wake["status"]["flags"], self.api("/v1/flags")["flags"])
-        parked, = shift.status(self.api, other_charter)["items"]
-        self.assertEqual((parked["item_id"], parked["status"]), (item, "waiting_for_input"))
+        self.assertEqual(wake["status"]["pickup_candidates"], [legacy["id"]])
+        self.assertEqual({entry["item_id"] for entry in owner("/v1/owner/inbox")}, {genuine["id"], explicit["id"]})
+        queued = self.api(f"/v1/items/{legacy['id']}")["execution"]
+        shift.heartbeat(self.api, charter, captain, config=self.config)
+        self.assertEqual(self.api(f"/v1/items/{legacy['id']}")["execution"], queued)
+        self.assertIsNone(self.api(f"/v1/operator/items/{legacy['id']}")["item"]["writer"])
+        self.assertEqual(queued["state"]["stage"], legacy["execution"]["state"]["stage"])
+        checkout = Path(self.config["repositories"]["repo"]["checkout"])
+        git(checkout, "push", "origin", "HEAD:refs/heads/legacy-target")
+        git(self.source, "update-ref", "-d", "refs/heads/legacy-target")
+        git(checkout, "show-ref", "--verify", "refs/remotes/origin/legacy-target")
+        with self.assertLogs("phalanx.shift", level="WARNING"):
+            shift.wake(self.api, charter, captain, config=self.config)
+        self.assertEqual({entry["item_id"] for entry in owner("/v1/owner/inbox")}, {genuine["id"], explicit["id"]})
+        git(checkout, "push", "origin", "HEAD:refs/heads/legacy-target")
+        shift.wake(self.api, charter, captain, config=self.config)
+        self.assertEqual([entry["item_id"] for entry in owner("/v1/owner/inbox")], [genuine["id"]])
 
     def test_real_open_writer_uses_material_wakes_and_bounded_periodic_audits(self):
         captain = shift.start(self.api, self.charter, "wake-gate-captain", config=self.config)["captain"]
@@ -401,44 +445,6 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM writers").fetchone()[0], 1)
             self.assertEqual(db.execute("SELECT count(*) FROM attempts").fetchone()[0], 1)
 
-    def test_context_advice_is_read_only_and_requires_same_session_and_current_charter(self):
-        session = "checkpoint-session"
-        captain = shift.start(self.api, self.charter, session)["captain"]
-        route = f"/v1/captains/{captain['id']}"
-        command = ("context", "--captain", captain["id"], "--session-ref", session)
-
-        def advice(*arguments):
-            result = self.shift_cli(*command, *arguments)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            return json.loads(result.stdout)
-
-        native_reading = ("--used-tokens", "81000", "--runtime-method", "operator")
-        self.assertEqual(advice(*native_reading)["recommendation"], "observe")
-        self.assertEqual(advice("--canary", "--used-tokens", "81000")["recommendation"], "unavailable")
-        unknown = advice("--canary", "--runtime-method", "operator")
-        self.assertIsNone(unknown["used_tokens"])
-        self.assertEqual(unknown["recommendation"], "unavailable")
-        below = advice("--canary", "--used-tokens", "59999", "--runtime-method", "operator")
-        self.assertEqual(below["recommendation"], "continue")
-        active = advice("--canary", *native_reading)
-        self.assertEqual(active["recommendation"], "prepare_checkpoint")
-        self.assertTrue(active["exception_required"])
-        self.assertEqual(active["charter_revision"], self.charter["revision"])
-        for args, reason in ((("--used-tokens", "-1"), "non-negative"),
-                             (("--session-ref", "other-session"), "does not match")):
-            result = self.shift_cli(*command, *args)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn(reason, result.stderr)
-        self.assertEqual(self.api(route), captain)
-
-        path = Path(self.config["charter"])
-        path.write_text(path.read_text(encoding="utf-8").replace("Deliver the pilot", "Prioritize the pilot"),
-                        encoding="utf-8")
-        revised = advice("--canary", *native_reading)
-        self.assertNotEqual(revised["charter_revision"], captain["charter_revision"])
-        self.assertEqual(revised["recommendation"], "defer")
-        self.assertEqual(self.api(route), captain)
-
 
 class ShiftPickupTest(ShiftFixture, unittest.TestCase):
     def test_failed_readiness_and_missing_registration_are_retried(self):
@@ -454,21 +460,30 @@ class ShiftPickupTest(ShiftFixture, unittest.TestCase):
         charter = {**self.charter, "repositories": ["new"]}
         config = {**self.config, "repositories": {"new": self.config["repositories"]["repo"]}}
         first = shift.pickup_scope(self.api, charter, config)
-        self.assertIn("not registered", first["repositories"]["new"])
+        self.assertNotIn("new", first["repositories"])
         self.assertEqual(self.request("/v1/repositories", OWNER, {"id": "new", "remote": remote})[0], 200)
         self.assertIsNone(shift.pickup_scope(self.api, charter, config)["repositories"]["new"])
 
     def test_normal_intake_enters_real_captain_discovery_without_named_charter_ids(self):
-        captain = shift.start(self.api, self.charter, "intake-captain", config=self.config)["captain"]["id"]
+        charter = {**self.charter, "repositories": []}
+        captain = shift.start(self.api, charter, "intake-captain", config=self.config)["captain"]["id"]
         item = self.item()
-        excluded = self.item("other")
+        missing = self.item("other")
         status = shift.status(self.api, self.charter, captain)
         self.assertEqual(status["pickup_candidates"], [item["id"]])
-        self.assertTrue(status["items"][0]["pickup"]["eligible"])
-        self.assertEqual(status["excluded_items"], 1)
+        entries = {row["item_id"]: row for row in status["items"]}
+        self.assertTrue(entries[item["id"]]["pickup"]["eligible"])
+        self.assertEqual(entries[missing["id"]]["pickup"]["code"], "repository_blocked")
         board = self.api(f"/v1/operator/items/{item['id']}")["item"]
-        self.assertEqual(board["pickup"], status["items"][0]["pickup"])
+        self.assertEqual(board["pickup"], entries[item["id"]]["pickup"])
         self.assertEqual(board["next_action"], "Next to run: a Captain dispatches a writer")
+        other_config = {**self.config, "repositories": {}}
+        wrong = shift.start(self.api, charter, "wrong-runner", config=other_config)["captain"]["id"]
+        self.assertEqual(shift.status(self.api, charter, wrong)["pickup_candidates"], [])
+        with self.assertRaisesRegex(shift.ShiftError, "no checkout mapping on this runner"):
+            shift.launch(self.api, other_config, charter, wrong, item["id"])
+        self.assertEqual(self.request("/v1/items", OWNER, {
+            "repository_id": "not-registered", "goal": "Never picked up"})[0], 404)
         code, dashboard = self.request("/operator/api/items", OWNER, {
             "repository_id": "repo", "goal": "Dashboard intake", "target": "report"},
             headers={"Origin": self.url, "Sec-Fetch-Site": "same-origin"})
@@ -478,11 +493,11 @@ class ShiftPickupTest(ShiftFixture, unittest.TestCase):
             db.execute("UPDATE executions SET ready_since=0 WHERE item_id=?", (item["id"],))
         overdue = [flag for flag in self.api("/v1/flags")["flags"] if flag["item_id"] == item["id"]]
         self.assertEqual([flag["kind"] for flag in overdue], ["captain_idle_with_work"])
-        launched = shift.launch(self.api, self.config, self.charter, captain, status["pickup_candidates"][0])
+        launched = shift.launch(self.api, self.config, charter, captain, status["pickup_candidates"][0])
         self.assertEqual(launched["status"], "running")
         self.assertFalse(any(flag["item_id"] == item["id"] for flag in self.api("/v1/flags")["flags"]))
-        with self.assertRaisesRegex(shift.ShiftError, "outside the charter"):
-            shift.launch(self.api, self.config, self.charter, captain, excluded["id"])
+        with self.assertRaisesRegex(shift.ShiftError, "no checkout mapping"):
+            shift.launch(self.api, self.config, charter, captain, missing["id"])
 
     def test_pickup_reasons_preserve_pause_dependencies_capacity_and_lane_holds(self):
         captain = shift.start(self.api, self.charter, "policy-captain", config=self.config)["captain"]["id"]
@@ -665,6 +680,8 @@ class ShiftPickupTest(ShiftFixture, unittest.TestCase):
         board = self.api(f"/v1/operator/items/{item['id']}")["item"]
         self.assertEqual(board["pickup"]["code"], "repository_blocked")
         self.assertIn("Owner trust approval required", board["wait_reason"])
+        with self.assertRaisesRegex(shift.ShiftError, "Owner trust approval required"):
+            shift.launch(self.api, self.config, self.charter, captain, item["id"])
         shift.heartbeat(self.api, self.charter, captain, config=self.config, repository_ready=["repo"])
         self.assertIn(item["id"], shift.status(self.api, self.charter, captain)["pickup_candidates"])
         config = {**self.config, "repositories": {}}
@@ -672,6 +689,14 @@ class ShiftPickupTest(ShiftFixture, unittest.TestCase):
         board = self.api(f"/v1/operator/items/{item['id']}")["item"]
         self.assertEqual(board["pickup"]["code"], "repository_blocked")
         self.assertIn("no checkout mapping", board["wait_reason"])
+        mapping = self.config["repositories"]["repo"]
+        no_clone = {**self.config, "repositories": {"repo": {
+            **mapping, "checkout": str(Path(mapping["checkout"]).with_name("not-cloned"))}}}
+        shift.heartbeat(self.api, self.charter, captain, config=no_clone)
+        pickup = self.api(f"/v1/operator/items/{item['id']}")["item"]["pickup"]
+        self.assertEqual(pickup["code"], "repository_blocked")
+        self.assertIn("not-cloned", pickup["reason"])
+        self.assertIn("phalanx onboard", pickup["trigger"])
 
     def test_pickup_scope_expires_with_authority_and_never_guesses_a_changed_charter(self):
         captain = shift.start(self.api, self.charter, "scope-captain", config=self.config)["captain"]["id"]
@@ -751,7 +776,7 @@ class ShiftPickupTest(ShiftFixture, unittest.TestCase):
 
     def test_charter_and_heartbeats_do_not_restore_a_stale_limit(self):
         charter = self.charter
-        captain = shift.start(self.api, charter, "chat")["captain"]["id"]
+        captain = shift.start(self.api, charter, "chat", config=self.config)["captain"]["id"]
         self.assertEqual(shift.status(self.api, charter)["max_writers"], 10)
         self.request("/v1/dispatch/settings", OWNER, {"max_writers": 2, "max_building_writers": 2}, method="PUT")
         shift.heartbeat(self.api, charter, captain, wake=True)

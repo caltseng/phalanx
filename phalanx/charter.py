@@ -83,10 +83,11 @@ def load_charter(config):
         if (key == "goal" or key in charter) and not (isinstance(charter.get(key), str) and charter[key].strip()):
             raise ShiftError(f"Charter {key} must be non-empty text")
     for key in CHARTER_LISTS:
-        value = charter.get(key)
-        if not (isinstance(value, list) and value
+        value = charter.setdefault(key, []) if key == "repositories" else charter.get(key)
+        if not (isinstance(value, list) and (value or key == "repositories")
                 and all(isinstance(entry, str) and entry.strip() for entry in value)):
-            raise ShiftError(f"Charter {key} must be a non-empty list of text")
+            required = "a list" if key == "repositories" else "a non-empty list"
+            raise ShiftError(f"Charter {key} must be {required} of text")
     shift = charter.get("shift", {})
     if not isinstance(shift, dict) or set(shift) - set(SHIFT_DEFAULTS) or not all(
             type(value) is int and value > 0 for value in shift.values()):

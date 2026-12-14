@@ -226,6 +226,15 @@ func TestTypedCaptainScopeRejectsInvalidReadiness(t *testing.T) {
 	}
 }
 
+func TestCaptainScopeDoesNotInheritRegisteredPickupReadiness(t *testing.T) {
+	captain := storage.Captain{PickupJSON: `{"repositories":{"registered":null},"charter_repositories":["explicit"]}`}
+	scope, err := captainScope(captain)
+	_, explicit := scope["explicit"]
+	if err != nil || len(scope) != 1 || !explicit {
+		t.Fatal("registered pickup changed separately chartered authority", scope, err)
+	}
+}
+
 func TestSessionFlagsMergeTypedReportsWithEarliestFirstSeen(t *testing.T) {
 	app, _ := writerStore(t, 2, 1)
 	now := time.Now().UTC()
