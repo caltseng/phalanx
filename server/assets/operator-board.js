@@ -149,9 +149,6 @@
       ["M7 29C4 15 15 3 31 3C43 3 52 9 57 17L50 22C43 14 35 12 28 15C21 18 19 23 19 29Z", FILL],
       ["M17 33C17 23 24 17 33 17C44 17 50 24 50 34V36H37V43L46 47L41 61L24 52L29 37H16Z", FILL],
       ["M14 37H23L18 52H9Z", FILL]],
-    copilot: ["0 0 16 16",
-      ["M4 3H7L8 5 9 3H12L14 5V9L12 11H9L8 9 7 11H4L2 9V5ZM5 6V8M11 6V8M4 12V14H12V12M1 6V9M15 6V9", TOOL]],
-    codex: ["0 0 16 16", ["M2 3H14V13H2ZM5 6 7 8 5 10M9 10H11", TOOL]],
     machine: ["0 0 16 16", ["M2 2H14V11H2ZM8 11V14M5 14H11", TOOL]],
     tooling: ["0 0 16 16", ["M5 4 1 8 5 12M11 4 15 8 11 12M9 2 7 14", TOOL]],
     flag: FLAG("none"),
@@ -190,10 +187,17 @@
     return node;
   }
 
-  function runtimeIcon(runtime) {
-    const name = RUNTIME_NAMES.get(runtime) || runtime || "Tooling unknown";
-    const kind = runtime?.startsWith("copilot-") ? "copilot" : runtime === "codex" ? "codex" : "tooling";
-    return h("span", { class: "runtime-icon", role: "img", title: name, "aria-label": name }, icon(kind, "16"));
+  // Vendor app icons, bundled unmodified; see runtime-icons/SOURCES.md. Other runtimes keep the tooling glyph.
+  const RUNTIME_APP_ICONS = new Map([["copilot-app", "github-copilot-app"], ["codex", "codex-app"]]);
+  const RUNTIME_ICON_BASE = new URL("runtime-icons/", document.currentScript.src).href;
+
+  function runtimeIcon(runtime, label) {
+    const name = label || RUNTIME_NAMES.get(runtime) || runtime || "Tooling unknown";
+    const app = RUNTIME_APP_ICONS.get(runtime);
+    const glyph = app ? h("img", { src: RUNTIME_ICON_BASE + app + "-32.png", alt: "", width: "16", height: "16",
+      srcset: RUNTIME_ICON_BASE + app + "-32.png 32w, " + RUNTIME_ICON_BASE + app + "-64.png 64w",
+      sizes: "16px", decoding: "async", draggable: "false" }) : icon("tooling", "16");
+    return h("span", { class: "runtime-icon", role: "img", title: name, "aria-label": name }, glyph);
   }
 
   function tone(item) {
@@ -1207,8 +1211,8 @@
         const machines = [...new Set(state.captains.rows.map(captain => captain.machineName).filter(Boolean))].sort();
         content.append(h("details", { class: "identity-legend", open: state.legendOpen },
           h("summary", { "data-focus": "identity-legend", text: "Icon legend" }),
-          h("div", {}, runtimeIcon("copilot-app"), " GitHub Copilot app · ",
-            runtimeIcon("copilot-cli"), " GitHub Copilot CLI · ", runtimeIcon("codex"), " Codex"),
+          h("div", {}, runtimeIcon("copilot-app"), " GitHub Copilot app · ", runtimeIcon("codex"), " Codex · ",
+            runtimeIcon(null, "Other runtimes"), " Other runtimes"),
           machines.map(name => h("div", {}, machineMarker(name), " " + name)),
           h("p", { class: "faint", text: "Helmet colors identify Captains; names are available on hover or focus. " +
             "Machine markers appear only for reported identities. Older clients and historical records may not report a machine." })));

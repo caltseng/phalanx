@@ -310,6 +310,28 @@
     assert([...root.querySelectorAll(".captain-environment .runtime-icon")].every(node =>
       node.getAttribute("aria-label") && node.title && !node.textContent.trim()),
     "Tool icons retain accessible names without runtime text filler");
+    const appIcons = { "GitHub Copilot app": "github-copilot-app", Codex: "codex-app" };
+    const markers = [...root.querySelectorAll(".captains .runtime-icon, .items .runtime-icon, .identity-legend .runtime-icon")];
+    for (const scope of [".captains", ".items", ".identity-legend"]) {
+      const names = new Set(markers.filter(node => node.closest(scope)).map(node => node.getAttribute("aria-label")));
+      assert(names.has("GitHub Copilot app") && names.has("Codex"), "App icons cover " + scope);
+    }
+    for (const node of markers) {
+      const app = appIcons[node.getAttribute("aria-label")];
+      const image = node.querySelector("img");
+      if (!app) {
+        assert(!image && node.querySelector("svg"), "Runtimes without an official app icon keep the tooling glyph");
+        continue;
+      }
+      const sources = [image?.src, ...(image?.srcset || "").split(",").map(part => part.trim().split(" ")[0])];
+      assert(image && image.alt === "" && sources.length === 3 && sources.every(source => source &&
+        new URL(source).origin === location.origin && new URL(source).pathname.includes("/runtime-icons/" + app + "-")),
+      "Runtime app icons are bundled same-origin vendor files");
+      const box = image.getBoundingClientRect();
+      assert(!node.getClientRects().length || box.width === 16 && box.height === 16, "Runtime app icons render at row size");
+    }
+    assert(root.querySelector('.identity-legend [aria-label="Other runtimes"] svg'),
+      "Legend explains the generic fallback without inventing marks");
     assert(root.querySelector(".identity-legend").textContent.includes("workstation") &&
       !root.querySelector(".captains .captain-ended .machine-marker"),
     "Machine legend describes reported markers without inventing historical identity");
@@ -695,7 +717,7 @@
     scoutState = "running";
     scoutCompleted = false;
     result.dataset.scout = "passed";
-    assert(!section("needs").querySelector("img") &&
+    assert([...section("needs").querySelectorAll("img")].every(image => image.closest(".runtime-icon")) &&
       section("needs").textContent.includes("<img src=x>"), "Scouted author is untrusted text");
     const scoutButton = name => [...section("needs").querySelectorAll("button")].find(node => node.textContent === name);
     scoutButton("Approve intake").click();
@@ -996,7 +1018,8 @@
     await tick();
     assert(ended().open, "Ended expansion survives refresh");
     assert(root.querySelector(".identity-legend").open, "Icon legend stays open across refresh");
-    assert(item("wait").textContent === waiting.title && !root.querySelector("img"), "Untrusted text stays text");
+    assert(item("wait").textContent === waiting.title &&
+      [...root.querySelectorAll("img")].every(image => image.closest(".runtime-icon")), "Untrusted text stays text");
     assert(!root.querySelector('a[href^="javascript:"]'), "Unsafe link omitted");
     assert(root.querySelector('a[href="' + success.output.url + '"]')?.textContent === "#1", "Closed PR link");
     assert(item("done").closest("li").querySelector(".chip.c-good > span:last-child")?.textContent === "deployed",
