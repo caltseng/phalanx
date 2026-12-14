@@ -671,8 +671,14 @@ def wake(api, charter, captain_id, *, config):
     latest_captain = api(f"/v1/captains/{_q(captain_id)}")
     stale_at = current.get("stale_at")
     crossed_stale_at = stale_at and datetime.fromisoformat(stale_at) <= datetime.fromisoformat(captain["heartbeat_at"])
-    refresh_work = (latest_captain["state"] != "active" or current.get("pickup") != captain.get("pickup")
-                    or captain.get("pickup") != latest_captain.get("pickup")
+    # Display metadata does not invalidate an observation of scheduling eligibility.
+    before_pickup, heartbeat_pickup, latest_pickup = (
+        {key: value for key, value in pickup.items() if key != "machine_name"}
+        if isinstance(pickup, dict) else pickup
+        for pickup in (current.get("pickup"), captain.get("pickup"), latest_captain.get("pickup"))
+    )
+    refresh_work = (latest_captain["state"] != "active" or before_pickup != heartbeat_pickup
+                    or heartbeat_pickup != latest_pickup
                     or current.get("live") != captain.get("live") or captain.get("live") != latest_captain.get("live")
                     or crossed_stale_at or legacy_waits or scout_may_have_changed_work)
     if refresh_work:
