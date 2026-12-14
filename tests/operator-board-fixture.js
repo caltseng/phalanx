@@ -69,7 +69,7 @@
     delivery: { ...success.delivery, mergedAt: minutesBeforeClose(-5) } };
   const draft = {
     ...success, id: "draft", title: "Reviewable draft", outcome: "draft_published",
-    publicationMode: "draft", delivery: undefined,
+    target: "ready_for_check_in", publicationMode: "draft", delivery: undefined,
     output: { kind: "pr", url: "https://example.com/pull/2" }
   };
   const observed = { ...success, id: "observed", title: "Ready, now merged on GitHub",
@@ -263,6 +263,10 @@
     assert(line("long").querySelector(".age").textContent.includes("closed 1h 30m ago"),
       "A two-unit closed age remains distinct from worked and queued time");
     if (innerWidth > 760) {
+      assert(line("draft").querySelector(".reason").title === "wanted: ready for check in" &&
+        [...root.querySelectorAll(".closed .line .name")].every(cell => cell.clientWidth >= 100) &&
+        [...root.querySelectorAll(".closed .line button.title")].every(button => button.clientWidth >= 55),
+      "Desktop closed titles remain visible even with a long shortfall");
       for (const selector of [".repo", ".stage", ".age", ".pr", ".dur"]) {
         const starts = [...root.querySelectorAll(".closed .line > " + selector)]
           .map(cell => cell.getBoundingClientRect().left);

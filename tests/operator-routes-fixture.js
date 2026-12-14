@@ -184,7 +184,8 @@
         const cursor = params.get("cursor");
         return snapshot({ items: params.get("q") === "no matches" && !cursor ? [] : params.get("kind") === "closed" ?
           (readingLayout ? [9, 12, 180, 2880].map((minutes, index) => ({ ...row,
-            id: String(index + 1).repeat(32), closed_at: new Date(Date.parse(now) - minutes * 60000).toISOString()
+            id: String(index + 1).repeat(32), closed_at: new Date(Date.parse(now) - minutes * 60000).toISOString(),
+            ...(index === 1 ? { target: "ready_for_check_in", outcome: "cancelled", status: "cancelled" } : {})
           })) : [row]) : [
           readingLayout ? waitingRow() : { ...row, status: "running", outcome: null, output: null,
             stage: "development", next_action: "A worker is running the development stage" }
@@ -757,6 +758,14 @@
       result.dataset.status = "passed";
       return;
     }
+    frame.style.width = "800px";
+    app = await load("/operator/history");
+    await until(() => app.doc.querySelector(".closed [data-item]"));
+    const history = app.doc.querySelector(".closed");
+    const titles = [...history.querySelectorAll(".line button.title")];
+    assert(history.querySelector('.reason[title="wanted: ready for check in"]') &&
+      titles.length === 4 && titles.every(button => button.clientWidth >= 85),
+    "Long shortfall leaves every History title visible at 800px");
     readingLayout = false;
     frame.style.width = "100%";
 
