@@ -77,7 +77,7 @@ func TestCaptainActivityKeepsOnlyTheActingCaptainLive(t *testing.T) {
 		method, path, body, token, id, session string
 		status                                 int
 	}{
-		{10, "GET", "/v1/dispatch/settings", "", "runner", "captain", "", 200},
+		{10, "GET", captainPath, "", "runner", "captain", "", 200},
 		{20, "POST", "/v1/items/" + item.ID + "/captain-actions",
 			`{"captain_id":"captain","action":"coordinated","reason":"Kept working"}`, "runner", "peer", "", 201},
 		{30, "GET", "/v1/session-archives?session_id=archive-target", "", "runner", "", "native-captain", 200},
