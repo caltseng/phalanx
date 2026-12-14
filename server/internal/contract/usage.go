@@ -3,11 +3,10 @@ package contract
 import (
 	"encoding/json"
 	"errors"
-	"math/big"
 	"time"
 )
 
-const MaxUsageCounter = 9007199254740991
+const MaxUsageCounter = MaxSafeInteger
 const UsageAmountPattern = `^(0|[1-9][0-9]{0,14})(\.[0-9]{1,9})?$`
 
 var TokenFields = []string{"input", "output", "cache_read", "cache_write", "reasoning", "total"}
@@ -77,12 +76,7 @@ type CaptainUsage struct {
 }
 
 func (v *validator) usageCounter(value any, at []any) json.Number {
-	number := v.strictInteger(value, at, 0)
-	integer, _ := new(big.Int).SetString(string(number), 10)
-	if integer.Cmp(big.NewInt(MaxUsageCounter)) > 0 {
-		v.issue("Input should be less than or equal to 9007199254740991", at)
-	}
-	return number
+	return v.safeInteger(value, at, 0)
 }
 
 func (v *validator) tokens(value any, at []any) Tokens {
