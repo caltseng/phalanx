@@ -12,6 +12,7 @@ from .charter import ShiftError, delegated_intake, load_charter, load_config
 from .json_utils import print_json
 from .muster import direct_config
 from .shift_archive import archive_check, archive_result
+from .worktree_inventory import inventory
 
 
 def _writer_route(args, suffix=""):
@@ -94,6 +95,8 @@ def configure_shift_parser(shift):
     location.add_argument("--item")
     location.add_argument("--worktree", type=Path)
     location.add_argument("--no-worktree", action="store_true")
+    actions.add_parser("worktree-inventory", parents=[shared],
+                       help="report direct worktree storage and lifecycle evidence without removing anything")
     archived = actions.add_parser("archive-result", parents=[shared],
                                   help="record a runtime archive result, without invoking the runtime")
     archived.add_argument("--session", required=True)
@@ -269,6 +272,7 @@ def run_shift(args):
             "archive-check": lambda: archive_check(api, config, charter, args.session, args.by,
                 item_id=args.item, worktree=args.worktree, no_worktree=args.no_worktree),
             "archive-result": lambda: archive_result(api, args.session, args.outcome, args.reason, args.by),
+            "worktree-inventory": lambda: inventory(api, config, charter, shift._repositories(api)),
             "launch": lambda: shift.launch_fill(api, config, charter, args.captain,
                 independent_final_head_review=args.independent_final_head_review, charter_revision=args.charter_revision)
                 if args.fill else shift.launch(api, config, charter, args.captain, args.item, replaces=args.replaces,
