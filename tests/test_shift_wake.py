@@ -156,7 +156,7 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
             self.assertIn(item["id"], pickup["status"]["pickup_candidates"])
             npm.assert_not_called()
             shift.launch(api, self.config, self.charter, captain, item["id"])
-            recovered = shift.heartbeat(api, self.charter, captain, config=self.config, focus="Filled pickup")
+            recovered = shift.heartbeat(api, self.charter, captain, config=self.config, focus=[item["id"]])
             npm.assert_called_once()
         self.assertFalse(any(flag["kind"].startswith("checks_refresh_failed_")
                              for flag in recovered["flags"]))
