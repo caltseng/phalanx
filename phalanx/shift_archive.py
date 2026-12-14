@@ -39,7 +39,8 @@ def _completed_archive_revision(api, item, current, base, remote):
         and event["details"]["pr"].get("url") == output["url"]]
     revision = output.get("revision") or {}
     pr = observations[-1] if observations else {}
-    if (not revision.get("head") or state.get("candidate") != revision["head"]
+    if (not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", output["merge_commit"])
+            or not revision.get("head") or state.get("candidate") != revision["head"]
             or pr.get("head_sha") != revision["head"] or pr.get("base_sha") != revision.get("base")
             or pr.get("merged") is not True or pr.get("state") != "closed"
             or pr.get("merge_commit") != output["merge_commit"]
@@ -67,25 +68,28 @@ def _archive_local_revision(path):
     return branch, head
 
 
-def _archive_preservation(path, fallback_branch, *, merge_commit=None, target_branch=None):
+def _archive_preservation(path, fallback_branch, *, completed=None):
     revision = _archive_local_revision(path)
     branch = revision[0]
-    if not git(path, "ls-remote", "--heads", "origin", f"refs/heads/{branch}").strip():
+    branch_exists = git(path, "ls-remote", "--heads", "origin", f"refs/heads/{branch}").strip()
+    # A squash merge preserves the exact delivery without preserving its head ancestry.
+    deleted_delivered_head = not branch_exists and completed is not None and revision == completed[:2]
+    if not branch_exists:
         if not fallback_branch:
             raise WorkspaceError(f"Origin branch {branch} is absent; use --item to identify its base")
         branch = fallback_branch
         git(path, "check-ref-format", f"refs/heads/{branch}")
     ref = f"refs/remotes/origin/{branch}"
     git(path, "fetch", "--quiet", "origin", f"+refs/heads/{branch}:{ref}")
-    unpushed = git(path, "--no-replace-objects", "rev-list", "HEAD", "--not", ref).strip()
-    if unpushed:
+    if not deleted_delivered_head and git(
+            path, "--no-replace-objects", "rev-list", revision[1], "--not", ref).strip():
         raise WorkspaceError(f"Worktree has commits not pushed to origin/{branch}: {path}")
-    if merge_commit is not None:
-        git(path, "check-ref-format", f"refs/heads/{target_branch}")
-        target = f"refs/remotes/origin/{target_branch}"
+    if completed is not None and (deleted_delivered_head or revision[1] != completed[1]):
+        git(path, "check-ref-format", f"refs/heads/{fallback_branch}")
+        target = f"refs/remotes/origin/{fallback_branch}"
         if target != ref:
-            git(path, "fetch", "--quiet", "origin", f"+refs/heads/{target_branch}:{target}")
-        if git(path, "--no-replace-objects", "rev-list", merge_commit, "--not", target).strip():
+            git(path, "fetch", "--quiet", "origin", f"+refs/heads/{fallback_branch}:{target}")
+        if git(path, "--no-replace-objects", "rev-list", completed[2], "--not", target).strip():
             raise WorkspaceError("Completed merge is not preserved on the registered origin target")
     if _archive_local_revision(path) != revision:
         raise WorkspaceError("Worktree changed during archive preservation checks")
@@ -129,9 +133,7 @@ def archive_check(api, config, charter, session_id, reported_by, *, item_id=None
         if worktree:
             path = Path(worktree)
             fallback = (item.get("target_branch") or mapping["base_branch"]) if item_id else None
-            merge = completed[2] if completed is not None and workspace.head != completed[1] else None
-            _archive_preservation(path, fallback, merge_commit=merge,
-                                  target_branch=base if completed is not None else None)
+            _archive_preservation(path, fallback, completed=completed)
     except WorkspaceError as error:
         record = archive_result(api, session_id, "blocked", str(error), reported_by)
         return {"can_archive": False, **record}

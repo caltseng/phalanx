@@ -44,8 +44,11 @@ It changes no execution state, writer release, authorization, preservation or re
    `phx shift archive-check --session <ID> --by <your native session ID> --item <item>`.
    For helpers and Captains use `--worktree <actual Git worktree>`, or `--no-worktree` only after
    native inspection proves there is no Git worktree or persistent work. The check fetches the
-   origin branch and requires clean, pushed work; never reset, delete or discard work to pass
-   it. If `can_archive` is false, keep the session; local-work failures keep `orphan_session`.
+   origin branch and requires a clean worktree. If a completed writer's PR branch was deleted,
+   its recorded delivered head can pass when the exact merge is still on the registered
+   origin target. Otherwise the checked branch must contain all local commits. Never reset,
+   delete or discard work to pass the check. If `can_archive` is false, keep the session;
+   local-work failures keep `orphan_session`.
 2. If true, call the runtime archive-session tool once, then record
    `phx shift archive-result --session <ID> --by <your native session ID> --outcome archived --reason "<native confirmation>"`.
    If the call is refused or uncertain, leave the session, record `--outcome refused` with the
