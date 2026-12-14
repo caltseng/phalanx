@@ -206,6 +206,19 @@ func TestPickupBlockNamesStaleReadyCaptains(t *testing.T) {
 	block := "Native session_workspace is not configured on this runner"
 	stale := storage.Captain{ID: "stale-ready", State: "active", HeartbeatAt: lastHeartbeat,
 		PickupJSON: `{"repositories":{"fixture":null},"runtime":"runtime-a"}`}
+	pick := func(t *testing.T, captain storage.Captain, current pickupContext) PickupDecision {
+		t.Helper()
+		var err error
+		current.StaleReady, err = staleReadyPickup([]storage.Captain{captain}, current.Live)
+		if err != nil {
+			t.Fatal(err)
+		}
+		decision, err := pickupDecisionForState(row, Start(MergedTarget, ReadyMode), now, current)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return decision
+	}
 	for _, test := range []struct {
 		name, code string
 		captains   []pickupCaptain
@@ -217,10 +230,9 @@ func TestPickupBlockNamesStaleReadyCaptains(t *testing.T) {
 			ID: "blocked", Runtime: "runtime-b", Repositories: map[string]*string{"fixture": &block}}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			current := pickupContext{AllCaptains: []storage.Captain{stale}, Captains: test.captains}
-			decision, err := pickupDecisionForState(row, Start(MergedTarget, ReadyMode), now, current)
-			if err != nil || decision.Eligible || decision.Code != test.code || decision.Reason == nil {
-				t.Fatal("stale Captain changed pickup eligibility", decision, err)
+			decision := pick(t, stale, pickupContext{Captains: test.captains})
+			if decision.Eligible || decision.Code != test.code || decision.Reason == nil {
+				t.Fatal("stale Captain changed pickup eligibility", decision)
 			}
 			for _, text := range []string{"Captain stale-ready (runtime-a)", lastHeartbeat, "ready but is stale"} {
 				if !strings.Contains(*decision.Reason, text) {
@@ -255,20 +267,19 @@ func TestPickupBlockNamesStaleReadyCaptains(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			captain, current := stale, pickupContext{}
 			test.mutate(&captain, &current)
-			current.AllCaptains = []storage.Captain{captain}
-			decision, err := pickupDecisionForState(row, Start(MergedTarget, ReadyMode), now, current)
-			if err != nil || decision.Code != "no_captain" ||
+			decision := pick(t, captain, current)
+			if decision.Code != "no_captain" || decision.Reason == nil ||
 				*decision.Reason != "No live active Captain with pickup authority" {
-				t.Fatal("unrelated Captain produced a stale-ready explanation", decision, err)
+				t.Fatal("unrelated Captain produced a stale-ready explanation", decision)
 			}
 		})
 	}
-	current := pickupContext{AllCaptains: []storage.Captain{stale}, Captains: []pickupCaptain{{
+	current := pickupContext{Captains: []pickupCaptain{{
 		ID: "ready-live", Runtime: "runtime-b", Repositories: map[string]*string{"fixture": nil}}}}
-	decision, err := pickupDecisionForState(row, Start(MergedTarget, ReadyMode), now, current)
-	if err != nil || !decision.Eligible || len(decision.CaptainIDs) != 1 || decision.CaptainIDs[0] != "ready-live" ||
+	decision := pick(t, stale, current)
+	if !decision.Eligible || len(decision.CaptainIDs) != 1 || decision.CaptainIDs[0] != "ready-live" ||
 		decision.Reason != nil || strings.Contains(decision.Trigger, "stale") {
-		t.Fatal("stale readiness changed eligible pickup", decision, err)
+		t.Fatal("stale readiness changed eligible pickup", decision)
 	}
 }
 

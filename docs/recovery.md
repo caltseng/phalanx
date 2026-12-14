@@ -12,7 +12,7 @@ to recover. Read the API, GitHub and native session state before repeating an ex
 | HTTP 503 with `Retry-After: 1` | Retry the identical idempotent request after the storage outage clears. |
 | Queued intake has no writer | Read `pickup` in `shift status` or Scribe. Registered repos need no charter entry. Launch eligible work or resolve the reported checkout, runner, trust, dependency, hold, pause or capacity blocker. |
 | Pickup scope/readiness is uninitialized | Heartbeat the named Captain with the current client and runner configuration to publish verified repository readiness. |
-| A Captain last reported the repository ready but is stale | Heartbeat the named Captain to refresh its readiness. A checkout or trust problem reported by another Captain applies to that runner, not to all Captains. |
+| A Captain last reported the repository ready but is stale | Heartbeat the named active Captain to refresh its readiness. If it is ending, complete the handoff and heartbeat its active successor. A checkout or trust problem reported by another Captain applies only to that runner. |
 | `launch_unconfirmed` | Native create/confirm is unverified after ten minutes. Recover on every wake as in [writer replacement](#writer-replacement); a timeout does not prove no launch. |
 | `writer_stopped`, `writer_error`, `no_progress`, `worker_overdue` | Inspect the exact native session and worktree. Resume it or safely replace it; silence alone never authorizes stopping. |
 | Runtime repository trust pending | Notify the owner and retain the same writer/session until the owner approves. |

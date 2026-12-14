@@ -110,7 +110,8 @@ config's optional `pr_footer_url` replaces that default link.
    checkout/trust, hold, dependency, pause and capacity reasons in Captain discovery and Scribe.
    Repository-readiness blockers name the reporting Captain and runtime. When pickup lacks a
    ready live Captain, the reason also names non-ended stale Captains that last reported the
-   repository ready, with their runtime and last heartbeat, and directs a heartbeat to refresh readiness.
+   repository ready, with their runtime and last heartbeat. Refresh readiness with a heartbeat
+   from the named active Captain, or from the active successor if the named Captain is ending.
    Eligible unbound intake must not disappear behind an unavailable scheduler or a prose allow-list.
 2. The Captain re-reads its charter and API/GitHub/native session state. It chooses named
    eligible work, records a writer intent/nonce and scoped token digest before launching

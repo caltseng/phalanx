@@ -38,10 +38,10 @@ func operatorValidator(tx storage.Tx, now time.Time, current operatorContext, re
 		}
 		return false
 	})
-	// Active scoped pauses lapse at their resume time without a stored write.
+	// Captain liveness and active scoped pauses can change without a stored write.
 	material, err := json.Marshal([]any{token, request.Path, request.Query,
 		[]any{deadlines.Retry, deadlines.Ready, deadlines.Launch, deadlines.Closed}, holds,
-		sessions, current.Pickup.Captains, scouting, current.Pickup.Capacity.PausedScopes})
+		sessions, current.Pickup.Captains, current.Pickup.StaleReady, scouting, current.Pickup.Capacity.PausedScopes})
 	if err != nil {
 		return "", false, err
 	}
