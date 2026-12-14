@@ -40,9 +40,9 @@ def ensure_commit_identity(path: Path) -> None:
             git(path, "config", "--local", key, value)
 
 
-def _rev_parse(path: Path, *args: str, count: int) -> list[str]:
+def _rev_parse(path: Path, *args: str, count: int, git_flags: tuple[str, ...] = ()) -> list[str]:
     """Run one rev-parse that prints one line per query, in argument order."""
-    lines = git(path, "rev-parse", *args).split("\n")
+    lines = git(path, *git_flags, "rev-parse", *args).split("\n")
     if len(lines) != count + 1 or lines[-1]:
         # Also refuses paths containing newlines, which cannot be split reliably.
         raise WorkspaceError(f"Unexpected Git rev-parse output in {path}")
@@ -161,10 +161,11 @@ class WorkspaceManager:
             raise WorkspaceError(f"Workspace path is occupied without a Git registration: {path}")
         return found
 
-    def _snapshot(self, path: Path, branch: str, common: Path) -> Workspace:
+    def _identity(self, path: Path, branch: str, common: Path,
+                  *, git_flags: tuple[str, ...] = ()) -> tuple[Path, str]:
         top, actual_common, git_dir, head = _rev_parse(
             path, "--show-toplevel", "--path-format=absolute", "--git-common-dir",
-            "--absolute-git-dir", "--verify", "HEAD^{commit}", count=4,
+            "--absolute-git-dir", "--verify", "HEAD^{commit}", count=4, git_flags=git_flags,
         )
         actual_branch = git(path, "symbolic-ref", "--no-recurse", "HEAD").rstrip("\n")
         if (Path(top).resolve() != path or Path(actual_common).resolve() != common
@@ -181,6 +182,10 @@ class WorkspaceManager:
             raise WorkspaceError(f"Cannot verify workspace registration for {path}: {exc}") from exc
         if (git_dir / backlink).resolve() != path / ".git":
             raise WorkspaceError(f"Workspace Git metadata points to a different checkout: {path}")
+        return git_dir, head
+
+    def _snapshot(self, path: Path, branch: str, common: Path) -> Workspace:
+        _, head = self._identity(path, branch, common)
         # Ignored build output cannot change the candidate, so it is not dirty.
         dirty = bool(status(path))
         return Workspace(path, branch, head, dirty)
