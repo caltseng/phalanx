@@ -336,6 +336,36 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
         self.assertIn("retired after intake repair", json.dumps(rejection))
         self.assertEqual(self.get(f"/v1/items/{repaired['id']}", OWNER)[1]["execution"], repaired["execution"])
 
+    def test_repair_retirement_ignores_cancelled_but_not_queued_dependents(self):
+        upstream, _, base, execution = self.create(target="checked_in")
+        dependency = {"upstream_id": upstream["id"], "milestone": "checked_in"}
+        status, dependent = self.submit("/v1/items", {
+            "repository_id": "example", "goal": "Dependent", "dependencies": [dependency]})
+        self.assertEqual(status, 201, dependent)
+        retirement = {"expected_version": upstream["execution"]["version"],
+                      "reason": "Verified redundant intake", "repair_retirement": True}
+        status, rejection = self.submit(execution + "/cancel", retirement)
+        self.assertEqual(status, 409, rejection)
+        self.assertIn("would strand prerequisite", json.dumps(rejection))
+        self.assertEqual(self.get(base, OWNER)[1]["execution"], upstream["execution"])
+
+        current = dependent["execution"]
+        route = f"/v1/items/{dependent['id']}/executions/{current['id']}"
+        status, cancelled = self.submit(route + "/cancel", {
+            "expected_version": current["version"], "reason": "Dependent is no longer needed"})
+        self.assertEqual(status, 200, cancelled)
+        self.assertEqual(cancelled["state"]["status"], "cancelled")
+        status, retired = self.submit(execution + "/cancel", retirement)
+        self.assertEqual(status, 200, retired)
+        self.assertEqual(retired["state"]["status"], "cancelled")
+        self.assertTrue(retired["state"]["repair_retired"])
+        self.assertIsNotNone(retired["state"]["final_output"])
+        self.assertEqual(self.get(f"/v1/items/{dependent['id']}", OWNER)[1]["execution"], cancelled)
+        with connect(self.path, mode="ro") as db:
+            self.assertEqual(db.execute(
+                "SELECT upstream_id FROM work_dependencies WHERE item_id=?", (dependent["id"],)
+            ).fetchone()[0], upstream["id"])
+
     def test_report_review_loop_and_verified_output_survive_restart(self):
         item, _, base, route = self.create()
         path = route + "/result"

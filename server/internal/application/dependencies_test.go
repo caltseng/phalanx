@@ -3,6 +3,9 @@ package application
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
@@ -136,5 +139,77 @@ func TestReportDependencyRequiresStoredMarkdown(t *testing.T) {
 	if len(pins) != 1 || len(waiting) != 0 || pins[0].ExecutionID != "report" ||
 		pins[0].Revision != "draft" || pins[0].ReviewedRevision != nil {
 		t.Fatal("stored report dependency pin did not retain its exact draft revision", pins, waiting)
+	}
+}
+
+func TestRepairRetirementChecksCurrentDependentExecutions(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		status   Status
+		rerun    bool
+		multiple bool
+	}{
+		{name: "cancelled", status: Cancelled},
+		{name: "completed", status: Completed},
+		{name: "failed", status: Failed},
+		{name: "queued", status: Queued},
+		{name: "rerun_after_cancel", status: Queued, rerun: true},
+		{name: "terminal_pages", status: Cancelled, multiple: true},
+		{name: "queued_after_terminal_page", status: Queued, multiple: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store, db := dependencyStore(t)
+			upstream := Start(MergedTarget, ReadyMode)
+			putDependencyState(t, db, "up-execution", nil, upstream)
+			terminal := Start(MergedTarget, ReadyMode)
+			terminal.Status = Cancelled
+			terminal.FinalOutput = &FinalOutput{Report: &StoredReport{Reference: "/report"}}
+			put := func(id, item string, previous *string, state State) {
+				t.Helper()
+				text, err := contract.Canonical(state)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.Exec(`INSERT INTO executions
+						(id,item_id,previous_id,version,state_json,created_at,updated_at,queue_repository,queue_priority)
+						VALUES (?,?,?,1,?,'stamp','stamp','fixture',1)`, id, item, previous, text); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if test.multiple {
+				for i := range refreshBatchSize {
+					id := fmt.Sprintf("before-down-%02d", i)
+					if _, err := db.Exec(`INSERT INTO work_items VALUES (?,'fixture','{}','stamp');
+							INSERT INTO work_dependencies VALUES (?,'up','ready_for_check_in')`, id, id); err != nil {
+						t.Fatal(err)
+					}
+					put(id+"-execution", id, nil, terminal)
+				}
+			}
+			var previous *string
+			if test.rerun {
+				put("old-down", "down", nil, terminal)
+				previous = pointer("old-down")
+			}
+			dependent := Start(MergedTarget, ReadyMode)
+			dependent.Status = test.status
+			if Terminal(test.status) {
+				dependent.FinalOutput = terminal.FinalOutput
+			}
+			put("current-down", "down", previous, dependent)
+			err := store.Write(context.Background(), func(tx storage.Tx) error {
+				return checkRepairRetirement(tx, "up", "up-execution", upstream, Cancel)
+			})
+			if Terminal(test.status) {
+				if err != nil {
+					t.Fatal("terminal dependents blocked retirement", err)
+				}
+			} else {
+				var conflict *Conflict
+				if !errors.As(err, &conflict) || !strings.Contains(err.Error(), "would strand prerequisite for item down;") {
+					t.Fatal("non-terminal current dependent did not block retirement", err)
+				}
+			}
+		})
 	}
 }
