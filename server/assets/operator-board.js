@@ -65,6 +65,11 @@
     return absolute.format(time) + " · " + new Date(time).toISOString().replace(".000", "");
   }
 
+  function closedDuration(delta, wholeHoursAfter) {
+    const hours = Math.floor(delta / 3600000);
+    return hours >= wholeHoursAfter ? hours + "h" : duration(delta);
+  }
+
   function closedTiming(item) {
     const queued = epoch(item.itemCreatedAt);
     const activated = epoch(item.itemActiveStartedAt);
@@ -72,13 +77,15 @@
     const closed = epoch(item.closedAt);
     const validActivation = activated != null &&
       (queued == null || queued <= activated) && (closed == null || activated <= closed);
+    const worked = validActivation && merged != null && activated <= merged && (closed == null || merged <= closed);
+    const hasQueue = validActivation && queued != null;
+    const queueText = hasQueue && "Queued " + closedDuration(activated - queued, 1);
     return h("span", { class: "dur" },
-      validActivation && merged != null && activated <= merged && (closed == null || merged <= closed) &&
-        h("strong", { class: "check-in-time", title: "Activated " + stamp(activated) + " · Merged " + stamp(merged) },
-          "Check-in " + duration(merged - activated)),
-      validActivation && queued != null &&
-        h("span", { class: "queue-time", title: "Enqueued " + stamp(queued) + " · Activated " + stamp(activated) },
-          "Initial queue " + duration(activated - queued)));
+      worked && h("strong", { class: "worked-time", title: "Activated " + stamp(activated) + " · Merged " + stamp(merged) },
+        "Worked " + closedDuration(merged - activated, 10)),
+      worked && hasQueue && " ",
+      hasQueue && h("span", { class: "queue-time", title: "Enqueued " + stamp(queued) + " · Activated " + stamp(activated) },
+        worked ? "(" + queueText + ")" : queueText));
   }
 
   // A relative age with the local and UTC time on hover.
@@ -681,13 +688,14 @@
       const title = h("button", { type: "button", class: "title", "data-item": item.id, "data-focus": "item:" + item.id,
         "aria-expanded": String(expanded), "aria-controls": "detail-" + item.id, title: item.title, text: item.title });
       const stateText = closed ? label(outcomeKey(item)) : label(item.status);
+      const wanted = closed ? shortfall(item) : "";
       const cells = closed ? [
         h("span", { class: "stage", text: stateText }),
-        h("span", { class: "age" }, "closed ", ago(item.closedAt, now)),
+        h("span", { class: "age" }, h("span", { class: "closed-prefix", text: "closed " }),
+          ago(item.closedAt, now, { "aria-label": "Closed" })),
         prCell(item),
         closedTiming(item),
-        h("span", { class: "reason faint" }, item.writer && writerCell(item),
-          item.writer && shortfall(item) ? " " : "", shortfall(item))
+        h("span", { class: "reason faint", title: wanted || null, text: wanted })
       ] : [
         h("span", { class: "stage", title: "Stage " + label(item.stage) + " · " + label(item.status),
           text: label(item.stage) + (item.publicationMode === "draft" ? " · draft only" : "") }),

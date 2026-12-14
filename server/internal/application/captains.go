@@ -454,7 +454,7 @@ func (a *App) CaptainReinforcement(ctx context.Context, id string, request contr
 	return result, err
 }
 
-func (a *App) CurrentCaptain(ctx context.Context) (any, error) {
+func (a *App) CurrentCaptain(ctx context.Context, sessionRef string) (any, error) {
 	var result any
 	err := a.Store.Read(ctx, func(tx storage.Tx) error {
 		now := a.Clock().UTC()
@@ -462,8 +462,23 @@ func (a *App) CurrentCaptain(ctx context.Context) (any, error) {
 		if err != nil {
 			return err
 		}
+		scope := scopedSessionKey(sessionRef)
+		scoped := make([]storage.Captain, 0, len(rows))
 		live := make([]storage.Captain, 0, len(current))
 		for _, row := range rows {
+			if sessionRef != "" {
+				if scope.runtime == "" || scopedSessionKey(row.SessionRef) != scope {
+					continue
+				}
+				runtime, _, err := captainDispatchScope(row)
+				if err != nil {
+					return err
+				}
+				if runtime != scope.runtime {
+					continue
+				}
+			}
+			scoped = append(scoped, row)
 			if _, ok := current[row.ID]; ok {
 				live = append(live, row)
 			}
@@ -499,7 +514,7 @@ func (a *App) CurrentCaptain(ctx context.Context) (any, error) {
 			}
 		}
 		stale := []staleRegistration{}
-		for _, row := range rows {
+		for _, row := range scoped {
 			if _, ok := current[row.ID]; ok || row.State != "active" || superseded[row.ID] {
 				continue
 			}
@@ -519,6 +534,9 @@ func (a *App) CurrentCaptain(ctx context.Context) (any, error) {
 		var captain *candidate
 		status := "absent"
 		reason := "No live active Captain and no stale active registration; ending and ended registrations are not routing destinations"
+		if sessionRef != "" {
+			reason = "No live active Captain with the exact provider-scoped native session binding"
+		}
 		if len(candidates) > 1 {
 			status = "ambiguous"
 			reason = fmt.Sprintf("%d live active Captains; no unique routing destination", len(candidates))

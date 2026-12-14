@@ -143,7 +143,7 @@ func TestCaptainLivenessBoundariesAgreeAcrossViews(t *testing.T) {
 				if captain.Live != wantLive || captain.Stale == wantLive {
 					t.Fatal("Captain view liveness", string(responseJSON(t, raw)))
 				}
-				raw, err = app.CurrentCaptain(context.Background())
+				raw, err = app.CurrentCaptain(context.Background(), "")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -185,7 +185,7 @@ func TestDeclaredIdleWakeBoundsCaptainLiveness(t *testing.T) {
 	routed := func(at time.Time) bool {
 		t.Helper()
 		now = at
-		raw, err := app.CurrentCaptain(ctx)
+		raw, err := app.CurrentCaptain(ctx, "")
 		if err != nil {
 			t.Fatal(err)
 		}

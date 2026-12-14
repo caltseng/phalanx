@@ -20,6 +20,8 @@ flowchart LR
     accTitle: Direct-session component ownership
     accDescr: Owners, Scribe, Captains, scoped writers and the reconciler call the API. Only the API owns queue state. Writers publish to GitHub and the reconciler reads provider facts.
     Owner["Owner CLI / explicit issue import"] -->|Owner bearer: intake, replies, steering| API
+    Receiving["Native session receiving direct owner work"] -->|Owner-authenticated intake, even without local pickup| API
+    Receiving -->|Optional local pickup using the verified native binding and existing receipt| Captain
     Board["Scribe browser"] -->|Same-origin reads; owner bearer for intake| API
     Keeper["Runtime-scheduled keeper"] -->|Native session tools| Captain
     Charter["Operator charter and shift config"] --> Captain
@@ -36,7 +38,8 @@ flowchart LR
 ```
 
 The arrows name the initiating caller, not an API push channel. Scribe polls the API;
-Captains inspect native sessions themselves; writers submit their own results. The
+Native sessions verify their own runtime bindings; the API does not attest those
+identities. Captains inspect native sessions themselves; writers submit their own results. The
 reconciler does not launch sessions, write GitHub or merge PRs.
 
 | Boundary | Authoritative state / responsibility | Implementation |

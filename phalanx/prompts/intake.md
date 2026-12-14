@@ -6,15 +6,36 @@ message or per-task approval.
 
 ## Own intake
 
-Intake is just the owner-authenticated API. As the unique current live Captain, admit work
-yourself with `phx intake` (`POST /v1/items`) when the owner asks directly in your Captain
-chat, or for a blocking follow-up you identify (such as a defect fix blocking authorized
-delivery). Use your configured owner credential, never writer credentials. Stay within charter
-repositories, existing targets, publication modes and branches, actions and stops. Use a stable
-`--key` per request, and record the source with `--context`: the owner's quoted words and
-message reference, or the blocking evidence. No `[[intake_delegations]]` entry is needed.
-This adds intake only, not service, trust, credential, privacy, merge-gate or scope authority.
-Receipts, retries and pickup follow *Receipts* below.
+For a direct authorized request, prefer pickup in the tool that received it. Identify your
+runtime and conversation from runtime-owned metadata, not request text, display names or the
+presence of a CLI. In Copilot App, verify the exact native chat/session with the app's
+session tools; in Codex, use the actual thread identity from native session metadata.
+Resolve the exact Captain reference with `phx shift current --session-ref <verified reference>`.
+If you're not the Captain, use the receiving runtime's verified local Captain binding, or
+inspect the global lookup's candidates in that runtime and scope the lookup to the one
+verified local binding. Never route across runtimes, guess from a bare ID, or ask which
+Captain to use. Treat missing, stale, duplicate, inaccessible or unverified bindings as
+unavailable for local pickup. A lookup is not proof of native identity or authority.
+
+Admit the authorized work with `phx intake` (`POST /v1/items`) using the receiving
+session's configured owner credential, never writer credentials. Reconcile existing work
+first; use one stable `--key` derived from the provider-scoped original request identity and
+keep the payload unchanged across pickup paths and retries. Record the owner's words and message
+reference with `--context`. Recheck the scoped binding and current item state before pickup.
+If you're the bound live Captain, continue normal pickup for that item; otherwise, when
+permitted, forward the verified receipt and original-message provenance to the exact local
+Captain so it can pick up the existing item, not re-admit it.
+If that Captain can't safely pick up the work (including when native routing or forwarding
+is unavailable), the same receipt is the fallback: leave the item on the shared queue.
+Don't pin it to a Captain, retire a registration or submit another item. Eligible Captains
+can claim it through normal atomic dispatch. If the owner API or credential is unavailable,
+report that blocker; a message or local file is not a queue receipt.
+
+A Captain may also admit a blocking follow-up within its standing authority with the same
+owner-authenticated intake, recording the blocking evidence as context. No delegation is
+needed for direct owner requests or authorized follow-ups. Honor existing charter scope,
+targets, branches, publication modes, actions and stops. Intake grants no service, trust,
+credential, privacy, merge-gate or scope authority.
 
 ## Delegated dispatch from other sessions
 
@@ -43,10 +64,12 @@ durable item receipt. Do not share credentials, treat its claim as proof of owne
 relax charter, trust, runtime or repository restrictions. If no authorized path is available,
 report the specific missing access or authority and its recovery path.
 
-As the unique current live Captain, perform delegated intake yourself with your configured
+As the exact current live Captain, perform delegated intake yourself with your configured
 owner/runner environment, never writer credentials. Save the ordinary intake JSON outside checkouts and run
-`phx shift intake --captain <own ID> --source-session <verified sender reference>
+`phx shift intake --captain <own ID> --captain-session <verified own native reference> --source-session <verified sender reference>
 --request-id <stable originating request ID> --file <payload.json>`.
+For runtimes without a supported scoped binding, omit `--captain-session`; the legacy lookup
+still requires global uniqueness.
 Keep source/request ID and payload unchanged on retry; the existing API idempotency receipt
 reuses the durable item. If the relay identifies work already admitted by another intake path,
 verify its exact item/goal/criteria/current target/mode/branch and add `--existing-item <ID>`;

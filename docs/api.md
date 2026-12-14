@@ -161,10 +161,13 @@ affects state or capacity.
 
 ## Captains
 
-`GET /v1/captains/current` is a routing snapshot, not an exclusive lease or a native-link
-verifier. Before forwarding, inspect the exact `session_ref` in its native runtime, get the
-conversation URL there and re-read the snapshot. Stale registrations are diagnostics, never
-destinations. Only a fresh heartbeat from the same registration restores routing.
+`GET /v1/captains/current` requires one live, active registration globally, or within the
+exact provider-scoped `session_ref` query. Verify the destination natively; the snapshot is
+not proof or a lease. Stale registrations are diagnostic only. Invalid queries never
+fall back to global lookup.
+
+Owner-authenticated `POST /v1/items` needs no Captain binding. Reuse one key and payload
+for [local pickup and shared-queue fallback](direct-path.md#captain-and-delegated-intake).
 
 The server keeps the greatest reported Captain `compaction_count`; omitting it or sending
 `null` preserves it.

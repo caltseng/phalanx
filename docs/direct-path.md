@@ -152,9 +152,10 @@ Keep paths and installed versions in the private runbook.
 
 ### Captain and delegated intake
 
-[`shift prompt intake`](../phalanx/prompts/intake.md) is the canonical policy. The live
-Captain files work itself with `phx intake` when the owner asks in its chat or a blocking
-follow-up needs it; no delegation is needed. Relays from other sessions use
+[`shift prompt intake`](../phalanx/prompts/intake.md) is the canonical policy for
+direct owner requests, same-tool pickup and shared-queue fallback. Use
+`phx shift current --session-ref REF` for an exact provider-scoped Captain lookup; direct
+owner-authenticated `phx intake --key KEY` does not require a Captain lookup. Delegated relays use
 `shift intake`, a local Captain client workflow, not a server role or provenance verifier,
 under a narrow charter delegation. When a relay cannot establish authority, the intake policy
 also describes the originating session's own authenticated intake as a fallback:
@@ -178,9 +179,11 @@ The Captain saves a private `/v1/items` JSON payload and runs, with owner **and*
 credentials:
 
 ```text
-phx shift intake --captain CAPTAIN --source-session SOURCE --request-id REQUEST --file payload.json
+phx shift intake --captain CAPTAIN --captain-session REF --source-session SOURCE --request-id REQUEST --file payload.json
 ```
 
+A missing `--captain-session` retains global uniqueness for runtimes without a supported
+scoped binding. It is the receiving Captain's verified native reference, not the sender's.
 A missing target defaults to `checked_in`; an omitted branch is checked against and pinned
 to the repository mapping's base. The receipt key hashes source and request ID, independent
 of Captain or charter revision; changed content under the same identity conflicts. The
@@ -386,8 +389,9 @@ lifetime, reinforcement, recovery and handoff rules.
 
 ### Retained chats and owner-message forwarding
 
-The [forwarding prompt](../phalanx/prompts/forwarding.md) owns routing, provenance,
-display naming and retirement. Captain startup owns [dashboard handling](../phalanx/prompts/captain.md#first-wake).
+The [intake prompt](../phalanx/prompts/intake.md) owns direct-request routing and fallback.
+The [forwarding prompt](../phalanx/prompts/forwarding.md) owns forwarding other owner
+input, display naming and retirement. Captain startup owns [dashboard handling](../phalanx/prompts/captain.md#first-wake).
 For request-specific authority gaps and failed forwarding, apply the Captain's
 [authority policy](../phalanx/prompts/captain.md#authority-and-shift-lifetime):
 pending requests do not suspend unrelated authorized coordination or existing wakes.

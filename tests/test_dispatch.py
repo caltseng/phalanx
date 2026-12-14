@@ -123,9 +123,12 @@ class DispatchTest(SharedServerFixture, unittest.TestCase):
 
 
     def test_unpinned_intake_has_a_visible_direct_wait_and_is_launchable(self):
-        status, item = self.request("/v1/items", OWNER, {
+        request = {
             "repository_id": "repo", "goal": "Unpinned work", "target": "report",
-        })
+        }
+        receipt_key = {"Idempotency-Key": "direct-authorized-request"}
+        self.assertEqual(self.request("/v1/items", RUNNER, request, receipt_key)[0], 403)
+        status, item = self.request("/v1/items", OWNER, request, receipt_key)
         self.assertEqual(status, 201)
         row = self.get("/v1/operator/executions?kind=open", OWNER)[1]["items"][0]
         self.assertEqual(row["wait_reason"], "No live active Captain with pickup authority")
@@ -143,6 +146,9 @@ class DispatchTest(SharedServerFixture, unittest.TestCase):
         status, binding = self.request(route, RUNNER, body)
         self.assertEqual(status, 200, binding)
         self.assertEqual(binding["state"]["status"], "running")
+        self.assertEqual(self.request("/v1/items", OWNER, request, receipt_key), (201, item))
+        with connect(self.path, mode="ro") as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM work_items").fetchone()[0], 1)
 
     def captain(self, name, runtime, account=None):
         pickup = {"repositories": {"repo": None}, "runtime": runtime, **({"account": account} if account else {})}
