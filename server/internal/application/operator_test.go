@@ -358,6 +358,7 @@ func TestOperatorPickupRefreshesWhenEndingCaptainBecomesStale(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	heartbeat := timestamp(now)
 	if _, err := db.Exec(`INSERT INTO operator_change VALUES ('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
+			UPDATE work_items SET request_json='{"goal":"Test stale pickup"}' WHERE id='up';
 			UPDATE captains SET state='ending', ending_at=?, heartbeat_at=?,
 			pickup_json='{"repositories":{"fixture":null},"runtime":"runtime-a"}' WHERE id='captain'`, heartbeat, heartbeat); err != nil {
 		t.Fatal(err)
