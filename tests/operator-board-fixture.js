@@ -936,6 +936,8 @@
     assert(detail().querySelector(".captain-ref .t-attn .mark-captain") &&
       detail().querySelector(".captain-ref").textContent.includes("stale"),
     "Stale Captain reference keeps its helmet and explicit state");
+    assert(manager("run") === "Captain cap-stal · Codex · laptop · stale",
+      "The row follows its new writer binding and shows the Captain's machine and health");
     running.writer.captainId = "cap-unlisted";
     refresh();
     await tick();
