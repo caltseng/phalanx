@@ -158,6 +158,14 @@ destinations. Only a fresh heartbeat from the same registration restores routing
 The server keeps the greatest reported Captain `compaction_count`; omitting it or sending
 `null` preserves it.
 
+### Captain identity in Scribe
+
+Captain reads expose `runtime` from the declared pickup scope or a recognized native
+session reference. A configured Captain client reports the local short hostname as
+`pickup.machine_name` on heartbeat. Captain reads expose that value as `machine_name`.
+Unavailable identity fields are omitted. Deploy the server before updating Captain
+clients to report the machine name.
+
 ### Captain workflow reinforcement
 
 Reinforcement intervals are 90 minutes from registration, measured in server UTC. A wake

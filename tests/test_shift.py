@@ -406,6 +406,14 @@ class StatusObservationTest(unittest.TestCase):
 
 
 class ShiftTest(ShiftFixture, unittest.TestCase):
+    def test_configured_heartbeat_reports_native_runtime_and_short_hostname(self):
+        captain = shift.start(self.api, self.charter, "local-chat", config=self.config)["captain"]
+        self.assertNotIn("machine_name", captain)
+        with mock.patch("phalanx.shift.socket.gethostname", return_value="workstation.office.example"):
+            refreshed = shift.heartbeat(self.api, self.charter, captain["id"], config=self.config)["captain"]
+        self.assertEqual(refreshed["runtime"], self.config["runtime"])
+        self.assertEqual(refreshed["machine_name"], "workstation")
+
     def test_delegated_handoff_queues_once_replays_and_reports_live_state(self):
         Path(self.config["charter"]).write_text(CHARTER + DELEGATION, encoding="utf-8")
         charter = load_charter(self.config)

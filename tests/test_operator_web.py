@@ -364,26 +364,46 @@ class OperatorWebTest(ServerFixture, unittest.TestCase):
         self.start_server(path, PHALANX_LOCAL_BOARD="1")
         now = datetime.now(UTC)
         ids = {}
-        for kind in ("live", "stale", "ended"):
+        for kind in ("live", "other", "stale", "ended"):
             code, row = self.request("/v1/captains", RUNNER, {
-                "session_ref": ("codex://threads/12345678-1234-1234-1234-123456789abc"
-                                if kind == "live" else kind), "charter_revision": "test"})
+                "session_ref": {
+                    "live": "codex://threads/12345678-1234-1234-1234-123456789abc",
+                    "other": "ghapp://sessions/12345678-1234-1234-1234-123456789abc",
+                }.get(kind, kind), "charter_revision": "test"})
             self.assertEqual(code, 201, row)
             ids[kind] = row["id"]
+        for kind in ("live", "other"):
+            route = f"/v1/captains/{ids[kind]}"
+            beat = {"charter_revision": "test", "state": "active", "wake_count": 0}
+            code, row = self.request(route, RUNNER, {
+                **beat, "pickup": {"machine_name": "workstation"}}, method="PUT")
+            self.assertEqual(code, 200, row)
+            self.assertEqual(row["machine_name"], "workstation")
+            code, row = self.request(route, RUNNER, {**beat, "pickup": {}}, method="PUT")
+            self.assertEqual(code, 200, row)
+            self.assertEqual(row["machine_name"], "workstation")
+        for name in ("workstation.office.example", "a" * 64):
+            code, detail = self.request(route, RUNNER, {
+                **beat, "pickup": {"machine_name": name}}, method="PUT")
+            self.assertEqual(code, 422, detail)
         with write_transaction(path) as db:
             db.execute("UPDATE captains SET heartbeat_at=? WHERE id=?",
                        ((now - timedelta(minutes=15) - timedelta(seconds=1)).isoformat(), ids["stale"]))
             db.execute("UPDATE captains SET state='ended' WHERE id=?", (ids["ended"],))
-            expected = {ids[kind]: kind == "live" for kind in ids}
+            expected = {ids[kind]: kind in {"live", "other"} for kind in ids}
         status, page = self.get("/v1/captains?limit=25")
         self.assertEqual(status, 200)
         rows = {row["id"]: row for row in page["captains"]}
         self.assertEqual({key: row["live"] for key, row in rows.items()}, expected)
-        self.assertEqual([rows[ids[kind]]["stale"] for kind in ids], [False, True, False])
-        self.assertEqual([rows[ids[kind]]["live"] for kind in ids], [True, False, False])
+        self.assertEqual({key: row["stale"] for key, row in rows.items()},
+                         {key: key == ids["stale"] for key in rows})
         self.assertEqual(rows[ids["live"]]["session_link"]["url"],
                          "codex://threads/12345678-1234-1234-1234-123456789abc")
+        self.assertEqual(rows[ids["live"]]["runtime"], "codex")
+        self.assertEqual(rows[ids["other"]]["runtime"], "copilot-app")
+        self.assertEqual(rows[ids["live"]]["machine_name"], rows[ids["other"]]["machine_name"])
         self.assertIsNone(rows[ids["ended"]]["session_link"]["url"])
+        self.assertNotIn("machine_name", rows[ids["ended"]])
 
     def test_board_writer_link_uses_recorded_host_and_keeps_invalid_url_unavailable(self):
         from fixtures import claim_stage

@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+import socket
 import stat
 import subprocess
 from string import Template
@@ -178,6 +179,10 @@ def heartbeat(api, charter, captain_id, *, wake=False, state=None, focus=None, s
                 raise ShiftError(f"Repository {repository} has no reported runner readiness")
             repositories[repository] = f"Runtime blocked: {reason}"
         body["pickup"] = {**scope, "repositories": repositories}
+        if config is not None:
+            machine = socket.gethostname().partition(".")[0].strip()
+            if machine:
+                body["pickup"]["machine_name"] = machine[:63]
     elif repository_ready or repository_blocks:
         raise ShiftError("Runner configuration is required to report repository readiness")
     if compaction_count is not None:

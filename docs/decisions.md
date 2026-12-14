@@ -66,3 +66,4 @@ Numbers are never reused; history is in Git.
 | 120 | A primary PR closed without merge is reopened through a Captain reply unless a person closed it deliberately | Captain; owner requested fewer blockers |
 | 121 | The Captain refreshes a stale checks environment from the base lockfile; writers keep working and rely on CI meanwhile | Captain; owner requested fewer blockers |
 | 122 | Captains answer routine questions at once and notify the owner on the first wake for decisions that need them; no per-batch item cap | Captain; owner requested fewer blockers |
+| 123 | Scribe shows each Captain's runtime and short hostname, and uses the open writer's recorded Captain binding for item attribution | Captain; owner requested multi-Captain visibility |
