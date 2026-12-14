@@ -223,9 +223,17 @@
     assert(primary?.textContent === "Check-in 25m" && secondary?.textContent === "Initial queue 20m" &&
       timing("done").firstElementChild === primary,
     "Check-in uses first item activation and actual merge, not a rerun, retry or reconciliation; initial queue is secondary");
+    const doneLine = item("done").closest(".line");
+    const doneWriter = doneLine.querySelector(".reason .writer");
     assert([primary, secondary].every(node => node.scrollWidth <= node.clientWidth) &&
-      primary.getBoundingClientRect().top < secondary.getBoundingClientRect().top,
-    "Both timings are readable without clipping at " + innerWidth + "px");
+      (innerWidth > 760
+        ? primary.getBoundingClientRect().top < secondary.getBoundingClientRect().top
+        : Math.abs(primary.getBoundingClientRect().top - secondary.getBoundingClientRect().top) < 1 &&
+          secondary.getBoundingClientRect().left > primary.getBoundingClientRect().right &&
+          (!doneWriter || Math.abs(doneWriter.getBoundingClientRect().top +
+            doneWriter.getBoundingClientRect().height / 2 - (primary.getBoundingClientRect().top +
+            primary.getBoundingClientRect().height / 2)) < 2)),
+    "Both timings are readable without clipping at " + innerWidth + "px; narrow rows keep them and the writer on one line");
     for (const id of ["ready", "observed", "historical", "inconsistent", "future"]) {
       assert(timing(id).textContent === "Initial queue 20m",
         "Queue remains meaningful without a verified, chronologically valid merge time: " + id);
