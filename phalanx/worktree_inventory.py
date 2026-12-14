@@ -9,11 +9,16 @@ import stat
 from urllib.parse import urlencode
 
 from .api_client import APIError
-from .workspaces import WorkspaceError, WorkspaceManager, _git_lock, _remote_identity, git, run_git
+from .workspaces import WorkspaceError, WorkspaceManager, _git_lock, _remote_identity, git as workspace_git, run_git
 
 
 OID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 TERMINAL = {"completed", "failed", "cancelled"}
+LOCAL_GIT_FLAGS = ("--no-lazy-fetch", "--no-replace-objects")
+
+
+def git(path, *args):
+    return workspace_git(path, *LOCAL_GIT_FLAGS, *args)
 
 
 def _redirected(info):
@@ -91,10 +96,10 @@ def _remote_heads(manager):
 def _ancestor(path, commit, tip):
     if commit == tip:
         return True
-    if run_git(path, "--no-replace-objects", "cat-file", "-e", f"{tip}^{{commit}}",
+    if run_git(path, *LOCAL_GIT_FLAGS, "cat-file", "-e", f"{tip}^{{commit}}",
                check=False, error=WorkspaceError).returncode:
         return False
-    return run_git(path, "--no-replace-objects", "merge-base", "--is-ancestor", commit, tip,
+    return run_git(path, *LOCAL_GIT_FLAGS, "merge-base", "--is-ancestor", commit, tip,
                    check=False, allowed_returncodes={0, 1}, error=WorkspaceError).returncode == 0
 
 
@@ -115,7 +120,7 @@ def inventory(api, config, charter, repositories):
             common = manager._verify_checkout()
             records = list(_registrations(manager))
         except (WorkspaceError, OSError, ValueError):
-            errors[repository] = "Local repository or Git registrations could not be verified"
+            errors[repository] = "Local repository or Git registrations could not be verified (requires Git --no-lazy-fetch)"
             continue
         direct = [(index, path, fields) for index, path, fields in records if path.parent == root]
         if not direct:
@@ -170,7 +175,8 @@ def inventory(api, config, charter, repositories):
                 if not branch or reservation not in git(manager.checkout, "for-each-ref",
                                                         "--format=%(refname)", reservation).splitlines():
                     raise WorkspaceError("Missing reservation or branch")
-                admin, current_head = manager._identity(expected, branch.removeprefix("refs/heads/"), common)
+                admin, current_head = manager._identity(
+                    expected, branch.removeprefix("refs/heads/"), common, git_flags=LOCAL_GIT_FLAGS)
                 if current_head != head:
                     raise WorkspaceError("Worktree HEAD changed during inventory")
             except (WorkspaceError, OSError):
@@ -205,7 +211,9 @@ def inventory(api, config, charter, repositories):
             bases = {e.get("target_branch") or mapping["base_branch"] for e in history}
             tips = {heads.get(ref) for ref in {branch} | {f"refs/heads/{base}" for base in bases}} - {None}
             try:
-                if any(_ancestor(path, head, tip) for tip in tips):
+                if _path_info(common / "info" / "grafts") is not None:
+                    blockers.append("Local Git grafts make preservation evidence unreliable")
+                elif any(_ancestor(path, head, tip) for tip in tips):
                     row["preservation"] = "head_reachable_from_current_origin"
                 else:
                     blockers.append("HEAD preservation could not be proven without updating refs")
@@ -245,7 +253,7 @@ def _check_admin(admin, common):
 
 
 def _check_removable(path, checkout, common, admin, head, tips):
-    if run_git(path, "diff-index", "--cached", "--quiet", "--no-ext-diff", "--no-textconv",
+    if run_git(path, *LOCAL_GIT_FLAGS, "diff-index", "--cached", "--quiet", "--no-ext-diff", "--no-textconv",
                head, "--", check=False, allowed_returncodes={0, 1}, error=WorkspaceError).returncode:
         raise WorkspaceError("Worktree has staged changes")
     index = git(path, "ls-files", "--stage", "-z")
@@ -347,7 +355,7 @@ def reclaim(manager, retirement, hold_retirement, *, base_branch, observe_only=F
                 raise WorkspaceError("Git registration is unsafe or cleanup is incomplete; inspect before retry")
             if info is None or _redirected(info):
                 raise WorkspaceError("Registered worktree is missing or redirected; inspect before retry")
-            admin, current_head = manager._identity(path, branch, common)
+            admin, current_head = manager._identity(path, branch, common, git_flags=LOCAL_GIT_FLAGS)
             if current_head != retirement.head:
                 raise WorkspaceError("Worktree HEAD changed")
             if observe_only:

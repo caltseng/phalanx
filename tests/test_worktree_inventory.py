@@ -6,6 +6,7 @@ import unittest
 from urllib.parse import parse_qs, urlsplit
 
 from fixtures import git
+from phalanx.git import run_git
 from phalanx.worktree_inventory import Retirement, inventory, reclaim
 from phalanx.workspaces import WorkspaceError, WorkspaceManager, owner_ref
 
@@ -153,3 +154,32 @@ class WorktreeInventoryTests(unittest.TestCase):
         self.assertIn("No exclusive runtime and launch retirement guard", row["reclamation_blockers"])
         with self.assertRaisesRegex(WorkspaceError, "checkout filter"):
             self.reclaim()
+        (self.manager._verify_checkout() / "info" / "grafts").write_text(f"{self.workspace.head}\n")
+        grafted, = inventory(api, config, {"repositories": {"repo"}},
+                             {"repo": str(self.origin)})["worktrees"]
+        self.assertEqual(grafted["preservation"], "unknown")
+        self.assertTrue(any("Git grafts" in reason for reason in grafted["reclamation_blockers"]))
+
+    def test_inventory_does_not_lazy_fetch_a_missing_promisor_tip(self):
+        checkout = self.checkout.parent / "remote-writer"
+        git(self.origin, "clone", str(self.origin), str(checkout))
+        git(checkout, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+            "-c", "commit.gpgSign=false", "commit", "--allow-empty", "-m", "new remote tip")
+        git(checkout, "push", "origin", "main")
+        tip = git(checkout, "rev-parse", "HEAD")
+        git(self.checkout, "config", "core.repositoryformatversion", "1")
+        git(self.checkout, "config", "remote.origin.promisor", "true")
+        git(self.checkout, "config", "extensions.partialClone", "origin")
+
+        def api(route):
+            row = {"repository_id": "repo", "item_id": "item", "id": "execution", "status": "completed"}
+            return {"items": [row] if "kind=closed" in route else [], "next_cursor": None}
+
+        config = {"worktrees": self.manager.root, "repositories": {
+            "repo": {"checkout": self.checkout, "base_branch": "main"}}}
+        report = inventory(api, config, {"repositories": {"repo"}}, {"repo": str(self.origin)})
+        row, = report["worktrees"]
+        self.assertEqual(row["item"], "item")
+        self.assertEqual(row["preservation"], "unknown")
+        self.assertNotEqual(run_git(self.checkout, "--no-lazy-fetch", "cat-file", "-e", tip,
+                                    check=False).returncode, 0)
