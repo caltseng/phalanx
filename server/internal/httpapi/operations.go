@@ -385,8 +385,8 @@ var serveCaptainBriefingAck = withBody(contract.ValidateCaptainBriefingAck,
 	})
 
 func (h *Handler) serveCaptainCurrent(w http.ResponseWriter, r *http.Request, q *requestState) {
-	result, err := h.App.CurrentCaptain(q.ctx)
-	h.respond(w, 200, result, err)
+	ref, issues := contract.ValidateCaptainCurrentQuery(r.URL.RawQuery)
+	h.respondValid(w, q, issues, func() (any, error) { return h.App.CurrentCaptain(q.ctx, ref) })
 }
 
 var serveCaptainRegister = withBody(contract.ValidateCaptainRegistration,

@@ -21,6 +21,25 @@ func ValidateLimit(values url.Values, fallback int) (int, []Issue) {
 	return fallback, v.issues
 }
 
+func ValidateCaptainCurrentQuery(raw string) (string, []Issue) {
+	v := validator{}
+	values, err := url.ParseQuery(raw)
+	if err != nil {
+		v.issue("Malformed routing query", []any{"query"})
+		return "", v.issues
+	}
+	if raw == "" {
+		return "", nil
+	}
+	refs := values["session_ref"]
+	loc := []any{"query", "session_ref"}
+	if len(values) != 1 || len(refs) != 1 {
+		v.issue("Specify exactly one session_ref for a scoped lookup", loc)
+		return "", v.issues
+	}
+	return v.text(refs[0], loc, false, 1, 200, nil), v.issues
+}
+
 func lastQuery(values url.Values, name string) (string, bool) {
 	entries, present := values[name]
 	if !present || len(entries) == 0 {

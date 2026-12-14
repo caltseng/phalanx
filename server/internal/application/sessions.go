@@ -31,6 +31,15 @@ func sessionIdentity(reference string) string {
 
 type sessionKey struct{ runtime, id string }
 
+func scopedSessionKey(reference string) sessionKey {
+	key := recordedSessionKey(reference, "")
+	if key.id == reference {
+		return sessionKey{}
+	}
+	key.id = strings.ToLower(key.id)
+	return key
+}
+
 func recordedSessionKey(reference, runtime string) sessionKey {
 	if runtime == "" {
 		for _, known := range nativePrefixes {

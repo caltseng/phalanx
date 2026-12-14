@@ -3,6 +3,9 @@
 Run `phx` with the kickoff or scheduler's configured command and environment, otherwise the
 one that printed this prompt, keeping its configuration and credentials.
 
+For a direct authorized request to file work, use `phx shift prompt intake` first; it owns
+tool-local pickup and shared-queue fallback. Apply the steps below to other owner input.
+
 On any owner message or forwarded interaction, even after your schedules end, read your exact
 registration with `phx shift status --captain <your ID>` if registered, then `phx shift current`.
 Route only to its unique `active` and `live` registration, never to a remembered successor,

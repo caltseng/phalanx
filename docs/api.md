@@ -151,9 +151,17 @@ affects state or capacity.
 ## Captains
 
 `GET /v1/captains/current` is a routing snapshot, not an exclusive lease or a native-link
-verifier. Before forwarding, inspect the exact `session_ref` in its native runtime, get the
-conversation URL there and re-read the snapshot. Stale registrations are diagnostics, never
-destinations. Only a fresh heartbeat from the same registration restores routing.
+verifier. Without a selector it still requires global uniqueness. With `?session_ref=<encoded
+provider-scoped native reference>` it matches only that exact binding (including its runtime)
+and returns a Captain only if one matching registration is active and live. An opaque or bare
+reference cannot select a scoped Captain; malformed or repeated query parameters are rejected,
+not treated as an unscoped lookup. Before forwarding, verify the conversation and its URL in
+the native runtime and re-read the scoped snapshot. Stale registrations are diagnostics,
+never destinations. Only a fresh heartbeat from the same registration restores routing.
+
+Owner-authenticated `POST /v1/items` does not require resolving any Captain. Keep the same
+idempotency key and payload across a direct request's local pickup and shared-queue fallback.
+The receipt admits one unpinned item; it does not reserve a writer or bypass pickup policy.
 
 The server keeps the greatest reported Captain `compaction_count`; omitting it or sending
 `null` preserves it.

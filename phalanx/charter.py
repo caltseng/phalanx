@@ -12,7 +12,7 @@ import tomllib
 
 from .api_client import quote_segment as _q
 from .git import run_git
-from .session_links import session_reference
+from .session_links import PREFIX, captain_lookup_route, session_reference
 
 CHARTER_LISTS = ("repositories", "allowed_actions", "escalate", "stop_when")
 # Elapsed-time rotation. Actual degradation remains an independent reason to hand off.
@@ -125,7 +125,7 @@ def load_charter(config):
 
 
 def delegated_intake(api, owner_api, config, charter, captain_id, source, request_id, payload,
-                     *, existing_item=None):
+                     *, existing_item=None, captain_session=None):
     """Apply owner charter scope to a runtime-verified relay, not to claimed user provenance."""
     source = session_reference(source, config["runtime"])
     delegation = next((entry for entry in charter.get("intake_delegations", [])
@@ -149,10 +149,14 @@ def delegated_intake(api, owner_api, config, charter, captain_id, source, reques
             or body["publication_mode"] not in delegation["publication_modes"]
             or branch not in delegation["target_branches"]):
         raise ShiftError("Dispatch is outside the owner intake delegation's repository/target/mode/branch scope")
-    current = api("/v1/captains/current")
+    if captain_session is not None:
+        prefix = PREFIX.get(config["runtime"])
+        if not prefix or not captain_session.startswith(prefix):
+            raise ShiftError("The Captain session reference must be scoped to the configured native runtime")
+    current = api(captain_lookup_route(captain_session))
     captain = current.get("captain")
     if not captain or captain["id"] != captain_id:
-        raise ShiftError("Delegated intake requires the unique current live Captain; resolve shift current: "
+        raise ShiftError("Delegated intake requires the exact current live Captain; resolve shift current: "
                          + current.get("reason", "no reason returned"))
     owner_api("/v1/owner/status")
     key = "delegated-intake-" + hashlib.sha256(f"{source}\0{request_id}".encode()).hexdigest()
