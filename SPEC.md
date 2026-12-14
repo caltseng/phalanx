@@ -83,7 +83,9 @@ The current Captain may admit owner-requested or delegated work through ordinary
 owner-authenticated intake; see [the workflow](docs/direct-path.md#captain-and-delegated-intake)
 and [intake policy](phalanx/prompts/intake.md); receipt compatibility is in
 [the intake handler](server/internal/application/application.go). Observed native-session usage is display-only
-and never changes lifecycle, dispatch or capacity; see [the usage contract](docs/usage.md).
+and never changes lifecycle, dispatch or capacity. Captains can publish a provider-specific
+observation for a completed execution with one exclusive, confirmed native writer. Keep
+missing counters absent and provider credit estimates labeled; see [the usage contract](docs/usage.md).
 
 ### Dispatch flow
 

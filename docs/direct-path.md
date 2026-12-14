@@ -109,7 +109,8 @@ macOS/Linux use POSIX paths, like `/srv/phalanx/shift.json` and
 - `worktrees` is the root for item worktrees, separate from reconciler scratch worktrees.
 - `work_command` is how a worker session runs `phx work` from its worktree. Default: `python -m phalanx work`.
 - `shift_command` is the concrete `phx shift` command, including its config and anything that loads the runner token, which `shift handoff` names in the successor's kickoff. Default: `python -m phalanx shift --config <this config's path>`.
-- `session_workspace` is the runtime's workspace for the `worktrees` folder, where every worker session opens. Phalanx treats it as an opaque string. See [Runtime capabilities](#runtime-capabilities) for what to use in each runtime.
+- `session_workspace` is the runtime's workspace for the `worktrees` folder, where every worker session opens. Phalanx treats it as an opaque string; `codex` doesn't need it. See [Runtime capabilities](#runtime-capabilities) for what to use in each runtime.
+- Optional `codex_app_server` is the [Codex launcher's](codex-launch.md) app-server client argv.
 - Optional `pr_footer_url` (`http(s)`) overrides the PR footer link, default `https://github.com/caltseng/phalanx`.
 
 For `copilot-app` and `codex`, `shift start` records a UUID native session reference as
@@ -282,23 +283,25 @@ ordinary heartbeats retain it until native verification clears it with
 
 ### Creator-owned session cleanup
 
-The runtime's session tools, not Phalanx, archive sessions. Each Captain archives the writer
-sessions it **created** after the execution is completed, failed or cancelled, or an
-abandoned/replaced writer has ended and its session is confirmed stopped. Idle, waiting,
-stale and trust-blocked sessions are not finished. `shift status` lists each Captain's
-`ended_writers` (including closed items) and `cleanup_pending` count.
+The runtime's session tools, not Phalanx, archive sessions. The canonical
+[cleanup policy](../phalanx/prompts/cleanup.md#creator-owned-cleanup) defines eligibility,
+including the narrowly scoped Copilot App completed-idle-writer exception to a separate native
+end/stop. Idle alone, waiting, staleness or a trust block never proves a session finished.
+`shift status` lists each Captain's `ended_writers` (including closed items) and
+`cleanup_pending` count.
 
 Immediately before archiving, the creator runs `shift archive-check` with the writer's
 `--item` (`--worktree` for a helper or Captain with a Git worktree; `--no-worktree` only after
 runtime inspection confirms no Git worktree or persistent work). It fails closed unless the
 session's work is preserved on origin and its worktree is clean; it changes only
 remote-tracking refs. `can_archive: true` is preservation evidence, not authority: the
-creator also verifies ownership and that the session has stopped.
+creator also verifies ownership, runtime authority and fresh native/Phalanx eligibility under
+the cleanup policy. A passing check alone cannot authorize an archive.
 
 Record each archive call's outcome with `shift archive-result`. Refused or uncertain archives
 stay `refused`, are escalated once and keep the durable `orphan_session` flag until verified
 archival; neither records nor flags change execution state. The
-[Captain workflow](../phalanx/prompts/captain.md#creator-owned-cleanup) owns the procedure,
+[cleanup policy](../phalanx/prompts/cleanup.md#creator-owned-cleanup) owns the procedure,
 including cleanup-only wakes for ending Captains. A creator, including a keeper run, archives
 its Captain only after a clean handoff; staleness alone is insufficient. The current Captain may
 also archive verified-finished sessions of ended predecessors.
@@ -316,11 +319,11 @@ and never claim an effect the runtime did not confirm.
 | --- | --- | --- |
 | Shift config `runtime` | `copilot-app` | `codex` |
 | Optional shift config `account` (scope for [scoped dispatch pauses](api.md#direct-writers-and-dispatch)) | Operator-chosen account label | Operator-chosen account label |
-| Worker workspace (`session_workspace`) | Folder project ID that `add_repository` returns for the `worktrees` folder | The Codex project for the `worktrees` folder; record its folder path |
+| Worker workspace (`session_workspace`) | Folder project ID that `add_repository` returns for the `worktrees` folder | Not needed; workers open by worktree path |
 | Native session ID for `--session-ref`/`--session-id` | Session ID from the runtime's session tools (not a project/workspace ID) | The thread's ID |
-| Start a visible worker session in the workspace with the kickoff | `create_session` with `project_id`, `name` and kickoff `prompt` | **Limitation:** no verified agent-callable way to start a visible app thread. The Captain gives the owner `session_name` and `kickoff`; the owner starts a thread in the `worktrees` project with that prompt and returns the thread ID |
-| Inspect a session's kickoff and list the full inventory (nonce checks, launch recovery) | Session tools: list sessions, read a session's kickoff/metadata | **Limitation:** no verified agent-callable thread listing or inspection. The owner supplies the thread's ID and its first message; absence is never inferred |
-| Autonomous mode for workers | Kickoff mode `autopilot` | Thread approval/sandbox settings that let the worker run its checks, Git and `gh` without prompts, as the owner's policy allows |
+| Start a visible worker session in the workspace with the kickoff | `create_session` with `project_id`, `name` and kickoff `prompt` | [`shift codex-thread`](codex-launch.md) starts an app-server thread at the item worktree, without a project, and confirms the writer |
+| Inspect a session's kickoff and list the full inventory (nonce checks, launch recovery) | Session tools: list sessions, read a session's kickoff/metadata | `codex-thread` reads first messages of threads at that worktree; otherwise the owner supplies them, and absence is never inferred |
+| Autonomous mode for workers | Kickoff mode `autopilot` | `codex-thread` sets worktree-confined workspace-write with network and keeps `on-request` approvals |
 | Recurring Captain wake on its own chat | Session automation (`save_session_automation`, every 5 minutes) | Thread automation on the Captain's thread, every 5 minutes |
 | Early wake when a worker goes idle | An idle notice may invoke the model, but coalesce cleanup when nothing changed. | Codex: only 5-minute wakes verified |
 | Scheduled keeper that starts a fresh run | App automation (`save_workflow`, `*/30 * * * *`) | Standalone or project automation every 30 minutes |
@@ -328,7 +331,7 @@ and never claim an effect the runtime did not confirm.
 | Ending Captain starts its successor | `create_session` with `shift handoff`'s `session_name` and `kickoff` | **Limitation:** same as worker start. The Captain gives the owner `session_name` and `kickoff` unchanged (the kickoff already names the parent), after checking its registered `successors` |
 | Rename a session | `rename_session` | **Limitation:** no verified agent-callable rename; report unsupported naming as the forwarding prompt requires |
 | Creator archive | `archive_session` by the creating session | **Limitation:** no verified agent-callable archive. After `shift archive-check` passes, record `shift archive-result --outcome refused` with the reason and notify the owner once; record `archived` only after native proof that the owner archived it |
-| Repository trust gate | Folder-project trust prompt; trusting the `worktrees` project once covers every item | Codex project/directory trust; trust the `worktrees` project once |
+| Repository trust gate | Folder-project trust prompt; trusting the `worktrees` project once covers every item | No project trust root; the owner answers any native Codex trust or approval prompt |
 | Open the operator dashboard | Browser canvas | In-app browser or preview if available; otherwise give the owner the link |
 
 Rows marked **Limitation** reflect capabilities not verified for Codex when this was written.
@@ -357,18 +360,18 @@ This is one worked example of the table above.
 
 ### In Codex
 
-1. Set the shift config's `runtime` to `codex` and `session_workspace` to the Codex project for
-   the `worktrees` folder, and trust that project once.
+1. Set the shift config's `runtime` to `codex`. `session_workspace` is optional: workers open
+   by worktree path, so no Codex project is registered for the `worktrees` folder.
 2. Start a thread in a project where the Captain can run `phx shift`. Ask it to run
    `python -m phalanx shift prompt captain --config <shift config>` and follow the printed prompt.
    Its first wake registers it with `shift start --session-ref <its thread ID>`.
 3. Add a thread automation to the Captain's thread every 5 minutes with the same wake prompt as
    the Copilot example. Without idle notifications, that wake is how it notices worker changes.
-4. To launch a worker, the Captain runs `shift launch` and gives the owner the returned
-   `session_name` and `kickoff` unchanged. The owner starts a thread in the `worktrees` project with
-   that kickoff, using approval and sandbox settings that let it run checks, Git and `gh`, and
-   returns the thread ID and first message. The Captain confirms it with
-   `shift writer --session-id <thread ID>` only after that message contains the exact full
+4. To launch a worker, the Captain saves `shift launch`'s JSON outside the worktree and runs
+   [`shift codex-thread --captain <ID> --launch <file>`](codex-launch.md), rerunning it after any
+   interruption. Without the launcher, the owner starts a thread at the item worktree with the
+   unchanged kickoff and returns the thread ID and first message. The Captain confirms
+   it with `shift writer --session-id <thread ID>` only after that message contains the exact full
    `session_identity.writer_nonce`; until then it reserves nothing else. After a lost reply, ask
    the owner whether a thread with that nonce exists rather than assuming none does.
 5. Run the keeper as a Codex automation every 30 minutes with the Copilot example's prompt. A

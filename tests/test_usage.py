@@ -1,10 +1,12 @@
 from argparse import Namespace
 from copy import deepcopy
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from contextlib import redirect_stdout
 from io import StringIO
+from pathlib import Path
 import json
 from secrets import token_urlsafe
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
@@ -27,7 +29,7 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual(status, code, response)
         return response
 
-    def register(self, session, item=None, replaces=None):
+    def register(self, session, item=None, replaces=None, runtime="native-app"):
         if item is None:
             data = self.ok("/v1/items", OWNER, {
                 "repository_id": "repo", "goal": "Measure only this writer", "target": "report"}, code=201)
@@ -38,7 +40,7 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
         version = self.ok(f"/v1/items/{item}")["execution"]["version"]
         token = token_urlsafe(32)
         binding = self.ok(f"/v1/items/{item}/executions/{execution}/writer", RUNNER, {
-            "captain_id": self.captain, "runtime": "native-app",
+            "captain_id": self.captain, "runtime": runtime,
             "expected_version": version, "nonce": token_urlsafe(16), "token_digest": digest(token),
             **({"replaces": replaces, "replaced_stopped": True} if replaces else {})})
         writer = binding["writer"]["id"]
@@ -186,6 +188,53 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
         snapshot.update(sequence=3, cutoff=datetime.now(UTC).isoformat(),
                         observed_at=datetime.now(UTC).isoformat())
         self.ok(self.coordinator_route(), RUNNER, {"captain_id": self.captain, "snapshot": snapshot}, code=409)
+
+    def test_completed_single_writer_collection_publishes_tokens_and_credit_provenance(self):
+        api = lambda route, body=None: self.ok(route, RUNNER, body)
+        for runtime in ("codex", "copilot-app"):
+            with self.subTest(runtime=runtime), TemporaryDirectory() as directory:
+                session = runtime + "-completed-session"
+                self.item, self.execution, self.writer, self.token = self.register(session, runtime=runtime)
+                self.finish()
+                session_view = self.detail()["usage"]["sessions"][0]
+                self.assertTrue(session_view["unique_binding"])
+                created = datetime.fromisoformat(session_view["created_at"])
+                if runtime == "codex":
+                    # Whole-second provider metadata needs an unambiguous close boundary.
+                    with connect(self.path) as connection:
+                        created -= timedelta(seconds=2)
+                        connection.execute("UPDATE writers SET created_at=? WHERE id=?", (created.isoformat(), self.writer))
+                provider_file = None
+                if runtime == "copilot-app":
+                    provider_file = Path(directory) / "native-aggregate.json"
+                    provider_file.write_text(json.dumps({
+                        "session_id": session, "session_created_at": created.isoformat(),
+                        "cutoff": session_view["ended_at"], "last_event_at": session_view["ended_at"],
+                        "events": 2, "input_tokens": 100, "output_tokens": 12,
+                        "credit_events": 2, "total_nano_aiu": 1245000000, "source_version": "fixture app build",
+                    }), encoding="utf-8")
+                args = Namespace(file=None, codex_app_server=runtime == "codex", copilot_app_session=provider_file,
+                                 item=self.item, execution=self.execution, writer=self.writer, captain=self.captain)
+                metadata = {"thread": {"id": session, "createdAt": int(created.timestamp()),
+                                       "updatedAt": int(created.timestamp()) + 1, "status": {"type": "notLoaded"}}}
+                result = {"threadUsage": {"threadId": session, "estimatedUsageCreditsMicros": 1245000,
+                                          "groups": [{"inputTokens": 100, "outputTokens": 12}]}}
+                history = {"data": [{"status": "completed", "completedAt": int(created.timestamp()) + 1,
+                                     "items": []}]}
+                before = self.lifecycle()
+                with patch("phalanx.usage_collection.codex_read", return_value=([result, metadata, history], "fixture")):
+                    self.assertTrue(shift_cli._usage_command(api, args, {"runtime": runtime})["accepted"])
+                    self.assertFalse(shift_cli._usage_command(api, args, {"runtime": runtime})["accepted"])
+                self.assertEqual(self.lifecycle(), before)
+                usage = self.detail()["usage"]
+                for view in ("item", "execution"):
+                    self.assertEqual(usage[view]["status"], "observed")
+                    self.assertEqual(usage[view]["tokens"]["input"], 100)
+                    self.assertEqual(usage[view]["tokens"]["output"], 12)
+                    self.assertEqual(usage[view]["credits"], usage["sessions"][0]["snapshot"]["credits"])
+                credits = usage["sessions"][0]["snapshot"]["credits"]
+                self.assertEqual(credits["basis"], "estimated" if runtime == "codex" else "provider_reported")
+                self.assertEqual(float(credits["amount"]), 1.245)
 
     def test_rerun_rollup_separates_current_and_all_executions(self):
         snapshot = self.snapshot()

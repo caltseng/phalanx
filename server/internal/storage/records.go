@@ -368,10 +368,10 @@ type UsageRecord struct {
 }
 
 type UsageProjectionRow struct {
-	WriterID, ExecutionID, Runtime string
-	SessionID, EndedAt             *string
-	SnapshotJSON, FailureJSON      *string
-	Bindings                       int64
+	WriterID, ExecutionID, Runtime, CreatedAt string
+	SessionID, EndedAt                        *string
+	SnapshotJSON, FailureJSON                 *string
+	Bindings                                  int64
 }
 
 type WriterRecord struct {

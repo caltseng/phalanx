@@ -138,6 +138,8 @@ native Captain is lost or degraded warrants safety recovery.
      nonce are unchanged. Use the returned `session_name`, autonomous mode, `kickoff` verbatim
      and `session_workspace` (the shared worktrees-folder workspace, not a per-worktree one).
      A null workspace needs owner configuration; path trust may differ from project trust.
+     A runtime that opens sessions by worktree path instead uses its documented launcher, which
+     performs the same nonce recovery and confirmation ([path-based launch](../../docs/codex-launch.md)).
    - If inspection is inconclusive, a create outcome is uncertain or the replay credential is
      missing, keep the intent and record the precise blocker; never create a competing session.
      Only the owning Captain recovers an unconfirmed intent until it ends, goes stale or runs
@@ -186,7 +188,9 @@ native Captain is lost or degraded warrants safety recovery.
 7. **Resource hygiene.** Apply *Resource hygiene and stale previews* once per scheduled wake
    after reconciliation, not on each message, batch or non-wake heartbeat.
 
-Wakes may also run `phx shift quota` and, optionally, `phx shift usage`.
+Wakes may also run `phx shift quota`. When one native writer session completes a work item,
+verify its final turn and use the provider path in [Observed writer usage](../../docs/usage.md)
+before archiving. An unavailable observation never delays delivery or holds capacity.
 
 ## Resource hygiene and stale previews
 
