@@ -14,7 +14,9 @@ func TestScribeAssetsServeRepositoryBytesAndSafeBoundaries(t *testing.T) {
 	root := filepath.Join("..", "..", "..", "server", "assets")
 	h := &Handler{AssetsDirectory: root}
 	for _, name := range []string{"operator-board.html", "operator-board.js", "operator-board.css",
-		"operator-shell.js", "operator-helpers.js", "operator-http.js", "operator-markdown.js", "phalanx-brand.svg"} {
+		"operator-shell.js", "operator-helpers.js", "operator-http.js", "operator-markdown.js", "phalanx-brand.svg",
+		"runtime-icons/github-copilot-app-32.png", "runtime-icons/github-copilot-app-64.png",
+		"runtime-icons/codex-app-32.png", "runtime-icons/codex-app-64.png"} {
 		t.Run(name, func(t *testing.T) {
 			expected, err := os.ReadFile(filepath.Join(root, name))
 			if err != nil {
@@ -30,6 +32,10 @@ func TestScribeAssetsServeRepositoryBytesAndSafeBoundaries(t *testing.T) {
 			if w.Code != 200 || !bytes.Equal(w.Body.Bytes(), expected) ||
 				w.Header().Get("Content-Type") == "" || w.Header().Get("ETag") == "" {
 				t.Fatal("Scribe bytes or metadata changed", w.Code, w.Header())
+			}
+			if strings.HasSuffix(name, ".png") && (w.Header().Get("Content-Type") != "image/png" ||
+				w.Header().Get("Content-Security-Policy") != scribeCSP) {
+				t.Fatal("runtime icon must be a same-origin PNG under the unchanged dashboard CSP", w.Header())
 			}
 			if name == "operator-board.html" {
 				if w.Header().Get("Content-Security-Policy") != scribeCSP ||
