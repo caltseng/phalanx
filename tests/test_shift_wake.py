@@ -1,5 +1,6 @@
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,7 +10,7 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from phalanx import shift, shift_cli, workspaces
+from phalanx import prepared_checks, shift, shift_cli, workspaces
 from phalanx.api_client import APIClient, APIError
 from phalanx.charter import load_charter
 from phalanx.work_cli import credential
@@ -18,7 +19,174 @@ from fixtures import OWNER, RUNNER, connect, git, run_cli, write_transaction
 from shift_fixtures import CHARTER, ShiftFixture
 
 
+class PreparedChecksTest(unittest.TestCase):
+    def test_rotation_advances_across_captains_only_on_maintenance(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            remotes = [{"id": name, "remote": f"https://example.test/{name}"} for name in ("web", "app")]
+            config = {"worktrees": str(root / "worktrees"), "repositories": {}}
+            for entry in remotes:
+                directory = root / entry["id"]
+                directory.mkdir()
+                (directory / "lock.sha256").touch()
+                config["repositories"][entry["id"]] = {
+                    "checks_environment": f'& "{directory / "checks.ps1"}"',
+                }
+            api = mock.Mock(return_value=remotes)
+            first = {"state": "active", "live": True, "wake_count": 1,
+                     "pickup": {"repositories": {"app": None, "web": None}}}
+            successor = {**first, "wake_count": 1}
+            paused = {**first, "state": "ended"}
+            with mock.patch.object(prepared_checks, "_refresh", return_value=True) as refresh:
+                for captain in (first, paused, successor):
+                    self.assertEqual(prepared_checks.refresh_prepared_checks(api, config, captain, []), [])
+            self.assertEqual([call.args[0].name for call in refresh.call_args_list], ["app", "web"])
+
+    def test_prepared_cache_rejects_an_incompatible_nested_playwright_copy(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            legacy, staged = root / "legacy", root / "staging"
+            directories = [legacy / "node_modules", staged / "node_modules",
+                           staged / "node_modules" / "example" / "node_modules"]
+            for directory in directories:
+                package = directory / "playwright-core"
+                package.mkdir(parents=True)
+                (package / "browsers.json").write_text('{"browsers":[]}', encoding="utf-8")
+            (legacy / "ms-playwright").mkdir()
+            prepared_checks._require_prepared_browsers(legacy, staged)
+            (directories[-1] / "playwright-core" / "browsers.json").write_text(
+                '{"browsers":[{"name":"chromium","revision":"1234"}]}', encoding="utf-8")
+            with self.assertRaisesRegex(shift.ShiftError, "Playwright browsers changed"):
+                prepared_checks._require_prepared_browsers(legacy, staged)
+
+    def test_skipped_root_prepare_hook_is_not_safe_to_stamp(self):
+        with self.assertRaisesRegex(shift.ShiftError, "base manifest has npm install hooks"):
+            prepared_checks._require_script_free(
+                b'{"scripts":{"prepare":"node patch-dependencies.js"}}', '{"packages":{}}')
+
+    def test_publication_refuses_unowned_sibling_and_recovers_owned_unstamped_tree(self):
+        with TemporaryDirectory() as temporary:
+            parent = Path(temporary).resolve()
+            legacy, target = parent / "checks", parent / "checks.phalanx-npm"
+            legacy.mkdir()
+            target.mkdir()
+            stamp = target / "lock.sha256"
+            stamp.write_text("unrelated", encoding="ascii")
+            staging = parent / "staging" / "next"
+            (staging / "node_modules").mkdir(parents=True)
+            with self.assertRaisesRegex(shift.ShiftError, "not owned by this environment"):
+                prepared_checks._publish(legacy, target, staging, "new")
+            self.assertEqual(stamp.read_text(encoding="ascii"), "unrelated")
+            target.rename(parent / "unrelated")
+            prepared_checks._publish(legacy, target, staging, "first")
+            self.assertEqual((legacy / ".phalanx-npm-owner").read_bytes(),
+                             (target / ".phalanx-npm-owner").read_bytes())
+            # A stopped publisher may already have retired the stamp.
+            stamp.unlink()
+            (staging / "node_modules").mkdir(parents=True)
+            prepared_checks._publish(legacy, target, staging, "new")
+            self.assertEqual(stamp.read_text(encoding="ascii"), "new\n")
+            self.assertTrue((target / "node_modules").is_dir())
+
+
 class ShiftWakeTest(ShiftFixture, unittest.TestCase):
+    def _prepared_web(self):
+        root = Path(self.config["worktrees"]).parent
+        origin = root / "web-origin"
+        origin.mkdir()
+        git(origin, "init", "-q", "-b", "main")
+        (origin / "package.json").write_text('{"name":"web"}\n', encoding="utf-8")
+        (origin / "package-lock.json").write_text('{"lockfileVersion":3,"packages":{}}\n', encoding="utf-8")
+        git(origin, "add", "package.json", "package-lock.json")
+        git(origin, "commit", "-m", "Initial web")
+        checkout = root / "web-checkout"
+        git(root, "clone", "-q", str(origin), str(checkout))
+        environment = root / "prepared checks"
+        environment.mkdir()
+        (environment / "node_modules").mkdir()
+        (environment / "node_modules" / "old").touch()
+        playwright = environment / "node_modules" / "playwright-core"
+        playwright.mkdir()
+        (playwright / "browsers.json").write_text('{"browsers":[]}\n', encoding="utf-8")
+        (environment / "ms-playwright").mkdir()
+        (environment / "lock.sha256").write_text(
+            hashlib.sha256(b'{"lockfileVersion":3,"packages":{}}\n').hexdigest() + "\n", encoding="ascii")
+        self.assertEqual(self.request("/v1/repositories", OWNER, {
+            "id": "web", "remote": origin.as_uri()})[0], 200)
+        self.config["repositories"]["web"] = {
+            "checkout": str(checkout), "base_branch": "main",
+            "checks_environment": f'& "{environment / "checks.ps1"}"',
+        }
+        return origin, checkout, environment
+
+    def test_wake_refreshes_from_remote_base_not_the_dirty_checkout_and_skips_a_current_hash(self):
+        origin, checkout, environment = self._prepared_web()
+        captain = shift.start(self.api, self.charter, "checks-refresh", config=self.config)["captain"]["id"]
+        (checkout / "package-lock.json").write_text("dirty", encoding="utf-8")
+        lockfile = b'\xef\xbb\xbf{"lockfileVersion":3,"name":"web","packages":{}}\r\n'
+        (origin / "package-lock.json").write_bytes(lockfile)
+        git(origin, "-c", "core.autocrlf=false", "add", "package-lock.json")
+        git(origin, "commit", "-m", "Change base lockfile")
+
+        def install(staging, *, timeout):
+            self.assertEqual((staging / "package.json").read_text(encoding="utf-8"), '{"name":"web"}\n')
+            self.assertEqual((staging / "package-lock.json").read_bytes(), lockfile)
+            playwright = staging / "node_modules" / "playwright-core"
+            playwright.mkdir(parents=True)
+            (playwright / "browsers.json").write_bytes(
+                (environment / "node_modules" / "playwright-core" / "browsers.json").read_bytes())
+
+        with mock.patch("phalanx.prepared_checks.install_npm", side_effect=install) as npm:
+            for _ in range(2):
+                result = shift.wake(self.api, self.charter, captain, config=self.config)
+                self.assertFalse(any(flag["kind"].startswith("checks_refresh_failed_")
+                                     for flag in result["status"]["flags"]))
+        npm.assert_called_once()
+        digest = hashlib.sha256(b'{"lockfileVersion":3,"name":"web","packages":{}}\n').hexdigest()
+        managed = environment.with_name(environment.name + ".phalanx-npm")
+        self.assertEqual((managed / "lock.sha256").read_text(encoding="ascii").strip(), digest)
+        self.assertTrue((managed / "node_modules" / "playwright-core" / "browsers.json").is_file())
+        self.assertTrue((environment / "node_modules" / "old").exists())
+        self.assertNotEqual((environment / "lock.sha256").read_text(encoding="ascii").strip(), digest)
+        self.assertEqual((checkout / "package-lock.json").read_text(encoding="utf-8"), "dirty")
+
+    def test_refresh_failure_is_one_non_gating_flag_and_clears_after_recovery(self):
+        origin, _, environment = self._prepared_web()
+        before = (environment / "lock.sha256").read_bytes()
+        captain = shift.start(self.api, self.charter, "checks-retry", config=self.config)["captain"]["id"]
+        lockfile = origin / "package-lock.json"
+        lockfile.write_text('{"lockfileVersion":3,"packages":{"node_modules/native":{"hasInstallScript":true}}}\n',
+                            encoding="utf-8")
+        git(origin, "commit", "-am", "Change lockfile")
+        api = mock.Mock(wraps=self.api)
+        with mock.patch("phalanx.prepared_checks.install_npm") as npm:
+            for _ in range(2):
+                wake = shift.wake(api, self.charter, captain, config=self.config)
+                flags = [flag for flag in wake["status"]["flags"] if flag["kind"].startswith("checks_refresh_failed_")]
+                self.assertEqual(len(flags), 1)
+                self.assertIn("base lockfile requires lifecycle scripts", flags[0]["reason"])
+                self.assertIn("later wake retries", flags[0]["recovery"])
+                self.assertFalse(flags[0]["notify_owner"])
+            npm.assert_not_called()
+        self.assertEqual((environment / "lock.sha256").read_bytes(), before)
+        self.assertTrue((environment / "node_modules" / "old").is_file())
+        self.assertEqual(sum(call.args == ("/v1/flags",) and call.kwargs.get("method") == "PUT"
+                             for call in api.call_args_list), 1)
+        lockfile.write_text('{"lockfileVersion":3,"name":"next","packages":{}}\n', encoding="utf-8")
+        git(origin, "commit", "-am", "Remove lifecycle-dependent package")
+        item = self.item("web")
+        with mock.patch("phalanx.prepared_checks.install_npm") as npm:
+            pickup = shift.wake(api, self.charter, captain, config=self.config)
+            self.assertIn(item["id"], pickup["status"]["pickup_candidates"])
+            npm.assert_not_called()
+            shift.launch(api, self.config, self.charter, captain, item["id"])
+            recovered = shift.heartbeat(api, self.charter, captain, config=self.config, focus=[item["id"]])
+            npm.assert_called_once()
+        self.assertFalse(any(flag["kind"].startswith("checks_refresh_failed_")
+                             for flag in recovered["flags"]))
+        managed = environment.with_name(environment.name + ".phalanx-npm")
+        self.assertNotEqual((managed / "lock.sha256").read_bytes(), before)
+
     def test_wake_returns_post_scout_status_without_staging_or_a_second_heartbeat(self):
         self.assertEqual(self.request("/v1/repositories", OWNER, {
             "id": "second", "remote": "https://github.com/e/second.git"})[0], 200)

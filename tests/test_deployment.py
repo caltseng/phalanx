@@ -490,8 +490,11 @@ class DeploymentTest(unittest.TestCase):
 @unittest.skipUnless(os.name == "nt", "Windows prepared npm environment wrapper")
 class ChecksWrapperTest(unittest.TestCase):
     def test_normalized_hash_link_target_arguments_and_exit_status(self):
+        import ctypes
+        from ctypes import wintypes
+
         with TemporaryDirectory() as temporary:
-            root = Path(temporary)
+            root = Path(temporary).resolve()
             environment = root / "prepared environment"
             tree = root / "worktree"
             environment.mkdir()
@@ -502,7 +505,11 @@ class ChecksWrapperTest(unittest.TestCase):
             (tree / "package-lock.json").write_bytes(lock.replace("\n", "\r\n").encode())
             probe = tree / "probe.py"
             probe.write_text(
-                "import os,sys\nprint(os.environ['PLAYWRIGHT_BROWSERS_PATH'])\n"
+                "import os,sys\nfrom pathlib import Path\n"
+                "browsers = Path(os.environ['PLAYWRIGHT_BROWSERS_PATH'])\nprint(browsers)\n"
+                "stamp = (Path.cwd() / 'node_modules').resolve().parent / 'lock.sha256'\n"
+                "try:\n    stamp.rename(stamp.with_suffix('.retired'))\n"
+                "except PermissionError:\n    print('stamp protected during check')\n"
                 "print(sys.argv[1])\nsys.exit(7)\n")
             script = Path(__file__).resolve().parents[1] / "scripts" / "checks.ps1"
             command = ["powershell", "-NoProfile", "-File", str(script),
@@ -511,7 +518,34 @@ class ChecksWrapperTest(unittest.TestCase):
             self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
             self.assertIn(str(environment / "ms-playwright"), result.stdout)
             self.assertIn("two words", result.stdout)
+            self.assertIn("stamp protected during check", result.stdout)
             self.assertEqual((tree / "node_modules").resolve(), (environment / "node_modules").resolve())
+            short_path = ctypes.WinDLL("kernel32", use_last_error=True).GetShortPathNameW
+            short_path.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
+            short_path.restype = wintypes.DWORD
+            buffer = ctypes.create_unicode_buffer(32768)
+            count = short_path(str(environment), buffer, len(buffer))
+            if not 0 < count < len(buffer):
+                raise ctypes.WinError(ctypes.get_last_error())
+            command[5] = buffer.value
+            managed = environment.with_name(environment.name + ".phalanx-npm")
+            (managed / "node_modules").mkdir(parents=True)
+            new_lock = '{"lockfileVersion":3,"name":"new"}\n'
+            (managed / "lock.sha256").write_text(hashlib.sha256(new_lock.encode()).hexdigest())
+            owner = '"0123456789abcdef0123456789abcdef"'
+            (environment / ".phalanx-npm-owner").write_text(owner, encoding="ascii")
+            (managed / ".phalanx-npm-owner").write_text('"different-owner"', encoding="ascii")
+            (tree / "package-lock.json").write_text(new_lock)
+            result = subprocess.run(command, cwd=tree, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 7)
+            self.assertIn("checks env stale", result.stderr)
+            self.assertEqual((tree / "node_modules").resolve(), (environment / "node_modules").resolve())
+            (managed / ".phalanx-npm-owner").write_text(owner, encoding="ascii")
+            result = subprocess.run(command, cwd=tree, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
+            self.assertIn("stamp protected during check", result.stdout)
+            self.assertEqual((tree / "node_modules").resolve(), (managed / "node_modules").resolve())
+            self.assertTrue((environment / "node_modules").is_dir())
             (tree / "package-lock.json").write_text("changed")
             result = subprocess.run(command, cwd=tree, capture_output=True, text=True)
             self.assertEqual(result.returncode, 1)

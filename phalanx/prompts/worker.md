@@ -52,7 +52,8 @@ Checks environment (interpreter or command prefix): $checks_environment
 
 Append repository check arguments to that environment, not the Phalanx command.
 Don't install packages or borrow another checkout's environment. If missing or stale, run
-usable checks, rely on required CI for the rest and tell the Captain to refresh it. See
+usable checks and rely on required CI for the rest. The Captain wake refreshes managed npm
+environments from the base branch; report an unrelated tooling blocker to the Captain. See
 `docs/registry-fallback.md` for registry outages. Reuse focused passes unless inputs, scope
 or environment change, evidence is inconclusive or repository rules require a rerun.
 

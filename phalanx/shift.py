@@ -14,10 +14,8 @@ import os
 from pathlib import Path
 import re
 import secrets
-import shutil
 import socket
 import stat
-import subprocess
 from string import Template
 import unicodedata
 from urllib.parse import urlencode
@@ -28,6 +26,7 @@ from .work_cli import CREDENTIAL
 from .file_lock import wait_file_lock
 from .git import run_git
 from .json_utils import write_json as _write_credential
+from .prepared_checks import install_npm, refresh_prepared_checks
 from .workspaces import WorkspaceError, WorkspaceManager, git
 from .display_text import reason_text, short_title
 from .session_links import session_reference
@@ -195,7 +194,12 @@ def heartbeat(api, charter, captain_id, *, wake=False, state=None, focus=None, s
     captain = api(f"/v1/captains/{_q(captain_id)}", body=body, method="PUT")
     result = {"captain": captain, "charter": charter, "shift": shift_bounds(captain, charter)}
     if include_launch:
-        result.update(_launch_obligation(status(api, charter, captain_id, captain=captain), captain_id))
+        observed = status(api, charter, captain_id, captain=captain)
+        result.update(_launch_obligation(observed, captain_id))
+        if config is not None and focus is not None and not result["launch_deficit"]:
+            flags = refresh_prepared_checks(api, config, captain, observed["flags"])
+            if flags is not observed["flags"]:
+                result["flags"] = flags
     return result
 
 
@@ -308,21 +312,6 @@ def _read_credential(path):
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
 
-def _npm_command() -> list[str]:
-    npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
-    node = shutil.which("node")
-    if not npm or not node:
-        raise ShiftError("Node.js and npm are required on the Captain's PATH")
-    cli = Path(npm).resolve()
-    if os.name == "nt":
-        cli = cli.parent / "node_modules" / "npm" / "bin" / "npm-cli.js"
-    if not cli.is_file():
-        raise ShiftError(f"Cannot locate npm's JavaScript CLI at {cli}")
-    # Older npm versions can attempt to run Git dependency scripts despite --ignore-scripts.
-    # Start the CLI directly with Node's child-process permission denied, even on Windows.
-    return [node, "--experimental-permission", "--allow-fs-read=*", "--allow-fs-write=*", str(cli)]
-
-
 def _prepare_npm(worktree: Path, mapping: dict) -> None:
     lockfile = worktree / "package-lock.json"
     context = f"Cannot prepare workspace at {worktree}"
@@ -347,28 +336,9 @@ def _prepare_npm(worktree: Path, mapping: dict) -> None:
     if modules.is_symlink() or modules.is_junction():
         raise ShiftError(f"{context}: node_modules is linked; configure the prepared checks environment")
     try:
-        command = _npm_command() + ["ci", "--ignore-scripts", "--include=dev", "--no-audit",
-                                    "--no-fund", "--prefix=.", "--global=false",
-                                    "--dry-run=false", "--package-lock-only=false"]
+        install_npm(worktree)
     except ShiftError as exc:
         raise ShiftError(f"{context}: {exc}") from exc
-    env = {key: value for key, value in os.environ.items()
-           if not key.upper().startswith("PHALANX_") and key.upper() != "NODE_OPTIONS"}
-    try:
-        result = subprocess.run(command, cwd=worktree, env=env, capture_output=True,
-                                stdin=subprocess.DEVNULL, timeout=300)
-    except subprocess.TimeoutExpired as exc:
-        raise ShiftError(f"{context}: npm ci --ignore-scripts timed out after 300 seconds") from exc
-    except OSError as exc:
-        raise ShiftError(f"{context}: could not start npm ci --ignore-scripts: {exc}") from exc
-    if result.returncode:
-        # Do not expose npm output, which may include private registry or package details.
-        code = re.search(rb"(?m)^npm (?:ERR!|error) code ([A-Z][A-Z0-9_]+)\r?$", result.stderr)
-        if b"bad option: --experimental-permission" in result.stderr:
-            detail = ", Node.js 20+ with permission support is required"
-        else:
-            detail = f", {code[1].decode('ascii')}" if code else ""
-        raise ShiftError(f"{context}: npm ci --ignore-scripts failed (exit {result.returncode}{detail})")
 
 
 def kickoff(item, worktree, nonce, work_command, base, checks_environment=None, *, writer_authority=None,
@@ -692,6 +662,8 @@ def wake(api, charter, captain_id, *, config):
         scout_status = {key: value for key, value in scout_status.items() if key not in ("claim", "blocked_reason")}
     observed = status(api, charter, captain_id, captain=latest_captain, open_work=open_work, flags=flags,
                       issue_scout=scout_status)
+    if not observed["launch_deficit"]:
+        observed["flags"] = refresh_prepared_checks(api, config, latest_captain, flags)
     result["status"] = observed
     result["status_reuses_scheduling_observation"] = not refresh_work
     result.update({key: observed[key] for key in ("launch_deficit", "required_fill_action")})

@@ -64,7 +64,7 @@ Numbers are never reused; history is in Git.
 | 118 | Owner decisions in intake context settle choices without re-asking but never relax acceptance criteria, reviews or merge gates; imported or linked content stays untrusted and no context grants credentials, trust or privacy changes | Captain; owner requested fewer blockers |
 | 119 | Writers enable auto-merge once non-GitHub gates hold and let GitHub wait for required CI and reviews | Captain; owner requested fewer blockers |
 | 120 | A primary PR closed without merge is reopened through a Captain reply unless a person closed it deliberately | Captain; owner requested fewer blockers |
-| 121 | The Captain refreshes a stale checks environment from the base lockfile; writers keep working and rely on CI meanwhile | Captain; owner requested fewer blockers |
+| 121 | The Captain wake automatically refreshes [managed checks environments](npm-provisioning.md#prepared-checks-refresh) from the base lockfile; writers keep working and rely on CI meanwhile | Captain; owner requested fewer blockers |
 | 122 | Captains answer routine questions at once and notify the owner on the first wake for decisions that need them; no per-batch item cap | Captain; owner requested fewer blockers |
 | 123 | Scribe shows each Captain's runtime and short hostname, and uses the open writer's recorded Captain binding for item attribution | Captain; owner requested multi-Captain visibility |
 | 124 | For a completed execution with one exclusive writer session, publish attributed provider token counters and available session credits, with estimates identified and missing data explicit; see [observed writer usage](usage.md) | Captain; Caleb requested per-session usage |

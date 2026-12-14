@@ -7,11 +7,7 @@ $Command = $args
 if (-not $EnvironmentRoot -or -not $Command) {
     throw 'usage: checks.ps1 -EnvironmentRoot <prepared environment> <command> [args...]'
 }
-$envRoot = (Resolve-Path -LiteralPath $EnvironmentRoot).Path
-$expected = [IO.File]::ReadAllText((Join-Path $envRoot 'lock.sha256')).Trim().ToLowerInvariant()
-if ($expected -notmatch '^[0-9a-f]{64}$') {
-    throw 'checks environment has an invalid lock.sha256'
-}
+$envRoot = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $EnvironmentRoot).Path)
 $lock = Join-Path (Get-Location) 'package-lock.json'
 if (-not (Test-Path -LiteralPath $lock -PathType Leaf)) {
     throw 'checks env stale: package-lock.json is missing'
@@ -24,31 +20,69 @@ try {
 } finally {
     $sha.Dispose()
 }
-if ($actual -ne $expected) {
-    throw 'checks env stale: package-lock.json differs from the provisioned env'
-}
-$target = Join-Path $envRoot 'node_modules'
-if (-not (Test-Path -LiteralPath $target -PathType Container)) {
-    throw 'checks environment is missing node_modules; ask the operator to provision it'
-}
-$modules = Join-Path (Get-Location) 'node_modules'
-if (Test-Path -LiteralPath $modules) {
-    $item = Get-Item -LiteralPath $modules -Force
-    if (-not $item.Target -or
-        [IO.Path]::GetFullPath([string]$item.Target) -ne [IO.Path]::GetFullPath($target)) {
-        throw 'existing node_modules does not point to the prepared environment; refusing to replace it'
+$managed = $envRoot + '.phalanx-npm'
+$stamp = $null
+try {
+    $directories = @($envRoot)
+    if (Test-Path -LiteralPath $managed -PathType Container) {
+        $marker = Join-Path $managed '.phalanx-npm-owner'
+        $owner = Join-Path $envRoot '.phalanx-npm-owner'
+        if (-not ((Get-Item -LiteralPath $managed -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+            (Test-Path -LiteralPath $marker -PathType Leaf) -and
+            (Test-Path -LiteralPath $owner -PathType Leaf)) {
+            $token = [IO.File]::ReadAllText($owner)
+            if ($token -cmatch '^"[0-9a-f]{32}"$' -and [IO.File]::ReadAllText($marker) -ceq $token) {
+                $directories = @($managed, $envRoot)
+            }
+        }
     }
-} else {
-    New-Item -ItemType Junction -Path $modules -Target $target | Out-Null
+    foreach ($directory in $directories) {
+        $stampPath = Join-Path $directory 'lock.sha256'
+        if (-not (Test-Path -LiteralPath $stampPath -PathType Leaf)) { continue }
+        # Readers share the stamp; refresh cannot retire it until managed checks finish.
+        $stamp = [IO.StreamReader]::new([IO.File]::Open($stampPath, 'Open', 'Read', 'Read'))
+        if ($actual -eq $stamp.ReadToEnd().Trim().ToLowerInvariant()) {
+            $target = [IO.Path]::GetFullPath((Join-Path $directory 'node_modules'))
+            break
+        }
+        $stamp.Dispose()
+        $stamp = $null
+    }
+    if (-not $stamp) {
+        throw 'checks env stale: package-lock.json differs from the provisioned env'
+    }
+    if (-not (Test-Path -LiteralPath $target -PathType Container)) {
+        throw 'checks environment is missing node_modules; use CI'
+    }
+    $modules = Join-Path (Get-Location) 'node_modules'
+    if (Test-Path -LiteralPath $modules) {
+        $item = Get-Item -LiteralPath $modules -Force
+        if ($item.LinkType -ne 'Junction') {
+            throw 'existing node_modules does not point to the prepared environment; refusing to replace it'
+        }
+        $current = [IO.Path]::GetFullPath([string]$item.Target)
+        $preparedTargets = @($directories | ForEach-Object { [IO.Path]::GetFullPath((Join-Path $_ 'node_modules')) })
+        if ($current -notin $preparedTargets) {
+            throw 'existing node_modules does not point to the prepared environment; refusing to replace it'
+        }
+        if ($current -ne $target) {
+            [IO.Directory]::Delete($modules)
+        }
+    }
+    if (-not (Test-Path -LiteralPath $modules)) {
+        New-Item -ItemType Junction -Path $modules -Target $target | Out-Null
+    }
+    $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $envRoot 'ms-playwright'
+    $exe = $Command[0]
+    $rest = @($Command | Select-Object -Skip 1)
+    # Windows PowerShell must not turn native stderr into a terminating error.
+    $ErrorActionPreference = 'Continue'
+    & $exe @rest
+    if (-not $?) {
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        exit 1
+    }
+    exit $LASTEXITCODE
+} finally {
+    if ($stamp) { $stamp.Dispose() }
 }
-$env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $envRoot 'ms-playwright'
-$exe = $Command[0]
-$rest = @($Command | Select-Object -Skip 1)
-# Windows PowerShell must not turn native stderr into a terminating error.
-$ErrorActionPreference = 'Continue'
-& $exe @rest
-if (-not $?) {
-    if ($LASTEXITCODE) { exit $LASTEXITCODE }
-    exit 1
-}
-exit $LASTEXITCODE

@@ -158,8 +158,9 @@ native Captain is lost or degraded warrants safety recovery.
      `--repository-ready <repository>` only on native proof.
    - Waiting input: answer routine questions immediately with
      `phx reply <item> <execution> <answer> --version <version> --key <unique key> --answered-by captain`
-     (owner token). Resolve environment, tooling and model-routing blockers yourself (refresh a
-     stale checks environment from the base branch's lockfile), then reply. For a closed primary
+     (owner token). Resolve tooling and model-routing blockers yourself, then reply.
+     The [prepared checks refresh](../../docs/npm-provisioning.md#prepared-checks-refresh) runs on wake and flags failures for the Captain.
+     For a closed primary
      PR, reply so the writer reopens it unless a person deliberately closed it. Send questions
      that need owner judgment to the owner on the first wake that sees them, once per question
      version, with the proposed default, and keep other work moving.
