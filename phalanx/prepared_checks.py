@@ -13,15 +13,18 @@ from tempfile import TemporaryDirectory
 from .charter import ShiftError
 from .file_lock import try_file_lock
 from .git import run_git
+from .json_utils import write_json
 from .workspaces import WorkspaceError, WorkspaceManager, git
 
 
 MANIFEST = "package.json"
 LOCKFILE = "package-lock.json"
 STAMP = "lock.sha256"
-MANAGED = "managed-npm"
+MANAGED_SUFFIX = ".phalanx-npm"
 REFRESH_LOCK = ".phalanx-refresh.lock"
+CURSOR = ".phalanx-checks-refresh.json"
 REFRESH_INSTALL_SECONDS = 180
+INSTALL_HOOKS = {"preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare"}
 SHIM = re.compile(r"""&\s+(?:"([^"]+)"|'([^']+)')""")
 
 
@@ -65,7 +68,12 @@ def install_npm(directory: Path, *, timeout=300) -> None:
         raise ShiftError(f"npm ci --ignore-scripts failed (exit {result.returncode}{detail})")
 
 
-def _require_script_free(lock_text):
+def _require_script_free(manifest, lock_text):
+    package = json.loads(manifest)
+    if not isinstance(package, dict) or not isinstance(package.get("scripts", {}), dict):
+        raise ShiftError("Automatic refresh requires a valid base package.json")
+    if INSTALL_HOOKS.intersection(package.get("scripts", {})):
+        raise ShiftError("The base manifest has npm install hooks; provision dependencies with approved tooling")
     lock = json.loads(lock_text)
     packages = lock.get("packages") if isinstance(lock, dict) else None
     if not isinstance(packages, dict) or not all(isinstance(entry, dict) for entry in packages.values()):
@@ -77,12 +85,14 @@ def _require_script_free(lock_text):
 def _require_prepared_browsers(root, staging):
     # Never execute newly installed Playwright code under the Captain account.
     # Reuse the operator-provisioned browser cache only for an identical browser set.
-    manifest = Path("node_modules") / "playwright-core" / "browsers.json"
-    if not (staging / manifest).parent.exists():
+    copies = [path for path in (staging / "node_modules").rglob("playwright-core")
+              if path.parent.name == "node_modules" and path.is_dir()]
+    if not copies:
         return
     try:
-        matched = ((root / manifest).read_bytes() == (staging / manifest).read_bytes()
-                   and (root / "ms-playwright").is_dir())
+        prepared = (root / "node_modules" / "playwright-core" / "browsers.json").read_bytes()
+        matched = ((root / "ms-playwright").is_dir()
+                   and all((path / "browsers.json").read_bytes() == prepared for path in copies))
     except FileNotFoundError:
         matched = False
     if not matched:
@@ -120,15 +130,14 @@ def _base_inputs(manager, branch):
         raise ShiftError("Cannot fetch or read the registered base branch; check origin access and the base mapping") from exc
 
 
-def _publish(root, staging, digest):
-    target = root / MANAGED
+def _publish(target, staging, digest):
     stamp = target / STAMP
     previous = staging.parent / "previous"
     previous_stamp = staging.parent / "previous-stamp"
     if target.is_symlink() or target.is_junction() or (target.exists() and not target.is_dir()):
-        raise ShiftError(f"Prepared {MANAGED} must be a real directory")
-    if stamp.is_symlink():
-        raise ShiftError(f"Prepared {STAMP} must be a regular file")
+        raise ShiftError("The managed npm path must be a real directory")
+    if target.exists() and (stamp.is_symlink() or not stamp.is_file()):
+        raise ShiftError(f"The managed npm directory needs its regular {STAMP}; check the reserved sibling path")
     (staging / STAMP).write_text(digest + "\n", encoding="ascii")
     try:
         # Legacy readers use separate files. Managed readers hold the stamp open
@@ -148,8 +157,10 @@ def _publish(root, staging, digest):
 
 def _refresh(root, remote, mapping, worktrees):
     checkout = Path(mapping["checkout"])
-    if (root.is_relative_to(Path(worktrees).resolve()) or root.is_relative_to(checkout.resolve())
-            or checkout.resolve().is_relative_to(root)):
+    # Keep the managed tree out of Node's upward search path through legacy node_modules.
+    target = root.with_name(root.name + MANAGED_SUFFIX)
+    if any(path.is_relative_to(Path(worktrees).resolve()) or path.is_relative_to(checkout.resolve())
+           or checkout.resolve().is_relative_to(path) for path in (root, target)):
         raise ShiftError("Place the prepared environment outside the checkout and item worktrees")
     manager = WorkspaceManager(checkout, remote, Path(worktrees))
     with try_file_lock(root / REFRESH_LOCK) as locked:
@@ -161,14 +172,16 @@ def _refresh(root, remote, mapping, worktrees):
         manifest, lock = inputs
         lock_text = lock.decode("utf-8-sig").replace("\r\n", "\n")
         digest = hashlib.sha256(lock_text.encode()).hexdigest()
-        for stamp in (root / MANAGED / STAMP, root / STAMP):
+        for directory in (target, root):
+            stamp = directory / STAMP
             try:
-                if stamp.read_text(encoding="utf-8-sig").strip().lower() == digest:
+                if ((directory / "node_modules").is_dir()
+                        and stamp.read_text(encoding="utf-8-sig").strip().lower() == digest):
                     return True
             except FileNotFoundError:
                 continue
-        _require_script_free(lock_text)
-        with TemporaryDirectory(prefix="phalanx-refresh-", dir=root) as temporary:
+        _require_script_free(manifest, lock_text)
+        with TemporaryDirectory(prefix="phalanx-refresh-", dir=root.parent) as temporary:
             staging = Path(temporary) / "next"
             staging.mkdir()
             (staging / MANIFEST).write_bytes(manifest)
@@ -176,8 +189,42 @@ def _refresh(root, remote, mapping, worktrees):
             install_npm(staging, timeout=REFRESH_INSTALL_SECONDS)
             (staging / "node_modules").mkdir(exist_ok=True)
             _require_prepared_browsers(root, staging)
-            _publish(root, staging, digest)
+            _publish(target, staging, digest)
     return True
+
+
+def _next_environment(mappings, worktrees):
+    state = Path(worktrees) / CURSOR
+    state.parent.mkdir(parents=True, exist_ok=True)
+    with try_file_lock(state.with_suffix(".lock")) as locked:
+        if not locked:
+            return None
+        previous = json.loads(state.read_text(encoding="utf-8")) if state.exists() else ""
+        if not isinstance(previous, str):
+            raise ShiftError("Invalid prepared checks rotation cursor")
+        ordered = sorted(mappings)
+        selected = next((entry for entry in ordered if entry[0] > previous), ordered[0])
+        write_json(state, selected[0])
+        return selected
+
+
+def _flag_key(identity):
+    return {"kind": "checks_refresh_failed_" + hashlib.sha256(identity.encode()).hexdigest()[:24]}
+
+
+def _set_failure(api, flags, key, reason, recovery):
+    flag = next((entry for entry in flags if entry["kind"] == key["kind"] and entry["source"] == "stored"), None)
+    if flag is not None and flag["reason"] == reason:
+        return flags
+    updated = api("/v1/flags", method="PUT", body={**key, "reason": reason, "recovery": recovery})
+    return [entry for entry in flags if entry != flag] + [updated]
+
+
+def _clear_failure(api, flags, key):
+    if not any(entry["kind"] == key["kind"] and entry["source"] == "stored" for entry in flags):
+        return flags
+    api("/v1/flags/clear", body=key)
+    return [entry for entry in flags if not (entry["kind"] == key["kind"] and entry["source"] == "stored")]
 
 
 def refresh_prepared_checks(api, config, captain, flags):
@@ -187,26 +234,28 @@ def refresh_prepared_checks(api, config, captain, flags):
                 if repo in ready and ready[repo] is None and (root := _environment_root(mapping)) is not None]
     if captain["state"] != "active" or not captain["live"] or not mappings:
         return flags
-    repo, mapping, root = sorted(mappings)[(captain["wake_count"] - 1) % len(mappings)]
-    identity = f"{repo}\0{socket.gethostname().casefold()}\0{os.path.normcase(str(root))}"
-    key = {"kind": "checks_refresh_failed_" + hashlib.sha256(identity.encode()).hexdigest()[:24]}
-    flag = next((entry for entry in flags if entry["kind"] == key["kind"] and entry["source"] == "stored"), None)
+    host = socket.gethostname().casefold()
+    worktrees = config["worktrees"]
+    cursor_key = _flag_key(f"rotation\0{host}\0{os.path.normcase(worktrees)}")
+    try:
+        selected = _next_environment(mappings, worktrees)
+    except (OSError, UnicodeError, json.JSONDecodeError, ShiftError):
+        return _set_failure(api, flags, cursor_key, "Prepared checks refresh cannot update its rotation cursor",
+                            f"Captain: check {CURSOR} and worktree root permissions; a later wake retries.")
+    if selected is None:
+        return flags
+    flags = _clear_failure(api, flags, cursor_key)
+    repo, mapping, root = selected
+    key = _flag_key(f"{repo}\0{host}\0{os.path.normcase(str(root))}")
     remote = next((entry["remote"] for entry in api("/v1/repositories") if entry["id"] == repo), None)
     if remote is None:
         return flags
     try:
-        checked = _refresh(root.resolve(), remote, mapping, config["worktrees"])
+        checked = _refresh(root.resolve(), remote, mapping, worktrees)
     except (ShiftError, WorkspaceError, OSError, UnicodeError, json.JSONDecodeError) as exc:
         detail = str(exc) if isinstance(exc, ShiftError) else (
             "Check the environment directory and that the base lockfile is valid npm JSON in UTF-8")
         reason = f"{repo}: prepared checks refresh failed: {detail}"
-        if flag is None or flag["reason"] != reason:
-            updated = api("/v1/flags", method="PUT", body={
-                **key, "reason": reason, "recovery": "Captain: repair the base or prepared environment; "
-                "a later wake retries automatically. Writers can rely on CI."})
-            flags = [entry for entry in flags if entry != flag] + [updated]
-    else:
-        if checked and flag is not None:
-            api("/v1/flags/clear", body=key)
-            flags = [entry for entry in flags if entry != flag]
-    return flags
+        return _set_failure(api, flags, key, reason, "Captain: repair the base or prepared environment; "
+                            "a later wake retries automatically. Writers can rely on CI.")
+    return _clear_failure(api, flags, key) if checked else flags

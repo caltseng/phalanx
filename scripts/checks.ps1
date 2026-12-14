@@ -20,7 +20,7 @@ try {
 } finally {
     $sha.Dispose()
 }
-$managed = Join-Path $envRoot 'managed-npm'
+$managed = $envRoot + '.phalanx-npm'
 $stamp = $null
 try {
     foreach ($directory in @($managed, $envRoot)) {

@@ -517,7 +517,7 @@ class ChecksWrapperTest(unittest.TestCase):
             self.assertIn("two words", result.stdout)
             self.assertIn("stamp protected during check", result.stdout)
             self.assertEqual((tree / "node_modules").resolve(), (environment / "node_modules").resolve())
-            managed = environment / "managed-npm"
+            managed = environment.with_name(environment.name + ".phalanx-npm")
             (managed / "node_modules").mkdir(parents=True)
             new_lock = '{"lockfileVersion":3,"name":"new"}\n'
             (managed / "lock.sha256").write_text(hashlib.sha256(new_lock.encode()).hexdigest())

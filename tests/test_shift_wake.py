@@ -10,13 +10,59 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from phalanx import shift, shift_cli, workspaces
+from phalanx import prepared_checks, shift, shift_cli, workspaces
 from phalanx.api_client import APIClient, APIError
 from phalanx.charter import load_charter
 from phalanx.work_cli import credential
 
 from fixtures import OWNER, RUNNER, connect, git, run_cli, write_transaction
 from shift_fixtures import CHARTER, ShiftFixture
+
+
+class PreparedChecksTest(unittest.TestCase):
+    def test_rotation_advances_across_captains_only_on_maintenance(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            remotes = [{"id": name, "remote": f"https://example.test/{name}"} for name in ("web", "app")]
+            config = {"worktrees": str(root / "worktrees"), "repositories": {}}
+            for entry in remotes:
+                directory = root / entry["id"]
+                directory.mkdir()
+                (directory / "lock.sha256").touch()
+                config["repositories"][entry["id"]] = {
+                    "checks_environment": f'& "{directory / "checks.ps1"}"',
+                }
+            api = mock.Mock(return_value=remotes)
+            first = {"state": "active", "live": True, "wake_count": 1,
+                     "pickup": {"repositories": {"app": None, "web": None}}}
+            successor = {**first, "wake_count": 1}
+            paused = {**first, "state": "ended"}
+            with mock.patch.object(prepared_checks, "_refresh", return_value=True) as refresh:
+                for captain in (first, paused, successor):
+                    self.assertEqual(prepared_checks.refresh_prepared_checks(api, config, captain, []), [])
+            self.assertEqual([call.args[0].name for call in refresh.call_args_list], ["app", "web"])
+
+    def test_prepared_cache_rejects_an_incompatible_nested_playwright_copy(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            legacy, staged = root / "legacy", root / "staging"
+            directories = [legacy / "node_modules", staged / "node_modules",
+                           staged / "node_modules" / "example" / "node_modules"]
+            for directory in directories:
+                package = directory / "playwright-core"
+                package.mkdir(parents=True)
+                (package / "browsers.json").write_text('{"browsers":[]}', encoding="utf-8")
+            (legacy / "ms-playwright").mkdir()
+            prepared_checks._require_prepared_browsers(legacy, staged)
+            (directories[-1] / "playwright-core" / "browsers.json").write_text(
+                '{"browsers":[{"name":"chromium","revision":"1234"}]}', encoding="utf-8")
+            with self.assertRaisesRegex(shift.ShiftError, "Playwright browsers changed"):
+                prepared_checks._require_prepared_browsers(legacy, staged)
+
+    def test_skipped_root_prepare_hook_is_not_safe_to_stamp(self):
+        with self.assertRaisesRegex(shift.ShiftError, "base manifest has npm install hooks"):
+            prepared_checks._require_script_free(
+                b'{"scripts":{"prepare":"node patch-dependencies.js"}}', '{"packages":{}}')
 
 
 class ShiftWakeTest(ShiftFixture, unittest.TestCase):
@@ -73,7 +119,7 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
                                      for flag in result["status"]["flags"]))
         npm.assert_called_once()
         digest = hashlib.sha256(b'{"lockfileVersion":3,"name":"web","packages":{}}\n').hexdigest()
-        managed = environment / "managed-npm"
+        managed = environment.with_name(environment.name + ".phalanx-npm")
         self.assertEqual((managed / "lock.sha256").read_text(encoding="ascii").strip(), digest)
         self.assertTrue((managed / "node_modules" / "playwright-core" / "browsers.json").is_file())
         self.assertTrue((environment / "node_modules" / "old").exists())
@@ -110,11 +156,12 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
             self.assertIn(item["id"], pickup["status"]["pickup_candidates"])
             npm.assert_not_called()
             shift.launch(api, self.config, self.charter, captain, item["id"])
-            recovered = shift.wake(api, self.charter, captain, config=self.config)
+            recovered = shift.heartbeat(api, self.charter, captain, config=self.config, focus="Filled pickup")
             npm.assert_called_once()
         self.assertFalse(any(flag["kind"].startswith("checks_refresh_failed_")
-                             for flag in recovered["status"]["flags"]))
-        self.assertNotEqual((environment / "managed-npm" / "lock.sha256").read_bytes(), before)
+                             for flag in recovered["flags"]))
+        managed = environment.with_name(environment.name + ".phalanx-npm")
+        self.assertNotEqual((managed / "lock.sha256").read_bytes(), before)
 
     def test_wake_returns_post_scout_status_without_staging_or_a_second_heartbeat(self):
         self.assertEqual(self.request("/v1/repositories", OWNER, {
