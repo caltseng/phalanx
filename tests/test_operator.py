@@ -612,7 +612,8 @@ class DashboardTest(SharedServerFixture, unittest.TestCase):
         self.assertIn("Native writer launch unconfirmed", running["wait_reason"])
         self.assertIn("fresh full native inventory", running["resume_trigger"])
         queued = next(row for row in rows if row["id"] == self.execution)
-        self.assertEqual(queued["wait_reason"], "Captain pickup scope/readiness is uninitialized")
+        self.assertRegex(queued["wait_reason"],
+                         r"^Captain \w+ \(unknown runtime\): pickup scope/readiness is uninitialized$")
         self.assertIsNone(queued["next_action"])
         overview = self.page("/v1/operator/overview")
         self.assertEqual((overview["sections"]["running"], overview["sections"]["queued"]), (1, 1))

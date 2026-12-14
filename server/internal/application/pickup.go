@@ -89,6 +89,47 @@ func blockedPickup(code, reason, trigger string) PickupDecision {
 	return PickupDecision{Code: code, Reason: &reason, Trigger: trigger}
 }
 
+func describePickupCaptain(id, runtime string) string {
+	if runtime == "" {
+		runtime = "unknown runtime"
+	}
+	return fmt.Sprintf("Captain %s (%s)", id, runtime)
+}
+
+func blockedRepositoryPickup(repositoryID string, current pickupContext, code, reason, trigger string) (PickupDecision, error) {
+	stale, heartbeat := []string{}, []string{}
+	for _, captain := range current.AllCaptains {
+		if captain.State == "ended" || captain.RegistryRemovalJSON != nil {
+			continue
+		}
+		if _, live := current.Live[captain.ID]; live {
+			continue
+		}
+		pickup, err := captainPickup(captain)
+		if err != nil {
+			return PickupDecision{}, err
+		}
+		if readiness, reported := pickup.Repositories[repositoryID]; !reported || readiness != nil {
+			continue
+		}
+		runtime, _, err := captainDispatchScope(captain)
+		if err != nil {
+			return PickupDecision{}, err
+		}
+		name := describePickupCaptain(captain.ID, runtime)
+		stale = append(stale, fmt.Sprintf("%s last reported repository %s ready but is stale (last heartbeat %s)",
+			name, repositoryID, captain.HeartbeatAt))
+		heartbeat = append(heartbeat, name)
+	}
+	if len(stale) > 0 {
+		sort.Strings(stale)
+		sort.Strings(heartbeat)
+		reason += "; " + strings.Join(stale, "; ")
+		trigger = "Heartbeat " + strings.Join(heartbeat, ", ") + " to refresh repository readiness; or " + trigger
+	}
+	return blockedPickup(code, reason, trigger), nil
+}
+
 func pickupDecision(row storage.QueueProjection, now time.Time, current pickupContext) (PickupDecision, error) {
 	state, err := readState([]byte(row.StateJSON))
 	if err != nil {
@@ -141,17 +182,19 @@ func pickupDecisionForState(row storage.QueueProjection, state State, now time.T
 	captains, unknown := []pickupCaptain{}, []string{}
 	for _, captain := range current.Captains {
 		if !captain.Initialized && len(captain.Repositories) == 0 {
-			unknown = append(unknown, captain.ID)
+			unknown = append(unknown, describePickupCaptain(captain.ID, captain.Runtime))
 		} else {
 			captains = append(captains, captain)
 		}
 	}
 	if len(captains) == 0 && len(unknown) > 0 {
-		return blockedPickup("uninitialized", "Captain pickup scope/readiness is uninitialized",
-			"An updated Captain heartbeat publishes the current charter and readiness"), nil
+		return blockedRepositoryPickup(row.RepositoryID, current, "uninitialized",
+			strings.Join(unknown, ", ")+": pickup scope/readiness is uninitialized",
+			"An updated Captain heartbeat publishes the current charter and readiness")
 	}
 	if len(captains) == 0 {
-		return blockedPickup("no_captain", "No live active Captain with pickup authority", "Start or heartbeat an authorized Captain"), nil
+		return blockedRepositoryPickup(row.RepositoryID, current, "no_captain",
+			"No live active Captain with pickup authority", "Start or heartbeat an authorized Captain")
 	}
 	scoped := []pickupCaptain{}
 	for _, captain := range captains {
@@ -160,13 +203,14 @@ func pickupDecisionForState(row storage.QueueProjection, state State, now time.T
 		}
 	}
 	if len(scoped) == 0 {
-		return blockedPickup("repository_blocked", "Registered repository "+row.RepositoryID+" has no checkout mapping on a live Captain runner",
-			"Use `python -m phalanx onboard` on an eligible runner, then heartbeat its readiness"), nil
+		return blockedRepositoryPickup(row.RepositoryID, current, "repository_blocked",
+			"Registered repository "+row.RepositoryID+" has no checkout mapping on a live Captain runner",
+			"Use `python -m phalanx onboard` on an eligible runner, then heartbeat its readiness")
 	}
 	reasons, unpaused, paused := []string{}, []string{}, []string{}
 	for _, captain := range scoped {
 		if reason := captain.Repositories[row.RepositoryID]; reason != nil {
-			reasons = append(reasons, *reason)
+			reasons = append(reasons, describePickupCaptain(captain.ID, captain.Runtime)+": "+*reason)
 		} else if pause := findPause(current.Capacity.PausedScopes, captain.Runtime, captain.Account, true); pause != nil {
 			paused = append(paused, describePause(*pause))
 		} else {
@@ -174,8 +218,8 @@ func pickupDecisionForState(row storage.QueueProjection, state State, now time.T
 		}
 	}
 	if len(unpaused) == 0 && len(paused) == 0 {
-		return blockedPickup("repository_blocked", strings.Join(uniqueStrings(reasons), "; "),
-			"Use `python -m phalanx onboard` to repair checkout placement, or resolve native trust in the runtime; then heartbeat readiness"), nil
+		return blockedRepositoryPickup(row.RepositoryID, current, "repository_blocked", strings.Join(uniqueStrings(reasons), "; "),
+			"Use `python -m phalanx onboard` to repair checkout placement, or resolve native trust in the runtime; then heartbeat readiness")
 	}
 	if len(unpaused) == 0 {
 		return blockedPickup("paused", strings.Join(uniqueStrings(paused), "; "),
