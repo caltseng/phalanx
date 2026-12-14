@@ -139,7 +139,7 @@ class ShiftArchiveTest(ShiftRepositoryFixture, ServerFixture, unittest.TestCase)
                              for call in api.call_args_list))
         return checked
 
-    def completed_nondefault_writer(self, *, later_integration=False):
+    def completed_nondefault_writer(self, *, squash=False, later_integration=False):
         checkout = Path(self.config["repositories"]["repo"]["checkout"])
         remote = "https://github.com/example/archive.git"
         local = git(checkout, "remote", "get-url", "origin")
@@ -175,7 +175,7 @@ class ShiftArchiveTest(ShiftRepositoryFixture, ServerFixture, unittest.TestCase)
             git(checkout, "add", "target-only.txt")
             git(checkout, "commit", "-qm", "Concurrent target change")
         base = git(checkout, "rev-parse", "HEAD")
-        if later_integration:
+        if squash or later_integration:
             git(checkout, "merge", "--squash", branch)
             git(checkout, "commit", "-qm", "Actual squash merge")
         else:
@@ -373,6 +373,34 @@ class ShiftArchiveTest(ShiftRepositoryFixture, ServerFixture, unittest.TestCase)
         self.assertFalse(checked["can_archive"], checked)
         self.assertIn("not pushed", checked["reason"])
         self.assertEqual(git(worktree, "rev-parse", "HEAD"), head)
+
+    def test_completed_squash_archive_accepts_deleted_branch_only_at_delivered_head(self):
+        item, worktree, head = self.completed_nondefault_writer(squash=True)
+        branch = git(worktree, "branch", "--show-current")
+        merge = git(worktree, "rev-parse", "origin/main")
+        self.assertNotEqual(head, merge)
+        git(worktree, "push", "-q", "origin", "--delete", branch)
+        git(worktree, "update-ref", "-d", f"refs/remotes/origin/{branch}")
+        self.assertIn(head, git(worktree, "rev-list", "HEAD", "--not", "origin/main"))
+        self.assert_completed_archive_checks_once(item)
+
+        notes = worktree / "notes.txt"
+        notes.write_text("Keep local notes\n", encoding="utf-8")
+        checked = self.check_archive(item)
+        self.assertFalse(checked["can_archive"], checked)
+        self.assertIn("local changes", checked["reason"])
+        notes.unlink()
+
+        git(worktree, "push", "-q", "--force", "origin", f"{merge}~1:main")
+        checked = self.check_archive(item)
+        self.assertFalse(checked["can_archive"], checked)
+        self.assertIn("not preserved on the registered origin target", checked["reason"])
+        git(worktree, "push", "-q", "origin", f"{merge}:main")
+
+        git(worktree, "commit", "--allow-empty", "-qm", "Unpushed identical tree")
+        checked = self.check_archive(item)
+        self.assertFalse(checked["can_archive"], checked)
+        self.assertIn("not pushed", checked["reason"])
 
     def test_ended_writer_is_discovered_after_item_closes_and_archived_by_creator(self):
         captain, item, _ = self.ended_writer()
