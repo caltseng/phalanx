@@ -61,6 +61,10 @@
     closedAt: minutesBeforeClose(90), itemCreatedAt: minutesBeforeClose(8260), itemActiveStartedAt: minutesBeforeClose(751),
     delivery: { ...success.delivery, mergedAt: minutesBeforeClose(92) }
   };
+  const combinedMerge = {
+    ...success, id: "combined", title: "Complete a long rollout",
+    itemCreatedAt: minutesBeforeClose(8114), itemActiveStartedAt: minutesBeforeClose(614)
+  };
   const historicalMerge = { ...success, id: "historical", itemCreatedAt: minutesBeforeClose(98),
     delivery: { ...success.delivery, mergedAt: null } };
   const inconsistentMerge = { ...success, id: "inconsistent",
@@ -162,7 +166,7 @@
       }
       return snapshot("closed:" + cursor, { items: cursor ? [] :
         [success, observed, ready, short, failure, draft, cancelled, report,
-          historicalMerge, inconsistentMerge, futureMerge, longMerge],
+          historicalMerge, inconsistentMerge, futureMerge, longMerge, combinedMerge],
       nextCursor: cursor ? null : "older-closed" });
     },
     async flags() {
@@ -234,6 +238,8 @@
     assert(timing("done").textContent === "Worked 1h 3m (Queued 9h)",
       "Worked uses first activation and actual merge; initial queue uses original enqueue");
     assert(timing("long").textContent === "Worked 10h (Queued 125h)", "Long durations show whole hours");
+    assert(timing("combined").textContent === "Worked 9h 59m (Queued 125h)",
+      "Worked retains minutes below ten hours alongside a long queue duration");
     for (const id of ["ready", "observed", "inconsistent", "future"]) {
       assert(timing(id).textContent === "Queued 9h",
         "Queue remains meaningful without a verified, chronologically valid merge: " + id);

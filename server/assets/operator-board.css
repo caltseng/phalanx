@@ -295,7 +295,7 @@ body { margin: 0; }
 @media (width > 760px) {
   .rows.closed {
     display: grid; column-gap: .75rem;
-    grid-template-columns: 1.6rem minmax(8rem, 3fr) minmax(4rem, .7fr) 8.5rem 10rem 3.6rem 15rem fit-content(13rem);
+    grid-template-columns: 1.6rem minmax(8rem, 3fr) minmax(4rem, .7fr) 8.5rem 10rem 3.6rem minmax(15rem, max-content) fit-content(13rem);
   }
   .closed > .row, .closed > .row > .line {
     display: grid; grid-column: 1 / -1; grid-template-columns: subgrid;
@@ -304,7 +304,7 @@ body { margin: 0; }
 }
 @media (760px < width <= 960px) {
   .rows.closed {
-    grid-template-columns: 1.6rem minmax(8rem, 3fr) minmax(4rem, .7fr) 8.5rem 6.5rem 3.6rem 14rem fit-content(5rem);
+    grid-template-columns: 1.6rem minmax(8rem, 3fr) minmax(4rem, .7fr) 8.5rem max-content 3.6rem max-content fit-content(5rem);
   }
   .rows.closed, .closed > .row > .line { column-gap: .5rem; }
   .closed .name > .title:not(:only-child) { min-width: 4.5rem; }

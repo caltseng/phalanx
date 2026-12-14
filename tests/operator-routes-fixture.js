@@ -57,6 +57,7 @@
   };
   const id = "a".repeat(32), execution = "b".repeat(32), previous = "c".repeat(32);
   const now = new Date().toISOString();
+  const minutesAgo = minutes => new Date(Date.parse(now) - minutes * 60000).toISOString();
   const nativeId = "12345678-1234-1234-1234-123456789abc";
   const writerUrl = "ghapp://sessions/" + nativeId;
   const captainUrl = "codex://threads/" + nativeId;
@@ -184,7 +185,12 @@
         const cursor = params.get("cursor");
         return snapshot({ items: params.get("q") === "no matches" && !cursor ? [] : params.get("kind") === "closed" ?
           (readingLayout ? [9, 12, 180, 2880].map((minutes, index) => ({ ...row,
-            id: String(index + 1).repeat(32), closed_at: new Date(Date.parse(now) - minutes * 60000).toISOString(),
+            id: String(index + 1).repeat(32), closed_at: minutesAgo(minutes),
+            ...(index === 0 ? {
+              stage: "delivery", outcome: "checked_in", output: { kind: "pr", url: "https://github.com/a/b/pull/42" },
+              item_created_at: minutesAgo(minutes + 8100), item_active_started_at: minutesAgo(minutes + 600),
+              delivery: { ...row.delivery, merged_at: minutesAgo(minutes + 1) }
+            } : {}),
             ...(index === 1 ? { target: "ready_for_check_in", outcome: "cancelled", status: "cancelled" } : {})
           })) : [row]) : [
           readingLayout ? waitingRow() : { ...row, status: "running", outcome: null, output: null,
@@ -766,6 +772,11 @@
     assert(history.querySelector('.reason[title="wanted: ready for check in"]') &&
       titles.length === 4 && titles.every(button => button.clientWidth >= 85),
     "Long shortfall leaves every History title visible at 800px");
+    const combined = history.querySelector(".worked-time")?.closest(".dur");
+    assert(combined?.textContent === "Worked 9h 59m (Queued 125h)" &&
+      combined.scrollWidth <= combined.clientWidth &&
+      combined.getBoundingClientRect().right <= history.getBoundingClientRect().right,
+    "Long combined timing is untruncated in History at 800px");
     readingLayout = false;
     frame.style.width = "100%";
 
