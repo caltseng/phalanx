@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 
-from . import quota as quota_source, shift
+from . import codex_threads, quota as quota_source, shift
 from .api_client import APIClient, quote_segment as _q
 from .charter import ShiftError, delegated_intake, load_charter, load_config
 from .json_utils import print_json
@@ -121,6 +121,11 @@ def configure_shift_parser(shift):
         action = actions.add_parser(name, parents=[shared], help=help_text)
         for option in ("--captain", "--item", "--execution", "--writer"):
             action.add_argument(option, required=True)
+    codex = actions.add_parser("codex-thread", parents=[shared],
+                               help="open or recover a launch's Codex thread at its worktree and confirm the writer")
+    codex.add_argument("--captain", required=True)
+    codex.add_argument("--launch", type=Path, required=True, help="the saved `shift launch` result JSON")
+    codex.add_argument("--timeout", type=float, default=120, help="seconds to wait for the app-server")
     writer = actions.choices["writer"]
     writer.add_argument("--session-id", help="the launched native session's ID (confirms the launch)")
     writer.add_argument("--session-url")
@@ -226,6 +231,20 @@ def _writer_command(api, args):
     return api(_writer_route(args), body=body, method="PATCH")
 
 
+def _codex_thread_command(api, config, args):
+    if config["runtime"] != "codex":
+        raise ShiftError("codex-thread needs a shift config whose runtime is codex")
+    launch = json.loads(args.launch.read_text(encoding="utf-8-sig"))
+    if not isinstance(launch, dict) or not isinstance(launch.get("writer"), dict):
+        raise ShiftError("The launch file must hold one `shift launch` result")
+    command = config.get("codex_app_server")
+    thread = codex_threads.open_worker_thread(launch, command=command, timeout=args.timeout)
+    route = (f"/v1/items/{_q(launch['item_id'])}/executions/{_q(launch['execution_id'])}/writer")
+    confirmed = api(route, method="PATCH", body={
+        "captain_id": args.captain, "writer_id": launch["writer"]["id"], "session_id": thread["session_id"]})
+    return {"thread": thread, "writer": confirmed.get("writer", confirmed)}
+
+
 def run_shift(args):
     if args.shift_command == "launch" and args.fill and args.replaces:
         raise ShiftError("--fill cannot replace writers; recover each existing writer explicitly")
@@ -280,6 +299,7 @@ def run_shift(args):
             "usage": lambda: _usage_command(api, args),
             "quota": lambda: _quota_command(api, config, args),
             "writer": lambda: _writer_command(api, args),
+            "codex-thread": lambda: _codex_thread_command(api, config, args),
             "withdraw": lambda: _withdraw_command(api, args),
         }
         result = handlers[args.shift_command]()

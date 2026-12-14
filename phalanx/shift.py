@@ -121,7 +121,8 @@ def _mapping_block(config, repository, mapping):
         return f"Repository {repository} mapping needs checkout and base_branch; use `python -m phalanx onboard`"
     if not Path(mapping["checkout"]).is_dir():
         return f"Repository {repository} checkout {mapping['checkout']} is missing; use `python -m phalanx onboard`"
-    if not config.get("session_workspace"):
+    # Codex workers open by worktree path through its app-server, so they need no shared project.
+    if not config.get("session_workspace") and config.get("runtime") != "codex":
         return "Native session_workspace is not configured on this runner"
     return None
 
