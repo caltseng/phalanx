@@ -74,7 +74,7 @@ func (h *Handler) serveHTTP(w http.ResponseWriter, r *http.Request, match routeM
 		}
 	}
 	if h.admit(w) {
-		route.serve(h, w, r, q)
+		route.serve(h, h.captainActivityResponse(w, r, q), r, q)
 	}
 }
 

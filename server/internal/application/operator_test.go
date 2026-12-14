@@ -312,6 +312,7 @@ func TestOperatorValidatorIgnoresTickingAgesButKeepsDeadlinesAndOpaquePickup(t *
 		UPDATE executions SET ready_since=? WHERE id='execution'`, now.Add(time.Second).UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
+
 	condition := ConditionalRead{Path: "/v1/operator/executions"}
 	tags := []string{}
 	if err := app.Store.Read(context.Background(), func(tx storage.Tx) error {
@@ -349,5 +350,59 @@ func TestOperatorValidatorIgnoresTickingAgesButKeepsDeadlinesAndOpaquePickup(t *
 		return err
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestOperatorPickupRefreshesWhenEndingCaptainBecomesStale(t *testing.T) {
+	app, db := writerStore(t, 2, 1)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	heartbeat := timestamp(now)
+	if _, err := db.Exec(`INSERT INTO operator_change VALUES ('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
+			UPDATE work_items SET request_json='{"goal":"Test stale pickup"}' WHERE id='up';
+			UPDATE captains SET state='ending', ending_at=?, heartbeat_at=?,
+			pickup_json='{"repositories":{"fixture":null},"runtime":"runtime-a"}' WHERE id='captain'`, heartbeat, heartbeat); err != nil {
+		t.Fatal(err)
+	}
+	app.Clock = func() time.Time { return now }
+	ctx := context.Background()
+	request := contract.OperatorQuery{Kind: "open", Limit: 10}
+	condition := ConditionalRead{Path: "/v1/operator/executions"}
+	read := func() OperatorResponse {
+		t.Helper()
+		result, err := app.OperatorList(ctx, request, condition)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	pickup := func(response OperatorResponse) PickupDecision {
+		t.Helper()
+		for _, row := range response.Body.(map[string]any)["items"].([]OperatorSummary) {
+			if row.ID == "execution" && row.Pickup != nil {
+				return *row.Pickup
+			}
+		}
+		t.Fatal("missing queued execution pickup", response)
+		return PickupDecision{}
+	}
+	initial := read()
+	before := pickup(initial)
+	if before.Code != "no_captain" || before.Reason == nil || strings.Contains(*before.Reason, heartbeat) {
+		t.Fatal("live ending Captain was reported stale or eligible", before)
+	}
+	condition.IfNoneMatch = initial.ETag
+	if !read().NotModified {
+		t.Fatal("unchanged pickup did not return a conditional hit")
+	}
+	now = now.Add(min(captainHeartbeatTimeout, captainHandoffGrace))
+	refreshed := read()
+	if refreshed.NotModified || refreshed.ETag == initial.ETag {
+		t.Fatal("stale pickup was hidden by the old validator", refreshed)
+	}
+	after := pickup(refreshed)
+	if after.Eligible || after.Code != "no_captain" || after.Reason == nil ||
+		!strings.Contains(*after.Reason, "Captain captain (runtime-a)") || !strings.Contains(*after.Reason, heartbeat) ||
+		!strings.Contains(after.Trigger, "Complete the handoff from Captain captain (runtime-a) and heartbeat its active successor") {
+		t.Fatal("stale ending Captain did not explain how to restore pickup", after)
 	}
 }

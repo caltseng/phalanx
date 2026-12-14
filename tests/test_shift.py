@@ -1,6 +1,7 @@
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 import hashlib
+import io
 import json
 from pathlib import Path
 import re
@@ -40,6 +41,16 @@ class ShiftConfigTest(unittest.TestCase):
         del mapping["checks_environment"]
         path.write_text(json.dumps(self.config), encoding="utf-8")
         self.assertEqual(load_config(path), self.config)
+
+    def test_unconfirmed_liveness_warns_without_retrying_the_successful_operation(self):
+        client = APIClient(self.config["base_url"], "runner", captain_id="captain")
+        response = io.StringIO('{"outcome":"succeeded"}')
+        response.headers = {"X-Phalanx-Liveness": "unconfirmed"}
+        with mock.patch.object(client.opener, "open", return_value=response) as send:
+            with self.assertLogs("phalanx.api_client", level="WARNING") as logs:
+                self.assertEqual(client.call("/v1/items", body={"goal": "Example"}), {"outcome": "succeeded"})
+        send.assert_called_once()
+        self.assertIn("Captain liveness refresh was not confirmed", logs.output[0])
 
     def test_pr_footer_url_defaults_to_the_project_and_follows_the_shift_config(self):
         item = {"id": "item", "repository_id": "repo", "target": "checked_in", "goal": "Footer",
@@ -406,6 +417,24 @@ class StatusObservationTest(unittest.TestCase):
 
 
 class ShiftTest(ShiftFixture, unittest.TestCase):
+    def test_scoped_status_recovers_pickup_without_an_explicit_heartbeat(self):
+        captain = shift.start(self.api, self.charter, "busy-chat", config=self.config)["captain"]["id"]
+        peer = shift.start(self.api, self.charter, "peer-chat", config=self.config)["captain"]["id"]
+        queued = self.item()
+        stale = "2000-01-01T00:00:00+00:00"
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE captains SET heartbeat_at=? WHERE id IN (?,?)", (stale, captain, peer))
+
+        observation = self.shift_cli("status", "--captain", peer)
+        self.assertEqual(observation.returncode, 0, observation.stderr)
+        self.assertEqual(json.loads(observation.stdout)["captain"]["heartbeat_at"], stale)
+        result = self.shift_cli("status", "--as-captain", captain)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        status = json.loads(result.stdout)
+        self.assertTrue(status["captain"]["live"])
+        self.assertIn(queued["id"], status["pickup_candidates"])
+        self.assertEqual(self.api(f"/v1/captains/{peer}")["heartbeat_at"], stale)
+
     def test_configured_heartbeat_reports_native_runtime_and_short_hostname(self):
         captain = shift.start(self.api, self.charter, "local-chat", config=self.config)["captain"]
         self.assertNotIn("machine_name", captain)

@@ -29,6 +29,7 @@ type Tx interface {
 	AllCaptains() ([]Captain, error)
 	InsertCaptain(id, reference, revision, pickup, now string, parentID *string) error
 	CaptainPickup(id, pickup string) error
+	RefreshCaptainHeartbeat(id, previous, now string) error
 	CaptainHeartbeat(id, revision, state, focus, sessions, now string, wake int64, handoff, ending *string, compaction *int64) error
 	CaptainReinforcement(id string, interval int64) error
 	CaptainHasOpenWriters(id string) (bool, error)
