@@ -55,6 +55,10 @@ def load_config(path, *, home=None):
             isinstance(config["pr_footer_url"], str)
             and re.fullmatch(r"https?://[^\s()<>\[\]`]+", config["pr_footer_url"])):
         raise ShiftError("Shift config pr_footer_url must be an http(s) URL without spaces or Markdown delimiters")
+    if "codex_app_server" in config and not (
+            isinstance(config["codex_app_server"], list) and config["codex_app_server"]
+            and all(isinstance(part, str) and part for part in config["codex_app_server"])):
+        raise ShiftError("Shift config codex_app_server must be a non-empty argv list of strings")
     return config
 
 

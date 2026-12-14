@@ -138,6 +138,8 @@ native Captain is lost or degraded warrants safety recovery.
      nonce are unchanged. Use the returned `session_name`, autonomous mode, `kickoff` verbatim
      and `session_workspace` (the shared worktrees-folder workspace, not a per-worktree one).
      A null workspace needs owner configuration; path trust may differ from project trust.
+     A runtime that opens sessions by worktree path instead uses its documented launcher, which
+     performs the same nonce recovery and confirmation ([path-based launch](../../docs/codex-launch.md)).
    - If inspection is inconclusive, a create outcome is uncertain or the replay credential is
      missing, keep the intent and record the precise blocker; never create a competing session.
      Only the owning Captain recovers an unconfirmed intent until it ends, goes stale or runs
