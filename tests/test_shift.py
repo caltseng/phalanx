@@ -406,6 +406,19 @@ class StatusObservationTest(unittest.TestCase):
 
 
 class ShiftTest(ShiftFixture, unittest.TestCase):
+    def test_scoped_status_recovers_pickup_without_an_explicit_heartbeat(self):
+        captain = shift.start(self.api, self.charter, "busy-chat", config=self.config)["captain"]["id"]
+        queued = self.item()
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE captains SET heartbeat_at=? WHERE id=?", ("2000-01-01T00:00:00+00:00", captain))
+        self.assertNotIn(queued["id"], shift.status(self.api, self.charter, captain)["pickup_candidates"])
+
+        result = self.shift_cli("status", "--captain", captain)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        status = json.loads(result.stdout)
+        self.assertTrue(status["captain"]["live"])
+        self.assertIn(queued["id"], status["pickup_candidates"])
+
     def test_configured_heartbeat_reports_native_runtime_and_short_hostname(self):
         captain = shift.start(self.api, self.charter, "local-chat", config=self.config)["captain"]
         self.assertNotIn("machine_name", captain)

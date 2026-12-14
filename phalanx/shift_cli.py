@@ -11,6 +11,7 @@ from .api_client import APIClient, quote_segment as _q
 from .charter import ShiftError, delegated_intake, load_charter, load_config
 from .json_utils import print_json
 from .muster import direct_config
+from .session_links import session_reference
 from .shift_archive import archive_check, archive_result
 from .worktree_inventory import inventory
 
@@ -282,14 +283,19 @@ def run_shift(args):
             raise ShiftError("Delegated intake needs configured runner and owner credentials; never borrow a writer token")
         result = delegated_intake(
             APIClient(config["base_url"], runner_token).call,
-            APIClient(config["base_url"], owner_token).call, config, charter,
+            APIClient(config["base_url"], owner_token, captain_id=args.captain).call, config, charter,
             args.captain, args.source_session, args.request_id,
             json.loads(args.file.read_text(encoding="utf-8-sig")), existing_item=args.existing_item)
     else:
         token = os.environ.get("PHALANX_RUNNER_TOKEN")
         if not token:
             raise ShiftError("Set PHALANX_RUNNER_TOKEN for Captain commands")
-        api = APIClient(config["base_url"], token).call
+        # Explicit heartbeat workflows retain their existing timing and wake semantics.
+        captain_id = (None if args.shift_command in {"heartbeat", "wake", "handoff"}
+                      else getattr(args, "captain", None))
+        captain_session = (session_reference(args.by, config["runtime"])
+                           if args.shift_command in {"archive-check", "archive-result"} else None)
+        api = APIClient(config["base_url"], token, captain_id=captain_id, captain_session=captain_session).call
         handlers = {
             "wake": lambda: shift.wake(api, charter, args.captain, config=config),
             "ack-reinforcement": lambda: api(f"/v1/captains/{_q(args.captain)}/reinforcement",

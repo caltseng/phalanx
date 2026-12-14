@@ -110,6 +110,16 @@ func (tx *Tx) CaptainPickup(id, pickup string) error {
 	return err
 }
 
+func (tx *Tx) RefreshCaptainHeartbeat(id, previous, now string) error {
+	if _, err := tx.conn.ExecContext(tx.ctx, "UPDATE captains SET heartbeat_at=? WHERE id=?", now, id); err != nil {
+		return err
+	}
+	// Preserve the wake declaration bound to this heartbeat without adding another receipt.
+	_, err := tx.conn.ExecContext(tx.ctx, "UPDATE request_receipts SET idempotency_key=? WHERE scope=? AND idempotency_key=?",
+		storage.CaptainWakeKey(id, now), storage.CaptainWakeScope, storage.CaptainWakeKey(id, previous))
+	return err
+}
+
 func (tx *Tx) CaptainHeartbeat(id, revision, state, focus, sessions, now string, wake int64, handoff, ending *string, compaction *int64) error {
 	_, err := tx.conn.ExecContext(tx.ctx, `UPDATE captains SET charter_revision=?,wake_count=?,state=?,focus_json=?,sessions_json=?,
 		handoff_note=?,heartbeat_at=?,ending_at=?,compaction_count=? WHERE id=?`,

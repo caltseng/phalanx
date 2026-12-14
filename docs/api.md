@@ -26,6 +26,15 @@ themselves. A route test fails if any other route is missing from the spec.
 | Viewer | Google session for an email in `PHALANX_GOOGLE_VIEWER_EMAILS` | Board reads only; other routes return 403 `Read-only viewer access` |
 | Intake | Google access token ([ChatGPT dispatch](chatgpt-dispatch.md)) | Repositories, item create/read, owner inbox and replies only |
 
+Successful requests made by a Captain with an owner or runner bearer refresh only that
+Captain's `heartbeat_at`, retaining the declared wake and the existing stale window. Shift
+clients identify the acting Captain with `X-Phalanx-Captain-ID` or, for archive calls, with
+`X-Phalanx-Captain-Session` (the registered native session reference). Captain actions and
+writer registration, updates and withdrawals use their validated `captain_id` instead.
+These fields attribute activity; they do not grant authorization. Unattributed calls and
+ended or removed registrations do not refresh liveness. If the activity write fails, the
+original response is preserved and carries `X-Phalanx-Liveness: unconfirmed`.
+
 Board reads (`/v1/operator/*`, `/v1/flags`, `/v1/captains`, dispatch settings and stored
 reports) accept every authenticated role. With `PHALANX_LOCAL_BOARD=1`, direct loopback
 requests with a local Host can also read them without a token. The `/operator/api/*`

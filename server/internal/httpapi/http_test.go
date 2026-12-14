@@ -3,11 +3,13 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -19,6 +21,107 @@ import (
 	"github.com/caltseng/phalanx/server/internal/storage"
 	"github.com/caltseng/phalanx/server/internal/testdb"
 )
+
+func TestCaptainActivityKeepsOnlyTheActingCaptainLive(t *testing.T) {
+	app := fixtureApp(t)
+	handler := &Handler{App: app, Owner: "owner", Runner: "runner"}
+	ctx := context.Background()
+	start := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	now := start
+	app.Clock = func() time.Time { return now }
+	request := func(method, path, body, token, id, session string, status int) string {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-Phalanx-Captain-ID", id)
+		req.Header.Set("X-Phalanx-Captain-Session", session)
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != status || res.Header().Get("X-Phalanx-Liveness") != "" {
+			t.Fatalf("%s %s: %d %s", method, path, res.Code, res.Body)
+		}
+		return res.Body.String()
+	}
+	for _, id := range []string{"captain", "peer"} {
+		if err := app.Store.Write(ctx, func(tx storage.Tx) error {
+			return tx.InsertCaptain(id, "native-"+id, "charter", `{"repositories":{}}`, "2026-12-14T12:00:00.000000+00:00", nil)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	captainPath := "/v1/captains/captain"
+	heartbeat := `{"charter_revision":"charter","state":"active","wake_count":2,"compaction_count":3,` +
+		`"next_wake_seconds":1800,"focus":["focus-item"],"sessions":[{"id":"native-child","name":"child"}]}`
+	request("PUT", captainPath, heartbeat, "runner", "peer", "", 200)
+	read := func(id string) storage.Captain {
+		t.Helper()
+		var row storage.Captain
+		if err := app.Store.Read(ctx, func(tx storage.Tx) error {
+			var err error
+			row, err = tx.Captain(id)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	initial, peer := read("captain"), read("peer")
+	itemJSON := request("POST", "/v1/items", `{"repository_id":"fixture","goal":"Test attribution"}`, "owner", "", "", 201)
+	var item struct{ ID string }
+	if err := json.Unmarshal([]byte(itemJSON), &item); err != nil || item.ID == "" {
+		t.Fatalf("intake: %s (%v)", itemJSON, err)
+	}
+
+	for _, call := range []struct {
+		minutes                                time.Duration
+		method, path, body, token, id, session string
+		status                                 int
+	}{
+		{10, "GET", "/v1/dispatch/settings", "", "runner", "captain", "", 200},
+		{20, "POST", "/v1/items/" + item.ID + "/captain-actions",
+			`{"captain_id":"captain","action":"coordinated","reason":"Kept working"}`, "runner", "peer", "", 201},
+		{30, "GET", "/v1/session-archives?session_id=archive-target", "", "runner", "", "native-captain", 200},
+		{40, "PUT", "/v1/session-archives",
+			`{"session_id":"archive-target","reported_by":"native-captain","outcome":"refused","reason":"Not owned"}`, "runner", "", "native-captain", 200},
+		{50, "POST", "/v1/items", `{"repository_id":"fixture","goal":"Captain intake"}`, "owner", "captain", "", 201},
+	} {
+		now = start.Add(call.minutes * time.Minute)
+		request(call.method, call.path, call.body, call.token, call.id, call.session, call.status)
+		got := read("captain")
+		if at, err := time.Parse(time.RFC3339Nano, got.HeartbeatAt); err != nil || !at.Equal(now) {
+			t.Fatalf("%s %s: heartbeat = %q, want %s", call.method, call.path, got.HeartbeatAt, now)
+		}
+		got.HeartbeatAt = initial.HeartbeatAt
+		if !reflect.DeepEqual(got, initial) || !reflect.DeepEqual(read("peer"), peer) {
+			t.Fatal("activity changed state other than the acting Captain's timestamp")
+		}
+	}
+	// At 35 minutes after activity, the preserved 30-minute wake plus grace
+	// still applies; even without the peer, an ordinary heartbeat would be stale.
+	now = start.Add(85 * time.Minute)
+	current := request("GET", "/v1/captains/current", "", "runner", "", "", 200)
+	var state struct{ Captain *struct{ ID string } }
+	if err := json.Unmarshal([]byte(current), &state); err != nil || state.Captain == nil || state.Captain.ID != "captain" {
+		t.Fatalf("current Captain = %s (%v)", current, err)
+	}
+	active := read("captain")
+	request("GET", captainPath, "", "runner", "", "", 200)
+	request("GET", captainPath, "", "bad-token", "captain", "", 401)
+	request("POST", "/v1/items", `{"repository_id":"fixture","goal":"Refused intake"}`, "runner", "captain", "", 403)
+	request("POST", "/v1/items", `{}`, "owner", "captain", "", 422)
+	if !reflect.DeepEqual(read("captain"), active) {
+		t.Fatal("unattributed and unsuccessful requests must not refresh liveness")
+	}
+
+	request("PUT", captainPath, `{"charter_revision":"charter","state":"ended","wake_count":2}`, "runner", "", "", 200)
+	ended := read("captain")
+	now = now.Add(time.Minute)
+	request("GET", captainPath, "", "runner", "captain", "", 200)
+	request("GET", "/v1/session-archives?session_id=archive-target", "", "runner", "", "native-captain", 200)
+	if ended.State != "ended" || !reflect.DeepEqual(read("captain"), ended) {
+		t.Fatal("successful activity changed an ended Captain")
+	}
+}
 
 func TestIntakeWritesReceiptBytesOnFirstResponseAndReplay(t *testing.T) {
 	app := fixtureApp(t)
