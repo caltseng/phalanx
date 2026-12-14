@@ -15,17 +15,26 @@ Writers never install dependencies themselves.
 
 ## Prepared checks refresh
 
-On `phx shift wake`, the Captain refreshes environments mapped to the documented
+The Captain refreshes one environment per wake (or the focused heartbeat after
+filling capacity), deferring maintenance when there are writers to launch. This
+applies to environments mapped to the documented
 [`& "<absolute path to checks.ps1>"` shim](direct-path.md#prepared-checks-environments)
 for registered repositories with a ready checkout and an existing `lock.sha256`.
 Give each repository a separate environment outside its checkout and writer worktrees.
 Other checks prefixes and worktree-local installs are unchanged.
 
 The wake fetches the configured base branch from the registered origin and compares its
-root `package-lock.json` (UTF-8 without BOM, LF-normalized) to `lock.sha256`. No lockfile
-means no npm refresh. For a new hash it stages `npm ci --ignore-scripts` from the exact base
-manifest and lockfile, then installs browsers if Playwright is present. It publishes only
-after provisioning succeeds, never replacing files under a running managed check. A
-failed refresh leaves one non-gating flag for the Captain, retries on the next wake, and
-clears the flag on recovery. Writers continue and rely on repository CI when their
-worktree's lockfile cannot use the prepared environment.
+root `package-lock.json` (UTF-8 without BOM, LF-normalized) to the prepared stamps. No
+lockfile means no npm refresh. For a new hash, it stages `npm ci --ignore-scripts` from
+the exact base manifest and lockfile and publishes `managed-npm/lock.sha256` with the
+installed dependencies. The original stamp and dependencies are left alone so already
+running checks and older shims are safe.
+
+Automatic refresh reuses the already provisioned `ms-playwright` browser cache only
+when the browser manifest still matches; it never runs newly downloaded install code
+as the Captain. If lifecycle scripts or a different browser set are needed, the
+Captain repairs the original environment with approved tooling. For initial setup,
+use an empty `lock.sha256` to enable script-free refresh, or prepare the dependencies
+and Playwright browsers with approved tooling and stamp the base lockfile hash.
+A failed refresh leaves one non-gating Captain flag, retries on later wakes, and clears
+the flag on recovery. Writers use repository CI when no prepared stamp matches.

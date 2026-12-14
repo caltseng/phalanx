@@ -26,7 +26,7 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         origin.mkdir()
         git(origin, "init", "-q", "-b", "main")
         (origin / "package.json").write_text('{"name":"web"}\n', encoding="utf-8")
-        (origin / "package-lock.json").write_text('{"lockfileVersion":3}\n', encoding="utf-8")
+        (origin / "package-lock.json").write_text('{"lockfileVersion":3,"packages":{}}\n', encoding="utf-8")
         git(origin, "add", "package.json", "package-lock.json")
         git(origin, "commit", "-m", "Initial web")
         checkout = root / "web-checkout"
@@ -35,8 +35,12 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         environment.mkdir()
         (environment / "node_modules").mkdir()
         (environment / "node_modules" / "old").touch()
+        playwright = environment / "node_modules" / "playwright-core"
+        playwright.mkdir()
+        (playwright / "browsers.json").write_text('{"browsers":[]}\n', encoding="utf-8")
+        (environment / "ms-playwright").mkdir()
         (environment / "lock.sha256").write_text(
-            hashlib.sha256(b'{"lockfileVersion":3}\n').hexdigest() + "\n", encoding="ascii")
+            hashlib.sha256(b'{"lockfileVersion":3,"packages":{}}\n').hexdigest() + "\n", encoding="ascii")
         self.assertEqual(self.request("/v1/repositories", OWNER, {
             "id": "web", "remote": origin.as_uri()})[0], 200)
         self.config["repositories"]["web"] = {
@@ -49,64 +53,68 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         origin, checkout, environment = self._prepared_web()
         captain = shift.start(self.api, self.charter, "checks-refresh", config=self.config)["captain"]["id"]
         (checkout / "package-lock.json").write_text("dirty", encoding="utf-8")
-        lockfile = b'\xef\xbb\xbf{"lockfileVersion":3,"name":"web"}\r\n'
+        lockfile = b'\xef\xbb\xbf{"lockfileVersion":3,"name":"web","packages":{}}\r\n'
         (origin / "package-lock.json").write_bytes(lockfile)
         git(origin, "-c", "core.autocrlf=false", "add", "package-lock.json")
         git(origin, "commit", "-m", "Change base lockfile")
 
-        def install(staging):
+        def install(staging, *, timeout):
             self.assertEqual((staging / "package.json").read_text(encoding="utf-8"), '{"name":"web"}\n')
             self.assertEqual((staging / "package-lock.json").read_bytes(), lockfile)
-            playwright = staging / "node_modules" / "playwright"
+            playwright = staging / "node_modules" / "playwright-core"
             playwright.mkdir(parents=True)
-            (playwright / "cli.js").touch()
+            (playwright / "browsers.json").write_bytes(
+                (environment / "node_modules" / "playwright-core" / "browsers.json").read_bytes())
 
-        with (mock.patch("phalanx.prepared_checks.install_npm", side_effect=install) as npm,
-              mock.patch("phalanx.prepared_checks.shutil.which", return_value="node-test"),
-              mock.patch("phalanx.prepared_checks._install", return_value=SimpleNamespace(returncode=0)) as run):
+        with mock.patch("phalanx.prepared_checks.install_npm", side_effect=install) as npm:
             for _ in range(2):
                 result = shift.wake(self.api, self.charter, captain, config=self.config)
                 self.assertFalse(any(flag["kind"].startswith("checks_refresh_failed_")
                                      for flag in result["status"]["flags"]))
         npm.assert_called_once()
-        run.assert_called_once()
-        self.assertEqual(run.call_args.args[0][-1], "install")
-        self.assertEqual(run.call_args.args[2]["PLAYWRIGHT_BROWSERS_PATH"],
-                         str(run.call_args.args[1] / "ms-playwright"))
-        digest = hashlib.sha256(b'{"lockfileVersion":3,"name":"web"}\n').hexdigest()
-        self.assertEqual((environment / "lock.sha256").read_text(encoding="ascii").strip(), digest)
-        self.assertTrue((environment / "node_modules" / "playwright" / "cli.js").is_file())
-        self.assertFalse((environment / "node_modules" / "old").exists())
+        digest = hashlib.sha256(b'{"lockfileVersion":3,"name":"web","packages":{}}\n').hexdigest()
+        managed = environment / "managed-npm"
+        self.assertEqual((managed / "lock.sha256").read_text(encoding="ascii").strip(), digest)
+        self.assertTrue((managed / "node_modules" / "playwright-core" / "browsers.json").is_file())
+        self.assertTrue((environment / "node_modules" / "old").exists())
+        self.assertNotEqual((environment / "lock.sha256").read_text(encoding="ascii").strip(), digest)
         self.assertEqual((checkout / "package-lock.json").read_text(encoding="utf-8"), "dirty")
 
     def test_refresh_failure_is_one_non_gating_flag_and_clears_after_recovery(self):
         origin, _, environment = self._prepared_web()
         before = (environment / "lock.sha256").read_bytes()
         captain = shift.start(self.api, self.charter, "checks-retry", config=self.config)["captain"]["id"]
-        item = self.item("web")
-        (origin / "package-lock.json").write_text('{"lockfileVersion":3,"name":"next"}\n', encoding="utf-8")
+        lockfile = origin / "package-lock.json"
+        lockfile.write_text('{"lockfileVersion":3,"packages":{"node_modules/native":{"hasInstallScript":true}}}\n',
+                            encoding="utf-8")
         git(origin, "commit", "-am", "Change lockfile")
         api = mock.Mock(wraps=self.api)
-        with mock.patch("phalanx.prepared_checks._install_browsers",
-                        side_effect=shift.ShiftError("Playwright browser installation failed")), \
-             mock.patch("phalanx.prepared_checks.install_npm"):
+        with mock.patch("phalanx.prepared_checks.install_npm") as npm:
             for _ in range(2):
                 wake = shift.wake(api, self.charter, captain, config=self.config)
                 flags = [flag for flag in wake["status"]["flags"] if flag["kind"].startswith("checks_refresh_failed_")]
                 self.assertEqual(len(flags), 1)
-                self.assertIn("web: prepared checks refresh failed: Playwright", flags[0]["reason"])
-                self.assertIn("next wake retries", flags[0]["recovery"])
+                self.assertIn("base lockfile requires lifecycle scripts", flags[0]["reason"])
+                self.assertIn("later wake retries", flags[0]["recovery"])
                 self.assertFalse(flags[0]["notify_owner"])
-                self.assertIn(item["id"], wake["status"]["pickup_candidates"])
+            npm.assert_not_called()
         self.assertEqual((environment / "lock.sha256").read_bytes(), before)
         self.assertTrue((environment / "node_modules" / "old").is_file())
         self.assertEqual(sum(call.args == ("/v1/flags",) and call.kwargs.get("method") == "PUT"
                              for call in api.call_args_list), 1)
-        with mock.patch("phalanx.prepared_checks.install_npm"):
+        lockfile.write_text('{"lockfileVersion":3,"name":"next","packages":{}}\n', encoding="utf-8")
+        git(origin, "commit", "-am", "Remove lifecycle-dependent package")
+        item = self.item("web")
+        with mock.patch("phalanx.prepared_checks.install_npm") as npm:
+            pickup = shift.wake(api, self.charter, captain, config=self.config)
+            self.assertIn(item["id"], pickup["status"]["pickup_candidates"])
+            npm.assert_not_called()
+            shift.launch(api, self.config, self.charter, captain, item["id"])
             recovered = shift.wake(api, self.charter, captain, config=self.config)
+            npm.assert_called_once()
         self.assertFalse(any(flag["kind"].startswith("checks_refresh_failed_")
                              for flag in recovered["status"]["flags"]))
-        self.assertNotEqual((environment / "lock.sha256").read_bytes(), before)
+        self.assertNotEqual((environment / "managed-npm" / "lock.sha256").read_bytes(), before)
 
     def test_wake_returns_post_scout_status_without_staging_or_a_second_heartbeat(self):
         self.assertEqual(self.request("/v1/repositories", OWNER, {

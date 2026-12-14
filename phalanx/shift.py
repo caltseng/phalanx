@@ -194,7 +194,12 @@ def heartbeat(api, charter, captain_id, *, wake=False, state=None, focus=None, s
     captain = api(f"/v1/captains/{_q(captain_id)}", body=body, method="PUT")
     result = {"captain": captain, "charter": charter, "shift": shift_bounds(captain, charter)}
     if include_launch:
-        result.update(_launch_obligation(status(api, charter, captain_id, captain=captain), captain_id))
+        observed = status(api, charter, captain_id, captain=captain)
+        result.update(_launch_obligation(observed, captain_id))
+        if config is not None and focus is not None and not result["launch_deficit"]:
+            flags = refresh_prepared_checks(api, config, captain, observed["flags"])
+            if flags is not observed["flags"]:
+                result["flags"] = flags
     return result
 
 
@@ -650,7 +655,6 @@ def wake(api, charter, captain_id, *, config):
     if refresh_work:
         open_work = _open_executions(api)
         flags = api("/v1/flags")["flags"]
-    flags = refresh_prepared_checks(api, config, latest_captain, flags)
     # Successful scout writes return the same status view, plus claim-only metadata.
     if "observation_error" in scout_status:
         scout_status = None
@@ -658,6 +662,8 @@ def wake(api, charter, captain_id, *, config):
         scout_status = {key: value for key, value in scout_status.items() if key not in ("claim", "blocked_reason")}
     observed = status(api, charter, captain_id, captain=latest_captain, open_work=open_work, flags=flags,
                       issue_scout=scout_status)
+    if not observed["launch_deficit"]:
+        observed["flags"] = refresh_prepared_checks(api, config, latest_captain, flags)
     result["status"] = observed
     result["status_reuses_scheduling_observation"] = not refresh_work
     result.update({key: observed[key] for key in ("launch_deficit", "required_fill_action")})
