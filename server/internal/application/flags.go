@@ -350,6 +350,9 @@ func sessionFlags(tx storage.Tx, rows []storage.FlagWriter, now time.Time, curre
 				if session.Availability == nil {
 					session.Availability = known.Availability
 				}
+				if session.Aliases == nil {
+					session.Aliases = known.Aliases
+				}
 			}
 			reported[session.ID] = reportedSession{session, captain.ID}
 		}
@@ -362,8 +365,40 @@ func sessionFlags(tx storage.Tx, rows []storage.FlagWriter, now time.Time, curre
 		return nil, err
 	}
 	registered, successors := map[string]bool{}, map[string]bool{}
+	scopes := map[string]map[string]bool{}
 	for _, reference := range references {
-		registered[sessionIdentity(reference)] = true
+		key := recordedSessionKey(reference, "")
+		registered[key.id] = true
+		if scopes[key.id] == nil {
+			scopes[key.id] = map[string]bool{}
+		}
+		scopes[key.id][key.runtime] = true
+	}
+	// An identity claimed by more than one reported session is ambiguous and proves nothing.
+	claims := map[string]map[string]bool{}
+	for _, session := range reported {
+		for _, name := range append([]string{session.ID}, session.Aliases...) {
+			id := sessionIdentity(name)
+			if claims[id] == nil {
+				claims[id] = map[string]bool{}
+			}
+			claims[id][session.ID] = true
+		}
+	}
+	aliasRegistered := func(session reportedSession) bool {
+		runtime := textValue(session.Runtime)
+		for _, alias := range session.Aliases {
+			key := recordedSessionKey(alias, "")
+			if key.runtime != "" && key.runtime != runtime || len(claims[key.id]) != 1 {
+				continue
+			}
+			for scope := range scopes[key.id] {
+				if scope == "" || scope == runtime {
+					return true
+				}
+			}
+		}
+		return false
 	}
 	for _, captain := range current.AllCaptains {
 		if captain.State == "ending" {
@@ -396,7 +431,7 @@ func sessionFlags(tx storage.Tx, rows []storage.FlagWriter, now time.Time, curre
 		if name == "" {
 			return nil, fmt.Errorf("Stored native session has no name")
 		}
-		if archived[id] || registered[id] || successors[name] {
+		if archived[id] || registered[id] || successors[name] || aliasRegistered(session) {
 			continue
 		}
 		nonce := textValue(session.WriterNonce)

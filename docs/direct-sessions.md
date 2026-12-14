@@ -139,7 +139,7 @@ clears. Owner-needed flags notify; informational flags do not block work.
 | `pickup_blocked` | Unassigned work waiting 30 minutes on scope/authority or checkout/trust; notify with the shared pickup reason/recovery, not a Captain-failure signal. |
 | `launch_unconfirmed` | Unconfirmed for ten minutes; recover the same reservation by full nonce as above. |
 | `duplicate_writer` | Two sessions carry one item's ID/nonce; stop the unregistered one. |
-| `orphan_session` | Unregistered session or blocked/refused archival; creator preserves work, records outcome and escalates refusals once. |
+| `orphan_session` | Unregistered session or blocked/refused archival; creator preserves work, records outcome and escalates refusals once. A reported runtime-verified alias that uniquely matches a registration in the same provider scope counts as registered. |
 | `no_progress`, `worker_overdue` | No progress/stage advance for two hours while busy, or writer overdue after three hours; inspect before nudging/replacing. |
 | `writer_stopped` | Native stopped/error without result; resume the same session or safely replace. |
 | `head_drift`, `checks_failed`, `review_feedback`, `pr_closed` | Writer addresses fresh GitHub evidence. |
