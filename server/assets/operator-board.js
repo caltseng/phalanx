@@ -149,6 +149,11 @@
       ["M7 29C4 15 15 3 31 3C43 3 52 9 57 17L50 22C43 14 35 12 28 15C21 18 19 23 19 29Z", FILL],
       ["M17 33C17 23 24 17 33 17C44 17 50 24 50 34V36H37V43L46 47L41 61L24 52L29 37H16Z", FILL],
       ["M14 37H23L18 52H9Z", FILL]],
+    copilot: ["0 0 16 16",
+      ["M4 3H7L8 5 9 3H12L14 5V9L12 11H9L8 9 7 11H4L2 9V5ZM5 6V8M11 6V8M4 12V14H12V12M1 6V9M15 6V9", TOOL]],
+    codex: ["0 0 16 16", ["M2 3H14V13H2ZM5 6 7 8 5 10M9 10H11", TOOL]],
+    machine: ["0 0 16 16", ["M2 2H14V11H2ZM8 11V14M5 14H11", TOOL]],
+    tooling: ["0 0 16 16", ["M5 4 1 8 5 12M11 4 15 8 11 12M9 2 7 14", TOOL]],
     flag: FLAG("none"),
     notify: FLAG("currentColor"),
     handoff: ["0 0 16 16", ["M9 2A6 6 0 1 0 13.5 10M8 5L12 8L8 11M4 8H12", { ...TOOL, "stroke-width": "1.7" }]],
@@ -173,6 +178,20 @@
 
   const mark = kind => icon(ICONS[kind] ? kind : "idle", "1em", { class: "status-mark mark-" + kind });
   const toolbarIcon = kind => icon(kind, "18");
+
+  function identityStyle(id) {
+    let hash = 2166136261;
+    for (const char of id) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
+    // Golden-angle spacing avoids near-identical colors for neighboring ID hashes.
+    const hue = (hash >>> 0) * 137.508 % 360;
+    return "--identity-color: light-dark(hsl(" + hue + " 65% 30%), hsl(" + hue + " 65% 74%))";
+  }
+
+  function runtimeIcon(runtime) {
+    const name = RUNTIME_NAMES.get(runtime) || runtime || "Tooling unknown";
+    const kind = runtime?.startsWith("copilot-") ? "copilot" : runtime === "codex" ? "codex" : "tooling";
+    return h("span", { class: "runtime-icon", role: "img", title: name, "aria-label": name }, icon(kind, "16"));
+  }
 
   function tone(item) {
     if (item.outcome) {
@@ -227,7 +246,7 @@
     const state = {
       open: slot(), closed: slot(), flags: slot(), captains: slot(), overview: { ...slot(), data: null },
       route: { ...slot(), data: null },
-      expanded: null, expandedAt: 0, endedOpen: false, scoutOpen: false,
+      expanded: null, expandedAt: 0, endedOpen: false, scoutOpen: false, legendOpen: false,
       details: new Map(), flagGroups: new Set(), seen: new Map(), changed: new Map()
     };
     const filterStatus = options.filters?.status;
@@ -605,7 +624,8 @@
       const writer = item.writer;
       if (!writer) return h("span", { class: "writer faint", text: "no writer" });
       const target = sessionTarget(writer);
-      const text = (writer.state === "launching" ? "unconfirmed" : label(writer.state)) +
+      const text = (writer.state === "launching" ? "unconfirmed" :
+        writer.state === "ended" ? "session" : label(writer.state)) +
         (target.url ? "" : " · " + target.reason);
       const attrs = { class: "writer w-" + (writer.state || "unknown"),
         title: "Writer " + label(writer.state) + " · " + (writer.runtime || "runtime unknown") +
@@ -651,33 +671,44 @@
           mark(notify ? "notify" : "flag"), h("span", { class: "sr-only", text }));
     }
 
-    function captainReference(id, showEnvironment = false) {
+    function captainReference(id) {
       const captain = state.captains.rows.find(row => row.id === id);
       const word = captain?.live ? "live" : captain?.stale ? "stale" : captain?.state === "ended" ? "ended" : "status unavailable";
       return h("span", { class: "captain-ref" + (word === "ended" ? " captain-ended" : "") },
+        captainHelmet(id, captain),
         sessionNode(captain, { "aria-label": "Open Captain " + short(id) },
-          glyph(captain?.live ? "run" : captain?.stale ? "attn" : "muted", word, "captain")),
-        sessionNode(captain, { "aria-label": "Open Captain " + short(id) },
-          " Captain " + short(id) + " · " + word +
-          (showEnvironment && captain ? " · " + captainEnvironment(captain) : "")),
+          " Captain " + short(id) + " · " + word),
         !sessionTarget(captain).url && h("span", { class: "faint", text: " · session unavailable" }));
     }
 
     function captainEnvironment(captain) {
       return (RUNTIME_NAMES.get(captain.runtime) || captain.runtime || "Tooling unknown") +
-        " · " + (captain.machineName || "Machine unknown");
+        " · " + (captain.machineName || "Machine not reported by this Captain client");
+    }
+
+    function captainHelmet(id, captain, focus) {
+      const health = captain?.live ? "run" : captain?.stale ? "attn" : "muted";
+      const word = captain?.live ? "live" : captain?.stale ? "stale" : captain?.state || "status unavailable";
+      return sessionNode(captain, { class: "captain-helmet", style: identityStyle(id),
+        title: "Captain " + short(id) + " · " + word,
+        "aria-label": "Open Captain " + short(id), "data-focus": focus },
+      glyph(health, word, "captain"));
+    }
+
+    function machineMarker(name) {
+      return name && h("span", { class: "machine-marker", role: "img", style: identityStyle(name),
+        title: "Machine: " + name, "aria-label": "Machine: " + name }, icon("machine", "16"));
     }
 
     function itemCaptain(item, detailed = false) {
-      const id = item.writer?.state === "ended" ? null : item.writer?.captainId;
-      if (!id) return h("span", { class: "item-captain faint", text: "Captain unassigned" });
-      if (detailed) return captainReference(id, true);
+      const id = item.writer?.state === "ended" && !item.outcome ? null : item.writer?.captainId;
+      if (!id) return h("span", { class: "item-captain faint", title: "Captain unassigned" },
+        h("span", { class: "sr-only", text: "Captain unassigned" }));
+      if (detailed) return captainReference(id);
       const captain = state.captains.rows.find(row => row.id === id);
-      const name = "Captain " + short(id);
-      const health = captain?.stale ? " · stale" : captain?.state === "ended" ? " · ended" : "";
       return h("span", { class: "item-captain", title: id },
-        sessionNode(captain, { "aria-label": "Open " + name, "data-focus": "item-captain:" + item.id }, name),
-        captain && h("span", { text: " · " + captainEnvironment(captain) + health }));
+        captainHelmet(id, captain, "item-captain:" + item.id),
+        runtimeIcon(captain?.runtime || item.writer?.runtime));
     }
 
     function itemRow(item, kind, index, now) {
@@ -709,7 +740,7 @@
       ];
       const line = h("div", { class: "line" },
         glyph(itemTone, stateText),
-        h("span", { class: "name" }, title, chips(flags)),
+        h("span", { class: "name" }, title, chips(flags), closed && itemCaptain(item)),
         h("span", { class: "repo", title: item.repo, text: item.repo }),
         cells);
       const changedAt = state.changed.get(item.id);
@@ -989,19 +1020,18 @@
       const word = captain.live ? "live" : captain.stale ? "stale" : label(captain.state);
       const focus = (captain.focus || []).map(id => titles.get(id) || short(id));
       return h("li", { class: "row t-" + health + (captain.state === "ended" ? " captain-ended" : "") }, h("div", { class: "line" },
-        sessionNode(captain, { "aria-label": "Open Captain " + short(captain.id),
-          "data-focus": "captain-helmet:" + captain.id }, glyph(health, word, "captain")),
+        captainHelmet(captain.id, captain, "captain-helmet:" + captain.id),
         h("span", { class: "name captain-name" },
           sessionNode(captain, { "aria-label": "Open Captain " + short(captain.id),
             "data-focus": "captain:" + captain.id }, h("strong", { text: "Captain " + short(captain.id) })),
-          h("span", { class: "faint", text: " " + word +
-            (sessionTarget(captain).url ? "" : " · " + sessionTarget(captain).reason) }),
-          h("span", { class: "captain-environment", text: captainEnvironment(captain) })),
+          h("span", { class: "faint", text: word }),
+          h("span", { class: "captain-environment", title: captainEnvironment(captain) },
+            runtimeIcon(captain.runtime), machineMarker(captain.machineName))),
         h("span", { class: "stat" }, h("span", { class: captain.live ? "beat" : "", "aria-hidden": "true", text: "♥" }),
           " heartbeat ", ago(captain.heartbeatAt, now)),
         h("span", { class: "stat", text: "wakes " + (captain.wakeCount ?? 0) }),
         Number.isSafeInteger(captain.compactionCount) && captain.compactionCount >= 0
-          ? h("span", { class: "stat", text: "compactions " + captain.compactionCount }) : null,
+          ? h("span", { class: "stat", text: "compactions " + captain.compactionCount }) : h("span", {}),
         h("span", { class: "reason", title: [focus.join(", "), captain.handoffNote].filter(Boolean).join("\n"),
           text: captain.handoffNote ? "handoff: " + firstLine(captain.handoffNote)
             : focus.length ? "focus: " + focus.join(", ") : "no focus" })));
@@ -1060,6 +1090,8 @@
       if (endedGroup) state.endedOpen = endedGroup.open;
       const scoutGroup = body.querySelector(".scout-details");
       if (scoutGroup) state.scoutOpen = scoutGroup.open;
+      const legend = body.querySelector(".identity-legend");
+      if (legend) state.legendOpen = legend.open;
       const now = Date.now();
       for (const [id, at] of state.changed) if (now - at >= CHANGED_MS) state.changed.delete(id);
       const focused = root.contains(document.activeElement) ? document.activeElement.dataset?.focus : null;
@@ -1169,6 +1201,14 @@
         const ended = state.captains.rows.filter(captain => captain.state === "ended");
         const content = h("div", {}, list(current.map(captain => captainRow(captain, titles, now)),
           state.captains.failed ? "Captains unavailable." : "No live Captain.", "captains"));
+        const machines = [...new Set(state.captains.rows.map(captain => captain.machineName).filter(Boolean))].sort();
+        content.append(h("details", { class: "identity-legend", open: state.legendOpen },
+          h("summary", { "data-focus": "identity-legend", text: "Icon legend" }),
+          h("div", {}, runtimeIcon("copilot-app"), " GitHub Copilot app · ",
+            runtimeIcon("copilot-cli"), " GitHub Copilot CLI · ", runtimeIcon("codex"), " Codex"),
+          machines.map(name => h("div", {}, machineMarker(name), " " + name)),
+          h("p", { class: "faint", text: "Helmet colors identify Captains; names are available on hover or focus. " +
+            "Machine markers appear only for reported identities. Older clients and historical records may not report a machine." })));
         if (ended.length) {
           const group = h("details", { class: "ended-captains", open: state.endedOpen });
           group.append(h("summary", { "data-focus": "ended-captains", text: "Ended (" + ended.length + ")" }),
@@ -1356,6 +1396,7 @@
         if (group.open) state.flagGroups.add(group.dataset.kind);
         else state.flagGroups.delete(group.dataset.kind);
       } else if (group.matches(".ended-captains")) state.endedOpen = group.open;
+      else if (group.matches(".identity-legend")) state.legendOpen = group.open;
     }
 
     function updateFilter(input) {

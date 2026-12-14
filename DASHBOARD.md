@@ -115,6 +115,12 @@ expanding to recovery/item links; rows also carry flag chips.
 Captain liveness comes from the server, never browser inference. Live Captains precede
 stale ones; ended Captains sit in a collapsed disclosure. Show heartbeat, wakes and
 focus/handoff; show compactions only when the runtime reports a verified count.
+Full-width desktop Captain and work rows stay on one line. Stable colored helmets
+identify Captains across active and completed work and link only eligible recorded
+chats; tooling uses named icons. Captain rows alone show reported machine markers,
+with a separate icon/machine legend. Missing historical machine identity is omitted,
+never guessed. Older installed Captain clients need a normal client upgrade and wake
+to report `pickup.machine_name`; no re-registration or historical backfill is needed.
 
 Issue scouting sits in a collapsed disclosure whose heading keeps scan status, failures
 with recovery and the owner-approval count visible; approvals stay in Needs you.

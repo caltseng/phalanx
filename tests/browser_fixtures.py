@@ -131,6 +131,9 @@ def run_fixture(port, origin, name, width=800, height=600, *, header_only=False)
         if target_url == "about:blank":
             page.call("Emulation.setDeviceMetricsOverride", width=width, height=height,
                       deviceScaleFactor=1, mobile=width <= 760)
+            if not header_only:
+                page.call("Emulation.setEmulatedMedia", features=[
+                    {"name": "prefers-reduced-motion", "value": "reduce"}])
             page.call("Page.bringToFront")
             page.call("Page.navigate", url=f"{origin}/tests/{name}" +
                       ("?header-only=1" if header_only else ""))
@@ -188,7 +191,7 @@ def main(names):
             time.sleep(0.1)
         port = int(port_text.split()[0])
         for name in names or FIXTURES:
-            viewports = ((800, False), (1440, True), (1280, True), (1201, True), (1200, True),
+            viewports = ((800, False), (1440, False), (1920, True), (1440, True), (1280, True), (1201, True), (1200, True),
                          (1101, True), (1100, True), (921, True), (920, True),
                          (841, True), (840, True), (761, True), (600, True),
                          (500, True), (481, True),
