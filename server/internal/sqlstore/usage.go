@@ -25,7 +25,7 @@ func (tx *Tx) SaveUsage(writerID string, sequence int64, observedAt string, snap
 
 func (tx *Tx) UsageProjection(itemID string) ([]storage.UsageProjectionRow, error) {
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT writer.id,writer.execution_id,writer.runtime,writer.session_id,
-		writer.ended_at,usage.snapshot_json,usage.failure_json,
+		writer.created_at,writer.ended_at,usage.snapshot_json,usage.failure_json,
 		(SELECT count(*) FROM writers AS other WHERE other.session_id=writer.session_id)
 		FROM writers AS writer LEFT JOIN writer_usage AS usage ON usage.writer_id=writer.id
 		WHERE writer.item_id=? ORDER BY writer.created_at,writer.id`, itemID)
@@ -36,7 +36,7 @@ func (tx *Tx) UsageProjection(itemID string) ([]storage.UsageProjectionRow, erro
 	result := []storage.UsageProjectionRow{}
 	for rows.Next() {
 		var row storage.UsageProjectionRow
-		if err := rows.Scan(&row.WriterID, &row.ExecutionID, &row.Runtime, &row.SessionID, &row.EndedAt,
+		if err := rows.Scan(&row.WriterID, &row.ExecutionID, &row.Runtime, &row.SessionID, &row.CreatedAt, &row.EndedAt,
 			&row.SnapshotJSON, &row.FailureJSON, &row.Bindings); err != nil {
 			return nil, err
 		}

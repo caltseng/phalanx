@@ -139,7 +139,12 @@ def configure_shift_parser(shift):
                                help="observe a bound writer's usage, including after delivery")
     for option in ("--captain", "--item", "--execution", "--writer"):
         usage.add_argument(option, required=True)
-    usage.add_argument("--file", type=Path, required=True, help="allowlisted cumulative snapshot JSON")
+    usage_source = usage.add_mutually_exclusive_group(required=True)
+    usage_source.add_argument("--file", type=Path, help="allowlisted cumulative snapshot JSON")
+    usage_source.add_argument("--codex-app-server", action="store_true",
+                              help="read completed writer usage for its exact local Codex thread")
+    usage_source.add_argument("--copilot-app-session", type=Path, metavar="FILE",
+                              help="aggregate row from the Copilot app's local usage query")
     quota = actions.add_parser("quota", parents=[shared],
                                help="report this Captain's provider quota from a verified source, or that none exists")
     quota.add_argument("--captain", required=True)
@@ -180,10 +185,22 @@ def _heartbeat_command(api, config, charter, args):
                      repository_ready=args.repository_ready or ())
 
 
-def _usage_command(api, args):
-    snapshot = json.loads(args.file.read_text(encoding="utf-8"))
-    if not isinstance(snapshot, dict):
-        raise ValueError("The usage file must hold a JSON object")
+def _usage_command(api, args, config=None):
+    if args.file is not None:
+        snapshot = json.loads(args.file.read_text(encoding="utf-8"))
+        if not isinstance(snapshot, dict):
+            raise ValueError("The usage file must hold a JSON object")
+    else:
+        from .usage_collection import finished_snapshot
+
+        runtime = "codex" if args.codex_app_server else "copilot-app"
+        if config["runtime"] != runtime:
+            raise ShiftError("Collect usage from the Captain's configured runtime and account")
+        snapshot = finished_snapshot(api, item=args.item, execution=args.execution, writer=args.writer,
+                                     runtime=runtime, account=config.get("account"),
+                                     copilot_file=args.copilot_app_session)
+        if snapshot is None:
+            return {"accepted": False, "reason": "Completed writer usage is already observed"}
     route = (f"/v1/items/{_q(args.item)}/executions/{_q(args.execution)}"
              f"/writers/{_q(args.writer)}/usage")
     return api(route, body={"captain_id": args.captain, "snapshot": snapshot})
@@ -277,7 +294,7 @@ def run_shift(args):
                 independent_final_head_review=args.independent_final_head_review, charter_revision=args.charter_revision)
                 if args.fill else shift.launch(api, config, charter, args.captain, args.item, replaces=args.replaces,
                 independent_final_head_review=args.independent_final_head_review, charter_revision=args.charter_revision),
-            "usage": lambda: _usage_command(api, args),
+            "usage": lambda: _usage_command(api, args, config),
             "quota": lambda: _quota_command(api, config, args),
             "writer": lambda: _writer_command(api, args),
             "withdraw": lambda: _withdraw_command(api, args),
