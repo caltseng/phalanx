@@ -195,6 +195,11 @@ review and storage always reference the exact immutable draft revision.
 Captain operation follows [the single shift/handoff reference](docs/direct-path.md#captain-shifts-and-handoff);
 the [API reference](docs/api.md#captain-workflow-reinforcement) defines reinforcement and telemetry fields.
 
+Scribe identifies each Captain by registration, native runtime and the short hostname its
+client reports. Open rows show the Captain bound to the current open writer, including
+when work is waiting. Items without an open writer are unassigned. Reassignment appears
+when the server updates that binding or registers a replacement writer.
+
 ## Settings and dispatch gates
 
 - Exactly two persisted writer limits: `max_building_writers` (Building, initially 5) and

@@ -158,6 +158,10 @@ destinations. Only a fresh heartbeat from the same registration restores routing
 The server keeps the greatest reported Captain `compaction_count`; omitting it or sending
 `null` preserves it.
 
+Captain detail and list reads expose `runtime` and `machine_name` when known.
+Heartbeats report the short hostname as `pickup.machine_name`. Upgrade the server
+before clients begin reporting it.
+
 ### Captain workflow reinforcement
 
 Reinforcement intervals are 90 minutes from registration, measured in server UTC. A wake

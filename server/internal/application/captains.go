@@ -271,6 +271,13 @@ func (a *App) CaptainHeartbeat(ctx context.Context, id string, request contract.
 				pickup = *request.Pickup
 				pickup.VerifiedRecoveryExecutions = nil
 			}
+			if pickup.MachineName == nil {
+				previous, err := captainPickup(row)
+				if err != nil {
+					return err
+				}
+				pickup.MachineName = previous.MachineName
+			}
 			text, err := contract.Canonical(pickup)
 			if err != nil {
 				return err

@@ -16,6 +16,10 @@
   const DISPLAY_LABEL = { checked_in: "Merged", queue_backlogged: "Queue backlogged",
     captain_idle_with_work: "Dispatch overdue",
     idle_capacity_with_queued_work: "Idle capacity with queued work" };
+  const RUNTIME_NAMES = new Map([
+    ["codex", "Codex"], ["copilot-app", "GitHub Copilot app"],
+    ["copilot-cli", "GitHub Copilot CLI"], ["claude-code", "Claude Code"]
+  ]);
   const absolute = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
   const { h, svg, safeUrl, readSignal, duration, relativeAge } = window.PhalanxOperatorHelpers;
   const BRAND_ASSET = new URL("phalanx-brand.svg", document.currentScript.src).href;
@@ -640,15 +644,33 @@
           mark(notify ? "notify" : "flag"), h("span", { class: "sr-only", text }));
     }
 
-    function captainReference(id) {
+    function captainReference(id, showEnvironment = false) {
       const captain = state.captains.rows.find(row => row.id === id);
       const word = captain?.live ? "live" : captain?.stale ? "stale" : captain?.state === "ended" ? "ended" : "status unavailable";
       return h("span", { class: "captain-ref" + (word === "ended" ? " captain-ended" : "") },
         sessionNode(captain, { "aria-label": "Open Captain " + short(id) },
           glyph(captain?.live ? "run" : captain?.stale ? "attn" : "muted", word, "captain")),
         sessionNode(captain, { "aria-label": "Open Captain " + short(id) },
-          " Captain " + short(id) + " · " + word),
+          " Captain " + short(id) + " · " + word +
+          (showEnvironment && captain ? " · " + captainEnvironment(captain) : "")),
         !sessionTarget(captain).url && h("span", { class: "faint", text: " · session unavailable" }));
+    }
+
+    function captainEnvironment(captain) {
+      return (RUNTIME_NAMES.get(captain.runtime) || captain.runtime || "Tooling unknown") +
+        " · " + (captain.machineName || "Machine unknown");
+    }
+
+    function itemCaptain(item, detailed = false) {
+      const id = item.writer?.state === "ended" ? null : item.writer?.captainId;
+      if (!id) return h("span", { class: "item-captain faint", text: "Captain unassigned" });
+      if (detailed) return captainReference(id, true);
+      const captain = state.captains.rows.find(row => row.id === id);
+      const name = "Captain " + short(id);
+      const health = captain?.stale ? " · stale" : captain?.state === "ended" ? " · ended" : "";
+      return h("span", { class: "item-captain", title: id },
+        sessionNode(captain, { "aria-label": "Open " + name, "data-focus": "item-captain:" + item.id }, name),
+        captain && h("span", { text: " · " + captainEnvironment(captain) + health }));
     }
 
     function itemRow(item, kind, index, now) {
@@ -674,7 +696,8 @@
             { "aria-label": item.activeStartedAt ? "Active since" : "Queued since" })),
         prCell(item),
         writerCell(item),
-        h("span", { class: "reason", title: rowReason(item, flags), text: rowReason(item, flags) })
+        h("span", { class: "item-context" }, itemCaptain(item),
+          h("span", { class: "reason", title: rowReason(item, flags), text: rowReason(item, flags) }))
       ];
       const line = h("div", { class: "line" },
         glyph(itemTone, stateText),
@@ -811,8 +834,10 @@
         ["Waiting", epoch(item.waitSince) && ago(item.waitSince, now)],
         ["Retry", item.retryAt && stamp(item.retryAt)],
         ["Attempt", data.attempt && h("code", { text: short(data.attempt), title: data.attempt })],
+        ["Managing Captain", !item.closedAt && itemCaptain(item, true)],
         ["Writer", writer && h("span", {}, label(writer.state), " · ", writer.runtime || "runtime unknown",
-          writer.captainId ? h("span", {}, " · ", captainReference(writer.captainId)) : "",
+          writer.captainId && (item.closedAt || writer.state === "ended")
+            ? h("span", {}, " · ", captainReference(writer.captainId)) : "",
           writer.sessionId ? h("code", { text: " " + short(writer.sessionId), title: writer.sessionId }) : "",
           h("span", {}, " · ", sessionNode(writer, { "aria-label": "Open writer session" },
             sessionTarget(writer).url ? "session" : sessionTarget(writer).reason)))],
@@ -958,11 +983,12 @@
       return h("li", { class: "row t-" + health + (captain.state === "ended" ? " captain-ended" : "") }, h("div", { class: "line" },
         sessionNode(captain, { "aria-label": "Open Captain " + short(captain.id),
           "data-focus": "captain-helmet:" + captain.id }, glyph(health, word, "captain")),
-        h("span", { class: "name" },
+        h("span", { class: "name captain-name" },
           sessionNode(captain, { "aria-label": "Open Captain " + short(captain.id),
             "data-focus": "captain:" + captain.id }, h("strong", { text: "Captain " + short(captain.id) })),
           h("span", { class: "faint", text: " " + word +
-            (sessionTarget(captain).url ? "" : " · " + sessionTarget(captain).reason) })),
+            (sessionTarget(captain).url ? "" : " · " + sessionTarget(captain).reason) }),
+          h("span", { class: "captain-environment", text: captainEnvironment(captain) })),
         h("span", { class: "stat" }, h("span", { class: captain.live ? "beat" : "", "aria-hidden": "true", text: "♥" }),
           " heartbeat ", ago(captain.heartbeatAt, now)),
         h("span", { class: "stat", text: "wakes " + (captain.wakeCount ?? 0) }),
