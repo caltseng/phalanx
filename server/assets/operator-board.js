@@ -179,12 +179,15 @@
   const mark = kind => icon(ICONS[kind] ? kind : "idle", "1em", { class: "status-mark mark-" + kind });
   const toolbarIcon = kind => icon(kind, "18");
 
-  function identityStyle(id) {
+  function colorIdentity(id, node) {
     let hash = 2166136261;
     for (const char of id) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
     // Golden-angle spacing avoids near-identical colors for neighboring ID hashes.
     const hue = (hash >>> 0) * 137.508 % 360;
-    return "--identity-color: light-dark(hsl(" + hue + " 65% 30%), hsl(" + hue + " 65% 74%))";
+    // Set the property through CSSOM; style attributes are blocked by the dashboard CSP.
+    node.style.setProperty("--identity-color",
+      "light-dark(hsl(" + hue + " 65% 30%), hsl(" + hue + " 65% 74%))");
+    return node;
   }
 
   function runtimeIcon(runtime) {
@@ -689,15 +692,15 @@
     function captainHelmet(id, captain, focus) {
       const health = captain?.live ? "run" : captain?.stale ? "attn" : "muted";
       const word = captain?.live ? "live" : captain?.stale ? "stale" : captain?.state || "status unavailable";
-      return sessionNode(captain, { class: "captain-helmet", style: identityStyle(id),
+      return colorIdentity(id, sessionNode(captain, { class: "captain-helmet",
         title: "Captain " + short(id) + " · " + word,
         "aria-label": "Open Captain " + short(id), "data-focus": focus },
-      glyph(health, word, "captain"));
+      glyph(health, word, "captain")));
     }
 
     function machineMarker(name) {
-      return name && h("span", { class: "machine-marker", role: "img", style: identityStyle(name),
-        title: "Machine: " + name, "aria-label": "Machine: " + name }, icon("machine", "16"));
+      return name && colorIdentity(name, h("span", { class: "machine-marker", role: "img",
+        title: "Machine: " + name, "aria-label": "Machine: " + name }, icon("machine", "16")));
     }
 
     function itemCaptain(item, detailed = false) {

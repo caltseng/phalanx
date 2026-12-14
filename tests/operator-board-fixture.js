@@ -313,6 +313,11 @@
     assert(root.querySelector(".identity-legend").textContent.includes("workstation") &&
       !root.querySelector(".captains .captain-ended .machine-marker"),
     "Machine legend describes reported markers without inventing historical identity");
+    const machines = [...root.querySelectorAll('.machine-marker[aria-label="Machine: workstation"]')];
+    assert(machines.length >= 2 && machines.every(node =>
+      getComputedStyle(node).getPropertyValue("--identity-color").trim()) &&
+      new Set(machines.map(node => getComputedStyle(node).color)).size === 1,
+    "Machine and legend colors survive the production style policy");
     assert(!line("resumed").querySelector(".captain-helmet"),
       "An ended open-work binding does not claim a current Captain");
     assert(line("resumed").querySelector(".writer").textContent === "session",
