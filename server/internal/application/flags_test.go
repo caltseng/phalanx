@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -194,6 +195,107 @@ func TestScopedPausePicksOnlyUnpausedCaptains(t *testing.T) {
 	current.Capacity.Paused = true
 	if decision := pick(); decision.Code != "paused" || *decision.Reason != "Dispatch is paused" {
 		t.Fatal("global pause no longer blocks every scope", decision)
+	}
+}
+
+func TestPickupBlockNamesStaleReadyCaptains(t *testing.T) {
+	now := time.Now().UTC()
+	ready := now.UnixMilli() - 1
+	row := storage.QueueProjection{RepositoryID: "fixture", Stage: "development", ReadySince: &ready}
+	lastHeartbeat := timestamp(now.Add(-time.Hour))
+	block := "Native session_workspace is not configured on this runner"
+	stale := storage.Captain{ID: "stale-ready", State: "active", HeartbeatAt: lastHeartbeat,
+		PickupJSON: `{"repositories":{"fixture":null},"runtime":"runtime-a"}`}
+	pick := func(t *testing.T, captain storage.Captain, current pickupContext) PickupDecision {
+		t.Helper()
+		var err error
+		current.StaleReady, err = staleReadyPickup([]storage.Captain{captain}, current.Live)
+		if err != nil {
+			t.Fatal(err)
+		}
+		decision, err := pickupDecisionForState(row, Start(MergedTarget, ReadyMode), now, current)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return decision
+	}
+	for _, test := range []struct {
+		name, code string
+		captains   []pickupCaptain
+	}{
+		{"no live captain", "no_captain", nil},
+		{"uninitialized", "uninitialized", []pickupCaptain{{ID: "new", Runtime: "runtime-b"}}},
+		{"unmapped", "repository_blocked", []pickupCaptain{{ID: "unmapped", Runtime: "runtime-b", Initialized: true}}},
+		{"blocked runner", "repository_blocked", []pickupCaptain{{
+			ID: "blocked", Runtime: "runtime-b", Repositories: map[string]*string{"fixture": &block}}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			decision := pick(t, stale, pickupContext{Captains: test.captains})
+			if decision.Eligible || decision.Code != test.code || decision.Reason == nil {
+				t.Fatal("stale Captain changed pickup eligibility", decision)
+			}
+			for _, text := range []string{"Captain stale-ready (runtime-a)", lastHeartbeat, "ready but is stale"} {
+				if !strings.Contains(*decision.Reason, text) {
+					t.Fatalf("reason %q missing %q", *decision.Reason, text)
+				}
+			}
+			if !strings.Contains(decision.Trigger, "Heartbeat Captain stale-ready (runtime-a)") {
+				t.Fatal("missing actionable heartbeat trigger", decision.Trigger)
+			}
+			if test.name == "blocked runner" && !strings.Contains(*decision.Reason, "Captain blocked (runtime-b): "+block) {
+				t.Fatal("runner-specific problem was unattributed", *decision.Reason)
+			}
+			if test.name == "uninitialized" && !strings.Contains(*decision.Reason, "Captain new (runtime-b)") {
+				t.Fatal("uninitialized runner was unattributed", *decision.Reason)
+			}
+		})
+	}
+	for _, test := range []struct {
+		name   string
+		mutate func(*storage.Captain, *pickupContext)
+	}{
+		{"ended", func(c *storage.Captain, _ *pickupContext) { c.State = "ended" }},
+		{"removed", func(c *storage.Captain, _ *pickupContext) { c.RegistryRemovalJSON = &block }},
+		{"live", func(c *storage.Captain, p *pickupContext) { p.Live = map[string]storage.Captain{c.ID: *c} }},
+		{"blocked", func(c *storage.Captain, _ *pickupContext) {
+			c.PickupJSON = `{"repositories":{"fixture":"missing checkout"}}`
+		}},
+		{"other repository", func(c *storage.Captain, _ *pickupContext) {
+			c.PickupJSON = `{"repositories":{"other":null}}`
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			captain, current := stale, pickupContext{}
+			test.mutate(&captain, &current)
+			decision := pick(t, captain, current)
+			if decision.Code != "no_captain" || decision.Reason == nil ||
+				*decision.Reason != "No live active Captain with pickup authority" {
+				t.Fatal("unrelated Captain produced a stale-ready explanation", decision)
+			}
+		})
+	}
+	current := pickupContext{Captains: []pickupCaptain{{
+		ID: "ready-live", Runtime: "runtime-b", Repositories: map[string]*string{"fixture": nil}}}}
+	decision := pick(t, stale, current)
+	if !decision.Eligible || len(decision.CaptainIDs) != 1 || decision.CaptainIDs[0] != "ready-live" ||
+		decision.Reason != nil || strings.Contains(decision.Trigger, "stale") {
+		t.Fatal("stale readiness changed eligible pickup", decision)
+	}
+}
+
+func TestPickupReadinessReasonsKeepCaptainIdentity(t *testing.T) {
+	now := time.Now().UTC()
+	ready := now.UnixMilli() - 1
+	block := "checkout missing"
+	row := storage.QueueProjection{RepositoryID: "fixture", ReadySince: &ready}
+	current := pickupContext{Captains: []pickupCaptain{
+		{ID: "first", Runtime: "runtime-a", Repositories: map[string]*string{"fixture": &block}},
+		{ID: "second", Runtime: "runtime-b", Repositories: map[string]*string{"fixture": &block}},
+	}}
+	decision, err := pickupDecisionForState(row, Start(MergedTarget, ReadyMode), now, current)
+	if err != nil || decision.Code != "repository_blocked" || decision.Reason == nil ||
+		*decision.Reason != "Captain first (runtime-a): checkout missing; Captain second (runtime-b): checkout missing" {
+		t.Fatal("identical per-runner problems lost their Captain identities", decision, err)
 	}
 }
 
