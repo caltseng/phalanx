@@ -112,7 +112,8 @@ class WorkspaceManager:
         self.expected_remote = _remote_identity(expected_remote, self.checkout)
         self.root = Path(root).resolve()
 
-    def _verify_checkout(self) -> Path:
+    def verify_checkout(self) -> Path:
+        """Verify the repository mapping and return the shared Git directory."""
         top, common = _rev_parse(self.checkout, "--show-toplevel", "--path-format=absolute",
                                  "--git-common-dir", count=2)
         if Path(top).resolve() != self.checkout:
@@ -130,7 +131,14 @@ class WorkspaceManager:
             raise WorkspaceError("Workspace root must be outside Git metadata")
         return common_path
 
-    def _location(self, common: Path, item_id: str) -> tuple[Path, str, str]:
+    def verify_origin_transport(self) -> None:
+        """Verify that the effective origin URL still matches after Git URL rewrites."""
+        origin = git(self.checkout, "remote", "get-url", "origin").rstrip("\n")
+        if _remote_identity(origin, self.checkout) != self.expected_remote:
+            raise WorkspaceError("Origin transport resolves to a different repository")
+
+    def reserved_location(self, common: Path, item_id: str) -> tuple[Path, str, str]:
+        """Return the item's intended path, default branch and reservation ref."""
         branch = _item_branch(item_id)
         item = branch.rsplit("/", 1)[1]
         repo = hashlib.sha256(os.fsencode(os.path.normcase(str(common)))).hexdigest()[:16]
@@ -161,8 +169,9 @@ class WorkspaceManager:
             raise WorkspaceError(f"Workspace path is occupied without a Git registration: {path}")
         return found
 
-    def _identity(self, path: Path, branch: str, common: Path,
-                  *, git_flags: tuple[str, ...] = ()) -> tuple[Path, str]:
+    def worktree_identity(self, path: Path, branch: str, common: Path,
+                          *, git_flags: tuple[str, ...] = ()) -> tuple[Path, str]:
+        """Verify the checkout and return its Git directory and HEAD without a status scan."""
         top, actual_common, git_dir, head = _rev_parse(
             path, "--show-toplevel", "--path-format=absolute", "--git-common-dir",
             "--absolute-git-dir", "--verify", "HEAD^{commit}", count=4, git_flags=git_flags,
@@ -185,14 +194,10 @@ class WorkspaceManager:
         return git_dir, head
 
     def _snapshot(self, path: Path, branch: str, common: Path) -> Workspace:
-        _, head = self._identity(path, branch, common)
+        _, head = self.worktree_identity(path, branch, common)
         # Ignored build output cannot change the candidate, so it is not dirty.
         dirty = bool(status(path))
         return Workspace(path, branch, head, dirty)
-
-    def verify_checkout(self) -> None:
-        """Check that the local mapping can represent the registered repository."""
-        self._verify_checkout()
 
     def inspect(self, item_id: str) -> Workspace:
         """Verify an existing workspace without creating or repairing it."""
@@ -205,9 +210,9 @@ class WorkspaceManager:
         return self._inspect(item_id, completed=(branch, head, merge_commit))
 
     def _inspect(self, item_id: str, *, completed: tuple[str, str, str | None] | None = None) -> Workspace:
-        common = self._verify_checkout()
+        common = self.verify_checkout()
         with _git_lock(common):
-            path, branch, owner_ref = self._location(common, item_id)
+            path, branch, owner_ref = self.reserved_location(common, item_id)
             if completed is not None:
                 branch = completed[0]
             if not self._registered(path, branch):
@@ -235,7 +240,7 @@ class WorkspaceManager:
 
     def resolve_origin_base(self, branch: str, *, fetch: bool = False) -> str:
         """Pin the configured origin tracking branch before preparing development."""
-        self._verify_checkout()
+        self.verify_checkout()
         return self._resolve_origin_base(branch, fetch=fetch)
 
     def _resolve_origin_base(self, branch: str, *, fetch: bool = False) -> str:
@@ -253,13 +258,13 @@ class WorkspaceManager:
 
     def prepare_from_origin(self, item_id: str, *, branch: str) -> Workspace:
         """Verify once, fetch and pin the origin branch, then prepare the item worktree."""
-        common = self._verify_checkout()
+        common = self.verify_checkout()
         base = self._resolve_origin_base(branch, fetch=True)
         return self._prepare(item_id, base=base, common=common)
 
     def _prepare(self, item_id: str, *, base: str, common: Path) -> Workspace:
         with _git_lock(common):
-            path, branch, owner_ref = self._location(common, item_id)
+            path, branch, owner_ref = self.reserved_location(common, item_id)
             registered = self._registered(path, branch)
             branch_ref = f"refs/heads/{branch}"
             refs = set(git(
