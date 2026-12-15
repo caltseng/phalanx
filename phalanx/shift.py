@@ -309,7 +309,15 @@ def credential_path(worktree):
 
 
 def _read_credential(path):
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise ShiftError(f"Malformed writer credential: {path.name}") from None
+    if not isinstance(data, dict):
+        raise ShiftError(f"Malformed writer credential: {path.name}")
+    return data
 
 
 def _prepare_npm(worktree: Path, mapping: dict) -> None:
