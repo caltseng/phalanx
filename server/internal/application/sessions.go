@@ -9,11 +9,13 @@ import (
 	"unicode"
 )
 
+const copilotAppRuntime = "copilot-app"
+
 var nativeID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 var ipvFutureHost = regexp.MustCompile(`^v[0-9A-Fa-f]+\..+$`)
 
 var nativePrefixes = []struct{ runtime, prefix string }{
-	{"copilot-app", "ghapp://sessions/"},
+	{copilotAppRuntime, "ghapp://sessions/"},
 	{"codex", "codex://threads/"},
 }
 

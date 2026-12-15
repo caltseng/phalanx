@@ -628,7 +628,7 @@ func (a *App) finish(tx storage.Tx, itemID string, row storage.Execution, state 
 		return storage.Execution{}, err
 	}
 	if Terminal(next.Status) {
-		if err := tx.EndWriters(row.ID, string(next.Status), timestamp(a.Clock())); err != nil {
+		if err := tx.EndWriters(row.ID, executionEndReason(next.Status), timestamp(a.Clock())); err != nil {
 			return storage.Execution{}, err
 		}
 	}

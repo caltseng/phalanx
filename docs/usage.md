@@ -8,7 +8,7 @@ Writer self-review is included. Captain and shared reviewer time is unallocated.
 ## Completed work with one writer
 
 Confirm the registered session was created exclusively for this execution and finished its
-last turn. Collect before archiving. Use the native provider account and a live Captain
+last turn. Collect before or after archiving. Use the native provider account and a live Captain
 authorized for the item's repository. Deploy the server before the new acquisition client.
 
 **Codex Desktop.** Use a local App Server that supports `account/usage/read` with `threadId`.
@@ -24,13 +24,13 @@ observation or use a verified bounded snapshot.
 
 **GitHub Copilot app.** The writer prompt includes the
 [local token query](../phalanx/prompts/copilot-usage-query.md) and `phx work usage --copilot-app-session ROW.json`
-at publication or delivery. Writers' snapshots are provisional. Before archiving, the Captain
+at publication or delivery. Writers' snapshots are provisional. When convenient, the Captain
 uses `phx shift prompt cleanup` to query through `ended_at` and submit the final snapshot.
 Captain wake and status surface up to 100 outstanding `usage_backfill` entries per Captain,
 including already archived writers. Use the returned `ended_at` and original `usage_series`
 attribution (especially `window_start`), or the writer's `created_at` when there is no series.
 If final acquisition is impossible, submit `--unavailable "REASON"`; it preserves any earlier
-measured subtotal and lets `archive-check` proceed to its other checks. Usage never gates delivery.
+measured subtotal. Usage never gates archival or delivery.
 
 The local token query does not measure credits. Scribe shows those credits as unavailable,
 not zero. Existing explicitly reported provider credit quantities retain their provenance.

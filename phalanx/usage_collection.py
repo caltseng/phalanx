@@ -105,11 +105,7 @@ def _copilot(path, session, started, window_start, cutoff=None):
     if not max(created, window_start) <= _timestamp(row.get("last_event_at")) <= observed_cutoff:
         raise ValueError("Copilot aggregate includes an event outside the collection window")
     tokens = {field: _count(row.get(key)) for field, key in COPILOT_COUNTERS.items()}
-    credits = None
-    if _count(row.get("credit_events")) == events:
-        credits = _quantity(row.get("total_nano_aiu"), 9, "GitHub AI credits", "provider_reported",
-                            "Copilot assistant_usage_events.total_nano_aiu")
-    return tokens, credits, version, "Copilot native usage events within writer ownership", cutoff_text
+    return tokens, None, version, "Copilot native usage events within writer ownership", cutoff_text
 
 
 def copilot_snapshot(binding, previous, *, copilot_file=None, unavailable=None, account=None):

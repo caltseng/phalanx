@@ -192,9 +192,9 @@ native Captain is lost or degraded warrants safety recovery.
 7. **Resource hygiene.** Apply *Resource hygiene and stale previews* once per scheduled wake
    after reconciliation, not on each message, batch or non-wake heartbeat.
 
-Wakes may also run `phx shift quota`. Backfill `usage_backfill` on your or an ended
+Wakes may also run `phx shift quota`. Opportunistically process `usage_backfill` on your or an ended
 predecessor's Captain record, including archived writers. Follow the exact query and commands
-in `phx shift prompt cleanup`. An unavailable observation never delays delivery or holds capacity.
+in `phx shift prompt cleanup`. Usage backfill does not delay archival or delivery, or hold capacity.
 
 ## Resource hygiene and stale previews
 

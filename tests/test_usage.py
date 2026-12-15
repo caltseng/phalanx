@@ -1,6 +1,6 @@
 from argparse import Namespace
 from copy import deepcopy
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -211,7 +211,7 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
                         "session_id": session, "session_created_at": created.isoformat(),
                         "cutoff": session_view["ended_at"], "last_event_at": session_view["ended_at"],
                         "events": 2, "input_tokens": 100, "output_tokens": 12,
-                        "credit_events": 2, "total_nano_aiu": 1245000000, "source_version": "fixture app build",
+                        "source_version": "fixture app build",
                     }), encoding="utf-8")
                 args = Namespace(file=None, codex_app_server=runtime == "codex", copilot_app_session=provider_file,
                                  item=self.item, execution=self.execution, writer=self.writer, captain=self.captain)
@@ -231,10 +231,14 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
                     self.assertEqual(usage[view]["status"], "observed")
                     self.assertEqual(usage[view]["tokens"]["input"], 100)
                     self.assertEqual(usage[view]["tokens"]["output"], 12)
-                    self.assertEqual(usage[view]["credits"], usage["sessions"][0]["snapshot"]["credits"])
                 credits = usage["sessions"][0]["snapshot"]["credits"]
-                self.assertEqual(credits["basis"], "estimated" if runtime == "codex" else "provider_reported")
-                self.assertEqual(float(credits["amount"]), 1.245)
+                if runtime == "codex":
+                    self.assertEqual(credits["basis"], "estimated")
+                    self.assertEqual(float(credits["amount"]), 1.245)
+                    for view in ("item", "execution"):
+                        self.assertEqual(usage[view]["credits"], credits)
+                else:
+                    self.assertIsNone(credits)
 
     def test_copilot_archive_check_and_captain_backfill_after_archive(self):
         session = "copilot-backfill"
@@ -264,16 +268,21 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
             pending, = view["usage_backfill"]
             self.assertEqual(pending["usage_series"], self.detail()["usage"]["sessions"][0]["snapshot"])
             self.assertEqual(runner(archive_route)["usage_backfill"], [pending])
-            archive_check = shift_archive.archive_check(
-                runner, {}, {"repositories": {"repo": None}}, session, "native-captain", item_id=self.item)
-            self.assertFalse(archive_check["can_archive"])
-            self.assertIn("Missing final usage snapshot", archive_check["reason"])
+            config = {"repositories": {"repo": {"checkout": directory, "base_branch": "main"}}, "worktrees": directory}
+            with (patch.object(shift_archive, "WorkspaceManager") as manager,
+                  patch.object(shift_archive, "_archive_preservation") as preservation):
+                manager.return_value.inspect.return_value.path = Path(directory)
+                archive_check = shift_archive.archive_check(
+                    runner, config, {"repositories": {"repo": None}}, session, "native-captain", item_id=self.item)
+                self.assertTrue(archive_check["can_archive"])
+                preservation.assert_called_once_with(Path(directory), "main", completed=None)
             shift_archive.archive_result(runner, session, "archived", "Already archived natively", "native-captain")
             view = runner(captain_route)
             self.assertEqual(view["ended_writers"], [])
             archived, = view["usage_backfill"]
             self.assertEqual(archived, {**pending, "archive_outcome": "archived"})
-            aggregate(archived["ended_at"], 20)
+            ended = datetime.fromisoformat(archived["ended_at"])
+            aggregate(ended.astimezone(timezone(timedelta(hours=-8))).isoformat(), 20)
             args = Namespace(file=None, codex_app_server=False, copilot_app_session=path,
                              item=self.item, execution=self.execution, writer=self.writer, captain=self.captain)
             self.assertTrue(shift_cli._usage_command(runner, args, {"runtime": "copilot-app"})["accepted"])
@@ -284,7 +293,7 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
             self.assertEqual(usage[view]["tokens"]["input"], 20)
             self.assertNotIn("credits", usage[view])
 
-    def test_unavailable_final_acquisition_clears_archive_usage_requirement(self):
+    def test_unavailable_final_acquisition_clears_backfill(self):
         session = "copilot-no-history"
         self.item, self.execution, self.writer, self.token = self.register(session, runtime="copilot-app")
         self.finish()
@@ -298,6 +307,30 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
         usage = self.detail()["usage"]
         self.assertIsNone(usage["item"]["tokens"]["input"])
         self.assertEqual(usage["sessions"][0]["reason"], "Native history expired")
+
+    def test_backfill_limits_pending_rows_per_session_and_captain(self):
+        session = "capped-backfill"
+        self.item, self.execution, self.writer, self.token = self.register(session, runtime="copilot-app")
+        self.finish()
+        with connect(self.path) as db:
+            db.execute("""
+                WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM seq WHERE n<101)
+                INSERT INTO writers (id, execution_id, item_id, captain_id, runtime, nonce, token_digest,
+                                     state, session_id, created_at, confirmed_at, ended_at, end_reason, building)
+                SELECT printf('cap-%03d', n), execution_id, item_id, captain_id, runtime,
+                       printf('nonce-%03d', n), printf('digest-%03d', n),
+                       state, session_id, created_at, confirmed_at, ended_at, end_reason, 0
+                FROM writers CROSS JOIN seq WHERE id=?
+            """, (self.writer,))
+            db.execute("UPDATE writers SET runtime='native-app' WHERE id=?", (self.writer,))
+            db.execute("""
+                INSERT INTO writer_usage (writer_id, sequence, observed_at, snapshot_json)
+                SELECT id, 1, ended_at, json_object('status', 'observed', 'cutoff', ended_at)
+                FROM writers WHERE id='cap-000'
+            """)
+        for route in (f"/v1/session-archives?session_id={session}", f"/v1/captains/{self.captain}"):
+            rows = self.ok(route, RUNNER)["usage_backfill"]
+            self.assertEqual([row["writer_id"] for row in rows], [f"cap-{n:03}" for n in range(1, 101)])
 
     def test_rerun_rollup_separates_current_and_all_executions(self):
         snapshot = self.snapshot()

@@ -11,6 +11,38 @@ import (
 	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
+type UsageBackfillView struct {
+	WriterID       string          `json:"writer_id"`
+	ItemID         string          `json:"item_id"`
+	ExecutionID    string          `json:"execution_id"`
+	SessionID      string          `json:"session_id"`
+	CreatedAt      string          `json:"created_at"`
+	EndedAt        string          `json:"ended_at"`
+	UsageSeries    json.RawMessage `json:"usage_series"`
+	ArchiveOutcome *string         `json:"archive_outcome"`
+}
+
+func usageBackfillFilter() storage.UsageBackfillFilter {
+	return storage.UsageBackfillFilter{
+		Runtime: copilotAppRuntime, EndReason: executionEndReason(Completed), PendingStatus: "pending_final", Limit: 100,
+	}
+}
+
+func usageBackfillViews(rows []storage.UsageBackfillRow) []UsageBackfillView {
+	views := make([]UsageBackfillView, 0, len(rows))
+	for _, row := range rows {
+		view := UsageBackfillView{
+			WriterID: row.WriterID, ItemID: row.ItemID, ExecutionID: row.ExecutionID,
+			SessionID: row.SessionID, CreatedAt: row.CreatedAt, EndedAt: row.EndedAt, ArchiveOutcome: row.ArchiveOutcome,
+		}
+		if row.Observation != nil {
+			view.UsageSeries = json.RawMessage(*row.Observation)
+		}
+		views = append(views, view)
+	}
+	return views
+}
+
 func usageJSON(raw *string) (*contract.UsageSnapshot, error) {
 	if !present(raw) {
 		return nil, nil
