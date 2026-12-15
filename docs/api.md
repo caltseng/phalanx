@@ -24,8 +24,8 @@ themselves. A route test fails if any other route is missing from the spec.
 
 Successful owner/runner bearer calls refresh the acting Captain's `heartbeat_at`
 once it is a minute old, renewing liveness without changing the declared stale window.
-`wake_at` tracks the last recorded wake for scheduling; activity and plain heartbeats
-leave it unchanged. The CLI falls back to `heartbeat_at` if `wake_at` is absent.
+`wake_at` advances only on a new wake count. Without it, scheduling starts at registration
+(or an earlier heartbeat after clock skew).
 Attribution (not authorization) uses
 `X-Phalanx-Captain-ID`, `X-Phalanx-Captain-Session` (native reference), or validated
 `captain_id` for Captain actions and writer registration/update/withdrawal. Unattributed

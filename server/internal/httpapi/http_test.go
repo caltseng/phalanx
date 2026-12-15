@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -125,11 +126,22 @@ func TestCaptainActivityKeepsOnlyTheActingCaptainLive(t *testing.T) {
 
 type captainActivityCountingStore struct {
 	storage.Store
-	writes int
+	writes    atomic.Int32
+	afterRead func(context.Context) error
+}
+
+func (s *captainActivityCountingStore) Read(ctx context.Context, read func(storage.Tx) error) error {
+	if err := s.Store.Read(ctx, read); err != nil {
+		return err
+	}
+	if s.afterRead != nil {
+		return s.afterRead(ctx)
+	}
+	return nil
 }
 
 func (s *captainActivityCountingStore) Write(ctx context.Context, write func(storage.Tx) error) error {
-	s.writes++
+	s.writes.Add(1)
 	return s.Store.Write(ctx, write)
 }
 
@@ -170,21 +182,21 @@ func TestCaptainActivityWriteFloorAndStaleRecovery(t *testing.T) {
 	ref = "ghapp://sessions/01234567-ABCD-4567-89AB-0123456789AB"
 	currentPath := "/v1/captains/current?session_ref=" + ref
 	now = start.Add(59 * time.Second)
-	if body := get(currentPath, ref); store.writes != 0 || !strings.Contains(body, `"status":"routable"`) {
-		t.Fatalf("fresh scoped GET: %d writes, %s", store.writes, body)
+	if body := get(currentPath, ref); store.writes.Load() != 0 || !strings.Contains(body, `"status":"routable"`) {
+		t.Fatalf("fresh scoped GET: %d writes, %s", store.writes.Load(), body)
 	}
 	refreshAt := start.Add(time.Minute)
 	for i := range 12 {
 		now = refreshAt.Add(time.Duration(i) * time.Second)
 		get(currentPath, ref)
 	}
-	assertHeartbeat := func(writes int, at time.Time) {
+	assertHeartbeat := func(writes int32, at time.Time) {
 		t.Helper()
 		view := read()
 		heartbeat, err := time.Parse(time.RFC3339Nano, view.HeartbeatAt)
-		if store.writes != writes || err != nil || !heartbeat.Equal(at) || !view.Live || view.Stale {
+		if store.writes.Load() != writes || err != nil || !heartbeat.Equal(at) || !view.Live || view.Stale {
 			t.Fatalf("want %d writes and live heartbeat at %s; got %d writes, heartbeat %q, live=%t stale=%t",
-				writes, at, store.writes, view.HeartbeatAt, view.Live, view.Stale)
+				writes, at, store.writes.Load(), view.HeartbeatAt, view.Live, view.Stale)
 		}
 	}
 	assertHeartbeat(1, refreshAt)
@@ -193,7 +205,31 @@ func TestCaptainActivityWriteFloorAndStaleRecovery(t *testing.T) {
 	if view := read(); view.Live || !view.Stale {
 		t.Fatalf("Captain should be stale before renewed activity: live=%t stale=%t", view.Live, view.Stale)
 	}
-	get(currentPath, ref)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var arrivals atomic.Int32
+	bothRead := make(chan struct{})
+	store.afterRead = func(ctx context.Context) error {
+		if arrivals.Add(1) == 2 {
+			close(bothRead)
+		}
+		select {
+		case <-bothRead:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	errors := make(chan error, 2)
+	for range 2 {
+		go func() { errors <- app.CaptainActivity(ctx, "", ref) }()
+	}
+	for range 2 {
+		if err := <-errors; err != nil {
+			t.Error(err)
+		}
+	}
+	store.afterRead = nil
 	assertHeartbeat(2, now)
 }
 

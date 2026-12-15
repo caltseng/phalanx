@@ -319,8 +319,7 @@ func captainActivityDue(row storage.Captain, now time.Time) (bool, error) {
 	return now.Sub(previous) >= captainActivityFloor, nil
 }
 
-// CaptainActivity renews liveness without moving the recorded wake watermark.
-func (a *App) CaptainActivity(ctx context.Context, id, sessionRef string) error {
+func (a *App) dueActivityCaptain(ctx context.Context, id, sessionRef string) (string, error) {
 	var captainID string
 	err := a.Store.Read(ctx, func(tx storage.Tx) error {
 		row, err := activityCaptain(tx, id, sessionRef)
@@ -333,10 +332,22 @@ func (a *App) CaptainActivity(ctx context.Context, id, sessionRef string) error 
 		}
 		return err
 	})
+	return captainID, err
+}
+
+// CaptainActivity renews liveness without moving the recorded wake watermark.
+func (a *App) CaptainActivity(ctx context.Context, id, sessionRef string) error {
+	captainID, err := a.dueActivityCaptain(ctx, id, sessionRef)
 	if err != nil || captainID == "" {
 		return err
 	}
-	// Recheck under the write lock in case another request already renewed it.
+	// Only due requests contend here; recheck before opening a write transaction.
+	a.captainActivityMu.Lock()
+	defer a.captainActivityMu.Unlock()
+	if current, err := a.dueActivityCaptain(ctx, id, sessionRef); err != nil || current != captainID {
+		return err
+	}
+	// Explicit heartbeats and other server instances may still win the store lock.
 	return a.Store.Write(ctx, func(tx storage.Tx) error {
 		row, err := activityCaptain(tx, id, sessionRef)
 		if err != nil || row.ID != captainID {
@@ -429,6 +440,7 @@ func (a *App) CaptainHeartbeat(ctx context.Context, id string, request contract.
 		if err != nil {
 			return err
 		}
+		wake = max(wake, row.WakeCount)
 		if err := tx.CaptainHeartbeat(id, request.CharterRevision, request.State, focus, sessionJSON, now, wake,
 			request.HandoffNote, ending, compaction); err != nil {
 			return err
@@ -451,7 +463,6 @@ func (a *App) CaptainHeartbeat(ctx context.Context, id string, request contract.
 	return result, err
 }
 
-// A plain heartbeat clears the schedule but preserves the last wake's event watermark.
 func recordCaptainWake(tx storage.Tx, row storage.Captain, now string, count int64, request contract.CaptainHeartbeat) error {
 	wake, err := storedCaptainWake(row)
 	if err != nil {
@@ -459,17 +470,18 @@ func recordCaptainWake(tx storage.Tx, row storage.Captain, now string, count int
 	}
 	previousSchedule := wake.NextWakeSeconds
 	wake.NextWakeSeconds = nil
-	if request.State == "active" && (count > row.WakeCount || request.NextWakeSeconds != nil) {
+	newWake := request.State == "active" && count > row.WakeCount
+	if newWake {
 		wake.WakeAt = now
-		if request.NextWakeSeconds != nil {
-			seconds, err := request.NextWakeSeconds.Int64()
-			if err != nil {
-				return err
-			}
-			wake.NextWakeSeconds = &seconds
-		}
 	}
-	if wake.WakeAt == "" {
+	if request.State == "active" && request.NextWakeSeconds != nil {
+		seconds, err := request.NextWakeSeconds.Int64()
+		if err != nil {
+			return err
+		}
+		wake.NextWakeSeconds = &seconds
+	}
+	if wake.WakeAt == "" && wake.NextWakeSeconds == nil {
 		return nil
 	}
 	body, err := contract.Canonical(wake)
@@ -478,8 +490,8 @@ func recordCaptainWake(tx storage.Tx, row storage.Captain, now string, count int
 	}
 	key := storage.CaptainWakeKey(row.ID, now)
 	if _, err := tx.Receipt(storage.CaptainWakeScope, key); err == nil {
-		// A watermark-only receipt must not suppress the first schedule at this instant.
-		if row.HeartbeatAt == now && row.WakeJSON != nil && previousSchedule == nil && wake.NextWakeSeconds != nil {
+		if row.HeartbeatAt == now && row.WakeJSON != nil &&
+			(newWake || (previousSchedule == nil && wake.NextWakeSeconds != nil)) {
 			return tx.ReplaceReceiptResponse(storage.CaptainWakeScope, key, *row.WakeJSON, body)
 		}
 		return nil // A same-instant heartbeat already declared its wake.

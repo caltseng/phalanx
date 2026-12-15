@@ -519,7 +519,9 @@ def next_wake(api, charter, captain, now=None, *, items=None, flags=None):
     """
     now = now or datetime.now(UTC)
     first = WAKE_STEPS_SECONDS[0]
-    wake_at = datetime.fromisoformat(captain.get("wake_at") or captain["heartbeat_at"])
+    created_at = datetime.fromisoformat(captain["created_at"])
+    wake_at = (datetime.fromisoformat(captain["wake_at"]) if captain.get("wake_at")
+               else min(created_at, datetime.fromisoformat(captain["heartbeat_at"])))
     elapsed = (now - wake_at).total_seconds()
     if items is None:
         items, warnings = _open_executions(api)
@@ -575,7 +577,7 @@ def next_wake(api, charter, captain, now=None, *, items=None, flags=None):
     else:
         previous = captain.get("next_wake_seconds") or first
         step = next((value for value in WAKE_STEPS_SECONDS if value > previous), WAKE_STEPS_SECONDS[-1])
-    age = _since(captain["created_at"], now)
+    age = (now - created_at).total_seconds()
     question_deadlines = [
         QUESTION_ESCALATION_SECONDS - item["wait_age_seconds"]
         for item in items if item["status"] == "waiting_for_input"

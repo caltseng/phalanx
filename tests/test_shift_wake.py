@@ -453,10 +453,36 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         self.assertFalse(current["stale"])
         self.assertGreater(datetime.fromisoformat(current["stale_at"]), datetime.fromisoformat(before["stale_at"]))
         self.assertGreater(datetime.fromisoformat(current["heartbeat_at"]), datetime.fromisoformat(old))
+        beat = shift.heartbeat(self.api, self.charter, captain_id, include_launch=False)["captain"]
+        self.assertEqual(beat["next_wake_seconds"], wake["next_wake_seconds"])
+        for count in (wake["wake_count"] - 1, wake["wake_count"]):
+            replay = self.api(path, method="PUT", body={
+                "charter_revision": self.charter["revision"], "state": "active",
+                "wake_count": count, "next_wake_seconds": wake["next_wake_seconds"],
+            })
+            self.assertEqual(replay["wake_at"], old)
         after = shift.wake(self.api, self.charter, captain_id, config=self.config)["next_wake"]
         self.assertEqual(after["step_seconds"], shift.WAKE_STEPS_SECONDS[0])
         self.assertTrue({"writer confirmation pending", "new owner questions", "new flags"}
                         .issubset(after["reason"].split(", ")), after)
+
+    def test_activity_does_not_hide_first_signals_before_a_recorded_wake(self):
+        captain = shift.start(self.api, self.charter, "first-wake", config=self.config)["captain"]
+        captain_id = captain["id"]
+        old = (datetime.fromisoformat(captain["created_at"]) - timedelta(minutes=2)).isoformat()
+        with write_transaction(self.database) as db:
+            db.execute("UPDATE captains SET created_at=?,heartbeat_at=? WHERE id=?", (old, old, captain_id))
+        item = self.item()
+        shift.launch(self.api, self.config, self.charter, captain_id, item["id"])
+        first = self.api(f"/v1/captains/{captain_id}")
+        legacy = shift.heartbeat(self.api, self.charter, captain_id, next_wake_seconds=1800,
+                                 include_launch=False)["captain"]
+        for snapshot in (first, legacy):
+            with self.subTest(schedule=snapshot["next_wake_seconds"]):
+                self.assertGreater(datetime.fromisoformat(snapshot["heartbeat_at"]), datetime.fromisoformat(old))
+                upcoming = shift.next_wake(self.api, self.charter, snapshot)
+                self.assertEqual(upcoming["step_seconds"], shift.WAKE_STEPS_SECONDS[0], upcoming)
+                self.assertIn("writer confirmation pending", upcoming["reason"])
 
     def test_overdue_development_wake_requires_investigation_until_stage_advances(self):
         captain = shift.start(self.api, self.charter, "investigation-captain", config=self.config)["captain"]

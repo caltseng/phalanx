@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
@@ -35,6 +36,8 @@ type App struct {
 	Clock       func() time.Time
 	ID          func() (string, error)
 	afterIntent func() // test-only barrier after the intent commits, never wire/config input
+
+	captainActivityMu sync.Mutex
 }
 
 func New(store storage.Store) *App {
