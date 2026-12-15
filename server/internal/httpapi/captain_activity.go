@@ -15,15 +15,17 @@ func (h *Handler) captainActivityResponse(w http.ResponseWriter, r *http.Request
 	switch q.route.name {
 	case "captainHeartbeat", "captainRegister", "captainRemove":
 		return w
-	case "captainAction", "writerRegister", "writerUpdate", "writerWithdraw":
-		body, _ := q.input.(map[string]any)
-		id, _ = body["captain_id"].(string)
-		session = ""
 	}
-	if id == "" && session == "" {
+	if id == "" && session == "" && !q.bodyPresent {
 		return w
 	}
 	return captainActivityWriter{ResponseWriter: w, refresh: func() {
+		if q.captainActor != "" {
+			id, session = q.captainActor, ""
+		}
+		if id == "" && session == "" {
+			return
+		}
 		if err := h.App.CaptainActivity(q.ctx, id, session); err != nil {
 			// A business mutation may already have committed. Report the liveness
 			// failure separately rather than returning an error that could replay it.

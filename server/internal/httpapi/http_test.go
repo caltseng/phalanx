@@ -123,6 +123,80 @@ func TestCaptainActivityKeepsOnlyTheActingCaptainLive(t *testing.T) {
 	}
 }
 
+type captainActivityCountingStore struct {
+	storage.Store
+	writes int
+}
+
+func (s *captainActivityCountingStore) Write(ctx context.Context, write func(storage.Tx) error) error {
+	s.writes++
+	return s.Store.Write(ctx, write)
+}
+
+func TestCaptainActivityWriteFloorAndStaleRecovery(t *testing.T) {
+	app := fixtureApp(t)
+	handler := &Handler{App: app, Runner: "runner"}
+	start := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	now := start
+	app.Clock = func() time.Time { return now }
+	ref := "ghapp://sessions/01234567-abcd-4567-89ab-0123456789ab"
+	if err := app.Store.Write(context.Background(), func(tx storage.Tx) error {
+		return tx.InsertCaptain("captain", ref, "charter", `{"repositories":{}}`, start.Format(time.RFC3339), nil)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	store := &captainActivityCountingStore{Store: app.Store}
+	app.Store = store
+	get := func(path, session string) string {
+		t.Helper()
+		req := httptest.NewRequest("GET", path, nil)
+		req.Header.Set("Authorization", "Bearer runner")
+		req.Header.Set("X-Phalanx-Captain-Session", session)
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != 200 || res.Header().Get("X-Phalanx-Liveness") != "" {
+			t.Fatalf("GET %s: %d %s", path, res.Code, res.Body)
+		}
+		return res.Body.String()
+	}
+	read := func() application.CaptainView {
+		t.Helper()
+		var view application.CaptainView
+		if err := json.Unmarshal([]byte(get("/v1/captains/captain", "")), &view); err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	ref = "ghapp://sessions/01234567-ABCD-4567-89AB-0123456789AB"
+	currentPath := "/v1/captains/current?session_ref=" + ref
+	now = start.Add(59 * time.Second)
+	if body := get(currentPath, ref); store.writes != 0 || !strings.Contains(body, `"status":"routable"`) {
+		t.Fatalf("fresh scoped GET: %d writes, %s", store.writes, body)
+	}
+	refreshAt := start.Add(time.Minute)
+	for i := range 12 {
+		now = refreshAt.Add(time.Duration(i) * time.Second)
+		get(currentPath, ref)
+	}
+	assertHeartbeat := func(writes int, at time.Time) {
+		t.Helper()
+		view := read()
+		heartbeat, err := time.Parse(time.RFC3339Nano, view.HeartbeatAt)
+		if store.writes != writes || err != nil || !heartbeat.Equal(at) || !view.Live || view.Stale {
+			t.Fatalf("want %d writes and live heartbeat at %s; got %d writes, heartbeat %q, live=%t stale=%t",
+				writes, at, store.writes, view.HeartbeatAt, view.Live, view.Stale)
+		}
+	}
+	assertHeartbeat(1, refreshAt)
+
+	now = refreshAt.Add(16 * time.Minute)
+	if view := read(); view.Live || !view.Stale {
+		t.Fatalf("Captain should be stale before renewed activity: live=%t stale=%t", view.Live, view.Stale)
+	}
+	get(currentPath, ref)
+	assertHeartbeat(2, now)
+}
+
 func TestIntakeWritesReceiptBytesOnFirstResponseAndReplay(t *testing.T) {
 	app := fixtureApp(t)
 	handler := &Handler{App: app, Owner: "owner", Runner: "runner"}

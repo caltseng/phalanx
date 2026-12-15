@@ -40,7 +40,7 @@ type Captain struct {
 	WakeCount, ReinforcedInterval                                  int64
 	CompactionCount                                                *int64
 	RegistryRemovalJSON                                            *string
-	// WakeJSON is the idle wake declared with the current heartbeat, if any.
+	// WakeJSON carries the wake watermark and any idle schedule for the current heartbeat.
 	WakeJSON *string
 }
 
@@ -55,7 +55,7 @@ type CaptainBriefing struct {
 	PendingFull                               bool
 }
 
-// CaptainWakeScope receipts bind a declared idle wake to the exact heartbeat that carried it.
+// CaptainWakeScope receipts attach wake metadata to the current heartbeat.
 const CaptainWakeScope = "captain-wake"
 
 // CaptainWakeKey identifies the captain-wake receipt for one heartbeat.

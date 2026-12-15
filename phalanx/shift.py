@@ -519,8 +519,8 @@ def next_wake(api, charter, captain, now=None, *, items=None, flags=None):
     """
     now = now or datetime.now(UTC)
     first = WAKE_STEPS_SECONDS[0]
-    elapsed = _since(captain["heartbeat_at"], now)
-    heartbeat_at = datetime.fromisoformat(captain["heartbeat_at"])
+    wake_at = datetime.fromisoformat(captain.get("wake_at") or captain["heartbeat_at"])
+    elapsed = (now - wake_at).total_seconds()
     if items is None:
         items, warnings = _open_executions(api)
         for warning in warnings:
@@ -544,15 +544,15 @@ def next_wake(api, charter, captain, now=None, *, items=None, flags=None):
     open_writers = [item["writer"] for item in items
                     if item["writer"] and item["writer"]["state"] != "ended"]
     if any(not writer.get("confirmed_at") and writer.get("created_at")
-           and heartbeat_at < datetime.fromisoformat(writer["created_at"]) <= now
+           and wake_at < datetime.fromisoformat(writer["created_at"]) <= now
            for writer in open_writers):
         signals.append("writer confirmation pending")
     elif any(writer.get("confirmed_at")
-             and heartbeat_at < datetime.fromisoformat(writer["confirmed_at"]) <= now
+             and wake_at < datetime.fromisoformat(writer["confirmed_at"]) <= now
              for writer in open_writers):
         signals.append("writer confirmed")
     elif any(writer.get("last_progress_at")
-             and heartbeat_at < datetime.fromisoformat(writer["last_progress_at"]) <= now
+             and wake_at < datetime.fromisoformat(writer["last_progress_at"]) <= now
              for writer in open_writers):
         signals.append("recent writer progress")
     if any(item["pickup"] and item["pickup"]["eligible"] and captain["id"] in item["pickup"]["captain_ids"]

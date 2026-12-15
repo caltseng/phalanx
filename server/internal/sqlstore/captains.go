@@ -65,24 +65,19 @@ func (tx *Tx) SaveCaptainBriefing(briefing storage.CaptainBriefing) error {
 }
 
 func (tx *Tx) Captains(limit int) ([]storage.Captain, error) {
-	rows, err := tx.conn.QueryContext(tx.ctx, "SELECT "+tx.captainColumns()+" FROM captains WHERE "+tx.registeredCaptain()+` ORDER BY state=`+tx.text("ended")+`,heartbeat_at DESC,id LIMIT ?`, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	result := []storage.Captain{}
-	for rows.Next() {
-		row, err := scanCaptain(rows)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, row)
-	}
-	return result, rows.Err()
+	return tx.captains("WHERE "+tx.registeredCaptain()+` ORDER BY state=`+tx.text("ended")+`,heartbeat_at DESC,id LIMIT ?`, limit)
 }
 
 func (tx *Tx) AllCaptains() ([]storage.Captain, error) {
-	rows, err := tx.conn.QueryContext(tx.ctx, "SELECT "+tx.captainColumns()+" FROM captains ORDER BY heartbeat_at,id")
+	return tx.captains("ORDER BY heartbeat_at,id")
+}
+
+func (tx *Tx) OpenCaptainsBySession(sessionRef string) ([]storage.Captain, error) {
+	return tx.captains(`WHERE lower(session_ref)=lower(?) AND state!=`+tx.text("ended")+` AND `+tx.registeredCaptain(), sessionRef)
+}
+
+func (tx *Tx) captains(clause string, args ...any) ([]storage.Captain, error) {
+	rows, err := tx.conn.QueryContext(tx.ctx, "SELECT "+tx.captainColumns()+" FROM captains "+clause, args...)
 	if err != nil {
 		return nil, err
 	}

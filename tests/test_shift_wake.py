@@ -415,6 +415,49 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         self.assertTrue(periodic["periodic_audit_due"])
         self.assertFalse(periodic["actionable"])
 
+    def test_activity_keeps_a_long_turn_live_without_consuming_wake_signals(self):
+        captain = shift.start(self.api, self.charter, "long-turn", config=self.config)["captain"]
+        captain_id = captain["id"]
+        path = f"/v1/captains/{captain_id}"
+        question_item = self.item()
+        writer = shift.launch(self.api, self.config, self.charter, captain_id, question_item["id"])
+        self.api(f"/v1/items/{question_item['id']}/executions/{writer['execution_id']}/writer",
+                 body={"captain_id": captain_id, "writer_id": writer["writer"]["id"], "session_id": "asking"},
+                 method="PATCH")
+        base_url, token = credential(Path(writer["worktree"]))
+        writer_api = APIClient(base_url, token).call
+        wake = shift.wake(self.api, self.charter, captain_id, config=self.config)["captain"]
+        old = (datetime.fromisoformat(wake["heartbeat_at"]) - timedelta(minutes=14)).isoformat()
+        with write_transaction(self.database) as db:
+            db.execute("UPDATE captains SET heartbeat_at=?,created_at=? WHERE id=?", (old, old, captain_id))
+            db.execute("UPDATE request_receipts SET idempotency_key=?,response_json=json_set(response_json,'$.wake_at',?) "
+                       "WHERE scope='captain-wake' AND idempotency_key=?",
+                       (f"{captain_id}@{old}", old, f"{captain_id}@{wake['heartbeat_at']}"))
+        before = self.api(path)
+        binding = writer_api("/v1/writer")
+        writer_api(f"/v1/items/{question_item['id']}/executions/{binding['id']}/result", body={
+            "attempt_id": binding["writer"]["attempt_id"], "stage": binding["state"]["stage"],
+            "expected_version": binding["version"], "outcome": "needs_input",
+            "question": {"prompt": "Which audience?", "options": ["Ops"], "handoff": "Draft outline ready"},
+        })
+        self.api("/v1/flags", method="PUT", body={
+            "kind": "review_wait", "item_id": question_item["id"], "execution_id": writer["execution_id"],
+            "reason": "Awaiting independent review", "recovery": "Resume after reviewer responds",
+        })
+        pending = self.item()
+        shift.launch(self.api, self.config, self.charter, captain_id, pending["id"])
+        self.api(f"/v1/items/{pending['id']}/captain-actions",
+                 body={"captain_id": captain_id, "action": "coordinated", "reason": "Waiting for native confirmation"})
+        current = self.api(path)
+        self.assertTrue(current["live"])
+        self.assertFalse(current["stale"])
+        self.assertGreater(datetime.fromisoformat(current["stale_at"]), datetime.fromisoformat(before["stale_at"]))
+        self.assertGreater(datetime.fromisoformat(current["heartbeat_at"]), datetime.fromisoformat(old))
+        after = shift.wake(self.api, self.charter, captain_id, config=self.config)["next_wake"]
+        self.assertEqual(after["step_seconds"], shift.WAKE_STEPS_SECONDS[0])
+        self.assertTrue({"writer confirmation pending", "new owner questions", "new flags"}
+                        .issubset(after["reason"].split(", ")), after)
+
     def test_overdue_development_wake_requires_investigation_until_stage_advances(self):
         captain = shift.start(self.api, self.charter, "investigation-captain", config=self.config)["captain"]
         item = self.item(target="checked_in")
