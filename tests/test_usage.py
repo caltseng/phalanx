@@ -211,7 +211,7 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
                         "session_id": session, "session_created_at": created.isoformat(),
                         "cutoff": session_view["ended_at"], "last_event_at": session_view["ended_at"],
                         "events": 2, "input_tokens": 100, "output_tokens": 12,
-                        "source_version": "fixture app build",
+                        "total_nano_aiu": 1245000000, "source_version": "fixture app build",
                     }), encoding="utf-8")
                 args = Namespace(file=None, codex_app_server=runtime == "codex", copilot_app_session=provider_file,
                                  item=self.item, execution=self.execution, writer=self.writer, captain=self.captain)
@@ -232,13 +232,10 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
                     self.assertEqual(usage[view]["tokens"]["input"], 100)
                     self.assertEqual(usage[view]["tokens"]["output"], 12)
                 credits = usage["sessions"][0]["snapshot"]["credits"]
-                if runtime == "codex":
-                    self.assertEqual(credits["basis"], "estimated")
-                    self.assertEqual(float(credits["amount"]), 1.245)
-                    for view in ("item", "execution"):
-                        self.assertEqual(usage[view]["credits"], credits)
-                else:
-                    self.assertIsNone(credits)
+                self.assertEqual(credits["basis"], "estimated" if runtime == "codex" else "provider_reported")
+                self.assertEqual(float(credits["amount"]), 1.245)
+                for view in ("item", "execution"):
+                    self.assertEqual(usage[view]["credits"], credits)
 
     def test_copilot_archive_check_and_captain_backfill_after_archive(self):
         session = "copilot-backfill"
@@ -256,6 +253,7 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
                     "session_id": session, "session_created_at": bound["created_at"],
                     "window_start": bound["created_at"], "cutoff": cutoff, "last_event_at": cutoff,
                     "events": 2, "input_tokens": tokens, "output_tokens": 4, "source_version": "fixture build",
+                    "total_nano_aiu": tokens * 1_000_000,
                 }), encoding="utf-8")
 
             aggregate(datetime.now(UTC).isoformat(), 12)
@@ -282,7 +280,7 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
             archived, = view["usage_backfill"]
             self.assertEqual(archived, {**pending, "archive_outcome": "archived"})
             ended = datetime.fromisoformat(archived["ended_at"])
-            aggregate(ended.astimezone(timezone(timedelta(hours=-8))).isoformat(), 20)
+            aggregate(ended.astimezone(timezone(timedelta(hours=20))).isoformat(), 20)
             args = Namespace(file=None, codex_app_server=False, copilot_app_session=path,
                              item=self.item, execution=self.execution, writer=self.writer, captain=self.captain)
             self.assertTrue(shift_cli._usage_command(runner, args, {"runtime": "copilot-app"})["accepted"])
@@ -291,7 +289,7 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
         for view in ("execution", "item"):
             self.assertEqual(usage[view]["status"], "observed")
             self.assertEqual(usage[view]["tokens"]["input"], 20)
-            self.assertNotIn("credits", usage[view])
+            self.assertEqual(usage[view]["credits"]["amount"], "0.02")
 
     def test_unavailable_final_acquisition_clears_backfill(self):
         session = "copilot-no-history"

@@ -6,17 +6,23 @@ import (
 	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
-func sqliteUsageTimestamp(value string) string {
-	// SQLite's date functions round fractions; normalize the zone on whole seconds only.
-	return `strftime('%s', substr(` + value + `,1,19) || CASE WHEN substr(` + value + `,-1)='Z'
-		THEN 'Z' ELSE substr(` + value + `,-6) END) || '.' ||
-		CASE WHEN substr(` + value + `,20,1)='.' THEN substr(` + value + `,21,6) ELSE '000000' END`
+func (tx *Tx) usageTimestampMicros(value string) string {
+	// Stored fractions have six digits. Parse only whole seconds as UTC, then subtract
+	// the offset explicitly because SQL timestamp parsers reject some valid RFC3339 offsets.
+	whole := `substr(` + value + `,1,19) || 'Z'`
+	seconds := tx.sql(`CAST(strftime('%s', `+whole+`) AS bigint)`, `CAST(EXTRACT(EPOCH FROM (`+whole+`)::timestamptz) AS bigint)`)
+	zone := `substr(` + value + `,length(` + value + `)-5,6)`
+	offset := `CASE WHEN substr(` + value + `,length(` + value + `),1)='Z' THEN 0 ELSE
+		(CASE WHEN substr(` + zone + `,1,1)='-' THEN -1 ELSE 1 END) *
+		(CAST(substr(` + zone + `,2,2) AS integer)*3600 + CAST(substr(` + zone + `,5,2) AS integer)*60) END`
+	fraction := `CASE WHEN substr(` + value + `,20,1)='.' THEN CAST(substr(` + value + `,21,6) AS integer) ELSE 0 END`
+	return `(` + seconds + ` - (` + offset + `))*1000000 + (` + fraction + `)`
 }
 
 func (tx *Tx) usageBackfill(group, selector string, filter storage.UsageBackfillFilter, parameters ...any) (map[string][]storage.UsageBackfillRow, error) {
 	status := tx.sql(`json_extract(observation,'$.status')`, `bytes(observation::json->>'status')`)
-	cutoff := tx.sql(sqliteUsageTimestamp(`json_extract(observation,'$.cutoff')`), `(observation::json->>'cutoff')::timestamptz`)
-	ended := tx.sql(sqliteUsageTimestamp("ended_at"), `convert_from(ended_at,'UTF8')::timestamptz`)
+	cutoff := tx.usageTimestampMicros(tx.sql(`json_extract(observation,'$.cutoff')`, `(observation::json->>'cutoff')`))
+	ended := tx.usageTimestampMicros(tx.sql("ended_at", `convert_from(ended_at,'UTF8')`))
 	args := append([]any{filter.Runtime, filter.EndReason}, parameters...)
 	args = append(args, filter.PendingStatus, filter.Limit)
 	rows, err := tx.conn.QueryContext(tx.ctx, `WITH candidates AS (

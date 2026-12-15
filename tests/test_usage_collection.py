@@ -175,7 +175,12 @@ class NativeUsageTest(unittest.TestCase):
             })
             self.assertEqual((snapshot["sequence"], snapshot["window_start"], snapshot["account"]),
                              (5, inside, "original-account"))
-            self.assertIsNone(snapshot["credits"])
+            self.assertEqual(snapshot["credits"], {
+                "amount": "2.25", "unit": "GitHub AI credits", "basis": "provider_reported",
+                "source": "Copilot assistant_usage_events.total_nano_aiu",
+            })
+            db.execute("UPDATE assistant_usage_events SET total_nano_aiu=NULL WHERE created_at=?", (last,))
+            self.assertIsNone(db.execute(query).fetchone()["total_nano_aiu"])
 
     def test_copilot_mismatched_session_or_cutoff_is_refused(self):
         self.row["runtime"] = "copilot-app"

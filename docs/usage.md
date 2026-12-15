@@ -32,8 +32,8 @@ attribution (especially `window_start`), or the writer's `created_at` when there
 If final acquisition is impossible, submit `--unavailable "REASON"`; it preserves any earlier
 measured subtotal. Usage never gates archival or delivery.
 
-The local token query does not measure credits. Scribe shows those credits as unavailable,
-not zero. Existing explicitly reported provider credit quantities retain their provenance.
+The local query reports provider credits only when every event in the window has a credit
+measurement. Scribe shows missing credits as unavailable, not zero.
 
 ```text
 phx shift usage --captain CAPTAIN --item ITEM --execution EXECUTION --writer WRITER --copilot-app-session ROW.json
