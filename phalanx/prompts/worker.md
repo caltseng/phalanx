@@ -189,14 +189,11 @@ blocks a stage; retry on the next pass.
 
 ## Usage at publication or delivery
 
-For Copilot App, capture usage for your exact session at publication (or the first delivery
-pass while still bound), or before submitting a report's storage result. Read `$work status`:
-use `writer.session_id`, use the latest
-`usage.acquisition_error` or `usage.snapshot` `window_start` if present (otherwise
-`writer.created_at`), and choose the current RFC 3339 UTC time as the cutoff.
+For Copilot App, capture usage at publication or delivery (reports: before storage).
+From `$work status`, use `writer.session_id` and `window_start` from `usage.acquisition_error`
+or `usage.snapshot` (otherwise `writer.created_at`). Use the current UTC time as cutoff.
 
 {{copilot_usage_query}}
 
-Submit `$work usage --copilot-app-session <row.json>` before the binding ends. If the query or
-submission is unavailable, continue delivery; the Captain can backfill at the ended cutoff.
-Other runtimes can use `$work usage --file <snapshot.json>` as described in `docs/usage.md`.
+Submit `$work usage --copilot-app-session <row.json>` while bound. Never delay delivery for usage.
+Other runtimes: `$work usage --file <snapshot.json>` (see `docs/usage.md`).
