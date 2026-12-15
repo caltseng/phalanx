@@ -211,7 +211,7 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
                         "session_id": session, "session_created_at": created.isoformat(),
                         "cutoff": session_view["ended_at"], "last_event_at": session_view["ended_at"],
                         "events": 2, "input_tokens": 100, "output_tokens": 12,
-                        "total_nano_aiu": 1245000000, "source_version": "fixture app build",
+                        "credit_events": 2, "total_nano_aiu": 1245000000, "source_version": "fixture app build",
                     }), encoding="utf-8")
                 args = Namespace(file=None, codex_app_server=runtime == "codex", copilot_app_session=provider_file,
                                  item=self.item, execution=self.execution, writer=self.writer, captain=self.captain)
@@ -253,7 +253,7 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
                     "session_id": session, "session_created_at": bound["created_at"],
                     "window_start": bound["created_at"], "cutoff": cutoff, "last_event_at": cutoff,
                     "events": 2, "input_tokens": tokens, "output_tokens": 4, "source_version": "fixture build",
-                    "total_nano_aiu": nano_aiu,
+                    "credit_events": 2 if nano_aiu is not None else 0, "total_nano_aiu": nano_aiu,
                 }), encoding="utf-8")
 
             aggregate(datetime.now(UTC).isoformat(), 12, 12_000_000)
