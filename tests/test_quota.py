@@ -7,6 +7,7 @@ follows the documented Copilot SDK `account.getQuota` result fields; no Copilot 
 was available to record a live one.
 """
 
+from argparse import Namespace
 import json
 from pathlib import Path
 import sys
@@ -14,7 +15,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from phalanx import codex_rpc, quota
+from phalanx import codex_rpc, quota, shift_cli
 
 FIXTURES = Path(__file__).resolve().parent / "quota-fixtures"
 OBSERVED = "2026-12-07T15:00:00+00:00"
@@ -22,16 +23,22 @@ OBSERVED = "2026-12-07T15:00:00+00:00"
 FAKE_APP_SERVER = r"""
 import json, sys
 mode, fixture = sys.argv[1], sys.argv[2]
+initialized = False
 for line in sys.stdin:
     message = json.loads(line)
     if message.get("method") == "initialize":
         reply = {"id": message["id"], "result": {"userAgent": "phalanx/0.87.0 (fixture)"}}
+    elif message.get("method") == "initialized":
+        initialized = True
+        continue
     elif message.get("method") == "account/rateLimits/read":
+        assert initialized
         if mode == "exit":
             sys.exit(0)
         reply = ({"id": message["id"], "error": {"code": -32600, "message": "not signed in"}} if mode == "error"
                  else {"id": message["id"], "result": json.load(open(fixture, encoding="utf-8"))})
         print(json.dumps({"method": "account/rateLimits/updated", "params": {}}), flush=True)
+        print(json.dumps({"method": "server/request", "id": message["id"]}), flush=True)
     else:
         continue
     print(json.dumps(reply), flush=True)
@@ -87,14 +94,19 @@ class QuotaNormalizationTest(unittest.TestCase):
 
 
 class CodexCollectorTest(unittest.TestCase):
-    def collect(self, mode, fixture="codex-0.87.0-rate-limits.json"):
+    def collect(self, mode, *, via_shift=False):
         with tempfile.TemporaryDirectory() as directory:
             script = Path(directory) / "app_server.py"
             script.write_text(FAKE_APP_SERVER, encoding="utf-8")
-            return quota.collect_codex([sys.executable, str(script), mode, str(FIXTURES / fixture)], timeout=30)
+            command = [sys.executable, str(script), mode, str(FIXTURES / "codex-0.87.0-rate-limits.json")]
+            if via_shift:
+                api = Mock(side_effect=lambda route, *, body, method: body)
+                return shift_cli._quota_command(api, {"codex_app_server": command},
+                                                Namespace(codex_app_server=True, captain="captain"))
+            return quota.collect_codex(command, timeout=30)
 
     def test_reads_rate_limits_over_app_server_stdio(self):
-        snapshot = self.collect("ok")
+        snapshot = self.collect("ok", via_shift=True)
         self.assertEqual((snapshot["status"], snapshot["source_version"]), ("observed", "codex-cli 0.87.0"))
         self.assertEqual([b["remaining_percent"] for b in snapshot["buckets"]], [97, 77])
 
@@ -102,7 +114,7 @@ class CodexCollectorTest(unittest.TestCase):
         with patch.object(codex_rpc, "time", Mock(monotonic=Mock(side_effect=[10, 41]))):
             snapshot = self.collect("ok")
         self.assertEqual(snapshot["status"], "unavailable")
-        self.assertIn("did not answer in time", snapshot["reason"])
+        self.assertIn("did not answer initialize in time", snapshot["reason"])
 
     def test_app_server_failures_are_unavailable(self):
         for mode, reason in (("error", "not signed in"), ("exit", "exited before answering")):

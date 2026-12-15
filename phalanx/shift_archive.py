@@ -114,9 +114,6 @@ def archive_check(api, config, charter, session_id, reported_by, *, item_id=None
             repository = item["repository_id"]
             if repository not in charter["repositories"]:
                 raise WorkspaceError(f"Repository {repository} is outside the charter")
-            if backfill := [row for row in current.get("usage_backfill", ()) if row["item_id"] == item_id]:
-                return {"can_archive": False, "session_id": session_id, "usage_backfill": backfill,
-                        "reason": "Missing final usage snapshot; submit observed or reasoned unavailable usage with phx shift usage"}
             mapping = config["repositories"][repository]
             remote = repository_remotes(api).get(repository)
             if remote is None:

@@ -18,7 +18,9 @@ Repeat `--superseded-by` for multiple replacement items; providing replacements 
 `superseded`. The `superseded` category requires at least one replacement. Replacement IDs
 must identify distinct existing items other than the one being cancelled. The cancellation
 API accepts the same optional `reason_category` and `superseded_by` (array of IDs) fields;
-the original `--reason`-only command and API body still work.
+the original `--reason`-only command and API body still work without assigning a category
+or linking replacements. At upgrade, the server backfills recognized historical cancellation
+metadata once before serving the board. Unrecognized reasons stay uncategorized.
 Use `cancel --execution <id> --version <version>` when the cancellation depends on an
 earlier inspection, so it cannot apply to a changed or replaced execution.
 For verified redundant intake, add `--repair-retirement` to also reject live reservations,

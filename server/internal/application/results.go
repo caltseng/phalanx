@@ -290,7 +290,7 @@ func (a *App) advanceWriter(tx storage.Tx, writerID string, previousAttempt *str
 			return nil, err
 		}
 		if Terminal(state.Status) {
-			if err := tx.EndWriters(writer.ExecutionID, string(state.Status), timestamp(a.Clock())); err != nil {
+			if err := tx.EndWriters(writer.ExecutionID, executionEndReason(state.Status), timestamp(a.Clock())); err != nil {
 				return nil, err
 			}
 		} else {

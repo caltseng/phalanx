@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
@@ -98,6 +99,9 @@ func auditBatch(tx storage.Tx, nowMS int64) error {
 
 func (a *App) StartReconciliation(ctx context.Context) error {
 	return a.Store.Write(ctx, func(tx storage.Tx) error {
+		if err := backfillCancellations(tx); err != nil {
+			return fmt.Errorf("backfill cancellation metadata: %w", err)
+		}
 		if err := tx.StartDependencyAudit(); err != nil {
 			return err
 		}

@@ -1,14 +1,14 @@
-"""Read-only direct worktree accounting and fenced, single-worktree reclamation."""
+"""Read-only direct worktree accounting."""
 
 from collections import defaultdict
-from dataclasses import dataclass
 import os
 from pathlib import Path
 import re
 import stat
 
 from .api_client import APIError, iter_executions
-from .workspaces import WorkspaceError, WorkspaceManager, _git_lock, _remote_identity, git as workspace_git, run_git
+from .git import run_git
+from .workspaces import WorkspaceError, WorkspaceManager, git as workspace_git
 
 
 OID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
@@ -68,9 +68,7 @@ def _status_rows(api, repository):
 
 
 def _remote_heads(manager):
-    url = git(manager.checkout, "remote", "get-url", "origin").rstrip("\n")
-    if _remote_identity(url, manager.checkout) != manager.expected_remote:
-        raise WorkspaceError("Origin transport resolves to a different repository")
+    manager.verify_origin_transport()
     heads = {}
     for line in git(manager.checkout, "ls-remote", "--heads", "origin").splitlines():
         oid, sep, ref = line.partition("\t")
@@ -104,7 +102,7 @@ def inventory(api, config, charter, repositories):
             continue
         try:
             manager = WorkspaceManager(mapping["checkout"], repositories[repository], root)
-            common = manager._verify_checkout()
+            common = manager.verify_checkout()
             records = list(_registrations(manager))
         except (WorkspaceError, OSError, ValueError):
             errors[repository] = "Local repository or Git registrations could not be verified (requires Git --no-lazy-fetch)"
@@ -121,7 +119,7 @@ def inventory(api, config, charter, repositories):
         locations = {}
         for item, history in executions.items():
             try:
-                location, _, _ = manager._location(common, item)
+                location, _, _ = manager.reserved_location(common, item)
             except (WorkspaceError, OSError):
                 continue
             locations[location] = item, history
@@ -137,7 +135,7 @@ def inventory(api, config, charter, repositories):
             row = {"repository": repository, "path": str(path), "branch": branch, "head": head,
                    "item": None, "executions": [], "preservation": "unknown", "logical_bytes": None,
                    "tracked_cleanliness": "unknown", "historical_writer_sessions": "unknown",
-                   "reclamation_blockers": ["No exclusive runtime and launch retirement guard"]}
+                   "reclamation_blockers": []}
             rows.append(row)
             blockers = row["reclamation_blockers"]
             if index == 0 or path == manager.checkout or any(
@@ -158,11 +156,11 @@ def inventory(api, config, charter, repositories):
                 continue
             item, history = match
             try:
-                expected, default_branch, reservation = manager._location(common, item)
+                expected, default_branch, reservation = manager.reserved_location(common, item)
                 if not branch or reservation not in git(manager.checkout, "for-each-ref",
                                                         "--format=%(refname)", reservation).splitlines():
                     raise WorkspaceError("Missing reservation or branch")
-                admin, current_head = manager._identity(
+                admin, current_head = manager.worktree_identity(
                     expected, branch.removeprefix("refs/heads/"), common, git_flags=LOCAL_GIT_FLAGS)
                 if current_head != head:
                     raise WorkspaceError("Worktree HEAD changed during inventory")
@@ -170,7 +168,6 @@ def inventory(api, config, charter, repositories):
                 blockers.append("Worktree ownership or checkout identity could not be verified")
                 continue
             row["item"] = item
-            blockers.append("Only the latest writer per execution is projected; older sessions are unknown")
             if branch != f"refs/heads/{default_branch}":
                 blockers.append("Nonstandard branch needs separate delivery identity verification")
             for execution in history:
@@ -214,17 +211,6 @@ def inventory(api, config, charter, repositories):
     return {"worktree_root": str(root), "worktrees": rows, "unmapped_entries": unmapped, "errors": errors}
 
 
-@dataclass(frozen=True)
-class Retirement:
-    item: str
-    execution: str
-    writer: str
-    session: str
-    head: str
-    common: Path
-    worktree: Path
-
-
 def _check_admin(admin, common):
     info = _path_info(admin)
     if (info is None or _redirected(info) or admin != admin.resolve()
@@ -237,124 +223,3 @@ def _check_admin(admin, common):
         if redirected or not (relative in directories and stat.S_ISDIR(info.st_mode)
                               or relative in files and stat.S_ISREG(info.st_mode)):
             raise WorkspaceError("Worktree has unclassified Git metadata")
-
-
-def _check_removable(path, checkout, common, admin, head, tips):
-    if run_git(path, *LOCAL_GIT_FLAGS, "diff-index", "--cached", "--quiet", "--no-ext-diff", "--no-textconv",
-               head, "--", check=False, allowed_returncodes={0, 1}, error=WorkspaceError).returncode:
-        raise WorkspaceError("Worktree has staged changes")
-    index = git(path, "ls-files", "--stage", "-z")
-    flags = git(path, "ls-files", "-v", "-z")
-    if any(not entry.startswith("H ") for entry in flags.split("\0") if entry):
-        raise WorkspaceError("Git index entries can hide local data")
-    tracked = {}
-    directories = set()
-    for entry in filter(None, index.split("\0")):
-        mode_oid_stage, _, name = entry.partition("\t")
-        if not name or not re.fullmatch(r"100(?:644|755) [0-9a-f]+ 0", mode_oid_stage):
-            raise WorkspaceError("Worktree has unsupported index entries")
-        relative = Path(name)
-        mode, oid, _ = mode_oid_stage.split()
-        tracked[relative] = mode, oid
-        directories.update(relative.parents)
-    seen = set()
-    files = tracked.keys() | {Path(".git")}
-    for entry, info, redirected in _entries(path):
-        relative = entry.relative_to(path)
-        allowed = directories if stat.S_ISDIR(info.st_mode) else files
-        if (redirected or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode))
-                or relative not in allowed or relative in seen):
-            raise WorkspaceError("Worktree has unexpected, untracked or ignored data")
-        seen.add(relative)
-        if relative in tracked:
-            mode, oid = tracked[relative]
-            attribute = git(path, "check-attr", "-z", "filter", "--", str(relative)).split("\0")
-            if len(attribute) != 4 or attribute[2] not in {"unspecified", "unset"}:
-                raise WorkspaceError("A checkout filter could run during Git removal")
-            if ((os.name != "nt" and bool(info.st_mode & stat.S_IXUSR) != (mode == "100755"))
-                    or git(path, "hash-object", "--no-filters", "--", str(relative)).strip() != oid):
-                raise WorkspaceError("Tracked file bytes or mode differ from the Git index")
-    if not files <= seen:
-        raise WorkspaceError("Worktree files are missing")
-    _check_admin(admin, common)
-    commits = {head}
-    original = admin / "ORIG_HEAD"
-    if original.exists():
-        original_head = original.read_bytes().rstrip(b"\r\n").decode("ascii", "replace")
-        if not OID.fullmatch(original_head):
-            raise WorkspaceError("Worktree ORIG_HEAD is invalid")
-        commits.add(original_head)
-    reflog = admin / "logs" / "HEAD"
-    if reflog.exists():
-        with reflog.open("rb") as log:
-            for line in log:
-                fields = line.split(b" ", 2)
-                if len(fields) != 3:
-                    raise WorkspaceError("Worktree HEAD reflog is invalid")
-                for oid in (field.decode("ascii", "replace") for field in fields[:2]):
-                    if not OID.fullmatch(oid):
-                        raise WorkspaceError("Worktree HEAD reflog is invalid")
-                    if oid.strip("0"):
-                        commits.add(oid)
-    for commit in commits:
-        if not any(_ancestor(checkout, commit, tip) for tip in tips):
-            raise WorkspaceError("Worktree HEAD or reflog commits lack current origin preservation")
-
-
-def reclaim(manager, retirement, hold_retirement, *, base_branch, observe_only=False):
-    """Remove one worktree under a trusted, exclusive retirement guard; never force or prune.
-
-    The guard must exclude native restoration, launch, repository maintenance and other
-    access to the checkout/worktree from before it returns proof until exit. It must
-    also rule out aliases/mounts and filesystem data outside regular entries. A status
-    check or archive receipt is not a guard. There is no production adapter yet.
-    Use observe_only to reconcile an interrupted command without repeating its effects.
-    """
-    with hold_retirement(retirement) as verified:
-        if (not isinstance(retirement, Retirement) or verified != retirement
-                or not all((retirement.item, retirement.execution, retirement.writer, retirement.session))
-                or not OID.fullmatch(retirement.head)):
-            raise WorkspaceError("Exclusive retirement proof is missing or does not match")
-        common = manager._verify_checkout()
-        path, branch, reservation = manager._location(common, retirement.item)
-        if (retirement.common, retirement.worktree) != (common, path):
-            raise WorkspaceError("Exclusive retirement proof belongs to a different local checkout")
-        with _git_lock(common):
-            if manager._verify_checkout() != common or manager._location(common, retirement.item)[0] != path:
-                raise WorkspaceError("Retirement checkout identity changed")
-            ref = f"refs/heads/{branch}"
-            records = list(_registrations(manager))
-            matches = [(index, location, fields) for index, location, fields in records
-                       if location == path or f"branch {ref}" in fields]
-            refs = git(manager.checkout, "for-each-ref", "--format=%(refname) %(objectname)",
-                       ref, reservation)
-            if f"{ref} {retirement.head}" not in refs.splitlines() or not any(
-                    line.startswith(f"{reservation} ") for line in refs.splitlines()):
-                raise WorkspaceError("Retirement branch, HEAD or reservation changed")
-            info = _path_info(path)
-            if not matches and info is None:
-                return "absent"
-            if (len(matches) != 1 or matches[0][0] == 0 or matches[0][1] != path
-                    or path == manager.checkout
-                    or set(matches[0][2]) != {f"branch {ref}", f"HEAD {retirement.head}"}
-                    or any(other != path and other.is_relative_to(path) for _, other, _ in records)
-                    or _path_info(common / "info" / "grafts") is not None):
-                raise WorkspaceError("Git registration is unsafe or cleanup is incomplete; inspect before retry")
-            if info is None or _redirected(info):
-                raise WorkspaceError("Registered worktree is missing or redirected; inspect before retry")
-            admin, current_head = manager._identity(path, branch, common, git_flags=LOCAL_GIT_FLAGS)
-            if current_head != retirement.head:
-                raise WorkspaceError("Worktree HEAD changed")
-            if observe_only:
-                return "present"
-            remote = _remote_heads(manager)
-            tips = {remote.get(ref), remote.get(f"refs/heads/{base_branch}")} - {None}
-            _check_removable(path, manager.checkout, common, admin, retirement.head, tips)
-            # check-attr prints identical values for literal driver names and these states.
-            disable_ambiguous_filters = [arg for name in ("unspecified", "unset")
-                                         for setting in ("clean=", "process=", "required=false")
-                                         for arg in ("-c", f"filter.{name}.{setting}")]
-            git(manager.checkout, *disable_ambiguous_filters, "worktree", "remove", "--", str(path))
-            if _path_info(path) is not None or any(location == path for _, location, _ in _registrations(manager)):
-                raise WorkspaceError("Worktree removal is incomplete; inspect before retry")
-            return "removed"

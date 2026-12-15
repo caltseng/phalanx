@@ -41,13 +41,14 @@ class NativeUsageTest(unittest.TestCase):
         }}
 
     def test_codex_requests_exact_thread_and_publishes_attributed_estimate(self):
+        config = {"runtime": "codex", "codex_app_server": ["custom-codex", "app-server"]}
         with patch.object(usage_collection, "codex_read",
                           return_value=([self.codex_usage, self.codex_metadata, self.codex_history], "codex-cli 0.177.4")) as native:
-            self.assertTrue(shift_cli._usage_command(self.api, self.args, {"runtime": "codex"})["accepted"])
+            self.assertTrue(shift_cli._usage_command(self.api, self.args, config)["accepted"])
         native.assert_called_once_with([
             ("account/usage/read", {"threadId": SESSION}), ("thread/read", {"threadId": SESSION}),
             ("thread/turns/list", {"threadId": SESSION, "limit": 1, "sortDirection": "desc", "itemsView": "notLoaded"}),
-        ])
+        ], command=config["codex_app_server"])
         route = self.api.call_args.args[0]
         self.assertEqual(route, "/v1/items/item/executions/execution/writers/writer/usage")
         snapshot = self.api.call_args.kwargs["body"]["snapshot"]
@@ -175,7 +176,19 @@ class NativeUsageTest(unittest.TestCase):
             })
             self.assertEqual((snapshot["sequence"], snapshot["window_start"], snapshot["account"]),
                              (5, inside, "original-account"))
-            self.assertIsNone(snapshot["credits"])
+            self.assertEqual(snapshot["credits"], {
+                "amount": "2.25", "unit": "GitHub AI credits", "basis": "provider_reported",
+                "source": "Copilot assistant_usage_events.total_nano_aiu",
+            })
+            db.execute("UPDATE assistant_usage_events SET total_nano_aiu=NULL WHERE created_at=?", (last,))
+            partial = db.execute(query).fetchone()
+            self.assertEqual(partial["credit_events"], 2)
+            self.assertIsNone(partial["total_nano_aiu"])
+            file.write_text(json.dumps({**result, "credit_events": 2, "total_nano_aiu": 1_250_000_000}),
+                            encoding="utf-8")
+            self.api.side_effect = [self.detail, {"accepted": True}]
+            shift_cli._usage_command(self.api, self.args, {"runtime": "copilot-app", "account": "original-account"})
+            self.assertIsNone(self.api.call_args.kwargs["body"]["snapshot"]["credits"])
 
     def test_copilot_mismatched_session_or_cutoff_is_refused(self):
         self.row["runtime"] = "copilot-app"

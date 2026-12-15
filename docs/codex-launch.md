@@ -34,7 +34,9 @@ The thread must keep running after the launcher exits, so the default client
 `codex app-server proxy` connects to Codex's durable local app-server daemon. Install the
 packaged Codex CLI, start the daemon with `codex app-server daemon start`, and confirm that
 `codex app-server daemon version` reports it running. To use another endpoint, set
-`codex_app_server` in the shift config to the client argv, for example
+`codex_app_server` in the shift config to the client argv. This setting also applies to
+Codex quota and usage collection, which default to plain `codex app-server` when it is
+unset. For example, to use a specific daemon socket, set it to
 `["C:\\path\\to\\codex.exe", "app-server", "proxy", "--sock", "<socket>"]`.
 
 A plain `codex app-server` (stdio) server stops when the launcher exits: the thread and its

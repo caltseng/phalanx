@@ -45,7 +45,7 @@ type captainProjection struct {
 	rows        []storage.Captain
 	inventories []storage.CaptainInventory
 	details     map[string]storage.CaptainDetails
-	backfill    map[string][]storage.UsageBackfill
+	backfill    map[string][]storage.UsageBackfillRow
 }
 
 func captainViewSnapshot(tx storage.Tx, rows []storage.Captain) (captainProjection, error) {
@@ -63,7 +63,7 @@ func captainViewSnapshot(tx storage.Tx, rows []storage.Captain) (captainProjecti
 	if err != nil {
 		return snapshot, err
 	}
-	snapshot.backfill, err = tx.CaptainUsageBackfill(ids)
+	snapshot.backfill, err = tx.CaptainUsageBackfill(ids, usageBackfillFilter())
 	return snapshot, err
 }
 
@@ -86,7 +86,7 @@ func (snapshot captainProjection) views(now time.Time) ([]CaptainView, error) {
 		if err != nil {
 			return nil, err
 		}
-		view.UsageBackfill = append([]storage.UsageBackfill{}, snapshot.backfill[row.ID]...)
+		view.UsageBackfill = usageBackfillViews(snapshot.backfill[row.ID])
 		views = append(views, view)
 	}
 	return views, nil
@@ -149,8 +149,8 @@ type CaptainView struct {
 	Live                bool              `json:"live"`
 	Stale               bool              `json:"stale"`
 	storage.CaptainDetails
-	UsageBackfill []storage.UsageBackfill `json:"usage_backfill"`
-	SuccessorName string                  `json:"successor_name"`
+	UsageBackfill []UsageBackfillView `json:"usage_backfill"`
+	SuccessorName string              `json:"successor_name"`
 }
 
 func captainViewWithContext(row storage.Captain, now time.Time, live bool, reports map[sessionKey]string, details storage.CaptainDetails) (CaptainView, error) {

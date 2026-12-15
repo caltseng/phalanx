@@ -21,8 +21,8 @@ type Store interface {
 type Tx interface {
 	Archive(sessionID string) (*Archive, error)
 	ArchiveWriters(sessionID string) ([]ArchiveWriter, error)
-	ArchiveUsageBackfill(sessionID string) ([]UsageBackfill, error)
-	CaptainUsageBackfill(captainIDs []string) (map[string][]UsageBackfill, error)
+	ArchiveUsageBackfill(sessionID string, filter UsageBackfillFilter) ([]UsageBackfillRow, error)
+	CaptainUsageBackfill(captainIDs []string, filter UsageBackfillFilter) (map[string][]UsageBackfillRow, error)
 	RecordArchive(sessionID, outcome, reason, reportedBy, now string) error
 	Captain(id string) (Captain, error)
 	CaptainBriefing(id string) (CaptainBriefing, error)
@@ -75,8 +75,10 @@ type Tx interface {
 	UpdateExecution(id string, version int64, state, now string, readySince, retryAt *int64, retryCount int64) error
 	RecordHistory(id string, version int64, attemptID *string, event, details, state, now string) error
 	HistoryDetails(id string, version int64) (string, error)
+	CancellationEvents(after CancellationEvent, limit int) ([]CancellationEvent, error)
+	BackfillCancellation(event CancellationEvent, details string) error
 	HasOutstandingWork(executionID string) (bool, error)
-	EndWriters(executionID, status, now string) error
+	EndWriters(executionID, reason, now string) error
 	EnqueueFinalization(executionID string, version int64) error
 	DueFinalization(executionID string, now int64) (FinalizationJob, error)
 	DueFinalizations(now int64, limit int) ([]string, error)
@@ -96,6 +98,7 @@ type Tx interface {
 	OperatorClosedCandidates(after *OperatorCursor, floor *string, size int) ([]OperatorCursor, error)
 	OperatorCurrentItem(itemID string) (OperatorRow, error)
 	OperatorExecution(executionID string) (OperatorRow, error)
+	OperatorItemTitles(ids []string) ([]OperatorItemTitle, error)
 	OperatorGroupExists(label string) (bool, error)
 	OperatorGroup(label string, after *OperatorCursor, limit int) ([]OperatorRow, error)
 	OperatorBrief(itemID string) (*string, *string, error)

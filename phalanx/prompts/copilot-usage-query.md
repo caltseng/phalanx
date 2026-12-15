@@ -11,7 +11,9 @@ SELECT s.id AS session_id, s.created_at AS session_created_at,
        CASE WHEN COUNT(e.output_tokens) = COUNT(e.session_id) THEN SUM(e.output_tokens) END AS output_tokens,
        CASE WHEN COUNT(e.cache_read_tokens) = COUNT(e.session_id) THEN SUM(e.cache_read_tokens) END AS cache_read_tokens,
        CASE WHEN COUNT(e.cache_write_tokens) = COUNT(e.session_id) THEN SUM(e.cache_write_tokens) END AS cache_write_tokens,
-       CASE WHEN COUNT(e.reasoning_tokens) = COUNT(e.session_id) THEN SUM(e.reasoning_tokens) END AS reasoning_tokens
+       CASE WHEN COUNT(e.reasoning_tokens) = COUNT(e.session_id) THEN SUM(e.reasoning_tokens) END AS reasoning_tokens,
+       COUNT(e.total_nano_aiu) AS credit_events,
+       CASE WHEN COUNT(e.total_nano_aiu) = COUNT(e.session_id) THEN SUM(e.total_nano_aiu) END AS total_nano_aiu
 FROM sessions s
 LEFT JOIN assistant_usage_events e
   ON e.session_id = s.id
@@ -27,5 +29,5 @@ GROUP BY s.id, s.created_at
 
 Save only the returned aggregate row as a JSON object outside the checkout. Add
 `source_version` from the App's build information, or `"unknown"` if it is not exposed.
-Leave unknown counters null. This query does not measure credits; do not copy billing
-multipliers or substitute zero for unavailable credits.
+Leave unknown counters null. Report credits only from the returned complete provider total;
+do not copy billing multipliers or substitute zero for unavailable credits.

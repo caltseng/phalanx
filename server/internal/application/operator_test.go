@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,17 +13,142 @@ import (
 	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
-type ambiguousReplacementCatalog struct{ storage.Tx }
-
-func (ambiguousReplacementCatalog) ItemIDRange(first, last string) ([]string, error) {
-	return []string{first, last}, nil
+type countedTitleCatalog struct {
+	storage.Tx
+	calls int
 }
 
-func TestLegacyCancellationDoesNotLinkAnAmbiguousPrefix(t *testing.T) {
-	group, ids, err := legacyCancellationTargets(ambiguousReplacementCatalog{},
-		"Superseded before launch by owner-directed plan v2 restructuring for parallelism (chat 1234abcd): replaced by overview O (cafe1234). All acceptance criteria carried forward.")
-	if err != nil || group != "owner-directed plan v2 restructuring for parallelism" || len(ids) != 0 {
-		t.Fatalf("ambiguous prefix must not become a replacement: group=%q ids=%v err=%v", group, ids, err)
+func (tx *countedTitleCatalog) OperatorItemTitles(ids []string) ([]storage.OperatorItemTitle, error) {
+	tx.calls++
+	return tx.Tx.OperatorItemTitles(ids)
+}
+
+func TestOperatorCancellationTitlesUseOneBatchPerPage(t *testing.T) {
+	store, db := dependencyStore(t)
+	if _, err := db.Exec(`UPDATE work_items SET request_json='{"goal":"# Fallback goal. More details."}' WHERE id='up';
+		INSERT INTO item_titles VALUES ('up',1,'Cleared title','owner','stamp'),('up',2,NULL,'owner','stamp'),
+			('down',1,'Prior title','owner','stamp'),('down',2,'Current title','owner','stamp')`); err != nil {
+		t.Fatal(err)
+	}
+	details := `{"reason":"Replanned","reason_category":"superseded","superseded_by":["down","up","down"]}`
+	rows := make([]storage.OperatorRow, 100)
+	for i := range rows {
+		rows[i] = storage.OperatorRow{ID: fmt.Sprint(i), ItemID: fmt.Sprintf("item-%d", i), CancellationJSON: &details}
+	}
+	if err := store.Read(t.Context(), func(tx storage.Tx) error {
+		counted := &countedTitleCatalog{Tx: tx}
+		for _, size := range []int{1, len(rows)} {
+			counted.calls = 0
+			cancellations, err := operatorCancellations(counted, rows[:size])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if counted.calls != 1 || len(cancellations) != size {
+				t.Fatalf("%d rows: %d title batches, %d summaries", size, counted.calls, len(cancellations))
+			}
+			want := []operatorReplacement{{"down", "Current title"}, {"up", "Fallback goal."}}
+			for _, cancel := range cancellations {
+				if !slices.Equal(cancel.SupersededBy, want) {
+					t.Fatalf("replacements = %v, want %v", cancel.SupersededBy, want)
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBackfillLegacyCancellationMetadata(t *testing.T) {
+	app, db := writerStore(t, 1, 1)
+	if _, err := db.Exec(`INSERT INTO operator_change VALUES ('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
+		INSERT INTO dependency_audit VALUES (1,NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	const first = "a0000000000000000000000000000001"
+	const second = "b0000000000000000000000000000001"
+	const ambiguous = "b0000000000000000000000000000002"
+	const dependency = "c0000000000000000000000000000001"
+	for _, id := range []string{first, second, ambiguous, dependency} {
+		if _, err := db.Exec(`INSERT INTO work_items VALUES (?,'fixture','{"goal":"Replacement"}','stamp')`, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stamp := timestamp(time.Now())
+	const group = "plan v2 restructuring"
+	const restructure = "Superseded before launch by " + group + " (chat 1234abcd): replaced by "
+	const suffix = ". All acceptance criteria carried forward."
+	tests := []struct {
+		name, reason, category, group string
+		ids                           []string
+	}{
+		{"explicit", "Superseded by item " + first + ". See also " + dependency + ".", "superseded", "", []string{first}},
+		{"duplicate", "Verified never-launched duplicate of owner-admitted" + first + ", kept.", "duplicate", "", []string{first}},
+		{"narrower duplicate", "Verified never-launched narrower duplicate absorbed by owner-admitted final adoption " + first + "; kept.", "duplicate", "", []string{first}},
+		{"restructure", restructure + "overview (" + first[:8] + "), detail " + second[:8] + ", now after " + dependency[:8] + suffix, "superseded", group, []string{first}},
+		{"redacted target", restructure + "overview (" + first[:8] + "), Authorization: Bearer\u00a0" + dependency[:8] + suffix, "superseded", group, []string{first}},
+		{"reason only", "Re-filed with an added dependency on " + first + ".", "", "", nil},
+	}
+	for i, test := range tests {
+		id := fmt.Sprintf("legacy-%d", i)
+		if _, err := db.Exec(`INSERT INTO work_items VALUES (?,'fixture','{"goal":"Cancelled work"}',?)`, id, stamp); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`INSERT INTO executions(id,item_id,version,state_json,created_at,updated_at,queue_repository,queue_priority)
+			SELECT ?,?,1,state_json,?,?,'fixture',1 FROM executions WHERE id='execution'`, id, id, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+		request := contract.Cancellation{ExpectedVersion: "1", Reason: test.reason}
+		if _, err := app.RequestStop(t.Context(), id, id, request, Cancel, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := app.StartReconciliation(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for i, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			id := fmt.Sprintf("legacy-%d", i)
+			var stored string
+			if err := db.QueryRow("SELECT details_json FROM transition_history WHERE execution_id=? AND event='cancel'", id).Scan(&stored); err != nil {
+				t.Fatal(err)
+			}
+			var details cancellationDetails
+			if err := json.Unmarshal([]byte(stored), &details); err != nil {
+				t.Fatal(err)
+			}
+			if details.Reason != test.reason || details.Category != test.category || details.GroupReason != test.group ||
+				!slices.Equal(details.SupersededBy, test.ids) {
+				t.Fatalf("stored cancellation = %+v", details)
+			}
+			response, err := app.OperatorItem(t.Context(), id, ConditionalRead{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			item := response.Body.(map[string]any)["item"].(OperatorSummary)
+			if item.Cancellation.Category != test.category || item.Cancellation.GroupReason != test.group ||
+				len(item.Cancellation.SupersededBy) != len(test.ids) ||
+				test.name == "redacted target" && strings.Contains(item.Cancellation.Reason, dependency[:8]) {
+				t.Fatalf("rendered cancellation = %+v", item.Cancellation)
+			}
+		})
+	}
+	// Reasons written after the upgrade stay unclassified across restarts.
+	id := fmt.Sprintf("legacy-%d", len(tests)-1)
+	if _, err := db.Exec(`UPDATE transition_history SET details_json=json_set(details_json,'$.reason',?)
+		WHERE execution_id=? AND event='cancel'`, tests[0].reason, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.StartReconciliation(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	response, err := app.OperatorItem(t.Context(), id, ConditionalRead{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := response.Body.(map[string]any)["item"].(OperatorSummary)
+	if item.Cancellation.Category != "" || len(item.Cancellation.SupersededBy) != 0 {
+		t.Fatal("restart or operator read reinterpreted a reason-only cancellation")
 	}
 }
 
@@ -105,7 +231,7 @@ func TestOperatorSummaryDefersDeploymentValidationToEncoding(t *testing.T) {
 		StateJSON: `{"target":"checked_in","stage":"development","publication_mode":null}`,
 		Stage:     "development", Status: "queued", Goal: &goal, DeploymentJSON: &deployment,
 	}
-	item, err := operatorSummary(nil, row, time.Now(), operatorContext{})
+	item, err := operatorSummary(row, time.Now(), operatorContext{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +245,7 @@ func TestOperatorSummaryDefersDeploymentValidationToEncoding(t *testing.T) {
 		t.Fatal("summary projection changed numeric/null/optional fields", text)
 	}
 	row.DeploymentJSON = &goal
-	item, err = operatorSummary(nil, row, time.Now(), operatorContext{})
+	item, err = operatorSummary(row, time.Now(), operatorContext{}, nil)
 	if err != nil {
 		t.Fatal("summary parsed deployment before the response boundary", err)
 	}

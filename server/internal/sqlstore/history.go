@@ -50,6 +50,32 @@ func (tx *Tx) Executions(itemID string) ([]storage.Execution, error) {
 	return result, rows.Err()
 }
 
+func (tx *Tx) CancellationEvents(after storage.CancellationEvent, limit int) ([]storage.CancellationEvent, error) {
+	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT h.execution_id,e.item_id,h.version,h.details_json
+		FROM transition_history h JOIN executions e ON e.id=h.execution_id
+		WHERE (h.execution_id,h.version)>(?,?) AND h.event=`+tx.text("cancel")+`
+		ORDER BY h.execution_id,h.version LIMIT ?`, after.ExecutionID, after.Version, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []storage.CancellationEvent
+	for rows.Next() {
+		var event storage.CancellationEvent
+		if err := rows.Scan(&event.ExecutionID, &event.ItemID, &event.Version, &event.Details); err != nil {
+			return nil, err
+		}
+		result = append(result, event)
+	}
+	return result, rows.Err()
+}
+
+func (tx *Tx) BackfillCancellation(event storage.CancellationEvent, details string) error {
+	_, err := tx.conn.ExecContext(tx.ctx, "UPDATE transition_history SET details_json=? WHERE execution_id=? AND version=?",
+		details, event.ExecutionID, event.Version)
+	return err
+}
+
 func (tx *Tx) Title(itemID string) (storage.DisplayTitle, error) {
 	result := storage.DisplayTitle{ItemID: itemID}
 	err := tx.conn.QueryRowContext(tx.ctx,

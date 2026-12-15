@@ -12,7 +12,7 @@ type ArchiveStatusView struct {
 	Record        *storage.Archive        `json:"record"`
 	Writers       []storage.ArchiveWriter `json:"writers"`
 	Active        bool                    `json:"active"`
-	UsageBackfill []storage.UsageBackfill `json:"usage_backfill"`
+	UsageBackfill []UsageBackfillView     `json:"usage_backfill"`
 }
 
 func archiveStatus(tx storage.Tx, sessionID string) (ArchiveStatusView, error) {
@@ -83,10 +83,11 @@ func (a *App) ArchiveStatus(ctx context.Context, sessionID string) (any, error) 
 		if err != nil {
 			return err
 		}
-		status.UsageBackfill, err = tx.ArchiveUsageBackfill(sessionID)
+		rows, err := tx.ArchiveUsageBackfill(sessionID, usageBackfillFilter())
 		if err != nil {
 			return err
 		}
+		status.UsageBackfill = usageBackfillViews(rows)
 		result = status
 		return nil
 	})

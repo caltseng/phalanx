@@ -45,13 +45,13 @@ func (tx *Tx) HasOutstandingWork(executionID string) (bool, error) {
 	return found, err
 }
 
-func (tx *Tx) EndWriters(executionID, status, now string) error {
+func (tx *Tx) EndWriters(executionID, reason, now string) error {
 	if _, err := tx.conn.ExecContext(tx.ctx, "UPDATE executions SET handoff_head=NULL WHERE id=?", executionID); err != nil {
 		return err
 	}
 	_, err := tx.conn.ExecContext(tx.ctx, `UPDATE writers SET ended_at=?, end_reason=?, attempt_id=NULL,
 		building=0, building_requested_at=NULL, capacity_revision=capacity_revision+1
-		WHERE execution_id=? AND ended_at IS NULL`, now, "closed as "+status, executionID)
+		WHERE execution_id=? AND ended_at IS NULL`, now, reason, executionID)
 	return err
 }
 

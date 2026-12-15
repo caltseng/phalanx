@@ -22,15 +22,14 @@ type ArchiveWriter struct {
 	ItemActive  bool    `json:"-"`
 }
 
-type UsageBackfill struct {
-	WriterID     string          `json:"writer_id"`
-	ItemID       string          `json:"item_id"`
-	ExecutionID  string          `json:"execution_id"`
-	SessionID    string          `json:"session_id"`
-	CreatedAt    string          `json:"created_at"`
-	EndedAt      string          `json:"ended_at"`
-	UsageSeries  json.RawMessage `json:"usage_series"`
-	ArchiveState *string         `json:"archive_outcome"`
+type UsageBackfillRow struct {
+	WriterID, ItemID, ExecutionID, SessionID, CreatedAt, EndedAt string
+	Observation, ArchiveOutcome                                  *string
+}
+
+type UsageBackfillFilter struct {
+	Runtime, EndReason, PendingStatus string
+	Limit                             int
 }
 
 type Captain struct {
@@ -177,6 +176,16 @@ type FinalizationJob struct {
 
 // Number retains integer/real identity at the JSON boundary.
 type Number json.Number
+
+type CancellationEvent struct {
+	ExecutionID, ItemID, Details string
+	Version                      int64
+}
+
+type OperatorItemTitle struct {
+	ItemID             string
+	Goal, DisplayTitle *string
+}
 
 type OperatorRow struct {
 	ID, ItemID, CreatedAt, UpdatedAt, Stage, Status, StateJSON string
