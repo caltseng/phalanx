@@ -85,9 +85,10 @@
     itemCreatedAt: success.itemCreatedAt, itemActiveStartedAt: success.itemActiveStartedAt, activeStartedAt: null,
     cancellation: { reason: "Owner withdrew the rollout", reason_category: "withdrawn" } };
   const superseded = { ...cancelled, id: "superseded-a", title: "Original rollout plan",
-    cancellation: { reason: "Replaced by rollout plan v2", reason_category: "superseded",
+    cancellation: { reason: "Rollout scope moved to the new plan", group_reason: "Rollout plan v2", reason_category: "superseded",
       superseded_by: [{ item_id: "rollout-v2", title: "Rollout plan v2" }] } };
-  const supersededTwo = { ...superseded, id: "superseded-b", title: "Original rollout follow-up" };
+  const supersededTwo = { ...superseded, id: "superseded-b", title: "Original rollout follow-up",
+    cancellation: { ...superseded.cancellation, reason: "Rollout follow-up moved to the new plan" } };
   const separated = { ...superseded, id: "superseded-c", title: "Separate original rollout" };
   const report = { ...failure, id: "report", title: "Stored report", outcome: "report_stored", target: "report", status: "completed" };
   const flags = [

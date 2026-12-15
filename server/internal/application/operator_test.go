@@ -12,6 +12,20 @@ import (
 	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
+type ambiguousReplacementCatalog struct{ storage.Tx }
+
+func (ambiguousReplacementCatalog) ItemIDRange(first, last string) ([]string, error) {
+	return []string{first, last}, nil
+}
+
+func TestLegacyCancellationDoesNotLinkAnAmbiguousPrefix(t *testing.T) {
+	group, ids, err := legacyCancellationTargets(ambiguousReplacementCatalog{},
+		"Superseded before launch by owner-directed plan v2 restructuring for parallelism (chat 1234abcd): replaced by overview O (cafe1234). All acceptance criteria carried forward.")
+	if err != nil || group != "owner-directed plan v2 restructuring for parallelism" || len(ids) != 0 {
+		t.Fatalf("ambiguous prefix must not become a replacement: group=%q ids=%v err=%v", group, ids, err)
+	}
+}
+
 func TestReasonTextRedactsBeforeTruncating(t *testing.T) {
 	for _, test := range []struct {
 		name, input, want string

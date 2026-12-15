@@ -135,7 +135,8 @@ replacement titles when available. They do not show a wanted target or timing fo
 execution that never started. Consecutive supersessions with the same reason share a
 collapsed disclosure within the current page; genuine delivery shortfalls still show
 the wanted target. Historical reasons that explicitly identify replacement items are
-resolved when displayed without rewriting the cancellation history. Backlog,
+resolved when displayed without rewriting the cancellation history. Ambiguous
+abbreviations and dependency references are not displayed as replacements. Backlog,
 overdue-dispatch and pickup-blocked warnings come from server flags with their reason
 and recovery; dependencies and pause are not missed launches.
 

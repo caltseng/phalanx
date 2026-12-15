@@ -778,7 +778,7 @@
     function closedRows(index, now) {
       const rows = state.closed.rows;
       const reason = item => outcomeKey(item) === "cancelled" && item.cancellation?.reason_category === "superseded"
-        ? item.cancellation.reason : null;
+        ? item.cancellation.group_reason || item.cancellation.reason : null;
       const rendered = [];
       for (let start = 0; start < rows.length;) {
         const why = reason(rows[start]);

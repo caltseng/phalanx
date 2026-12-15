@@ -56,6 +56,7 @@ type OperatorSummary struct {
 type cancellation struct {
 	Reason       string                `json:"reason"`
 	Category     string                `json:"reason_category,omitempty"`
+	GroupReason  string                `json:"group_reason,omitempty"`
 	SupersededBy []operatorReplacement `json:"superseded_by,omitempty"`
 }
 

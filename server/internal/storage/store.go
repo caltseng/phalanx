@@ -127,6 +127,7 @@ type Tx interface {
 	// holds previous; any other state is an error.
 	ReplaceReceiptResponse(scope, key, previous, response string) error
 	Item(id string) (Item, error)
+	ItemIDRange(first, last string) ([]string, error)
 	InsertItem(item Item) error
 	CurrentExecution(id string) (Execution, error)
 	InsertExecution(id, itemID, state, details, now, repository string, priority int, readySince int64, previousID *string) error

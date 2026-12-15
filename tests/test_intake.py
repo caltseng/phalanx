@@ -514,6 +514,33 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
             "superseded_by": [{"item_id": references[0], "title": "Related item 0"}],
         })
 
+    def test_legacy_restructure_resolves_abbreviated_targets_but_not_dependencies(self):
+        item, _, _, route = self.create()
+        references = []
+        for i in range(3):
+            status, other = self.submit("/v1/items", {
+                "repository_id": "example", "goal": f"Plan item {i}",
+            }, key=f"plan-{i}")
+            self.assertEqual(status, 201, other)
+            references.append(other["id"])
+        group = "owner-directed plan v2 restructuring for parallelism"
+        reason = (f"Superseded before launch by {group} (chat 1234abcd): replaced by framework F + "
+                  f"overview O ({references[0][:8]}), detail D {references[1][:8]}, "
+                  f"now after unrelated dependency {references[2][:8]}. All acceptance criteria carried forward.")
+        self.assertEqual(self.submit(route + "/cancel", {"expected_version": 1, "reason": reason})[0], 200)
+        summary = self.get(f"/v1/operator/items/{item['id']}", OWNER)[1]["item"]
+        self.assertEqual(summary["cancellation"], {
+            "reason": reason, "reason_category": "superseded", "group_reason": group,
+            "superseded_by": [{"item_id": ident, "title": f"Plan item {i}"} for i, ident in enumerate(references[:2])],
+        })
+        other = references[2]
+        execution = self.get(f"/v1/items/{other}", OWNER)[1]["execution"]["id"]
+        dependency = f"Superseded before launch: re-filed with an added dependency on item {references[0]}."
+        self.assertEqual(self.submit(f"/v1/items/{other}/executions/{execution}/cancel",
+                                     {"expected_version": 1, "reason": dependency + " token=example-value"})[0], 200)
+        summary = self.get(f"/v1/operator/items/{other}", OWNER)[1]["item"]
+        self.assertEqual(summary["cancellation"], {"reason": dependency + " [redacted]"})
+
     def test_keyed_cancel_replays_the_finalized_response(self):
         _, _, _, route = self.create()
         body = {"expected_version": 1, "reason": "Withdrawn"}
