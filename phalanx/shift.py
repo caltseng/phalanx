@@ -57,14 +57,10 @@ def shift_bounds(captain, charter, now=None):
             "compaction_count": compactions, "handoff_due": due}
 
 
-def pickup_scope(api, charter, config=None, *, legacy_waits=(), remotes=None):
+def pickup_scope(api, charter, config=None, *, remotes=None):
     repositories = {}
-    verified_targets = []
     if config is not None:
         registered = repository_remotes(api) if remotes is None else remotes
-        recovery_targets = {}
-        for item in legacy_waits:
-            recovery_targets.setdefault(item["repository_id"], []).append(item)
         for repository, mapping in config["repositories"].items():
             if repository not in registered:
                 continue
@@ -77,31 +73,8 @@ def pickup_scope(api, charter, config=None, *, legacy_waits=(), remotes=None):
                     manager.resolve_origin_base(base)
                 except WorkspaceError as error:
                     reason = f"Checkout blocked: {repository} on origin/{base}: {error}"
-                if reason is None:
-                    verified = {}
-                    for item in recovery_targets.get(repository, []):
-                        target = item.get("target_branch") or base
-                        if target not in verified:
-                            try:
-                                if target != base:
-                                    manager.resolve_origin_base(target)
-                                ref = f"refs/heads/{target}"
-                                refs = git(manager.checkout, "ls-remote", "--exit-code", "--refs", "origin", ref)
-                                if not any(line.partition("\t")[2] == ref for line in refs.splitlines()):
-                                    raise WorkspaceError(f"{ref} is not available on origin")
-                            except WorkspaceError as error:
-                                verified[target] = False
-                                logging.getLogger(__name__).warning(
-                                    "Cannot recover legacy pickup for %s until origin/%s is available: %s",
-                                    repository, target, error)
-                            else:
-                                verified[target] = True
-                        if verified[target]:
-                            verified_targets.append(item["id"])
             repositories[repository] = reason
     scope = {"repositories": repositories, "charter_repositories": charter["repositories"]}
-    if verified_targets:
-        scope["verified_recovery_executions"] = verified_targets
     # Provider scope for owner-set scoped dispatch pauses; account is optional operator config.
     if config is not None:
         for key in ("runtime", "account"):
@@ -137,7 +110,7 @@ def start(api, charter, session_ref, parent_id=None, *, runtime=None, config=Non
 
 def heartbeat(api, charter, captain_id, *, wake=False, state=None, focus=None, sessions=None,
               handoff_note=None, compaction_count=None, config=None, repository_blocks=(), repository_ready=(),
-              current=None, next_wake_seconds=None, include_launch=True, legacy_waits=(), remotes=None):
+              current=None, next_wake_seconds=None, include_launch=True, remotes=None):
     """Post a heartbeat with the charter's current revision. Omitted fields keep their last value.
 
     That includes the declared `next_wake_seconds`, which extends the server's staleness window;
@@ -159,7 +132,7 @@ def heartbeat(api, charter, captain_id, *, wake=False, state=None, focus=None, s
     if config is not None and remotes is None:
         remotes = repository_remotes(api)
     if config is not None or current["charter_revision"] != charter["revision"]:
-        scope = pickup_scope(api, charter, config, legacy_waits=legacy_waits, remotes=remotes)
+        scope = pickup_scope(api, charter, config, remotes=remotes)
         repositories = dict(scope["repositories"])
         # Native trust observations persist until the runtime explicitly confirms readiness.
         for repository, reason in current["pickup"]["repositories"].items():
@@ -283,8 +256,8 @@ def _launch_obligation(observed, captain_id):
         "launch_deficit": deficit,
         "required_fill_action": (
             f"Run phx shift launch --captain {captain_id or '<id>'} --fill; create/confirm each returned "
-            "native session, then repeat until launch_deficit is zero before other coordination. "
-            "Preserve current charter review requirements and recover uncertain launches by full nonce."
+            "native session, then re-read capacity. Preserve current charter review requirements and "
+            "reconcile uncertain launches by full nonce before retrying those items."
             if deficit else None),
     }
 
@@ -298,7 +271,17 @@ def credential_path(worktree):
 
 
 def _read_credential(path):
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise ShiftError(f"Malformed writer credential: {path.name}") from None
+    if not isinstance(data, dict) or not all(
+        isinstance(value, str) and value and value.isascii() for value in (data.get("nonce"), data.get("token"))
+    ):
+        raise ShiftError(f"Malformed writer credential: {path.name}")
+    return data
 
 
 def _prepare_npm(worktree: Path, mapping: dict) -> None:
@@ -380,7 +363,7 @@ def writer_session_name(goal):
 
 
 def launch(api, config, charter, captain_id, item_id, *, replaces=None,
-           independent_final_head_review=False, charter_revision=None):
+           independent_final_head_review=False, charter_revision=None, _on_registration=None):
     """Prepare the item's worktree and register a writer intent, ready for its session to launch.
 
     The nonce and token are staged in a pending file next to the worktree's credential before
@@ -449,12 +432,15 @@ def launch(api, config, charter, captain_id, item_id, *, replaces=None,
                     _write_credential(pending, saved)
                 if fresh:
                     version = api(f"/v1/items/{_q(item_id)}")["execution"]["version"]
-                binding = api(route, body={
+                body = {
                     "expected_version": version,
                     "captain_id": captain_id, "runtime": config["runtime"], "nonce": saved["nonce"],
                     "token_digest": hashlib.sha256(saved["token"].encode()).hexdigest(),
                     "replaces": replaces, "replaced_stopped": replaces is not None,
-                })
+                }
+                if _on_registration is not None:
+                    _on_registration()
+                binding = api(route, body=body)
                 if binding["writer"]["state"] != "ended":
                     break
             else:
@@ -593,20 +579,33 @@ def launch_fill(api, config, charter, captain_id, *, independent_final_head_revi
     """Reserve a bounded batch through the same atomic, replayable per-item admission."""
     observed = status(api, charter, captain_id)
     launches, errors = [], []
-    for item_id in observed["pickup_candidates"][:observed["launch_deficit"]]:
+
+    def mark_registration():
+        nonlocal registration_started
+        registration_started = True
+
+    deficit = observed["launch_deficit"]
+    for item_id in observed["pickup_candidates"]:
+        if len(launches) >= deficit:
+            break
+        registration_started = False
         try:
             launches.append(launch(api, config, charter, captain_id, item_id,
                                    independent_final_head_review=independent_final_head_review,
-                                   charter_revision=charter_revision))
+                                   charter_revision=charter_revision, _on_registration=mark_registration))
         except (APIError, ShiftError, WorkspaceError, OSError) as error:
-            errors.append({"item_id": item_id, "reason": str(error),
-                           "recovery": "Reservation may have been accepted. Reconcile this item, its credential "
-                                       "and full-nonce native inventory before retrying --fill."})
-            break
+            if registration_started:
+                errors.append({"item_id": item_id, "reason": str(error),
+                               "recovery": "Reservation may have been accepted. Reconcile this item, its "
+                                           "credential and full-nonce native inventory before retrying it."})
+                break
+            errors.append({"item_id": item_id, "reason": f"Not reserved: {error}",
+                           "recovery": "Resolve this item's preparation blocker before retrying it."})
     return {"outcome": "partial" if errors else "succeeded",
             "launches": launches, "errors": errors, "reserved_count": len(launches),
-            "initial_launch_deficit": observed["launch_deficit"],
-            "next_action": "Create/confirm returned sessions by full nonce, then re-read status and fill remaining capacity."}
+            "initial_launch_deficit": deficit,
+            "next_action": "Create/confirm returned sessions by full nonce, then re-read status and fill remaining "
+                           "capacity without retrying items whose errors are unresolved."}
 
 
 def wake(api, charter, captain_id, *, config):
@@ -616,15 +615,11 @@ def wake(api, charter, captain_id, *, config):
     instructions = prompt("wake")
     current = api(f"/v1/captains/{_q(captain_id)}")
     open_work = _open_executions(api)
-    legacy_waits = [item for item in open_work[0] if item["status"] == "waiting_for_input"
-                    and (item["wait_reason"] or "").startswith(
-                        f"Repository {item['repository_id']} is outside every live Captain's charter scope")]
     flags = api("/v1/flags")["flags"]
     upcoming = next_wake(api, charter, current, items=open_work[0], flags=flags)
     remotes = repository_remotes(api)
     result = heartbeat(api, charter, captain_id, wake=True, config=config, current=current,
-                       next_wake_seconds=upcoming["step_seconds"], include_launch=False,
-                       legacy_waits=legacy_waits, remotes=remotes)
+                       next_wake_seconds=upcoming["step_seconds"], include_launch=False, remotes=remotes)
     captain = result["captain"]
     result["next_wake"] = upcoming
     result["shift"] = shift_bounds(captain, charter, datetime.fromisoformat(captain["heartbeat_at"]))
@@ -649,7 +644,7 @@ def wake(api, charter, captain_id, *, config):
     refresh_work = (latest_captain["state"] != "active" or before_pickup != heartbeat_pickup
                     or heartbeat_pickup != latest_pickup
                     or current.get("live") != captain.get("live") or captain.get("live") != latest_captain.get("live")
-                    or crossed_stale_at or legacy_waits or scout_may_have_changed_work)
+                    or crossed_stale_at or scout_may_have_changed_work)
     if refresh_work:
         open_work = _open_executions(api)
         flags = api("/v1/flags")["flags"]
