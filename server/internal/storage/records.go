@@ -119,11 +119,6 @@ type QueueProjection struct {
 
 type CaptainHold struct{ ExecutionID, CaptainID, Reason string }
 
-type UncoveredWait struct {
-	RepositoryID, ItemID, ExecutionID string
-	Version                           int64
-}
-
 type UnresolvedArchive struct{ SessionID, Outcome, Reason, UpdatedAt string }
 
 type ActiveWorkProjection struct {

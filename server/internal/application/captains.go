@@ -312,7 +312,6 @@ func (a *App) CaptainHeartbeat(ctx context.Context, id string, request contract.
 			pickup := contract.Pickup{Repositories: map[string]*string{}}
 			if request.Pickup != nil {
 				pickup = *request.Pickup
-				pickup.VerifiedRecoveryExecutions = nil
 			}
 			if pickup.MachineName == nil {
 				previous, err := captainPickup(row)
@@ -381,11 +380,6 @@ func (a *App) CaptainHeartbeat(ctx context.Context, id string, request contract.
 		}
 		if request.NextWakeSeconds != nil && request.State == "active" {
 			if err := declareCaptainWake(tx, id, now, *request.NextWakeSeconds); err != nil {
-				return err
-			}
-		}
-		if request.State == "active" && request.Pickup != nil && request.Pickup.CharterRepositories != nil {
-			if err := a.recoverUncovered(tx, id, request.Pickup.Repositories, request.Pickup.VerifiedRecoveryExecutions); err != nil {
 				return err
 			}
 		}

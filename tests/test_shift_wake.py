@@ -327,66 +327,36 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(routes.count(listing), 2)
         self.assertIn(item, wake["status"]["pickup_candidates"])
 
-    def test_wake_requeues_only_legacy_coverage_wait_on_ready_runner(self):
-        charter = {**self.charter, "repositories": []}
-        captain = shift.start(self.api, charter, "covering-wake", config=self.config)["captain"]["id"]
+    def test_retired_pickup_wait_resumes_through_versioned_reply_not_wake(self):
+        captain = shift.start(self.api, self.charter, "covering-wake", config=self.config)["captain"]["id"]
         owner = APIClient(self.url, OWNER).call
-        legacy, genuine = self.item(), self.item()
-        explicit = self.item(target_branch="legacy-target")
+        item = self.item()
+        execution = item["execution"]
+        version = execution["version"] + 1
+        route = f"/v1/items/{item['id']}"
         reason = "Repository repo is outside every live Captain's charter scope, so no Captain will pick up this item."
+        state = {**execution["state"], "status": "waiting_for_input",
+                 "wait": {"reason": reason, "trigger": "owner reply"}}
         with write_transaction(self.database) as db:
-            for item, event in ((legacy, "uncovered"), (genuine, "result"), (explicit, "uncovered")):
-                execution = item["execution"]
-                state = {**execution["state"], "status": "waiting_for_input",
-                         "wait": {"reason": reason, "trigger": "owner reply"}}
-                db.execute("UPDATE executions SET version=version+1,state_json=?,ready_since=NULL WHERE id=?",
-                           (json.dumps(state), execution["id"]))
-                db.execute("INSERT INTO transition_history "
-                           "(execution_id,version,event,details_json,state_json,created_at) "
-                           "VALUES (?,?,?,?,?,?)",
-                           (execution["id"], execution["version"] + 1, event,
-                            json.dumps({"question": {"prompt": reason}}), json.dumps(state), execution["updated_at"]))
-        missing = {**self.config, "repositories": {}}
-        shift.heartbeat(self.api, charter, captain, config=missing)
-        self.assertEqual(len(owner("/v1/owner/inbox")), 3)
-        bad_base = {**self.config, "repositories": {"repo": {
-            **self.config["repositories"]["repo"], "base_branch": "unavailable-base"}}}
-        blocked = shift.heartbeat(self.api, charter, captain, config=bad_base)
-        self.assertIn("origin/unavailable-base", blocked["captain"]["pickup"]["repositories"]["repo"])
-        self.assertEqual(len(owner("/v1/owner/inbox")), 3)
-        shift.heartbeat(self.api, charter, captain, config=self.config, repository_blocks=[("repo", "native trust required")])
-        self.assertEqual(len(owner("/v1/owner/inbox")), 3)
-        api = mock.Mock(wraps=self.api)
-        captain = shift.start(self.api, charter, "ready-runner", config=self.config)["captain"]["id"]
-        execution = legacy["execution"]
-        with self.assertRaisesRegex(APIError, "coverage wait must be reconciled"):
-            self.api(f"/v1/items/{legacy['id']}/executions/{execution['id']}/writer", body={
-                "expected_version": execution["version"] + 1, "captain_id": captain,
-                "runtime": self.config["runtime"], "nonce": "legacy-wait-writer", "token_digest": "a" * 64})
-        with self.assertRaisesRegex(shift.ShiftError, "waiting for input"):
-            shift.launch(self.api, self.config, charter, captain, legacy["id"])
-        with self.assertLogs("phalanx.shift", level="WARNING") as logs:
-            wake = shift.wake(api, charter, captain, config=self.config)
-        self.assertIn("origin/legacy-target", "\n".join(logs.output))
-        reads = [call.args[0] for call in api.call_args_list]
-        self.assertEqual(reads.count("/v1/flags"), 2)
-        self.assertEqual(wake["status"]["pickup_candidates"], [legacy["id"]])
-        self.assertEqual({entry["item_id"] for entry in owner("/v1/owner/inbox")}, {genuine["id"], explicit["id"]})
-        queued = self.api(f"/v1/items/{legacy['id']}")["execution"]
-        shift.heartbeat(self.api, charter, captain, config=self.config)
-        self.assertEqual(self.api(f"/v1/items/{legacy['id']}")["execution"], queued)
-        self.assertIsNone(self.api(f"/v1/operator/items/{legacy['id']}")["item"]["writer"])
-        self.assertEqual(queued["state"]["stage"], legacy["execution"]["state"]["stage"])
-        checkout = Path(self.config["repositories"]["repo"]["checkout"])
-        git(checkout, "push", "origin", "HEAD:refs/heads/legacy-target")
-        git(self.source, "update-ref", "-d", "refs/heads/legacy-target")
-        git(checkout, "show-ref", "--verify", "refs/remotes/origin/legacy-target")
-        with self.assertLogs("phalanx.shift", level="WARNING"):
-            shift.wake(self.api, charter, captain, config=self.config)
-        self.assertEqual({entry["item_id"] for entry in owner("/v1/owner/inbox")}, {genuine["id"], explicit["id"]})
-        git(checkout, "push", "origin", "HEAD:refs/heads/legacy-target")
-        shift.wake(self.api, charter, captain, config=self.config)
-        self.assertEqual([entry["item_id"] for entry in owner("/v1/owner/inbox")], [genuine["id"]])
+            db.execute("UPDATE executions SET version=?,state_json=?,ready_since=NULL WHERE id=?",
+                       (version, json.dumps(state), execution["id"]))
+            db.execute("INSERT INTO transition_history "
+                       "(execution_id,version,event,details_json,state_json,created_at) VALUES (?,?,?,?,?,?)",
+                       (execution["id"], version, "uncovered", json.dumps({"question": {"prompt": reason}}),
+                        json.dumps(state), execution["updated_at"]))
+        with mock.patch.object(shift, "git", wraps=shift.git) as wake_git:
+            wake = shift.wake(self.api, self.charter, captain, config=self.config)
+        self.assertFalse(any("ls-remote" in call.args for call in wake_git.call_args_list))
+        self.assertNotIn(item["id"], wake["status"]["pickup_candidates"])
+        self.assertEqual(self.api(route)["execution"]["version"], version)
+
+        owner(f"{route}/executions/{execution['id']}/reply", key="requeue-retired-pickup",
+              body={"expected_version": version, "answer": "Resume normal repository pickup."})
+        queued = self.api(route)["execution"]
+        self.assertEqual(queued["id"], execution["id"])
+        self.assertEqual(queued["state"]["status"], "queued")
+        self.assertEqual(queued["state"]["stage"], execution["state"]["stage"])
+        self.assertIsNone(queued["state"]["wait"])
 
     def test_real_open_writer_uses_material_wakes_and_bounded_periodic_audits(self):
         captain = shift.start(self.api, self.charter, "wake-gate-captain", config=self.config)["captain"]
