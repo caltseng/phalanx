@@ -54,11 +54,19 @@ func shortTitle(goal string, limit int) string {
 
 var displayedSecret = regexp.MustCompile(`(^|[^\p{L}\p{N}_])((?:gh[pousr]_|github_pat_)[A-Za-z0-9_]+|(?i:(?:bearer|basic) +[^ ]+|(?:[a-z][a-z0-9]*[_-])*(?:token|secret|password|lease|(?:api|secret)[_-]?key)["']? *[:=] *(?:"[^"]*"|'[^']*'|[^ ]+)))`)
 
-func reasonText(value string, limit int) string {
+func redactReason(value string, preserveClauseDelimiters bool) string {
 	value = strings.Join(strings.Fields(value), " ")
-	value = displayedSecret.ReplaceAllStringFunc(value, func(match string) string {
-		return displayedSecret.FindStringSubmatch(match)[1] + "[redacted]"
+	return displayedSecret.ReplaceAllStringFunc(value, func(match string) string {
+		prefix := displayedSecret.FindStringSubmatch(match)[1]
+		if preserveClauseDelimiters {
+			return prefix + "[redacted]" + match[len(strings.TrimRight(match, ".,;")):]
+		}
+		return prefix + "[redacted]"
 	})
+}
+
+func reasonText(value string, limit int) string {
+	value = redactReason(value, false)
 	if utf8.RuneCountInString(value) > limit {
 		value = firstRunes(value, limit-1) + "\u2026"
 	}

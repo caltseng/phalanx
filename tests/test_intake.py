@@ -564,6 +564,7 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
             })
 
     def test_legacy_restructure_never_resolves_a_redacted_value_as_a_replacement(self):
+        first, _, _, first_route = self.create()
         item, _, _, route = self.create()
         references = []
         for i in range(2):
@@ -573,14 +574,23 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
             self.assertEqual(status, 201, other)
             references.append(other["id"])
         group = "owner-directed plan v2 restructuring for parallelism"
-        reason = (f"Superseded before launch by {group} (chat 1234abcd): replaced by "
-                  f"overview O ({references[0][:8]}), Authorization: Bearer {references[1][:8]}. "
-                  "All acceptance criteria carried forward.")
-        self.assertEqual(self.submit(route + "/cancel", {"expected_version": 1, "reason": reason})[0], 200)
-        summary = self.get(f"/v1/operator/items/{item['id']}", OWNER)[1]["item"]["cancellation"]
-        self.assertNotIn(references[1][:8], summary["reason"])
-        self.assertIn("[redacted]", summary["reason"])
-        self.assertEqual(summary["superseded_by"], [{"item_id": references[0], "title": "Plan item 0"}])
+        for i, separator in enumerate((" ", "\t", "\u00a0")):
+            with self.subTest(separator=separator):
+                item, route = first, first_route
+                if i:
+                    status, item = self.submit("/v1/items", {
+                        "repository_id": "example", "goal": f"Superseded item {i}",
+                    }, key=f"privacy-cancelled-{i}")
+                    self.assertEqual(status, 201, item)
+                    route = f"/v1/items/{item['id']}/executions/{item['execution']['id']}"
+                reason = (f"Superseded before launch by {group} (chat 1234abcd): replaced by "
+                          f"overview O ({references[0][:8]}), Authorization: Bearer{separator}{references[1][:8]}. "
+                          "All acceptance criteria carried forward.")
+                self.assertEqual(self.submit(route + "/cancel", {"expected_version": 1, "reason": reason})[0], 200)
+                summary = self.get(f"/v1/operator/items/{item['id']}", OWNER)[1]["item"]["cancellation"]
+                self.assertNotIn(references[1][:8], summary["reason"])
+                self.assertIn("[redacted]", summary["reason"])
+                self.assertEqual(summary["superseded_by"], [{"item_id": references[0], "title": "Plan item 0"}])
 
     def test_keyed_cancel_replays_the_finalized_response(self):
         _, _, _, route = self.create()

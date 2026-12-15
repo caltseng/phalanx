@@ -65,11 +65,7 @@ func cancellationSummary(tx storage.Tx, row storage.OperatorRow) (*cancellation,
 	out := &cancellation{Reason: reasonText(details.Reason, 16000), Category: details.Category}
 	if legacy {
 		// Redact before extracting IDs, but keep the historical clause delimiters.
-		safeReason := displayedSecret.ReplaceAllStringFunc(details.Reason, func(span string) string {
-			prefix := displayedSecret.FindStringSubmatch(span)[1]
-			punctuation := span[len(strings.TrimRight(span, ".,;")):]
-			return prefix + "[redacted]" + punctuation
-		})
+		safeReason := redactReason(details.Reason, true)
 		if duplicate := legacyDuplicate.FindStringSubmatch(safeReason); duplicate != nil {
 			legacyCategory, ids = "duplicate", duplicate[1:]
 		} else {
