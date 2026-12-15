@@ -217,7 +217,7 @@ class FakeAPI:
             rows = self.closed if "kind=closed" in path else self.executions
             if "outcome=ready_for_check_in" in path:
                 rows = [row for row in rows if row.get("outcome") == "ready_for_check_in"]
-            return {"items": rows, "next_cursor": None}
+            return {"items": list(rows), "next_cursor": None}
         if path.endswith("/heartbeat"):
             self.heartbeats.append(body)
             return {}

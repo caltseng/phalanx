@@ -23,23 +23,23 @@ class PreparedChecksTest(unittest.TestCase):
     def test_rotation_advances_across_captains_only_on_maintenance(self):
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
-            remotes = [{"id": name, "remote": f"https://example.test/{name}"} for name in ("web", "app")]
+            remotes = {name: f"https://example.test/{name}" for name in ("web", "app")}
             config = {"worktrees": str(root / "worktrees"), "repositories": {}}
-            for entry in remotes:
-                directory = root / entry["id"]
+            for name in remotes:
+                directory = root / name
                 directory.mkdir()
                 (directory / "lock.sha256").touch()
-                config["repositories"][entry["id"]] = {
+                config["repositories"][name] = {
                     "checks_environment": f'& "{directory / "checks.ps1"}"',
                 }
-            api = mock.Mock(return_value=remotes)
+            api = mock.Mock()
             first = {"state": "active", "live": True, "wake_count": 1,
                      "pickup": {"repositories": {"app": None, "web": None}}}
             successor = {**first, "wake_count": 1}
             paused = {**first, "state": "ended"}
             with mock.patch.object(prepared_checks, "_refresh", return_value=True) as refresh:
                 for captain in (first, paused, successor):
-                    self.assertEqual(prepared_checks.refresh_prepared_checks(api, config, captain, []), [])
+                    self.assertEqual(prepared_checks.refresh_prepared_checks(api, config, captain, [], remotes), [])
             self.assertEqual([call.args[0].name for call in refresh.call_args_list], ["app", "web"])
 
     def test_prepared_cache_rejects_an_incompatible_nested_playwright_copy(self):
@@ -138,7 +138,9 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
 
         with mock.patch("phalanx.prepared_checks.install_npm", side_effect=install) as npm:
             for _ in range(2):
-                result = shift.wake(self.api, self.charter, captain, config=self.config)
+                api = mock.Mock(wraps=self.api)
+                result = shift.wake(api, self.charter, captain, config=self.config)
+                self.assertEqual(api.call_args_list.count(mock.call("/v1/repositories")), 1)
                 self.assertFalse(any(flag["kind"].startswith("checks_refresh_failed_")
                                      for flag in result["status"]["flags"]))
         npm.assert_called_once()
@@ -180,7 +182,9 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
             self.assertIn(item["id"], pickup["status"]["pickup_candidates"])
             npm.assert_not_called()
             shift.launch(api, self.config, self.charter, captain, item["id"])
-            recovered = shift.heartbeat(api, self.charter, captain, config=self.config, focus=[item["id"]])
+            heartbeat_api = mock.Mock(wraps=api)
+            recovered = shift.heartbeat(heartbeat_api, self.charter, captain, config=self.config, focus=[item["id"]])
+            self.assertEqual(heartbeat_api.call_args_list.count(mock.call("/v1/repositories")), 1)
             npm.assert_called_once()
         self.assertFalse(any(flag["kind"].startswith("checks_refresh_failed_")
                              for flag in recovered["flags"]))

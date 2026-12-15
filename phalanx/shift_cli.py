@@ -8,6 +8,7 @@ from pathlib import Path
 
 from . import codex_threads, quota as quota_source, shift
 from .api_client import APIClient, quote_segment as _q
+from .api_client import repository_remotes
 from .charter import ShiftError, delegated_intake, load_charter, load_config
 from .json_utils import print_json
 from .muster import direct_config
@@ -324,7 +325,7 @@ def run_shift(args):
             "archive-check": lambda: archive_check(api, config, charter, args.session, args.by,
                 item_id=args.item, worktree=args.worktree, no_worktree=args.no_worktree),
             "archive-result": lambda: archive_result(api, args.session, args.outcome, args.reason, args.by),
-            "worktree-inventory": lambda: inventory(api, config, charter, shift._repositories(api)),
+            "worktree-inventory": lambda: inventory(api, config, charter, repository_remotes(api)),
             "launch": lambda: shift.launch_fill(api, config, charter, args.captain,
                 independent_final_head_review=args.independent_final_head_review, charter_revision=args.charter_revision)
                 if args.fill else shift.launch(api, config, charter, args.captain, args.item, replaces=args.replaces,

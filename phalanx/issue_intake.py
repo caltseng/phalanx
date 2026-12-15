@@ -2,6 +2,7 @@
 
 import os
 
+from .api_client import repository_remotes
 from .github import GitHubClient, github_issue_key, github_repository
 
 
@@ -11,11 +12,10 @@ def ingest_issue(api, repository_id, number, target, *, key=None, publication_mo
     token = os.environ.get("PHALANX_GITHUB_TOKEN", "")
     if not token:
         raise ValueError("Set PHALANX_GITHUB_TOKEN in the local environment to read GitHub issues")
-    repositories = api("/v1/repositories")
-    registered = next((row for row in repositories if row["id"] == repository_id), None)
+    registered = repository_remotes(api).get(repository_id)
     if registered is None:
         raise ValueError("Repository not registered; register its expected remote before importing")
-    repository = github_repository(registered["remote"])
+    repository = github_repository(registered)
     if repository is None:
         raise ValueError("Issue ingestion requires a registered github.com repository remote")
     owner, name = repository.split("/")

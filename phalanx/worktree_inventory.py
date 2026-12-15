@@ -6,9 +6,8 @@ import os
 from pathlib import Path
 import re
 import stat
-from urllib.parse import urlencode
 
-from .api_client import APIError
+from .api_client import APIError, iter_executions
 from .workspaces import WorkspaceError, WorkspaceManager, _git_lock, _remote_identity, git as workspace_git, run_git
 
 
@@ -63,20 +62,8 @@ def _entries(root):
 def _status_rows(api, repository):
     rows = defaultdict(list)
     for kind in ("open", "closed"):
-        query = {"kind": kind, "repository": repository, "limit": 100}
-        seen = set()
-        while True:
-            page = api("/v1/operator/executions?" + urlencode(query))
-            for row in page["items"]:
-                if row["repository_id"] == repository:
-                    rows[row["item_id"]].append(row)
-            cursor = page["next_cursor"]
-            if not cursor:
-                break
-            if cursor in seen:
-                raise WorkspaceError("Execution inventory returned a repeated cursor")
-            seen.add(cursor)
-            query["cursor"] = cursor
+        for row in iter_executions(api, kind, repository=repository):
+            rows[row["item_id"]].append(row)
     return rows
 
 

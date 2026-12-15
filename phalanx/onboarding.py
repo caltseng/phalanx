@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from .api_client import APIClient, APIError
+from .api_client import APIClient, APIError, repository_remotes
 from .github import github_repository
 from .json_utils import write_json
 from .workspaces import WorkspaceError, WorkspaceManager, git
@@ -69,8 +69,7 @@ def onboard(config_path: Path, state: Path, repository: str, *, remote=None, che
         step("registration", MISSING, "Set PHALANX_RUNNER_TOKEN or PHALANX_OWNER_TOKEN to read registrations")
     else:
         try:
-            found = {entry["id"]: entry["remote"]
-                     for entry in APIClient(config["base_url"], token, timeout=10).call("/v1/repositories")}
+            found = repository_remotes(APIClient(config["base_url"], token, timeout=10).call)
             if repository in found:
                 registered = found[repository]
                 if remote and remote != registered:

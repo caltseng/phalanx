@@ -252,7 +252,7 @@ def _clear_failure(api, flags, key):
     return [entry for entry in flags if not (entry["kind"] == key["kind"] and entry["source"] == "stored")]
 
 
-def refresh_prepared_checks(api, config, captain, flags):
+def refresh_prepared_checks(api, config, captain, flags, remotes):
     """Keep one non-gating flag per repository and environment, even across Captain handoffs."""
     ready = captain["pickup"]["repositories"]
     mappings = [(repo, mapping, root) for repo, mapping in config["repositories"].items()
@@ -272,7 +272,7 @@ def refresh_prepared_checks(api, config, captain, flags):
     flags = _clear_failure(api, flags, cursor_key)
     repo, mapping, root = selected
     key = _flag_key(f"{repo}\0{host}\0{os.path.normcase(str(root))}")
-    remote = next((entry["remote"] for entry in api("/v1/repositories") if entry["id"] == repo), None)
+    remote = remotes.get(repo)
     if remote is None:
         return flags
     try:
