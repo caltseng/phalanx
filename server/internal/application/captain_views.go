@@ -176,9 +176,15 @@ func captainViewWithContext(row storage.Captain, now time.Time, live bool, repor
 	if err != nil {
 		return CaptainView{}, err
 	}
-	wake, err := storedCaptainWake(row)
+	schedule, err := storedCaptainSchedule(row)
 	if err != nil {
 		return CaptainView{}, err
+	}
+	var wakeAt string
+	if row.WakeWatermarkJSON != nil {
+		if err := json.Unmarshal([]byte(*row.WakeWatermarkJSON), &wakeAt); err != nil {
+			return CaptainView{}, err
+		}
 	}
 	return CaptainView{
 		ID: row.ID, SessionRef: row.SessionRef, CharterRevision: row.CharterRevision, Pickup: json.RawMessage(row.PickupJSON),
@@ -187,7 +193,7 @@ func captainViewWithContext(row storage.Captain, now time.Time, live bool, repor
 		ParentID: row.ParentID, State: row.State, WakeCount: row.WakeCount, CompactionCount: row.CompactionCount,
 		Reinforcement: reinforced, Focus: json.RawMessage(row.FocusJSON), Sessions: json.RawMessage(row.SessionsJSON), HandoffNote: row.HandoffNote,
 		CreatedAt: row.CreatedAt, HeartbeatAt: row.HeartbeatAt, EndingAt: row.EndingAt,
-		WakeAt: wake.WakeAt, NextWakeSeconds: wake.NextWakeSeconds, StaleAt: timestamp(gone),
+		WakeAt: wakeAt, NextWakeSeconds: schedule, StaleAt: timestamp(gone),
 		Live: live, Stale: row.State != "ended" && !live, CaptainDetails: details,
 		SuccessorName: "phx captain " + short,
 	}, nil

@@ -154,30 +154,31 @@ func storedSessions(raw string) ([]observedSession, error) {
 }
 
 type captainWake struct {
-	WakeAt          string `json:"wake_at,omitempty"`
-	NextWakeSeconds *int64 `json:"next_wake_seconds,omitempty"`
+	NextWakeSeconds int64 `json:"next_wake_seconds"`
 }
 
-func storedCaptainWake(row storage.Captain) (captainWake, error) {
-	var wake captainWake
+func storedCaptainSchedule(row storage.Captain) (*int64, error) {
 	if row.WakeJSON == nil {
-		return wake, nil
+		return nil, nil
 	}
-	err := json.Unmarshal([]byte(*row.WakeJSON), &wake)
-	return wake, err
+	var wake captainWake
+	if err := json.Unmarshal([]byte(*row.WakeJSON), &wake); err != nil {
+		return nil, err
+	}
+	return &wake.NextWakeSeconds, nil
 }
 
 // captainTimeout is the staleness window after the current heartbeat. A declared next
 // wake extends it to that wake plus grace, never past the two-hour cap plus grace.
 func captainTimeout(row storage.Captain) (time.Duration, error) {
-	wake, err := storedCaptainWake(row)
+	schedule, err := storedCaptainSchedule(row)
 	if err != nil {
 		return 0, err
 	}
-	if wake.NextWakeSeconds == nil {
+	if schedule == nil {
 		return captainHeartbeatTimeout, nil
 	}
-	seconds := min(max(*wake.NextWakeSeconds, 0), contract.MaxCaptainWakeSeconds)
+	seconds := min(max(*schedule, 0), contract.MaxCaptainWakeSeconds)
 	return max(captainHeartbeatTimeout, time.Duration(seconds)*time.Second+captainWakeGrace), nil
 }
 
@@ -445,8 +446,17 @@ func (a *App) CaptainHeartbeat(ctx context.Context, id string, request contract.
 			request.HandoffNote, ending, compaction); err != nil {
 			return err
 		}
-		if err := recordCaptainWake(tx, row, now, wake, request); err != nil {
-			return err
+		if request.State == "active" {
+			if wake > row.WakeCount {
+				if err := recordCaptainWake(tx, row, now); err != nil {
+					return err
+				}
+			}
+			if request.NextWakeSeconds != nil {
+				if err := declareCaptainWake(tx, id, now, *request.NextWakeSeconds); err != nil {
+					return err
+				}
+			}
 		}
 		if request.State == "active" && request.Pickup != nil && request.Pickup.CharterRepositories != nil {
 			if err := a.recoverUncovered(tx, id, request.Pickup.Repositories, request.Pickup.VerifiedRecoveryExecutions); err != nil {
@@ -463,37 +473,28 @@ func (a *App) CaptainHeartbeat(ctx context.Context, id string, request contract.
 	return result, err
 }
 
-func recordCaptainWake(tx storage.Tx, row storage.Captain, now string, count int64, request contract.CaptainHeartbeat) error {
-	wake, err := storedCaptainWake(row)
+func recordCaptainWake(tx storage.Tx, row storage.Captain, now string) error {
+	body, err := contract.Canonical(now)
 	if err != nil {
 		return err
 	}
-	previousSchedule := wake.NextWakeSeconds
-	wake.NextWakeSeconds = nil
-	newWake := request.State == "active" && count > row.WakeCount
-	if newWake {
-		wake.WakeAt = now
+	if row.WakeWatermarkJSON != nil {
+		return tx.ReplaceReceiptResponse(storage.CaptainWakeWatermarkScope, row.ID, *row.WakeWatermarkJSON, body)
 	}
-	if request.State == "active" && request.NextWakeSeconds != nil {
-		seconds, err := request.NextWakeSeconds.Int64()
-		if err != nil {
-			return err
-		}
-		wake.NextWakeSeconds = &seconds
-	}
-	if wake.WakeAt == "" && wake.NextWakeSeconds == nil {
-		return nil
-	}
-	body, err := contract.Canonical(wake)
+	return tx.SaveReceipt(storage.CaptainWakeWatermarkScope, row.ID, contract.Digest(row.ID), body)
+}
+
+func declareCaptainWake(tx storage.Tx, id, now string, declared json.Number) error {
+	seconds, err := declared.Int64()
 	if err != nil {
 		return err
 	}
-	key := storage.CaptainWakeKey(row.ID, now)
+	body, err := contract.Canonical(captainWake{NextWakeSeconds: seconds})
+	if err != nil {
+		return err
+	}
+	key := storage.CaptainWakeKey(id, now)
 	if _, err := tx.Receipt(storage.CaptainWakeScope, key); err == nil {
-		if row.HeartbeatAt == now && row.WakeJSON != nil &&
-			(newWake || (previousSchedule == nil && wake.NextWakeSeconds != nil)) {
-			return tx.ReplaceReceiptResponse(storage.CaptainWakeScope, key, *row.WakeJSON, body)
-		}
 		return nil // A same-instant heartbeat already declared its wake.
 	} else if err != storage.ErrNotFound {
 		return err

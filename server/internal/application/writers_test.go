@@ -210,6 +210,7 @@ func TestDeclaredIdleWakeBoundsCaptainLiveness(t *testing.T) {
 	}
 	capped := json.Number("7200")
 	view := beat(&capped)
+	firstWake := timestamp(start)
 	limit := 2*time.Hour + captainWakeGrace
 	if view.NextWakeSeconds == nil || *view.NextWakeSeconds != 7200 || view.StaleAt != timestamp(start.Add(limit)) {
 		t.Fatal("declared wake not projected", view.NextWakeSeconds, view.StaleAt)
@@ -222,8 +223,16 @@ func TestDeclaredIdleWakeBoundsCaptainLiveness(t *testing.T) {
 	// heartbeat restores the 15-minute window.
 	start = start.Add(3 * time.Hour)
 	now = start
-	if view := beat(nil); view.NextWakeSeconds != nil || view.StaleAt != timestamp(start.Add(captainHeartbeatTimeout)) {
-		t.Fatal("undeclared heartbeat kept an old declaration", view.NextWakeSeconds, view.StaleAt)
+	if view := beat(nil); view.NextWakeSeconds != nil || view.StaleAt != timestamp(start.Add(captainHeartbeatTimeout)) ||
+		view.WakeAt != firstWake {
+		t.Fatal("undeclared heartbeat changed the watermark or kept an old schedule", view)
+	}
+	if err := app.Store.Read(ctx, func(tx storage.Tx) error {
+		// Older packages interpret every receipt under this heartbeat key as a schedule.
+		_, err := tx.Receipt(storage.CaptainWakeScope, storage.CaptainWakeKey("captain", timestamp(start)))
+		return err
+	}); err != storage.ErrNotFound {
+		t.Fatalf("watermark must not appear as a schedule after package rollback; got %v", err)
 	}
 	if !routed(start.Add(captainHeartbeatTimeout-time.Microsecond)) || routed(start.Add(captainHeartbeatTimeout)) {
 		t.Fatal("undeclared Captain did not keep the 15-minute window")

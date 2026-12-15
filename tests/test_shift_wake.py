@@ -430,9 +430,11 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         old = (datetime.fromisoformat(wake["heartbeat_at"]) - timedelta(minutes=14)).isoformat()
         with write_transaction(self.database) as db:
             db.execute("UPDATE captains SET heartbeat_at=?,created_at=? WHERE id=?", (old, old, captain_id))
-            db.execute("UPDATE request_receipts SET idempotency_key=?,response_json=json_set(response_json,'$.wake_at',?) "
+            db.execute("UPDATE request_receipts SET idempotency_key=? "
                        "WHERE scope='captain-wake' AND idempotency_key=?",
-                       (f"{captain_id}@{old}", old, f"{captain_id}@{wake['heartbeat_at']}"))
+                       (f"{captain_id}@{old}", f"{captain_id}@{wake['heartbeat_at']}"))
+            db.execute("UPDATE request_receipts SET response_json=? "
+                       "WHERE scope='captain-wake-watermark' AND idempotency_key=?", (json.dumps(old), captain_id))
         before = self.api(path)
         binding = writer_api("/v1/writer")
         writer_api(f"/v1/items/{question_item['id']}/executions/{binding['id']}/result", body={
