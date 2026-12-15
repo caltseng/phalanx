@@ -22,11 +22,11 @@ themselves. A route test fails if any other route is missing from the spec.
 | Viewer | Google session for an email in `PHALANX_GOOGLE_VIEWER_EMAILS` | Board reads only; other routes return 403 `Read-only viewer access` |
 | Intake | Google access token ([ChatGPT dispatch](chatgpt-dispatch.md)) | Repositories, item create/read, owner inbox and replies only |
 
-Successful owner/runner bearer calls refresh only the acting Captain's `heartbeat_at`
-when it is at least one minute old. This timestamp drives liveness; activity preserves
-the declared stale window. `wake_at` tracks the last recorded wake for scheduling
-signals and does not advance on attributed activity or plain heartbeats. If there is no
-recorded `wake_at`, the CLI uses `heartbeat_at`. Attribution (not authorization) uses
+Successful owner/runner bearer calls refresh the acting Captain's `heartbeat_at`
+once it is a minute old, renewing liveness without changing the declared stale window.
+`wake_at` tracks the last recorded wake for scheduling; activity and plain heartbeats
+leave it unchanged. The CLI falls back to `heartbeat_at` if `wake_at` is absent.
+Attribution (not authorization) uses
 `X-Phalanx-Captain-ID`, `X-Phalanx-Captain-Session` (native reference), or validated
 `captain_id` for Captain actions and writer registration/update/withdrawal. Unattributed
 calls and ended/removed registrations never renew. `shift status --as-captain ID` attributes
