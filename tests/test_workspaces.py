@@ -29,16 +29,16 @@ class WorkspaceTests(unittest.TestCase):
         git(cls.seed, "config", "user.email", "tests@example.invalid")
         git(cls.seed, "config", "core.hooksPath", str(directory / "no-hooks"))
         git(cls.seed, "config", "commit.gpgSign", "false")
-        git(cls.seed, "remote", "add", "origin", "https://github.com/Owner/Repo.git")
         (cls.seed / "source").write_text("original\n")
         (cls.seed / ".gitignore").write_text("ignored/\n")
         git(cls.seed, "add", ".")
         git(cls.seed, "commit", "-m", "base")
         cls.base = git(cls.seed, "rev-parse", "HEAD")
-        origin = directory / "fixture-origin.git"
-        git(directory, "init", "--bare", str(origin))
-        git(cls.seed, "config", f"url.{origin.as_uri()}.insteadOf", "https://github.com/Owner/Repo.git")
-        git(cls.seed, "push", "origin", "main")
+        cls.origin = directory / "fixture-origin.git"
+        git(directory, "init", "--bare", str(cls.origin))
+        git(cls.seed, "remote", "add", "origin", str(cls.origin))
+        git(cls.seed, "push", str(cls.origin), "main")
+        git(cls.seed, "update-ref", "refs/remotes/origin/main", cls.base)
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="phalanx test ")
@@ -47,7 +47,7 @@ class WorkspaceTests(unittest.TestCase):
         self.checkout = self.directory / "checkout"
         self.root = self.directory / "workspaces"
         copytree(self.seed, self.checkout)
-        self.manager = WorkspaceManager(self.checkout, "git@github.com:owner/repo", self.root)
+        self.manager = WorkspaceManager(self.checkout, str(self.origin), self.root)
 
     def prepare(self, item="item", manager=None):
         manager = manager or self.manager
@@ -71,7 +71,7 @@ class WorkspaceTests(unittest.TestCase):
         (first.path / "source").write_text("unstaged\n")
         (first.path / "untracked").write_text("untracked\n")
         status = git(first.path, "status", "--porcelain")
-        new_manager = WorkspaceManager(self.checkout, "https://github.com/owner/repo", self.root)
+        new_manager = WorkspaceManager(self.checkout, self.origin.as_uri(), self.root)
         recovered = self.prepare("../item:α", manager=new_manager)
         self.assertEqual((recovered.path, recovered.branch, recovered.head),
                          (first.path, first.branch, head))
@@ -95,11 +95,9 @@ class WorkspaceTests(unittest.TestCase):
     def test_origin_preparation_verifies_checkout_once_and_preserves_existing_work(self):
         remote = self.directory / "origin.git"
         git(self.directory, "init", "--bare", str(remote))
-        git(self.checkout, "remote", "set-url", "origin", remote.as_uri())
-        git(self.checkout, "push", "origin", "main")
-        git(self.checkout, "remote", "set-url", "origin", "https://github.com/owner/repo.git")
-        git(self.checkout, "config", f"url.{remote.as_uri()}.insteadOf", "https://github.com/owner/repo.git")
-        manager = WorkspaceManager(self.checkout, "git@github.com:owner/repo", self.root)
+        git(self.checkout, "remote", "set-url", "origin", str(remote))
+        git(self.checkout, "push", str(remote), "main")
+        manager = WorkspaceManager(self.checkout, str(remote), self.root)
         for existing in (False, True):
             with self.subTest(existing=existing), patch("phalanx.workspaces.git", wraps=workspaces.git) as calls:
                 workspace = manager.prepare_from_origin("item", branch="main")
@@ -132,7 +130,7 @@ class WorkspaceTests(unittest.TestCase):
             (self.checkout, self.checkout / "workspaces", "mapped checkout"),
             (linked, self.checkout / ".git" / "workspaces", "Git metadata"),
         ):
-            manager = WorkspaceManager(checkout, "git@github.com:owner/repo", root)
+            manager = WorkspaceManager(checkout, str(self.origin), root)
             with self.assertRaisesRegex(WorkspaceError, message):
                 manager.verify_checkout()
 
@@ -320,14 +318,14 @@ class WorkspaceTests(unittest.TestCase):
         script = (
             "import sys; from pathlib import Path; "
             "from phalanx.workspaces import WorkspaceManager; "
-            "checkout, root, item = sys.argv[1:]; "
-            "manager = WorkspaceManager(Path(checkout), 'git@github.com:owner/repo', Path(root)); "
+            "checkout, origin, root, item = sys.argv[1:]; "
+            "manager = WorkspaceManager(Path(checkout), origin, Path(root)); "
             "print(manager.prepare_from_origin(item, branch='main').path.name)"
         )
 
         def prepare(item):
             result = subprocess.run(
-                [sys.executable, "-c", script, str(self.checkout), str(self.root), item],
+                [sys.executable, "-c", script, str(self.checkout), str(self.origin), str(self.root), item],
                 cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, timeout=60,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
