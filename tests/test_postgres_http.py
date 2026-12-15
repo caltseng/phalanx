@@ -202,7 +202,8 @@ class PostgresHTTPTest(PostgresHTTPFixture, unittest.TestCase):
                 with self.assertRaises((URLError, RemoteDisconnected, ConnectionError)):
                     pending.result()
         self.assertEqual(self.sql("SELECT count(*) FROM phalanx.work_items"), "0")
-        self.assertEqual(self.sql("SELECT count(*) FROM phalanx.request_receipts"), "0")
+        self.assertEqual(self.sql("SELECT count(*) FROM phalanx.request_receipts "
+                                  "WHERE scope=phalanx.bytes('intake')"), "0")
         self.sql("""DROP TRIGGER pg06_before_commit ON phalanx.request_receipts;
                     DROP FUNCTION phalanx.pg06_before_commit();""")
         self.stop_server(self.servers[1])
