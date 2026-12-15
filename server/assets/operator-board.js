@@ -1347,7 +1347,8 @@
         return;
       }
       if (!current || !["ArrowDown", "ArrowUp", "j", "k"].includes(event.key)) return;
-      const buttons = [...root.querySelectorAll("button.title")];
+      const buttons = [...root.querySelectorAll("button.title")]
+        .filter(button => !button.closest(".cancel-group:not([open])"));
       const step = event.key === "ArrowDown" || event.key === "j" ? 1 : -1;
       const next = buttons[buttons.indexOf(current) + step];
       if (next) {

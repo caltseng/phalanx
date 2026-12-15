@@ -563,6 +563,25 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
                 "superseded_by": [{"item_id": canonical["id"], "title": "Review the project"}],
             })
 
+    def test_legacy_restructure_never_resolves_a_redacted_value_as_a_replacement(self):
+        item, _, _, route = self.create()
+        references = []
+        for i in range(2):
+            status, other = self.submit("/v1/items", {
+                "repository_id": "example", "goal": f"Plan item {i}",
+            }, key=f"privacy-{i}")
+            self.assertEqual(status, 201, other)
+            references.append(other["id"])
+        group = "owner-directed plan v2 restructuring for parallelism"
+        reason = (f"Superseded before launch by {group} (chat 1234abcd): replaced by "
+                  f"overview O ({references[0][:8]}), Authorization: Bearer {references[1][:8]}. "
+                  "All acceptance criteria carried forward.")
+        self.assertEqual(self.submit(route + "/cancel", {"expected_version": 1, "reason": reason})[0], 200)
+        summary = self.get(f"/v1/operator/items/{item['id']}", OWNER)[1]["item"]["cancellation"]
+        self.assertNotIn(references[1][:8], summary["reason"])
+        self.assertIn("[redacted]", summary["reason"])
+        self.assertEqual(summary["superseded_by"], [{"item_id": references[0], "title": "Plan item 0"}])
+
     def test_keyed_cancel_replays_the_finalized_response(self):
         _, _, _, route = self.create()
         body = {"expected_version": 1, "reason": "Withdrawn"}

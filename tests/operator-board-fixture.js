@@ -1043,6 +1043,11 @@
     assert(group && !group.open && group.querySelector("summary").textContent.includes("2 superseded items") &&
       group.contains(item("superseded-a")) && group.contains(item("superseded-b")) && !group.contains(item("superseded-c")),
     "Only adjacent cancellations for the same reason share a collapsed disclosure");
+    for (const [from, to, key] of [["cancelled", "report", "ArrowDown"], ["report", "cancelled", "ArrowUp"]]) {
+      item(from).focus();
+      item(from).dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+      assert(document.activeElement === item(to), "Keyboard navigation skips collapsed rows in both directions");
+    }
     group.querySelector("summary").click();
     assert(group.open && group.querySelector(".cancel-reason a").getAttribute("href") === "/operator/items/rollout-v2" &&
       group.querySelector(".cancel-reason a").textContent === "Rollout plan v2", "Disclosure shows linked replacement title");

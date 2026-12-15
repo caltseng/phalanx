@@ -64,11 +64,17 @@ func cancellationSummary(tx storage.Tx, row storage.OperatorRow) (*cancellation,
 	legacyCategory := "superseded"
 	out := &cancellation{Reason: reasonText(details.Reason, 16000), Category: details.Category}
 	if legacy {
-		if duplicate := legacyDuplicate.FindStringSubmatch(details.Reason); duplicate != nil {
+		// Redact before extracting IDs, but keep the historical clause delimiters.
+		safeReason := displayedSecret.ReplaceAllStringFunc(details.Reason, func(span string) string {
+			prefix := displayedSecret.FindStringSubmatch(span)[1]
+			punctuation := span[len(strings.TrimRight(span, ".,;")):]
+			return prefix + "[redacted]" + punctuation
+		})
+		if duplicate := legacyDuplicate.FindStringSubmatch(safeReason); duplicate != nil {
 			legacyCategory, ids = "duplicate", duplicate[1:]
 		} else {
 			var err error
-			out.GroupReason, ids, err = legacyCancellationTargets(tx, details.Reason)
+			out.GroupReason, ids, err = legacyCancellationTargets(tx, safeReason)
 			if err != nil {
 				return nil, err
 			}
