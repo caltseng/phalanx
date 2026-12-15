@@ -174,6 +174,26 @@ class PostgresHTTPFixture(WriterFixture, PostgresFixture):
 
 
 class PostgresHTTPTest(PostgresHTTPFixture, unittest.TestCase):
+    def test_scoped_captain_activity_revives_a_stale_postgres_registration(self):
+        native_id = "01234567-abcd-4567-89ab-0123456789ab"
+        prefix = "ghapp://sessions/"
+        captain = self.clients[0].call("/v1/captains", {
+            "session_ref": prefix + native_id, "charter_revision": "test",
+            "pickup": {"repositories": {"repo": None}},
+        })
+        path = f"/v1/captains/{captain['id']}"
+        wake = self.clients[0].call(path, {
+            "state": "active", "charter_revision": "test", "wake_count": 1,
+        }, method="PUT")
+        self.sql("UPDATE phalanx.captains SET heartbeat_at=phalanx.bytes('2000-01-01T00:00:00+00:00') "
+                 f"WHERE id=phalanx.bytes('{captain['id']}')")
+        self.assertTrue(self.clients[1].call(path)["stale"])
+        attributed = APIClient(self.urls[0], RUNNER, captain_session=prefix + native_id.upper())
+        attributed.call(path)
+        refreshed = self.clients[1].call(path)
+        self.assertTrue(refreshed["live"])
+        self.assertEqual(refreshed["wake_at"], wake["heartbeat_at"])
+
     def test_decoded_nul_is_rejected_without_writing(self):
         for field in ({"goal": "before\u0000after"}, {"extra": [{"key\u0000": "value"}]}):
             payload = {"repository_id": "repo", "goal": "Valid", **field}

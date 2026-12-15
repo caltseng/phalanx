@@ -40,7 +40,8 @@ type Captain struct {
 	CompactionCount                                                *int64
 	RegistryRemovalJSON                                            *string
 	// WakeJSON is the idle wake declared with the current heartbeat, if any.
-	WakeJSON *string
+	WakeJSON          *string
+	WakeWatermarkJSON *string
 }
 
 type CaptainBriefing struct {
@@ -56,6 +57,9 @@ type CaptainBriefing struct {
 
 // CaptainWakeScope receipts bind a declared idle wake to the exact heartbeat that carried it.
 const CaptainWakeScope = "captain-wake"
+
+// CaptainWakeWatermarkScope stores the last wake separately from heartbeat schedules.
+const CaptainWakeWatermarkScope = "captain-wake-watermark"
 
 // CaptainWakeKey identifies the captain-wake receipt for one heartbeat.
 func CaptainWakeKey(id, heartbeatAt string) string { return id + "@" + heartbeatAt }

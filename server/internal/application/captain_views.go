@@ -143,6 +143,7 @@ type CaptainView struct {
 	HandoffNote         *string           `json:"handoff_note"`
 	CreatedAt           string            `json:"created_at"`
 	HeartbeatAt         string            `json:"heartbeat_at"`
+	WakeAt              string            `json:"wake_at,omitempty"`
 	EndingAt            *string           `json:"ending_at"`
 	NextWakeSeconds     *int64            `json:"next_wake_seconds"`
 	StaleAt             string            `json:"stale_at"`
@@ -175,13 +176,15 @@ func captainViewWithContext(row storage.Captain, now time.Time, live bool, repor
 	if err != nil {
 		return CaptainView{}, err
 	}
-	var declared *int64
-	if row.WakeJSON != nil {
-		var wake captainWake
-		if err := json.Unmarshal([]byte(*row.WakeJSON), &wake); err != nil {
+	schedule, err := storedCaptainSchedule(row)
+	if err != nil {
+		return CaptainView{}, err
+	}
+	var wakeAt string
+	if row.WakeWatermarkJSON != nil {
+		if err := json.Unmarshal([]byte(*row.WakeWatermarkJSON), &wakeAt); err != nil {
 			return CaptainView{}, err
 		}
-		declared = &wake.NextWakeSeconds
 	}
 	return CaptainView{
 		ID: row.ID, SessionRef: row.SessionRef, CharterRevision: row.CharterRevision, Pickup: json.RawMessage(row.PickupJSON),
@@ -190,7 +193,7 @@ func captainViewWithContext(row storage.Captain, now time.Time, live bool, repor
 		ParentID: row.ParentID, State: row.State, WakeCount: row.WakeCount, CompactionCount: row.CompactionCount,
 		Reinforcement: reinforced, Focus: json.RawMessage(row.FocusJSON), Sessions: json.RawMessage(row.SessionsJSON), HandoffNote: row.HandoffNote,
 		CreatedAt: row.CreatedAt, HeartbeatAt: row.HeartbeatAt, EndingAt: row.EndingAt,
-		NextWakeSeconds: declared, StaleAt: timestamp(gone),
+		WakeAt: wakeAt, NextWakeSeconds: schedule, StaleAt: timestamp(gone),
 		Live: live, Stale: row.State != "ended" && !live, CaptainDetails: details,
 		SuccessorName: "phx captain " + short,
 	}, nil

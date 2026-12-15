@@ -16,6 +16,7 @@ import (
 
 const (
 	captainHeartbeatTimeout      = 15 * time.Minute
+	captainActivityFloor         = time.Minute
 	captainWakeGrace             = 10 * time.Minute
 	captainHandoffGrace          = 30 * time.Minute
 	captainReinforcementInterval = 90 * time.Minute
@@ -156,17 +157,28 @@ type captainWake struct {
 	NextWakeSeconds int64 `json:"next_wake_seconds"`
 }
 
-// captainTimeout is the staleness window after the current heartbeat. A declared next
-// wake extends it to that wake plus grace, never past the two-hour cap plus grace.
-func captainTimeout(row storage.Captain) (time.Duration, error) {
+func storedCaptainSchedule(row storage.Captain) (*int64, error) {
 	if row.WakeJSON == nil {
-		return captainHeartbeatTimeout, nil
+		return nil, nil
 	}
 	var wake captainWake
 	if err := json.Unmarshal([]byte(*row.WakeJSON), &wake); err != nil {
+		return nil, err
+	}
+	return &wake.NextWakeSeconds, nil
+}
+
+// captainTimeout is the staleness window after the current heartbeat. A declared next
+// wake extends it to that wake plus grace, never past the two-hour cap plus grace.
+func captainTimeout(row storage.Captain) (time.Duration, error) {
+	schedule, err := storedCaptainSchedule(row)
+	if err != nil {
 		return 0, err
 	}
-	seconds := min(max(wake.NextWakeSeconds, 0), contract.MaxCaptainWakeSeconds)
+	if schedule == nil {
+		return captainHeartbeatTimeout, nil
+	}
+	seconds := min(max(*schedule, 0), contract.MaxCaptainWakeSeconds)
 	return max(captainHeartbeatTimeout, time.Duration(seconds)*time.Second+captainWakeGrace), nil
 }
 
@@ -253,45 +265,99 @@ func (a *App) RegisterCaptain(ctx context.Context, request contract.CaptainRegis
 	return result, err
 }
 
-// CaptainActivity records a successful request attributed to a Captain without
-// changing the registration, readiness or scheduled wake.
-func (a *App) CaptainActivity(ctx context.Context, id, sessionRef string) error {
-	return a.Store.Write(ctx, func(tx storage.Tx) error {
-		var row storage.Captain
-		if id != "" {
-			var err error
-			row, err = tx.Captain(id)
-			if err == storage.ErrNotFound {
-				return nil
+func captainsMatchingSession(rows []storage.Captain, ref string) ([]storage.Captain, error) {
+	scope := scopedSessionKey(ref)
+	matches := []storage.Captain{}
+	for _, row := range rows {
+		if scope.runtime == "" {
+			// Activity accepts exact opaque references, but they cannot route a conversation.
+			if row.SessionRef == ref {
+				matches = append(matches, row)
 			}
-			if err != nil {
-				return err
-			}
-		} else {
-			rows, err := tx.AllCaptains()
-			if err != nil {
-				return err
-			}
-			for _, candidate := range rows {
-				if candidate.SessionRef != sessionRef || candidate.State == "ended" || candidate.RegistryRemovalJSON != nil {
-					continue
-				}
-				if row.ID != "" {
-					return nil // Ambiguous native session; do not renew either registration.
-				}
-				row = candidate
-			}
+			continue
 		}
-		if row.ID == "" || row.State == "ended" || row.RegistryRemovalJSON != nil {
-			return nil
+		if scopedSessionKey(row.SessionRef) != scope {
+			continue
 		}
-		now := a.Clock().Truncate(time.Microsecond)
-		previous, err := time.Parse(time.RFC3339Nano, row.HeartbeatAt)
+		runtime, _, err := captainDispatchScope(row)
+		if err != nil {
+			return nil, err
+		}
+		if runtime == scope.runtime {
+			matches = append(matches, row)
+		}
+	}
+	return matches, nil
+}
+
+func activityCaptain(tx storage.Tx, id, sessionRef string) (storage.Captain, error) {
+	if id != "" {
+		row, err := tx.Captain(id)
+		if err == storage.ErrNotFound {
+			return storage.Captain{}, nil
+		}
+		return row, err
+	}
+	rows, err := tx.OpenCaptainsBySession(sessionRef)
+	if err != nil {
+		return storage.Captain{}, err
+	}
+	matches, err := captainsMatchingSession(rows, sessionRef)
+	if err != nil || len(matches) != 1 {
+		return storage.Captain{}, err
+	}
+	return matches[0], nil
+}
+
+func captainActivityDue(row storage.Captain, now time.Time) (bool, error) {
+	if row.ID == "" || row.State == "ended" || row.RegistryRemovalJSON != nil {
+		return false, nil
+	}
+	previous, err := time.Parse(time.RFC3339Nano, row.HeartbeatAt)
+	if err != nil {
+		return false, err
+	}
+	return now.Sub(previous) >= captainActivityFloor, nil
+}
+
+func (a *App) dueActivityCaptain(ctx context.Context, id, sessionRef string) (string, error) {
+	var captainID string
+	err := a.Store.Read(ctx, func(tx storage.Tx) error {
+		row, err := activityCaptain(tx, id, sessionRef)
 		if err != nil {
 			return err
 		}
-		if !now.After(previous) {
-			return nil
+		due, err := captainActivityDue(row, a.Clock().Truncate(time.Microsecond))
+		if due {
+			captainID = row.ID
+		}
+		return err
+	})
+	return captainID, err
+}
+
+// CaptainActivity renews liveness without moving the recorded wake watermark.
+func (a *App) CaptainActivity(ctx context.Context, id, sessionRef string) error {
+	captainID, err := a.dueActivityCaptain(ctx, id, sessionRef)
+	if err != nil || captainID == "" {
+		return err
+	}
+	// Only due requests contend here; recheck before opening a write transaction.
+	a.captainActivityMu.Lock()
+	defer a.captainActivityMu.Unlock()
+	if current, err := a.dueActivityCaptain(ctx, id, sessionRef); err != nil || current != captainID {
+		return err
+	}
+	// Explicit heartbeats and other server instances may still win the store lock.
+	return a.Store.Write(ctx, func(tx storage.Tx) error {
+		row, err := activityCaptain(tx, id, sessionRef)
+		if err != nil || row.ID != captainID {
+			return err
+		}
+		now := a.Clock().Truncate(time.Microsecond)
+		due, err := captainActivityDue(row, now)
+		if err != nil || !due {
+			return err
 		}
 		return tx.RefreshCaptainHeartbeat(row.ID, row.HeartbeatAt, timestamp(now))
 	})
@@ -374,13 +440,21 @@ func (a *App) CaptainHeartbeat(ctx context.Context, id string, request contract.
 		if err != nil {
 			return err
 		}
+		wake = max(wake, row.WakeCount)
 		if err := tx.CaptainHeartbeat(id, request.CharterRevision, request.State, focus, sessionJSON, now, wake,
 			request.HandoffNote, ending, compaction); err != nil {
 			return err
 		}
-		if request.NextWakeSeconds != nil && request.State == "active" {
-			if err := declareCaptainWake(tx, id, now, *request.NextWakeSeconds); err != nil {
-				return err
+		if request.State == "active" {
+			if wake > row.WakeCount {
+				if err := recordCaptainWake(tx, row, now); err != nil {
+					return err
+				}
+			}
+			if request.NextWakeSeconds != nil {
+				if err := declareCaptainWake(tx, id, now, *request.NextWakeSeconds); err != nil {
+					return err
+				}
 			}
 		}
 		row, err = captainRow(tx, id)
@@ -393,19 +467,30 @@ func (a *App) CaptainHeartbeat(ctx context.Context, id string, request contract.
 	return result, err
 }
 
-// declareCaptainWake records the next wake carried by one heartbeat. Staleness follows
-// this declaration plus grace, so a Captain remains live through its scheduled wake.
-func declareCaptainWake(tx storage.Tx, id, heartbeatAt string, declared json.Number) error {
+func recordCaptainWake(tx storage.Tx, row storage.Captain, now string) error {
+	body, err := contract.Canonical(now)
+	if err != nil {
+		return err
+	}
+	if row.WakeWatermarkJSON != nil {
+		return tx.ReplaceReceiptResponse(storage.CaptainWakeWatermarkScope, row.ID, *row.WakeWatermarkJSON, body)
+	}
+	return tx.SaveReceipt(storage.CaptainWakeWatermarkScope, row.ID, contract.Digest(row.ID), body)
+}
+
+func declareCaptainWake(tx storage.Tx, id, now string, declared json.Number) error {
 	seconds, err := declared.Int64()
 	if err != nil {
 		return err
 	}
-	key := storage.CaptainWakeKey(id, heartbeatAt)
-	if _, err := tx.Receipt(storage.CaptainWakeScope, key); err == nil {
-		return nil // A same-instant heartbeat already declared its wake.
-	}
 	body, err := contract.Canonical(captainWake{NextWakeSeconds: seconds})
 	if err != nil {
+		return err
+	}
+	key := storage.CaptainWakeKey(id, now)
+	if _, err := tx.Receipt(storage.CaptainWakeScope, key); err == nil {
+		return nil // A same-instant heartbeat already declared its wake.
+	} else if err != storage.ErrNotFound {
 		return err
 	}
 	return tx.SaveReceipt(storage.CaptainWakeScope, key, contract.Digest(body), body)
@@ -455,23 +540,19 @@ func (a *App) CurrentCaptain(ctx context.Context, sessionRef string) (any, error
 		if err != nil {
 			return err
 		}
-		scope := scopedSessionKey(sessionRef)
-		scoped := make([]storage.Captain, 0, len(rows))
-		live := make([]storage.Captain, 0, len(current))
-		for _, row := range rows {
-			if sessionRef != "" {
-				if scope.runtime == "" || scopedSessionKey(row.SessionRef) != scope {
-					continue
-				}
-				runtime, _, err := captainDispatchScope(row)
+		scoped := rows
+		if sessionRef != "" {
+			if scopedSessionKey(sessionRef).runtime == "" {
+				scoped = nil
+			} else {
+				scoped, err = captainsMatchingSession(rows, sessionRef)
 				if err != nil {
 					return err
 				}
-				if runtime != scope.runtime {
-					continue
-				}
 			}
-			scoped = append(scoped, row)
+		}
+		live := make([]storage.Captain, 0, len(current))
+		for _, row := range scoped {
 			if _, ok := current[row.ID]; ok {
 				live = append(live, row)
 			}

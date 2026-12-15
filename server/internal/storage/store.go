@@ -29,6 +29,7 @@ type Tx interface {
 	SaveCaptainBriefing(briefing CaptainBriefing) error
 	Captains(limit int) ([]Captain, error)
 	AllCaptains() ([]Captain, error)
+	OpenCaptainsBySession(sessionRef string) ([]Captain, error)
 	InsertCaptain(id, reference, revision, pickup, now string, parentID *string) error
 	CaptainPickup(id, pickup string) error
 	RefreshCaptainHeartbeat(id, previous, now string) error

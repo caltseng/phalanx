@@ -336,16 +336,19 @@ var serveWriterCapacity = withBody(contract.ValidateWriterCapacity,
 
 var serveWriterRegister = withBody(contract.ValidateWriterRegistration,
 	func(h *Handler, q *requestState, request contract.WriterRegistration) (any, error) {
+		q.captainActor = request.CaptainID
 		return h.App.RegisterWriter(q.ctx, q.route.itemID, q.route.executionID, request)
 	})
 
 var serveWriterUpdate = withBody(contract.ValidateWriterUpdate,
 	func(h *Handler, q *requestState, request contract.WriterUpdate) (any, error) {
+		q.captainActor = request.CaptainID
 		return h.App.UpdateWriter(q.ctx, q.route.itemID, q.route.executionID, request)
 	})
 
 var serveWriterWithdraw = withBody(contract.ValidateWriterWithdrawal,
 	func(h *Handler, q *requestState, request contract.WriterWithdrawal) (any, error) {
+		q.captainActor = request.CaptainID
 		return h.App.WithdrawWriter(q.ctx, q.route.itemID, q.route.executionID, request)
 	})
 
@@ -411,5 +414,6 @@ var serveCaptainRemove = withBody(contract.ValidateCaptainRemoval,
 
 var serveCaptainAction = withBody(contract.ValidateCaptainAction,
 	func(h *Handler, q *requestState, request contract.CaptainAction) (any, error) {
+		q.captainActor = request.CaptainID
 		return h.App.CaptainAction(q.ctx, q.route.itemID, request, q.key)
 	})
