@@ -187,5 +187,16 @@ blocks a stage; retry on the next pass.
 - Technical failure: `{"outcome": "failed", "failure_reason": "<reason>"}`. Outages alone are
   not failed stages. For an unknown stage, ask.
 
-Optional `$work usage --file <snapshot.json>` follows Phalanx `docs/usage.md` for this exact
-session. Usage is display-only, never gates delivery and records unknown data as gaps, not zero.
+## Usage at publication or delivery
+
+For Copilot App, capture usage for your exact session at publication (or the first delivery
+pass while still bound), or before submitting a report's storage result. Read `$work status`:
+use `writer.session_id`, use the latest
+`usage.acquisition_error` or `usage.snapshot` `window_start` if present (otherwise
+`writer.created_at`), and choose the current RFC 3339 UTC time as the cutoff.
+
+{{copilot_usage_query}}
+
+Submit `$work usage --copilot-app-session <row.json>` before the binding ends. If the query or
+submission is unavailable, continue delivery; the Captain can backfill at the ended cutoff.
+Other runtimes can use `$work usage --file <snapshot.json>` as described in `docs/usage.md`.

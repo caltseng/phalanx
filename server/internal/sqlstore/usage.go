@@ -1,8 +1,73 @@
 package sqlstore
 
 import (
+	"encoding/json"
+	"strings"
+	"time"
+
+	"github.com/caltseng/phalanx/server/internal/contract"
 	"github.com/caltseng/phalanx/server/internal/storage"
 )
+
+func (tx *Tx) usageBackfill(group, selector string, parameters ...any) (map[string][]storage.UsageBackfill, error) {
+	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT `+group+`,w.id,w.item_id,w.execution_id,w.session_id,
+		w.created_at,w.ended_at,COALESCE(u.failure_json,u.snapshot_json),a.outcome
+		FROM writers w LEFT JOIN writer_usage u ON u.writer_id=w.id
+		LEFT JOIN session_archives a ON a.session_id=w.session_id
+		WHERE w.runtime=`+tx.text("copilot-app")+` AND w.end_reason=`+tx.text("closed as completed")+`
+		AND w.session_id IS NOT NULL AND w.confirmed_at IS NOT NULL AND w.ended_at IS NOT NULL
+		AND `+selector+` ORDER BY CASE WHEN a.outcome IS NULL OR a.outcome=`+tx.text("blocked")+`
+		THEN 0 ELSE 1 END,w.ended_at,w.id`, parameters...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := map[string][]storage.UsageBackfill{}
+	for rows.Next() {
+		var key string
+		var observation *string
+		var row storage.UsageBackfill
+		if err := rows.Scan(&key, &row.WriterID, &row.ItemID, &row.ExecutionID, &row.SessionID,
+			&row.CreatedAt, &row.EndedAt, &observation, &row.ArchiveState); err != nil {
+			return nil, err
+		}
+		if len(result[key]) >= 100 {
+			continue
+		}
+		if observation != nil {
+			var snapshot contract.UsageSnapshot
+			if err := json.Unmarshal([]byte(*observation), &snapshot); err != nil {
+				return nil, err
+			}
+			ended, err := time.Parse(time.RFC3339Nano, row.EndedAt)
+			if err != nil {
+				return nil, err
+			}
+			if snapshot.Status != "pending_final" && snapshot.Cutoff.Equal(ended) {
+				continue
+			}
+			row.UsageSeries = json.RawMessage(*observation)
+		}
+		result[key] = append(result[key], row)
+	}
+	return result, rows.Err()
+}
+
+func (tx *Tx) ArchiveUsageBackfill(sessionID string) ([]storage.UsageBackfill, error) {
+	groups, err := tx.usageBackfill("w.session_id", "w.session_id=?", sessionID)
+	return append([]storage.UsageBackfill{}, groups[sessionID]...), err
+}
+
+func (tx *Tx) CaptainUsageBackfill(captainIDs []string) (map[string][]storage.UsageBackfill, error) {
+	if len(captainIDs) == 0 {
+		return nil, nil
+	}
+	parameters := make([]any, 0, len(captainIDs))
+	for _, id := range captainIDs {
+		parameters = append(parameters, id)
+	}
+	return tx.usageBackfill("w.captain_id", "w.captain_id IN ("+strings.TrimSuffix(strings.Repeat("?,", len(parameters)), ",")+")", parameters...)
+}
 
 func (tx *Tx) UsageRecord(writerID string) (*storage.UsageRecord, error) {
 	var row storage.UsageRecord

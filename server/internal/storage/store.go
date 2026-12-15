@@ -21,6 +21,8 @@ type Store interface {
 type Tx interface {
 	Archive(sessionID string) (*Archive, error)
 	ArchiveWriters(sessionID string) ([]ArchiveWriter, error)
+	ArchiveUsageBackfill(sessionID string) ([]UsageBackfill, error)
+	CaptainUsageBackfill(captainIDs []string) (map[string][]UsageBackfill, error)
 	RecordArchive(sessionID, outcome, reason, reportedBy, now string) error
 	Captain(id string) (Captain, error)
 	CaptainBriefing(id string) (CaptainBriefing, error)

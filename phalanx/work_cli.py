@@ -181,7 +181,10 @@ def configure_work_parser(work):
     progress = actions.add_parser("progress", help="record progress, with an optional note")
     progress.add_argument("--note")
     usage = actions.add_parser("usage", help="submit optional native cumulative usage; never advances work")
-    usage.add_argument("--file", type=Path, required=True, help="allowlisted usage snapshot JSON")
+    usage_source = usage.add_mutually_exclusive_group(required=True)
+    usage_source.add_argument("--file", type=Path, help="allowlisted usage snapshot JSON")
+    usage_source.add_argument("--copilot-app-session", type=Path, metavar="FILE",
+                              help="aggregate row from this writer's local usage query")
     result = actions.add_parser("result", help="post the open attempt's stage result")
     result.add_argument("--attempt", required=True, help="the attempt ID from `phx work next` or status")
     result.add_argument("--file", type=Path, required=True,
@@ -226,9 +229,14 @@ def run_work(args):
     elif args.work_command == "progress":
         result = api("/v1/writer/progress", body={"note": args.note})
     elif args.work_command == "usage":
-        payload = json.loads(args.file.read_text(encoding="utf-8"))
-        if not isinstance(payload, dict):
-            raise ValueError("The usage file must hold a JSON object")
+        if args.file is not None:
+            payload = json.loads(args.file.read_text(encoding="utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError("The usage file must hold a JSON object")
+        else:
+            from .usage_collection import active_copilot_snapshot
+
+            payload = active_copilot_snapshot(api, args.copilot_app_session)
         result = api("/v1/writer/usage", body=payload)
     elif args.work_command == "result":
         payload = json.loads(args.file.read_text(encoding="utf-8"))

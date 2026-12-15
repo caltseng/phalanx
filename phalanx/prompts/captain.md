@@ -192,9 +192,9 @@ native Captain is lost or degraded warrants safety recovery.
 7. **Resource hygiene.** Apply *Resource hygiene and stale previews* once per scheduled wake
    after reconciliation, not on each message, batch or non-wake heartbeat.
 
-Wakes may also run `phx shift quota`. When one native writer session completes a work item,
-verify its final turn and use the provider path in [Observed writer usage](../../docs/usage.md)
-before archiving. An unavailable observation never delays delivery or holds capacity.
+Wakes may also run `phx shift quota`. Backfill `usage_backfill` on your or an ended
+predecessor's Captain record, including archived writers. Follow the exact query and commands
+in `phx shift prompt cleanup`. An unavailable observation never delays delivery or holds capacity.
 
 ## Resource hygiene and stale previews
 
