@@ -105,6 +105,9 @@ def build_parser():
     cancel = commands.add_parser("cancel", help="cancel an item's current execution")
     cancel.add_argument("item_id")
     cancel.add_argument("--reason", required=True)
+    cancel.add_argument("--reason-category", choices=("superseded", "duplicate", "withdrawn", "obsolete"))
+    cancel.add_argument("--superseded-by", action="append", metavar="ITEM_ID",
+                        help="replacement item ID (repeatable; defaults the category to superseded)")
     cancel.add_argument("--execution", help="pin cancellation to this inspected execution ID; requires --version")
     cancel.add_argument("--version", type=int, help="pin cancellation to this inspected execution version")
     cancel.add_argument("--repair-retirement", action="store_true",
@@ -207,6 +210,10 @@ def _run_owner(args):
             execution = api(f"/v1/items/{item}")["execution"]
             execution_id, version = execution["id"], execution["version"]
         body = {"expected_version": version, "reason": args.reason}
+        if args.reason_category is not None:
+            body["reason_category"] = args.reason_category
+        if args.superseded_by:
+            body["superseded_by"] = args.superseded_by
         if args.repair_retirement:
             body["repair_retirement"] = True
         return api(f"/v1/items/{item}/executions/{quote_segment(execution_id)}/cancel",

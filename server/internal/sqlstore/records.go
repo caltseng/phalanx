@@ -70,6 +70,24 @@ func (tx *Tx) Item(id string) (storage.Item, error) {
 	return result, err
 }
 
+func (tx *Tx) ItemIDRange(first, last string) ([]string, error) {
+	rows, err := tx.conn.QueryContext(tx.ctx,
+		"SELECT id FROM work_items WHERE id>=? AND id<=? ORDER BY id LIMIT 2", first, last)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 func (tx *Tx) InsertItem(item storage.Item) error {
 	_, err := tx.conn.ExecContext(tx.ctx, "INSERT INTO work_items (id, repository_id, request_json, created_at) VALUES (?, ?, ?, ?)", item.ID, item.RepositoryID, item.Request, item.CreatedAt)
 	return err

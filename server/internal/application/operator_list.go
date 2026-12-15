@@ -204,7 +204,7 @@ func (a *App) OperatorList(ctx context.Context, request contract.OperatorQuery, 
 		}
 		items := []OperatorSummary{}
 		for _, row := range rows {
-			item, err := operatorSummary(row, now, current)
+			item, err := operatorSummary(tx, row, now, current)
 			if err != nil {
 				return err
 			}
@@ -267,7 +267,7 @@ func (a *App) OperatorItem(ctx context.Context, itemID string, condition Conditi
 		if err != nil {
 			return err
 		}
-		item, err := operatorSummary(row, now, current)
+		item, err := operatorSummary(tx, row, now, current)
 		if err != nil {
 			return err
 		}
@@ -422,7 +422,7 @@ func (a *App) OperatorGroup(ctx context.Context, label string, request contract.
 		items := []OperatorSummary{}
 		var sizes [2][]json.Number
 		for _, row := range rows {
-			item, err := operatorSummary(row, now, current)
+			item, err := operatorSummary(tx, row, now, current)
 			if err != nil {
 				return err
 			}

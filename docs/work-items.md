@@ -9,10 +9,16 @@ python -m phalanx register example https://github.com/example/project.git
 python -m phalanx intake example "Review the test coverage" --target report --key test-coverage-1
 python -m phalanx intake example "Fix the gaps" --target checked_in --after <item_id>:report --priority urgent --context https://example.test/notes --accept "tests pass"
 python -m phalanx inspect <item_id>
-python -m phalanx cancel <item_id> --reason "Superseded by a newer item"
+python -m phalanx cancel <item_id> --reason "Replaced by plan v2" --superseded-by <replacement_item_id>
 ```
 
 Run any command with `--help` for its options. Retrying `cancel` after a lost response is safe: it is bound to the execution version it read.
+Use `--reason-category superseded|duplicate|withdrawn|obsolete` to classify a cancellation.
+Repeat `--superseded-by` for multiple replacement items; providing replacements defaults to
+`superseded`. The `superseded` category requires at least one replacement. Replacement IDs
+must identify distinct existing items other than the one being cancelled. The cancellation
+API accepts the same optional `reason_category` and `superseded_by` (array of IDs) fields;
+the original `--reason`-only command and API body still work.
 Use `cancel --execution <id> --version <version>` when the cancellation depends on an
 earlier inspection, so it cannot apply to a changed or replaced execution.
 For verified redundant intake, add `--repair-retirement` to also reject live reservations,

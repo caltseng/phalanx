@@ -199,6 +199,7 @@ type OperatorRow struct {
 	WriterCreatedAt, WriterConfirmedAt, WriterAbandonedAt      *string
 	WriterBuilding                                             *bool
 	BuildingRequestedAt, DeploymentJSON, StageOwner            *string
+	CancellationJSON                                           *string
 }
 
 type OperatorOpenCount struct {

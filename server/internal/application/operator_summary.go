@@ -44,12 +44,25 @@ type OperatorSummary struct {
 	DuplicateCount           *storage.Number   `json:"duplicate_count"`
 	ClosedAt                 *string           `json:"closed_at"`
 	Outcome                  *string           `json:"outcome"`
+	Cancellation             *cancellation     `json:"cancellation,omitempty"`
 	Output                   *operatorOutput   `json:"output"`
 	OutputRevision           *Revision         `json:"output_revision"`
 	Delivery                 *operatorDelivery `json:"delivery"`
 	Deployment               json.RawMessage   `json:"deployment"`
 	Writer                   *operatorWriter   `json:"writer"`
 	*OperatorBrief
+}
+
+type cancellation struct {
+	Reason       string                `json:"reason"`
+	Category     string                `json:"reason_category,omitempty"`
+	GroupReason  string                `json:"group_reason,omitempty"`
+	SupersededBy []operatorReplacement `json:"superseded_by,omitempty"`
+}
+
+type operatorReplacement struct {
+	ItemID string `json:"item_id"`
+	Title  string `json:"title"`
 }
 
 type OperatorBrief struct {

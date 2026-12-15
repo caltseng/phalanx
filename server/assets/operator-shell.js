@@ -102,6 +102,7 @@
         prState: row.pr?.state,
         closedAt: row.closed_at,
         outcome: row.outcome,
+        cancellation: row.cancellation,
         writer: row.writer ? {
           state: row.writer.state,
           runtime: row.writer.runtime,

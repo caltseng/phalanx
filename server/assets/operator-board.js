@@ -71,6 +71,7 @@
   }
 
   function closedTiming(item) {
+    if (outcomeKey(item) === "cancelled" && !item.activeStartedAt) return h("span", { class: "dur" });
     const queued = epoch(item.itemCreatedAt);
     const activated = epoch(item.itemActiveStartedAt);
     const merged = outcomeKey(item) === "checked_in" ? epoch(item.delivery?.mergedAt) : null;
@@ -123,7 +124,7 @@
 
   function shortfall(item) {
     const outcome = outcomeKey(item);
-    if (!item.target || !outcome || outcome === item.target ||
+    if (!item.target || !outcome || outcome === "cancelled" || outcome === item.target ||
         (item.target === "report" && outcome === "report_stored")) return "";
     const rank = { draft_published: 1, ready_for_check_in: 2, checked_in: 3 };
     if (rank[outcome] && rank[item.target] && rank[outcome] >= rank[item.target]) return "";
@@ -643,16 +644,20 @@
 
     function prCell(item) {
       const url = safeUrl(item.primaryPrUrl || (item.output?.kind === "pr" ? item.output.url : null));
-      if (url) return h("a", { class: "pr", href: url, text: prNumber(url), "data-focus": "pr:" + item.id });
+      const cancelled = outcomeKey(item) === "cancelled";
+      if (url && !cancelled) return h("a", { class: "pr", href: url, text: prNumber(url), "data-focus": "pr:" + item.id });
       if (item.output?.kind === "report") {
+        const text = cancelled ? "why" : "report";
         if (source.openReport) {
-          const button = h("button", { type: "button", class: "link pr", text: "report",
+          const button = h("button", { type: "button", class: "link pr", text,
+            "aria-label": cancelled ? "Cancellation report for " + item.title : null,
             "data-report": item.id, "data-focus": "report:" + item.id });
           reportOutputs.set(button, item.output);
           return button;
         }
         const report = safeUrl(item.output.url);
-        if (report) return h("a", { class: "pr", href: report, text: "report", "data-focus": "report:" + item.id });
+        if (report) return h("a", { class: "pr", href: report, text,
+          "aria-label": cancelled ? "Cancellation report for " + item.title : null, "data-focus": "report:" + item.id });
       }
       return h("span", { class: "pr faint", text: "—" });
     }
@@ -721,6 +726,7 @@
     function itemRow(item, kind, index, now) {
       const flags = flagsFor(index, item);
       const closed = kind === "closed";
+      const cancelled = closed && outcomeKey(item) === "cancelled";
       const itemTone = tone(item);
       const expanded = state.expanded === item.id;
       const title = h("button", { type: "button", class: "title", "data-item": item.id, "data-focus": "item:" + item.id,
@@ -750,12 +756,49 @@
         h("span", { class: "repo", title: item.repo, text: item.repo }),
         cells);
       const changedAt = state.changed.get(item.id);
-      const row = h("li", { class: "row t-" + itemTone + (expanded ? " open" : "") +
+      const row = h("li", { class: "row t-" + itemTone + (cancelled ? " cancelled" : "") + (expanded ? " open" : "") +
         (changedAt != null ? " changed" : ""), "data-id": item.id }, line);
+      if (cancelled && item.cancellation) {
+        const { reason, superseded_by: replacements, reason_category: category } = item.cancellation;
+        const links = (replacements || []).flatMap(({ item_id: id, title }, i) => [
+          i ? ", " : "", h("a", { href: "/operator/items/" + encodeURIComponent(id),
+            "data-focus": "replacement:" + item.id + ":" + id, text: title || id })
+        ]);
+        row.append(h("p", { class: "cancel-reason", title: reason },
+          links.length ? h("span", {}, category === "duplicate" ? "Duplicate of " : "Superseded by ", links) : null,
+          links.length && reason ? " \u00b7 " : "", firstLine(reason)));
+      }
       // A rebuilt row resumes its change highlight instead of restarting it.
       if (changedAt != null) row.style.setProperty("--since", changedAt - now + "ms");
       if (expanded) row.append(renderDetail(item, flags, now));
       return row;
+    }
+
+    const expandedCancellations = new Set();
+    function closedRows(index, now) {
+      const rows = state.closed.rows;
+      const reason = item => outcomeKey(item) === "cancelled" && item.cancellation?.reason_category === "superseded"
+        ? item.cancellation.group_reason || item.cancellation.reason : null;
+      const rendered = [];
+      for (let start = 0; start < rows.length;) {
+        const why = reason(rows[start]);
+        let end = start + 1;
+        while (why && end < rows.length && reason(rows[end]) === why) end++;
+        if (end === start + 1) {
+          rendered.push(itemRow(rows[start], "closed", index, now));
+        } else {
+          const id = rows[start].id;
+          const group = rows.slice(start, end);
+          const details = h("details", { class: "cancel-group", "data-group": id },
+            h("summary", { title: why, "data-focus": "cancels:" + id },
+              group.length + " superseded items \u00b7 " + firstLine(why)),
+            list(group.map(item => itemRow(item, "closed", index, now)), "", "items closed"));
+          details.open = expandedCancellations.has(id);
+          rendered.push(h("li", { class: "cancel-group-row" }, details));
+        }
+        start = end;
+      }
+      return rendered;
     }
 
     function facts(pairs) {
@@ -1241,7 +1284,7 @@
       if (enabled.closed) {
         const closedSection = section("closed", page === "history" ? "History" : "Recently closed",
           state.closed.rows.length + (state.closed.next ? "+" : ""), "",
-          list(state.closed.rows.map(item => itemRow(item, "closed", index, now)),
+          list(closedRows(index, now),
             state.closed.updated ? "No closed work on this page." : "Loading…", "items closed"));
         const closedPager = pager("closed", state.closed, "recent outcomes");
         if (closedPager) closedSection.append(closedPager);
@@ -1304,7 +1347,8 @@
         return;
       }
       if (!current || !["ArrowDown", "ArrowUp", "j", "k"].includes(event.key)) return;
-      const buttons = [...root.querySelectorAll("button.title")];
+      const buttons = [...root.querySelectorAll("button.title")]
+        .filter(button => !button.closest(".cancel-group:not([open])"));
       const step = event.key === "ArrowDown" || event.key === "j" ? 1 : -1;
       const next = buttons[buttons.indexOf(current) + step];
       if (next) {
@@ -1398,7 +1442,10 @@
         return;
       }
       if (!body.contains(group)) return;
-      if (group.matches(".fgroup")) {
+      if (group.matches(".cancel-group")) {
+        if (group.open) expandedCancellations.add(group.dataset.group);
+        else expandedCancellations.delete(group.dataset.group);
+      } else if (group.matches(".fgroup")) {
         if (group.open) state.flagGroups.add(group.dataset.kind);
         else state.flagGroups.delete(group.dataset.kind);
       } else if (group.matches(".ended-captains")) state.endedOpen = group.open;
