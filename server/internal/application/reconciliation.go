@@ -251,7 +251,7 @@ func (a *App) advanceObservation(tx storage.Tx, itemID string, row storage.Execu
 		return err
 	}
 	if Terminal(after.Status) {
-		return tx.EndWriters(row.ID, string(after.Status), timestamp(a.Clock()))
+		return tx.EndWriters(row.ID, executionEndReason(after.Status), timestamp(a.Clock()))
 	}
 	return nil
 }

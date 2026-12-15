@@ -21,8 +21,8 @@ type Store interface {
 type Tx interface {
 	Archive(sessionID string) (*Archive, error)
 	ArchiveWriters(sessionID string) ([]ArchiveWriter, error)
-	ArchiveUsageBackfill(sessionID string) ([]UsageBackfill, error)
-	CaptainUsageBackfill(captainIDs []string) (map[string][]UsageBackfill, error)
+	ArchiveUsageBackfill(sessionID string, filter UsageBackfillFilter) ([]UsageBackfillRow, error)
+	CaptainUsageBackfill(captainIDs []string, filter UsageBackfillFilter) (map[string][]UsageBackfillRow, error)
 	RecordArchive(sessionID, outcome, reason, reportedBy, now string) error
 	Captain(id string) (Captain, error)
 	CaptainBriefing(id string) (CaptainBriefing, error)
@@ -78,7 +78,7 @@ type Tx interface {
 	CancellationEvents(after CancellationEvent, limit int) ([]CancellationEvent, error)
 	BackfillCancellation(event CancellationEvent, details string) error
 	HasOutstandingWork(executionID string) (bool, error)
-	EndWriters(executionID, status, now string) error
+	EndWriters(executionID, reason, now string) error
 	EnqueueFinalization(executionID string, version int64) error
 	DueFinalization(executionID string, now int64) (FinalizationJob, error)
 	DueFinalizations(now int64, limit int) ([]string, error)

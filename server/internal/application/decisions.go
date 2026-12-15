@@ -8,6 +8,9 @@ import (
 
 type Stage string
 type Status string
+
+func executionEndReason(status Status) string { return "closed as " + string(status) }
+
 type Target string
 type PublicationMode string
 type Event string
