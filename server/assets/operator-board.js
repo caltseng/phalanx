@@ -714,8 +714,8 @@
 
     function itemCaptain(item, detailed = false) {
       const id = item.writer?.state === "ended" && !item.outcome ? null : item.writer?.captainId;
-      if (!id) return h("span", { class: "item-captain faint", title: "Captain unassigned" },
-        h("span", { class: "sr-only", text: "Captain unassigned" }));
+      if (!id) return h("span", { class: "item-captain sr-only", title: "Captain unassigned",
+        text: "Captain unassigned" });
       if (detailed) return captainReference(id);
       const captain = state.captains.rows.find(row => row.id === id);
       return h("span", { class: "item-captain", title: id },

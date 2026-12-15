@@ -303,6 +303,16 @@
   const section = id => root.querySelector(".sec-" + id);
   function checkCompactRows() {
     const line = id => item(id).closest("li").querySelector(".line");
+    for (const id of ["queue", "resumed"]) {
+      const row = line(id);
+      const name = row.querySelector(".name").getBoundingClientRect();
+      const title = item(id).getBoundingClientRect();
+      const status = row.querySelector(".glyph").getBoundingClientRect();
+      const unassigned = row.querySelector(".item-captain");
+      assert(Math.abs(title.left - name.left) < 1 && status.right <= name.left &&
+        unassigned.textContent === "Captain unassigned" && getComputedStyle(unassigned).position === "absolute",
+      "Unassigned title starts at the name-column edge after the status icon, retaining its accessible description");
+    }
     const captain = root.querySelector('[data-focus="captain-helmet:cap-1"]');
     const color = node => getComputedStyle(node.querySelector(".mark-captain")).color;
     const active = line("run").querySelector(".captain-helmet");
@@ -316,6 +326,14 @@
     assert(Math.min(difference, 360 - difference) > 20, "Adjacent Captain IDs do not receive nearly identical colors");
     assert(active.getAttribute("href") === copilotUrl && closed.getAttribute("href") === copilotUrl,
       "Active and completed helmets use only the recorded Captain link");
+    const assigned = line("run").querySelector(".item-captain");
+    const priorFocus = document.activeElement;
+    active.focus({ preventScroll: true });
+    assert(document.activeElement === active && assigned.getBoundingClientRect().width > 0 &&
+      assigned.querySelector(".runtime-icon").getBoundingClientRect().width > 0 &&
+      assigned.getBoundingClientRect().right <= item("run").getBoundingClientRect().left,
+    "Assigned Captain and runtime remain visible before the title, with a focusable Captain control");
+    priorFocus.focus({ preventScroll: true });
     const workRows = ["wait", "run", "done", "long", ...layoutRows.map(row => row.id)].map(line);
     for (const selector of [".item-captain .mark-captain", ".item-captain .runtime-icon"]) {
       const offsets = workRows.map(row => row.querySelector(selector).getBoundingClientRect().left);
