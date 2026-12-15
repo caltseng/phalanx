@@ -294,8 +294,8 @@ def _launch_obligation(observed, captain_id):
         "launch_deficit": deficit,
         "required_fill_action": (
             f"Run phx shift launch --captain {captain_id or '<id>'} --fill; create/confirm each returned "
-            "native session, then repeat until launch_deficit is zero before other coordination. "
-            "Preserve current charter review requirements and recover uncertain launches by full nonce."
+            "native session, then re-read capacity. Preserve current charter review requirements and "
+            "reconcile uncertain launches by full nonce before retrying those items."
             if deficit else None),
     }
 
@@ -309,7 +309,17 @@ def credential_path(worktree):
 
 
 def _read_credential(path):
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise ShiftError(f"Malformed writer credential: {path.name}") from None
+    if not isinstance(data, dict) or not all(
+        isinstance(value, str) and value and value.isascii() for value in (data.get("nonce"), data.get("token"))
+    ):
+        raise ShiftError(f"Malformed writer credential: {path.name}")
+    return data
 
 
 def _prepare_npm(worktree: Path, mapping: dict) -> None:
@@ -391,7 +401,7 @@ def writer_session_name(goal):
 
 
 def launch(api, config, charter, captain_id, item_id, *, replaces=None,
-           independent_final_head_review=False, charter_revision=None):
+           independent_final_head_review=False, charter_revision=None, _on_registration=None):
     """Prepare the item's worktree and register a writer intent, ready for its session to launch.
 
     The nonce and token are staged in a pending file next to the worktree's credential before
@@ -460,12 +470,15 @@ def launch(api, config, charter, captain_id, item_id, *, replaces=None,
                     _write_credential(pending, saved)
                 if fresh:
                     version = api(f"/v1/items/{_q(item_id)}")["execution"]["version"]
-                binding = api(route, body={
+                body = {
                     "expected_version": version,
                     "captain_id": captain_id, "runtime": config["runtime"], "nonce": saved["nonce"],
                     "token_digest": hashlib.sha256(saved["token"].encode()).hexdigest(),
                     "replaces": replaces, "replaced_stopped": replaces is not None,
-                })
+                }
+                if _on_registration is not None:
+                    _on_registration()
+                binding = api(route, body=body)
                 if binding["writer"]["state"] != "ended":
                     break
             else:
@@ -604,20 +617,33 @@ def launch_fill(api, config, charter, captain_id, *, independent_final_head_revi
     """Reserve a bounded batch through the same atomic, replayable per-item admission."""
     observed = status(api, charter, captain_id)
     launches, errors = [], []
-    for item_id in observed["pickup_candidates"][:observed["launch_deficit"]]:
+
+    def mark_registration():
+        nonlocal registration_started
+        registration_started = True
+
+    deficit = observed["launch_deficit"]
+    for item_id in observed["pickup_candidates"]:
+        if len(launches) >= deficit:
+            break
+        registration_started = False
         try:
             launches.append(launch(api, config, charter, captain_id, item_id,
                                    independent_final_head_review=independent_final_head_review,
-                                   charter_revision=charter_revision))
+                                   charter_revision=charter_revision, _on_registration=mark_registration))
         except (APIError, ShiftError, WorkspaceError, OSError) as error:
-            errors.append({"item_id": item_id, "reason": str(error),
-                           "recovery": "Reservation may have been accepted. Reconcile this item, its credential "
-                                       "and full-nonce native inventory before retrying --fill."})
-            break
+            if registration_started:
+                errors.append({"item_id": item_id, "reason": str(error),
+                               "recovery": "Reservation may have been accepted. Reconcile this item, its "
+                                           "credential and full-nonce native inventory before retrying it."})
+                break
+            errors.append({"item_id": item_id, "reason": f"Not reserved: {error}",
+                           "recovery": "Resolve this item's preparation blocker before retrying it."})
     return {"outcome": "partial" if errors else "succeeded",
             "launches": launches, "errors": errors, "reserved_count": len(launches),
-            "initial_launch_deficit": observed["launch_deficit"],
-            "next_action": "Create/confirm returned sessions by full nonce, then re-read status and fill remaining capacity."}
+            "initial_launch_deficit": deficit,
+            "next_action": "Create/confirm returned sessions by full nonce, then re-read status and fill remaining "
+                           "capacity without retrying items whose errors are unresolved."}
 
 
 def wake(api, charter, captain_id, *, config):
