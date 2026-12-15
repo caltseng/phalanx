@@ -299,9 +299,13 @@ class WorkspaceTests(unittest.TestCase):
         hooks = self.directory / "hooks"
         hooks.mkdir()
         git(self.checkout, "config", "core.hooksPath", hooks.as_posix())
-        for name in ("post-checkout", "reference-transaction"):
+        for name, guard in (
+            ("post-checkout", b""),
+            # Origin fetch is separate from local branch and reservation setup.
+            ("reference-transaction", b"grep -Eq ' refs/(heads|phalanx)/' || exit 0\n"),
+        ):
             hook = hooks / name
-            hook.write_bytes(b"#!/bin/sh\nprintf 'hook ran\\n' >> hook-ran\n")
+            hook.write_bytes(b"#!/bin/sh\n" + guard + b"printf 'hook ran\\n' >> hook-ran\n")
             hook.chmod(0o755)
         git(self.checkout, "branch", "control")
         self.assertTrue((self.checkout / "hook-ran").is_file())
