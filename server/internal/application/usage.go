@@ -22,6 +22,25 @@ type UsageBackfillView struct {
 	ArchiveOutcome *string         `json:"archive_outcome"`
 }
 
+type priorUsageCredits struct {
+	Quantity *contract.Quantity `json:"quantity"`
+	Through  contract.Timestamp `json:"through"`
+}
+
+type storedUsageSnapshot struct {
+	contract.UsageSnapshot
+	PriorCredits *priorUsageCredits `json:"prior_credits,omitempty"`
+}
+
+func storedUsageJSON(raw *string) (*storedUsageSnapshot, error) {
+	if !present(raw) {
+		return nil, nil
+	}
+	var snapshot *storedUsageSnapshot
+	err := json.Unmarshal([]byte(*raw), &snapshot)
+	return snapshot, err
+}
+
 func usageBackfillFilter() storage.UsageBackfillFilter {
 	return storage.UsageBackfillFilter{
 		Runtime: copilotAppRuntime, EndReason: executionEndReason(Completed), PendingStatus: "pending_final", Limit: 100,
@@ -131,13 +150,13 @@ func (a *App) observeUsage(tx storage.Tx, writer storage.WriterRecord, snapshot 
 	if err != nil {
 		return nil, err
 	}
-	var previous *contract.UsageSnapshot
+	var previous *storedUsageSnapshot
 	sequence, err := snapshot.Sequence.Int64()
 	if err != nil {
 		return nil, err
 	}
 	if existing != nil {
-		previous, err = usageJSON(existing.SnapshotJSON)
+		previous, err = storedUsageJSON(existing.SnapshotJSON)
 		if err != nil {
 			return nil, err
 		}
@@ -145,8 +164,8 @@ func (a *App) observeUsage(tx storage.Tx, writer storage.WriterRecord, snapshot 
 		if err != nil {
 			return nil, err
 		}
-		if latest == nil {
-			latest = previous
+		if latest == nil && previous != nil {
+			latest = &previous.UsageSnapshot
 		}
 		if latest != nil {
 			if sequence <= existing.Sequence {
@@ -175,6 +194,7 @@ func (a *App) observeUsage(tx storage.Tx, writer storage.WriterRecord, snapshot 
 			}
 		}
 	}
+	var priorCredits *priorUsageCredits
 	if previous != nil {
 		if snapshot.Cutoff.Before(previous.Cutoff.Time) {
 			return nil, &Conflict{"Usage cutoff moved backwards"}
@@ -187,7 +207,23 @@ func (a *App) observeUsage(tx storage.Tx, writer storage.WriterRecord, snapshot 
 			if decreased {
 				return nil, &Conflict{"Cumulative counters decreased or disappeared; report a coverage gap"}
 			}
-			for _, pair := range [][2]*contract.Quantity{{previous.Credits, snapshot.Credits}, {previous.Money, snapshot.Money}} {
+			previousCredits := previous.Credits
+			priorCredits = previous.PriorCredits
+			if priorCredits != nil {
+				previousCredits = priorCredits.Quantity
+			}
+			// A Copilot token window can grow while credit coverage becomes incomplete.
+			// Keep the earlier credit measurement separate from the new window's totals.
+			if writer.Runtime == copilotAppRuntime && snapshot.Credits == nil && previousCredits != nil &&
+				(priorCredits != nil || snapshot.Cutoff.After(previous.Cutoff.Time)) {
+				if priorCredits == nil {
+					priorCredits = &priorUsageCredits{Quantity: previousCredits, Through: previous.Cutoff}
+				}
+				previousCredits = nil
+			} else if snapshot.Credits != nil {
+				priorCredits = nil
+			}
+			for _, pair := range [][2]*contract.Quantity{{previousCredits, snapshot.Credits}, {previous.Money, snapshot.Money}} {
 				decreased, err := usageQuantityDecreased(pair[0], pair[1])
 				if err != nil {
 					return nil, err
@@ -205,6 +241,12 @@ func (a *App) observeUsage(tx storage.Tx, writer storage.WriterRecord, snapshot 
 			snapshotJSON = existing.SnapshotJSON
 		}
 	} else {
+		if priorCredits != nil {
+			raw, err = contract.Canonical(storedUsageSnapshot{UsageSnapshot: snapshot, PriorCredits: priorCredits})
+			if err != nil {
+				return nil, err
+			}
+		}
 		snapshotJSON = &raw
 	}
 	stamp, err := snapshot.ObservedAt.JSONValue()

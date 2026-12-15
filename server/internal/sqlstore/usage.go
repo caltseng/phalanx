@@ -20,8 +20,11 @@ func (tx *Tx) usageTimestampMicros(value string) string {
 }
 
 func (tx *Tx) usageBackfill(group, selector string, filter storage.UsageBackfillFilter, parameters ...any) (map[string][]storage.UsageBackfillRow, error) {
-	status := tx.sql(`json_extract(observation,'$.status')`, `bytes(observation::json->>'status')`)
-	cutoff := tx.usageTimestampMicros(tx.sql(`json_extract(observation,'$.cutoff')`, `(observation::json->>'cutoff')`))
+	// PostgreSQL text extraction rejects escaped NUL even in unrelated strings.
+	// Only the comparison uses the sanitized copy; the view returns the original JSON.
+	const postgresObservation = `replace(observation,E'\\u0000',E'\\ufffd')::json`
+	status := tx.sql(`json_extract(observation,'$.status')`, `bytes(`+postgresObservation+`->>'status')`)
+	cutoff := tx.usageTimestampMicros(tx.sql(`json_extract(observation,'$.cutoff')`, `(`+postgresObservation+`->>'cutoff')`))
 	ended := tx.usageTimestampMicros(tx.sql("ended_at", `convert_from(ended_at,'UTF8')`))
 	args := append([]any{filter.Runtime, filter.EndReason}, parameters...)
 	args = append(args, filter.PendingStatus, filter.Limit)

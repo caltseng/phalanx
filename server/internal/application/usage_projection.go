@@ -21,11 +21,12 @@ type usageSession struct {
 	Status           string                  `json:"status"`
 	Reason           string                  `json:"reason"`
 	Snapshot         *contract.UsageSnapshot `json:"snapshot"`
+	PriorCredits     *priorUsageCredits      `json:"prior_credits,omitempty"`
 	AcquisitionError *contract.UsageSnapshot `json:"acquisition_error"`
 }
 
 func projectedUsage(row storage.UsageProjectionRow) (usageSession, error) {
-	snapshot, err := usageJSON(row.SnapshotJSON)
+	stored, err := storedUsageJSON(row.SnapshotJSON)
 	if err != nil {
 		return usageSession{}, err
 	}
@@ -36,9 +37,12 @@ func projectedUsage(row storage.UsageProjectionRow) (usageSession, error) {
 	result := usageSession{WriterID: row.WriterID, ExecutionID: row.ExecutionID, Runtime: row.Runtime,
 		SessionID: row.SessionID, CreatedAt: row.CreatedAt, EndedAt: row.EndedAt,
 		UniqueBinding: row.Bindings == 1, Status: "unavailable",
-		Reason:   "No authorized native usage observation; retry at an ordinary runtime observation",
-		Snapshot: snapshot, AcquisitionError: failure}
-	if snapshot != nil {
+		Reason:           "No authorized native usage observation; retry at an ordinary runtime observation",
+		AcquisitionError: failure}
+	var snapshot *contract.UsageSnapshot
+	if stored != nil {
+		snapshot = &stored.UsageSnapshot
+		result.Snapshot, result.PriorCredits = snapshot, stored.PriorCredits
 		result.Included = snapshot.Scope == "item_exclusive" && row.Bindings == 1
 		result.Status, result.Reason = snapshot.Status, snapshot.Reason
 	} else if failure != nil {

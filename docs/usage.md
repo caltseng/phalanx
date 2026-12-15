@@ -33,7 +33,9 @@ If final acquisition is impossible, submit `--unavailable "REASON"`; it preserve
 measured subtotal. Usage never gates archival or delivery.
 
 The local query reports provider credits only when every event in the window has a credit
-measurement. Scribe shows missing credits as unavailable, not zero.
+measurement. If a later observation has incomplete credit coverage, the session retains
+the earlier quantity with its original cutoff, but it is not counted as a final total.
+Scribe shows missing credits as unavailable, not zero.
 
 ```text
 phx shift usage --captain CAPTAIN --item ITEM --execution EXECUTION --writer WRITER --copilot-app-session ROW.json

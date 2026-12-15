@@ -248,15 +248,15 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
             path = Path(directory) / "row.json"
             bound = self.ok("/v1/writer", self.token)["writer"]
 
-            def aggregate(cutoff, tokens):
+            def aggregate(cutoff, tokens, nano_aiu=None):
                 path.write_text(json.dumps({
                     "session_id": session, "session_created_at": bound["created_at"],
                     "window_start": bound["created_at"], "cutoff": cutoff, "last_event_at": cutoff,
                     "events": 2, "input_tokens": tokens, "output_tokens": 4, "source_version": "fixture build",
-                    "total_nano_aiu": tokens * 1_000_000,
+                    "total_nano_aiu": nano_aiu,
                 }), encoding="utf-8")
 
-            aggregate(datetime.now(UTC).isoformat(), 12)
+            aggregate(datetime.now(UTC).isoformat(), 12, 12_000_000)
             provisional = usage_collection.active_copilot_snapshot(
                 lambda route: self.ok(route, self.token), path)
             self.assertEqual(provisional["status"], "pending_final")
@@ -289,7 +289,12 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
         for view in ("execution", "item"):
             self.assertEqual(usage[view]["status"], "observed")
             self.assertEqual(usage[view]["tokens"]["input"], 20)
-            self.assertEqual(usage[view]["credits"]["amount"], "0.02")
+            self.assertNotIn("credits", usage[view])
+        writer_usage = usage["sessions"][0]
+        self.assertIsNone(writer_usage["snapshot"]["credits"])
+        self.assertEqual(writer_usage["prior_credits"], {
+            "quantity": provisional["credits"], "through": provisional["cutoff"].replace("+00:00", "Z"),
+        })
 
     def test_unavailable_final_acquisition_clears_backfill(self):
         session = "copilot-no-history"
