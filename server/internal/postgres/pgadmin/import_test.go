@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/caltseng/phalanx/server/internal/application"
 	"github.com/caltseng/phalanx/server/internal/postgres"
 	"github.com/caltseng/phalanx/server/internal/sqlite"
 	"github.com/caltseng/phalanx/server/internal/storage"
@@ -265,6 +266,33 @@ func TestSchema28ImportLeavesProviderQuotasEmpty(t *testing.T) {
 		if err := db.QueryRow("SELECT count(*) FROM phalanx." + table).Scan(&rows); err != nil || rows != 0 {
 			t.Fatal("schema28 import populated", table, rows, err)
 		}
+	}
+}
+
+func TestSQLiteImportStartsWithEscapedCancellationReason(t *testing.T) {
+	ctx := t.Context()
+	db, dsn := fixture(t)
+	path, source := importSource(t)
+	const details = `{"reason":"Imported reason\u0000"}`
+	if _, err := source.Exec(`UPDATE transition_history SET event='cancel',details_json=?
+		WHERE execution_id='execution' AND version=1`, details); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ImportSQLite(ctx, db, path, "synthetic"); err != nil {
+		t.Fatal(err)
+	}
+	store, err := postgres.Open(ctx, dsn, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	if err := application.New(store).StartReconciliation(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var stored []byte
+	if err := db.QueryRow(`SELECT details_json FROM phalanx.transition_history
+		WHERE execution_id=$1 AND version=1`, []byte("execution")).Scan(&stored); err != nil || string(stored) != details {
+		t.Fatalf("imported cancellation changed: %q, %v", stored, err)
 	}
 }
 

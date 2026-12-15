@@ -50,11 +50,10 @@ func (tx *Tx) Executions(itemID string) ([]storage.Execution, error) {
 	return result, rows.Err()
 }
 
-func (tx *Tx) UnclassifiedCancellations(after storage.CancellationEvent, limit int) ([]storage.CancellationEvent, error) {
+func (tx *Tx) CancellationEvents(after storage.CancellationEvent, limit int) ([]storage.CancellationEvent, error) {
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT h.execution_id,e.item_id,h.version,h.details_json
 		FROM transition_history h JOIN executions e ON e.id=h.execution_id
 		WHERE (h.execution_id,h.version)>(?,?) AND h.event=`+tx.text("cancel")+`
-		AND coalesce(`+tx.json("h.details_json", "reason_category")+`,`+tx.text("")+`)=`+tx.text("")+`
 		ORDER BY h.execution_id,h.version LIMIT ?`, after.ExecutionID, after.Version, limit)
 	if err != nil {
 		return nil, err

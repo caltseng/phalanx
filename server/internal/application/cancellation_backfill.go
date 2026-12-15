@@ -112,7 +112,9 @@ func backfillCancellations(tx storage.Tx) error {
 	const batchSize = 100
 	var after storage.CancellationEvent
 	for {
-		events, err := tx.UnclassifiedCancellations(after, batchSize)
+		// Read details as stored: PostgreSQL JSON extraction can reject valid
+		// escapes in an unrelated field before Go gets to classify the event.
+		events, err := tx.CancellationEvents(after, batchSize)
 		if err != nil {
 			return err
 		}
