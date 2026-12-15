@@ -803,7 +803,7 @@
         ["All executions item writer subtotal", usage.item]]) {
         box.append(h("p", { text: title + " · " + label(value.status) + " · " +
           value.covered_sessions + "/" + value.bound_sessions + " bound sessions covered. " + tokens(value) +
-          (value.credits ? " · Credits: " + quantity(value.credits) : "") }));
+          " · Credits: " + (value.credits ? quantity(value.credits) : "unavailable") }));
       }
       box.append(h("p", { text: "Credits and money are unavailable unless explicitly reported below; never token-derived. " + usage.overhead }));
       for (const session of usage.sessions) {

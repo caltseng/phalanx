@@ -22,6 +22,17 @@ type ArchiveWriter struct {
 	ItemActive  bool    `json:"-"`
 }
 
+type UsageBackfill struct {
+	WriterID     string          `json:"writer_id"`
+	ItemID       string          `json:"item_id"`
+	ExecutionID  string          `json:"execution_id"`
+	SessionID    string          `json:"session_id"`
+	CreatedAt    string          `json:"created_at"`
+	EndedAt      string          `json:"ended_at"`
+	UsageSeries  json.RawMessage `json:"usage_series"`
+	ArchiveState *string         `json:"archive_outcome"`
+}
+
 type Captain struct {
 	ID, SessionRef, CharterRevision, State, CreatedAt, HeartbeatAt string
 	PickupJSON, FocusJSON, SessionsJSON                            string

@@ -22,33 +22,18 @@ provider's credit estimate. It records unavailable if the provider omits thread 
 metadata cannot prove the last activity fits within writer ownership. Retry at an ordinary
 observation or use a verified bounded snapshot.
 
-**GitHub Copilot app.** In the app's read-only `session_store_sql` tool, choose source `local`.
-Substitute the confirmed native session ID and the writer's Phalanx `ended_at`.
+**GitHub Copilot app.** The writer prompt includes the
+[local token query](../phalanx/prompts/copilot-usage-query.md) and `phx work usage --copilot-app-session ROW.json`
+at publication or delivery. Writers' snapshots are provisional. Before archiving, the Captain
+uses `phx shift prompt cleanup` to query through `ended_at` and submit the final snapshot.
+Captain wake and status surface up to 100 outstanding `usage_backfill` entries per Captain,
+including already archived writers. Use the returned `ended_at` and original `usage_series`
+attribution (especially `window_start`), or the writer's `created_at` when there is no series.
+If final acquisition is impossible, submit `--unavailable "REASON"`; it preserves any earlier
+measured subtotal and lets `archive-check` proceed to its other checks. Usage never gates delivery.
 
-```sql
-SELECT s.id AS session_id, s.created_at AS session_created_at,
-       '<ended-at>' AS cutoff, MAX(e.created_at) AS last_event_at, COUNT(e.session_id) AS events,
-       CASE WHEN COUNT(e.input_tokens) = COUNT(e.session_id) THEN SUM(e.input_tokens) END AS input_tokens,
-       CASE WHEN COUNT(e.output_tokens) = COUNT(e.session_id) THEN SUM(e.output_tokens) END AS output_tokens,
-       CASE WHEN COUNT(e.cache_read_tokens) = COUNT(e.session_id) THEN SUM(e.cache_read_tokens) END AS cache_read_tokens,
-       CASE WHEN COUNT(e.cache_write_tokens) = COUNT(e.session_id) THEN SUM(e.cache_write_tokens) END AS cache_write_tokens,
-       CASE WHEN COUNT(e.reasoning_tokens) = COUNT(e.session_id) THEN SUM(e.reasoning_tokens) END AS reasoning_tokens,
-       COUNT(CASE WHEN typeof(e.total_nano_aiu) = 'integer' AND e.total_nano_aiu >= 0 THEN 1 END) AS credit_events,
-       SUM(CASE WHEN typeof(e.total_nano_aiu) = 'integer' AND e.total_nano_aiu >= 0 THEN e.total_nano_aiu END) AS total_nano_aiu
-FROM sessions s
-LEFT JOIN assistant_usage_events e
-  ON e.session_id = s.id
-  AND e.created_at >= s.created_at
-  AND julianday(e.created_at) <= julianday('<ended-at>')
-WHERE s.id = '<confirmed-native-session-id>'
-  AND substr(s.created_at, 1, 10) >= date('now', '-7 days')
-GROUP BY s.id, s.created_at
-```
-
-Save the single aggregate row outside the checkout as a JSON object with `source_version` set
-to the app build. A complete cost aggregate converts from nano-AI units to
-[GitHub AI credits](https://docs.github.com/en/copilot/how-tos/copilot-sdk/features/usage-and-billing).
-A missing row leaves usage unavailable. Incomplete credits still allow measured token fields.
+The local token query does not measure credits. Scribe shows those credits as unavailable,
+not zero. Existing explicitly reported provider credit quantities retain their provenance.
 
 ```text
 phx shift usage --captain CAPTAIN --item ITEM --execution EXECUTION --writer WRITER --copilot-app-session ROW.json

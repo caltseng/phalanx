@@ -362,7 +362,7 @@ def kickoff(item, worktree, nonce, work_command, base, checks_environment=None, 
             "this writer in delivery while gates remain outstanding. Before merging or enabling "
             "auto-merge, satisfy the Merge decision section above."
         )
-    template = Template(resources.files("phalanx").joinpath("prompts", "worker.md").read_text(encoding="utf-8"))
+    template = Template(_usage_prompt("worker"))
     report_probe = (resources.files("phalanx").joinpath("prompts", "report-probe.md").read_text(encoding="utf-8")
                     if item["execution"]["state"]["target"] == "report" else "")
     return template.substitute(
@@ -491,8 +491,15 @@ def launch(api, config, charter, captain_id, item_id, *, replaces=None,
     }
 
 
-def prompt(name):
+def _usage_prompt(name):
     text = resources.files("phalanx").joinpath("prompts", f"{name}.md").read_text(encoding="utf-8")
+    if name in {"worker", "cleanup"}:
+        text = text.replace("{{copilot_usage_query}}", _usage_prompt("copilot-usage-query").rstrip())
+    return text
+
+
+def prompt(name):
+    text = _usage_prompt(name)
     if name in {"captain", "keeper"}:
         text += "\n" + prompt("forwarding")
     elif name == "worker":

@@ -18,7 +18,7 @@ coordination. Never archive just to reduce context or token use.
 Archive finished Phalanx sessions without asking. You may archive sessions you created and,
 when the runtime allows it, finished sessions created by ended predecessor Captains. Read your
 exact record with `phx shift status --captain <id>` (even after ending; recent lists age out)
-and each predecessor's record for its `ended_writers`.
+and each predecessor's record for its `ended_writers` and `usage_backfill`.
 
 A session normally must be natively ended or stopped, not merely idle, waiting, stale or
 trust-blocked. Writers need a `completed`, `failed` or `cancelled` execution, or an ended
@@ -54,3 +54,27 @@ It changes no execution state, writer release, authorization, preservation or re
    If the call is refused or uncertain, leave the session, record `--outcome refused` with the
    exact reason and notify the owner once; the `orphan_session` flag remains. Never retry a
    refused archive in a loop. Record `archived` later only on native proof that someone archived it.
+
+### Copilot App usage before archive
+
+For each `usage_backfill` entry, verify the exact native writer and its final turn. Use
+`session_id`, `usage_series.window_start` (or `created_at` when there is no series), and
+`ended_at` as the cutoff, not the current time. The same applies to already archived sessions.
+
+{{copilot_usage_query}}
+
+Submit the row before archiving:
+
+```text
+phx shift usage --captain CAPTAIN --item ITEM --execution EXECUTION --writer WRITER --copilot-app-session ROW.json
+```
+
+If the query has no row, the history is inaccessible, or the existing series cannot be
+collected from this source, record the specific sanitized reason instead:
+
+```text
+phx shift usage --captain CAPTAIN --item ITEM --execution EXECUTION --writer WRITER --unavailable "REASON"
+```
+
+Use the acting Captain's ID and the entry's item, execution, and writer IDs. Re-run
+`archive-check` after submission. Never broaden the window or start a different series.

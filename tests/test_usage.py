@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from phalanx import shift_cli, work_cli
+from phalanx import shift_archive, shift_cli, usage_collection, work_cli
 
 from fixtures import OWNER, RUNNER, SharedServerFixture, digest, connect
 
@@ -235,6 +235,69 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
                 credits = usage["sessions"][0]["snapshot"]["credits"]
                 self.assertEqual(credits["basis"], "estimated" if runtime == "codex" else "provider_reported")
                 self.assertEqual(float(credits["amount"]), 1.245)
+
+    def test_copilot_archive_check_and_captain_backfill_after_archive(self):
+        session = "copilot-backfill"
+        self.item, self.execution, self.writer, self.token = self.register(session, runtime="copilot-app")
+        runner = lambda route, body=None, method=None: self.ok(route, RUNNER, body, method=method)
+        archive_route = f"/v1/session-archives?session_id={session}"
+        captain_route = f"/v1/captains/{self.captain}"
+
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "row.json"
+            bound = self.ok("/v1/writer", self.token)["writer"]
+
+            def aggregate(cutoff, tokens):
+                path.write_text(json.dumps({
+                    "session_id": session, "session_created_at": bound["created_at"],
+                    "window_start": bound["created_at"], "cutoff": cutoff, "last_event_at": cutoff,
+                    "events": 2, "input_tokens": tokens, "output_tokens": 4, "source_version": "fixture build",
+                }), encoding="utf-8")
+
+            aggregate(datetime.now(UTC).isoformat(), 12)
+            provisional = usage_collection.active_copilot_snapshot(
+                lambda route: self.ok(route, self.token), path)
+            self.assertEqual(provisional["status"], "pending_final")
+            self.ok("/v1/writer/usage", self.token, provisional)
+            self.finish()
+            view = runner(captain_route)
+            pending, = view["usage_backfill"]
+            self.assertEqual(pending["usage_series"], self.detail()["usage"]["sessions"][0]["snapshot"])
+            self.assertEqual(runner(archive_route)["usage_backfill"], [pending])
+            archive_check = shift_archive.archive_check(
+                runner, {}, {"repositories": {"repo": None}}, session, "native-captain", item_id=self.item)
+            self.assertFalse(archive_check["can_archive"])
+            self.assertIn("Missing final usage snapshot", archive_check["reason"])
+            shift_archive.archive_result(runner, session, "archived", "Already archived natively", "native-captain")
+            view = runner(captain_route)
+            self.assertEqual(view["ended_writers"], [])
+            archived, = view["usage_backfill"]
+            self.assertEqual(archived, {**pending, "archive_outcome": "archived"})
+            aggregate(archived["ended_at"], 20)
+            args = Namespace(file=None, codex_app_server=False, copilot_app_session=path,
+                             item=self.item, execution=self.execution, writer=self.writer, captain=self.captain)
+            self.assertTrue(shift_cli._usage_command(runner, args, {"runtime": "copilot-app"})["accepted"])
+        self.assertEqual(runner(captain_route)["usage_backfill"], [])
+        usage = self.detail()["usage"]
+        for view in ("execution", "item"):
+            self.assertEqual(usage[view]["status"], "observed")
+            self.assertEqual(usage[view]["tokens"]["input"], 20)
+            self.assertNotIn("credits", usage[view])
+
+    def test_unavailable_final_acquisition_clears_archive_usage_requirement(self):
+        session = "copilot-no-history"
+        self.item, self.execution, self.writer, self.token = self.register(session, runtime="copilot-app")
+        self.finish()
+        runner = lambda route, body=None, method=None: self.ok(route, RUNNER, body, method=method)
+        pending, = runner(f"/v1/captains/{self.captain}")["usage_backfill"]
+        self.assertIsNone(pending["usage_series"])
+        args = Namespace(file=None, codex_app_server=False, copilot_app_session=None, unavailable="Native history expired",
+                         item=self.item, execution=self.execution, writer=self.writer, captain=self.captain)
+        self.assertTrue(shift_cli._usage_command(runner, args, {"runtime": "copilot-app"})["accepted"])
+        self.assertEqual(runner(f"/v1/session-archives?session_id={session}")["usage_backfill"], [])
+        usage = self.detail()["usage"]
+        self.assertIsNone(usage["item"]["tokens"]["input"])
+        self.assertEqual(usage["sessions"][0]["reason"], "Native history expired")
 
     def test_rerun_rollup_separates_current_and_all_executions(self):
         snapshot = self.snapshot()

@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from phalanx import shift_cli
+from phalanx import shift, shift_cli
 from phalanx import usage_collection
 
 
@@ -127,16 +127,21 @@ class NativeUsageTest(unittest.TestCase):
             shift_cli._usage_command(self.api, self.args, {"runtime": "codex"})
         self.assertEqual(self.api.call_args.kwargs["body"]["snapshot"]["sequence"], 5)
 
-    def test_copilot_documented_sql_only_counts_the_verified_window_and_full_credits(self):
-        # Use the exact operator query and today's date to exercise its creation window.
+    def test_copilot_prompt_query_only_counts_the_verified_window_and_leaves_credits_unknown(self):
         now = datetime.now(UTC).replace(microsecond=0)
         date_before = (now - timedelta(seconds=1)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
         inside = now.isoformat(timespec="milliseconds").replace("+00:00", "Z")
-        end = (now + timedelta(seconds=1)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-        after = (now + timedelta(seconds=2)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-        query = (Path(__file__).parents[1] / "docs" / "usage.md").read_text(encoding="utf-8")
-        query = query.split("```sql\n", 1)[1].split("\n```", 1)[0]
-        query = query.replace("<ended-at>", end).replace("<confirmed-native-session-id>", SESSION)
+        last = (now + timedelta(seconds=1)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        end = (now + timedelta(seconds=1, microseconds=600)).isoformat(timespec="microseconds").replace("+00:00", "Z")
+        after = (now + timedelta(seconds=1, milliseconds=1)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        worker = shift.prompt("worker")
+        cleanup = shift.prompt("cleanup")
+        query = cleanup.split("```sql\n", 1)[1].split("\n```", 1)[0]
+        self.assertIn(query, worker)
+        self.assertIn("usage --copilot-app-session", worker)
+        self.assertIn("--unavailable", cleanup)
+        window = now.isoformat(timespec="microseconds").replace("+00:00", "Z")
+        query = query.replace("<cutoff>", end).replace("<session-id>", SESSION).replace("<window-start>", window)
         with sqlite3.connect(":memory:") as db, TemporaryDirectory() as directory:
             db.row_factory = sqlite3.Row
             db.executescript("""
@@ -149,29 +154,28 @@ class NativeUsageTest(unittest.TestCase):
             db.executemany("INSERT INTO assistant_usage_events VALUES(?,?,?,?,?,?,?,?)", [
                 (SESSION, inside, 30, 5, 2, 0, 1, 1000000000),
                 (SESSION, inside, 20, 0, None, 0, 0, 250000000),
+                (SESSION, last, 1, 2, 3, 4, 5, 1000000000),
                 (SESSION, after, 1000, 1000, 1000, 1000, 1000, 1000000000),
                 ("different", inside, 1000, 1000, 1000, 1000, 1000, 1000000000),
             ])
-            self.row.update(runtime="copilot-app", created_at=date_before, ended_at=end)
+            self.row.update(runtime="copilot-app", created_at=date_before, ended_at=end,
+                            snapshot={"provider": "github-copilot", "origin": "app-local-history",
+                                      "source": "app_session_metadata", "account": "original-account",
+                                      "epoch": "session-created", "model": None, "scope": "item_exclusive",
+                                      "sequence": 4, "window_start": inside})
             file = Path(directory) / "copilot.json"
             self.args.codex_app_server = False
             self.args.copilot_app_session = file
-            for amount in ("1.25", None):
-                with self.subTest(credits=amount):
-                    result = dict(db.execute(query).fetchone(), source_version="fixture app build")
-                    file.write_text(json.dumps(result), encoding="utf-8")
-                    self.api.side_effect = [self.detail, {"accepted": True}]
-                    shift_cli._usage_command(self.api, self.args, {"runtime": "copilot-app"})
-                    snapshot = self.api.call_args.kwargs["body"]["snapshot"]
-                    self.assertEqual(snapshot["tokens"], {
-                        "input": 50, "output": 5, "cache_read": None, "cache_write": 0, "reasoning": 1,
-                    })
-                    if amount is None:
-                        self.assertIsNone(snapshot["credits"])
-                    else:
-                        self.assertEqual(snapshot["credits"]["amount"], amount)
-                        self.assertEqual(snapshot["credits"]["basis"], "provider_reported")
-                    db.execute("UPDATE assistant_usage_events SET total_nano_aiu=NULL WHERE input_tokens=20")
+            result = dict(db.execute(query).fetchone(), source_version="fixture app build")
+            file.write_text(json.dumps(result), encoding="utf-8")
+            shift_cli._usage_command(self.api, self.args, {"runtime": "copilot-app", "account": "original-account"})
+            snapshot = self.api.call_args.kwargs["body"]["snapshot"]
+            self.assertEqual(snapshot["tokens"], {
+                "input": 51, "output": 7, "cache_read": None, "cache_write": 4, "reasoning": 6,
+            })
+            self.assertEqual((snapshot["sequence"], snapshot["window_start"], snapshot["account"]),
+                             (5, inside, "original-account"))
+            self.assertIsNone(snapshot["credits"])
 
     def test_copilot_mismatched_session_or_cutoff_is_refused(self):
         self.row["runtime"] = "copilot-app"

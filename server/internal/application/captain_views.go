@@ -3,8 +3,9 @@ package application
 import (
 	"context"
 	"encoding/json"
-	"github.com/caltseng/phalanx/server/internal/storage"
 	"time"
+
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 type ReinforcementView struct {
@@ -44,6 +45,7 @@ type captainProjection struct {
 	rows        []storage.Captain
 	inventories []storage.CaptainInventory
 	details     map[string]storage.CaptainDetails
+	backfill    map[string][]storage.UsageBackfill
 }
 
 func captainViewSnapshot(tx storage.Tx, rows []storage.Captain) (captainProjection, error) {
@@ -58,6 +60,10 @@ func captainViewSnapshot(tx storage.Tx, rows []storage.Captain) (captainProjecti
 		ids = append(ids, row.ID)
 	}
 	snapshot.details, err = tx.CaptainDetailsBatch(ids)
+	if err != nil {
+		return snapshot, err
+	}
+	snapshot.backfill, err = tx.CaptainUsageBackfill(ids)
 	return snapshot, err
 }
 
@@ -80,6 +86,7 @@ func (snapshot captainProjection) views(now time.Time) ([]CaptainView, error) {
 		if err != nil {
 			return nil, err
 		}
+		view.UsageBackfill = append([]storage.UsageBackfill{}, snapshot.backfill[row.ID]...)
 		views = append(views, view)
 	}
 	return views, nil
@@ -142,7 +149,8 @@ type CaptainView struct {
 	Live                bool              `json:"live"`
 	Stale               bool              `json:"stale"`
 	storage.CaptainDetails
-	SuccessorName string `json:"successor_name"`
+	UsageBackfill []storage.UsageBackfill `json:"usage_backfill"`
+	SuccessorName string                  `json:"successor_name"`
 }
 
 func captainViewWithContext(row storage.Captain, now time.Time, live bool, reports map[sessionKey]string, details storage.CaptainDetails) (CaptainView, error) {

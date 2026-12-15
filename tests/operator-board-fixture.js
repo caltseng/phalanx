@@ -1071,7 +1071,7 @@
     "An unchanged poll rebuilds no sections and preserves expanded detail and focused row nodes");
     retainSnapshots = false;
     const usageText = detail().textContent;
-    for (const text of ["Observed usage", "Current execution writer subtotal", "All executions item writer subtotal", "Credits: 2.3 Codex credits (estimated; thread estimate)",
+    for (const text of ["Observed usage", "Current execution writer subtotal", "All executions item writer subtotal", "Credits: 2.3 Codex credits (estimated; thread estimate)", "Credits: unavailable",
       "input tokens: 123", "output tokens: 0", "cache write tokens: unavailable", "1/2 bound sessions",
       "model unavailable", "Window ", "observed ", "1.25 provider credit (estimated", "money: unavailable",
       "Captain/shared reviewer usage unallocated", "App-bound export unverified", "Final native turn not observed"]) {

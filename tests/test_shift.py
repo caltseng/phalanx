@@ -95,6 +95,8 @@ class ShiftPromptTest(unittest.TestCase):
                 elif name == "worker":
                     self.assertEqual(source.count("$report_probe"), 1)
                     expected = source.replace("$report_probe", "")
+                if name in {"worker", "cleanup"}:
+                    expected = expected.replace("{{copilot_usage_query}}", sources["copilot-usage-query"].rstrip())
                 rendered = shift.prompt(name)
                 self.assertTrue(rendered.strip())
                 self.assertEqual(rendered, expected)

@@ -31,7 +31,7 @@ def configure_shift_parser(shift):
     actions = shift.add_subparsers(dest="shift_command", required=True)
     show = actions.add_parser("prompt", parents=[shared], help="print a canonical operating prompt")
     show.add_argument("name", choices=["captain", "keeper", "worker", "report-probe", "intake", "forwarding",
-                                       "hygiene", "cleanup", "context", "wake"])
+                                       "hygiene", "cleanup", "context", "wake", "copilot-usage-query"])
     actions.add_parser("charter", parents=[shared], help="validate the charter and show its revision")
     wake_up = actions.add_parser("wake", parents=[shared],
                                  help="heartbeat, scout, and print current status and any due reinforcement")
@@ -154,6 +154,8 @@ def configure_shift_parser(shift):
                               help="read completed writer usage for its exact local Codex thread")
     usage_source.add_argument("--copilot-app-session", type=Path, metavar="FILE",
                               help="aggregate row from the Copilot app's local usage query")
+    usage_source.add_argument("--unavailable", metavar="REASON",
+                              help="record why final Copilot App usage could not be acquired")
     quota = actions.add_parser("quota", parents=[shared],
                                help="report this Captain's provider quota from a verified source, or that none exists")
     quota.add_argument("--captain", required=True)
@@ -207,7 +209,7 @@ def _usage_command(api, args, config=None):
             raise ShiftError("Collect usage from the Captain's configured runtime and account")
         snapshot = finished_snapshot(api, item=args.item, execution=args.execution, writer=args.writer,
                                      runtime=runtime, account=config.get("account"),
-                                     copilot_file=args.copilot_app_session)
+                                     copilot_file=args.copilot_app_session, unavailable=getattr(args, "unavailable", None))
         if snapshot is None:
             return {"accepted": False, "reason": "Completed writer usage is already observed"}
     route = (f"/v1/items/{_q(args.item)}/executions/{_q(args.execution)}"
