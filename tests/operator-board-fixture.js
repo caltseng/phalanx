@@ -248,6 +248,9 @@
     const timing = id => line(id).querySelector(".dur");
     assert(timing("done").textContent === "Worked 1h 3m (Queued 9h)",
       "Worked uses first activation and actual merge; initial queue uses original enqueue");
+    const workedWeight = getComputedStyle(timing("done").querySelector(".worked-time")).fontWeight;
+    const queueWeight = getComputedStyle(timing("done").querySelector(".queue-time")).fontWeight;
+    assert(workedWeight === "400" && workedWeight === queueWeight, "Worked and Queued use regular weight");
     assert(timing("long").textContent === "Worked 10h (Queued 125h)", "Long durations show whole hours");
     assert(timing("combined").textContent === "Worked 9h 59m (Queued 125h)",
       "Worked retains minutes below ten hours alongside a long queue duration");

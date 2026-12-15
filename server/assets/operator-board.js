@@ -1286,6 +1286,7 @@
           state.closed.rows.length + (state.closed.next ? "+" : ""), "",
           list(closedRows(index, now),
             state.closed.updated ? "No closed work on this page." : "Loading…", "items closed"));
+        if (page === "home") closedSection.classList.add("sec-recently-closed");
         const closedPager = pager("closed", state.closed, "recent outcomes");
         if (closedPager) closedSection.append(closedPager);
         if (state.closed.failed) closedSection.append(h("p", { class: "warn", text: state.closed.updated
