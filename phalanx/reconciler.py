@@ -15,9 +15,8 @@ import subprocess
 import sys
 import threading
 import time
-from urllib.parse import urlencode
 
-from .api_client import APIClient, APIError, quote_segment
+from .api_client import APIClient, APIError, ExecutionPaginationError, iter_executions, quote_segment, repository_remotes
 from .cli_errors import ReconcilerError
 from .file_lock import try_file_lock
 from .git import run_git
@@ -69,10 +68,10 @@ class Reconciler:
         """Observe open work and opted-in deployments, run local checks, and notify the owner."""
         errors, jobs = [], []
         self.heartbeat(force=True)
-        remotes = {repo["id"]: repo["remote"] for repo in self.api.call("/v1/repositories")}
+        remotes = repository_remotes(self.api.call)
         fetched, policies = {}, {}
         observed = 0
-        for execution in self.executions():
+        for execution in self.executions(errors):
             self.heartbeat()
             try:
                 repo = execution["repository_id"]
@@ -136,14 +135,20 @@ class Reconciler:
             stop.set()
             thread.join()
 
-    def executions(self):
-        yield from self.execution_pages("open")
-        for execution in self.execution_pages("closed", outcome="ready_for_check_in"):
+    def executions(self, errors):
+        def scan(label, kind, **filters):
+            try:
+                yield from iter_executions(self.api.call, kind, **filters)
+            except ExecutionPaginationError as error:
+                errors.append(f"{label}: {error}")
+
+        yield from scan("Open work", "open")
+        for execution in scan("Closed ready-for-check-in work", "closed", outcome="ready_for_check_in"):
             if execution.get("stage") == "delivery" and execution.get("primary_pr_url"):
                 yield execution
         if any(mapping.get("post_merge_check") for mapping in self.config.get("repositories", {}).values()):
             cutoff = datetime.now(UTC) - DEPLOYMENT_WINDOW
-            for execution in self.execution_pages("closed"):
+            for execution in scan("Recent deployments", "closed"):
                 # Closed pages are newest first; don't walk historical pages.
                 if datetime.fromisoformat(execution["closed_at"]) <= cutoff:
                     break
@@ -153,16 +158,6 @@ class Reconciler:
                         and not (deployment.get("state") == "deployed"
                                  and deployment.get("check_name") == mapping["post_merge_check"])):
                     yield execution
-
-    def execution_pages(self, kind, **filters):
-        cursor = None
-        while True:
-            query = {"kind": kind, "limit": 100, **filters, **({"cursor": cursor} if cursor else {})}
-            page = self.api.call("/v1/operator/executions?" + urlencode(query))
-            yield from page["items"]
-            cursor = page["next_cursor"]
-            if not cursor:
-                return
 
     def observe(self, execution, remote, fetched, policies):
         """Post what GitHub and git show for one execution. Return (posted, local check job or None)."""

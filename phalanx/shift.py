@@ -18,9 +18,9 @@ import socket
 import stat
 from string import Template
 import unicodedata
-from urllib.parse import urlencode
 
 from .api_client import APIError, quote_segment as _q
+from .api_client import ExecutionPaginationError, RepeatedExecutionCursor, iter_executions, repository_remotes
 from .charter import ShiftError
 from .work_cli import CREDENTIAL
 from .file_lock import wait_file_lock
@@ -57,14 +57,10 @@ def shift_bounds(captain, charter, now=None):
             "compaction_count": compactions, "handoff_due": due}
 
 
-def _repositories(api):
-    return {entry["id"]: entry["remote"] for entry in api("/v1/repositories")}
-
-
-def pickup_scope(api, charter, config=None):
+def pickup_scope(api, charter, config=None, *, remotes=None):
     repositories = {}
     if config is not None:
-        registered = _repositories(api)
+        registered = repository_remotes(api) if remotes is None else remotes
         for repository, mapping in config["repositories"].items():
             if repository not in registered:
                 continue
@@ -114,7 +110,7 @@ def start(api, charter, session_ref, parent_id=None, *, runtime=None, config=Non
 
 def heartbeat(api, charter, captain_id, *, wake=False, state=None, focus=None, sessions=None,
               handoff_note=None, compaction_count=None, config=None, repository_blocks=(), repository_ready=(),
-              current=None, next_wake_seconds=None, include_launch=True):
+              current=None, next_wake_seconds=None, include_launch=True, remotes=None):
     """Post a heartbeat with the charter's current revision. Omitted fields keep their last value.
 
     That includes the declared `next_wake_seconds`, which extends the server's staleness window;
@@ -133,8 +129,10 @@ def heartbeat(api, charter, captain_id, *, wake=False, state=None, focus=None, s
         "sessions": sessions,
         "handoff_note": current["handoff_note"] if handoff_note is None else handoff_note,
     }
+    if config is not None and remotes is None:
+        remotes = repository_remotes(api)
     if config is not None or current["charter_revision"] != charter["revision"]:
-        scope = pickup_scope(api, charter, config)
+        scope = pickup_scope(api, charter, config, remotes=remotes)
         repositories = dict(scope["repositories"])
         # Native trust observations persist until the runtime explicitly confirms readiness.
         for repository, reason in current["pickup"]["repositories"].items():
@@ -170,7 +168,7 @@ def heartbeat(api, charter, captain_id, *, wake=False, state=None, focus=None, s
         observed = status(api, charter, captain_id, captain=captain)
         result.update(_launch_obligation(observed, captain_id))
         if config is not None and focus is not None and not result["launch_deficit"]:
-            flags = refresh_prepared_checks(api, config, captain, observed["flags"])
+            flags = refresh_prepared_checks(api, config, captain, observed["flags"], remotes)
             if flags is not observed["flags"]:
                 result["flags"] = flags
     return result
@@ -195,15 +193,10 @@ def _summary(item):
 
 
 def _open_executions(api):
-    items, warnings, cursor, cursors = {}, [], None, set()
-    for _ in range(100):
-        query = {"kind": "open", "limit": 100, **({"cursor": cursor} if cursor else {})}
-        page = api("/v1/operator/executions?" + urlencode(query))
-        if ("items" not in page or not isinstance(page["items"], list) or "next_cursor" not in page
-                or not isinstance(page["next_cursor"], (str, type(None)))):
-            raise ShiftError("Open-work observation is incomplete; retry full reconciliation")
-        for item in page["items"]:
-            execution_id = item.get("id")
+    items, warnings = {}, []
+    try:
+        for item in iter_executions(api, "open"):
+            execution_id = item.get("id") if isinstance(item, dict) else None
             if not isinstance(execution_id, str) or not execution_id or not isinstance(item.get("version"), int):
                 raise ShiftError("Open-work observation has an invalid execution identity; retry full reconciliation")
             previous = items.get(execution_id)
@@ -214,15 +207,11 @@ def _open_executions(api):
                 continue
             warnings.append(f"Execution {execution_id} appeared with conflicting observations")
             items[execution_id] = max((previous, item), key=lambda row: row["version"])
-        next_cursor = page["next_cursor"]
-        if not next_cursor:
-            return list(items.values()), warnings
-        if next_cursor in cursors:
-            warnings.append("Open-work pagination cursor repeated")
-            return list(items.values()), warnings
-        cursors.add(next_cursor)
-        cursor = next_cursor
-    raise ShiftError("Open-work observation exceeded the 100-page reconciliation bound")
+    except RepeatedExecutionCursor as error:
+        warnings.append(f"Open-work {error}")
+    except ExecutionPaginationError as error:
+        raise ShiftError(f"Open-work {error}") from error
+    return list(items.values()), warnings
 
 
 def status(api, charter, captain_id=None, captain=None, *, open_work=None, flags=None, issue_scout=None):
@@ -388,7 +377,7 @@ def launch(api, config, charter, captain_id, item_id, *, replaces=None,
         raise ShiftError("Independent final-head review projection requires --charter-revision")
     item = api(f"/v1/items/{_q(item_id)}")
     repository = item["repository_id"]
-    remote = _repositories(api).get(repository)
+    remote = repository_remotes(api).get(repository)
     if remote is None:
         raise ShiftError(f"Repository {repository} is not registered; the owner must register it first")
     mapping = config["repositories"].get(repository)
@@ -628,8 +617,9 @@ def wake(api, charter, captain_id, *, config):
     open_work = _open_executions(api)
     flags = api("/v1/flags")["flags"]
     upcoming = next_wake(api, charter, current, items=open_work[0], flags=flags)
+    remotes = repository_remotes(api)
     result = heartbeat(api, charter, captain_id, wake=True, config=config, current=current,
-                       next_wake_seconds=upcoming["step_seconds"], include_launch=False)
+                       next_wake_seconds=upcoming["step_seconds"], include_launch=False, remotes=remotes)
     captain = result["captain"]
     result["next_wake"] = upcoming
     result["shift"] = shift_bounds(captain, charter, datetime.fromisoformat(captain["heartbeat_at"]))
@@ -666,7 +656,7 @@ def wake(api, charter, captain_id, *, config):
     observed = status(api, charter, captain_id, captain=latest_captain, open_work=open_work, flags=flags,
                       issue_scout=scout_status)
     if not observed["launch_deficit"]:
-        observed["flags"] = refresh_prepared_checks(api, config, latest_captain, flags)
+        observed["flags"] = refresh_prepared_checks(api, config, latest_captain, flags, remotes)
     result["status"] = observed
     result["status_reuses_scheduling_observation"] = not refresh_work
     result.update({key: observed[key] for key in ("launch_deficit", "required_fill_action")})

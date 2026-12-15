@@ -43,6 +43,7 @@ class WorktreeInventoryTests(unittest.TestCase):
 
         def api(route):
             query = parse_qs(urlsplit(route).query)
+            self.assertEqual(query["repository"], ["repo"])
             if query["kind"] == ["open"]:
                 return {"items": [], "next_cursor": None}
             if "cursor" not in query:

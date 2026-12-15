@@ -5,8 +5,8 @@ import re
 from urllib.parse import urlencode
 
 from .api_client import quote_segment as _q
+from .api_client import repository_remotes
 from .github import github_repository
-from .shift import _repositories
 from .workspaces import WorkspaceError, WorkspaceManager, git, status as workspace_status
 
 
@@ -115,7 +115,7 @@ def archive_check(api, config, charter, session_id, reported_by, *, item_id=None
             if repository not in charter["repositories"]:
                 raise WorkspaceError(f"Repository {repository} is outside the charter")
             mapping = config["repositories"][repository]
-            remote = _repositories(api).get(repository)
+            remote = repository_remotes(api).get(repository)
             if remote is None:
                 raise WorkspaceError(f"Repository {repository} is not registered")
             manager = WorkspaceManager(mapping["checkout"], remote, config["worktrees"])

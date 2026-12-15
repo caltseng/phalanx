@@ -217,7 +217,7 @@ class FakeAPI:
             rows = self.closed if "kind=closed" in path else self.executions
             if "outcome=ready_for_check_in" in path:
                 rows = [row for row in rows if row.get("outcome") == "ready_for_check_in"]
-            return {"items": rows, "next_cursor": None}
+            return {"items": list(rows), "next_cursor": None}
         if path.endswith("/heartbeat"):
             self.heartbeats.append(body)
             return {}
@@ -401,6 +401,35 @@ class ReconcilerPassTest(unittest.TestCase):
                 patch.object(reconciler, "_run") as run, self.assertRaisesRegex(OSError, "denied"):
             reconciler.run(Event(), once=True)
         run.assert_not_called()
+
+    def test_incomplete_closed_scan_preserves_open_checks_and_flag_notifications(self):
+        self.config["repositories"] = {"repo": {"base_branch": "main", "post_merge_check": "deploy"}}
+        item = execution("open")
+        api = FakeAPI([item], {"repo": "https://github.com/example/repo"})
+        closed_pages = iter(range(100))
+        original_call = api.call
+
+        def call(path, body=None):
+            if "outcome=ready_for_check_in" in path:
+                return {"items": [], "next_cursor": str(next(closed_pages))}
+            return original_call(path, body)
+
+        api.call = call
+        reconciler = self.reconciler(api)
+        job = ("/v1/items/open/local-checks", HEAD, self.root, ())
+        with (patch.object(reconciler, "observe", return_value=(1, job)),
+              patch.object(reconciler, "run_checks", return_value=[]) as checks,
+              patch.object(reconciler, "notify_owner") as notify):
+            result = reconciler.run_pass()
+
+        self.assertEqual((result["observed"], result["checked"]), (1, 1))
+        self.assertEqual(len(result["errors"]), 1)
+        self.assertIn("Closed ready-for-check-in work", result["errors"][0])
+        self.assertIn("100-page reconciliation bound", result["errors"][0])
+        self.assertIn("/v1/operator/executions?kind=closed&limit=100", api.calls)
+        self.assertEqual(api.local_checks, [{"head": HEAD, "failures": []}])
+        checks.assert_called_once()
+        notify.assert_called_once()
 
     def test_ref_failure_preserves_last_observation_and_other_item_progress(self):
         checkout, _ = self.repository({})
@@ -712,7 +741,9 @@ class ReconcilerPassTest(unittest.TestCase):
             return original_call(path, body)
 
         api.call = call
-        self.assertEqual(list(self.reconciler(api).executions()), [ready])
+        errors = []
+        self.assertEqual(list(self.reconciler(api).executions(errors)), [ready])
+        self.assertEqual(errors, [])
         self.assertTrue(any("outcome=ready_for_check_in&cursor=next" in path for path in api.calls))
 
     def test_a_second_reconciler_cannot_share_the_state_directory(self):
