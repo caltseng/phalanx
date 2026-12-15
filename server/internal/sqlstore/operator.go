@@ -33,7 +33,11 @@ func (tx *Tx) operatorSummary() string {
 	(SELECT ` + tx.json("observation.observation_json", "deployment") + ` FROM github_observations observation
 		WHERE observation.execution_id=execution.id ORDER BY observation.last_observed_at DESC,observation.observed_at DESC,
 			observation.pr_url,observation.head_sha,observation.digest LIMIT 1),
-	(SELECT attempt.id FROM attempts attempt WHERE attempt.execution_id=execution.id AND attempt.ended_at IS NULL)
+	(SELECT attempt.id FROM attempts attempt WHERE attempt.execution_id=execution.id AND attempt.ended_at IS NULL),
+	CASE WHEN execution.status=` + tx.text("cancelled") + ` THEN
+		(SELECT stop.details_json FROM transition_history stop WHERE stop.execution_id=execution.id
+		 AND stop.event=` + tx.text("cancel") + ` ORDER BY stop.version DESC LIMIT 1)
+	END
 	FROM executions AS execution JOIN work_items AS item ON item.id=execution.item_id
 	LEFT JOIN item_titles title ON title.item_id=item.id AND title.revision=(SELECT max(revision) FROM item_titles WHERE item_id=item.id)
 	JOIN operator_progress progress ON progress.execution_id=execution.id
@@ -54,7 +58,7 @@ func scanOperatorRow(row scanner) (storage.OperatorRow, error) {
 		&r.PRCI, &r.PRCIHeadSHA, &duplicates, &r.BlockedCount, &r.WriterID, &r.WriterState, &r.WriterRuntime,
 		&r.WriterCaptainID, &r.WriterSessionID, &r.WriterSessionURL, &r.WriterProgressAt, &r.WriterProgressNote, &r.WriterEndedAt,
 		&r.WriterNonce, &r.WriterCreatedAt, &r.WriterConfirmedAt, &r.WriterAbandonedAt, &r.WriterBuilding, &r.BuildingRequestedAt,
-		&r.DeploymentJSON, &r.StageOwner)
+		&r.DeploymentJSON, &r.StageOwner, &r.CancellationJSON)
 	if err != nil {
 		return r, err
 	}

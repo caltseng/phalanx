@@ -240,6 +240,29 @@ func (a *App) RequestStop(ctx context.Context, itemID, executionID string, reque
 				return nil, err
 			}
 			details := map[string]any{"reason": request.Reason}
+			if request.ReasonCategory != "" || len(request.SupersededBy) > 0 {
+				if event != Cancel {
+					return nil, &Conflict{"Cancellation metadata is only valid for cancellation"}
+				}
+				category := request.ReasonCategory
+				if category == "" {
+					category = "superseded"
+				}
+				details["reason_category"] = category
+				for _, id := range request.SupersededBy {
+					if id == itemID {
+						return nil, &Conflict{"A replacement must be a different item"}
+					}
+					if _, err := tx.Item(id); err == storage.ErrNotFound {
+						return nil, &Missing{"Replacement item not found: " + id}
+					} else if err != nil {
+						return nil, err
+					}
+				}
+				if len(request.SupersededBy) > 0 {
+					details["superseded_by"] = request.SupersededBy
+				}
+			}
 			if request.RepairRetirement {
 				if err := checkRepairRetirement(tx, itemID, executionID, state, event); err != nil {
 					return nil, err

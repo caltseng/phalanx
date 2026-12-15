@@ -163,7 +163,7 @@ func blockingItems(wait *string) ([]string, error) {
 	return result, nil
 }
 
-func operatorSummary(row storage.OperatorRow, now time.Time, current operatorContext) (OperatorSummary, error) {
+func operatorSummary(tx storage.Tx, row storage.OperatorRow, now time.Time, current operatorContext) (OperatorSummary, error) {
 	state, mode, err := decodeStoredState([]byte(row.StateJSON), true)
 	if err != nil {
 		return OperatorSummary{}, err
@@ -295,6 +295,10 @@ func operatorSummary(row storage.OperatorRow, now time.Time, current operatorCon
 	if outcome != "" {
 		outcomeValue = &outcome
 	}
+	cancellation, err := cancellationSummary(tx, row)
+	if err != nil {
+		return OperatorSummary{}, err
+	}
 	return OperatorSummary{
 		ID: row.ID, ItemID: row.ItemID, Version: row.Version, Title: title, Goal: row.Goal,
 		Priority: []string{"low", "normal", "urgent"}[priority], Label: row.Label, Target: state.Target,
@@ -306,6 +310,7 @@ func operatorSummary(row storage.OperatorRow, now time.Time, current operatorCon
 		BlockedPrerequisiteCount: row.BlockedCount, BlockedBy: blockedBy, ResumeTrigger: trigger, NextAction: next,
 		RetryAtMS: row.RetryAt, StageOwner: row.StageOwner, WaitSince: waitSince, WaitAgeSeconds: waitAge,
 		PrimaryPRURL: state.PrimaryPR, PR: operatorPull(row), DuplicateCount: row.DuplicateCount, ClosedAt: closed,
-		Outcome: outcomeValue, Output: output, OutputRevision: revision, Delivery: delivery, Deployment: deployment, Writer: writer,
+		Outcome: outcomeValue, Cancellation: cancellation, Output: output, OutputRevision: revision,
+		Delivery: delivery, Deployment: deployment, Writer: writer,
 	}, nil
 }

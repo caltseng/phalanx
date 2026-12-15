@@ -197,7 +197,7 @@ func (a *App) OperatorTimeline(ctx context.Context, executionID string, request 
 		if err != nil {
 			return err
 		}
-		item, err := operatorSummary(execution, now, current)
+		item, err := operatorSummary(tx, execution, now, current)
 		if err != nil {
 			return err
 		}

@@ -263,11 +263,19 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
 
     def test_cli_cancel_uses_current_execution_and_version(self):
         item, _, base, execution = self.create()
+        replacements = []
+        for i in range(2):
+            status, replacement = self.submit("/v1/items", {
+                "repository_id": "example", "goal": f"Replacement {i}",
+            }, key=f"replacement-{i}")
+            self.assertEqual(status, 201, replacement)
+            replacements.append(replacement["id"])
 
         def cancel():
             return run_cli(
                 ["--api-url", self.url, "cancel", item["id"],
-                 "--reason", "Stale item"],
+                 "--reason", "Plan v2", "--reason-category", "superseded",
+                 "--superseded-by", replacements[0], "--superseded-by", replacements[1]],
                 env={"PHALANX_OWNER_TOKEN": OWNER},
             )
 
@@ -278,8 +286,14 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
         self.assertGreater(cancelled["version"], item["execution"]["version"])
         events = self.get(execution + "/timeline", OWNER)[1]
         self.assertEqual(sum(event["event"] == "cancel" for event in events), 1)
-        self.assertEqual(next(event for event in events if event["event"] == "cancel")["details"]["reason"],
-                         "Stale item")
+        self.assertEqual(next(event for event in events if event["event"] == "cancel")["details"],
+                         {"reason": "Plan v2", "reason_category": "superseded", "superseded_by": replacements})
+        status, board = self.get(f"/v1/operator/items/{item['id']}", OWNER)
+        self.assertEqual(status, 200, board)
+        self.assertEqual(board["item"]["cancellation"], {
+            "reason": "Plan v2", "reason_category": "superseded",
+            "superseded_by": [{"item_id": ident, "title": f"Replacement {i}"} for i, ident in enumerate(replacements)],
+        })
         again = cancel()
         self.assertEqual(again.returncode, 1)
         self.assertIn("HTTP 409", again.stderr)
@@ -470,11 +484,35 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual(following["execution"]["state"]["stage"], "report_drafting")
 
     def test_cancel_before_first_claim(self):
-        _, _, _, route = self.create()
+        item, _, _, route = self.create()
         status, closed = self.submit(route + "/cancel", {"expected_version": 1, "reason": "Withdrawn"})
         self.assertEqual(status, 200, closed)
         self.assertEqual(closed["state"]["status"], "cancelled")
         self.assertIn("No stages claimed", self.get(route + "/report", OWNER)[1])
+        self.assertEqual(self.get(f"/v1/operator/items/{item['id']}", OWNER)[1]["item"]["cancellation"],
+                         {"reason": "Withdrawn"})
+
+    def test_cancellation_backfills_only_explicit_legacy_replacements(self):
+        item, _, _, route = self.create()
+        references = []
+        for i in range(2):
+            status, other = self.submit("/v1/items", {
+                "repository_id": "example", "goal": f"Related item {i}",
+            }, key=f"related-{i}")
+            self.assertEqual(status, 201, other)
+            references.append(other["id"])
+        for fields, expected in (({"reason_category": "superseded"}, 422),
+                                 ({"superseded_by": [item["id"]]}, 409),
+                                 ({"superseded_by": ["missing"]}, 404)):
+            self.assertEqual(self.submit(route + "/cancel", {"expected_version": 1, "reason": "Test", **fields})[0],
+                             expected)
+        reason = f"Superseded by {references[0]}. See also {references[1]}."
+        self.assertEqual(self.submit(route + "/cancel", {"expected_version": 1, "reason": reason})[0], 200)
+        summary = self.get(f"/v1/operator/items/{item['id']}", OWNER)[1]["item"]
+        self.assertEqual(summary["cancellation"], {
+            "reason": reason, "reason_category": "superseded",
+            "superseded_by": [{"item_id": references[0], "title": "Related item 0"}],
+        })
 
     def test_keyed_cancel_replays_the_finalized_response(self):
         _, _, _, route = self.create()

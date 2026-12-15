@@ -321,6 +321,15 @@ body { margin: 0; }
 .age { color: var(--muted); }
 .sec-active .age { text-align: start; }
 .closed .age, .closed .dur { text-align: start; }
+.closed .cancelled .name > .title, .cancel-group > summary, .cancel-reason { color: var(--muted); }
+.cancel-group-row, .cancel-reason { grid-column: 1 / -1; }
+.cancel-group > summary {
+  cursor: pointer; padding: .5rem .6rem; overflow-wrap: anywhere;
+}
+.cancel-group > .rows { margin: 0 .6rem .5rem; }
+.cancel-reason {
+  margin: 0 .6rem .45rem 2.95rem; font-size: .9em; overflow-wrap: anywhere;
+}
 .dur .worked-time { color: var(--ink); }
 .dur .queue-time { color: var(--muted); }
 .reason { color: var(--muted); }

@@ -81,7 +81,14 @@
     outcome: "ready_for_check_in", prState: "merged", delivery: undefined };
   const ready = { ...observed, id: "ready", title: "Ready-only rerun", target: "ready_for_check_in", prState: "open" };
   const short = { ...ready, id: "short", title: "Ready but wanted merge", target: "checked_in" };
-  const cancelled = { ...failure, id: "cancelled", title: "Cancelled rollout", outcome: "cancelled", status: "cancelled" };
+  const cancelled = { ...failure, id: "cancelled", title: "Cancelled rollout", outcome: "cancelled", status: "cancelled",
+    itemCreatedAt: success.itemCreatedAt, itemActiveStartedAt: success.itemActiveStartedAt, activeStartedAt: null,
+    cancellation: { reason: "Owner withdrew the rollout", reason_category: "withdrawn" } };
+  const superseded = { ...cancelled, id: "superseded-a", title: "Original rollout plan",
+    cancellation: { reason: "Replaced by rollout plan v2", reason_category: "superseded",
+      superseded_by: [{ item_id: "rollout-v2", title: "Rollout plan v2" }] } };
+  const supersededTwo = { ...superseded, id: "superseded-b", title: "Original rollout follow-up" };
+  const separated = { ...superseded, id: "superseded-c", title: "Separate original rollout" };
   const report = { ...failure, id: "report", title: "Stored report", outcome: "report_stored", target: "report", status: "completed" };
   const flags = [
     { kind: "deployed", executionId: "done", reason: "deploy succeeded", recovery: "Informational", firstSeen: now, notifyOwner: false },
@@ -168,7 +175,7 @@
         return snapshot("open:" + cursor, { items: cursor ? [queued] : [waiting, running, ...layoutRows, queued, external, resumed], nextCursor: cursor ? null : "more-open" });
       }
       return snapshot("closed:" + cursor, { items: cursor ? [] :
-        [success, observed, ready, short, failure, draft, cancelled, report,
+        [success, observed, ready, short, failure, draft, cancelled, superseded, supersededTwo, report, separated,
           historicalMerge, inconsistentMerge, futureMerge, longMerge, combinedMerge],
       nextCursor: cursor ? null : "older-closed" });
     },
@@ -252,6 +259,7 @@
       assert(!timing(id).textContent, "Missing activation must not become a fabricated duration: " + id);
     }
     for (const row of root.querySelectorAll(".closed .line")) {
+      if (!row.getClientRects().length) continue;
       const bands = [];
       for (const cell of row.children) {
         const { top, height, width } = cell.getBoundingClientRect();
@@ -273,13 +281,13 @@
     assert(line("long").querySelector(".age").textContent.includes("closed 1h 30m ago"),
       "A two-unit closed age remains distinct from worked and queued time");
     if (innerWidth > 760) {
+      const closedLines = [...root.querySelectorAll(".sec-closed > .rows > .row > .line")];
       assert(line("draft").querySelector(".reason").title === "wanted: ready for check in" &&
-        [...root.querySelectorAll(".closed .line .name")].every(cell => cell.clientWidth >= 100) &&
-        [...root.querySelectorAll(".closed .line button.title")].every(button => button.clientWidth >= 55),
+        closedLines.every(row => row.querySelector(".name").clientWidth >= 100) &&
+        closedLines.every(row => row.querySelector("button.title").clientWidth >= 55),
       "Desktop closed titles remain visible even with a long shortfall");
       for (const selector of [".repo", ".stage", ".age", ".pr", ".dur"]) {
-        const starts = [...root.querySelectorAll(".closed .line > " + selector)]
-          .map(cell => cell.getBoundingClientRect().left);
+        const starts = closedLines.map(row => row.querySelector(selector).getBoundingClientRect().left);
         assert(Math.max(...starts) - Math.min(...starts) < 1,
           "Shortfall does not move the closed " + selector + " column");
       }
@@ -1026,7 +1034,18 @@
     assert(item("observed").closest("li").querySelector(".stage").textContent === "Merged", "Observed merged PR overrides ready outcome");
     assert(item("short").closest("li").querySelector(".reason").textContent.endsWith("wanted: merged"), "Ready shortfall visible");
     assert(item("fail").closest("li").querySelector(".reason").textContent === "wanted: merged", "Failed shortfall visible");
-    assert(item("cancelled").closest("li").querySelector(".reason").textContent === "wanted: merged", "Cancelled shortfall visible");
+    const cancelledRow = item("cancelled").closest("li");
+    assert(!cancelledRow.querySelector(".reason").textContent && cancelledRow.querySelector(".cancel-reason")
+      .textContent === "Owner withdrew the rollout", "Cancellation explains why without a target shortfall");
+    assert(cancelledRow.querySelector(".pr").textContent === "why", "Cancellation report has a meaningful label");
+    const group = root.querySelector(".cancel-group");
+    assert(group && !group.open && group.querySelector("summary").textContent.includes("2 superseded items") &&
+      group.contains(item("superseded-a")) && group.contains(item("superseded-b")) && !group.contains(item("superseded-c")),
+    "Only adjacent cancellations for the same reason share a collapsed disclosure");
+    group.querySelector("summary").click();
+    assert(group.open && group.querySelector(".cancel-reason a").getAttribute("href") === "/operator/items/rollout-v2" &&
+      group.querySelector(".cancel-reason a").textContent === "Rollout plan v2", "Disclosure shows linked replacement title");
+    group.querySelector("summary").click();
     assert(root.querySelector(".fgroup .captain-ref.captain-ended .t-muted .mark-captain") &&
       root.querySelector(".fgroup .captain-ref.captain-ended").textContent.includes("ended"),
     "Flag Captain reference uses a muted helmet and distinguishes ended");

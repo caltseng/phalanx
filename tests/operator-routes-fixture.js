@@ -191,7 +191,10 @@
               item_created_at: minutesAgo(minutes + 8100), item_active_started_at: minutesAgo(minutes + 600),
               delivery: { ...row.delivery, merged_at: minutesAgo(minutes + 1) }
             } : {}),
-            ...(index === 1 ? { target: "ready_for_check_in", outcome: "cancelled", status: "cancelled" } : {})
+            ...(index === 1 ? { target: "ready_for_check_in", outcome: "cancelled", status: "cancelled",
+              cancellation: { reason: "Replaced by plan v2", reason_category: "superseded",
+                superseded_by: [{ item_id: id, title: "Plan v2" }] } } : {}),
+            ...(index === 2 ? { target: "ready_for_check_in", outcome: "failed", status: "failed" } : {})
           })) : [row]) : [
           readingLayout ? waitingRow() : { ...row, status: "running", outcome: null, output: null,
             stage: "development", next_action: "A worker is running the development stage" }
@@ -772,6 +775,10 @@
     assert(history.querySelector('.reason[title="wanted: ready for check in"]') &&
       titles.length === 4 && titles.every(button => button.clientWidth >= 85),
     "Long shortfall leaves every History title visible at 800px");
+    const cancellation = history.querySelector(".cancelled");
+    assert(!cancellation.querySelector(".reason").textContent &&
+      cancellation.querySelector(".cancel-reason a").getAttribute("href") === "/operator/items/" + id,
+    "Scribe projects the cancellation reason and links without a wanted target");
     const combined = history.querySelector(".worked-time")?.closest(".dur");
     assert(combined?.textContent === "Worked 9h 59m (Queued 125h)" &&
       combined.scrollWidth <= combined.clientWidth &&

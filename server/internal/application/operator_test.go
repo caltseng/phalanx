@@ -91,7 +91,7 @@ func TestOperatorSummaryDefersDeploymentValidationToEncoding(t *testing.T) {
 		StateJSON: `{"target":"checked_in","stage":"development","publication_mode":null}`,
 		Stage:     "development", Status: "queued", Goal: &goal, DeploymentJSON: &deployment,
 	}
-	item, err := operatorSummary(row, time.Now(), operatorContext{})
+	item, err := operatorSummary(nil, row, time.Now(), operatorContext{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestOperatorSummaryDefersDeploymentValidationToEncoding(t *testing.T) {
 		t.Fatal("summary projection changed numeric/null/optional fields", text)
 	}
 	row.DeploymentJSON = &goal
-	item, err = operatorSummary(row, time.Now(), operatorContext{})
+	item, err = operatorSummary(nil, row, time.Now(), operatorContext{})
 	if err != nil {
 		t.Fatal("summary parsed deployment before the response boundary", err)
 	}
