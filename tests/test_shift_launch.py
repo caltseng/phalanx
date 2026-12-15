@@ -106,22 +106,53 @@ class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(omitted["writer_authority"]["independent_final_head_review"], "unspecified")
         self.assertIn("adds no review wait", omitted["kickoff"])
 
-    def test_interrupted_registration_reply_replays_the_pending_reservation(self):
+    def test_fill_skips_preparation_failure_and_reserves_to_deficit(self):
+        self.request("/v1/dispatch/settings", OWNER, {"max_writers": 2, "max_building_writers": 2}, method="PUT")
         captain = shift.start(self.api, self.charter, "chat-1", config=self.config)["captain"]["id"]
-        item = self.item()
+        blocked = self.item(priority="urgent")
+        next_items = [self.item() for _ in range(3)]
+        candidates = shift.status(self.api, self.charter, captain)["pickup_candidates"]
+        self.assertEqual(candidates[0], blocked["id"])
+        self.assertCountEqual(candidates[1:], [item["id"] for item in next_items])
+
+        with mock.patch.object(shift, "_prepare_npm", side_effect=[
+                shift.ShiftError("npm lockfile is invalid"), None, None]) as prepare:
+            result = shift.launch_fill(self.api, self.config, self.charter, captain)
+
+        self.assertEqual(result["outcome"], "partial")
+        self.assertEqual(result["reserved_count"], 2)
+        self.assertEqual([row["item_id"] for row in result["launches"]], candidates[1:3])
+        error, = result["errors"]
+        self.assertEqual(error["item_id"], blocked["id"])
+        self.assertEqual(error["reason"], "Not reserved: npm lockfile is invalid")
+        self.assertEqual(prepare.call_count, 3)
+        self.assertIsNone(self.api(f"/v1/operator/items/{blocked['id']}")["item"]["writer"])
+
+    def test_fill_stops_on_lost_registration_reply_and_replays_only_that_item(self):
+        self.request("/v1/dispatch/settings", OWNER, {"max_writers": 3, "max_building_writers": 3}, method="PUT")
+        captain = shift.start(self.api, self.charter, "chat-1", config=self.config)["captain"]["id"]
+        first, item, later = self.item(priority="urgent"), self.item(), self.item(priority="low")
         committed = []
 
         def lose_reply(route, **options):
             response = self.api(route, **options)
-            if route.endswith("/writer") and "body" in options:
+            if route.startswith(f"/v1/items/{item['id']}/") and route.endswith("/writer") and "body" in options:
                 committed.append(response)
                 raise ConnectionError("Registration committed, reply lost")
             return response
 
-        with self.assertRaisesRegex(ConnectionError, "reply lost"):
-            shift.launch(lose_reply, self.config, self.charter, captain, item["id"])
+        result = shift.launch_fill(lose_reply, self.config, self.charter, captain)
+        self.assertEqual(result["outcome"], "partial")
+        self.assertEqual([row["item_id"] for row in result["launches"]], [first["id"]])
+        error, = result["errors"]
+        self.assertEqual(error["item_id"], item["id"])
+        self.assertIn("reply lost", error["reason"])
+        self.assertIn("Reconcile this item", error["recovery"])
+        self.assertIsNone(self.api(f"/v1/operator/items/{later['id']}")["item"]["writer"])
+        self.assertEqual(shift.launch(self.api, self.config, self.charter, captain, later["id"])["status"], "running")
+
         original = committed[0]["writer"]
-        pending = shift.status(self.api, self.charter)["items"][0]
+        pending = self.api(f"/v1/operator/items/{item['id']}")["item"]
         self.assertEqual(pending["writer"]["state"], "launching")
         self.assertEqual(pending["writer"]["nonce"], original["nonce"])
         self.assertIn("handoff pending", pending["wait_reason"])
@@ -135,8 +166,8 @@ class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
         base_url, token = credential(worktree)
         self.assertEqual(APIClient(base_url, token).call("/v1/writer")["writer"], original)
         with closing(sqlite3.connect(self.database)) as db:
-            self.assertEqual(db.execute("SELECT count(*) FROM writers").fetchone()[0], 1)
-            self.assertEqual(db.execute("SELECT count(*) FROM attempts").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT count(*) FROM writers").fetchone()[0], 3)
+            self.assertEqual(db.execute("SELECT count(*) FROM attempts").fetchone()[0], 3)
 
     def test_native_creation_before_confirmation_recovers_the_same_full_nonce_at_capacity(self):
         self.request("/v1/dispatch/settings", OWNER, {"max_writers": 1, "max_building_writers": 1}, method="PUT")

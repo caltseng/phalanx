@@ -106,8 +106,9 @@ native Captain is lost or degraded warrants safety recovery.
    `phx shift launch --captain <id> --fill` before anything else. If
    `status_reuses_scheduling_observation` is true, a zero deficit may miss new work, so run
    `phx shift status --as-captain <your id>` before deciding. Create and confirm sessions under
-   *Launch identity/recovery*, reconcile partial-batch `errors`, re-read status and repeat until
-   the deficit is zero.
+   *Launch identity/recovery* and re-read status. Record each partial-batch error and its
+   blocker. If a batch stops or leaves capacity unused, reserve other eligible items with
+   `--item` rather than repeating an unchanged batch with unresolved errors.
 3. **Reconcile.** Use the latest status for items, flags, cleanup and pickup; refresh it with
    `phx shift status --as-captain <your id>` if coordination changed state since step 2.
    Status visibility never grants authority. Inspect your open or inherited writers natively,
@@ -118,8 +119,8 @@ native Captain is lost or degraded warrants safety recovery.
    Re-read capacity after handoffs; server admission is authoritative. Send each kickoff
    unchanged and relay changed worker-policy sections verbatim to retained writers.
 
-   **Launch identity/recovery.** Resolve every unconfirmed reservation (including all of a
-   `--fill` batch) before reserving more.
+   **Launch identity/recovery.** Resolve an unconfirmed reservation before retrying that
+   item. It does not block reservations for other eligible items within current capacity.
    - Reserve with `phx shift launch --captain <id> --item <item>`. When the current charter
      requires independent final-head review, append `--independent-final-head-review
      --charter-revision <validated revision>` (see the worker's *Current writer review
