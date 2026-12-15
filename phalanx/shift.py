@@ -315,7 +315,9 @@ def _read_credential(path):
         data = json.loads(path.read_text(encoding="utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         raise ShiftError(f"Malformed writer credential: {path.name}") from None
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) or not all(
+        isinstance(value, str) and value and value.isascii() for value in (data.get("nonce"), data.get("token"))
+    ):
         raise ShiftError(f"Malformed writer credential: {path.name}")
     return data
 

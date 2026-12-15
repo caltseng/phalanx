@@ -110,16 +110,24 @@ class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
         self.request("/v1/dispatch/settings", OWNER, {"max_writers": 2, "max_building_writers": 2}, method="PUT")
         captain = shift.start(self.api, self.charter, "chat-1", config=self.config)["captain"]["id"]
         blocked = self.item(priority="urgent")
-        malformed = self.item()
+        malformed, incomplete = self.item(), self.item()
         next_items = [self.item(priority="low") for _ in range(3)]
         checkout = Path(self.config["repositories"]["repo"]["checkout"])
         manager = workspaces.WorkspaceManager(checkout, self.source.as_uri(), Path(self.config["worktrees"]))
-        workspace = manager.prepare_from_origin(malformed["id"], branch="main")
-        pending = shift.credential_path(workspace.path).with_name(shift.PENDING)
-        pending.write_text('{"invalid', encoding="utf-8")
+        incomplete_intent = json.dumps({
+            "item_id": incomplete["id"], "execution_id": incomplete["execution"]["id"],
+            "captain_id": captain, "nonce": "incomplete-intent", "replaces": None,
+        })
+        staged = {}
+        for item, content in ((malformed, '{"invalid'), (incomplete, incomplete_intent)):
+            workspace = manager.prepare_from_origin(item["id"], branch="main")
+            pending = shift.credential_path(workspace.path).with_name(shift.PENDING)
+            pending.write_text(content, encoding="utf-8")
+            staged[pending] = content
         candidates = shift.status(self.api, self.charter, captain)["pickup_candidates"]
-        self.assertEqual(candidates[:2], [blocked["id"], malformed["id"]])
-        self.assertCountEqual(candidates[2:], [item["id"] for item in next_items])
+        self.assertEqual(candidates[0], blocked["id"])
+        self.assertCountEqual(candidates[1:3], [malformed["id"], incomplete["id"]])
+        self.assertCountEqual(candidates[3:], [item["id"] for item in next_items])
 
         with mock.patch.object(shift, "_prepare_npm", side_effect=[
                 shift.ShiftError("npm lockfile is invalid"), None, None]) as prepare:
@@ -127,15 +135,17 @@ class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
 
         self.assertEqual(result["outcome"], "partial")
         self.assertEqual(result["reserved_count"], 2)
-        self.assertEqual([row["item_id"] for row in result["launches"]], candidates[2:4])
-        self.assertEqual([(error["item_id"], error["reason"]) for error in result["errors"]], [
+        self.assertEqual([row["item_id"] for row in result["launches"]], candidates[3:5])
+        self.assertCountEqual([(error["item_id"], error["reason"]) for error in result["errors"]], [
             (blocked["id"], "Not reserved: npm lockfile is invalid"),
             (malformed["id"], f"Not reserved: Malformed writer credential: {shift.PENDING}"),
+            (incomplete["id"], f"Not reserved: Malformed writer credential: {shift.PENDING}"),
         ])
         self.assertEqual(prepare.call_count, 3)
-        self.assertIsNone(self.api(f"/v1/operator/items/{blocked['id']}")["item"]["writer"])
-        self.assertIsNone(self.api(f"/v1/operator/items/{malformed['id']}")["item"]["writer"])
-        self.assertEqual(pending.read_text(encoding="utf-8"), '{"invalid')
+        for item_id in candidates[:3]:
+            self.assertIsNone(self.api(f"/v1/operator/items/{item_id}")["item"]["writer"])
+        for pending, content in staged.items():
+            self.assertEqual(pending.read_text(encoding="utf-8"), content)
 
     def test_fill_stops_on_lost_registration_reply_and_replays_only_that_item(self):
         self.request("/v1/dispatch/settings", OWNER, {"max_writers": 3, "max_building_writers": 3}, method="PUT")
