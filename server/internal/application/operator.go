@@ -163,7 +163,14 @@ func blockingItems(wait *string) ([]string, error) {
 	return result, nil
 }
 
-func operatorSummary(tx storage.Tx, row storage.OperatorRow, now time.Time, current operatorContext) (OperatorSummary, error) {
+func itemTitle(display *string, goal string) string {
+	if present(display) {
+		return *display
+	}
+	return shortTitle(goal, 80)
+}
+
+func operatorSummary(row storage.OperatorRow, now time.Time, current operatorContext, cancelled *cancellation) (OperatorSummary, error) {
 	state, mode, err := decodeStoredState([]byte(row.StateJSON), true)
 	if err != nil {
 		return OperatorSummary{}, err
@@ -218,10 +225,7 @@ func operatorSummary(tx storage.Tx, row storage.OperatorRow, now time.Time, curr
 	if row.Goal == nil {
 		return OperatorSummary{}, errors.New("Stored item goal is missing")
 	}
-	title := shortTitle(*row.Goal, 80)
-	if present(row.DisplayTitle) {
-		title = *row.DisplayTitle
-	}
+	title := itemTitle(row.DisplayTitle, *row.Goal)
 	priority := row.QueuePriority
 	if priority < 0 {
 		priority += 3
@@ -295,10 +299,6 @@ func operatorSummary(tx storage.Tx, row storage.OperatorRow, now time.Time, curr
 	if outcome != "" {
 		outcomeValue = &outcome
 	}
-	cancellation, err := cancellationSummary(tx, row)
-	if err != nil {
-		return OperatorSummary{}, err
-	}
 	return OperatorSummary{
 		ID: row.ID, ItemID: row.ItemID, Version: row.Version, Title: title, Goal: row.Goal,
 		Priority: []string{"low", "normal", "urgent"}[priority], Label: row.Label, Target: state.Target,
@@ -310,7 +310,7 @@ func operatorSummary(tx storage.Tx, row storage.OperatorRow, now time.Time, curr
 		BlockedPrerequisiteCount: row.BlockedCount, BlockedBy: blockedBy, ResumeTrigger: trigger, NextAction: next,
 		RetryAtMS: row.RetryAt, StageOwner: row.StageOwner, WaitSince: waitSince, WaitAgeSeconds: waitAge,
 		PrimaryPRURL: state.PrimaryPR, PR: operatorPull(row), DuplicateCount: row.DuplicateCount, ClosedAt: closed,
-		Outcome: outcomeValue, Cancellation: cancellation, Output: output, OutputRevision: revision,
+		Outcome: outcomeValue, Cancellation: cancelled, Output: output, OutputRevision: revision,
 		Delivery: delivery, Deployment: deployment, Writer: writer,
 	}, nil
 }

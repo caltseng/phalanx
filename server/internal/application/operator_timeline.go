@@ -197,7 +197,11 @@ func (a *App) OperatorTimeline(ctx context.Context, executionID string, request 
 		if err != nil {
 			return err
 		}
-		item, err := operatorSummary(tx, execution, now, current)
+		cancellations, err := operatorCancellations(tx, []storage.OperatorRow{execution})
+		if err != nil {
+			return err
+		}
+		item, err := operatorSummary(execution, now, current, cancellations[execution.ID])
 		if err != nil {
 			return err
 		}

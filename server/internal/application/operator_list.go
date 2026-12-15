@@ -202,9 +202,13 @@ func (a *App) OperatorList(ctx context.Context, request contract.OperatorQuery, 
 		if err != nil {
 			return err
 		}
+		cancellations, err := operatorCancellations(tx, rows)
+		if err != nil {
+			return err
+		}
 		items := []OperatorSummary{}
 		for _, row := range rows {
-			item, err := operatorSummary(tx, row, now, current)
+			item, err := operatorSummary(row, now, current, cancellations[row.ID])
 			if err != nil {
 				return err
 			}
@@ -267,7 +271,11 @@ func (a *App) OperatorItem(ctx context.Context, itemID string, condition Conditi
 		if err != nil {
 			return err
 		}
-		item, err := operatorSummary(tx, row, now, current)
+		cancellations, err := operatorCancellations(tx, []storage.OperatorRow{row})
+		if err != nil {
+			return err
+		}
+		item, err := operatorSummary(row, now, current, cancellations[row.ID])
 		if err != nil {
 			return err
 		}
@@ -421,8 +429,12 @@ func (a *App) OperatorGroup(ctx context.Context, label string, request contract.
 		var first, lastClosed, oldestOpen *string
 		items := []OperatorSummary{}
 		var sizes [2][]json.Number
+		cancellations, err := operatorCancellations(tx, rows)
+		if err != nil {
+			return err
+		}
 		for _, row := range rows {
-			item, err := operatorSummary(tx, row, now, current)
+			item, err := operatorSummary(row, now, current, cancellations[row.ID])
 			if err != nil {
 				return err
 			}
