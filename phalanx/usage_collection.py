@@ -42,13 +42,13 @@ def _timestamp(value):
     return timestamp
 
 
-def _codex(session, started, cutoff):
+def _codex(session, started, cutoff, *, command):
     params = {"threadId": session}
     try:
         (result, metadata, history), version = codex_read([
             ("account/usage/read", params), ("thread/read", params),
             ("thread/turns/list", {**params, "limit": 1, "sortDirection": "desc", "itemsView": "notLoaded"}),
-        ])
+        ], command=command)
     except (OSError, TimeoutError, LookupError):
         return {}, None, "app-server", "Codex app-server could not read usage for the bound thread"
     thread = metadata.get("thread") if isinstance(metadata, dict) else None
@@ -150,7 +150,8 @@ def active_copilot_snapshot(api, copilot_file):
     return copilot_snapshot(writer, usage.get("acquisition_error") or usage.get("snapshot"), copilot_file=copilot_file)
 
 
-def finished_snapshot(api, *, item, execution, writer, runtime, account, copilot_file=None, unavailable=None):
+def finished_snapshot(api, *, item, execution, writer, runtime, account, copilot_file=None, unavailable=None,
+                      codex_command=None):
     """Bind an acquisition to a completed writer before reading native usage."""
     detail = api(f"/v1/operator/executions/{quote_segment(execution)}/timeline?limit=1")
     summary = detail["item"]
@@ -178,7 +179,7 @@ def finished_snapshot(api, *, item, execution, writer, runtime, account, copilot
             raise ValueError("This writer already has a different usage series")
         if binding["status"] == "observed":
             return None
-    tokens, credits, version, reason = _codex(session, started, cutoff)
+    tokens, credits, version, reason = _codex(session, started, cutoff, command=codex_command)
     covered = credits is not None or (tokens.get("input") is not None and tokens.get("output") is not None)
     status = "observed" if covered else (
         "partial" if any(count is not None for count in tokens.values()) else "unavailable"

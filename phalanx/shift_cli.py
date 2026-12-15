@@ -209,7 +209,8 @@ def _usage_command(api, args, config=None):
             raise ShiftError("Collect usage from the Captain's configured runtime and account")
         snapshot = finished_snapshot(api, item=args.item, execution=args.execution, writer=args.writer,
                                      runtime=runtime, account=config.get("account"),
-                                     copilot_file=args.copilot_app_session, unavailable=getattr(args, "unavailable", None))
+                                     copilot_file=args.copilot_app_session, unavailable=getattr(args, "unavailable", None),
+                                     codex_command=config.get("codex_app_server"))
         if snapshot is None:
             return {"accepted": False, "reason": "Completed writer usage is already observed"}
     route = (f"/v1/items/{_q(args.item)}/executions/{_q(args.execution)}"
@@ -231,7 +232,7 @@ def _withdraw_command(api, args):
 
 def _quota_command(api, config, args):
     if args.codex_app_server:
-        snapshot = quota_source.collect_codex()
+        snapshot = quota_source.collect_codex(command=config.get("codex_app_server"))
     elif args.codex_rate_limits or args.copilot_quota:
         path = args.codex_rate_limits or args.copilot_quota
         # A saved result was observed when it was written, not when it is reported.

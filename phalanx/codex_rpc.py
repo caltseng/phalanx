@@ -1,77 +1,125 @@
-"""Bounded local Codex app-server client for read-only usage and quota requests."""
+"""Bounded newline-delimited JSON-RPC over local Codex app-server stdio."""
 
 import json
 from queue import Empty, Queue
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 
 
-def _rpc_reader(stream, queue):
-    for line in stream:
-        queue.put(line)
-    queue.put(None)
+class RequestError(LookupError):
+    """The app-server rejected a request."""
 
 
-def codex_read(requests, *, command=None, timeout=30):
-    """Read from a local app-server using a bounded stdio JSON-RPC exchange."""
-    if command is None:
-        executable = shutil.which("codex")
-        if not executable:
-            raise FileNotFoundError("Codex CLI not found on PATH")
-        command = [executable, "app-server"]
-    try:
-        process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                   stderr=subprocess.DEVNULL, text=True, encoding="utf-8")
-    except OSError as error:
-        raise OSError(f"Cannot start codex app-server: {error.strerror or error}") from error
-    lines = Queue()
-    reader = threading.Thread(target=_rpc_reader, args=(process.stdout, lines), daemon=True)
-    reader.start()
-    deadline = time.monotonic() + timeout
+class AppServer:
+    def __init__(self, command, timeout, *, proxy=False):
+        if command is None:
+            executable = shutil.which("codex")
+            if not executable:
+                raise FileNotFoundError("Codex CLI not found on PATH; set codex_app_server in the shift config")
+            command = [executable, "app-server", *(["proxy"] if proxy else [])]
+        self.proxy = proxy
+        # Keep launch diagnostics local and out of quota and usage snapshots.
+        self.stderr = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") if proxy else None
+        try:
+            self.process = subprocess.Popen(list(command), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                            stderr=self.stderr if proxy else subprocess.DEVNULL,
+                                            text=True, encoding="utf-8")
+        except OSError as error:
+            if self.stderr is not None:
+                self.stderr.close()
+            raise OSError(f"Cannot start codex app-server: {error.strerror or error}") from error
+        self.lines = Queue()
+        self.reader = threading.Thread(target=self._read, daemon=True)
+        self.reader.start()
+        self.deadline = time.monotonic() + timeout
+        self.next_id = 0
 
-    def call(message, expected):
-        process.stdin.write(json.dumps(message) + "\n")
-        process.stdin.flush()
-        while expected is not None:
-            remaining = deadline - time.monotonic()
+    def _read(self):
+        try:
+            for line in self.process.stdout:
+                self.lines.put(line)
+        finally:
+            self.lines.put(None)
+
+    def __enter__(self):
+        try:
+            self.hello = self.call("initialize", {"clientInfo": {
+                "name": "phalanx", "title": "Phalanx", "version": "1",
+            }})
+            self._send({"method": "initialized"})
+        except BaseException:
+            self.__exit__()
+            raise
+        return self
+
+    def _send(self, message):
+        self.process.stdin.write(json.dumps(message) + "\n")
+        self.process.stdin.flush()
+
+    def call(self, method, params=None):
+        request_id = self.next_id
+        self.next_id += 1
+        message = {"method": method, "id": request_id}
+        if params is not None:
+            message["params"] = params
+        self._send(message)
+        while True:
+            remaining = self.deadline - time.monotonic()
             if remaining <= 0:
-                raise TimeoutError("codex app-server did not answer in time")
+                raise TimeoutError(f"Codex app-server did not answer {method} in time")
             try:
-                line = lines.get(timeout=remaining)
+                line = self.lines.get(timeout=remaining)
             except Empty:
-                raise TimeoutError("codex app-server did not answer in time") from None
+                raise TimeoutError(f"Codex app-server did not answer {method} in time") from None
             if line is None:
-                raise ConnectionError("codex app-server exited before answering")
+                detail = ""
+                if self.stderr is not None:
+                    self.stderr.seek(0)
+                    detail = self.stderr.read().strip()[-300:]
+                raise ConnectionError(f"Codex app-server exited before answering {method}"
+                                      + (f": {detail}" if detail else ""))
             try:
                 reply = json.loads(line)
             except ValueError:
                 continue
-            if isinstance(reply, dict) and reply.get("id") == expected:
+            # Server requests aren't replies, even if they reuse the same id.
+            if isinstance(reply, dict) and reply.get("id") == request_id and "method" not in reply:
                 if "error" in reply:
                     error = reply["error"]
-                    message = error.get("message") if isinstance(error, dict) else None
-                    raise LookupError(str(message or "request failed")[:300])
+                    text = error.get("message") if isinstance(error, dict) else error
+                    raise RequestError(f"Codex {method} failed: {str(text or 'request failed')[:300]}")
                 return reply.get("result")
 
-    try:
-        hello = call({"method": "initialize", "id": 0,
-                      "params": {"clientInfo": {"name": "phalanx", "title": "Phalanx", "version": "1"}}}, 0)
-        call({"method": "initialized"}, None)
-        results = [call({"method": method, "id": identifier, **({"params": params} if params else {})},
-                        identifier) for identifier, (method, params) in enumerate(requests, 1)]
-    finally:
+    def __exit__(self, *_):
         try:
-            process.stdin.close()
-        except OSError:
-            pass
-        process.kill()
-        process.wait(timeout=10)
-        reader.join(timeout=10)
-        if not reader.is_alive():
-            process.stdout.close()
-    agent = hello.get("userAgent") if isinstance(hello, dict) else None
+            try:
+                self.process.stdin.close()
+            except OSError:
+                pass
+            if self.proxy:
+                try:
+                    self.process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    self.process.kill()
+            else:
+                self.process.kill()
+            self.process.wait(timeout=10)
+        finally:
+            self.reader.join(timeout=10)
+            if not self.reader.is_alive():
+                self.process.stdout.close()
+            if self.stderr is not None:
+                self.stderr.close()
+
+
+def codex_read(requests, *, command=None, timeout=30):
+    """Read usage or quota without starting or resuming a thread."""
+    with AppServer(command, timeout) as server:
+        results = [server.call(method, params) for method, params in requests]
+    agent = server.hello.get("userAgent") if isinstance(server.hello, dict) else None
     match = re.search(r"/([0-9][^ ]*)", agent) if isinstance(agent, str) else None
     return results, f"codex-cli {match.group(1)}" if match else None

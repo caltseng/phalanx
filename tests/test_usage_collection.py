@@ -41,13 +41,14 @@ class NativeUsageTest(unittest.TestCase):
         }}
 
     def test_codex_requests_exact_thread_and_publishes_attributed_estimate(self):
+        config = {"runtime": "codex", "codex_app_server": ["custom-codex", "app-server"]}
         with patch.object(usage_collection, "codex_read",
                           return_value=([self.codex_usage, self.codex_metadata, self.codex_history], "codex-cli 0.177.4")) as native:
-            self.assertTrue(shift_cli._usage_command(self.api, self.args, {"runtime": "codex"})["accepted"])
+            self.assertTrue(shift_cli._usage_command(self.api, self.args, config)["accepted"])
         native.assert_called_once_with([
             ("account/usage/read", {"threadId": SESSION}), ("thread/read", {"threadId": SESSION}),
             ("thread/turns/list", {"threadId": SESSION, "limit": 1, "sortDirection": "desc", "itemsView": "notLoaded"}),
-        ])
+        ], command=config["codex_app_server"])
         route = self.api.call_args.args[0]
         self.assertEqual(route, "/v1/items/item/executions/execution/writers/writer/usage")
         snapshot = self.api.call_args.kwargs["body"]["snapshot"]
