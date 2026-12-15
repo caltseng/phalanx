@@ -541,6 +541,28 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
         summary = self.get(f"/v1/operator/items/{other}", OWNER)[1]["item"]
         self.assertEqual(summary["cancellation"], {"reason": dependency + " [redacted]"})
 
+    def test_legacy_verified_duplicates_link_the_named_item_even_if_it_was_cancelled(self):
+        canonical, _, _, canonical_route = self.create()
+        self.assertEqual(self.submit(canonical_route + "/cancel", {"expected_version": 1, "reason": "Replanned"})[0],
+                         200)
+        templates = ("Verified never-launched duplicate of owner-admitted{}, which retains the work.",
+                     "Verified never-launched narrower duplicate absorbed by owner-admitted final adoption{}; "
+                     "original criteria preserved.")
+        for i, template in enumerate(templates):
+            status, duplicate = self.submit("/v1/items", {
+                "repository_id": "example", "goal": f"Duplicate {i}",
+            }, key=f"duplicate-{i}")
+            self.assertEqual(status, 201, duplicate)
+            ident, execution = duplicate["id"], duplicate["execution"]["id"]
+            reason = template.format(canonical["id"])
+            self.assertEqual(self.submit(f"/v1/items/{ident}/executions/{execution}/cancel",
+                                         {"expected_version": 1, "reason": reason})[0], 200)
+            summary = self.get(f"/v1/operator/items/{ident}", OWNER)[1]["item"]
+            self.assertEqual(summary["cancellation"], {
+                "reason": reason, "reason_category": "duplicate",
+                "superseded_by": [{"item_id": canonical["id"], "title": "Review the project"}],
+            })
+
     def test_keyed_cancel_replays_the_finalized_response(self):
         _, _, _, route = self.create()
         body = {"expected_version": 1, "reason": "Withdrawn"}

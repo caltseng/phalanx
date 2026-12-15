@@ -9,6 +9,7 @@ import (
 )
 
 var legacyExplicitReplacement = regexp.MustCompile(`(?i)^superseded by (?:item )?([0-9a-f]{32}(?:, (?:item )?[0-9a-f]{32})*)(?:\.|$)`)
+var legacyDuplicate = regexp.MustCompile(`^Verified never-launched (?:duplicate of owner-admitted|narrower duplicate absorbed by owner-admitted final adoption) ?([0-9a-f]{32})[,;]`)
 var legacyRestructure = regexp.MustCompile(`^Superseded before launch by ([^:\r\n]+) \(chat [0-9a-f]{8}\): replaced by ([^.\r\n]+)\. All acceptance criteria carried forward\.$`)
 var legacyShortTarget = regexp.MustCompile(`(?:^|\s|\()([0-9a-f]{8})\)?$`)
 var legacyFullID = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -60,14 +61,19 @@ func cancellationSummary(tx storage.Tx, row storage.OperatorRow) (*cancellation,
 	}
 	ids := details.SupersededBy
 	legacy := details.Category == ""
+	legacyCategory := "superseded"
 	out := &cancellation{Reason: reasonText(details.Reason, 16000), Category: details.Category}
 	if legacy {
-		var err error
-		out.GroupReason, ids, err = legacyCancellationTargets(tx, details.Reason)
-		if err != nil {
-			return nil, err
+		if duplicate := legacyDuplicate.FindStringSubmatch(details.Reason); duplicate != nil {
+			legacyCategory, ids = "duplicate", duplicate[1:]
+		} else {
+			var err error
+			out.GroupReason, ids, err = legacyCancellationTargets(tx, details.Reason)
+			if err != nil {
+				return nil, err
+			}
+			out.GroupReason = reasonText(out.GroupReason, 16000)
 		}
-		out.GroupReason = reasonText(out.GroupReason, 16000)
 	}
 	seen := map[string]bool{row.ItemID: true}
 	for _, id := range ids {
@@ -101,7 +107,7 @@ func cancellationSummary(tx storage.Tx, row storage.OperatorRow) (*cancellation,
 		out.SupersededBy = append(out.SupersededBy, operatorReplacement{id, title})
 	}
 	if legacy && (len(out.SupersededBy) > 0 || out.GroupReason != "") {
-		out.Category = "superseded"
+		out.Category = legacyCategory
 	}
 	return out, nil
 }
