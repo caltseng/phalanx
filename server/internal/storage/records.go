@@ -178,6 +178,16 @@ type FinalizationJob struct {
 // Number retains integer/real identity at the JSON boundary.
 type Number json.Number
 
+type CancellationEvent struct {
+	ExecutionID, ItemID, Details string
+	Version                      int64
+}
+
+type OperatorItemTitle struct {
+	ItemID             string
+	Goal, DisplayTitle *string
+}
+
 type OperatorRow struct {
 	ID, ItemID, CreatedAt, UpdatedAt, Stage, Status, StateJSON string
 	Version                                                    int64

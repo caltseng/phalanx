@@ -1,6 +1,7 @@
 package sqlstore
 
 import (
+	"encoding/json"
 	"errors"
 	"math"
 	"strconv"
@@ -236,6 +237,30 @@ func (tx *Tx) OperatorCurrentItem(itemID string) (storage.OperatorRow, error) {
 
 func (tx *Tx) OperatorExecution(executionID string) (storage.OperatorRow, error) {
 	return scanOperatorRow(tx.conn.QueryRowContext(tx.ctx, tx.operatorSummary()+" WHERE execution.id=?", executionID))
+}
+
+func (tx *Tx) OperatorItemTitles(ids []string) ([]storage.OperatorItemTitle, error) {
+	keys, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT item.id,`+tx.json("item.request_json", "goal")+`,title.title
+		FROM work_items item LEFT JOIN item_titles title
+		ON title.item_id=item.id AND title.revision=(SELECT max(revision) FROM item_titles WHERE item_id=item.id)
+		WHERE item.id IN (`+tx.jsonStrings()+`)`, string(keys))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []storage.OperatorItemTitle
+	for rows.Next() {
+		var item storage.OperatorItemTitle
+		if err := rows.Scan(&item.ItemID, &item.Goal, &item.DisplayTitle); err != nil {
+			return nil, err
+		}
+		result = append(result, item)
+	}
+	return result, rows.Err()
 }
 
 func (tx *Tx) OperatorGroupExists(label string) (bool, error) {
