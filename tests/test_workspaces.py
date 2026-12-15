@@ -29,12 +29,16 @@ class WorkspaceTests(unittest.TestCase):
         git(cls.seed, "config", "user.email", "tests@example.invalid")
         git(cls.seed, "config", "core.hooksPath", str(directory / "no-hooks"))
         git(cls.seed, "config", "commit.gpgSign", "false")
-        git(cls.seed, "remote", "add", "origin", "https://github.com/Owner/Repo.git")
         (cls.seed / "source").write_text("original\n")
         (cls.seed / ".gitignore").write_text("ignored/\n")
         git(cls.seed, "add", ".")
         git(cls.seed, "commit", "-m", "base")
         cls.base = git(cls.seed, "rev-parse", "HEAD")
+        cls.origin = directory / "fixture-origin.git"
+        git(directory, "init", "--bare", str(cls.origin))
+        git(cls.seed, "remote", "add", "origin", str(cls.origin))
+        git(cls.seed, "push", str(cls.origin), "main")
+        git(cls.seed, "update-ref", "refs/remotes/origin/main", cls.base)
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="phalanx test ")
@@ -43,11 +47,11 @@ class WorkspaceTests(unittest.TestCase):
         self.checkout = self.directory / "checkout"
         self.root = self.directory / "workspaces"
         copytree(self.seed, self.checkout)
-        self.manager = WorkspaceManager(self.checkout, "git@github.com:owner/repo", self.root)
+        self.manager = WorkspaceManager(self.checkout, str(self.origin), self.root)
 
-    def prepare(self, item="item", base="refs/heads/main", manager=None):
+    def prepare(self, item="item", manager=None):
         manager = manager or self.manager
-        return manager._prepare(item, base=base, common=manager._verify_checkout())
+        return manager.prepare_from_origin(item, branch="main")
 
     def test_isolation_and_dirty_recovery_at_current_head(self):
         first = self.prepare("../item:α")
@@ -67,8 +71,8 @@ class WorkspaceTests(unittest.TestCase):
         (first.path / "source").write_text("unstaged\n")
         (first.path / "untracked").write_text("untracked\n")
         status = git(first.path, "status", "--porcelain")
-        new_manager = WorkspaceManager(self.checkout, "https://github.com/owner/repo", self.root)
-        recovered = self.prepare("../item:α", base="missing-base", manager=new_manager)
+        new_manager = WorkspaceManager(self.checkout, self.origin.as_uri(), self.root)
+        recovered = self.prepare("../item:α", manager=new_manager)
         self.assertEqual((recovered.path, recovered.branch, recovered.head),
                          (first.path, first.branch, head))
         self.assertTrue(recovered.dirty)
@@ -85,18 +89,15 @@ class WorkspaceTests(unittest.TestCase):
         nested = self.checkout / "nested"
         nested.mkdir()
         with self.assertRaisesRegex(WorkspaceError, "worktree root"):
-            self.prepare(base="HEAD",
-                         manager=WorkspaceManager(nested, "https://github.com/owner/other", self.root))
+            self.prepare(manager=WorkspaceManager(nested, "https://github.com/owner/other", self.root))
         self.assertFalse(self.root.exists())
 
     def test_origin_preparation_verifies_checkout_once_and_preserves_existing_work(self):
         remote = self.directory / "origin.git"
         git(self.directory, "init", "--bare", str(remote))
-        git(self.checkout, "remote", "set-url", "origin", remote.as_uri())
-        git(self.checkout, "push", "origin", "main")
-        git(self.checkout, "remote", "set-url", "origin", "https://github.com/owner/repo.git")
-        git(self.checkout, "config", f"url.{remote.as_uri()}.insteadOf", "https://github.com/owner/repo.git")
-        manager = WorkspaceManager(self.checkout, "git@github.com:owner/repo", self.root)
+        git(self.checkout, "remote", "set-url", "origin", str(remote))
+        git(self.checkout, "push", str(remote), "main")
+        manager = WorkspaceManager(self.checkout, str(remote), self.root)
         for existing in (False, True):
             with self.subTest(existing=existing), patch("phalanx.workspaces.git", wraps=workspaces.git) as calls:
                 workspace = manager.prepare_from_origin("item", branch="main")
@@ -129,27 +130,27 @@ class WorkspaceTests(unittest.TestCase):
             (self.checkout, self.checkout / "workspaces", "mapped checkout"),
             (linked, self.checkout / ".git" / "workspaces", "Git metadata"),
         ):
-            manager = WorkspaceManager(checkout, "git@github.com:owner/repo", root)
+            manager = WorkspaceManager(checkout, str(self.origin), root)
             with self.assertRaisesRegex(WorkspaceError, message):
                 manager.verify_checkout()
 
-    def test_snapshot_rejects_each_identity_mismatch(self):
+    def test_worktree_identity_rejects_each_mismatch(self):
         workspace = self.prepare()
         common = self.checkout / ".git"
-        snapshot = self.manager._snapshot
+        identify = self.manager.worktree_identity
         self.assertEqual(self.manager.inspect("item"), workspace)
         for path, branch, repo in ((self.checkout, workspace.branch, common),
                                    (workspace.path, "phalanx/other", common),
                                    (workspace.path, workspace.branch, self.directory)):
             with self.assertRaisesRegex(WorkspaceError, "identity changed"):
-                snapshot(path, branch, repo)
+                identify(path, branch, repo)
 
         # A copied .git pointer reaches the real metadata but not its backlink.
         copy = self.directory / "copy"
         copy.mkdir()
         (copy / ".git").write_bytes((workspace.path / ".git").read_bytes())
         with self.assertRaisesRegex(WorkspaceError, "different checkout"):
-            snapshot(copy, workspace.branch, common)
+            identify(copy, workspace.branch, common)
 
         # Metadata outside the repo's worktrees directory is refused.
         admin = self.directory / "admin"
@@ -159,12 +160,12 @@ class WorkspaceTests(unittest.TestCase):
         (admin / "gitdir").write_text(f"{(copy / '.git').as_posix()}\n")
         (copy / ".git").write_text(f"gitdir: {admin.as_posix()}\n")
         with self.assertRaisesRegex(WorkspaceError, "outside the repo's worktrees"):
-            snapshot(copy, workspace.branch, common)
+            identify(copy, workspace.branch, common)
 
         # A branch without a commit cannot produce a candidate head.
         git(self.checkout, "update-ref", "-d", f"refs/heads/{workspace.branch}")
         with self.assertRaisesRegex(WorkspaceError, "rev-parse failed"):
-            snapshot(workspace.path, workspace.branch, common)
+            identify(workspace.path, workspace.branch, common)
 
     def test_rejects_unowned_registration_and_occupied_path(self):
         workspace = self.prepare()
@@ -246,8 +247,6 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(inspect().head, workspace.head)
         with self.assertRaisesRegex(WorkspaceError, "delivered head"):
             self.manager.inspect_completed("item", branch=branch, head="0" * 40)
-        with self.assertRaisesRegex(WorkspaceError, "identity changed"):
-            self.manager._snapshot(workspace.path, branch, self.directory)
         refs = git(self.checkout, "for-each-ref", "--format=%(refname)", "refs/phalanx/workspaces")
         git(self.checkout, "update-ref", "-d", refs)
         with self.assertRaisesRegex(WorkspaceError, "ownership"):
@@ -263,7 +262,7 @@ class WorkspaceTests(unittest.TestCase):
         git(workspace.path, "commit", "--allow-empty", "-m", "checkpoint")
         head = git(workspace.path, "rev-parse", "HEAD")
         git(self.checkout, "worktree", "remove", str(workspace.path))
-        self.assertEqual(self.prepare(base="missing-base").head, head)
+        self.assertEqual(self.prepare().head, head)
 
     def test_completed_merge_tree_uses_complete_real_commit_objects_not_replacements(self):
         workspace = self.prepare()
@@ -298,9 +297,13 @@ class WorkspaceTests(unittest.TestCase):
         hooks = self.directory / "hooks"
         hooks.mkdir()
         git(self.checkout, "config", "core.hooksPath", hooks.as_posix())
-        for name in ("post-checkout", "reference-transaction"):
+        for name, guard in (
+            ("post-checkout", b""),
+            # Origin fetch is separate from local branch and reservation setup.
+            ("reference-transaction", b"grep -Eq ' refs/(heads|phalanx)/' || exit 0\n"),
+        ):
             hook = hooks / name
-            hook.write_bytes(b"#!/bin/sh\nprintf 'hook ran\\n' >> hook-ran\n")
+            hook.write_bytes(b"#!/bin/sh\n" + guard + b"printf 'hook ran\\n' >> hook-ran\n")
             hook.chmod(0o755)
         git(self.checkout, "branch", "control")
         self.assertTrue((self.checkout / "hook-ran").is_file())
@@ -315,14 +318,14 @@ class WorkspaceTests(unittest.TestCase):
         script = (
             "import sys; from pathlib import Path; "
             "from phalanx.workspaces import WorkspaceManager; "
-            "checkout, root, item = sys.argv[1:]; "
-            "manager = WorkspaceManager(Path(checkout), 'git@github.com:owner/repo', Path(root)); "
-            "print(manager._prepare(item, base='refs/heads/main', common=manager._verify_checkout()).path.name)"
+            "checkout, origin, root, item = sys.argv[1:]; "
+            "manager = WorkspaceManager(Path(checkout), origin, Path(root)); "
+            "print(manager.prepare_from_origin(item, branch='main').path.name)"
         )
 
         def prepare(item):
             result = subprocess.run(
-                [sys.executable, "-c", script, str(self.checkout), str(self.root), item],
+                [sys.executable, "-c", script, str(self.checkout), str(self.origin), str(self.root), item],
                 cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, timeout=60,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
