@@ -51,8 +51,6 @@ const (
 	PRObserved    Event = "pr_observed"
 	Finalize      Event = "finalize"
 
-	CoverageRecovered Event = "coverage_recovered"
-
 	Succeeded        Outcome = "succeeded"
 	ChangesRequired  Outcome = "changes_required"
 	NeedsInput       Outcome = "needs_input"
@@ -429,11 +427,6 @@ func Decide(state State, event Event, options DecisionOptions) (State, error) {
 	case ReplyEvent:
 		if state.Status != WaitingForInput {
 			return State{}, &Conflict{"No input wait is active"}
-		}
-		return queue(state, ""), nil
-	case CoverageRecovered:
-		if state.Status != WaitingForInput {
-			return State{}, &Conflict{"No legacy Captain coverage wait is active"}
 		}
 		return queue(state, ""), nil
 	case Retry:
