@@ -155,7 +155,7 @@ conflict satisfies ready-only work. Checked-in work records that milestone and w
 GitHub merging. A verified merge by anyone, via merge/squash/rebase, into the target completes
 either target, including draft-mode work. Record exact final head, merge commit, time and
 verified method. An owner merge after ready-only completion releases check-in dependents.
-A merge into another base asks the owner. Never replace a closed primary PR silently.
+A merge into another base needs an owner decision. Never replace a closed primary PR silently.
 
 **D1:** writers perform Git/GitHub writes under repository rules and credentials.
 **D3:** trusted local checks are reconciler flags, not a Phalanx gate. Writers still run
@@ -177,7 +177,9 @@ The reconciler uses its own minimal `reconciler.json`, not an execution-runner c
   Retryable mutations are idempotent; reconcile uncertain remote effects first.
 - Questions save prompt/options/default/handoff. A versioned reply records its author and
   queues the same stage. Captains answer routine questions from scope/repo evidence and
-  record `answered_by: captain`; owner is the default.
+  record `answered_by: captain`; owner is the default. Blocking owner questions follow the
+  [Captain's child-session policy](phalanx/prompts/captain.md#owner-decisions); an item's
+  input wait does not pause Captain coordination.
 - A lost launch response is recovered through the same reservation by full-nonce native
   inventory, never a second create; see [launch recovery](docs/direct-sessions.md).
   Stale/unknown session status is a flag, never proof it stopped.

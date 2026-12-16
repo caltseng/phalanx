@@ -56,7 +56,8 @@ or a committed file. Writers run `work status|next|progress|result|question` fro
 worktree. Results bind the live writer, attempt, stage and expected version in the write
 transaction; retries are idempotent. Progress updates the visible note/timestamp.
 Questions preserve prompt/options/default/handoff; Captain replies record
-`answered_by: captain`, while owner is the default.
+`answered_by: captain`, while owner is the default. See [Owner decisions](../phalanx/prompts/captain.md#owner-decisions)
+for child-session routing, including decisions without a work item.
 
 `status` and `next` return `last_reply` (or null) with the latest exact answer, version,
 timestamp and attribution. Opening another attempt does not change that reply version.
@@ -103,8 +104,8 @@ for prepared branches and repository instructions.
 | Observed fact | Server behavior |
 | --- | --- |
 | Primary PR merged into target by anyone using merge/squash/rebase | Verify delivery; record final head, merge commit, time and method. |
-| Closed without merge | The Captain replies so the writer reopens the same PR, restoring its branch if needed. Ask the owner only when a person deliberately closed it. Never open a replacement silently. |
-| Merged into the wrong base | Ask the owner with a proposed default. |
+| Closed without merge | The Captain replies so the writer reopens the same PR, restoring its branch if needed. A deliberate close needs an owner decision. Never open a replacement silently. |
+| Merged into the wrong base | Keep the item waiting for an owner decision. |
 | Ready primary head on target with required checks green, no feedback/conflict | Complete ready-only work, or retain checked-in work awaiting merge. |
 | Head drift, conflicts, failed checks or actionable feedback | Raise evidence/flags for the retained writer. A moved target tip alone is not a conflict. |
 | Item branch reachable from base without a PR | Flag only. |

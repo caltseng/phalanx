@@ -54,7 +54,11 @@ Repeating an unchanged import returns the original item. An edited issue or chan
 
 ## Answer a waiting item
 
-Poll the question inbox and use the item's IDs and version from the result:
+Open the child linked from the Captain's notice or answer the existing item question in
+Scribe's **Needs you**. A pending question does not stop Captain coordination. See
+[Owner decisions](../phalanx/prompts/captain.md#owner-decisions) for routing and authority.
+
+For a CLI reply, read the question inbox and use the item's IDs and version from the result:
 
 ```powershell
 python -m phalanx inbox

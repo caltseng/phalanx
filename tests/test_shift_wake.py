@@ -411,17 +411,19 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
                        "WHERE scope='captain-wake-watermark' AND idempotency_key=?", (json.dumps(old), captain_id))
         before = self.api(path)
         binding = writer_api("/v1/writer")
-        writer_api(f"/v1/items/{question_item['id']}/executions/{binding['id']}/result", body={
+        waiting = writer_api(f"/v1/items/{question_item['id']}/executions/{binding['id']}/result", body={
             "attempt_id": binding["writer"]["attempt_id"], "stage": binding["state"]["stage"],
             "expected_version": binding["version"], "outcome": "needs_input",
-            "question": {"prompt": "Which audience?", "options": ["Ops"], "handoff": "Draft outline ready"},
+            "question": {"prompt": "Which audience?", "options": ["Ops"], "proposed_default": "Ops",
+                         "handoff": "Draft outline ready"},
         })
         self.api("/v1/flags", method="PUT", body={
             "kind": "review_wait", "item_id": question_item["id"], "execution_id": writer["execution_id"],
             "reason": "Awaiting independent review", "recovery": "Resume after reviewer responds",
         })
         pending = self.item()
-        shift.launch(self.api, self.config, self.charter, captain_id, pending["id"])
+        launched = shift.launch(self.api, self.config, self.charter, captain_id, pending["id"])
+        self.assertEqual(launched["item_id"], pending["id"])
         self.api(f"/v1/items/{pending['id']}/captain-actions",
                  body={"captain_id": captain_id, "action": "coordinated", "reason": "Waiting for native confirmation"})
         current = self.api(path)
@@ -441,6 +443,10 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(after["step_seconds"], shift.WAKE_STEPS_SECONDS[0])
         self.assertTrue({"writer confirmation pending", "new owner questions", "new flags"}
                         .issubset(after["reason"].split(", ")), after)
+        still_waiting = writer_api("/v1/writer")
+        self.assertEqual(still_waiting["version"], waiting["version"])
+        self.assertEqual(still_waiting["state"]["status"], "waiting_for_input")
+        self.assertIsNone(still_waiting["last_reply"])
 
     def test_activity_does_not_hide_first_signals_before_a_recorded_wake(self):
         captain = shift.start(self.api, self.charter, "first-wake", config=self.config)["captain"]
