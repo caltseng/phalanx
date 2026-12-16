@@ -63,8 +63,7 @@ identity ignores.
 
 - A build with `const AdditiveLedger = true` serves a ledger whose newer versions are all
   recorded additive and refuses unknown, undeclared, gapped or drifted ones; `version`
-  reports them as `additive_ahead`. Earlier builds, including `5df2936`, refuse any newer
-  version.
+  reports them as `additive_ahead`.
 - The [deploy pipeline](../../../docs/deployment.md#automatic-cloud-run-deployment) plans a
   deploy when the serving commit is tolerant and the candidate only appends declared
   additive migrations. The candidate cannot start or pass `/health` until the database
@@ -74,21 +73,6 @@ identity ignores.
 - Migrate first, then deploy, with the reviewed admin binary of the pinned candidate,
   as the admin owner, with `PHALANX_POSTGRES_RUNTIME_ROLE` set (see
   [roles and grants](#roles-and-grants)). Retry if it reports the schema in use.
-
-**First rollout of 006-008.** The starting revision, `5df2936`, refuses a newer
-ledger, so this rollout requires a tolerant build before migrating:
-
-1. Through the [operator upgrade procedure](../../../docs/deployment.md#standing-authority-for-compatible-upgrades),
-   deploy a serving-line backport: `5df2936` plus only the ledger tolerance
-   (`AdditiveLedger`, the `migrationFiles` list with 001-005 undeclared, and the tolerant
-   `inspect`). Keep its commit on a branch or tag so the pipeline can read it. It needs
-   no migration, and `5df2936` stays its compatible rollback.
-2. Rehearse on a disposable copy: the backport serves the schema-5 copy, `migrate` with
-   the pinned main admin binary succeeds, then both the backport and the candidate serve
-   the migrated copy.
-3. Back up and `migrate` production. The backport keeps serving and is the rollback.
-4. Rerun the pipeline for the `main` head. Later additive migrations follow
-   the same migrate-then-deploy order with the previous main revision as rollback.
 
 ## Roles and grants
 

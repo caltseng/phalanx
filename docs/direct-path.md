@@ -243,9 +243,7 @@ flag. A Captain's core loop is `shift start` once, then on each wake `shift wake
 at shift end; the [Captain prompt](../phalanx/prompts/captain.md) owns when to run the rest.
 `shift wake` reads open work and flags again after the heartbeat and scouting, so newly
 admitted work can be picked up immediately.
-Wake no longer needs compatibility flags because it gets the Captain's status from the
-standard status API. When upgrading, replace saved wake commands with the recurring-wake
-prompt below. `phx shift prompt context` gives the compaction checkpoint rule.
+`phx shift prompt context` gives the compaction checkpoint rule.
 
 ### Intake routing and charter lanes
 

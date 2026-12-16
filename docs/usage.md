@@ -9,7 +9,7 @@ Writer self-review is included. Captain and shared reviewer time is unallocated.
 
 Confirm the registered session was created exclusively for this execution and finished its
 last turn. Collect before or after archiving. Use the native provider account and a live Captain
-authorized for the item's repository. Deploy the server before the new acquisition client.
+authorized for the item's repository.
 
 **Codex Desktop.** Use a local App Server that supports `account/usage/read` with `threadId`.
 
