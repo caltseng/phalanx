@@ -17,7 +17,7 @@ classify (`--reason-category`), link replacements (repeat `--superseded-by`), pi
 `--execution`/`--version`, and retire verified redundant intake with `--repair-retirement`
 (point new dependencies at the replacement).
 
-Register the expected remote without credentials. Enable GitHub's **Automatically delete head branches** setting on each registered repository (`gh api -X PATCH repos/<owner>/<repo> -F delete_branch_on_merge=true`) so merged Phalanx branches, including auto-merged ones, don't accumulate; restore a deleted branch from its PR if needed. Intake targets are `report` for a stored Markdown field report, `ready_for_check_in` for a reviewed PR, and `checked_in` for a verified merge (the default). The writer merges only a current `checked_in` target after the [merge decision gates](writer-operations.md#merge-decision-before-auto-merge) pass. Reuse `--key` when retrying the same request. The [API reference](api.md#work-items-and-executions) covers the full intake body and steering.
+Register the expected remote without credentials. [Repository onboarding](install.md#onboard-a-repository-in-one-step) verifies GitHub's automatic head-branch deletion setting. Intake targets are `report` for a stored Markdown field report, `ready_for_check_in` for a reviewed PR, and `checked_in` for a verified merge (the default). The writer merges only a current `checked_in` target after the [merge decision gates](writer-operations.md#merge-decision-before-auto-merge) pass. Reuse `--key` when retrying the same request. The [API reference](api.md#work-items-and-executions) covers the full intake body and steering.
 
 ### Deliver a PR that stays a draft
 

@@ -202,6 +202,14 @@ class GitHubClient:
     def repository(self) -> str:
         return self._repository
 
+    def get_delete_branch_on_merge(self) -> bool:
+        operation = "read automatic head-branch deletion"
+        data, _ = self._request(operation, "GET", self._repo_url)
+        enabled = data.get("delete_branch_on_merge") if isinstance(data, dict) else None
+        if not isinstance(enabled, bool):
+            raise GitHubError(operation, "missing or invalid delete_branch_on_merge setting")
+        return enabled
+
     def _request(self, operation, method, url, *, payload=None, expected=200):
         headers = self._headers.copy()
         body = None

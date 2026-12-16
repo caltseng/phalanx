@@ -66,6 +66,6 @@ Numbers are never reused; history is in Git.
 | 123 | Scribe shows each Captain's runtime and short hostname, and uses the open writer's recorded Captain binding for item attribution | Captain; owner requested multi-Captain visibility |
 | 124 | Publish [attributed usage](usage.md#completed-work-with-one-writer) for completed work with one exclusive writer session | Captain; Caleb requested per-session usage |
 | 125 | Design for forward progress; see [AGENTS.md](../AGENTS.md#design-priorities) | Caleb |
-| 126 | Registered repositories enable GitHub's automatic head-branch deletion so merged PR branches are removed; see [work items](work-items.md#file-and-inspect-work) | Captain; Caleb asked to resolve stale merged branches |
+| 126 | [Repository onboarding](install.md#onboard-a-repository-in-one-step) verifies GitHub.com's automatic head-branch deletion and reports how a repository admin can enable it if disabled. Registration alone does not check or change the setting. | Captain; Caleb asked to resolve stale merged branches |
 | 127 | Blocking owner questions go to [child sessions](../phalanx/prompts/captain.md#owner-decisions); the Captain keeps coordinating | Owner |
 | 128 | Writers select their [independent reviewer](../phalanx/prompts/worker.md#merge-decision-publication-and-delivery); this never replaces GitHub-required review | Captain; recurring reviewer-routing blocker |
