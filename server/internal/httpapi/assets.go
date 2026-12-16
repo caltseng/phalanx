@@ -1,14 +1,18 @@
 package httpapi
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 )
 
 const scribeCSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
@@ -96,6 +100,18 @@ func (h *Handler) serveNamedAsset(w http.ResponseWriter, r *http.Request, name s
 		writeJSON(w, 404, map[string]any{"detail": "Not Found"})
 		return
 	}
+	content, modified := io.ReadSeeker(file), info.ModTime()
+	etag := fmt.Sprintf(`"%x-%x"`, modified.UnixNano(), info.Size())
+	// Cached pre-split shells still load the unqualified URL without the module tags.
+	if name == "operator-board.js" && r.URL.Query().Get("split") != "1" {
+		bundle, err := scribeBoardBundle(root, file)
+		if err != nil {
+			h.failure(w, err)
+			return
+		}
+		content, modified = bytes.NewReader(bundle), time.Time{}
+		etag = fmt.Sprintf(`"%x"`, sha256.Sum256(bundle))
+	}
 	contentType := assetTypes[strings.ToLower(filepath.Ext(name))]
 	if contentType == "" {
 		contentType = mime.TypeByExtension(filepath.Ext(name))
@@ -104,9 +120,32 @@ func (h *Handler) serveNamedAsset(w http.ResponseWriter, r *http.Request, name s
 		contentType = "text/plain; charset=utf-8"
 	}
 	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("ETag", fmt.Sprintf(`"%x-%x"`, info.ModTime().UnixNano(), info.Size()))
+	w.Header().Set("ETag", etag)
 	w.Header().Set("Content-Security-Policy", csp)
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	http.ServeContent(w, r, name, info.ModTime(), file)
+	http.ServeContent(w, r, name, modified, content)
+}
+
+func scribeBoardBundle(root *os.Root, board io.Reader) ([]byte, error) {
+	var bundle bytes.Buffer
+	for _, name := range []string{"operator-format.js", "operator-rows.js", "operator-detail.js"} {
+		info, err := root.Lstat(name)
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("invalid Scribe bundle asset: %s", name)
+		}
+		content, err := root.ReadFile(name)
+		if err != nil {
+			return nil, err
+		}
+		bundle.Write(content)
+		bundle.WriteByte('\n')
+	}
+	if _, err := bundle.ReadFrom(board); err != nil {
+		return nil, err
+	}
+	return bundle.Bytes(), nil
 }

@@ -470,6 +470,29 @@ class OperatorWebTest(ServerFixture, unittest.TestCase):
         self.assertEqual(self.get("/v1/owner/status", OWNER), (200, {"role": "owner"}))
         self.assertEqual(self.get("/v1/operator/executions")[0], 401)
 
+    @unittest.skipUnless(shutil.which("node"), "Node.js runs the cached-shell script sequence")
+    def test_cached_shell_bootstraps_without_split_script_tags(self):
+        directory = self.enterContext(TemporaryDirectory())
+        self.start_server(Path(directory) / "operator.sqlite3")
+        # A cached pre-split shell loads only these two scripts before the board API is used.
+        assets = {}
+        for name in ("operator-helpers.js", "operator-board.js"):
+            url = f"{self.url}/operator/assets/{name}"
+            with urlopen(url, timeout=REQUEST_TIMEOUT) as response:
+                assets[url] = response.read().decode("utf-8")
+        script = """
+const fs = require('node:fs'), vm = require('node:vm');
+globalThis.window = globalThis;
+globalThis.document = {};
+for (const [src, code] of Object.entries(JSON.parse(fs.readFileSync(0, 'utf8')))) {
+  document.currentScript = { src };
+  vm.runInThisContext(code, { filename: src });
+}
+require('node:assert/strict').equal(typeof window.PhalanxOperatorBoard.mount, 'function');
+"""
+        subprocess.run(["node", "-e", script], input=json.dumps(assets), text=True, check=True,
+                       timeout=REQUEST_TIMEOUT)
+
     def test_shared_brand_asset_is_served_and_readme_uses_static_lockup(self):
         directory = self.enterContext(TemporaryDirectory())
         self.start_server(Path(directory) / "brand.sqlite3")

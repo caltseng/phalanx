@@ -128,7 +128,7 @@ func TestOperatorConditionalPoll(t *testing.T) {
 	}
 }
 
-var scribeAssetReference = regexp.MustCompile(`(?:src|href)="(/operator/assets/[^"#]+)`)
+var scribeAssetReference = regexp.MustCompile(`(?:src|href)="(/operator/assets/[^"#?]+)(\?[^"#]*)?`)
 
 func TestScribeLoadsPackagedShellAndReferencedAssets(t *testing.T) {
 	directory, err := filepath.Abs(filepath.Join("..", "..", "..", "server", "assets"))
@@ -152,10 +152,10 @@ func TestScribeLoadsPackagedShellAndReferencedAssets(t *testing.T) {
 			t.Fatal("shell does not reference any assets")
 		}
 		for _, asset := range assets {
-			route := string(asset[1])
+			route := string(asset[1]) + string(asset[2])
 			response := httptest.NewRecorder()
 			handler.ServeHTTP(response, httptest.NewRequest("GET", route, nil))
-			expected, err := os.ReadFile(filepath.Join(directory, strings.TrimPrefix(route, "/operator/assets/")))
+			expected, err := os.ReadFile(filepath.Join(directory, strings.TrimPrefix(string(asset[1]), "/operator/assets/")))
 			if err != nil {
 				t.Fatal(err)
 			}

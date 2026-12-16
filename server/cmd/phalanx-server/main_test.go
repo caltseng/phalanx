@@ -10,14 +10,19 @@ import (
 	"github.com/caltseng/phalanx/server/internal/httpapi"
 )
 
-func TestConfigurationPreservesExplicitSettingsAndRefusesUnsafeStartup(t *testing.T) {
+func scribeAssetFixtures(t *testing.T) string {
+	t.Helper()
 	assets := t.TempDir()
-	for _, name := range []string{"operator-board.html", "operator-board.js", "operator-board.css",
-		"operator-helpers.js", "operator-http.js", "operator-markdown.js", "operator-shell.js", "phalanx-brand.svg"} {
+	for _, name := range requiredScribeAssets {
 		if err := os.WriteFile(filepath.Join(assets, name), []byte("fixture"), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
+	return assets
+}
+
+func TestConfigurationPreservesExplicitSettingsAndRefusesUnsafeStartup(t *testing.T) {
+	assets := scribeAssetFixtures(t)
 	env := map[string]string{"PHALANX_DB": filepath.Join(t.TempDir(), "current.sqlite3"),
 		"PHALANX_OWNER_TOKEN": strings.Repeat("o", 32), "PHALANX_RUNNER_TOKEN": strings.Repeat("r", 32),
 		"PHALANX_HOME": t.TempDir(), "PHALANX_LOCAL_BOARD": "1"}

@@ -1,0 +1,262 @@
+(() => {
+  "use strict";
+
+  const { h, safeUrl } = window.PhalanxOperatorHelpers;
+  const { label, short, firstLine, epoch, stamp, ago, closedTiming, sessionTarget, sessionNode,
+    prNumber, outcomeKey, shortfall, tone, runtimeIcon, glyph, flagGlyph, captainEnvironment,
+    captainHelmet, machineMarker } = window.PhalanxOperatorFormat;
+
+  // Flags keyed by execution so rows can carry them as chips.
+  function flagIndex(flags) {
+    const index = new Map();
+    for (const flag of flags) {
+      const key = flag.executionId || flag.itemId;
+      if (!key) continue;
+      if (!index.has(key)) index.set(key, []);
+      index.get(key).push(flag);
+    }
+    return index;
+  }
+
+  function flagsFor(index, item) {
+    return [...(index.get(item.id) || []), ...(item.itemId ? index.get(item.itemId) || [] : [])];
+  }
+
+  function rowReason(item, flags) {
+    return firstLine(item.waitReason) ||
+      firstLine(item.nextAction) || firstLine(item.writer?.progressNote) || firstLine(flags[0]?.reason) ||
+      firstLine(item.resumeTrigger) || label(item.status);
+  }
+
+  function writerCell(item) {
+    const writer = item.writer;
+    if (!writer) return h("span", { class: "writer faint", text: "no writer" });
+    const target = sessionTarget(writer);
+    const text = (writer.state === "launching" ? "unconfirmed" :
+      writer.state === "ended" ? "session" : label(writer.state)) +
+      (target.url ? "" : " · " + target.reason);
+    const attrs = { class: "writer w-" + (writer.state || "unknown"),
+      title: "Writer " + label(writer.state) + " · " + (writer.runtime || "runtime unknown") +
+        (writer.captainId ? " · Captain " + short(writer.captainId) : "") };
+    return sessionNode(writer, { ...attrs, "aria-label": "Writer session for " + item.title,
+      "data-focus": "writer:" + item.id }, text);
+  }
+
+  function prCell(item, recordReport) {
+    const url = safeUrl(item.primaryPrUrl || (item.output?.kind === "pr" ? item.output.url : null));
+    const cancelled = outcomeKey(item) === "cancelled";
+    if (url && !cancelled) return h("a", { class: "pr", href: url, text: prNumber(url), "data-focus": "pr:" + item.id });
+    if (item.output?.kind === "report") {
+      const text = cancelled ? "why" : "report";
+      if (recordReport) {
+        const button = h("button", { type: "button", class: "link pr", text,
+          "aria-label": cancelled ? "Cancellation report for " + item.title : null,
+          "data-report": item.id, "data-focus": "report:" + item.id });
+        recordReport(button, item.output);
+        return button;
+      }
+      const report = safeUrl(item.output.url);
+      if (report) return h("a", { class: "pr", href: report, text,
+        "aria-label": cancelled ? "Cancellation report for " + item.title : null, "data-focus": "report:" + item.id });
+    }
+    return h("span", { class: "pr faint", text: "—" });
+  }
+
+  function chips(flags) {
+    return flags.map(flag => h("span", { class: "chip " +
+      (flag.kind === "deployed" ? "c-good" : flag.notifyOwner ? "c-attn" :
+        flag.kind === "queue_backlogged" ? "c-info" : "c-warn"),
+      title: flag.reason + " · " + flag.recovery }, flagGlyph(flag.notifyOwner, flag.kind === "queue_backlogged"), " ",
+      h("span", { text: label(flag.kind) })));
+  }
+
+  function captainReference(id, captains) {
+    const captain = captains.find(row => row.id === id);
+    const word = captain?.live ? "live" : captain?.stale ? "stale" : captain?.state === "ended" ? "ended" : "status unavailable";
+    return h("span", { class: "captain-ref" + (word === "ended" ? " captain-ended" : "") },
+      captainHelmet(id, captain),
+      sessionNode(captain, { "aria-label": "Open Captain " + short(id) },
+        " Captain " + short(id) + " · " + word),
+      !sessionTarget(captain).url && h("span", { class: "faint", text: " · session unavailable" }));
+  }
+
+  function itemCaptain(item, captains, detailed = false) {
+    const id = item.writer?.state === "ended" && !item.outcome ? null : item.writer?.captainId;
+    if (!id) return h("span", { class: "item-captain sr-only", title: "Captain unassigned",
+      text: "Captain unassigned" });
+    if (detailed) return captainReference(id, captains);
+    const captain = captains.find(row => row.id === id);
+    return h("span", { class: "item-captain", title: id },
+      captainHelmet(id, captain, "item-captain:" + item.id),
+      runtimeIcon(captain?.runtime || item.writer?.runtime));
+  }
+
+  function itemRow(item, kind, flags, now, { expanded, changedAt, captains, recordReport }) {
+    const closed = kind === "closed";
+    const cancelled = closed && outcomeKey(item) === "cancelled";
+    const itemTone = tone(item);
+    const title = h("button", { type: "button", class: "title", "data-item": item.id, "data-focus": "item:" + item.id,
+      "aria-expanded": String(expanded), "aria-controls": "detail-" + item.id, title: item.title, text: item.title });
+    const stateText = closed ? label(outcomeKey(item)) : label(item.status);
+    const wanted = closed ? shortfall(item) : "";
+    const cells = closed ? [
+      h("span", { class: "stage", text: stateText }),
+      h("span", { class: "age" }, h("span", { class: "closed-prefix", text: "closed " }),
+        ago(item.closedAt, now, { "aria-label": "Closed" })),
+      prCell(item, recordReport),
+      closedTiming(item),
+      h("span", { class: "reason faint", title: wanted || null, text: wanted })
+    ] : [
+      h("span", { class: "stage", title: "Stage " + label(item.stage) + " · " + label(item.status),
+        text: label(item.stage) + (item.publicationMode === "draft" ? " · draft only" : "") }),
+      h("span", { class: "age" }, item.activeStartedAt ? "active " : "queued ",
+        ago(item.activeStartedAt || item.createdAt, now,
+          { "aria-label": item.activeStartedAt ? "Active since" : "Queued since" })),
+      prCell(item, recordReport),
+      writerCell(item),
+      h("span", { class: "reason", title: rowReason(item, flags), text: rowReason(item, flags) })
+    ];
+    const line = h("div", { class: "line" },
+      glyph(itemTone, stateText),
+      h("span", { class: "name" }, itemCaptain(item, captains), title, chips(flags)),
+      h("span", { class: "repo", title: item.repo, text: item.repo }),
+      cells);
+    const row = h("li", { class: "row t-" + itemTone + (cancelled ? " cancelled" : "") + (expanded ? " open" : "") +
+      (changedAt != null ? " changed" : ""), "data-id": item.id }, line);
+    if (cancelled && item.cancellation) {
+      const { reason, superseded_by: replacements, reason_category: category } = item.cancellation;
+      const links = (replacements || []).flatMap(({ item_id: id, title }, i) => [
+        i ? ", " : "", h("a", { href: "/operator/items/" + encodeURIComponent(id),
+          "data-focus": "replacement:" + item.id + ":" + id, text: title || id })
+      ]);
+      row.append(h("p", { class: "cancel-reason", title: reason },
+        links.length ? h("span", {}, category === "duplicate" ? "Duplicate of " : "Superseded by ", links) : null,
+        links.length && reason ? " \u00b7 " : "", firstLine(reason)));
+    }
+    // A rebuilt row resumes its change highlight instead of restarting it.
+    if (changedAt != null) row.style.setProperty("--since", changedAt - now + "ms");
+    return row;
+  }
+
+  function closedRows(rows, expandedCancellations, renderRow) {
+    const reason = item => outcomeKey(item) === "cancelled" && item.cancellation?.reason_category === "superseded"
+      ? item.cancellation.group_reason || item.cancellation.reason : null;
+    const rendered = [];
+    for (let start = 0; start < rows.length;) {
+      const why = reason(rows[start]);
+      let end = start + 1;
+      while (why && end < rows.length && reason(rows[end]) === why) end++;
+      if (end === start + 1) {
+        rendered.push(renderRow(rows[start]));
+      } else {
+        const id = rows[start].id;
+        const group = rows.slice(start, end);
+        const details = h("details", { class: "cancel-group", "data-group": id },
+          h("summary", { title: why, "data-focus": "cancels:" + id },
+            group.length + " superseded items \u00b7 " + firstLine(why)),
+          list(group.map(renderRow), "", "items closed"));
+        details.open = expandedCancellations.has(id);
+        rendered.push(h("li", { class: "cancel-group-row" }, details));
+      }
+      start = end;
+    }
+    return rendered;
+  }
+
+  function pager(kind, target, name) {
+    const nav = h("nav", { class: "pager", "aria-label": name + " pages" });
+    if (target.cursors[0] !== null) {
+      const first = h("button", { type: "button", class: "ghost", text: "First page",
+        "data-focus": "first:" + kind, "data-page": kind, "data-direction": "first" });
+      nav.append(first);
+    }
+    if (target.cursors.length > 1) {
+      const newer = h("button", { type: "button", class: "ghost", "data-focus": "newer:" + kind,
+        "aria-label": "Previous " + name + " page", text: "‹ Newer",
+        "data-page": kind, "data-direction": "newer" });
+      nav.append(newer);
+    }
+    if (target.cursors.length > 1 || target.next) nav.append(h("span", { class: "faint", text: "page " + target.cursors.length }));
+    if (target.next) {
+      const older = h("button", { type: "button", class: "ghost", "data-focus": "older:" + kind,
+        "aria-label": "Next " + name + " page", text: "More ›",
+        "data-page": kind, "data-direction": "older" });
+      nav.append(older);
+    }
+    return nav.childElementCount ? nav : null;
+  }
+
+  function section(id, title, count, toneName, content, extra) {
+    const heading = h("h2", { id: "h-" + id },
+      h("span", { text: title }), h("span", { class: "count" + (toneName ? " t-" + toneName : ""), text: String(count) }), extra);
+    return h("section", { class: "sec sec-" + id, "aria-labelledby": "h-" + id }, heading, content);
+  }
+
+  function list(rows, empty, columns) {
+    if (!rows.length) return h("p", { class: "empty", text: empty });
+    return h("ul", { class: "rows " + columns }, rows);
+  }
+
+  function flagGroups(flags, titles, now, expandedGroups, captains) {
+    const groups = new Map();
+    for (const flag of flags) {
+      if (!groups.has(flag.kind)) groups.set(flag.kind, []);
+      groups.get(flag.kind).push(flag);
+    }
+    const ordered = [...groups.entries()].sort((a, b) =>
+      Number(b[1].some(flag => flag.notifyOwner)) - Number(a[1].some(flag => flag.notifyOwner)) ||
+      Number(a[0] === "queue_backlogged") - Number(b[0] === "queue_backlogged") || b[1].length - a[1].length);
+    return ordered.map(([kind, members]) => {
+      const notify = members.some(flag => flag.notifyOwner);
+      const informational = kind === "queue_backlogged" && !notify;
+      const oldest = Math.min(...members.map(flag => epoch(flag.firstSeen) ?? now));
+      const group = h("details", { class: "fgroup t-" + (notify ? "attn" : informational ? "info" : kind === "deployed" ? "ok" : "wait"), "data-kind": kind });
+      if (expandedGroups.has(kind)) group.open = true;
+      const reasons = [...new Set(members.map(flag => flag.reason))];
+      group.append(h("summary", { class: "line", "data-focus": "flag:" + kind },
+        flagGlyph(notify, informational),
+        h("span", { class: "name" }, h("strong", { text: label(kind) }), h("span", { class: "faint", text: " ×" + members.length })),
+        h("span", { class: "reason", title: reasons.join("\n"), text: reasons.length === 1 ? reasons[0] : reasons.length + " distinct reasons" }),
+        h("span", { class: "age" }, ago(oldest, now, { title: "Oldest first seen " + stamp(oldest) }))));
+      group.append(h("ul", { class: "flist" }, members.map(flag => {
+        const subject = titles.get(flag.executionId) || titles.get(flag.itemId) ||
+          (flag.itemId ? "item " + short(flag.itemId) : flag.captainId ? "Captain " + short(flag.captainId) : "system");
+        return h("li", { class: "line" }, h("span", {}),
+          h("span", { class: "name", title: subject }, flag.captainId ? captainReference(flag.captainId, captains) :
+            flag.executionId || flag.itemId ? h("a", {
+              href: "/operator/" + (flag.executionId ? "executions/" + encodeURIComponent(flag.executionId) :
+                "items/" + encodeURIComponent(flag.itemId)), text: subject
+            }) : subject),
+          h("span", { class: "reason", title: flag.reason + "\nRecovery: " + flag.recovery,
+            text: flag.reason + " → " + flag.recovery }),
+          ago(flag.firstSeen, now, { class: "age" }));
+      })));
+      return group;
+    });
+  }
+
+  function captainRow(captain, titles, now) {
+    const health = captain.live ? "run" : captain.stale ? "attn" : "muted";
+    const word = captain.live ? "live" : captain.stale ? "stale" : label(captain.state);
+    const focus = (captain.focus || []).map(id => titles.get(id) || short(id));
+    return h("li", { class: "row t-" + health + (captain.state === "ended" ? " captain-ended" : "") }, h("div", { class: "line" },
+      captainHelmet(captain.id, captain, "captain-helmet:" + captain.id),
+      h("span", { class: "name captain-name" },
+        h("span", { class: "captain-environment", title: captainEnvironment(captain) },
+          runtimeIcon(captain.runtime), machineMarker(captain.machineName)),
+        sessionNode(captain, { "aria-label": "Open Captain " + short(captain.id),
+          "data-focus": "captain:" + captain.id }, h("strong", { text: "Captain " + short(captain.id) })),
+        h("span", { class: "faint", text: word })),
+      h("span", { class: "stat" }, h("span", { class: captain.live ? "beat" : "", "aria-hidden": "true", text: "♥" }),
+        " heartbeat ", ago(captain.heartbeatAt, now)),
+      h("span", { class: "stat", text: "wakes " + (captain.wakeCount ?? 0) }),
+      Number.isSafeInteger(captain.compactionCount) && captain.compactionCount >= 0
+        ? h("span", { class: "stat", text: "compactions " + captain.compactionCount }) : h("span", {}),
+      h("span", { class: "reason", title: [focus.join(", "), captain.handoffNote].filter(Boolean).join("\n"),
+        text: captain.handoffNote ? "handoff: " + firstLine(captain.handoffNote)
+          : focus.length ? "focus: " + focus.join(", ") : "no focus" })));
+  }
+
+  window.PhalanxOperatorRows = { flagIndex, flagsFor, prCell, chips, captainReference,
+    itemCaptain, itemRow, closedRows, pager, section, list, flagGroups, captainRow };
+})();
