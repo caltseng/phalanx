@@ -49,7 +49,8 @@ Run `$work` from the worktree; never print, copy or commit its scoped Git-direct
 
 Checks environment (interpreter or command prefix): $checks_environment
 
-Append check arguments to that prefix, not Phalanx. Don't install packages or borrow environments.
+Append repository check arguments to that environment, not the Phalanx command.
+Don't install packages or borrow another checkout's environment.
 If missing or stale, run usable checks and rely on CI. Captain wake refreshes managed npm from base;
 report other tooling blockers to the Captain. See `docs/registry-fallback.md`. Reuse conclusive focused passes
 unless inputs, scope, environment or repository rules require reruns.
@@ -114,9 +115,9 @@ including CODEOWNERS. Never substitute agent reviews for GitHub approvals or fab
 Require successful `$work pre-merge --pr <URL> --head <SHA>` immediately before merging; add
 `--auto` before enabling protected auto-merge (only when rules and all other gates allow).
 Disable auto-merge during holds or rework.
-Governed PRs require the SHA-bound [direct REST merge](../../docs/writer-operations.md#merge-decision-before-auto-merge),
-no armed auto-merge or queue entry, and verified non-bypass credentials. Hold and escalate if
-these are unverified or a merge queue is required. Never use `gh pr merge` on governed PRs.
+Governed PRs require no auto-merge or queue entry, verified non-bypass credentials, and a
+SHA-bound direct merge: `gh api --method PUT 'repos/<owner>/<repo>/pulls/<number>/merge' -f 'sha=<SHA>' -f 'merge_method=<method>'`.
+Hold and escalate if unverified or a queue is required. Never use `gh pr merge` on governed PRs.
 Guard the exact head where supported; never bypass protections as admin.
 Reconcile uncertain merges first; record verified target merges.
 

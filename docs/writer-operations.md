@@ -104,13 +104,10 @@ the GitHub observation interface; trusted reconciler checks use
 ### Merge decision before auto-merge
 
 Follow [Merge decision](../phalanx/prompts/worker.md#merge-decision-publication-and-delivery).
-For a governed PR, after a successful preflight and verification that the credential cannot
-bypass any applicable protection, make a direct, SHA-bound request. It fails instead of
-enqueueing. Substitute the verified PR, exact full head SHA and repository-approved merge method:
-
-```
-gh api --method PUT 'repos/<owner>/<repo>/pulls/<number>/merge' -f 'sha=<SHA>' -f 'merge_method=<method>'
-```
+For a governed PR, use the direct request shown in the kickoff after a successful preflight
+and verification that the credential cannot bypass any applicable protection. The request
+fails instead of enqueueing. Substitute the verified PR, exact full head SHA and an allowed
+merge method.
 
 The reconciler records verified merges, including merges made or directed by the owner.
 It raises `independent_review_gate_violation` for the Captain if required approval cannot

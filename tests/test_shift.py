@@ -215,7 +215,9 @@ class ShiftPromptTest(unittest.TestCase):
                             "Require successful `phx work pre-merge --pr <URL> --head <SHA>`",
                             "Disable auto-merge and separately remove any merge-queue entry",
                             "verified non-bypass credentials",
-                            "Hold and escalate if these are unverified or a merge queue is required",
+                            "gh api --method PUT 'repos/<owner>/<repo>/pulls/<number>/merge' "
+                            "-f 'sha=<SHA>' -f 'merge_method=<method>'",
+                            "Hold and escalate if unverified or a queue is required",
                             "Never use `gh pr merge` on governed PRs",
                             "Never substitute agent reviews for GitHub approvals or fabricate approvals",
                             "green CI and GitHub-required reviews including CODEOWNERS",
