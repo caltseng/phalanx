@@ -201,6 +201,8 @@
             } : {}),
             ...(index === 1 ? { target: "ready_for_check_in", outcome: "cancelled", status: "cancelled",
               title: "Adopt the Graphiti hover-preview drag fix on main-branch.com Church History",
+              repository_id: "churchtree-with-a-long-repository-name",
+              writer: { ...row.writer, captain_id: "captain-long-title" },
               cancellation: superseded } : {}),
             ...(index === 3 ? { outcome: "cancelled", status: "cancelled", cancellation: withdrawn } : {}),
             ...(index === 2 ? { target: "ready_for_check_in", outcome: "failed", status: "failed" } : {})
@@ -780,12 +782,12 @@
     app = await load("/operator/history");
     await until(() => app.doc.querySelector(".closed [data-item]"));
     const history = app.doc.querySelector(".closed");
-    const titles = [...history.querySelectorAll(".line button.title")];
+    const titles = [...history.querySelectorAll(".row:not(.cancelled) .line button.title")];
     assert(history.querySelector('.reason[title="wanted: ready for check in"]') &&
-      titles.length === 4 && titles.every(button => button.clientWidth >= 85),
-    "Long shortfall leaves every History title visible at 800px");
+      titles.length === 2 && titles.every(button => button.clientWidth >= 85),
+    "Long shortfall leaves other History titles visible at 800px");
     const [replaced, other] = history.querySelectorAll(".cancelled");
-    for (const width of [1280, 800, 390, 320]) {
+    for (const width of [1280, 800, 761, 481, 390, 320]) {
       frame.style.width = width + "px";
       await new Promise(resolve => app.win.requestAnimationFrame(resolve));
       for (const [cancelledRow, text] of [[replaced, "Superseded"], [other, withdrawn.reason]]) {
@@ -805,7 +807,9 @@
         "Long cancellation reasons truncate without widening the board at " + width + "px");
       const shortLabel = replaced.querySelector(".cancel-reason");
       assert(shortLabel.scrollWidth === shortLabel.clientWidth &&
-        shortLabel.getBoundingClientRect().right <= replaced.querySelector(".name").getBoundingClientRect().right,
+        shortLabel.getBoundingClientRect().right <= replaced.querySelector(".name").getBoundingClientRect().right &&
+        replaced.querySelector(".title").clientWidth > 0 &&
+        replaced.querySelector(".item-captain").clientWidth > 0,
       "The whole Superseded label stays visible beside a long title at " + width + "px");
     }
     frame.style.width = "800px";

@@ -302,6 +302,7 @@ body { margin: 0; }
   }
   .closed > .row > .detail { grid-column: 1 / -1; }
   .closed .name > .title:not(:only-child) { min-width: 4.5rem; }
+  .closed .name:has(> .superseded) > .title { min-width: 0; }
   .closed .name > .chip { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 }
 @media (760px < width <= 960px) {
@@ -508,6 +509,11 @@ body { margin: 0; }
   .tool-button::after { max-width: 11rem; }
   .actions > .new-item::after, .actions > [data-action="search"]::after,
   .actions > [data-action="filters"]::after { right: auto; left: 0; }
+}
+
+@media (width <= 480px) {
+  .closed .cancelled .line > .repo { order: 2; }
+  .closed .cancelled .line > .stage::before { content: "\00b7"; }
 }
 
 /* Sign-in card and report dialog. */
