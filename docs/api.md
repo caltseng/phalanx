@@ -189,19 +189,15 @@ The registration must be ended with its heartbeat unchanged
 (`expected_heartbeat_at`), and it must own no open writers or launch intents, or the
 request returns 409. The observation must be at most five minutes old. A bare-UUID
 legacy reference needs a positive `archived` or `deleted` lookup naming that UUID and its
-runtime, and `not_found` is refused. Attestations must preserve the recorded ID's exact
-spelling. Never guess a runtime or rewrite the registration.
+runtime, and `not_found` is refused. Never guess a runtime or rewrite the registration.
 Repeating the request returns the original immutable receipt.
 
 ### Session archival records
 
-The API records archival evidence; runtime tools perform archival. It refuses an
-`archived` record while the writer, its Captain handoff or creator cleanup is unfinished.
-Reported aliases also protect a Captain from archival: any direct claimant can block it,
-even when the alias is too ambiguous to suppress an unregistered-session flag. Native
-UUIDs match regardless of letter case; opaque identifiers remain case-sensitive.
-An `archived` record is immutable. A refusal can be replaced only by a verified `archived`
-confirmation. See [creator-owned cleanup](direct-path.md#creator-owned-session-cleanup).
+Runtime tools archive; the API records verified evidence. Unfinished writers, Captain
+handoffs and creator cleanup block archival, including direct Captain alias matches.
+Verified `archived` records are immutable and can replace refusals.
+See [creator-owned cleanup](direct-path.md#creator-owned-session-cleanup).
 
 ## Operator board data
 
