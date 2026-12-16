@@ -19,19 +19,12 @@ type Rerun struct {
 }
 
 func (v *validator) prerequisites(value any, loc []any) []Prerequisite {
-	values, ok := value.([]any)
-	if !ok {
-		v.issue("Input should be a valid list", loc)
-		return nil
-	}
-	start := len(v.issues)
 	result := []Prerequisite{}
-	for index, entry := range values {
-		at := location(loc, index)
+	if !v.list(value, loc, 100, func(entry any, at []any) {
 		body, ok := object(entry)
 		if !ok {
 			v.issues = append(v.issues, modelIssue(at)...)
-			continue
+			return
 		}
 		link := Prerequisite{Milestone: "checked_in"}
 		if value, ok := v.required(body, "upstream_id", at); ok {
@@ -42,9 +35,8 @@ func (v *validator) prerequisites(value any, loc []any) []Prerequisite {
 		}
 		v.extras(ObjectKeys(entry), []string{"upstream_id", "milestone"}, at)
 		result = append(result, link)
-	}
-	if len(v.issues) == start && len(values) > 100 {
-		v.tooLong(loc, 100, len(values))
+	}) {
+		return nil
 	}
 	return result
 }

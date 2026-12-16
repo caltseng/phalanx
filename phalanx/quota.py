@@ -51,8 +51,9 @@ def _number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
-def _count(value):
-    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+def _count(value, maximum=None):
+    return value if (isinstance(value, int) and not isinstance(value, bool) and value >= 0
+                     and (maximum is None or value <= maximum)) else None
 
 
 def _field(body, *names):

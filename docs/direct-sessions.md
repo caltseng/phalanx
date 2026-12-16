@@ -70,12 +70,8 @@ for transitions and final-output guards.
 Stages are `development -> self_review -> publication -> delivery`. The writer commits and
 reviews the exact candidate, pushes the prepared item branch (`phalanx/<sha256 of item ID>`)
 and opens/reuses one PR at the explicit target base. Publication supplies its primary URL;
-a PR merged by an earlier execution cannot be reused. Each created description includes a
-`Model:` line immediately before its final `Spearheaded by [Phalanx](https://github.com/caltseng/phalanx)`
-footer exactly once and last, or the shift config's
-[`pr_footer_url`](direct-path.md#run-a-captain-on-the-direct-path) link when set. The model
-line uses model name(s) reported by the native runtime; Auto and unavailable resolved models
-are disclosed without guessing.
+a PR merged by an earlier execution cannot be reused. Each created description ends with the
+[model line and footer](../SPEC.md#dispatch-flow).
 
 Apply the worker's [merge decision](../phalanx/prompts/worker.md#merge-decision-publication-and-delivery)
 and [stage instructions](../phalanx/prompts/worker.md#stage-results) for current target/mode.

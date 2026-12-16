@@ -161,15 +161,10 @@ func (v *validator) pickup(value any, prefix []any) Pickup {
 		result.MachineName = &name
 	}
 	if input, exists := body["charter_repositories"]; exists {
-		at := location(prefix, "charter_repositories")
-		entries, ok := input.([]any)
-		if !ok {
-			v.issue("Input should be a valid list", at)
-		} else {
-			repositories := make([]string, 0, len(entries))
-			for index, entry := range entries {
-				repositories = append(repositories, v.text(entry, location(at, index), false, 0, 0, identifier))
-			}
+		repositories := []string{}
+		if v.list(input, location(prefix, "charter_repositories"), 0, func(entry any, at []any) {
+			repositories = append(repositories, v.text(entry, at, false, 0, 0, identifier))
+		}) {
 			result.CharterRepositories = &repositories
 		}
 	}
@@ -228,24 +223,14 @@ func (v *validator) nativeSession(value any, at []any) NativeSession {
 		result.Runtime = &text
 	}
 	if value, exists := body["aliases"]; exists && value != nil {
-		list := location(at, "aliases")
-		values, ok := value.([]any)
-		if !ok {
-			v.issue("Input should be a valid list", list)
-		} else {
-			start := len(v.issues)
-			for index, entry := range values {
-				before := len(v.issues)
-				alias := v.text(entry, location(list, index), true, 1, 200, nil)
-				if alias == result.ID && len(v.issues) == before {
-					v.issue("Alias should differ from the session id", location(list, index))
-				}
-				result.Aliases = append(result.Aliases, alias)
+		v.list(value, location(at, "aliases"), 10, func(entry any, at []any) {
+			before := len(v.issues)
+			alias := v.text(entry, at, true, 1, 200, nil)
+			if alias == result.ID && len(v.issues) == before {
+				v.issue("Alias should differ from the session id", at)
 			}
-			if len(v.issues) == start && len(values) > 10 {
-				v.tooLong(list, 10, len(values))
-			}
-		}
+			result.Aliases = append(result.Aliases, alias)
+		})
 	}
 	v.extras(ObjectKeys(value), []string{"id", "name", "writer_nonce", "availability", "runtime", "aliases"}, at)
 	return result
@@ -273,34 +258,14 @@ func ValidateCaptainHeartbeat(value any, keys []string) (CaptainHeartbeat, []Iss
 		result.State = v.choice(value, location(prefix, "state"), []string{"active", "ending", "ended"})
 	}
 	if value, exists := body["focus"]; exists {
-		at := location(prefix, "focus")
-		values, ok := value.([]any)
-		if !ok {
-			v.issue("Input should be a valid list", at)
-		} else {
-			start := len(v.issues)
-			for index, entry := range values {
-				result.Focus = append(result.Focus, v.text(entry, location(at, index), false, 0, 0, identifier))
-			}
-			if len(v.issues) == start && len(values) > 100 {
-				v.tooLong(at, 100, len(values))
-			}
-		}
+		v.list(value, location(prefix, "focus"), 100, func(entry any, at []any) {
+			result.Focus = append(result.Focus, v.text(entry, at, false, 0, 0, identifier))
+		})
 	}
 	if value, exists := body["sessions"]; exists {
-		at := location(prefix, "sessions")
-		values, ok := value.([]any)
-		if !ok {
-			v.issue("Input should be a valid list", at)
-		} else {
-			start := len(v.issues)
-			for index, entry := range values {
-				result.Sessions = append(result.Sessions, v.nativeSession(entry, location(at, index)))
-			}
-			if len(v.issues) == start && len(values) > 500 {
-				v.tooLong(at, 500, len(values))
-			}
-		}
+		v.list(value, location(prefix, "sessions"), 500, func(entry any, at []any) {
+			result.Sessions = append(result.Sessions, v.nativeSession(entry, at))
+		})
 	}
 	result.HandoffNote = v.optionalText(body, "handoff_note", prefix)
 	if value, exists := body["pickup"]; exists && value != nil {

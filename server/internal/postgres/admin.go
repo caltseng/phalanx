@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -27,12 +28,7 @@ const SchemaLockKey int64 = 0x50484c5800000001
 
 const SchemaVersion = 9
 
-// AdditiveLedger marks a build whose runtime keeps serving a ledger extended by
-// newer migrations that are recorded as additive. The deploy planner
-// reads this declaration from the serving commit.
-const AdditiveLedger = true
-
-//go:embed migrations/*.sql
+//go:embed migration-ledger.json migrations/*.sql
 var migrations embed.FS
 
 type migration struct {
@@ -43,35 +39,37 @@ type migration struct {
 	additive bool
 }
 
-// migrationFiles lists every migration in version order. Declare a migration
-// additive only when every earlier build's queries keep working after it: it may
-// add tables, indexes, triggers and nullable or defaulted columns, and must not
-// drop, rename, retype, constrain or rewrite anything an earlier build uses. A
-// declaration is fixed once released.
-var migrationFiles = []struct {
-	name     string
-	additive bool
-}{
-	{"migrations/001_schema26.sql", false},
-	{"migrations/002_query_helpers.sql", false},
-	{"migrations/003_import_receipt.sql", false},
-	{"migrations/004_json_text.sql", false},
-	{"migrations/005_retained_sqlite26.sql", false},
-	{"migrations/006_dispatch_pauses.sql", true},
-	{"migrations/007_dispatch_pause_resume.sql", true},
-	{"migrations/008_provider_quotas.sql", true},
-	{"migrations/009_captain_briefings.sql", true},
-}
-
 func migrationSet() ([]migration, error) {
-	var result []migration
-	for index, file := range migrationFiles {
-		body, err := migrations.ReadFile(file.name)
+	ledger, err := migrations.ReadFile("migration-ledger.json")
+	if err != nil {
+		return nil, fmt.Errorf("read embedded PostgreSQL migration ledger: %w", err)
+	}
+	var files [][]json.RawMessage
+	if err := json.Unmarshal(ledger, &files); err != nil {
+		return nil, fmt.Errorf("decode embedded PostgreSQL migration ledger: %w", err)
+	}
+	entries, err := migrations.ReadDir("migrations")
+	if err != nil {
+		return nil, fmt.Errorf("list embedded PostgreSQL migrations: %w", err)
+	}
+	if len(files) != SchemaVersion || len(files) != len(entries) {
+		return nil, errors.New("embedded PostgreSQL migration ledger does not match the schema version or files")
+	}
+	result := make([]migration, 0, len(files))
+	for index, file := range files {
+		var filename string
+		var additive *bool
+		if len(file) != 2 || json.Unmarshal(file[0], &filename) != nil ||
+			json.Unmarshal(file[1], &additive) != nil || additive == nil || filename != entries[index].Name() {
+			return nil, errors.New("invalid or out-of-order entry in embedded PostgreSQL migration ledger")
+		}
+		name := "migrations/" + filename
+		body, err := migrations.ReadFile(name)
 		if err != nil {
 			return nil, errors.New("cannot read embedded PostgreSQL migration")
 		}
 		sum := sha256.Sum256(body)
-		result = append(result, migration{index + 1, file.name, string(body), hex.EncodeToString(sum[:]), file.additive})
+		result = append(result, migration{index + 1, name, string(body), hex.EncodeToString(sum[:]), *additive})
 	}
 	return result, nil
 }

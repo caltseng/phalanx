@@ -65,6 +65,18 @@ database connections, then releases ownership. Caller disconnect does not cancel
 accepted work. After forced termination or an unknown commit, reconcile receipts
 and current state before retrying; do not restore an old data snapshot.
 
+### HTTP transport compatibility
+
+Go rejects malformed requests before routing, authentication or storage, with
+no durable effects. The response is UTF-8 plain-text HTTP/1.1 400 (501 for
+unsupported transfer encoding), includes `Connection: close`, and closes the
+connection.
+
+Parsed HTTP/1.0 requests default to HTTP/1.1 responses with `Connection: close`.
+A hostless HTTP/1.0 `GET /health` may return HTTP/1.0 200 without an explicit
+`Connection` header and with unchanged health JSON. Only generated Date,
+Server, length and chunking may otherwise differ.
+
 ### Build a package
 
 From a clean reviewed checkout, record `git rev-parse HEAD`, then from `server` with

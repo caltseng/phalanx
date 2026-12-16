@@ -43,7 +43,12 @@ drops, adopts or repairs an existing one.
 whether it is declared additive. Gaps, unknown versions and checksum drift fail
 visibly; `migrate` applies only newer embedded versions in one transaction and
 records released declarations on older rows. Never edit a released migration or
-its declaration: append a new file and its entry in `migrationFiles` (`admin.go`).
+its declaration: append a new SQL file and its entry in [`migration-ledger.json`](migration-ledger.json),
+then increment `SchemaVersion` in `admin.go`. The runtime and deploy planner both
+read the ordered `[filename, additive]` pairs. During the December 2026 transition
+the planner also recognizes two exact schema-9 pre-manifest `admin.go` blobs.
+Other pre-manifest builds need the [operator upgrade procedure](../../../docs/deployment.md#standing-authority-for-compatible-upgrades).
+Remove the bridge once the serving and eligible rollback revisions all carry the manifest.
 A build keeps serving a ledger whose newer versions are all recorded additive and
 refuses undeclared ones; see [additive migrations](#additive-migrations).
 Startup never migrates, so run `migrate` before opening an older database. A
@@ -56,12 +61,12 @@ the current ledger or restore a verified backup into a new database.
 A migration is **additive** when every earlier build's queries keep working after it:
 it adds tables, indexes, triggers, or nullable or defaulted columns, and drops,
 renames, retypes, constrains or rewrites nothing. Its author declares it in
-`migrationFiles`, one entry per line; reviewers check the declaration against the SQL.
-Starting with 006, the released migrations are declared additive in `migrationFiles`.
+`migration-ledger.json`; reviewers check the declaration against the SQL.
+Starting with 006, the released migrations are declared additive in the manifest.
 SQLite's `upgrade` records additive upgrades in `additive_upgrades`, which the schema
 identity ignores.
 
-- A build with `const AdditiveLedger = true` serves a ledger whose newer versions are all
+- Current builds serve a ledger whose newer versions are all
   recorded additive and refuses unknown, undeclared, gapped or drifted ones; `version`
   reports them as `additive_ahead`.
 - The [deploy pipeline](../../../docs/deployment.md#automatic-cloud-run-deployment) plans a

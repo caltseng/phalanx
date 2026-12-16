@@ -134,20 +134,29 @@ func (v *validator) choice(value any, loc []any, choices []string) string {
 	return ""
 }
 
-func (v *validator) texts(value any, loc []any, limit int) []string {
+func (v *validator) list(value any, loc []any, limit int, validate func(any, []any)) bool {
 	values, ok := value.([]any)
 	if !ok {
 		v.issue("Input should be a valid list", loc)
-		return nil
+		return false
 	}
 	start := len(v.issues)
-	result := make([]string, len(values))
 	for i, entry := range values {
-		result[i] = v.text(entry, location(loc, i), true, 1, 16000, nil)
+		validate(entry, location(loc, i))
 	}
 	// Pydantic validates elements before checking the collection bound.
-	if len(v.issues) == start && len(values) > limit {
+	if limit > 0 && len(v.issues) == start && len(values) > limit {
 		v.tooLong(loc, limit, len(values))
+	}
+	return true
+}
+
+func (v *validator) texts(value any, loc []any, limit int) []string {
+	result := []string{}
+	if !v.list(value, loc, limit, func(entry any, at []any) {
+		result = append(result, v.text(entry, at, true, 1, 16000, nil))
+	}) {
+		return nil
 	}
 	return result
 }
@@ -221,32 +230,8 @@ func ValidateIntake(value any, keys []string) (Intake, []Issue) {
 		result.Label = &text
 	}
 	if x, ok := body["dependencies"]; ok {
-		loc := location(prefix, "dependencies")
-		values, ok := x.([]any)
-		if !ok {
-			v.issue("Input should be a valid list", loc)
-		} else {
-			start := len(v.issues)
-			for i, entry := range values {
-				at := location(loc, i)
-				dependency, ok := object(entry)
-				if !ok {
-					v.issues = append(v.issues, modelIssue(at)...)
-					continue
-				}
-				link := Prerequisite{Milestone: "checked_in"}
-				if y, ok := v.required(dependency, "upstream_id", at); ok {
-					link.UpstreamID = v.text(y, location(at, "upstream_id"), false, 0, 0, identifier)
-				}
-				if y, ok := dependency["milestone"]; ok {
-					link.Milestone = v.choice(y, location(at, "milestone"), targets)
-				}
-				v.extras(ObjectKeys(entry), []string{"upstream_id", "milestone"}, at)
-				result.Dependencies = append(result.Dependencies, link)
-			}
-			if len(v.issues) == start && len(values) > 100 {
-				v.tooLong(loc, 100, len(values))
-			}
+		if dependencies := v.prerequisites(x, location(prefix, "dependencies")); dependencies != nil {
+			result.Dependencies = dependencies
 		}
 	}
 	if x, ok := body["publication_mode"]; ok {
