@@ -201,6 +201,9 @@ func (a *App) OperatorTimeline(ctx context.Context, executionID string, request 
 		if err != nil {
 			return err
 		}
+		if current.Titles, err = operatorDependencyTitles(tx, []storage.OperatorRow{execution}); err != nil {
+			return err
+		}
 		item, err := operatorSummary(execution, now, current, cancellations[execution.ID])
 		if err != nil {
 			return err

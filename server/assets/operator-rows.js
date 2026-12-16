@@ -28,6 +28,24 @@
       firstLine(item.resumeTrigger) || label(item.status);
   }
 
+  // Dependency waits name each prerequisite by title, linked to its item page, when the server
+  // reason is exactly the readable sentence built from those prerequisites.
+  function reasonCell(item, flags) {
+    const text = rowReason(item, flags);
+    const dependencies = item.waitDependencies || [];
+    if (!dependencies.length || item.waitReason !==
+      "Waiting for " + dependencies.map(dependency => dependency.title + " " + dependency.phrase).join("; ")) {
+      return h("span", { class: "reason", title: text, text });
+    }
+    const detail = dependencies.map(dependency => dependency.title + " (item " + dependency.itemId + ") · " +
+      label(dependency.milestone || "milestone") + " · " + dependency.reason);
+    return h("span", { class: "reason", title: "Waiting for:\n" + detail.join("\n") }, "Waiting for ",
+      dependencies.flatMap((dependency, i) => [i ? "; " : "",
+        h("a", { class: "dependency", href: "/operator/items/" + encodeURIComponent(dependency.itemId),
+          "data-focus": "dependency:" + item.id + ":" + i, text: dependency.title }),
+        " " + dependency.phrase]));
+  }
+
   function writerCell(item) {
     const writer = item.writer;
     if (!writer) return h("span", { class: "writer faint", text: "no writer" });
@@ -117,7 +135,7 @@
           { "aria-label": item.activeStartedAt ? "Active since" : "Queued since" })),
       prCell(item, recordReport),
       writerCell(item),
-      h("span", { class: "reason", title: rowReason(item, flags), text: rowReason(item, flags) })
+      reasonCell(item, flags)
     ];
     const line = h("div", { class: "line" },
       glyph(itemTone, stateText),

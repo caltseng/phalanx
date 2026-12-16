@@ -338,6 +338,8 @@ body { margin: 0; }
 .sec-recently-closed .worked-time { font-weight: normal; }
 .dur .queue-time { color: var(--muted); }
 .reason { color: var(--muted); }
+/* Prerequisite links read as part of the sentence, even where standalone links grow to 44px. */
+.phalanx-board .reason a.dependency { display: inline; min-width: 0; min-height: 0; }
 .item-captain, .captain-environment { display: inline-grid; align-items: center; gap: .4rem; flex: none; }
 .item-captain { grid-template-columns: var(--helmet-width, 16px) 16px; }
 .captain-environment { grid-template-columns: repeat(2, 16px); }

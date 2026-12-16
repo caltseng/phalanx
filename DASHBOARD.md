@@ -143,7 +143,10 @@ the wanted target. Historical reasons that explicitly identify replacement items
 resolved when displayed without rewriting the cancellation history. Ambiguous
 abbreviations and dependency references are not displayed as replacements. Backlog,
 overdue-dispatch and pickup-blocked warnings come from server flags with their reason
-and recovery; dependencies and pause are not missed launches.
+and recovery; dependencies and pause are not missed launches. Dependency waits read
+`Waiting for <prerequisite title> to merge` (or the required milestone), with each title
+linked to its item page; the reason tooltip and item details keep the item IDs and
+recorded reasons, and an unavailable title falls back to a short item ID.
 
 ### New work item (local board)
 

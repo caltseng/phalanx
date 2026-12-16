@@ -23,6 +23,8 @@ type OperatorResponse struct {
 type operatorContext struct {
 	Pickup   pickupContext
 	Sessions map[sessionKey]string
+	// Titles holds prerequisite titles for the rows being summarized; missing ones fall back.
+	Titles map[string]string
 }
 
 func operatorSnapshot(tx storage.Tx, now time.Time) (operatorContext, error) {
@@ -50,7 +52,8 @@ func automaticISO(value time.Time) string {
 	return value.Format(layout + "-07:00")
 }
 
-func operatorWait(row storage.OperatorRow, state State, now time.Time, current operatorContext) (*Wait, *string, *PickupDecision, error) {
+func operatorWait(row storage.OperatorRow, state State, now time.Time, current operatorContext,
+	dependencies []operatorDependency) (*Wait, *string, *PickupDecision, error) {
 	since := row.WaitSince
 	if state.Wait != nil && (state.Stopping != nil || state.PendingOutput != nil ||
 		state.Status == WaitingForExternal && state.ExternalHold != nil) {
@@ -65,7 +68,11 @@ func operatorWait(row storage.OperatorRow, state State, now time.Time, current o
 		}
 		var wait *Wait
 		if !decision.Eligible {
-			wait = &Wait{*decision.Reason, decision.Trigger}
+			reason := *decision.Reason
+			if decision.Code == "dependency" && len(dependencies) > 0 {
+				reason = dependencyWaitText(dependencies)
+			}
+			wait = &Wait{reason, decision.Trigger}
 		}
 		return wait, since, &decision, nil
 	}
@@ -90,6 +97,9 @@ func operatorWait(row storage.OperatorRow, state State, now time.Time, current o
 		return state.Wait, since, nil, nil
 	}
 	if row.BlockedCount > 0 {
+		if len(dependencies) > 0 {
+			return &Wait{dependencyWaitText(dependencies), "Prerequisite milestone"}, since, nil, nil
+		}
 		noun := "prerequisites"
 		if row.BlockedCount == 1 {
 			noun = "prerequisite"
@@ -175,7 +185,11 @@ func operatorSummary(row storage.OperatorRow, now time.Time, current operatorCon
 	if err != nil {
 		return OperatorSummary{}, err
 	}
-	wait, waitSince, decision, err := operatorWait(row, state, now, current)
+	dependencies, err := operatorDependencies(row.DependencyWait, current.Titles)
+	if err != nil {
+		return OperatorSummary{}, err
+	}
+	wait, waitSince, decision, err := operatorWait(row, state, now, current, dependencies)
 	if err != nil {
 		return OperatorSummary{}, err
 	}
@@ -307,7 +321,8 @@ func operatorSummary(row storage.OperatorRow, now time.Time, current operatorCon
 		ItemCreatedAt: row.ItemCreatedAt, ItemActiveStartedAt: row.ItemActiveStartedAt,
 		StageStartedAt: stageStarted, Stage: row.Stage, Status: row.Status, RevisionRound: row.RevisionRound,
 		LastAdvancedAt: row.LastAdvancedAt, LastProgressAt: row.UpdatedAt, WaitReason: waitReason, Pickup: decision,
-		BlockedPrerequisiteCount: row.BlockedCount, BlockedBy: blockedBy, ResumeTrigger: trigger, NextAction: next,
+		BlockedPrerequisiteCount: row.BlockedCount, BlockedBy: blockedBy, Dependencies: dependencies,
+		ResumeTrigger: trigger, NextAction: next,
 		RetryAtMS: row.RetryAt, StageOwner: row.StageOwner, WaitSince: waitSince, WaitAgeSeconds: waitAge,
 		PrimaryPRURL: state.PrimaryPR, PR: operatorPull(row), DuplicateCount: row.DuplicateCount, ClosedAt: closed,
 		Outcome: outcomeValue, Cancellation: cancelled, Output: output, OutputRevision: revision,

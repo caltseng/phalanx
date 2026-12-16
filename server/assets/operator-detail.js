@@ -197,8 +197,10 @@
     }
     if (data.dependencies?.length) {
       box.append(h("div", { class: "block" }, h("h4", { text: "Prerequisites" }), h("ul", { class: "plain" },
-        data.dependencies.map(dependency => h("li", { text: dependency.title + " · " + label(dependency.milestone) +
-          " · " + (dependency.reason || label(dependency.status)) })))));
+        data.dependencies.map(dependency => h("li", {}, dependency.itemId ? h("a", {
+          href: "/operator/items/" + encodeURIComponent(dependency.itemId), text: dependency.title
+        }) : dependency.title, " · " + label(dependency.milestone) +
+          " · " + (dependency.reason || label(dependency.status)))))));
     }
     const path = stagePath(data.events, item, now);
     if (path) box.append(path);

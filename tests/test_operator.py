@@ -442,7 +442,13 @@ class OperatorTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual(blocked["item"]["blocked_by"], [upstream])
         listed = [row for row in self.page(f"{BOARD}?kind=open&limit=100")["items"] if row["id"] == execution["id"]]
         self.assertEqual([row["blocked_by"] for row in listed], [[upstream]])
-        self.assertIn(f"Waiting on dependency {upstream}", blocked["item"]["wait_reason"])
+        self.assertEqual(blocked["item"]["wait_reason"], "Waiting for Work 1 to store its report")
+        self.assertEqual([row["wait_reason"] for row in listed], ["Waiting for Work 1 to store its report"])
+        self.assertEqual(listed[0]["dependencies"], [{
+            "item_id": upstream, "title": "Work 1", "milestone": "report", "phrase": "to store its report",
+            "reason": "Waiting for prerequisite milestone report",
+        }])
+        self.assertIn(f"Waiting on dependency {upstream}", blocked["item"]["pickup"]["reason"])
         self.assertEqual(blocked["prerequisites"], [{
             "item_id": upstream, "title": "Work 1", "milestone": "report",
             "reason": "Waiting for prerequisite milestone report",
