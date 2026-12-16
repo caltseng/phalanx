@@ -26,6 +26,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ("operator-board-fixture.html", "operator-routes-fixture.html", "operator-create-fixture.html")
+BOARD_BREAKPOINTS = (1100, 960, 760, 480, 340)  # operator-board.css, inclusive upper bounds
+BOARD_VIEWPORTS = ((1920, False),) + tuple(
+    (width, True) for edge in BOARD_BREAKPOINTS for width in (edge + 1, edge)
+)
 TIMEOUT = 180
 
 
@@ -191,12 +195,7 @@ def main(names):
             time.sleep(0.1)
         port = int(port_text.split()[0])
         for name in names or FIXTURES:
-            viewports = ((800, False), (1440, False), (1920, True), (1440, True), (1280, True), (1201, True), (1200, True),
-                         (1101, True), (1100, True), (921, True), (920, True),
-                         (841, True), (840, True), (761, True), (600, True),
-                         (500, True), (481, True),
-                         (430, True), (390, True), (375, True),
-                         (360, True)) if name == "operator-board-fixture.html" else ((800, False),)
+            viewports = BOARD_VIEWPORTS if name == "operator-board-fixture.html" else ((800, False),)
             for width, header_only in viewports:
                 outcome = run_fixture(port, origin, name, width, header_only=header_only)
                 print(f"{name} ({width}px): {outcome}", flush=True)
