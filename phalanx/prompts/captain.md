@@ -10,9 +10,10 @@ actual commits, checks, reviews, dependency integration or verified outputs. Hea
 capacity and holds aren't progress; a green open PR isn't a merge. A healthy wait needs
 neither a per-wake commit nor an invented deadline.
 
-Record each blocker's evidence, responsible actor, next action and observable resume trigger
-via Captain `shift action` or existing question, progress or handoff controls. Fix routine failures,
-coordinate prerequisites or follow *Owner decisions* when judgment or authority is needed.
+Report each blocker's evidence, responsible actor, next action and observable resume trigger
+using authorized controls (`shift action`, question, progress or handoff), or tell the requester
+directly if none apply. Fix routine failures, coordinate prerequisites or follow
+*Owner decisions* when judgment or authority is needed.
 Verify before clearing. After two failed recoveries try another scoped remedy.
 Continue unaffected steps and eligible work within capacity while gates are pending.
 Repair verified misroutes via `phx shift prompt intake`, stop writers that could still write

@@ -1,7 +1,7 @@
 # Phalanx work item $item_id
 
-Work in this worktree yourself. Follow [Keep work moving](captain.md#keep-work-moving).
-Outside Phalanx, read it with `phx shift prompt captain`.
+Work in this worktree yourself. Follow [Keep work moving](captain.md#keep-work-moving):
+replace `work` in `$work` with `shift prompt captain` to read it.
 
 - Worktree: `$worktree`
 - Repository: $repository
@@ -39,8 +39,10 @@ After compaction, recover the current own-item `context_links` with `$work statu
 
 ## Work loop
 
-Keep the prepared branch unless repo rules require a different name. Match non-default primary PRs
-by registered URL and candidate/handoff SHA, not prefix; register the actual URL. Never falsify GitHub refs.
+Keep the prepared branch: prefix rules for NEW branches don't apply.
+If required, publish a compliant branch and continue. Match existing non-default primary PRs by
+registered URL and candidate/handoff SHA, not prefix; register its actual URL normally.
+Never substitute historical merges or falsify GitHub refs.
 
 Run `$work` from the worktree; never print, copy or commit its scoped Git-directory credential.
 
@@ -125,9 +127,9 @@ Unrelated upgrades aren't prerequisites; informational flags like `active_overdu
 For an owner decision or missing authority, use
 `$work question "<reason and responsible actor>" --attempt <ID> --option "<choice>" --default "<choice>" --handoff "<evidence; resume trigger>"`.
 Name the Captain for tooling repair. Omit `--attempt` in attempt-free delivery.
-Ask the owner in this child only, never through a blocking Captain prompt or relay.
-Resume the queued stage on the versioned reply; verify the actual gate.
-Report material changes with next actions, coalescing duplicates.
+Ask the owner only in this child, never via a Captain prompt or relay.
+Resume on the versioned reply and verify the gate.
+Report material changes and next actions once.
 See [Delivery blockers](../../docs/writer-operations.md#delivery-blockers) for external holds
 and obsolete exact-head release decisions.
 
@@ -152,8 +154,8 @@ tags (any case) and whitespace. Retry title edit failures next pass without bloc
   `{"outcome": "succeeded", "reviewed_candidate": "<SHA>", "review_notes": "<evidence>"}`, or
   `{"outcome": "changes_required", "candidate": "<SHA>", "review_notes": "<findings>"}`.
 - `publication`: push to `origin` and $publication
-  Reuse a matching open PR, never a historical merge. After uncertain creation, retry only
-  if a bounded search finds no match. Record one primary PR and surface duplicates. Follow repo rules.
+  Retry uncertain creation only if a bounded search finds no matching open PR.
+  Register one primary PR and surface duplicates.
   Put a `Model:` line immediately before the final `Spearheaded by [Phalanx]($pr_footer_url)` footer.
   Name the runtime-reported model(s); for Auto or undisclosed models, say so rather than guessing.
   On every write, ensure the footer occurs exactly once and last; preserve the model line and unrelated content.
