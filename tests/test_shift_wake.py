@@ -199,9 +199,9 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         api = mock.Mock(wraps=self.api)
 
         def scout_needs_pickup(_api, _captain):
-            return {"imported": self.item()["id"]}, True
+            return {"imported": self.item()["id"]}
 
-        with (mock.patch("phalanx.issue_scout_client.scout_with_queue_effect", side_effect=scout_needs_pickup),
+        with (mock.patch("phalanx.issue_scout_client.scout", side_effect=scout_needs_pickup),
               mock.patch.object(shift_cli, "APIClient", return_value=mock.Mock(call=api)),
               mock.patch.object(shift_cli, "load_charter", return_value=charter)):
             result = self.shift_cli("wake", "--captain", captain)
@@ -209,7 +209,7 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         wake = json.loads(result.stdout)
 
         self.assertEqual(wake["status"]["pickup_candidates"], [wake["issue_scout"]["imported"]])
-        self.assertFalse(wake["status_reuses_scheduling_observation"])
+        self.assertNotIn("status_reuses_scheduling_observation", wake)
         self.assertEqual(wake["launch_deficit"], 1)
         self.assertIn("--fill", wake["required_fill_action"])
         reads = [call.args[0] for call in api.call_args_list
@@ -229,9 +229,9 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         def record_trust_block(_api, _captain):
             shift.heartbeat(self.api, self.charter, captain, config=self.config,
                             repository_blocks=[("repo", "needs trust approval")], include_launch=False)
-            return {"state": "disabled"}, False
+            return {"state": "disabled"}
 
-        with mock.patch("phalanx.issue_scout_client.scout_with_queue_effect", side_effect=record_trust_block):
+        with mock.patch("phalanx.issue_scout_client.scout", side_effect=record_trust_block):
             wake = shift.wake(self.api, self.charter, captain, config=self.config)
         self.assertEqual(wake["launch_deficit"], 0)
         self.assertEqual(wake["status"]["pickup_candidates"], [])
@@ -249,7 +249,7 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         with self.assertRaisesRegex(workspaces.WorkspaceError, "does not match"):
             shift.launch(self.api, self.config, self.charter, captain, item["id"])
 
-    def test_wake_reuses_all_pages_and_uses_the_post_scout_view(self):
+    def test_wake_reads_all_pages_and_uses_the_post_scout_view(self):
         initial = shift.start(self.api, self.charter, "paginated-wake", config=self.config)["captain"]
         captain = initial["id"]
         self.item()
@@ -274,9 +274,8 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         with mock.patch("phalanx.shift.socket.gethostname", return_value="workstation.office.example"):
             wake = shift.wake(api, self.charter, captain, config=self.config)
         self.assertEqual([path for path in routes if path.startswith(listing)],
-                         [listing, listing + "&cursor=next"])
+                         [listing, listing + "&cursor=next"] * 2)
         self.assertEqual(routes.count("/v1/issue-scout"), 1)
-        self.assertTrue(wake["status_reuses_scheduling_observation"])
         self.assertEqual(wake["captain"]["machine_name"], "workstation")
         self.assertIn("pickup candidates", wake["next_wake"]["reason"])
         self.assertEqual(wake["launch_deficit"], 1)
@@ -299,9 +298,9 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
                 def scout(api, captain_id):
                     if not scope_changed:
                         admitted.append(self.item()["id"])
-                    return api("/v1/issue-scout"), not scope_changed
+                    return api("/v1/issue-scout")
 
-                with mock.patch("phalanx.issue_scout_client.scout_with_queue_effect", side_effect=scout):
+                with mock.patch("phalanx.issue_scout_client.scout", side_effect=scout):
                     wake = shift.wake(api, self.charter, captain, config=self.config)
                 routes = [call.args[0] for call in api.call_args_list]
                 self.assertEqual(routes.count(listing), 2)
@@ -310,6 +309,20 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
                 self.assertEqual(sum(call.kwargs.get("method") == "PUT" for call in api.call_args_list), 1)
                 self.assertIn(admitted[0], wake["status"]["pickup_candidates"])
                 self.assertEqual(wake["captain"]["next_wake_seconds"], wake["next_wake"]["step_seconds"])
+
+    def test_wake_picks_up_work_queued_before_the_heartbeat(self):
+        captain = shift.start(self.api, self.charter, "concurrent-intake", config=self.config)["captain"]["id"]
+        admitted = []
+
+        def api(route, **options):
+            if route == f"/v1/captains/{captain}" and options.get("method") == "PUT":
+                admitted.append(self.item()["id"])
+            return self.api(route, **options)
+
+        wake = shift.wake(api, self.charter, captain, config=self.config)
+        self.assertTrue(wake["next_wake"]["idle"])
+        self.assertEqual(wake["status"]["pickup_candidates"], admitted)
+        self.assertEqual(wake["launch_deficit"], 1)
 
     def test_wake_refreshes_when_captain_expires_during_listing(self):
         captain = shift.start(self.api, self.charter, "expiring-wake", config=self.config)["captain"]["id"]
