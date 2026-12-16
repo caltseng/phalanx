@@ -62,7 +62,7 @@ For each `usage_backfill` entry, verify the exact native writer and its final tu
 `ended_at` as the cutoff, not the current time. Collect when convenient, before or after
 archiving; pending usage never blocks `archive-check`.
 
-{{copilot_usage_query}}
+Run the query from `phx shift prompt copilot-usage-query` using those values.
 
 Submit the row:
 

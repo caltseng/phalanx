@@ -95,14 +95,22 @@ class ShiftPromptTest(unittest.TestCase):
                 elif name == "worker":
                     self.assertEqual(source.count("$report_probe"), 1)
                     expected = source.replace("$report_probe", "")
-                if name in {"worker", "cleanup"}:
-                    expected = expected.replace("{{copilot_usage_query}}", sources["copilot-usage-query"].rstrip())
                 rendered = shift.prompt(name)
                 self.assertTrue(rendered.strip())
                 self.assertEqual(rendered, expected)
                 cli = run_cli(["shift", "prompt", name])
                 self.assertEqual(cli.returncode, 0, cli.stderr)
                 self.assertEqual(cli.stdout, rendered + "\n")
+
+    def test_usage_query_is_available_on_demand_not_embedded_in_shared_prompts(self):
+        item = {"id": "item", "repository_id": "repo", "goal": "Deliver",
+                "execution": {"id": "execution", "state": {
+                    "publication_mode": "ready", "target": "checked_in"}}}
+        for rendered in (shift.kickoff(item, "worktree", "nonce", "phx work", "main"),
+                         shift.prompt("cleanup")):
+            self.assertNotIn("```sql", rendered)
+            self.assertNotIn("session_store_sql", rendered)
+            self.assertIn("phx shift prompt copilot-usage-query", rendered)
 
     def test_report_probe_policy_is_rendered_only_for_report_kickoffs(self):
         state = {"publication_mode": "ready", "target": "report"}

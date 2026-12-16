@@ -137,8 +137,7 @@ class NativeUsageTest(unittest.TestCase):
         after = (now + timedelta(seconds=1, milliseconds=1)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
         worker = shift.prompt("worker")
         cleanup = shift.prompt("cleanup")
-        query = cleanup.split("```sql\n", 1)[1].split("\n```", 1)[0]
-        self.assertIn(query, worker)
+        query = shift.prompt("copilot-usage-query").split("```sql\n", 1)[1].split("\n```", 1)[0]
         self.assertIn("usage --copilot-app-session", worker)
         self.assertIn("--unavailable", cleanup)
         window = now.isoformat(timespec="microseconds").replace("+00:00", "Z")
