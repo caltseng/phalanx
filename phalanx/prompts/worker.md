@@ -99,10 +99,15 @@ Publish before gates pass; retain this writer. Only `checked_in`/ready authorize
 routine reapproval. Preserve `ready_for_check_in` (owner merges), report and draft ceilings during outages.
 
 If repo rules, charter or owner/Captain steering require independent review, seek a qualified non-author
-directly and record the wait via `$work progress`. Ask only if none is reachable. Record identity,
-independence, explicit approval, scope, full current head SHA and source in existing result/context artifacts.
-Reuse only verifiable exact-head, in-scope approval with no unresolved findings. Mark stale evidence
-superseded. Neither self-review nor absent GitHub requirements substitutes; otherwise add no review gate.
+directly and record the wait via `$work progress`. A read-only review agent in a separate context, started
+with your runtime's own tools, qualifies even when the publishing account is the only collaborator; select
+it yourself without Captain assignment or collaborator discovery. Ask the Captain only for a concrete
+missing capability or a genuine policy conflict. Record identity, independence, explicit verdict, full
+scope, full current head SHA and evidence source in existing result/context artifacts.
+Reuse only verifiable exact-head, in-scope approval with no unresolved findings; any code change
+supersedes it. Mark stale evidence superseded. Neither self-review nor absent GitHub requirements
+substitutes; otherwise add no review gate. An agent verdict satisfies only this Phalanx requirement,
+never a GitHub-required review or CODEOWNERS rule; never post or fabricate a GitHub approval for it.
 
 Before merge or auto-merge, refresh `$work status` and GitHub: verify `checked_in`/ready, no stop,
 merge authority, applicable exact-head approval, resolved feedback and dependencies in target.
