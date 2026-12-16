@@ -95,10 +95,12 @@
         lastProgressAt: row.last_progress_at,
         waitSince: row.wait_since,
         waitReason: row.wait_reason,
-        waitDependencies: (Array.isArray(row.dependencies) ? row.dependencies : []).map(dependency => ({
-          itemId: identifier(dependency.item_id), title: dependency.title, milestone: dependency.milestone,
-          phrase: dependency.phrase, reason: dependency.reason
-        })),
+        waitDependencies: (Array.isArray(row.dependencies) ? row.dependencies : [])
+          .filter(dependency => typeof dependency?.item_id === "string" && ID.test(dependency.item_id))
+          .map(dependency => ({
+            itemId: dependency.item_id, title: dependency.title, milestone: dependency.milestone,
+            phrase: dependency.phrase, reason: dependency.reason
+          })),
         nextAction: row.next_action,
         resumeTrigger: row.resume_trigger,
         retryAt: epochMs(row.retry_at_ms),
