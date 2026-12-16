@@ -80,6 +80,9 @@ Pages are Home, Queue, History, item and execution permalinks, a static public l
 page and proposed groups ([routes](docs/api.md#operator-board-data)). Item links
 re-resolve the current execution; execution permalinks stay pinned.
 Missing records show an error and refresh action. Details reuse one inline renderer.
+In `server/assets`, `operator-board.js` owns state, reads and events; `operator-format.js`
+provides shared display helpers, `operator-rows.js` renders lists and rows, and
+`operator-detail.js` renders both inline and permalink details.
 Views and filters live in the URL. Applying filters resets pagination and preserves
 search; Clear resets both. Heading counts describe loaded pages; global overview counts
 ignore page/filter. Home search covers goal/title text, IDs and observed PR number/URL.
