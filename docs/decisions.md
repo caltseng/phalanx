@@ -47,7 +47,7 @@ Numbers are never reused; history is in Git.
 | 101 | Idle Captain wakes back off 5, 10, 30, 60 then 120 minutes; see the [Captain prompt](../phalanx/prompts/captain.md#authority-and-shift-lifetime) | Caleb |
 | 102 | Every `main` push deploys to Cloud Run after CI; see [deployment](deployment.md#automatic-cloud-run-deployment) | Caleb |
 | 103 | The live Captain may file work through owner-authenticated intake; see the [intake prompt](../phalanx/prompts/intake.md) | Caleb |
-| 104 | Go rejects malformed HTTP requests before routing with no durable effects; see the [server entry point](../server/cmd/phalanx-server/main.go) | Caleb |
+| 104 | Go rejects malformed HTTP requests before routing with no durable effects; see [HTTP transport compatibility](../server/README.md#http-transport-compatibility) | Caleb |
 | 105 | Superseded by 106 | Caleb |
 | 106 | Phone dispatch uses a ChatGPT custom MCP plugin whose Google access token grants only the intake role; see [ChatGPT dispatch](chatgpt-dispatch.md) | Caleb |
 | 107 | Only owners can pause new pickup and registration for a Captain runtime and optional account without interrupting running writers; see [scoped pauses](work-items.md#pause-dispatch-by-provider) | Captain; owner requested scoped pauses |
