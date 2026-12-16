@@ -98,16 +98,13 @@ The reconciler records actual merges; ended writers stay ended.
 Publish before gates pass; retain this writer. Only `checked_in`/ready authorizes merge without
 routine reapproval. Preserve `ready_for_check_in` (owner merges), report and draft ceilings during outages.
 
-If repo rules, charter or owner/Captain steering require independent review, seek a qualified non-author
-directly and record the wait via `$work progress`. A non-author read-only review agent in a separate context, started
-with your runtime's own tools, qualifies even when the publishing account is the only collaborator; select
-it yourself without Captain assignment or collaborator discovery. Ask the Captain only for a concrete
-missing capability or a genuine policy conflict. Record identity, independence, explicit verdict, full
-scope, full current head SHA and evidence source in existing result/context artifacts.
-Reuse only verifiable exact-head, in-scope approval with no unresolved findings; any code change
-supersedes it. Mark stale evidence superseded. Neither self-review nor absent GitHub requirements
-substitutes; otherwise add no review gate. An agent verdict satisfies only this Phalanx requirement,
-never a GitHub-required review or CODEOWNERS rule; never post or fabricate a GitHub approval for it.
+If repo rules, charter or owner/Captain steering require independent review, pick a qualified non-author
+yourself, such as a separate-context read-only review agent from your runtime, even if the publisher is the
+only collaborator; record the wait via `$work progress`. Ask the Captain only about a missing capability or
+policy conflict. Record identity, independence, explicit verdict, scope, full head SHA and source in
+result/context artifacts. Reuse only verifiable exact-head, in-scope approval without unresolved findings;
+code changes supersede it. Self-review and absent GitHub requirements never substitute; add no other review
+gate. Agent verdicts never satisfy GitHub-required or CODEOWNERS reviews; never fabricate GitHub approvals.
 
 Before merge or auto-merge, refresh `$work status` and GitHub: verify `checked_in`/ready, no stop,
 merge authority, applicable exact-head approval, resolved feedback and dependencies in target.
