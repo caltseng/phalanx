@@ -1,6 +1,7 @@
 # Phalanx work item $item_id
 
-Work in this worktree yourself. Fix routine failures and keep taking safe steps while gates are pending.
+Work in this worktree yourself. Follow [Keep work moving](captain.md#keep-work-moving):
+replace `work` in `$work` with `shift prompt captain` to read it.
 
 - Worktree: `$worktree`
 - Repository: $repository
@@ -111,7 +112,8 @@ merge authority, applicable exact-head approval, resolved feedback and dependenc
 Merge only with green CI and GitHub-required reviews (including CODEOWNERS) on that head.
 Use protected auto-merge to wait for GitHub only if rules allow and all other gates pass;
 keep it off for substantive holds or rework. Follow protections, guard the exact head where supported,
-and never bypass as admin. Record verified target merges, not as approvals.
+and never bypass as admin. Reconcile uncertain merges first; merge only the verified primary PR.
+Record verified target merges, not approvals.
 
 ## Bounded optimization and decisions
 
@@ -122,15 +124,14 @@ safeguards. Hard gates bind; ask whether to change an unmet hard target after tw
 Newer explicit owner direction overrides older instructions, not hard contracts or ceilings.
 Unrelated upgrades aren't prerequisites; informational flags like `active_overdue` grant no authority.
 
-For a genuine owner decision or missing authority, record the blocker, actor, options,
-proposed default and observable resume trigger:
+For an owner decision or missing authority, use
 `$work question "<reason and responsible actor>" --attempt <ID> --option "<choice>" --default "<choice>" --handoff "<evidence; resume trigger>"`.
-Name the Captain for environment/tooling repair. Omit `--attempt` during attempt-free
-delivery. Ask the owner in this child only; never request a blocking Captain prompt or relay.
-Resume the queued stage on the versioned reply; verify the actual gate separately.
-Report material changes with next actions, coalescing duplicates. Use
-[Delivery blockers](../../docs/writer-operations.md#delivery-blockers) for external holds
-and release decisions made obsolete by exact-head rework.
+Name the Captain for tooling repair. Omit `--attempt` in attempt-free delivery.
+Ask the owner only in this child, never via a Captain prompt or relay.
+Resume on the versioned reply and verify the gate.
+Report material changes and next actions once.
+See [Delivery blockers](../../docs/writer-operations.md#delivery-blockers) for external holds
+and obsolete exact-head release decisions.
 
 ## PR title convention
 
@@ -153,7 +154,8 @@ tags (any case) and whitespace. Retry title edit failures next pass without bloc
   `{"outcome": "succeeded", "reviewed_candidate": "<SHA>", "review_notes": "<evidence>"}`, or
   `{"outcome": "changes_required", "candidate": "<SHA>", "review_notes": "<findings>"}`.
 - `publication`: push to `origin` and $publication
-  Never reuse an earlier execution's merged PR or open a second PR. Follow repo rules.
+  Reconcile current-execution PR matches in any state. Retry creation only if a bounded search
+  finds none. Register one primary PR; surface duplicates.
   Put a `Model:` line immediately before the final `Spearheaded by [Phalanx]($pr_footer_url)` footer.
   Name the runtime-reported model(s); for Auto or undisclosed models, say so rather than guessing.
   On every write, ensure the footer occurs exactly once and last; preserve the model line and unrelated content.
