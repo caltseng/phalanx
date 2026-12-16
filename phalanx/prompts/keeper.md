@@ -24,13 +24,10 @@ Every 30 minutes, recover a missing Captain; never take over live work. Load
    fresh complete native inventory. Reuse an existing successor; if inspection or a previous
    create is uncertain, report it and retry next run, never duplicating it.
    Become Captain if this session can receive canonical wakes and follow *First wake*.
-   Otherwise create `phx captain keeper` in the configured workspace with that schedule
+   Otherwise [create](../../docs/direct-path.md#runtime-capabilities) `phx captain keeper` in the configured workspace with that schedule
    (see the Captain's *Sessions and models*) and kickoff: "Here `phx shift` means `<the configured command>`. Run
    `phx shift prompt captain` and follow *First wake*." Include `--parent <most recent Captain ID>`
    when one exists so it inherits the handoff and intents. A creator cleanup wake never
    launches another Captain.
-
-For Codex, use `phx shift codex-captain --cwd <absolute Captain workspace> --keeper`
-with that same optional `--parent`, then configure the returned thread's wake separately.
 
 Incoming Captains read the current workflow and charter, not copied summaries.
