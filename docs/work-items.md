@@ -12,19 +12,10 @@ python -m phalanx inspect <item_id>
 python -m phalanx cancel <item_id> --reason "Replaced by plan v2" --superseded-by <replacement_item_id>
 ```
 
-Run any command with `--help` for its options. Retrying `cancel` after a lost response is safe: it is bound to the execution version it read.
-Use `--reason-category superseded|duplicate|withdrawn|obsolete` to classify a cancellation.
-Repeat `--superseded-by` for multiple replacement items; providing replacements defaults to
-`superseded`. The `superseded` category requires at least one replacement. Replacement IDs
-must identify distinct existing items other than the one being cancelled. The cancellation
-API accepts the same optional `reason_category` and `superseded_by` (array of IDs) fields.
-Use `cancel --execution <id> --version <version>` when the cancellation depends on an
-earlier inspection, so it cannot apply to a changed or replaced execution.
-For verified redundant intake, add `--repair-retirement` to also reject live reservations,
-attempts, possible publication effects and links from dependents whose current execution
-is non-terminal in the cancellation transaction. Links from cancelled, completed or failed
-current executions do not block retirement and remain intact for history. New dependencies
-must point to the verified replacement, not the retired intake.
+Run any command with `--help` for its options. `cancel` is safe to retry after a lost response; it can
+classify (`--reason-category`), link replacements (repeat `--superseded-by`), pin an inspected
+`--execution`/`--version`, and retire verified redundant intake with `--repair-retirement`
+(point new dependencies at the replacement).
 
 Register the expected remote without credentials. Enable GitHub's **Automatically delete head branches** setting on each registered repository (`gh api -X PATCH repos/<owner>/<repo> -F delete_branch_on_merge=true`) so merged Phalanx branches, including auto-merged ones, don't accumulate; restore a deleted branch from its PR if needed. Intake targets are `report` for a stored Markdown field report, `ready_for_check_in` for a reviewed PR, and `checked_in` for a verified merge (the default). The writer merges only a current `checked_in` target after the [merge decision gates](writer-operations.md#merge-decision-before-auto-merge) pass. Reuse `--key` when retrying the same request. The [API reference](api.md#work-items-and-executions) covers the full intake body and steering.
 
@@ -120,38 +111,18 @@ The CLI sends `quota_pause_percent` to `PUT /v1/dispatch/settings`. When a Capta
 Each Captain can report remaining quota for its own dispatch scope: the `runtime` and
 optional `account` from its shift config. Phalanx records only what a supported provider
 source reports and never estimates quota from tokens, history or billing multipliers.
-The CLI submits all normalized buckets without clamping percentages or dropping buckets.
-Invalid observations are rejected by the API with field-specific validation details.
 
 | Runtime | Supported source | Report with |
 | --- | --- | --- |
-| Codex | App-server [`account/rateLimits/read`](https://developers.openai.com/codex/app-server/) for the account the local Codex CLI is signed into; verified with codex-cli 0.87.0 | `phx shift quota --captain CAPTAIN --codex-app-server` |
+| Codex | App-server [`account/rateLimits/read`](https://developers.openai.com/codex/app-server/) for the account the local Codex CLI is signed into (or a saved result via `--codex-rate-limits FILE`) | `phx shift quota --captain CAPTAIN --codex-app-server` |
 | Copilot SDK or CLI runtime | [`account.getQuota`](https://docs.github.com/en/copilot/how-tos/copilot-sdk/features/usage-and-billing) result, saved as JSON by the runtime agent | `phx shift quota --captain CAPTAIN --copilot-quota FILE` |
 | Copilot App, or any runtime without one | None | `phx shift quota --captain CAPTAIN --unavailable "REASON"` |
 
-The Codex collector starts `codex app-server`, initializes it, calls only
-`account/rateLimits/read` and exits; it starts no thread and reads no history. Each primary
-or secondary window becomes a bucket such as `codex.primary` with its window length and reset
-time, and remaining is exactly `100 - usedPercent`. Credit balances are not monitored. Set the
-Captain's `account` to the account that CLI is signed into; if the Captain's runtime uses a
-different account, report `--unavailable` instead. `--codex-rate-limits FILE` accepts a saved
-`account/rateLimits/read` result. For Copilot, each `quotaSnapshots` entry becomes a bucket
-with its remaining percentage, used and entitled requests and reset date; an entitlement of
-`-1` is unlimited and has no remaining percentage. The Copilot App gives its Captain no
-supported quota tool, so the App reports unavailable rather than attaching to App internals.
-
-`phx shift quota` sends the observation to `PUT /v1/captains/{id}/quota` with the runner
-token. Only an active Captain with a runtime scope can report, and an observation older than
-the stored one is refused. Observed snapshots need one of the two verified sources above with
-its provider and at least one provider-reported bucket; unavailable ones need a reason and no
-buckets. A saved result file is dated by its modification time, so an old file reports stale.
-Report on every wake, including while paused, so a quota pause lifts after the provider resets.
-
-Dispatch settings and muster status list the latest observation per scope as `quotas` and
-`dispatch_quotas`, with `observed_at`, `age_seconds`, `stale` after 60 minutes and any
-`applied_pause`; `shift status` lists `dispatch_quotas`, and the Scribe settings panel lists
-writer capacity and each scope's quota buckets and observation age. Refreshing unchanged rows
-does not announce them again. Unavailable scopes are labeled as having no supported source.
+Set the Captain's `account` to the account the Codex CLI is signed into; otherwise report
+`--unavailable`. Report on every wake, including while paused, so a quota pause lifts after
+the provider resets. Observations older than 60 minutes are stale. Dispatch settings, muster
+status, `shift status` and the Scribe settings panel show the latest observation per scope;
+the [OpenAPI spec](../server/internal/httpapi/contract-docs/openapi.json) defines the fields.
 
 ## Operator work board
 
