@@ -10,7 +10,7 @@ from phalanx import shift, shift_archive, workspaces
 from phalanx.api_client import APIClient
 from phalanx.work_cli import credential
 
-from fixtures import OWNER, SharedServerFixture, git
+from fixtures import OWNER, SharedServerFixture, git, write_transaction
 from shift_fixtures import ShiftRepositoryFixture
 
 
@@ -385,6 +385,37 @@ class ShiftArchiveTest(ShiftRepositoryFixture, SharedServerFixture, unittest.Tes
         owned = self.api(f"/v1/captains/{captain}")
         self.assertEqual((owned["ended_writers"], owned["cleanup_pending"]), ([], 0))
         self.assertFalse(self.check_archive(item)["can_archive"])
+
+    def test_retirement_can_reconcile_beyond_a_full_blocked_window(self):
+        captain, item, worktree = self.ended_writer()
+        route = f"/v1/captains/{captain}"
+        with write_transaction(self.path) as db:
+            db.execute("""
+                WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM seq WHERE n<99)
+                INSERT INTO writers (id, execution_id, item_id, captain_id, runtime, nonce, token_digest,
+                                     state, session_id, created_at, confirmed_at, ended_at, end_reason, building)
+                SELECT printf('old-%03d', n), execution_id, item_id, captain_id, runtime,
+                       printf('nonce-%03d', n), printf('digest-%03d', n), state, printf('child-%03d', n),
+                       created_at, confirmed_at, ended_at, end_reason, 0
+                FROM writers CROSS JOIN seq WHERE session_id='worker'
+            """)
+            db.execute("""INSERT INTO session_archives
+                          SELECT session_id, 'blocked', 'Pending input', 'creator', ended_at
+                          FROM writers WHERE id LIKE 'old-%'""")
+        self.assertEqual(self.api(route)["ended_writers"][0]["session_id"], "worker")
+        shift_archive.archive_result(self.api, "worker", "blocked", "Pending plan", "creator")
+        window = self.api(route)["ended_writers"]
+        self.assertEqual(len(window), 100)
+        self.assertNotIn("worker", [row["session_id"] for row in window])
+        status = shift_archive.archive_status(self.api, "worker")
+        self.assertEqual(status["record"]["reason"], "Pending plan")
+        self.assertEqual(status["writers"][0]["item_id"], item)
+        self.assertTrue(self.check_archive(item)["can_archive"])
+        shift_archive.archive_result(self.api, "worker", "archived", "Native confirmation", "creator")
+        self.assertEqual(shift_archive.archive_status(self.api, "worker")["record"]["outcome"], "archived")
+        self.assertEqual(self.api(route)["ended_writers"], window)
+        self.assertEqual(self.api(route)["cleanup_pending"], 100)
+        self.assertTrue(worktree.is_dir())
 
     def test_ignored_build_output_does_not_block_archiving(self):
         _, item, worktree = self.ended_writer()

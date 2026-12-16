@@ -280,7 +280,10 @@ The runtime's session tools, not Phalanx, archive sessions. The canonical
 including the narrowly scoped Copilot App completed-idle-writer exception to a separate native
 end/stop. Idle alone, waiting, staleness or a trust block never proves a session finished.
 `shift status` lists each Captain's `ended_writers` (including closed items) and
-`cleanup_pending` count.
+`cleanup_pending` count. Retirement automatically drains the rolling 100-writer window
+against complete native inventory under the [retirement sweep](../phalanx/prompts/cleanup.md#retirement-sweep).
+`shift archive-status --session ID --by NATIVE_CREATOR_ID` reads exact bindings and receipts
+without repeating a preservation check or native action. Cleanup never removes Git worktrees.
 
 Immediately before archiving, the creator runs `shift archive-check` with the writer's
 `--item` (`--worktree` for a helper or Captain with a Git worktree; `--no-worktree` only after

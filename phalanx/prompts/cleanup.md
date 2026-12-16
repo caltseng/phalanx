@@ -49,11 +49,38 @@ It changes no execution state, writer release, authorization, preservation or re
    origin target. Otherwise the checked branch must contain all local commits. Never reset,
    delete or discard work to pass the check. If `can_archive` is false, keep the session;
    local-work failures keep `orphan_session`.
-2. If true, call the runtime archive-session tool once, then record
+2. If true and still eligible, call the runtime archive-session tool once. Only on native
+   confirmation record
    `phx shift archive-result --session <ID> --by <your native session ID> --outcome archived --reason "<native confirmation>"`.
-   If the call is refused or uncertain, leave the session, record `--outcome refused` with the
+   If uncertain, inspect the exact native session and backend receipt before any retry.
+   If refused or still uncertain, leave the session, record `--outcome refused` with the
    exact reason and notify the owner once; the `orphan_session` flag remains. Never retry a
    refused archive in a loop. Record `archived` later only on native proof that someone archived it.
+   Verify the returned session and outcome. On missing or uncertain receipt, reconcile with
+   `phx shift archive-status --session <ID> --by <your native session ID>`; repair only the
+   missing receipt against native evidence, never repeat a native effect to get a receipt.
+
+### Retirement sweep
+
+On retirement and each cleanup-only wake, read `phx shift status --captain <retiring ID>`
+and verify `captain` matches you and is ended. Refresh the complete native inventory (all
+pages). Without waiting for notices, apply *Creator-owned cleanup* above to every eligible
+Phalanx child you created. Never archive yourself, the current Captain, successors or unrelated
+sessions. Preserve open PRs, unfinished work, pending input, plans and trust decisions.
+Archive native sessions only; never remove Git worktrees or substitute local backups.
+
+`ended_writers` is a rolling window of at most 100, unchecked first. Process distinct sessions
+in bounded batches. For a verified child blocked before preservation, use `archive-result`
+with `--outcome blocked` and the specific sanitized reason; keep existing check receipts.
+Refresh both sources after progress and drain newly exposed entries. Cross-check remaining
+owned children with `archive-status` even behind a full window of unchanged blockers; match
+exact writer, execution and item before acting. Never rotate blockers by rewriting them.
+Keep unknowns and record gaps in handoff evidence.
+
+Stop when a fresh pass finds no actionable progress. Carry unresolved IDs, reasons and resume
+triggers in handoff evidence. Only if a batch ends with actionable owned cleanup left, retain
+a bounded cleanup-only wake; cancel it when drained or blocked. `cleanup_pending` includes
+live writers and blockers, not a reason to spin. Never resume dispatch or coordination.
 
 ### Non-blocking Copilot App usage backfill
 

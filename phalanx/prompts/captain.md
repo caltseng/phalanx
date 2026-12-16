@@ -102,6 +102,9 @@ native Captain is lost or degraded warrants safety recovery.
 
 ## Every wake
 
+If retired, skip this loop entirely. On cleanup-only wakes run only *Retirement sweep*
+in `phx shift prompt cleanup`, never `shift wake`.
+
 1. **Heartbeat.** Run `phx shift wake --captain <id>` once for a fresh charter, scout results
    and status, and follow `phx shift prompt wake`. When `reinforcement.due`, read
    `reinforcement.workflow` fully, then run its `reinforcement.acknowledgement_arguments` with
@@ -214,9 +217,7 @@ ownership and activity proof, safe targeting, effect verification and error repo
 
 Archive verified-obsolete Phalanx sessions without asking, and preserve live or unfinished
 work. Follow *Creator-owned cleanup* in `phx shift prompt cleanup`; it defines notification
-filtering, eligibility, preservation, archive checks, effect recording and refusals. Retired
-Captains don't dispatch or coordinate: keep a cleanup-only wake only while your own eligible
-cleanup remains, then stop it, and carry unresolved cleanup in the handoff.
+filtering, eligibility, preservation, archive checks, effect recording and refusals.
 
 ## Ending a shift
 
@@ -226,9 +227,11 @@ cleanup remains, then stop it, and carry unresolved cleanup in the handoff.
 2. If there are no `successors`, [create a session](../../docs/direct-path.md#runtime-capabilities)
    with the returned `session_name`, `kickoff` and the shift's wake schedule unless one already exists.
 3. Once you own no intents, run `phx shift heartbeat --captain <id> --state ended` without
-   waiting for the successor, stop coordinating and keep only needed cleanup wakes. Finish
+   waiting for the successor and stop coordinating. Finish
    within 30 minutes of `ending`; after that any live Captain or keeper may recover your intents.
-4. After the handoff completes, apply *Retirement display title*, tell the owner you are off
+4. Immediately run *Retirement sweep* in `phx shift prompt cleanup` before dropping cleanup
+   continuity. Never delay handoff or successor startup for cleanup.
+5. After the handoff completes, apply *Retirement display title*, tell the owner you are off
    shift and handle later input under *Owner input after handoff*.
 
 Stop for good only on an explicit owner stop, not when the queue empties: end with a handoff

@@ -1023,6 +1023,7 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         self.assertTrue(self.cli_json("archive-check", *session, "--no-worktree")["can_archive"])
         refused = self.cli_json("archive-result", *session, "--outcome", "refused", "--reason", "Creator only")
         self.assertEqual(refused["reason"], "Creator only")
+        self.assertEqual(self.cli_json("archive-status", *session)["record"], refused)
         self.assertFalse(self.cli_json("archive-check", *session, "--no-worktree")["can_archive"])
 
 

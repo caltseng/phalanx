@@ -10,6 +10,10 @@ from .github import github_repository
 from .workspaces import WorkspaceError, WorkspaceManager, git, status as workspace_status
 
 
+def archive_status(api, session_id):
+    return api("/v1/session-archives?" + urlencode({"session_id": session_id}))
+
+
 def archive_result(api, session_id, outcome, reason, reported_by):
     return api("/v1/session-archives", method="PUT", body={
         "session_id": session_id, "outcome": outcome, "reason": reason, "reported_by": reported_by})
@@ -98,7 +102,7 @@ def _archive_preservation(path, fallback_branch, *, completed=None):
 def archive_check(api, config, charter, session_id, reported_by, *, item_id=None, worktree=None,
                   no_worktree=False):
     """Check preservation only; the creator uses its runtime's tools to actually archive."""
-    current = api("/v1/session-archives?" + urlencode({"session_id": session_id}))
+    current = archive_status(api, session_id)
     record = current["record"]
     if record and record["outcome"] in ("archived", "refused"):
         return {"can_archive": False, **record}
