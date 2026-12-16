@@ -20,6 +20,7 @@ COPILOT_COUNTERS = {
     "input": "input_tokens", "output": "output_tokens", "cache_read": "cache_read_tokens",
     "cache_write": "cache_write_tokens", "reasoning": "reasoning_tokens",
 }
+_MAX_COUNT = 2**53 - 1
 
 
 def _source(runtime):
@@ -57,15 +58,15 @@ def _codex(session, started, cutoff, *, command):
     thread = metadata.get("thread") if isinstance(metadata, dict) else None
     if not isinstance(thread, dict) or thread.get("id") != session:
         return {}, None, version, "Codex did not return the confirmed thread"
-    created = _count(thread.get("createdAt"))
+    created = _count(thread.get("createdAt"), _MAX_COUNT)
     # Codex creation times have whole-second precision.
     if created is None or not int(started.timestamp()) <= created <= int(cutoff.timestamp()):
         return {}, None, version, "Codex thread creation was outside writer ownership"
-    updated = _count(thread.get("updatedAt"))
+    updated = _count(thread.get("updatedAt"), _MAX_COUNT)
     status = thread.get("status")
     turns = history.get("data") if isinstance(history, dict) else None
     last = turns[0] if isinstance(turns, list) and len(turns) == 1 and isinstance(turns[0], dict) else {}
-    completed = _count(last.get("completedAt"))
+    completed = _count(last.get("completedAt"), _MAX_COUNT)
     if (updated is None or completed is None or not created <= completed <= updated or
             updated + 1 > cutoff.timestamp() or last.get("status") != "completed" or
             not isinstance(status, dict) or status.get("type") not in ("idle", "notLoaded")):
@@ -77,9 +78,9 @@ def _codex(session, started, cutoff, *, command):
     tokens = {}
     if isinstance(groups, list) and groups and all(isinstance(group, dict) for group in groups):
         for field, key in CODEX_COUNTERS.items():
-            counters = [_count(group.get(key)) for group in groups]
+            counters = [_count(group.get(key), _MAX_COUNT) for group in groups]
             if all(counter is not None for counter in counters):
-                tokens[field] = _count(sum(counters))
+                tokens[field] = _count(sum(counters), _MAX_COUNT)
     credits = _quantity(usage.get("estimatedUsageCreditsMicros"), 6, "Codex credits", "estimated",
                         "account/usage/read estimatedUsageCreditsMicros")
     return tokens, credits, version, "Codex thread usage with provider credit estimates when available"
@@ -128,14 +129,14 @@ def _copilot(path, session, started, window_start, cutoff=None):
     if (row.get("window_start") is not None and _timestamp(row["window_start"]) != window_start
             or row.get("window_start") is None and window_start != started):
         raise ValueError("Copilot query window_start must match the usage series")
-    events = _count(row.get("events"))
+    events = _count(row.get("events"), _MAX_COUNT)
     if not events:
         return {}, None, version, "No numeric Copilot usage events within writer ownership", cutoff_text
     if not max(created, window_start) <= _timestamp(row.get("last_event_at")) <= observed_cutoff:
         raise ValueError("Copilot aggregate includes an event outside the collection window")
-    tokens = {field: _count(row.get(key)) for field, key in COPILOT_COUNTERS.items()}
+    tokens = {field: _count(row.get(key), _MAX_COUNT) for field, key in COPILOT_COUNTERS.items()}
     credits = None
-    if _count(row.get("credit_events")) == events:
+    if _count(row.get("credit_events"), _MAX_COUNT) == events:
         credits = _quantity(row.get("total_nano_aiu"), 9, "GitHub AI credits", "provider_reported",
                             "Copilot assistant_usage_events.total_nano_aiu")
     return tokens, credits, version, "Copilot native usage events within writer ownership", cutoff_text
