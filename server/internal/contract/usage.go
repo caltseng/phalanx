@@ -9,6 +9,9 @@ import (
 const MaxUsageCounter = MaxSafeInteger
 const UsageAmountPattern = `^(0|[1-9][0-9]{0,14})(\.[0-9]{1,9})?$`
 
+// UsageClockSkew tolerates submitting hosts whose clocks run slightly ahead of the server's.
+const UsageClockSkew = 60 * time.Second
+
 var TokenFields = []string{"input", "output", "cache_read", "cache_write", "reasoning", "total"}
 
 // SumUsageCounters retains exact subtotals, using text above the JSON-safe bound.
@@ -179,7 +182,7 @@ func (v *validator) usageSnapshot(value any, at []any, keys []string, now time.T
 		switch {
 		case result.WindowStart.After(result.Cutoff.Time) || result.Cutoff.After(result.ObservedAt.Time):
 			message = "Usage window must precede observation"
-		case result.ObservedAt.After(now):
+		case result.ObservedAt.After(now.Add(UsageClockSkew)):
 			message = "Usage observation cannot be in the future"
 		case result.Status == "unavailable" && known:
 			message = "Unavailable acquisition must not invent or erase numeric counters"

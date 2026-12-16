@@ -27,7 +27,8 @@ observation or use a verified bounded snapshot.
 and submit its row with `phx work usage --copilot-app-session ROW.json`.
 Keep the query's UTC cutoff unchanged when saving or retrying a row. Phalanx uses that cutoff,
 not the submission machine's clock, as the observation time, retaining any later timestamp
-already accepted for the same series. The API still rejects cutoffs ahead of its clock.
+already accepted for the same series. The API accepts observations up to 60 seconds ahead of its
+clock, so hosts whose clocks run a few seconds fast still submit; later observations get HTTP 422.
 Writers' snapshots are provisional. When convenient, the Captain
 uses `phx shift prompt cleanup` to query through `ended_at` and submit the final snapshot.
 Captain wake and status surface up to 100 outstanding `usage_backfill` entries per Captain,

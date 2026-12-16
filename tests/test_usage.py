@@ -274,7 +274,14 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
             self.assertEqual((received["sequence"], datetime.fromisoformat(received["observed_at"])),
                              (3, datetime.fromisoformat(legacy_time)))
 
-            write_aggregate(future.isoformat())
+            # A host clock 10 s ahead of the server stays within the skew tolerance.
+            fast = datetime.now(UTC) + timedelta(seconds=10)
+            write_aggregate(fast.isoformat())
+            work_cli.run_work(args)
+            received = self.ok("/v1/writer", token)["usage"]["snapshot"]
+            self.assertEqual((received["sequence"], datetime.fromisoformat(received["observed_at"])), (4, fast))
+
+            write_aggregate((datetime.now(UTC) + timedelta(minutes=2)).isoformat())
             with self.assertRaisesRegex(APIError, "Usage observation cannot be in the future") as rejected:
                 work_cli.run_work(args)
             self.assertEqual(rejected.exception.status, 422)
