@@ -50,25 +50,25 @@ func (a *App) RemoveCaptain(ctx context.Context, id string, request contract.Cap
 		if row.State != "ended" {
 			return &Conflict{"End the Captain registration before removal; stale heartbeat is not native-session evidence"}
 		}
+		// Compare the exact registration snapshot before applying native-session evidence.
 		if row.HeartbeatAt != request.ExpectedHeartbeatAt || row.SessionRef != request.SessionRef {
 			return &Conflict{"Captain registration changed; inspect it and verify its native session again"}
 		}
-		identity := recordedSessionKey(row.SessionRef, "")
-		resolvedLegacy := false
-		if nativeID.MatchString(row.SessionRef) && row.SessionRef == request.SessionID &&
+		// Owner attestations must name the exact ID, not a normalized lookup key.
+		identity := parseSessionReference(row.SessionRef)
+		if identity.runtime == "" && nativeID.MatchString(identity.id) &&
 			(request.Outcome == "archived" || request.Outcome == "deleted") {
 			// A positive native record lets the owner attest a legacy bare ID's runtime.
 			// Not-found evidence cannot establish which runtime owns an unbound ID.
 			for _, known := range nativePrefixes {
 				if request.Runtime == known.runtime {
-					identity = sessionKey{known.runtime, row.SessionRef}
-					resolvedLegacy = true
+					identity.runtime = known.runtime
 					break
 				}
 			}
 		}
-		if identity.runtime == "" || (identity.id == row.SessionRef && !resolvedLegacy) ||
-			identity.runtime != request.Runtime || identity.id != request.SessionID {
+		evidenceKey := sessionKey{request.Runtime, request.SessionID}
+		if !identity.native() || identity != evidenceKey {
 			return &Conflict{"Removal requires the exact native session identity and matching runtime; unresolved bindings must be retained"}
 		}
 		now := a.Clock().UTC()
@@ -257,17 +257,15 @@ func (a *App) RegisterCaptain(ctx context.Context, request contract.CaptainRegis
 }
 
 func captainsMatchingSession(rows []storage.Captain, ref string) ([]storage.Captain, error) {
-	scope := scopedSessionKey(ref)
+	scope := recordedSessionKey(ref, "")
 	matches := []storage.Captain{}
 	for _, row := range rows {
-		if scope.runtime == "" {
-			// Activity accepts exact opaque references, but they cannot route a conversation.
-			if row.SessionRef == ref {
-				matches = append(matches, row)
-			}
+		if recordedSessionKey(row.SessionRef, "") != scope {
 			continue
 		}
-		if scopedSessionKey(row.SessionRef) != scope {
+		// Activity accepts opaque references, but they cannot route a conversation.
+		if !scope.native() {
+			matches = append(matches, row)
 			continue
 		}
 		pickup, err := captainPickup(row)
@@ -533,7 +531,7 @@ func (a *App) CurrentCaptain(ctx context.Context, sessionRef string) (any, error
 		}
 		scoped := rows
 		if sessionRef != "" {
-			if scopedSessionKey(sessionRef).runtime == "" {
+			if !recordedSessionKey(sessionRef, "").native() {
 				scoped = nil
 			} else {
 				scoped, err = captainsMatchingSession(rows, sessionRef)

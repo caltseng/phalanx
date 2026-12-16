@@ -19,39 +19,57 @@ var nativePrefixes = []struct{ runtime, prefix string }{
 	{"codex", "codex://threads/"},
 }
 
-func sessionIdentity(reference string) string {
-	for _, known := range nativePrefixes {
-		if strings.HasPrefix(reference, known.prefix) {
-			id := strings.TrimPrefix(reference, known.prefix)
-			if nativeID.MatchString(id) {
-				return id
-			}
-		}
+func normalizeSessionID(id string) string {
+	if nativeID.MatchString(id) {
+		return strings.ToLower(id)
 	}
-	return reference
+	return id
 }
 
 type sessionKey struct{ runtime, id string }
 
-func scopedSessionKey(reference string) sessionKey {
-	key := recordedSessionKey(reference, "")
-	if key.id == reference {
-		return sessionKey{}
+func (key sessionKey) native() bool {
+	return key.runtime != "" && nativeID.MatchString(key.id)
+}
+
+func parseSessionReference(reference string) sessionKey {
+	for _, known := range nativePrefixes {
+		if suffix, found := strings.CutPrefix(reference, known.prefix); found {
+			if nativeID.MatchString(suffix) {
+				return sessionKey{known.runtime, suffix}
+			}
+			return sessionKey{known.runtime, reference}
+		}
 	}
-	key.id = strings.ToLower(key.id)
-	return key
+	return sessionKey{id: reference}
 }
 
 func recordedSessionKey(reference, runtime string) sessionKey {
-	if runtime == "" {
-		for _, known := range nativePrefixes {
-			if strings.HasPrefix(reference, known.prefix) {
-				runtime = known.runtime
-				break
-			}
+	key := parseSessionReference(reference)
+	if runtime != "" {
+		key.runtime = runtime
+	}
+	key.id = normalizeSessionID(key.id)
+	return key
+}
+
+// Each entry retains all identities from one report. Do not follow claims transitively.
+type sessionAliasIndex map[string][][]string
+
+func (index sessionAliasIndex) add(session observedSession) {
+	names := append([]string{session.ID}, session.Aliases...)
+	ids := make([]string, 0, len(names))
+	seen := map[string]bool{}
+	for _, name := range names {
+		id := recordedSessionKey(name, "").id
+		if !seen[id] {
+			ids = append(ids, id)
+			seen[id] = true
 		}
 	}
-	return sessionKey{runtime, sessionIdentity(reference)}
+	for _, id := range ids {
+		index[id] = append(index[id], ids)
+	}
 }
 
 type SessionLink struct {
@@ -71,9 +89,9 @@ func sessionTarget(reference, runtime, identity, availability string, explicitUR
 	}
 	var target *string
 	if reference != "" {
-		native := sessionIdentity(reference)
-		if native != reference && (prefix == "" || strings.HasPrefix(reference, prefix)) &&
-			(identity == "" || strings.EqualFold(identity, native)) {
+		key := recordedSessionKey(reference, "")
+		if key.native() && (prefix == "" || strings.HasPrefix(reference, prefix)) &&
+			(identity == "" || normalizeSessionID(identity) == key.id) {
 			target = &reference
 		} else if strings.HasPrefix(reference, "https://") && !strings.ContainsRune(reference, '\\') {
 			space := false
@@ -102,7 +120,7 @@ func sessionTarget(reference, runtime, identity, availability string, explicitUR
 				}
 			}
 		} else if !explicitURL && prefix != "" && nativeID.MatchString(reference) &&
-			(identity == "" || strings.EqualFold(identity, reference)) {
+			(identity == "" || normalizeSessionID(identity) == key.id) {
 			value := prefix + reference
 			target = &value
 		}

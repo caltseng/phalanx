@@ -364,26 +364,22 @@ func sessionFlags(tx storage.Tx, rows []storage.FlagWriter, now time.Time, curre
 	if err != nil {
 		return nil, err
 	}
-	registered, successors := map[string]bool{}, map[string]bool{}
+	successors := map[string]bool{}
 	scopes := map[string]map[string]bool{}
 	for _, reference := range references {
-		key := recordedSessionKey(reference, "")
-		registered[key.id] = true
+		key := recordedSessionKey(reference.Reference, "")
+		if key.runtime == "" && nativeID.MatchString(key.id) {
+			key.runtime = reference.Runtime
+		}
 		if scopes[key.id] == nil {
 			scopes[key.id] = map[string]bool{}
 		}
 		scopes[key.id][key.runtime] = true
 	}
 	// An identity claimed by more than one reported session is ambiguous and proves nothing.
-	claims := map[string]map[string]bool{}
+	claims := sessionAliasIndex{}
 	for _, session := range reported {
-		for _, name := range append([]string{session.ID}, session.Aliases...) {
-			id := sessionIdentity(name)
-			if claims[id] == nil {
-				claims[id] = map[string]bool{}
-			}
-			claims[id][session.ID] = true
-		}
+		claims.add(session.observedSession)
 	}
 	aliasRegistered := func(session reportedSession) bool {
 		runtime := textValue(session.Runtime)
@@ -392,10 +388,8 @@ func sessionFlags(tx storage.Tx, rows []storage.FlagWriter, now time.Time, curre
 			if key.runtime != "" && key.runtime != runtime || len(claims[key.id]) != 1 {
 				continue
 			}
-			for scope := range scopes[key.id] {
-				if scope == "" || scope == runtime {
-					return true
-				}
+			if scopes[key.id][""] || scopes[key.id][runtime] {
+				return true
 			}
 		}
 		return false
@@ -431,7 +425,13 @@ func sessionFlags(tx storage.Tx, rows []storage.FlagWriter, now time.Time, curre
 		if name == "" {
 			return nil, fmt.Errorf("Stored native session has no name")
 		}
-		if archived[id] || registered[id] || successors[name] || aliasRegistered(session) {
+		runtime := textValue(session.Runtime)
+		registrations := scopes[normalizeSessionID(id)]
+		registered := len(registrations) > 0
+		if nativeID.MatchString(id) && runtime != "" {
+			registered = registrations[""] || registrations[runtime]
+		}
+		if archived[id] || registered || successors[name] || aliasRegistered(session) {
 			continue
 		}
 		nonce := textValue(session.WriterNonce)
