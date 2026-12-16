@@ -6,11 +6,12 @@ import json
 
 from .api_client import quote_segment
 from .codex_rpc import codex_read
+from .quota import _count, provider_for
 
 
 SOURCES = {
-    "codex": ("openai-codex", "app-server", "account/usage/read"),
-    "copilot-app": ("github-copilot", "app-local-history", "app_session_metadata"),
+    "codex": ("app-server", "account/usage/read"),
+    "copilot-app": ("app-local-history", "app_session_metadata"),
 }
 CODEX_COUNTERS = {
     "input": "inputTokens", "output": "outputTokens", "cache_read": "cachedInputTokens", "total": "totalTokens",
@@ -21,8 +22,9 @@ COPILOT_COUNTERS = {
 }
 
 
-def _count(value, maximum=2**53 - 1):
-    return value if type(value) is int and 0 <= value <= maximum else None
+def _source(runtime):
+    origin, source = SOURCES[runtime]
+    return provider_for(runtime), origin, source
 
 
 def _quantity(value, exponent, unit, basis, source):
@@ -49,15 +51,16 @@ def _codex(session, started, cutoff, *, command):
             ("account/usage/read", params), ("thread/read", params),
             ("thread/turns/list", {**params, "limit": 1, "sortDirection": "desc", "itemsView": "notLoaded"}),
         ], command=command)
+        version = version or "app-server"
     except (OSError, TimeoutError, LookupError):
         return {}, None, "app-server", "Codex app-server could not read usage for the bound thread"
     thread = metadata.get("thread") if isinstance(metadata, dict) else None
     if not isinstance(thread, dict) or thread.get("id") != session:
-        return {}, None, version or "app-server", "Codex did not return the confirmed thread"
+        return {}, None, version, "Codex did not return the confirmed thread"
     created = _count(thread.get("createdAt"))
     # Codex creation times have whole-second precision.
     if created is None or not int(started.timestamp()) <= created <= int(cutoff.timestamp()):
-        return {}, None, version or "app-server", "Codex thread creation was outside writer ownership"
+        return {}, None, version, "Codex thread creation was outside writer ownership"
     updated = _count(thread.get("updatedAt"))
     status = thread.get("status")
     turns = history.get("data") if isinstance(history, dict) else None
@@ -66,10 +69,10 @@ def _codex(session, started, cutoff, *, command):
     if (updated is None or completed is None or not created <= completed <= updated or
             updated + 1 > cutoff.timestamp() or last.get("status") != "completed" or
             not isinstance(status, dict) or status.get("type") not in ("idle", "notLoaded")):
-        return {}, None, version or "app-server", "Codex thread activity could not be bounded to ended writer ownership"
+        return {}, None, version, "Codex thread activity could not be bounded to ended writer ownership"
     usage = result.get("threadUsage") if isinstance(result, dict) else None
     if not isinstance(usage, dict) or usage.get("threadId") != session:
-        return {}, None, version or "app-server", "Codex did not expose usage for the confirmed thread"
+        return {}, None, version, "Codex did not expose usage for the confirmed thread"
     groups = usage.get("groups")
     tokens = {}
     if isinstance(groups, list) and groups and all(isinstance(group, dict) for group in groups):
@@ -79,7 +82,33 @@ def _codex(session, started, cutoff, *, command):
                 tokens[field] = _count(sum(counters))
     credits = _quantity(usage.get("estimatedUsageCreditsMicros"), 6, "Codex credits", "estimated",
                         "account/usage/read estimatedUsageCreditsMicros")
-    return tokens, credits, version or "app-server", "Codex thread usage with provider credit estimates when available"
+    return tokens, credits, version, "Codex thread usage with provider credit estimates when available"
+
+
+def _snapshot_status(tokens, credits, *, pending=False):
+    measured = credits is not None or any(value is not None for value in tokens.values())
+    if not measured:
+        return "unavailable"
+    if pending:
+        return "pending_final"
+    covered = credits is not None or (tokens.get("input") is not None and tokens.get("output") is not None)
+    return "observed" if covered else "partial"
+
+
+def _snapshot(binding, runtime, tokens, credits, version, reason, cutoff, *, account=None, series=None, pending=False):
+    provider, origin, source = _source(runtime)
+    series = series or {}
+    return {
+        "runtime": runtime, "provider": provider, "origin": origin, "source": source, "source_version": version,
+        "account": series.get("account", account or "local"), "session_id": binding["session_id"],
+        "epoch": series.get("epoch", "session-created"), "model": series.get("model"),
+        "sequence": series.get("sequence", 0) + 1,
+        "window_start": series.get("window_start", binding["created_at"]),
+        "cutoff": cutoff, "observed_at": datetime.now(UTC).isoformat(),
+        "scope": series.get("scope", "item_exclusive"),
+        "status": _snapshot_status(tokens, credits, pending=pending), "reason": reason, "tokens": tokens,
+        "credits": credits, "money": None,
+    }
 
 
 def _copilot(path, session, started, window_start, cutoff=None):
@@ -113,9 +142,9 @@ def _copilot(path, session, started, window_start, cutoff=None):
 
 
 def copilot_snapshot(binding, previous, *, copilot_file=None, unavailable=None, account=None):
-    provider, origin, source = SOURCES["copilot-app"]
     started = _timestamp(binding["created_at"])
     ended = binding.get("ended_at")
+    provider, origin, source = _source("copilot-app")
     series = previous or {
         "provider": provider, "origin": origin, "source": source, "account": account or "local",
         "epoch": "session-created", "model": None, "scope": "item_exclusive",
@@ -130,15 +159,8 @@ def copilot_snapshot(binding, previous, *, copilot_file=None, unavailable=None, 
             raise ValueError("This writer has a different usage source, account or scope; submit --file or --unavailable")
         tokens, credits, version, reason, cutoff = _copilot(
             copilot_file, binding["session_id"], started, _timestamp(series["window_start"]), ended)
-    measured = credits is not None or any(count is not None for count in tokens.values())
-    status = "unavailable" if not measured else "pending_final" if not ended else (
-        "observed" if credits is not None or (tokens.get("input") is not None and tokens.get("output") is not None)
-        else "partial")
-    return {**{key: series[key] for key in ("provider", "origin", "source", "account", "epoch", "model",
-                                          "scope", "window_start")},
-            "runtime": "copilot-app", "session_id": binding["session_id"], "source_version": version,
-            "sequence": series.get("sequence", 0) + 1, "cutoff": cutoff, "observed_at": datetime.now(UTC).isoformat(),
-            "status": status, "reason": reason, "tokens": tokens, "credits": credits, "money": None}
+    return _snapshot(binding, "copilot-app", tokens, credits, version, reason, cutoff, account=account,
+                     series=series, pending=not ended)
 
 
 def active_copilot_snapshot(api, copilot_file):
@@ -171,8 +193,8 @@ def finished_snapshot(api, *, item, execution, writer, runtime, account, copilot
         return copilot_snapshot(binding, previous, copilot_file=copilot_file, unavailable=unavailable, account=account)
     started = _timestamp(binding.get("created_at"))
     cutoff = _timestamp(binding.get("ended_at"))
-    provider, origin, source = SOURCES[runtime]
     account = account or "local"
+    _, origin, source = _source(runtime)
     if previous is not None:
         if (previous["source"], previous["origin"], previous["account"], previous["scope"]) != (
                 source, origin, account, "item_exclusive"):
@@ -180,13 +202,5 @@ def finished_snapshot(api, *, item, execution, writer, runtime, account, copilot
         if binding["status"] == "observed":
             return None
     tokens, credits, version, reason = _codex(session, started, cutoff, command=codex_command)
-    covered = credits is not None or (tokens.get("input") is not None and tokens.get("output") is not None)
-    status = "observed" if covered else (
-        "partial" if any(count is not None for count in tokens.values()) else "unavailable"
-    )
-    return {"runtime": runtime, "provider": provider, "origin": origin, "source": source, "source_version": version,
-            "account": account, "session_id": session, "epoch": "session-created", "model": None,
-            "sequence": previous["sequence"] + 1 if previous else 1, "window_start": binding["created_at"],
-            "cutoff": binding["ended_at"], "observed_at": datetime.now(UTC).isoformat(),
-            "scope": "item_exclusive", "status": status, "reason": reason, "tokens": tokens,
-            "credits": credits, "money": None}
+    return _snapshot(binding, runtime, tokens, credits, version, reason, binding["ended_at"],
+                     account=account, series=previous)
