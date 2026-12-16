@@ -219,9 +219,67 @@ func TestOperatorWaitReusesDecodedState(t *testing.T) {
 	stopping := Cancelled
 	state.Stopping = &stopping
 	row := storage.OperatorRow{Status: "queued", StateJSON: "must not decode this again"}
-	wait, _, decision, err := operatorWait(row, state, time.Now(), operatorContext{})
+	wait, _, decision, err := operatorWait(row, state, time.Now(), operatorContext{}, nil)
 	if err != nil || wait == nil || decision == nil || decision.Code != "closing" {
 		t.Fatalf("wait=%+v decision=%+v err=%v", wait, decision, err)
+	}
+}
+
+func TestOperatorDependencyWaitNamesPrerequisites(t *testing.T) {
+	store, db := dependencyStore(t)
+	if _, err := db.Exec(`UPDATE work_items SET request_json='{"goal":"Add the host-configurable motion contract. More."}' WHERE id='up';
+		INSERT INTO item_titles VALUES ('down',1,'Ship the report','owner','stamp')`); err != nil {
+		t.Fatal(err)
+	}
+	const missing = "725408f472f0484e90cc9af8fd3774d6"
+	goal := "Downstream"
+	state := `{"target":"checked_in","stage":"development"}`
+	wait := func(entries string) storage.OperatorRow {
+		return storage.OperatorRow{ID: "e-" + entries, ItemID: "x", Stage: "development", Status: "queued",
+			StateJSON: state, Goal: &goal, DependencyWait: &entries, BlockedCount: 1}
+	}
+	single := wait(`[{"upstream_id":"up","milestone":"checked_in","reason":"Waiting for prerequisite milestone checked_in"}]`)
+	multiple := wait(`[{"upstream_id":"up","milestone":"checked_in","reason":"Waiting for prerequisite milestone checked_in"},` +
+		`{"upstream_id":"down","milestone":"report","reason":"Prerequisite status is failed. Rerun or replace the prerequisite."}]`)
+	absent := wait(`[{"upstream_id":"` + missing + `","reason":"Prerequisite execution is missing. Repair or replace it."}]`)
+	if err := store.Read(t.Context(), func(tx storage.Tx) error {
+		counted := &countedTitleCatalog{Tx: tx}
+		rows := []storage.OperatorRow{single, multiple, absent}
+		titles, err := operatorDependencyTitles(counted, rows)
+		if err != nil || counted.calls != 1 {
+			t.Fatalf("titles=%v calls=%d err=%v", titles, counted.calls, err)
+		}
+		for _, test := range []struct {
+			row  storage.OperatorRow
+			want string
+		}{
+			{single, "Waiting for Add the host-configurable motion contract. to merge"},
+			{multiple, "Waiting for Add the host-configurable motion contract. to merge; Ship the report to store its report " +
+				"(Prerequisite status is failed. Rerun or replace the prerequisite.)"},
+			{absent, "Waiting for item 725408f4 to reach its milestone (Prerequisite execution is missing. Repair or replace it.)"},
+		} {
+			item, err := operatorSummary(test.row, time.Now(), operatorContext{Titles: titles}, nil)
+			if err != nil || item.WaitReason == nil || *item.WaitReason != test.want {
+				t.Fatalf("wait reason = %v, want %q (err %v)", item.WaitReason, test.want, err)
+			}
+			if strings.Contains(*item.WaitReason, missing) || item.Pickup == nil || item.Pickup.Code != "dependency" ||
+				!strings.HasPrefix(*item.Pickup.Reason, "Waiting on dependency ") {
+				t.Fatalf("readable wait changed pickup semantics or exposed a bare id: %+v", item.Pickup)
+			}
+			if len(item.Dependencies) == 0 || item.Dependencies[0].ItemID != item.BlockedBy[0] {
+				t.Fatalf("dependencies do not identify prerequisites: %+v", item.Dependencies)
+			}
+		}
+		// Rows outside pickup (for example with a live writer) also read their prerequisites.
+		running := single
+		running.Status = "running"
+		item, err := operatorSummary(running, time.Now(), operatorContext{Titles: titles}, nil)
+		if err != nil || item.WaitReason == nil || *item.WaitReason != "Waiting for Add the host-configurable motion contract. to merge" {
+			t.Fatalf("blocked running row reason = %v (err %v)", item.WaitReason, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 

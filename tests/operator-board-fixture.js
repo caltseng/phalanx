@@ -42,6 +42,18 @@
     nextAction: "Waiting on a prerequisite with a very long explanation that must stay discoverable without stacking desktop metadata"
   };
   const external = { ...queued, id: "external", title: "Await CI", status: "waiting_for_external" };
+  const upstreamIds = ["a1".repeat(16), "725408f472f0484e90cc9af8fd3774d6"];
+  const blocked = { ...queued, id: "blocked", itemId: "item-blocked", title: "Animate the motion surface",
+    publicationMode: "ready", nextAction: null,
+    waitReason: "Waiting for Add the host-configurable motion contract to merge; item 725408f4 to reach its milestone " +
+      "(Prerequisite execution is missing. Repair or replace it.)",
+    waitDependencies: [
+      { itemId: upstreamIds[0], title: "Add the host-configurable motion contract", milestone: "checked_in",
+        phrase: "to merge", reason: "Waiting for prerequisite milestone checked_in" },
+      { itemId: upstreamIds[1], title: "item 725408f4", milestone: "",
+        phrase: "to reach its milestone (Prerequisite execution is missing. Repair or replace it.)",
+        reason: "Prerequisite execution is missing. Repair or replace it." }
+    ] };
   const resumed = { ...queued, id: "resumed", title: "Resumed work",
     writer: { state: "ended", runtime: "codex", captainId: "cap-ended", sessionId: nativeId, sessionLink: sessionLink(codexUrl) } };
   const failure = {
@@ -173,7 +185,7 @@
       if (offline) throw new Error("API offline");
       if (kind === "open") {
         if (!openReady) await firstOpen;
-        return snapshot("open:" + cursor, { items: cursor ? [queued] : [waiting, running, ...layoutRows, queued, external, resumed], nextCursor: cursor ? null : "more-open" });
+        return snapshot("open:" + cursor, { items: cursor ? [queued] : [waiting, running, ...layoutRows, queued, blocked, external, resumed], nextCursor: cursor ? null : "more-open" });
       }
       return snapshot("closed:" + cursor, { items: cursor ? [] :
         [success, observed, ready, short, failure, draft, cancelled, superseded, supersededTwo, report, separated,
@@ -397,6 +409,19 @@
       "An ended open-work binding does not claim a current Captain");
     assert(line("resumed").querySelector(".writer").textContent === "session",
       "Historical session links do not repeat meaningless ended labels");
+    const blockedReason = line("blocked").querySelector(".reason");
+    const dependencyLinks = [...blockedReason.querySelectorAll("a.dependency")];
+    assert(blockedReason.textContent === blocked.waitReason && !/[0-9a-f]{32}/.test(blockedReason.textContent) &&
+      dependencyLinks.length === 2 && dependencyLinks[0].getAttribute("href") === "/operator/items/" + upstreamIds[0] &&
+      dependencyLinks[0].textContent === "Add the host-configurable motion contract" &&
+      dependencyLinks[1].textContent === "item 725408f4",
+    "Dependency waits name each prerequisite by its linked title rather than a bare ID");
+    assert(upstreamIds.every(id => blockedReason.title.includes(id)) &&
+      blockedReason.title.includes("Prerequisite execution is missing"),
+    "The dependency tooltip keeps full IDs and recorded reasons");
+    assert(dependencyLinks.every(link => getComputedStyle(link).display === "inline" &&
+      [...link.getClientRects()].every(rect => rect.height < 30)),
+    "Prerequisite links stay inline with the sentence at " + innerWidth + "px");
     if (innerWidth > 760) {
       for (const selector of [".captains", ".sec-active .items", ".sec-queued .items", ".closed"]) {
         const rows = [...root.querySelectorAll(selector + " > .row > .line")];
