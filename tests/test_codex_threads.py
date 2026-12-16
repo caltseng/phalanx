@@ -4,8 +4,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from phalanx import codex_threads, shift
+from phalanx import codex_threads, shift, shift_cli
 from phalanx.charter import ShiftError
 
 
@@ -37,6 +38,9 @@ for line in sys.stdin:
         thread = next(t for t in state["threads"] if t["id"] == params["threadId"])
         thread["turns"].append({"items": [{"type": "userMessage", "content": params["input"]}]}); save()
         result = {"turn": {"id": "turn-1", "status": "inProgress"}}
+    elif method == "thread/archive" and params["threadId"] == "missing":
+        print(json.dumps({"id": message["id"], "error": {"message": "thread not found"}}), flush=True)
+        continue
     print(json.dumps({"id": message["id"], "result": result}), flush=True)
 """
 
@@ -101,7 +105,6 @@ class CodexThreadTest(unittest.TestCase):
 
     def test_cli_confirms_the_reserved_writer_with_the_thread(self):
         from argparse import Namespace
-        from phalanx import shift_cli
         launch = {**self.launch, "item_id": "item-1", "execution_id": "exec-1", "writer": {"id": "writer-1"}}
         launch_file = self.root / "launch.json"
         launch_file.write_text(json.dumps(launch), encoding="utf-8")
@@ -114,6 +117,55 @@ class CodexThreadTest(unittest.TestCase):
             "captain_id": "captain-1", "writer_id": "writer-1", "session_id": result["thread"]["session_id"]}})])
         with self.assertRaisesRegex(ShiftError, "runtime is codex"):
             shift_cli._codex_thread_command(api, {"runtime": "copilot-app"}, args)
+
+    def test_captain_cli_starts_and_names_keeper_and_successor_threads(self):
+        from argparse import Namespace
+        config = {"runtime": "codex", "codex_app_server": self.command, "shift_command": "phx shift"}
+        handoff = self.root / "handoff.json"
+        kickoff = "Register with --parent ending-captain and follow First wake."
+        handoff.write_text(json.dumps({"captain": {"id": "ending-captain"}, "successors": [],
+                                      "session_name": "phx successor", "kickoff": kickoff}), encoding="utf-8")
+        for file, parent, expected_name, expected_kickoff in (
+            (None, "stale-captain", "phx captain keeper", "--parent stale-captain"),
+            (handoff, None, "phx successor", kickoff),
+        ):
+            with self.subTest(name=expected_name):
+                args = Namespace(cwd=self.worktree, handoff=file, parent=parent)
+                result = shift_cli._codex_captain_command(config, args)
+                calls = dict(self.recorded()["calls"])
+                self.assertEqual(calls["thread/name/set"], {"threadId": result["session_id"],
+                                                           "name": expected_name})
+                first_input = calls["turn/start"]["input"][0]["text"]
+                if file:
+                    self.assertEqual(first_input.split("\n\n", 1)[1], expected_kickoff)
+                else:
+                    self.assertIn(expected_kickoff, first_input)
+                self.assertEqual(calls["turn/start"]["sandboxPolicy"]["writableRoots"], [self.worktree])
+                retry = shift_cli._codex_captain_command(config, args)
+                self.assertTrue(retry["reused"])
+                self.assertEqual(retry["session_id"], result["session_id"])
+        self.assertEqual([m for m, _ in self.recorded()["calls"]].count("turn/start"), 2)
+
+    def test_archive_cli_checks_preservation_and_only_records_confirmed_archive(self):
+        from argparse import Namespace
+        config = {"runtime": "codex", "codex_app_server": self.command}
+        args = Namespace(session="writer-thread", by="creator", item="item-1", worktree=None, no_worktree=False)
+
+        def api(route, *, method, body):
+            self.assertEqual((route, method), ("/v1/session-archives", "PUT"))
+            return body
+
+        with patch.object(shift_cli, "archive_check", return_value={"can_archive": False}) as check:
+            self.assertFalse(shift_cli._codex_archive_command(api, config, {}, args)["can_archive"])
+            self.assertEqual(self.recorded()["calls"], [])
+            check.return_value = {"can_archive": True}
+            receipt = shift_cli._codex_archive_command(api, config, {}, args)
+            self.assertIn(["thread/archive", {"threadId": args.session}], self.recorded()["calls"])
+            self.assertEqual((receipt["outcome"], receipt["reported_by"]), ("archived", "creator"))
+            args.session = "missing"
+            refused = shift_cli._codex_archive_command(api, config, {}, args)
+            self.assertEqual(refused["outcome"], "refused")
+            self.assertIn("thread not found", refused["reason"])
 
     def test_codex_runtime_needs_no_session_workspace(self):
         checkout = str(self.root)

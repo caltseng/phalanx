@@ -324,10 +324,10 @@ and never claim an effect the runtime did not confirm.
 | Recurring Captain wake on its own chat | Session automation (`save_session_automation`, every 5 minutes) | Thread automation on the Captain's thread, every 5 minutes |
 | Early wake when a worker goes idle | An idle notice may invoke the model, but coalesce cleanup when nothing changed. | Codex: only 5-minute wakes verified |
 | Scheduled keeper that starts a fresh run | App automation (`save_workflow`, `*/30 * * * *`) | Standalone or project automation every 30 minutes |
-| Keeper starts a Captain with its own wake | `create_session` with a 5-minute `schedule` | **Limitation:** same as worker start. The keeper gives the owner the Captain kickoff, including `--parent <most recent Captain ID>` when one exists; the owner starts it and adds its thread automation |
-| Ending Captain starts its successor | `create_session` with `shift handoff`'s `session_name` and `kickoff` | **Limitation:** same as worker start. The Captain gives the owner `session_name` and `kickoff` unchanged (the kickoff already names the parent), after checking its registered `successors` |
-| Rename a session | `rename_session` | **Limitation:** no verified agent-callable rename; report unsupported naming as the forwarding prompt requires |
-| Creator archive | `archive_session` by the creating session | **Limitation:** no verified agent-callable archive. After `shift archive-check` passes, record `shift archive-result --outcome refused` with the reason and notify the owner once; record `archived` only after native proof that the owner archived it |
+| Keeper starts a Captain with its own wake | `create_session` with a 5-minute `schedule` | [`shift codex-captain --keeper`](codex-launch.md#captain-threads) launches and names the thread with the keeper kickoff; configure its thread automation separately |
+| Ending Captain starts its successor | `create_session` with `shift handoff`'s `session_name` and `kickoff` | [`shift codex-captain --handoff`](codex-launch.md#captain-threads) uses the handoff's name and kickoff after reconciling registered and native successors; configure its thread automation separately |
+| Rename a session | `rename_session` | `shift codex-rename` calls `thread/name/set` for the supplied native thread ID |
+| Creator archive | `archive_session` by the creating session | `shift codex-archive` runs the preservation check, calls `thread/archive` and records its outcome; it does not remove a worktree |
 | Repository trust gate | Folder-project trust prompt; trusting the `worktrees` project once covers every item | No project trust root; the owner answers any native Codex trust or approval prompt |
 | Open the operator dashboard | Browser canvas | In-app browser or preview if available; otherwise give the owner the link |
 
@@ -371,12 +371,14 @@ This is one worked example of the table above.
    it with `shift writer --session-id <thread ID>` only after that message contains the exact full
    `session_identity.writer_nonce`; until then it reserves nothing else. After a lost reply, ask
    the owner whether a thread with that nonce exists rather than assuming none does.
-5. Run the keeper as a Codex automation every 30 minutes with the Copilot example's prompt. A
-   needed Captain's kickoff (with `--parent <most recent Captain ID>` when one exists) goes to
-   the owner, who starts it as in steps 2 and 3.
-6. At shift end, unless `successors` already include one, the Captain gives the owner
-   `shift handoff`'s `session_name` and `kickoff` unchanged; repeat requests reuse that output.
-7. Archive and rename follow the capability table's limitations.
+5. Run the keeper as a Codex automation every 30 minutes with the Copilot example's prompt.
+   When recovery is needed, use `shift codex-captain --cwd <Captain workspace> --keeper`,
+   adding `--parent <most recent Captain ID>` when one exists. Configure the wake as in step 3.
+6. At shift end, reconcile registered and native successors first. If none exists, save the
+   `shift handoff` result and use `shift codex-captain --cwd <Captain workspace> --handoff <file>`.
+   Configure the returned thread's wake as in step 3.
+7. For archive and rename, use the commands in the capability table and follow creator cleanup
+   and native authority rules.
 
 Follow [Captain shifts and handoff](#captain-shifts-and-handoff) for runtime-neutral
 lifetime, reinforcement, recovery and handoff rules.

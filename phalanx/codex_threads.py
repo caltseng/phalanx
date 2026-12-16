@@ -1,4 +1,4 @@
-"""Open a Codex worker thread at an item's prepared worktree through a local Codex app-server.
+"""Open and manage Phalanx threads through a local Codex app-server.
 
 The thread is started by path (`thread/start` with `cwd`), so no Codex project has to be
 registered for the worktrees folder. Recovery is by the writer nonce: before starting a
@@ -49,18 +49,18 @@ def _first_message(thread):
     return ""
 
 
-def _matching_threads(server, worktree, nonce):
+def _matching_threads(server, cwd, matches_kickoff):
     matches, cursor = [], None
     while True:
-        params = {"cwd": worktree, "limit": 100}
+        params = {"cwd": cwd, "limit": 100}
         if cursor:
             params["cursor"] = cursor
         page = server.call("thread/list", params) or {}
         for summary in page.get("data") or []:
-            if not _same_path(summary.get("cwd"), worktree):
+            if not _same_path(summary.get("cwd"), cwd):
                 continue
             thread = server.call("thread/read", {"threadId": summary["id"], "includeTurns": True}) or {}
-            if nonce in _first_message(thread.get("thread") or {}):
+            if matches_kickoff(_first_message(thread.get("thread") or {})):
                 matches.append(summary["id"])
         cursor = page.get("nextCursor")
         if not cursor:
@@ -87,42 +87,78 @@ def open_worker_thread(launch, *, command=None, timeout=120):
     for path in _git_dirs(worktree):
         if not any(_same_path(path, root) for root in roots):
             roots.append(path)
+    return _launch_thread(worktree, kickoff, launch.get("session_name"), roots,
+                          lambda message: nonce in message, "writer nonce", command, timeout)
+
+
+def open_captain_thread(cwd, kickoff, name, parent, *, command=None, timeout=120):
+    """Start or recover the Captain for this predecessor (or the initial keeper)."""
+    if not Path(cwd).is_absolute() or not Path(cwd).is_dir():
+        raise ShiftError("A Codex Captain needs an existing absolute workspace path")
+    if not isinstance(kickoff, str) or not kickoff.strip() or not isinstance(name, str) or not name.strip():
+        raise ShiftError("A Codex Captain needs a kickoff and session name")
+    cwd = str(Path(cwd).resolve())
+    marker = f"Phalanx Captain launch parent: {parent or 'bootstrap'}\n"
+    return _launch_thread(cwd, marker + "\n" + kickoff, name, [cwd],
+                          lambda message: message.startswith(marker),
+                          "Captain launch identity", command, timeout)
+
+
+def _launch_thread(cwd, kickoff, name, roots, matches_kickoff, identity, command, timeout):
     try:
         with AppServer(command, timeout, proxy=True) as server:
-            return _open_thread(server, launch, worktree, nonce, roots)
+            return _open_thread(server, cwd, kickoff, name, roots, matches_kickoff, identity)
     except (OSError, RequestError) as error:
         raise ShiftError(str(error)) from error
 
 
-def _open_thread(server, launch, worktree, nonce, roots):
-    matches = _matching_threads(server, worktree, nonce)
+def rename_thread(thread_id, name, *, command=None, timeout=120):
+    _thread_action("thread/name/set", {"threadId": thread_id, "name": name}, command, timeout)
+
+
+def archive_thread(thread_id, *, command=None, timeout=120):
+    _thread_action("thread/archive", {"threadId": thread_id}, command, timeout)
+
+
+def _thread_action(method, params, command, timeout):
+    try:
+        with AppServer(command, timeout, proxy=True) as server:
+            if not isinstance(server.call(method, params), dict):
+                raise ShiftError(f"Codex {method} did not confirm the action")
+    except (OSError, RequestError) as error:
+        raise ShiftError(str(error)) from error
+
+
+def _open_thread(server, cwd, kickoff, name, roots, matches_kickoff, identity):
+    matches = _matching_threads(server, cwd, matches_kickoff)
     if len(matches) > 1:
-        raise ShiftError("More than one Codex thread carries this writer nonce; confirm one and stop the "
+        raise ShiftError(f"More than one Codex thread carries this {identity}; confirm one and stop the "
                          f"others before retrying: {', '.join(matches)}")
     if matches:
-        return {"session_id": matches[0], "reused": True, "cwd": worktree}
-    started = server.call("thread/start", {"cwd": worktree, "sandbox": "workspace-write",
+        return {"session_id": matches[0], "reused": True, "cwd": cwd}
+    started = server.call("thread/start", {"cwd": cwd, "sandbox": "workspace-write",
                                            "approvalPolicy": APPROVAL_POLICY}) or {}
     thread = started.get("thread") or {}
     thread_id = thread.get("id")
-    if not thread_id or not _same_path(thread.get("cwd") or started.get("cwd"), worktree):
-        raise ShiftError("Codex thread/start did not return a thread at the item worktree")
-    if launch.get("session_name"):
+    if not thread_id or not _same_path(thread.get("cwd") or started.get("cwd"), cwd):
+        raise ShiftError("Codex thread/start did not return a thread at the requested workspace")
+    result = {"session_id": thread_id, "reused": False, "cwd": cwd, "writable_roots": roots}
+    if name:
         try:
-            server.call("thread/name/set", {"threadId": thread_id, "name": launch["session_name"]})
-        except RequestError:
-            pass  # A name is cosmetic; the nonce identifies the writer.
+            server.call("thread/name/set", {"threadId": thread_id, "name": name})
+        except RequestError as error:
+            result["name_error"] = str(error)
     server.call("turn/start", {
-        "threadId": thread_id, "input": [{"type": "text", "text": launch["kickoff"]}],
+        "threadId": thread_id, "input": [{"type": "text", "text": kickoff}],
         "approvalPolicy": APPROVAL_POLICY,
         "sandboxPolicy": {"type": "workspaceWrite", "writableRoots": roots, "networkAccess": True},
     })
-    # Recovery finds a writer by its recorded first message, so return only once it is durable.
+    # Recovery uses the recorded first message, so return only once it is durable.
     while True:
         reply = server.call("thread/read", {"threadId": thread_id, "includeTurns": True}) or {}
-        if nonce in _first_message(reply.get("thread") or {}):
-            return {"session_id": thread_id, "reused": False, "cwd": worktree, "writable_roots": roots}
+        if matches_kickoff(_first_message(reply.get("thread") or {})):
+            return result
         if time.monotonic() >= server.deadline:
             raise ShiftError(f"Codex thread {thread_id} has not recorded its kickoff yet; rerun to recover it "
-                             "by nonce before confirming any writer")
+                             f"by {identity}")
         time.sleep(0.5)

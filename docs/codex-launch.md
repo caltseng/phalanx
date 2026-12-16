@@ -1,4 +1,4 @@
-# Codex path-based worker launch
+# Codex path-based thread launch
 
 `phx shift codex-thread --captain ID --launch FILE` opens a Codex worker thread at an item's
 prepared worktree without registering a Codex project. It is the Codex row of the
@@ -27,6 +27,31 @@ No Codex project is created or used, so the base checkout is never a workspace r
 own approval prompts stay with the native client; Phalanx never answers them. Existing
 project-based configurations are unchanged: `session_workspace` is still passed through for
 runtimes that open sessions in a project, and the owner-started thread flow still works.
+
+## Captain threads
+
+After the keeper or ending Captain reconciles existing sessions, run one of:
+
+```text
+phx shift codex-captain --cwd ABSOLUTE_WORKSPACE --keeper [--parent CAPTAIN_ID]
+phx shift codex-captain --cwd ABSOLUTE_WORKSPACE --handoff FILE
+```
+
+Use the same Captain workspace on recovery. `FILE` is the current saved `shift handoff`
+result; the launcher uses its name and kickoff. Both forms use the worker launcher's
+app-server path, but restrict writes to the Captain workspace and leave first-wake registration
+to the new thread. The first message starts with a stable predecessor marker (or `bootstrap`
+for a keeper with no predecessor), so retries recover the same thread even after a rename.
+Reconcile manually started threads without that marker before launching. The launcher does not
+install a wake: configure the returned thread's five-minute automation separately.
+
+Use `shift codex-rename --session ID --name NAME` to retry a reported naming error or apply
+an authorized rename. Once native cleanup eligibility is verified, use
+`shift codex-archive --session ID --by CREATOR_ID --item ITEM_ID` for a writer, or use
+`--worktree PATH` or `--no-worktree` where `archive-check` permits it. The command records
+`archived` only after Codex confirms `thread/archive`. On refusal or an uncertain result,
+follow the cleanup prompt; do not retry an uncertain archive. Codex archives the thread,
+not the worktree.
 
 ## Host boundary
 

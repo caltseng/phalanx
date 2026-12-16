@@ -30,4 +30,7 @@ Every 30 minutes, recover a missing Captain; never take over live work. Load
    when one exists so it inherits the handoff and intents. A creator cleanup wake never
    launches another Captain.
 
+For Codex, use `phx shift codex-captain --cwd <absolute Captain workspace> --keeper`
+with that same optional `--parent`, then configure the returned thread's wake separately.
+
 Incoming Captains read the current workflow and charter, not copied summaries.

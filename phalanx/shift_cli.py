@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 from . import codex_threads, quota as quota_source, shift
-from .api_client import APIClient, quote_segment as _q
+from .api_client import APIClient, APIError, quote_segment as _q
 from .api_client import repository_remotes
 from .charter import ShiftError, delegated_intake, load_charter, load_config
 from .json_utils import print_json
@@ -92,14 +92,17 @@ def configure_shift_parser(shift):
     retire = actions.add_parser("retire-reconciler", parents=[shared],
                                 help="forget a decommissioned reconciler's heartbeat")
     retire.add_argument("runner_id")
-    check = actions.add_parser("archive-check", parents=[shared],
-                               help="check local work before using runtime session tools to archive")
-    check.add_argument("--session", required=True)
-    check.add_argument("--by", required=True, help="reporting native session ID")
-    location = check.add_mutually_exclusive_group(required=True)
-    location.add_argument("--item")
-    location.add_argument("--worktree", type=Path)
-    location.add_argument("--no-worktree", action="store_true")
+    for action, help_text in (
+        ("archive-check", "check local work before using runtime session tools to archive"),
+        ("codex-archive", "check preservation, archive a Codex thread, and record its result"),
+    ):
+        check = actions.add_parser(action, parents=[shared], help=help_text)
+        check.add_argument("--session", required=True)
+        check.add_argument("--by", required=True, help="reporting native session ID")
+        location = check.add_mutually_exclusive_group(required=True)
+        location.add_argument("--item")
+        location.add_argument("--worktree", type=Path)
+        location.add_argument("--no-worktree", action="store_true")
     actions.add_parser("worktree-inventory", parents=[shared],
                        help="report direct worktree storage and lifecycle evidence without removing anything")
     archived = actions.add_parser("archive-result", parents=[shared],
@@ -131,6 +134,16 @@ def configure_shift_parser(shift):
     codex.add_argument("--captain", required=True)
     codex.add_argument("--launch", type=Path, required=True, help="the saved `shift launch` result JSON")
     codex.add_argument("--timeout", type=float, default=120, help="seconds to wait for the app-server")
+    captain_thread = actions.add_parser("codex-captain", parents=[shared],
+                                        help="open or recover a Codex Captain thread")
+    captain_thread.add_argument("--cwd", type=Path, required=True, help="absolute Captain workspace path")
+    source = captain_thread.add_mutually_exclusive_group(required=True)
+    source.add_argument("--keeper", action="store_true", help="start a Captain from the keeper")
+    source.add_argument("--handoff", type=Path, help="saved `shift handoff` result JSON")
+    captain_thread.add_argument("--parent", help="most recent Captain ID for a keeper launch")
+    rename = actions.add_parser("codex-rename", parents=[shared], help="rename an exact Codex thread")
+    rename.add_argument("--session", required=True)
+    rename.add_argument("--name", required=True)
     writer = actions.choices["writer"]
     writer.add_argument("--session-id", help="the launched native session's ID (confirms the launch)")
     writer.add_argument("--session-url")
@@ -256,18 +269,71 @@ def _writer_command(api, args):
     return api(_writer_route(args), body=body, method="PATCH")
 
 
-def _codex_thread_command(api, config, args):
+def _codex_command(config):
     if config["runtime"] != "codex":
-        raise ShiftError("codex-thread needs a shift config whose runtime is codex")
+        raise ShiftError("This command needs a shift config whose runtime is codex")
+    return config.get("codex_app_server")
+
+
+def _codex_thread_command(api, config, args):
+    command = _codex_command(config)
     launch = json.loads(args.launch.read_text(encoding="utf-8-sig"))
     if not isinstance(launch, dict) or not isinstance(launch.get("writer"), dict):
         raise ShiftError("The launch file must hold one `shift launch` result")
-    command = config.get("codex_app_server")
     thread = codex_threads.open_worker_thread(launch, command=command, timeout=args.timeout)
     route = (f"/v1/items/{_q(launch['item_id'])}/executions/{_q(launch['execution_id'])}/writer")
     confirmed = api(route, method="PATCH", body={
         "captain_id": args.captain, "writer_id": launch["writer"]["id"], "session_id": thread["session_id"]})
     return {"thread": thread, "writer": confirmed.get("writer", confirmed)}
+
+
+def _codex_captain_command(config, args):
+    command = _codex_command(config)
+    if args.handoff:
+        if args.parent:
+            raise ShiftError("--parent applies only to a keeper launch")
+        handoff = json.loads(args.handoff.read_text(encoding="utf-8-sig"))
+        if not isinstance(handoff, dict) or not isinstance(handoff.get("captain"), dict):
+            raise ShiftError("The handoff file must hold one `shift handoff` result")
+        if handoff.get("successors") != []:
+            raise ShiftError("Reconcile the registered successors before launching a Captain")
+        parent = handoff["captain"].get("id")
+        if not parent:
+            raise ShiftError("The handoff does not identify a predecessor Captain")
+        kickoff, name = handoff.get("kickoff"), handoff.get("session_name")
+    else:
+        parent, name = args.parent, "phx captain keeper"
+        shift_command = config.get("shift_command") or f"python -m phalanx shift --config {Path(args.config).resolve()}"
+        start = "phx shift start --session-ref <your native session ID>"
+        if parent:
+            start += f" --parent {parent}"
+        kickoff = (f"In this chat, `phx shift` means `{shift_command}`. "
+                   f"Run `phx shift prompt captain` and follow First wake; register with `{start}`.")
+    return codex_threads.open_captain_thread(args.cwd, kickoff, name, parent, command=command)
+
+
+def _codex_archive_command(api, config, charter, args):
+    command = _codex_command(config)
+    check = archive_check(api, config, charter, args.session, args.by,
+                          item_id=args.item, worktree=args.worktree, no_worktree=args.no_worktree)
+    if not check["can_archive"]:
+        return check
+    try:
+        codex_threads.archive_thread(args.session, command=command)
+    except ShiftError as error:
+        outcome, reason = "refused", str(error)
+    else:
+        outcome, reason = "archived", "Codex thread/archive confirmed"
+    try:
+        return archive_result(api, args.session, outcome, reason, args.by)
+    except APIError as error:
+        raise ShiftError(f"{reason}; recording {outcome} for {args.session} failed: {error}. "
+                         "Reconcile the receipt without repeating the native archive.") from error
+
+
+def _codex_rename_command(config, args):
+    codex_threads.rename_thread(args.session, args.name, command=_codex_command(config))
+    return {"session_id": args.session, "name": args.name}
 
 
 def run_shift(args):
@@ -283,6 +349,10 @@ def run_shift(args):
     charter = load_charter(config)
     if args.shift_command == "charter":
         result = charter
+    elif args.shift_command == "codex-captain":
+        result = _codex_captain_command(config, args)
+    elif args.shift_command == "codex-rename":
+        result = _codex_rename_command(config, args)
     elif args.shift_command == "intake":
         runner_token = os.environ.get("PHALANX_RUNNER_TOKEN")
         owner_token = os.environ.get("PHALANX_OWNER_TOKEN")
@@ -306,7 +376,7 @@ def run_shift(args):
         else:
             captain_id = getattr(args, "captain", None)
         captain_session = (session_reference(args.by, config["runtime"])
-                           if args.shift_command in {"archive-check", "archive-result"} else None)
+                           if args.shift_command in {"archive-check", "archive-result", "codex-archive"} else None)
         api = APIClient(config["base_url"], token, captain_id=captain_id, captain_session=captain_session).call
         handlers = {
             "wake": lambda: shift.wake(api, charter, args.captain, config=config),
@@ -326,6 +396,7 @@ def run_shift(args):
             "archive-check": lambda: archive_check(api, config, charter, args.session, args.by,
                 item_id=args.item, worktree=args.worktree, no_worktree=args.no_worktree),
             "archive-result": lambda: archive_result(api, args.session, args.outcome, args.reason, args.by),
+            "codex-archive": lambda: _codex_archive_command(api, config, charter, args),
             "worktree-inventory": lambda: inventory(api, config, charter, repository_remotes(api)),
             "launch": lambda: shift.launch_fill(api, config, charter, args.captain,
                 independent_final_head_review=args.independent_final_head_review, charter_revision=args.charter_revision)
