@@ -6,7 +6,7 @@
 - Implement against the current Markdown spec in small, independently reviewable PRs. Track remaining work in [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
 - Feature PRs don't edit IMPLEMENTATION_PLAN.md. The Captain or plan session batches status and ordering updates after merges.
 - Branch new work from `main`. Stack only when the code truly depends on an unmerged PR.
-- The Captain answers owner and design questions on Phalanx development with a best guess and logs each in [docs/decisions.md](docs/decisions.md) for the repository owner's review. Record who decided each row, and don't change an explicit owner decision without asking the owner. Ask the owner only for missing authority or credentials.
+- The Captain resolves routine design questions and logs decisions and their actual authors in [docs/decisions.md](docs/decisions.md) for owner review. To change an explicit owner decision or obtain missing authority, follow [Owner decisions](phalanx/prompts/captain.md#owner-decisions).
 
 ## Design priorities
 

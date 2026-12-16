@@ -138,7 +138,8 @@ For a genuine owner decision or missing authority, record the blocker, actor, op
 proposed default and observable resume trigger:
 `$work question "<reason and responsible actor>" --attempt <ID> --option "<choice>" --default "<choice>" --handoff "<evidence; resume trigger>"`.
 Name the Captain for environment/tooling repair. Omit `--attempt` during attempt-free
-delivery. Resume the queued stage on the versioned reply; verify the actual gate separately.
+delivery. Ask the owner in this child only; never request a blocking Captain prompt or relay.
+Resume the queued stage on the versioned reply; verify the actual gate separately.
 Report material changes with next actions, coalescing duplicates. Use
 [Delivery blockers](../../docs/writer-operations.md#delivery-blockers) for external holds
 and release decisions made obsolete by exact-head rework.
