@@ -13,7 +13,7 @@ from .charter import ShiftError, delegated_intake, load_charter, load_config
 from .json_utils import print_json
 from .muster import direct_config
 from .session_links import captain_lookup_route, session_reference
-from .shift_archive import archive_check, archive_result
+from .shift_archive import archive_check, archive_result, archive_status
 from .worktree_inventory import inventory
 
 
@@ -92,6 +92,10 @@ def configure_shift_parser(shift):
     retire = actions.add_parser("retire-reconciler", parents=[shared],
                                 help="forget a decommissioned reconciler's heartbeat")
     retire.add_argument("runner_id")
+    lookup = actions.add_parser("archive-status", parents=[shared],
+                                help="inspect exact session bindings and receipt without retrying cleanup")
+    lookup.add_argument("--session", required=True)
+    lookup.add_argument("--by", required=True, help="reporting native session ID")
     check = actions.add_parser("archive-check", parents=[shared],
                                help="check local work before using runtime session tools to archive")
     check.add_argument("--session", required=True)
@@ -360,7 +364,7 @@ def run_shift(args):
         else:
             captain_id = getattr(args, "captain", None)
         captain_session = (session_reference(args.by, config["runtime"])
-                           if args.shift_command in {"archive-check", "archive-result"} else None)
+                           if args.shift_command in {"archive-status", "archive-check", "archive-result"} else None)
         api = APIClient(config["base_url"], token, captain_id=captain_id, captain_session=captain_session).call
         handlers = {
             "wake": lambda: shift.wake(api, charter, args.captain, config=config),
@@ -377,6 +381,7 @@ def run_shift(args):
             "handoff": lambda: shift.handoff(api, charter, args.captain, args.note,
                 _shift_command(config, args.config, home)),
             "retire-reconciler": lambda: api(f"/v1/reconcilers/{_q(args.runner_id)}", method="DELETE"),
+            "archive-status": lambda: archive_status(api, args.session),
             "archive-check": lambda: archive_check(api, config, charter, args.session, args.by,
                 item_id=args.item, worktree=args.worktree, no_worktree=args.no_worktree),
             "archive-result": lambda: archive_result(api, args.session, args.outcome, args.reason, args.by),
