@@ -13,15 +13,5 @@ contains local paths and session identifiers; keep it with the operator.
 
 Only the latest writer for each execution is projected. Older session identities and
 tracked-file cleanliness are unknown; the inventory does not run checkout filters.
-
-## Retention
-
-Archiving a native session does not establish that a direct worktree was removed. In
-particular, a worker launched in a folder project uses an external linked Git worktree
-inside that folder. The archive receipt and repository lock do not exclude a native
-resume or a launch between preparation and writer registration.
-
-There is no removal command. The `reclamation_blockers` field lists problems the
-inventory found for that row; an empty list is not proof that removal is safe. Age,
-idle status, an archive receipt and a merged PR do not rule out a session restore,
-a new launch, concurrent access or local data that the inventory does not inspect.
+There is no removal command, and an empty `reclamation_blockers` list is not proof that
+removing a worktree is safe.

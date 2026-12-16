@@ -152,11 +152,6 @@ head branches after merge; you can restore a deleted branch from its PR.
 
 For PR delivery, configure `reconciler.json` and trusted validation separately from
 Captain pickup, then start or restart the reconciler with that configuration.
-Upgrade the server before the Captain client that sends `charter_repositories`.
-An eligible Captain wake requeues obsolete charter coverage waits without answering
-owner questions. It checks that the wait's configured or explicit base exists on
-origin. If it exists remotely but is missing locally, fetch its origin-tracking ref
-on the mapped runner and retry the wake.
 
 ### Grant repository trust once
 

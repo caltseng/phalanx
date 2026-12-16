@@ -1,0 +1,11 @@
+[
+  ["001_schema26.sql", false],
+  ["002_query_helpers.sql", false],
+  ["003_import_receipt.sql", false],
+  ["004_json_text.sql", false],
+  ["005_retained_sqlite26.sql", false],
+  ["006_dispatch_pauses.sql", true],
+  ["007_dispatch_pause_resume.sql", true],
+  ["008_provider_quotas.sql", true],
+  ["009_captain_briefings.sql", true]
+]

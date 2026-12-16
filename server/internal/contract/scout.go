@@ -108,21 +108,10 @@ func ValidateScoutSettings(value any, keys []string) (ScoutSettings, []Issue) {
 	}
 	if value, exists := v.required(body, "repositories", at); exists {
 		where := location(at, "repositories")
-		entries, ok := value.([]any)
-		if !ok {
-			v.issue("Input should be a valid list", where)
-		} else {
-			start := len(v.issues)
-			for index, entry := range entries {
-				result.Repositories = append(result.Repositories, v.text(entry, location(where, index), false, 0, 0, identifier))
-			}
-			if len(v.issues) == start {
-				if len(entries) > 100 {
-					v.tooLong(where, 100, len(entries))
-				} else if len(entries) == 0 {
-					v.issue("List should have at least 1 item after validation, not 0", where)
-				}
-			}
+		if v.list(value, where, 100, func(entry any, at []any) {
+			result.Repositories = append(result.Repositories, v.text(entry, at, false, 0, 0, identifier))
+		}) && len(result.Repositories) == 0 {
+			v.issue("List should have at least 1 item after validation, not 0", where)
 		}
 	}
 	v.extras(keys, []string{"expected_revision", "enabled", "cadence_minutes", "author_login", "author_id", "repositories"}, at)
@@ -210,19 +199,9 @@ func ValidateScoutPage(value any, keys []string) (ScoutPage, []Issue) {
 		result.VerifiedID = v.positive(value, location(at, "verified_id"))
 	}
 	if value, exists := v.required(body, "issues", at); exists {
-		where := location(at, "issues")
-		entries, ok := value.([]any)
-		if !ok {
-			v.issue("Input should be a valid list", where)
-		} else {
-			start := len(v.issues)
-			for index, entry := range entries {
-				result.Issues = append(result.Issues, v.scoutIssue(entry, location(where, index)))
-			}
-			if len(v.issues) == start && len(entries) > 30 {
-				v.tooLong(where, 30, len(entries))
-			}
-		}
+		v.list(value, location(at, "issues"), 30, func(entry any, at []any) {
+			result.Issues = append(result.Issues, v.scoutIssue(entry, at))
+		})
 	}
 	if value, exists := v.required(body, "has_more", at); exists {
 		result.HasMore = v.boolean(value, location(at, "has_more"), false)

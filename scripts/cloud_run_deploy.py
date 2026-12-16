@@ -247,25 +247,20 @@ def push_eligible(repo: str, push_range: Path, candidate: str) -> bool:
 def schema_identity(repo: str, commit: str):
     """Everything that decides which PostgreSQL ledger a server build accepts."""
     try:
-        admin = server_source.read_source(repo, commit, server_source.POSTGRES + "admin.go")
-        tree = server_source.git(repo, "ls-tree", "-r", commit, "--", server_source.POSTGRES + "migrations")
         sqlite = server_source.read_source(repo, commit, server_source.SQLITE_SCHEMA)
-        return (server_source.schema_version(admin), server_source.sqlite_version(sqlite),
-                server_source.migration_ledger(admin, tree))
+        return server_source.sqlite_version(sqlite), server_source.migration_ledger(repo, commit)
     except (ValueError, subprocess.SubprocessError) as error:
         raise Refusal(f"Cannot prove schema compatibility for {commit}: {error}") from error
 
 
-def additive_extension(serving, candidate) -> list[str]:
+def additive_extension(served, wanted) -> list[str]:
     """Migrations the candidate appends as additive, when the serving build tolerates them.
 
     The serving build then keeps working on the migrated database, so the pipeline's
     traffic restore stays a compatible rollback. Empty when anything else changed.
     """
-    serving_tolerant, served = serving
-    candidate_tolerant, wanted = candidate
-    if (not serving_tolerant or not candidate_tolerant or len(wanted) <= len(served)
-            or wanted[:len(served)] != served or not all(additive for _, _, additive in wanted[len(served):])):
+    if (len(wanted) <= len(served) or wanted[:len(served)] != served
+            or not all(additive for _, _, additive in wanted[len(served):])):
         return []
     return [name.removeprefix("migrations/") for name, _, _ in wanted[len(served):]]
 
@@ -286,14 +281,14 @@ def plan(repo: str, deployed: str, candidate: str) -> tuple[str, str]:
     wanted = schema_identity(repo, candidate)
     if serving == wanted:
         return "deploy", "Schema unchanged since the serving commit"
-    added = additive_extension(serving[2], wanted[2])
+    added = additive_extension(serving[1], wanted[1]) if serving[0] == wanted[0] else []
     if added:
         # The candidate refuses to start or report health until the database ledger
         # holds these migrations, so traffic never moves before an operator migrates.
         return "deploy", ("Additive migrations " + ", ".join(added) + " must already be applied; the "
                           "candidate's health check verifies the database and the serving build "
                           "tolerates them for rollback")
-    raise Refusal("The candidate needs a different PostgreSQL schema than the database has; "
+    raise Refusal("The candidate needs a different PostgreSQL or logical SQLite schema; "
                   "migrate and deploy through the operator upgrade procedure")
 
 

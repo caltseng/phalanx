@@ -165,8 +165,7 @@ The server keeps the greatest reported Captain `compaction_count`; omitting it o
 `null` preserves it.
 
 Captain detail and list reads expose `runtime` and `machine_name` when known.
-Heartbeats report the short hostname as `pickup.machine_name`. Upgrade the server
-before clients begin reporting it.
+Heartbeats report the short hostname as `pickup.machine_name`.
 
 ### Captain workflow reinforcement
 
