@@ -10,18 +10,11 @@
 
 ## Design priorities
 
-- **Forward progress first.** Reduce barriers and blockers, and push every item to completion. When designing a feature, prompt or process, prefer a safe default, automation or acting at the first opportunity over a new gate, confirmation, wait, expiry that forces redoing work, or manual step. Keep the real safeguards: trust, credentials, privacy, authorization, required CI and reviews, charter stops, fencing and no admin bypass. Ask the owner only when human judgment materially affects the outcome or authority is missing, and propose a default.
-- Default to self-resolution. Run checks, diagnose failures, retry transient errors, fix routine conflicts and address actionable review feedback. Keep working until an item is delivered or genuinely blocked. Then name the blocker and its recovery path, try a different scoped recovery when it can help, and keep unrelated eligible work moving within capacity.
-- Set up standing permissions and credentials for routine, in-scope operations so they run without interactive prompts. Respect repository rules and external approval gates, and surface missing access as an actionable blocker.
-- Prioritize reliable delivery and simplicity. Choose the smallest design that keeps state correct and lets interrupted work resume. Design and test for a large queue and many concurrent workers on one machine. Multi-device execution and handoff are P2.
-- Prioritize simplicity. Don't add database migrations, legacy-schema support or backwards-compatibility machinery unless the owner asks for it: change the schema, API or format directly and update its callers. This doesn't permit deleting or resetting live data, and checks, trust and authorization still apply.
+- **Forward progress first.** Favor completion: prefer safe defaults, automation and scoped standing permissions over new gates, confirmations, waits or manual steps. Preserve trust, credential, privacy, authorization, CI, review, charter and fencing safeguards; never bypass protections as admin.
+- **Prefer simplicity.** Choose the smallest design that keeps state correct and resumable. Add abstractions, services or settings only for concrete needs, and scope constraints to the operations that need them. Change schemas, APIs or formats with their callers instead of adding migrations or compatibility machinery unless the owner asks. This doesn't authorize deleting or resetting live data.
 - Keep Phalanx usable by others, not coupled to any individual's identity. Use roles in operating instructions and operator-configured identities, credentials, paths and repository mappings rather than personal defaults. Preserve identity verification, authorization, privacy and ownership checks, including the configured issue-scout author identity. Historical attribution and canonical project URLs are not personal configuration.
-- Add abstractions, services and settings only when they solve a concrete problem. Scope each constraint to the operation that needs it, and leave teams and runtimes room to work within their own repo’s requirements.
-- Follow the canonical [writer/delivery policy](phalanx/prompts/worker.md) and [Captain workflow](phalanx/prompts/captain.md), including their referenced protocols.
-- Put each new operating policy in exactly one canonical prompt; link from other guidance instead of copying it.
+- Put each operating policy in one canonical prompt and link to it instead of copying it. Follow the [Captain workflow](phalanx/prompts/captain.md#keep-work-moving) and [writer/delivery policy](phalanx/prompts/worker.md).
 - Deployment authority and live-adoption evidence follow [the deployment guide](docs/deployment.md#standing-authority-for-compatible-upgrades).
-- Never fail silently. Give every wait or failure a visible reason and a recovery path. Notify the owner when a blocker needs their attention. Every closed execution records one final output under the [final output guard](STATE_MACHINE.md#final-output-guard).
-- Two PRs are better than zero. Reuse a matching PR when found. After a bounded search, retry uncertain PR creation rather than lose delivery. Record one primary PR and surface any duplicates. Reconcile an uncertain merge before retrying and check in only the verified primary PR.
 
 ## Architecture
 
@@ -35,13 +28,13 @@
   - Keep each user's Git credentials on their own runner.
 
   Ship the single-workspace path first, and add multi-user features in their own plan rows.
-- Allow independent work to run in parallel, including within one repo. Use atomic per-item claims and isolated worktrees for PR tasks. Check for previously created outputs before retrying publication.
+- Allow independent work to run in parallel, including within one repo. Use atomic per-item claims and isolated worktrees for PR tasks. Design and test for large queues and many concurrent workers on one machine; multi-device execution and handoff are P2.
 - Reuse the item’s worktree across stages on the same machine. Support interdependent work in v1, with explicit upstream milestones and parallel execution when dependencies allow. Campaign grouping, task decomposition, and automatic replanning can come later.
-- Make max concurrency and dispatch pause configurable. Rank eligible pickup by intake priority, oldest execution first within each priority. Keep the wait reason visible when an item cannot run.
-- Keep lifecycle transitions explicit and server-owned. Every active state needs a next action, a resume trigger, or a clear recovery path. Bind validation and review evidence to the revision checked, and reconcile GitHub state before retrying publication or check-in.
-- **D1:** writers own development, self-review, publication and delivery fixes; no separate PR-stage executor or client SQLite journal exists. The reconciler observes one primary PR. Apply the [canonical work loop and merge policy](phalanx/prompts/worker.md). **D3:** trusted local checks run serially in reconciler scratch worktrees and raise flags, not a Phalanx gate.
+- Make max concurrency and dispatch pause configurable. Rank eligible pickup by intake priority, oldest execution first within each priority.
+- Keep lifecycle transitions explicit and server-owned. Active waits and failures need visible reasons and recovery paths. Closed executions have one [final output](STATE_MACHINE.md#final-output-guard). Bind validation and review evidence to the revision checked.
+- **D1:** writers own development, self-review, publication and delivery fixes. The reconciler observes one primary PR. **D3:** trusted local checks run serially in reconciler scratch worktrees and raise flags, not a Phalanx gate.
 - Define transitions in the authoritative Markdown specs, with the detailed rules in [STATE_MACHINE.md](STATE_MACHINE.md). Update its Mermaid diagrams when transitions change.
-- For architecture changes, trace the implementation and keep [the implementation map](docs/architecture.md), active operating guides and diagrams consistent. The API/Scribe server remains; the relay, Captain CLI loop, numbered slots and client journals are retired. Label historical evidence and undeployed proposals explicitly rather than turning either into current guidance.
+- For architecture changes, trace the implementation and keep [the implementation map](docs/architecture.md), active operating guides and diagrams consistent. Label historical evidence and undeployed proposals explicitly rather than turning either into current guidance.
 
 ## Working in repositories
 

@@ -29,7 +29,7 @@ If that Captain can't safely pick up the work (including when native routing or 
 is unavailable), the same receipt is the fallback: leave the item on the shared queue.
 Don't pin it to a Captain, retire a registration or submit another item. Eligible Captains
 can claim it through normal atomic dispatch. If the owner API or credential is unavailable,
-report that blocker; a message or local file is not a queue receipt.
+follow [Keep work moving](captain.md#keep-work-moving); a message or local file is not a queue receipt.
 
 A Captain may also admit a blocking follow-up within its standing authority with the same
 owner-authenticated intake, recording the blocking evidence as context. No delegation is
@@ -62,7 +62,7 @@ API access if it directly received the owner's request and has the necessary aut
 That session must reconcile existing work first, use a stable idempotency key and report the
 durable item receipt. Do not share credentials, treat its claim as proof of owner input, or
 relax charter, trust, runtime or repository restrictions. If no authorized path is available,
-report the specific missing access or authority and its recovery path.
+follow [Keep work moving](captain.md#keep-work-moving).
 
 As the exact current live Captain, perform delegated intake yourself with your configured
 owner/runner environment, never writer credentials. Save the ordinary intake JSON outside checkouts and run
@@ -84,9 +84,9 @@ queued/running/wait/terminal state. Only the durable API item is queued work; me
 admission is not execution, launch or delivery. A retry reads current state rather than
 claiming the original queued snapshot is still current. Continue ordinary pickup and capacity rules.
 An uncertain intake response is unknown, not failure: retry the identical request/key or inspect
-the known item. Missing sender verification, delegation, scope, credentials or current-Captain
-resolution gets a specific blocker, responsible operator and resume trigger; keep unrelated
-authorized work moving. Requests to expand permissions still need real owner authority.
+the known item. For missing sender verification, delegation, scope, credentials or current-Captain
+resolution, follow [Keep work moving](captain.md#keep-work-moving). Requests to expand permissions
+still need real owner authority.
 
 ## Repair verified routing mistakes
 
@@ -113,5 +113,5 @@ Terminal (cancelled, completed or failed) dependents do not block retirement; th
 remain intact for history.
 A stale fence or uncertain receipt requires inspection, not a fresh
 cancellation against whatever is now current. Never mutate the original repository binding
-or retire live/ambiguous work. If evidence or authority is missing, hold with the specific
-reason, responsible role and observable resume trigger; keep unrelated work moving.
+or retire live/ambiguous work. If evidence or authority is missing, leave the intake held
+and follow [Keep work moving](captain.md#keep-work-moving).
