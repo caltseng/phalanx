@@ -233,8 +233,15 @@ class SharedServerFixture(ServerFixture):
             self.stop_server(cls.server)
         # Backup overwrites the disposable store in place: pooled Go connections
         # must keep the same file, and SQLite invalidates their cached schema.
+        deadline = time.monotonic() + WAIT_SECONDS
+
+        def check_progress(status, remaining, total):
+            # sqlite3.backup retries BUSY/LOCKED even after the connection timeout.
+            if status != sqlite3.SQLITE_DONE and time.monotonic() >= deadline:
+                self.fail(f"Timed out restoring {cls.path} (SQLite status {status})")
+
         with connect(cls._empty_database, mode="ro") as source, connect(cls.path) as target:
-            source.backup(target)
+            source.backup(target, progress=check_progress)
         if cls.server.poll() is not None:
             self.start_server(cls.path)
 
