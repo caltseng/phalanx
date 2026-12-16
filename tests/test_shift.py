@@ -205,7 +205,8 @@ class ShiftPromptTest(unittest.TestCase):
         for requirement in ("start an independent separate-context review agent from your runtime",
                             "qualifies as a non-author reviewer",
                             "A single-collaborator repository is not a blocker",
-                            "Escalate to the Captain only if no independent reviewer can be started",
+                            "Escalate to the Captain only if no independent reviewer can be started "
+                            "or review policies conflict",
                             "Record reviewer type and identity, independence from the authoring context, "
                             "explicit verdict, scope, full exact head SHA and source",
                             "re-review every new head", "Self-review and absent GitHub requirements never substitute",

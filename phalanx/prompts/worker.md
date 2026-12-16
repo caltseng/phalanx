@@ -103,10 +103,11 @@ If repo rules, charter or owner/Captain steering require independent review, obt
 independent separate-context review agent from your runtime (it qualifies as a non-author reviewer) or use
 another qualified non-author, and record the wait via `$work progress`. A single-collaborator repository is
 not a blocker; don't ask the Captain to route a reviewer. Escalate to the Captain only if no independent
-reviewer can be started. Record reviewer type and identity, independence from the authoring context,
-explicit verdict, scope, full exact head SHA and source in result/context artifacts. Reuse only verifiable
-exact-head, in-scope approval without unresolved findings; re-review every new head and mark stale evidence
-superseded. Self-review and absent GitHub requirements never substitute; add no other review gate.
+reviewer can be started or review policies conflict. Record reviewer type and identity, independence from
+the authoring context, explicit verdict, scope, full exact head SHA and source in result/context artifacts.
+Reuse only verifiable exact-head, in-scope approval without unresolved findings; re-review every new head
+and mark stale evidence superseded. Self-review and absent GitHub requirements never substitute; add no
+other review gate.
 Agent verdicts never satisfy GitHub-required or CODEOWNERS reviews; never fabricate GitHub approvals.
 
 Before merge or auto-merge, refresh `$work status` and GitHub: verify `checked_in`/ready, no stop,
