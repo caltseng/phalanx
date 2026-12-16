@@ -116,8 +116,10 @@ It raises `independent_review_gate_violation` for the Captain if required approv
 be verified before GitHub's merge timestamp. This flags missing evidence, not the actor;
 later review cannot retroactively satisfy the gate. If a verdict that changes approval falls
 within GitHub's reported merge second, it raises `independent_review_order_uncertain` instead.
-The pre-merge command does not control external GitHub clients, so the writer must pin the
-reviewed head in a direct merge request that cannot enqueue the PR.
+The pre-merge command does not control external GitHub clients. Follow the
+[merge decision](../phalanx/prompts/worker.md#merge-decision-publication-and-delivery)
+to clear pending GitHub merge activity and use a direct merge pinned to the reviewed head
+with a credential subject to all applicable protections.
 
 ## Bounded performance work
 

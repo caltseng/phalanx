@@ -211,7 +211,9 @@ class ShiftPromptTest(unittest.TestCase):
                             "Wait for the receipt; chat, self-review and absent GitHub requirements never substitute",
                             "Re-review new heads",
                             "require a successful `phx work pre-merge --pr <URL> --head <SHA>`",
-                            "disable any armed auto-merge",
+                            "disable any armed auto-merge and separately remove any existing merge-queue entry",
+                            "verifying the merge credential cannot bypass any applicable GitHub "
+                            "branch protection or ruleset",
                             "gh api --method PUT repos/<owner>/<repo>/pulls/<number>/merge -f sha=<SHA>",
                             "escalate to the Captain without queuing",
                             "Agent verdicts never satisfy GitHub-required or CODEOWNERS reviews; "

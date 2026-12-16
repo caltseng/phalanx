@@ -105,7 +105,10 @@ owner/Captain steering require independent review, start an independent
 separate-context review agent from your runtime: a qualified non-author reviewer. Single-collaborator
 repositories aren't blockers. Declare a newly relayed or discovered requirement with
 `$work pre-merge --require-review --pr <URL> --head <SHA>` as soon as the primary is
-registered. A missing-verdict refusal still records the requirement. Record the wait via
+registered. A missing-verdict refusal still records the requirement. When review applies,
+disable any armed auto-merge and separately remove any existing merge-queue entry. Verify both
+are off; if you cannot, escalate immediately to the Captain so the PR cannot merge while held.
+Record the wait via
 `$work progress`; escalate to the Captain if an independent reviewer cannot be started.
 Record the actual verdict with `$work review --pr <URL> --head <SHA> --reviewer-type agent --reviewer-id <ID> --independent --verdict <VERDICT> --scope "<scope>" --source "<reference>"`.
 Use `APPROVE`, `CHANGES_REQUIRED` or `INCONCLUSIVE` and a source that identifies the specific
@@ -119,8 +122,10 @@ merge authority, applicable exact-head approval, resolved feedback and dependenc
 Merge only with green CI and GitHub-required reviews (including CODEOWNERS) on that head.
 Immediately before a writer merge, require a successful `$work pre-merge --pr <URL> --head <SHA>`
 for the fresh GitHub head (add `--auto` when checking whether you can enable auto-merge).
-If independent review applies, disable any armed auto-merge because it can follow a changed head.
-Use the protected direct REST merge endpoint, which fails instead of queuing:
+For independent review, verify auto-merge and the merge queue are both inactive on the PR.
+Use direct REST only after verifying the merge credential cannot bypass any applicable GitHub
+branch protection or ruleset. If that cannot be established, hold and escalate to the Captain.
+The direct REST merge endpoint fails instead of queuing:
 `gh api --method PUT repos/<owner>/<repo>/pulls/<number>/merge -f sha=<SHA> -f merge_method=<method>`.
 Do not use `gh pr merge` on a governed PR: it can queue or enable auto-merge implicitly.
 If the branch requires a merge queue, record the hold and escalate to the Captain without queuing.
