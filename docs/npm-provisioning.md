@@ -27,7 +27,7 @@ The wake fetches the configured base branch and compares its root `package-lock.
 to the prepared stamps; no lockfile means no npm refresh. For a new hash, it runs
 `npm ci --ignore-scripts` from the exact base manifest and lockfile and publishes the
 result in an adjacent `<environment>.phalanx-npm` directory. Reserve that sibling path,
-make the parent writable by the Captain and keep Phalanx's owner files with their
+make the parent writable by the Captain and keep the paired .phalanx-npm-owner files with their
 directories. Already running checks and older shims stay safe.
 
 Automatic refresh never runs newly downloaded install code as the Captain. If lifecycle
