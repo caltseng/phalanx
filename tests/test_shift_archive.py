@@ -1,5 +1,7 @@
+from collections import Counter
 from datetime import UTC, datetime
 import hashlib
+import json
 from pathlib import Path
 from shutil import copytree
 import subprocess
@@ -410,12 +412,168 @@ class ShiftArchiveTest(ShiftRepositoryFixture, SharedServerFixture, unittest.Tes
         status = shift_archive.archive_status(self.api, "worker")
         self.assertEqual(status["record"]["reason"], "Pending plan")
         self.assertEqual(status["writers"][0]["item_id"], item)
+        with self.assertRaisesRegex(workspaces.WorkspaceError, "exact ended Captain"):
+            shift_archive.retirement_batch(self.api, captain, "creator", [])
+        self.retire_captain(captain)
+        writer = status["writers"][0]
+        inventory = Path(self.config["charter"]).with_name("retirement.json")
+        child = {"session_id": "worker", "writer_id": writer["id"],
+                 "execution_id": writer["execution_id"], "item_id": item}
+        inventory.write_text(json.dumps([{**child, "creator": "creator",
+                                         "changed_blocker_at": status["record"]["updated_at"]}]), encoding="utf-8")
+        selected = self.shift_cli("retirement-batch", "--captain", captain, "--by", "creator",
+                                  "--inventory", str(inventory))
+        self.assertEqual(selected.returncode, 0, selected.stderr)
+        self.assertEqual(json.loads(selected.stdout)["actions"], [{**child, "blocked_reason": None}])
         self.assertTrue(self.check_archive(item)["can_archive"])
         shift_archive.archive_result(self.api, "worker", "archived", "Native confirmation", "creator")
         self.assertEqual(shift_archive.archive_status(self.api, "worker")["record"]["outcome"], "archived")
         self.assertEqual(self.api(route)["ended_writers"], window)
         self.assertEqual(self.api(route)["cleanup_pending"], 100)
         self.assertTrue(worktree.is_dir())
+
+    def retire_captain(self, captain):
+        shift.handoff(self.api, self.charter, captain, "Stop condition met: fixture retirement", "phx shift")
+        shift.heartbeat(self.api, self.charter, captain, state="ended")
+
+    def seed_completed_children(self, item, count):
+        rows = [{"session_id": f"child-{i:03d}", "writer_id": f"writer-{i:03d}",
+                 "execution_id": f"execution-{i:03d}", "item_id": f"{i:032x}", "creator": "creator"}
+                for i in range(count)]
+        template = self.api(f"/v1/items/{item}")["execution"]["id"]
+        seeds = [{**row, "template_item": item, "template_execution": template} for row in rows]
+        with write_transaction(self.path) as db:
+            db.executemany("""INSERT INTO work_items (id, repository_id, request_json, created_at)
+                              SELECT :item_id, repository_id, request_json, created_at
+                              FROM work_items WHERE id=:template_item""", seeds)
+            db.executemany("""INSERT INTO executions (id, item_id, version, state_json, created_at, updated_at)
+                              SELECT :execution_id, :item_id, version,
+                                     replace(replace(state_json, :template_item, :item_id),
+                                             :template_execution, :execution_id), created_at, updated_at
+                              FROM executions WHERE id=:template_execution""", seeds)
+            db.executemany("""INSERT INTO reports (execution_id, markdown)
+                              SELECT :execution_id, markdown FROM reports WHERE execution_id=:template_execution""",
+                           seeds)
+            db.executemany("""INSERT INTO writers (id, execution_id, item_id, captain_id, runtime, nonce,
+                                                   token_digest, state, session_id, created_at, confirmed_at,
+                                                   ended_at, end_reason, building)
+                              SELECT :writer_id, :execution_id, :item_id, captain_id, runtime,
+                                     'nonce-' || :session_id, 'digest-' || :session_id, state, :session_id,
+                                     created_at, confirmed_at, ended_at, end_reason, 0
+                              FROM writers WHERE session_id='worker'""", rows)
+        checkout = Path(self.config["repositories"]["repo"]["checkout"])
+        manager = workspaces.WorkspaceManager(checkout, git(checkout, "config", "--get", "remote.origin.url"),
+                                               self.config["worktrees"])
+        common = manager.verify_checkout()
+        head = git(checkout, "rev-parse", "origin/main")
+        paths = {row["session_id"]: manager.reserved_location(common, row["item_id"]) for row in rows}
+        workspaces.git(checkout, "update-ref", "--stdin", stdin="".join(
+            f"create refs/heads/{branch} {head}\ncreate {owner_ref} {head}\n"
+            for _, branch, owner_ref in paths.values()))
+        for path, branch, _ in paths.values():
+            git(checkout, "worktree", "add", "-q", "--", str(path), branch)
+        return rows, {session: path for session, (path, _, _) in paths.items()}
+
+    def test_retirement_sweep_drains_eligible_children_across_fresh_windows(self):
+        captain, template_item, dirty = self.ended_writer()
+        rows, paths = self.seed_completed_children(template_item, 104)
+        eligible = {row["session_id"] for row in rows[:101]}
+        pending, unrelated, mismatch = rows[101:]
+        pending["blocked_reason"] = "Pending plan"
+        unrelated["creator"] = "successor"
+        mismatch["execution_id"] = "stale-execution"
+        paths["worker"] = dirty
+        note = dirty / "local-notes.txt"
+        note.write_text("Preserve unpublished work\n", encoding="utf-8")
+        writer = shift_archive.archive_status(self.api, "worker")["writers"][0]
+        rows.append({"session_id": "worker", "creator": "creator", "writer_id": writer["id"],
+                     "execution_id": writer["execution_id"], "item_id": template_item})
+
+        unfinished = self.item()
+        launched = shift.launch(self.api, self.config, self.charter, captain, unfinished["id"])
+        self.api(f"/v1/items/{unfinished['id']}/executions/{launched['execution_id']}/writer",
+                 method="PATCH", body={"captain_id": captain, "writer_id": launched["writer"]["id"],
+                                       "session_id": "unfinished"})
+        paths["unfinished"] = Path(launched["worktree"])
+        rows.append({"session_id": "unfinished", "creator": "creator", "writer_id": launched["writer"]["id"],
+                     "execution_id": launched["execution_id"], "item_id": unfinished["id"]})
+        self.retire_captain(captain)
+
+        native = {row["session_id"]: row for row in rows}
+        confirmations, writes, preservation_checks, windows, batches = {}, [], [], [], []
+
+        def archive_session(session, creator):
+            current = native[session]
+            self.assertEqual(current["creator"], creator)
+            self.assertNotIn(session, confirmations, "native archive was invoked again")
+            self.assertNotIn("blocked_reason", current)
+            self.assertIn(session, eligible)
+            self.assertTrue(paths[session].is_dir())
+            confirmations[session] = f"Native runtime confirmed archive of {session}"
+            return {"session_id": session, "archived": True, "reason": confirmations[session]}
+
+        def api(route, **kwargs):
+            if route == "/v1/session-archives" and kwargs["body"]["outcome"] == "archived":
+                body = kwargs["body"]
+                self.assertEqual(body["reason"], confirmations[body["session_id"]])
+            response = self.api(route, **kwargs)
+            if route == f"/v1/captains/{captain}":
+                windows.append([row["session_id"] for row in response["ended_writers"]])
+            if route == "/v1/session-archives":
+                writes.append(kwargs["body"])
+            return response
+
+        def sweep_pass():
+            pages = [rows[start:start + 37] for start in range(0, len(rows), 37)]
+            inventory = [row for page in pages for row in page if row["session_id"] not in confirmations]
+            batch = shift_archive.retirement_batch(api, captain, "creator", inventory)
+            batches.append(len(batch["actions"]))
+            for action in batch["actions"]:
+                session = action["session_id"]
+                current = native[session]
+                self.assertEqual(current["creator"], "creator")
+                if action["blocked_reason"]:
+                    shift_archive.archive_result(api, session, "blocked", action["blocked_reason"], "creator")
+                    continue
+                preservation_checks.append(session)
+                checked = shift_archive.archive_check(api, self.config, self.charter, session, "creator",
+                                                      item_id=action["item_id"])
+                if not checked["can_archive"]:
+                    continue
+                self.assertEqual(action["execution_id"], current["execution_id"])
+                self.assertEqual(self.api(f"/v1/items/{action['item_id']}")["execution"]["state"]["status"],
+                                 "completed")
+                confirmation = archive_session(session, "creator")
+                self.assertEqual((confirmation["session_id"], confirmation["archived"]), (session, True))
+                receipt = shift_archive.archive_result(api, session, "archived", confirmation["reason"], "creator")
+                self.assertEqual((receipt["session_id"], receipt["outcome"]), (session, "archived"))
+            return batch
+
+        for _ in range(3):
+            stopped = sweep_pass()
+            if not stopped["actions"]:
+                break
+        self.assertEqual(batches, [100, 3, 0])
+        self.assertEqual(len(windows[0]), 100)
+        self.assertTrue(eligible.difference(windows[0]))
+        self.assertEqual(confirmations.keys(), eligible)
+        self.assertEqual(Counter(preservation_checks), Counter(eligible | {"worker"}))
+        self.assertEqual(Counter(row["session_id"] for row in writes),
+                         Counter(eligible | {"worker", pending["session_id"]}))
+        before = (confirmations.copy(), writes.copy(), preservation_checks.copy())
+        self.assertEqual(sweep_pass(), stopped)
+        self.assertEqual((confirmations, writes, preservation_checks), before)
+        for session, confirmation in confirmations.items():
+            record = shift_archive.archive_status(self.api, session)["record"]
+            self.assertEqual((record["session_id"], record["outcome"], record["reason"], record["reported_by"]),
+                             (session, "archived", confirmation, "creator"))
+        for row in (unrelated, mismatch, rows[-1]):
+            self.assertIsNone(shift_archive.archive_status(self.api, row["session_id"])["record"])
+        self.assertEqual(stopped["held"][pending["session_id"]], "Pending plan")
+        self.assertIn("local changes", stopped["held"]["worker"])
+        self.assertIn("still active", stopped["held"]["unfinished"])
+        self.assertTrue(all((path / ".git").is_file() for path in paths.values()))
+        self.assertEqual(note.read_text(encoding="utf-8"), "Preserve unpublished work\n")
 
     def test_ignored_build_output_does_not_block_archiving(self):
         _, item, worktree = self.ended_writer()

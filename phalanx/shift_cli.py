@@ -13,7 +13,7 @@ from .charter import ShiftError, delegated_intake, load_charter, load_config
 from .json_utils import print_json
 from .muster import direct_config
 from .session_links import captain_lookup_route, session_reference
-from .shift_archive import archive_check, archive_result, archive_status
+from .shift_archive import archive_check, archive_result, archive_status, retirement_batch
 from .worktree_inventory import inventory
 
 
@@ -96,6 +96,11 @@ def configure_shift_parser(shift):
                                 help="inspect exact session bindings and receipt without retrying cleanup")
     lookup.add_argument("--session", required=True)
     lookup.add_argument("--by", required=True, help="reporting native session ID")
+    batch = actions.add_parser("retirement-batch", parents=[shared],
+                               help="select a bounded cleanup batch; never invoke the runtime")
+    batch.add_argument("--captain", required=True)
+    batch.add_argument("--by", required=True, help="the retiring Captain's native session ID")
+    batch.add_argument("--inventory", required=True, type=Path, help="verified native writer inventory JSON")
     check = actions.add_parser("archive-check", parents=[shared],
                                help="check local work before using runtime session tools to archive")
     check.add_argument("--session", required=True)
@@ -359,7 +364,7 @@ def run_shift(args):
         # Explicit heartbeat workflows retain their existing timing and wake semantics.
         if args.shift_command == "status":
             captain_id = args.as_captain
-        elif args.shift_command in {"heartbeat", "wake", "handoff"}:
+        elif args.shift_command in {"heartbeat", "wake", "handoff", "retirement-batch"}:
             captain_id = None
         else:
             captain_id = getattr(args, "captain", None)
@@ -382,6 +387,9 @@ def run_shift(args):
                 _shift_command(config, args.config, home)),
             "retire-reconciler": lambda: api(f"/v1/reconcilers/{_q(args.runner_id)}", method="DELETE"),
             "archive-status": lambda: archive_status(api, args.session),
+            "retirement-batch": lambda: retirement_batch(
+                api, args.captain, args.by, json.loads(args.inventory.read_text(encoding="utf-8-sig")),
+                runtime=config["runtime"]),
             "archive-check": lambda: archive_check(api, config, charter, args.session, args.by,
                 item_id=args.item, worktree=args.worktree, no_worktree=args.no_worktree),
             "archive-result": lambda: archive_result(api, args.session, args.outcome, args.reason, args.by),

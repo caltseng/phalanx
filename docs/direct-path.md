@@ -282,6 +282,8 @@ end/stop. Idle alone, waiting, staleness or a trust block never proves a session
 `shift status` lists each Captain's `ended_writers` (including closed items) and
 `cleanup_pending` count. Retirement automatically drains the rolling 100-writer window
 against complete native inventory under the [retirement sweep](../phalanx/prompts/cleanup.md#retirement-sweep).
+`shift retirement-batch` combines a fresh native inventory projection with exact backend
+bindings and receipts; it selects work without archiving anything.
 `shift archive-status --session ID --by NATIVE_CREATOR_ID` reads exact bindings and receipts
 without repeating a preservation check or native action. Cleanup never removes Git worktrees.
 
