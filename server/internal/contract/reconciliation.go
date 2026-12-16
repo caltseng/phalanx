@@ -134,18 +134,9 @@ func (v *validator) observedPull(value any, at []any) *ObservedPull {
 
 func (v *validator) reconciliationReasons(value any, at []any, maximum int) []string {
 	result := []string{}
-	values, ok := value.([]any)
-	if !ok {
-		v.issue("Input should be a valid list", at)
-		return result
-	}
-	start := len(v.issues)
-	for index, entry := range values {
-		result = append(result, v.text(entry, location(at, index), true, 1, 4000, nil))
-	}
-	if len(v.issues) == start && len(values) > maximum {
-		v.tooLong(at, maximum, len(values))
-	}
+	v.list(value, at, maximum, func(entry any, at []any) {
+		result = append(result, v.text(entry, at, true, 1, 4000, nil))
+	})
 	return result
 }
 
