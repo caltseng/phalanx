@@ -15,7 +15,7 @@ from .codex_rpc import AppServer, RequestError
 from .git import git_text
 
 
-APPROVAL_POLICY = "on-request"
+APPROVAL_POLICY = "never"
 
 
 def _same_path(left, right):
@@ -71,8 +71,7 @@ def open_worker_thread(launch, *, command=None, timeout=120):
     """Start, or recover by nonce, the Codex thread for a `shift launch` result.
 
     Returns the native thread ID. The thread runs at the exact prepared worktree with
-    workspace-write access confined to it and its Git directories, and keeps Codex's own
-    approval prompts.
+    workspace-write access for it and its Git directories, without command approval prompts.
     """
     worktree = launch.get("worktree")
     identity = launch.get("session_identity") or {}
@@ -101,8 +100,13 @@ def _open_thread(server, launch, worktree, nonce, roots):
                          f"others before retrying: {', '.join(matches)}")
     if matches:
         return {"session_id": matches[0], "reused": True, "cwd": worktree}
-    started = server.call("thread/start", {"cwd": worktree, "sandbox": "workspace-write",
-                                           "approvalPolicy": APPROVAL_POLICY}) or {}
+    started = server.call("thread/start", {
+        "cwd": worktree,
+        "sandbox": "workspace-write",
+        "approvalPolicy": APPROVAL_POLICY,
+        "config": {"sandbox_workspace_write.writable_roots": roots,
+                   "sandbox_workspace_write.network_access": True},
+    }) or {}
     thread = started.get("thread") or {}
     thread_id = thread.get("id")
     if not thread_id or not _same_path(thread.get("cwd") or started.get("cwd"), worktree):
