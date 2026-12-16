@@ -348,13 +348,13 @@ func (a *App) RegisterWriter(ctx context.Context, itemID, executionID string, re
 		if admission.Capacity.Paused {
 			return &Conflict{"Dispatch is paused. No new writers are registered until it resumes"}
 		}
-		captainRuntime, account, err := captainDispatchScope(captain)
+		pickup, err := captainPickup(captain)
 		if err != nil {
 			return err
 		}
-		pause := findPause(admission.Capacity.PausedScopes, request.Runtime, account, true)
+		pause := findPause(admission.Capacity.PausedScopes, request.Runtime, pickup.account, true)
 		if pause == nil {
-			pause = findPause(admission.Capacity.PausedScopes, captainRuntime, account, true)
+			pause = findPause(admission.Capacity.PausedScopes, pickup.runtime, pickup.account, true)
 		}
 		if pause != nil {
 			return &Conflict{describePause(*pause) + ". No new writers are registered in this scope until the owner " +

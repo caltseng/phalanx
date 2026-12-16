@@ -58,7 +58,7 @@ type Tx interface {
 	OverdueQueue(cutoffMS int64) ([]QueueProjection, error)
 	ActiveCaptainHolds() ([]CaptainHold, error)
 	OldestOpenWork() (*string, error)
-	RegisteredSessionReferences() ([]string, error)
+	RegisteredSessionReferences() ([]SessionReference, error)
 	AllArchivedSessions() (map[string]bool, error)
 	UnresolvedArchives(limit int) ([]UnresolvedArchive, error)
 	ActiveOverdue(cutoff, executionID string, limit int) ([]ActiveWorkProjection, error)

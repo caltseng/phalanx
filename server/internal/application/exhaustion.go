@@ -50,14 +50,14 @@ func exhaustedScope(tx storage.Tx, writer storage.WriterRecord) (string, string,
 	if err != nil {
 		return "", "", err
 	}
-	runtime, account, err := captainDispatchScope(captain)
+	pickup, err := captainPickup(captain)
 	if err != nil {
 		return "", "", err
 	}
-	if runtime != writer.Runtime {
-		account = ""
+	if pickup.runtime != writer.Runtime {
+		return writer.Runtime, "", nil
 	}
-	return writer.Runtime, account, nil
+	return writer.Runtime, pickup.account, nil
 }
 
 // pauseExhaustedScope pauses one scope until resumeAt, never shortening an

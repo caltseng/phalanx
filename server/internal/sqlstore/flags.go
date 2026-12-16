@@ -137,17 +137,17 @@ func (tx *Tx) OldestOpenWork() (*string, error) {
 	return stamp, err
 }
 
-func (tx *Tx) RegisteredSessionReferences() ([]string, error) {
-	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT session_id FROM writers WHERE ended_at IS NULL AND session_id IS NOT NULL
-		UNION SELECT session_ref FROM captains WHERE state!=`+tx.text("ended")+` ORDER BY 1`)
+func (tx *Tx) RegisteredSessionReferences() ([]storage.SessionReference, error) {
+	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT session_id, runtime FROM writers WHERE ended_at IS NULL AND session_id IS NOT NULL
+		UNION SELECT session_ref, '' FROM captains WHERE state!=`+tx.text("ended")+` ORDER BY 1`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	result := []string{}
+	result := []storage.SessionReference{}
 	for rows.Next() {
-		var value string
-		if err := rows.Scan(&value); err != nil {
+		var value storage.SessionReference
+		if err := rows.Scan(&value.Reference, &value.Runtime); err != nil {
 			return nil, err
 		}
 		result = append(result, value)

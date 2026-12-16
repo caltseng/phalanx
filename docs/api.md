@@ -165,8 +165,7 @@ The server keeps the greatest reported Captain `compaction_count`; omitting it o
 `null` preserves it.
 
 Captain detail and list reads expose `runtime` and `machine_name` when known.
-Heartbeats report the short hostname as `pickup.machine_name`. Upgrade the server
-before clients begin reporting it.
+Heartbeats report the short hostname as `pickup.machine_name`.
 
 ### Captain workflow reinforcement
 
@@ -194,10 +193,10 @@ Repeating the request returns the original immutable receipt.
 
 ### Session archival records
 
-The API records archival evidence; runtime tools perform archival. It refuses an
-`archived` record while the writer, its Captain handoff or creator cleanup is unfinished.
-An `archived` record is immutable. A refusal can be replaced only by a verified `archived`
-confirmation. See [creator-owned cleanup](direct-path.md#creator-owned-session-cleanup).
+Runtime tools archive; the API records verified evidence. Unfinished writers, Captain
+handoffs and creator cleanup block archival, including direct Captain alias matches.
+Verified `archived` records are immutable and can replace refusals.
+See [creator-owned cleanup](direct-path.md#creator-owned-session-cleanup).
 
 ## Operator board data
 

@@ -33,29 +33,28 @@ func archiveStatus(tx storage.Tx, sessionID string) (ArchiveStatusView, error) {
 	if err != nil {
 		return result, err
 	}
-	// Reported runtime aliases widen the protected identities; they never permit archival.
-	identities := map[string]bool{sessionID: true}
+	index := sessionAliasIndex{}
 	for _, captain := range captains {
 		sessions, err := storedSessions(captain.SessionsJSON)
 		if err != nil {
 			return result, err
 		}
 		for _, session := range sessions {
-			names := append([]string{session.ID}, session.Aliases...)
-			for _, name := range names {
-				if sessionIdentity(name) == sessionID {
-					for _, other := range names {
-						identities[sessionIdentity(other)] = true
-					}
-					break
-				}
-			}
+			index.add(session)
+		}
+	}
+	// Reported runtime aliases widen the protected identities; they never permit archival.
+	key := recordedSessionKey(sessionID, "")
+	identities := map[string]bool{key.id: true}
+	for _, claim := range index[key.id] {
+		for _, identity := range claim {
+			identities[identity] = true
 		}
 	}
 	ids := []string{}
 	matching := []storage.Captain{}
 	for _, captain := range captains {
-		if !identities[sessionIdentity(captain.SessionRef)] {
+		if !identities[recordedSessionKey(captain.SessionRef, "").id] {
 			continue
 		}
 		ids = append(ids, captain.ID)
