@@ -97,9 +97,9 @@ class OnboardingTests(SharedServerFixture, unittest.TestCase):
         self.request("/v1/repositories", OWNER, {"id": "repo", "remote": "git@github.com:Owner/Project.git"})
         for data, token, status, detail in (
             ({}, None, "missing", "Set PHALANX_GITHUB_TOKEN"),
-            ({}, "gh", "missing", "missing or invalid delete_branch_on_merge"),
+            ({}, "gh", "missing", "Contents: write for a fine-grained token"),
             ({"delete_branch_on_merge": False}, "gh", "missing",
-             "gh api -X PATCH repos/owner/project -F delete_branch_on_merge=true"),
+             "gh api --hostname github.com -X PATCH repos/owner/project -F delete_branch_on_merge=true"),
             ({"delete_branch_on_merge": True}, "gh", "ok", "enabled on owner/project"),
         ):
             with self.subTest(data=data, token=token):

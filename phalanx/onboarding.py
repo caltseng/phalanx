@@ -55,10 +55,13 @@ def _head_branch_deletion(remote: str | None, token: str | None) -> tuple[str, s
     try:
         enabled = GitHubClient(owner, name, token=token).get_delete_branch_on_merge()
     except (GitHubError, ValueError) as error:
-        return MISSING, f"{error}; check GitHub access for PHALANX_GITHUB_TOKEN and rerun onboarding"
+        return MISSING, (f"Could not verify automatic head-branch deletion: {error}. Rerun onboarding "
+                         "with PHALANX_GITHUB_TOKEN allowed to read merge settings (Contents: write "
+                         "for a fine-grained token) for this invocation only")
     if not enabled:
         return MISSING, ("Ask a repository admin to enable automatic head-branch deletion with "
-                         f"`gh api -X PATCH repos/{repository} -F delete_branch_on_merge=true`, "
+                         f"`gh api --hostname github.com -X PATCH repos/{repository} "
+                         "-F delete_branch_on_merge=true`, "
                          "then rerun onboarding")
     return OK, f"Automatic head-branch deletion is enabled on {repository}"
 
@@ -202,7 +205,7 @@ def onboard(config_path: Path, state: Path, repository: str, *, remote=None, che
         except ValidationPolicyError as error:
             step("validation", MISSING, str(error))
 
-    # 6. GitHub repository setting, verified without admin permissions.
+    # 6. GitHub repository setting, checked without changing it.
     step("head_branch_deletion", *_head_branch_deletion(remote, github_token))
 
     # 7. Owner trust: never granted by Phalanx.
