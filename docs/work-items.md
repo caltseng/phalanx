@@ -54,9 +54,10 @@ Repeating an unchanged import returns the original item. An edited issue or chan
 
 ## Answer a waiting item
 
-Open the child linked from the Captain's notice or answer the existing item question in
-Scribe's **Needs you**. A pending question does not stop Captain coordination. See
-[Owner decisions](../phalanx/prompts/captain.md#owner-decisions) for routing and authority.
+Answer in the child linked from the Captain's notice. For an item question, you can also
+run the versioned `reply` command shown in Scribe's **Needs you**. A pending question does
+not stop Captain coordination. See [Owner decisions](../phalanx/prompts/captain.md#owner-decisions)
+for routing and authority.
 
 For a CLI reply, read the question inbox and use the item's IDs and version from the result:
 
