@@ -7,11 +7,7 @@ from .github import GitHubClient, GitHubError, github_repository
 
 
 def scout(api, captain_id):
-    return scout_with_queue_effect(api, captain_id)[0]
-
-
-def scout_with_queue_effect(api, captain_id):
-    """Return the scout view and whether a page may have admitted new work."""
+    """Return the scout view after running at most one page."""
     try:
         return _scout(api, captain_id)
     except APIError:
@@ -21,19 +17,18 @@ def scout_with_queue_effect(api, captain_id):
             current = api("/v1/issue-scout")
         except APIError:
             current = {"state": "failed", "last_pass": None}
-        return ({**current, "observation_error": "api",
-                 "resume_trigger": "Next Captain wake reconciles the durable claim/cursor; do not replace the Captain"},
-                True)
+        return {**current, "observation_error": "api",
+                "resume_trigger": "Next Captain wake reconciles the durable claim/cursor; do not replace the Captain"}
 
 
 def _scout(api, captain_id):
     current = api("/v1/issue-scout")
     if not current["settings"]["enabled"]:
-        return current, False
+        return current
     result = api("/v1/issue-scout/claim", body={"captain_id": captain_id})
     claim = result["claim"]
     if claim is None:
-        return result, False
+        return result
     route = f"/v1/issue-scout/passes/{claim['id']}"
     token = os.environ.get("PHALANX_GITHUB_TOKEN")
     failure = None
@@ -59,10 +54,10 @@ def _scout(api, captain_id):
     if failure:
         return api(route + "/failure", body={
             "claim_id": claim["claim_id"], "kind": failure,
-            "http_status": http_status, "retry_after_seconds": retry_after}), False
+            "http_status": http_status, "retry_after_seconds": retry_after})
     # An uncertain POST is not a failed/empty scan. Its claim/cursor survive until the
     # next wake; atomic server intake and per-page receipts reconcile a lost response.
     return api(route + "/page", body={
         "claim_id": claim["claim_id"], "repository_id": claim["repository_id"], "page": claim["page"],
         "verified_login": identity["login"], "verified_id": identity["id"],
-        "issues": issues, "has_more": has_more}), True
+        "issues": issues, "has_more": has_more})

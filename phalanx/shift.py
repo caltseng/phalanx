@@ -214,15 +214,15 @@ def _open_executions(api):
     return list(items.values()), warnings
 
 
-def status(api, charter, captain_id=None, captain=None, *, open_work=None, flags=None, issue_scout=None):
+def status(api, charter, captain_id=None, captain=None, *, issue_scout=None):
     """Flags, Captains and registered open items: what a wake reconciles."""
     capacity = api("/v1/dispatch/settings")
-    items, observation_warnings = _open_executions(api) if open_work is None else open_work
+    items, observation_warnings = _open_executions(api)
     summaries = sorted(map(_summary, items), key=lambda item: item["execution_id"])
     created_at = {item["id"]: item["created_at"] for item in items}
     result = {
         "issue_scout": api("/v1/issue-scout") if issue_scout is None else issue_scout,
-        "flags": api("/v1/flags")["flags"] if flags is None else flags,
+        "flags": api("/v1/flags")["flags"],
         "captains": api("/v1/captains?limit=100")["captains"],
         "items": summaries,
         "pickup_candidates": [item["item_id"] for item in sorted(
@@ -608,14 +608,12 @@ def launch_fill(api, config, charter, captain_id, *, independent_final_head_revi
 
 
 def wake(api, charter, captain_id, *, config):
-    from .issue_scout_client import scout_with_queue_effect
+    from .issue_scout_client import scout
 
     workflow = prompt("captain")
     instructions = prompt("wake")
     current = api(f"/v1/captains/{_q(captain_id)}")
-    open_work = _open_executions(api)
-    flags = api("/v1/flags")["flags"]
-    upcoming = next_wake(api, charter, current, items=open_work[0], flags=flags)
+    upcoming = next_wake(api, charter, current)
     remotes = repository_remotes(api)
     result = heartbeat(api, charter, captain_id, wake=True, config=config, current=current,
                        next_wake_seconds=upcoming["step_seconds"], include_launch=False, remotes=remotes)
@@ -629,35 +627,18 @@ def wake(api, charter, captain_id, *, config):
         result["reinforcement"]["acknowledgement_arguments"] = [
             "shift", "ack-reinforcement", "--captain", captain_id,
             "--interval", str(result["reinforcement"]["interval"])]
-    scout_status, scout_may_have_changed_work = scout_with_queue_effect(api, captain_id)
+    scout_status = scout(api, captain_id)
     result["issue_scout"] = scout_status
     latest_captain = api(f"/v1/captains/{_q(captain_id)}")
-    stale_at = current.get("stale_at")
-    crossed_stale_at = stale_at and datetime.fromisoformat(stale_at) <= datetime.fromisoformat(captain["heartbeat_at"])
-    # Display metadata does not invalidate an observation of scheduling eligibility.
-    before_pickup, heartbeat_pickup, latest_pickup = (
-        {key: value for key, value in pickup.items() if key != "machine_name"}
-        if isinstance(pickup, dict) else pickup
-        for pickup in (current.get("pickup"), captain.get("pickup"), latest_captain.get("pickup"))
-    )
-    refresh_work = (latest_captain["state"] != "active" or before_pickup != heartbeat_pickup
-                    or heartbeat_pickup != latest_pickup
-                    or current.get("live") != captain.get("live") or captain.get("live") != latest_captain.get("live")
-                    or crossed_stale_at or scout_may_have_changed_work)
-    if refresh_work:
-        open_work = _open_executions(api)
-        flags = api("/v1/flags")["flags"]
     # Successful scout writes return the same status view, plus claim-only metadata.
     if "observation_error" in scout_status:
         scout_status = None
     else:
         scout_status = {key: value for key, value in scout_status.items() if key not in ("claim", "blocked_reason")}
-    observed = status(api, charter, captain_id, captain=latest_captain, open_work=open_work, flags=flags,
-                      issue_scout=scout_status)
+    observed = status(api, charter, captain_id, captain=latest_captain, issue_scout=scout_status)
     if not observed["launch_deficit"]:
-        observed["flags"] = refresh_prepared_checks(api, config, latest_captain, flags, remotes)
+        observed["flags"] = refresh_prepared_checks(api, config, latest_captain, observed["flags"], remotes)
     result["status"] = observed
-    result["status_reuses_scheduling_observation"] = not refresh_work
     result.update({key: observed[key] for key in ("launch_deficit", "required_fill_action")})
     return result
 

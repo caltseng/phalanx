@@ -241,11 +241,8 @@ for installed-source and instruction-receipt evidence.
 flag. A Captain's core loop is `shift start` once, then on each wake `shift wake`,
 `shift launch` plus `shift writer` to confirm each new worker session, and `shift handoff`
 at shift end; the [Captain prompt](../phalanx/prompts/captain.md) owns when to run the rest.
-`shift wake` returns status after scouting, so newly admitted work can be picked up immediately.
-It reuses the bounded scheduling reads when safe and refreshes them if scouting or changes to
-Captain pickup scope, liveness, or trust could have affected the queue. If
-`status_reuses_scheduling_observation` is true, queue items and flags predate scouting;
-follow the Captain workflow's fresh status read to catch independent changes.
+`shift wake` reads open work and flags again after the heartbeat and scouting, so newly
+admitted work can be picked up immediately.
 Wake no longer needs compatibility flags because it gets the Captain's status from the
 standard status API. When upgrading, replace saved wake commands with the recurring-wake
 prompt below. `phx shift prompt context` gives the compaction checkpoint rule.
