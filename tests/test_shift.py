@@ -197,6 +197,21 @@ class ShiftPromptTest(unittest.TestCase):
                 self.assertNotIn("enable GitHub auto-merge with any method", prompt)
                 self.assertNotIn("enable GitHub auto-merge only for `checked_in`", delivery)
 
+    def test_kickoff_lets_writers_start_their_own_independent_reviewer(self):
+        item = {"id": "item", "repository_id": "repo", "goal": "Deliver",
+                "execution": {"id": "execution", "state": {"target": "checked_in", "publication_mode": "ready"}}}
+        prompt = shift.kickoff(item, "worktree", "nonce", "phx work", "main")
+        text = " ".join(prompt.split("## Merge decision", 1)[1].split("## Bounded optimization", 1)[0].split())
+        for requirement in ("start an independent separate-context review agent from your runtime",
+                            "qualifies as a non-author reviewer",
+                            "A single-collaborator repository is not a blocker",
+                            "Escalate to the Captain only if no independent reviewer can be started",
+                            "Record reviewer type and identity, independence from the authoring context, "
+                            "explicit verdict, scope, full exact head SHA and source",
+                            "re-review every new head", "Self-review and absent GitHub requirements never substitute",
+                            "Merge only with green CI and GitHub-required reviews", "never bypass as admin"):
+            self.assertIn(requirement, text)
+
     def test_kickoff_preserves_prepared_branch_and_explicit_primary_identity(self):
         for mode in ("ready", "draft"):
             item = {"id": "item", "repository_id": "repo", "goal": "Deliver",
