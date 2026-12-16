@@ -98,6 +98,8 @@
     const title = h("button", { type: "button", class: "title", "data-item": item.id, "data-focus": "item:" + item.id,
       "aria-expanded": String(expanded), "aria-controls": "detail-" + item.id, title: item.title, text: item.title });
     const stateText = closed ? label(outcomeKey(item)) : label(item.status);
+    const cancellation = cancelled ? item.cancellation : null;
+    const cancellationLabel = cancellation?.reason_category === "superseded" ? "Superseded" : cancellation?.reason;
     const wanted = closed ? shortfall(item) : "";
     const cells = closed ? [
       h("span", { class: "stage", text: stateText }),
@@ -118,21 +120,13 @@
     ];
     const line = h("div", { class: "line" },
       glyph(itemTone, stateText),
-      h("span", { class: "name" }, itemCaptain(item, captains), title, chips(flags)),
+      h("span", { class: "name" }, itemCaptain(item, captains), title,
+        cancellationLabel && h("span", { class: "cancel-reason", title: cancellationLabel, text: cancellationLabel }),
+        chips(flags)),
       h("span", { class: "repo", title: item.repo, text: item.repo }),
       cells);
     const row = h("li", { class: "row t-" + itemTone + (cancelled ? " cancelled" : "") + (expanded ? " open" : "") +
       (changedAt != null ? " changed" : ""), "data-id": item.id }, line);
-    if (cancelled && item.cancellation) {
-      const { reason, superseded_by: replacements, reason_category: category } = item.cancellation;
-      const links = (replacements || []).flatMap(({ item_id: id, title }, i) => [
-        i ? ", " : "", h("a", { href: "/operator/items/" + encodeURIComponent(id),
-          "data-focus": "replacement:" + item.id + ":" + id, text: title || id })
-      ]);
-      row.append(h("p", { class: "cancel-reason", title: reason },
-        links.length ? h("span", {}, category === "duplicate" ? "Duplicate of " : "Superseded by ", links) : null,
-        links.length && reason ? " \u00b7 " : "", firstLine(reason)));
-    }
     // A rebuilt row resumes its change highlight instead of restarting it.
     if (changedAt != null) row.style.setProperty("--since", changedAt - now + "ms");
     return row;

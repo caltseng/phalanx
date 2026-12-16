@@ -108,6 +108,8 @@
     }
     const item = { ...row, ...data.item };
     const writer = item.writer;
+    const cancellation = item.cancellation;
+    const replacements = cancellation?.superseded_by || [];
     const pr = safeUrl(item.primaryPrUrl || (item.output?.kind === "pr" ? item.output.url : null));
     const links = h("nav", { class: "detail-links", "aria-label": "Detail links" },
       item.itemId && h("a", { href: "/operator/items/" + encodeURIComponent(item.itemId), text: "Current item" }),
@@ -133,6 +135,12 @@
     box.append(observedUsage(data.usage, item.id));
     box.append(facts([
       ["Status", item.outcome ? label(outcomeKey(item)) : label(item.status)],
+      ["Cancellation reason", cancellation?.reason && h("span", { class: "pre", text: cancellation.reason })],
+      [cancellation?.reason_category === "duplicate" ? "Duplicate of" : "Superseded by",
+        replacements.length > 0 && h("span", { class: "pre" }, replacements.flatMap(({ item_id: id, title }, i) => [
+          i ? ", " : "", h("a", { href: "/operator/items/" + encodeURIComponent(id),
+            "data-focus": "replacement:" + item.id + ":" + id, text: title || id })
+        ]))],
       ["Stage", h("span", {}, label(item.stage),
         item.stageStartedAt ? h("span", {}, " · ", ago(item.stageStartedAt, now)) : null)],
       ["Target", item.target && label(item.target)],
