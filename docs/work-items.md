@@ -13,7 +13,8 @@ python -m phalanx cancel <item_id> --reason "Replaced by plan v2" --superseded-b
 ```
 
 Run any command with `--help` for its options. Retrying `cancel` after a lost response is safe: it is bound to the execution version it read.
-Use `--reason-category superseded|duplicate|withdrawn|obsolete` to classify a cancellation.
+Use `--reason-category` to classify a cancellation. The server validates the category and
+the CLI displays its error if the category is invalid.
 Repeat `--superseded-by` for multiple replacement items; providing replacements defaults to
 `superseded`. The `superseded` category requires at least one replacement. Replacement IDs
 must identify distinct existing items other than the one being cancelled. The cancellation

@@ -105,7 +105,7 @@ def build_parser():
     cancel = commands.add_parser("cancel", help="cancel an item's current execution")
     cancel.add_argument("item_id")
     cancel.add_argument("--reason", required=True)
-    cancel.add_argument("--reason-category", choices=("superseded", "duplicate", "withdrawn", "obsolete"))
+    cancel.add_argument("--reason-category", help="cancellation category (validated by the server)")
     cancel.add_argument("--superseded-by", action="append", metavar="ITEM_ID",
                         help="replacement item ID (repeatable; defaults the category to superseded)")
     cancel.add_argument("--execution", help="pin cancellation to this inspected execution ID; requires --version")

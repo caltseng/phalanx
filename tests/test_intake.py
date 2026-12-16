@@ -263,6 +263,20 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual(self.request("/v1/items", OWNER, body,
                                      {"Idempotency-Key": "first", "Origin": "null"})[0], 403)
 
+    def test_cli_cancel_surfaces_server_validation_for_invalid_category(self):
+        item, _, _, _ = self.create()
+        cli = run_cli(
+            ["--api-url", self.url, "cancel", item["id"],
+             "--reason", "Test", "--reason-category", "not-a-category"],
+            env={"PHALANX_OWNER_TOKEN": OWNER},
+        )
+        self.assertEqual(cli.returncode, 1, cli.stderr)
+        prefix = "phalanx: Phalanx API returned HTTP 422: "
+        self.assertTrue(cli.stderr.startswith(prefix), cli.stderr)
+        detail, _ = json.JSONDecoder().raw_decode(cli.stderr[len(prefix):])
+        self.assertEqual(detail["detail"][0]["loc"], ["body", "reason_category"])
+        self.assertEqual(self.get(f"/v1/items/{item['id']}", OWNER)[1]["execution"], item["execution"])
+
     def test_cli_cancel_uses_current_execution_and_version(self):
         item, _, _, execution = self.create(label="plan")
         replacements = []
