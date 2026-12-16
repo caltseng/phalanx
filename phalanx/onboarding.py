@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from .api_client import APIClient, APIError, repository_remotes
-from .github import github_repository
+from .github import GitHubClient, GitHubError, github_repository
 from .json_utils import write_json
 from .workspaces import WorkspaceError, WorkspaceManager, git
 
@@ -18,8 +18,6 @@ def discover_ready_checks(remote: str, base_branch: str, token: str | None) -> t
         return None, "the remote is not a GitHub repository"
     if not token:
         return None, "PHALANX_GITHUB_TOKEN is not set"
-    from .github import GitHubClient, GitHubError
-
     owner, name = repository.split("/")
     client = GitHubClient(owner, name, token=token)
     try:
@@ -43,6 +41,26 @@ def discover_ready_checks(remote: str, base_branch: str, token: str | None) -> t
         return None, f"no CI reported on {base_branch} tip {tip[:12]}"
     return checks, f"{len(checks)} found on {base_branch} tip {tip[:12]}: " + ", ".join(
         check["name"] for check in checks)
+
+
+def _head_branch_deletion(remote: str | None, token: str | None) -> tuple[str, str]:
+    if remote is None:
+        return MISSING, "Complete registration first to identify the repository"
+    repository = github_repository(remote)
+    if repository is None:
+        return MANUAL, "Not applicable: the remote is not on GitHub.com"
+    if not token:
+        return MISSING, "Set PHALANX_GITHUB_TOKEN to verify automatic head-branch deletion"
+    owner, name = repository.split("/")
+    try:
+        enabled = GitHubClient(owner, name, token=token).get_delete_branch_on_merge()
+    except (GitHubError, ValueError) as error:
+        return MISSING, f"{error}; check GitHub access for PHALANX_GITHUB_TOKEN and rerun onboarding"
+    if not enabled:
+        return MISSING, ("Ask a repository admin to enable automatic head-branch deletion with "
+                         f"`gh api -X PATCH repos/{repository} -F delete_branch_on_merge=true`, "
+                         "then rerun onboarding")
+    return OK, f"Automatic head-branch deletion is enabled on {repository}"
 
 
 def onboard(config_path: Path, state: Path, repository: str, *, remote=None, checkout=None,
@@ -184,7 +202,10 @@ def onboard(config_path: Path, state: Path, repository: str, *, remote=None, che
         except ValidationPolicyError as error:
             step("validation", MISSING, str(error))
 
-    # 6. Owner trust: never granted by Phalanx.
+    # 6. GitHub repository setting, verified without admin permissions.
+    step("head_branch_deletion", *_head_branch_deletion(remote, github_token))
+
+    # 7. Owner trust: never granted by Phalanx.
     step("owner_trust", MANUAL, f"The owner grants the worker runtime standing trust for "
          f"{checkout or 'the checkout'}; the Captain reports pending native trust approval")
     return {"repository": repository,

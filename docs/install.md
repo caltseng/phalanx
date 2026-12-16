@@ -140,6 +140,12 @@ python -m phalanx onboard registered-repo-id --config captain.json --state C:\mu
 
 It registers the remote with the server (with `PHALANX_OWNER_TOKEN`; otherwise it verifies the registration), clones the checkout when it is absent or empty and verifies its origin and base branch (default: origin's HEAD), writes the complete mapping into the supplied Captain config, and adds a validation policy entry whose `ready_checks` list the CI that reported on the base branch tip (with `PHALANX_GITHUB_TOKEN`). `--host-id` defaults to the host the other mappings share. Copy the verified checkout/base mapping into the separate reconciler config before observing that repository. The new entry leaves `local_checks` unset for you to fill in or set to `[]`. The command never overwrites an existing registration, validation entry, or mapping field you did not pass. It prints each step as `done`, `ok`, `missing` (with the action) or `manual`, and exits 1 until nothing is missing. Rerun it to verify. Owner trust stays manual; configure the shared worktrees workspace in the shift config.
 
+For GitHub.com remotes, onboarding uses `PHALANX_GITHUB_TOKEN` to verify **Automatically
+delete head branches**. It does not change repository settings. When disabled, the
+`head_branch_deletion` step reports `missing` and prints the command for a repository
+admin to enable it. Rerun onboarding to verify the change. GitHub removes head branches
+after merge; you can restore a deleted branch from its PR.
+
 For PR delivery, configure `reconciler.json` and trusted validation separately from
 Captain pickup, then start or restart the reconciler with that configuration.
 Upgrade the server before the Captain client that sends `charter_repositories`.

@@ -4,12 +4,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from urllib.error import HTTPError
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from phalanx.api_client import APIClient, APIError, NoRedirect
 from phalanx.github import CommitChecks, GitHubClient
 from phalanx.onboarding import discover_ready_checks, onboard
 from fixtures import OWNER, RUNNER, SharedServerFixture, git
+from github_fixtures import API, response
 
 
 class OnboardingTests(SharedServerFixture, unittest.TestCase):
@@ -54,7 +55,7 @@ class OnboardingTests(SharedServerFixture, unittest.TestCase):
                                      owner_token=OWNER, runner_token=RUNNER, github_token="gh")
         self.assertEqual(self.statuses(report), {
             "registration": "done", "checkout": "done", "runtime_project": "ok", "mapping": "done",
-            "validation": "missing", "owner_trust": "manual"})
+            "validation": "missing", "head_branch_deletion": "manual", "owner_trust": "manual"})
         self.assertFalse(report["complete"])
         self.assertIn("set local_checks", report["steps"][4]["detail"])
         self.assertEqual(found, [(str(self.remote), "trunk", "gh")])
@@ -91,6 +92,31 @@ class OnboardingTests(SharedServerFixture, unittest.TestCase):
         self.request("/v1/repositories", OWNER, {"id": "repo", "remote": "https://github.com/o/r"})
         report, _ = self.onboard(remote=str(self.remote), runner_token=RUNNER)
         self.assertIn("is registered with remote https://github.com/o/r", report["steps"][0]["detail"])
+
+    def test_onboard_verifies_head_branch_deletion_on_the_registered_github_repo(self):
+        self.request("/v1/repositories", OWNER, {"id": "repo", "remote": "git@github.com:Owner/Project.git"})
+        for data, token, status, detail in (
+            ({}, None, "missing", "Set PHALANX_GITHUB_TOKEN"),
+            ({}, "gh", "missing", "missing or invalid delete_branch_on_merge"),
+            ({"delete_branch_on_merge": False}, "gh", "missing",
+             "gh api -X PATCH repos/owner/project -F delete_branch_on_merge=true"),
+            ({"delete_branch_on_merge": True}, "gh", "ok", "enabled on owner/project"),
+        ):
+            with self.subTest(data=data, token=token):
+                send = Mock(return_value=response(data))
+                with patch("phalanx.onboarding.GitHubClient", side_effect=lambda *args, **kwargs:
+                           GitHubClient(*args, transport=send, **kwargs)):
+                    report, _ = self.onboard(runner_token=RUNNER, github_token=token)
+                branch_step = next(s for s in report["steps"] if s["step"] == "head_branch_deletion")
+                self.assertEqual(branch_step["status"], status)
+                self.assertIn(detail, branch_step["detail"])
+                if token:
+                    send.assert_called_once()
+                    request = send.call_args.args[0]
+                    self.assertEqual((request.method, request.full_url, request.get_header("Authorization")),
+                                     ("GET", f"{API}/repos/owner/project", "Bearer gh"))
+                else:
+                    send.assert_not_called()
 
 
 class DiscoveryTests(unittest.TestCase):
