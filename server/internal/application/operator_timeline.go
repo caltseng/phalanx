@@ -110,9 +110,17 @@ func operatorTimelineEvent(row storage.OperatorEvent) (map[string]any, error) {
 			return nil, err
 		}
 	}
+	candidate := appliedSHA(details)
+	if row.Event == "independent_review" {
+		head, _ := details["head"].(string)
+		verdict, _ := details["verdict"].(string)
+		reviewer, _ := details["reviewer_id"].(string)
+		text := reasonText("Independent review "+verdict+" by "+reviewer, 400)
+		reason, candidate = &text, &head
+	}
 	return map[string]any{"version": row.Version, "event": row.Event, "created_at": row.CreatedAt,
 		"attempt_id": row.AttemptID, "stage": row.Stage, "status": row.Status, "from_stage": row.FromStage,
-		"reason": reason, "answered_by": row.AnsweredBy, "candidate": appliedSHA(details), "pr_url": details["pr_url"]}, nil
+		"reason": reason, "answered_by": row.AnsweredBy, "candidate": candidate, "pr_url": details["pr_url"]}, nil
 }
 
 func (a *App) OperatorTimeline(ctx context.Context, executionID string, request contract.OperatorQuery) (any, error) {

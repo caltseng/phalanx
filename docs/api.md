@@ -18,7 +18,7 @@ themselves. A route test fails if any other route is missing from the spec.
 | --- | --- | --- |
 | Owner | Owner bearer token, or a [Google browser session](#scribe-google-sign-in) | Intake, steering, replies, cancellation, settings and Captain removal |
 | Runner | Trusted runner token | Captain registration/heartbeat, writer registration, reconciler observations, flags and session-archive records |
-| Writer | Scoped writer token from the item's Git directory | Its own binding, attempts, progress, capacity and results only |
+| Writer | Scoped writer token from the item's Git directory | Its own binding, attempts, progress, capacity, review and results only |
 | Viewer | Google session for an email in `PHALANX_GOOGLE_VIEWER_EMAILS` | Board reads only; other routes return 403 `Read-only viewer access` |
 | Intake | Google access token ([ChatGPT dispatch](chatgpt-dispatch.md)) | Repositories, item create/read, owner inbox and replies only |
 
@@ -150,6 +150,8 @@ The writer binding (`GET /v1/writer`) returns the item's current `context_links`
 expose `pickup`, `wait_reason` and `next_action`. Captain pickup ranks eligible items by
 `priority`, then execution age. [Observed usage](usage.md) is display-only and never
 affects state or capacity.
+
+See the [independent review API](writer-operations.md#review-api).
 
 ## Captains
 

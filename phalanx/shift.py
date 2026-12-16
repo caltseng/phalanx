@@ -427,6 +427,8 @@ def launch(api, config, charter, captain_id, item_id, *, replaces=None,
                     "token_digest": hashlib.sha256(saved["token"].encode()).hexdigest(),
                     "replaces": replaces, "replaced_stopped": replaces is not None,
                 }
+                if independent_final_head_review and execution["state"]["target"] != "report":
+                    body["independent_review_charter_revision"] = charter_revision
                 if _on_registration is not None:
                     _on_registration()
                 binding = api(route, body=body)

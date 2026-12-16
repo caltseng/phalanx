@@ -96,11 +96,12 @@ type writerView struct {
 
 type writerBinding struct {
 	storage.Execution
-	ItemID       string               `json:"item_id"`
-	ContextLinks any                  `json:"context_links"`
-	LastReply    *storage.Reply       `json:"last_reply"`
-	Usage        *storage.LatestUsage `json:"usage"`
-	Writer       writerView           `json:"writer"`
+	ItemID                     string               `json:"item_id"`
+	ContextLinks               any                  `json:"context_links"`
+	LastReply                  *storage.Reply       `json:"last_reply"`
+	Usage                      *storage.LatestUsage `json:"usage"`
+	Writer                     writerView           `json:"writer"`
+	IndependentFinalHeadReview bool                 `json:"independent_final_head_review"`
 }
 
 func (a *App) bindingWithContext(tx storage.Tx, writer storage.WriterRecord, current *admissionContext) (writerBinding, error) {
@@ -128,6 +129,10 @@ func (a *App) bindingWithContext(tx storage.Tx, writer storage.WriterRecord, cur
 	if err != nil {
 		return writerBinding{}, err
 	}
+	required, err := tx.IndependentReviewRequired(execution.ID)
+	if err != nil {
+		return writerBinding{}, err
+	}
 	var capacityWait *string
 	if present(writer.BuildingRequestedAt) && !writer.Building {
 		if current == nil {
@@ -149,6 +154,7 @@ func (a *App) bindingWithContext(tx storage.Tx, writer storage.WriterRecord, cur
 	}
 	return writerBinding{
 		Execution: execution, ItemID: writer.ItemID, ContextLinks: contextLinks, LastReply: reply, Usage: usage,
+		IndependentFinalHeadReview: required,
 		Writer: writerView{
 			ID: writer.ID, CaptainID: writer.CaptainID, Runtime: writer.Runtime, Nonce: writer.Nonce,
 			State: state, AttemptID: writer.AttemptID, ReplacedID: writer.ReplacedID,
@@ -334,6 +340,17 @@ func (a *App) RegisterWriter(ctx context.Context, itemID, executionID string, re
 				(old.ReplacedID != nil && *old.ReplacedID != *request.Replaces) {
 				return &Conflict{"This nonce was already used for a different registration"}
 			}
+			if request.ReviewCharterRevision != nil && old.EndedAt == nil {
+				row, err := tx.Execution(itemID, executionID)
+				if err != nil {
+					return err
+				}
+				if err := requireIndependentReview(tx, row, timestamp(a.Clock()), map[string]any{
+					"captain_id": request.CaptainID, "charter_revision": *request.ReviewCharterRevision,
+				}); err != nil {
+					return err
+				}
+			}
 			result, err = a.bindingWithContext(tx, *old, nil)
 			return err
 		}
@@ -429,6 +446,13 @@ func (a *App) RegisterWriter(ctx context.Context, itemID, executionID string, re
 		}
 		if err := tx.InsertWriter(writer); err != nil {
 			return err
+		}
+		if request.ReviewCharterRevision != nil && state.Target != ReportTarget {
+			if err := requireIndependentReview(tx, row, timestamp(a.Clock()), map[string]any{
+				"captain_id": request.CaptainID, "charter_revision": *request.ReviewCharterRevision,
+			}); err != nil {
+				return err
+			}
 		}
 		writer, err = writerRecord(tx, id)
 		if err != nil {

@@ -104,8 +104,37 @@ the GitHub observation interface; trusted reconciler checks use
 ### Merge decision before auto-merge
 
 Follow [Merge decision](../phalanx/prompts/worker.md#merge-decision-publication-and-delivery).
-Missing or stale independent approval is a writer pre-merge obligation, not a server
-delivery predicate, and a recorded merge receipt is not review approval.
+For a governed PR, use the direct request shown in the kickoff after a successful preflight
+and verification that the credential cannot bypass any applicable protection. The request
+fails instead of enqueueing. Substitute the verified PR, exact full head SHA and an allowed
+merge method.
+
+The reconciler records verified merges, including merges made or directed by the owner.
+It raises `independent_review_gate_violation` for the Captain if required approval cannot
+be verified before GitHub's merge timestamp. This flags missing evidence, not the actor;
+later review cannot retroactively satisfy the gate. If a verdict that changes approval falls
+within GitHub's reported merge second, it raises `independent_review_order_uncertain` instead.
+The pre-merge command does not control external GitHub clients.
+
+#### Review API
+
+PR writer registration accepts `independent_review_charter_revision` (the validated charter's
+full digest). The requirement survives writer replacement and is exposed by `GET /v1/writer`
+as `independent_final_head_review`. Writer-only `POST /v1/writer/review` takes `expected_version`,
+`pr_url`, the full `head` SHA, `reviewer_type` (`agent` or `human`), `reviewer_id`,
+`independent: true`, `verdict` (`APPROVE`, `CHANGES_REQUIRED` or `INCONCLUSIVE`), `scope` and
+`source`. The reviewer cannot be a known current or former writer on the execution.
+Recording a verdict creates a server-timestamped receipt and establishes the requirement,
+but does not record a GitHub approval.
+With a fresh version, replaying the same verdict-specific source, reviewer, PR, head and
+evidence returns its original receipt without changing verdict order. Different evidence under
+the same source, reviewer, PR and head conflicts.
+
+`POST /v1/writer/pre-merge` takes `expected_version`, `pr_url`, `head` and optional
+`require_review` and `auto` booleans. A valid `require_review: true` persists even when the
+gate refuses; omitting it later does not clear the requirement. When review is required,
+the latest verdict for that primary PR and head must be `APPROVE`, and auto-merge is refused.
+GitHub protections still apply.
 
 ## Bounded performance work
 

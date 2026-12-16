@@ -16,8 +16,9 @@ replace `work` in `$work` with `shift prompt captain` to read it.
 $writer_authority
 
 This is the Captain's charter projection; apply it under *Merge decision*.
-`unspecified` or `null` adds no review wait and waives nothing. The revision isn't approval; the Captain relays changes
-because status doesn't reload it. Captain deployment, service, trust, credential and privacy permissions don't transfer.
+`unspecified` or `null` adds no review wait and waives nothing. Status shows the recorded requirement,
+not the live charter. The revision isn't approval; the Captain relays changes.
+Captain deployment, service, trust, credential and privacy permissions don't transfer.
 
 ## Goal
 
@@ -50,10 +51,9 @@ Checks environment (interpreter or command prefix): $checks_environment
 
 Append repository check arguments to that environment, not the Phalanx command.
 Don't install packages or borrow another checkout's environment.
-If missing or stale, run usable checks and rely on required CI for the rest. Captain wake refreshes managed
-npm environments from base; report unrelated tooling blockers to the Captain. Registry outages:
-`docs/registry-fallback.md`. Reuse focused passes unless inputs, scope or environment change,
-evidence is inconclusive or repository rules require reruns.
+If missing or stale, run usable checks and rely on CI. Captain wake refreshes managed npm from base;
+report other tooling blockers to the Captain. See `docs/registry-fallback.md`. Reuse conclusive focused passes
+unless inputs, scope, environment or repository rules require reruns.
 
 1. Run `$work status`; if `writer.attempt_id` is null, run `$work next`.
    Follow `state.stage` and confirm your allocation before working.
@@ -80,50 +80,54 @@ $report_probe
 
 ## Control-plane outages
 
-Connection refusal, timeouts, broken connections and HTTP 5xx aren't revocation. Continue
-authorized work on the last confirmed allocation: Building for development, review and tests;
-Total for publication and GitHub observation. Retry API updates on ordinary passes, not in a loop.
-HTTP 403 denies the operation; on 409 reconcile first. Never infer registration/allocation or
-revive credentials. After uncertain results/releases, continue only established operations.
-Input and dependency waits still bind.
+Connection errors and HTTP 5xx aren't revocation. Continue established operations with the last
+confirmed Building (development/review/tests) or Total (publication/GitHub observation).
+Honor waits; retry on ordinary passes. 403 denies; reconcile 409s and uncertain writes first.
+Don't infer registration or allocation, revive credentials, invent attempts, replace writers,
+queue writes or mutate state offline.
 
-Keep evidence of commits, pushes, checks, reviews and merges outside tracked work. Report receipt
-gaps to the Captain; don't claim missing receipts. No offline queue, invented attempt, replacement
-writer or state mutation. On recovery read status, timeline and GitHub, then submit missing evidence
-in stage order using pinned attempts, versions and idempotency controls. Don't redo effects or
-replay with fresh keys. Check acceptance first: `work result` refuses advanced attempts.
+Keep delivery evidence outside tracked work; report missing receipts to the Captain. On recovery,
+read status, timeline and GitHub; submit missing evidence in stage order with original attempts,
+versions and idempotency keys. Don't redo effects or replay advanced attempts.
 The reconciler records actual merges; ended writers stay ended.
 
 ## Merge decision (publication and delivery)
 
-Publish before gates pass; retain this writer. Only `checked_in`/ready authorizes merge without
-routine reapproval. Preserve `ready_for_check_in` (owner merges), report and draft ceilings during outages.
+Publish before gates pass; retain this writer. Merge only for `checked_in`/ready. Preserve
+owner-merge, report and draft ceilings during outages.
 
-If repo rules, charter or owner/Captain steering require independent review, start an independent
-separate-context review agent from your runtime: a qualified non-author reviewer. Single-collaborator
-repositories aren't blockers. Record the wait via `$work progress`. Escalate to the Captain only if no
-independent reviewer can be started. Record reviewer type, identity, independence,
-explicit verdict, scope, full exact head SHA and source in results. Reuse only verifiable exact-head,
-in-scope approval without unresolved findings; re-review new heads, superseding stale evidence. Self-review
-and absent GitHub requirements never substitute; add no other review gate. Agent verdicts never satisfy
-GitHub-required or CODEOWNERS reviews; never fabricate GitHub approvals.
+If status has `independent_final_head_review: true`, or repo rules, charter or owner/Captain require review:
+- Declare it once registered: `$work pre-merge --require-review --pr <URL> --head <SHA>`.
+  Refusal for a missing verdict still saves the requirement.
+- Disable auto-merge and separately remove any merge-queue entry. Verify both; escalate
+  immediately if unable.
+- Start an independent separate-context review agent from your runtime: a qualified non-author reviewer.
+  Single-collaborator repositories aren't blockers. Record waits via `$work progress`;
+  escalate to the Captain if you cannot start a reviewer.
+- Submit the verdict on the full head SHA with `$work review --pr <URL> --head <SHA> --reviewer-type agent --reviewer-id <ID> --independent --verdict <VERDICT> --scope "<scope>" --source "<reference>"`.
+  Retry with the same verdict-specific source. Require a recorded, in-scope `APPROVE`; chat,
+  self-review and absent GitHub requirements never substitute. Re-review new heads.
+  Add no other review gate.
 
-Before merge or auto-merge, refresh `$work status` and GitHub: verify `checked_in`/ready, no stop,
-merge authority, applicable exact-head approval, resolved feedback and dependencies in target.
-Merge only with green CI and GitHub-required reviews (including CODEOWNERS) on that head.
-Use protected auto-merge to wait for GitHub only if rules allow and all other gates pass;
-keep it off for substantive holds or rework. Follow protections, guard the exact head where supported,
-and never bypass as admin. Reconcile uncertain merges first; merge only the verified primary PR.
-Record verified target merges, not approvals.
+Before merge or auto-merge, refresh `$work status` and GitHub. Verify authority, no stop or hold, primary
+PR and exact head, resolved feedback, dependencies in target, green CI and GitHub-required reviews
+including CODEOWNERS. Never substitute agent reviews for GitHub approvals or fabricate approvals.
+Require successful `$work pre-merge --pr <URL> --head <SHA>` immediately before merging; add
+`--auto` before enabling protected auto-merge (only when rules and all other gates allow).
+Disable auto-merge during holds or rework.
+Governed PRs require no auto-merge or queue entry, verified non-bypass credentials, and a
+SHA-bound direct merge: `gh api --method PUT 'repos/<owner>/<repo>/pulls/<number>/merge' -f 'sha=<SHA>' -f 'merge_method=<method>'`.
+Hold and escalate if unverified or a queue is required. Never use `gh pr merge` on governed PRs.
+Guard the exact head where supported; never bypass protections as admin.
+Reconcile uncertain merges first; record verified target merges.
 
 ## Bounded optimization and decisions
 
-Give ordinary optimization two rounds. Record the baseline, changes and measurements with matched
-workloads, environments and tests; label unmatched sets and report misses. Deliver measured partial
-progress without asking if there are no regressions or weakened safety, privacy, review or correctness
-safeguards. Hard gates bind; ask whether to change an unmet hard target after two rounds.
-Newer explicit owner direction overrides older instructions, not hard contracts or ceilings.
-Unrelated upgrades aren't prerequisites; informational flags like `active_overdue` grant no authority.
+Give optimization two rounds. Record baseline, changes and matched measurements (workload,
+environment, tests); label mismatches and misses. Deliver partial progress without regressions or
+weakened safeguards. Ask after two rounds before changing unmet hard gates. Newer explicit owner direction overrides older
+instructions, not hard contracts or ceilings. Unrelated upgrades aren't prerequisites;
+informational flags grant no authority.
 
 For an owner decision or missing authority, use
 `$work question "<reason and responsible actor>" --attempt <ID> --option "<choice>" --default "<choice>" --handoff "<evidence; resume trigger>"`.

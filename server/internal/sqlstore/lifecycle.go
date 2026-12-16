@@ -31,6 +31,73 @@ func (tx *Tx) RecordHistory(id string, version int64, attemptID *string, event, 
 	return err
 }
 
+// Review evidence advances the audit version, not the stage, attempt or scheduling state.
+func (tx *Tx) AppendReviewEvent(row storage.Execution, event, details, now string) error {
+	result, err := tx.conn.ExecContext(tx.ctx, "UPDATE executions SET version=version+1,updated_at=? WHERE id=? AND version=?",
+		now, row.ID, row.Version)
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return err
+	} else if n != 1 {
+		return errors.New("Review event lost its execution version fence")
+	}
+	return tx.RecordHistory(row.ID, row.Version+1, nil, event, details, string(row.State), now)
+}
+
+func (tx *Tx) IndependentReviewRequired(executionID string) (bool, error) {
+	var required bool
+	err := tx.conn.QueryRowContext(tx.ctx, `SELECT EXISTS (SELECT 1 FROM transition_history WHERE execution_id=?
+		AND event IN (`+tx.text("independent_review_required")+`,`+tx.text("independent_review")+`))`, executionID).Scan(&required)
+	return required, err
+}
+
+func (tx *Tx) exactHeadReviews() string {
+	return ` FROM transition_history WHERE execution_id=? AND event=` + tx.text("independent_review") +
+		` AND ` + tx.json("details_json", "pr_url") + `=? AND ` + tx.json("details_json", "head") + `=?`
+}
+
+func (tx *Tx) IndependentReviewApproved(executionID, prURL, head string, before *string) (bool, error) {
+	query := `SELECT ` + tx.json("details_json", "verdict") + tx.exactHeadReviews()
+	params := []any{executionID, prURL, head}
+	if before != nil {
+		query += " AND created_at<?"
+		params = append(params, *before)
+	}
+	var verdict string
+	err := tx.conn.QueryRowContext(tx.ctx, query+" ORDER BY version DESC LIMIT 1", params...).Scan(&verdict)
+	if err == storage.ErrNotFound {
+		return false, nil
+	}
+	return verdict == "APPROVE", err
+}
+
+func (tx *Tx) IndependentReviewReceipt(executionID, prURL, head, reviewerType, reviewerID, source string) (*storage.ReviewReceipt, error) {
+	query := `SELECT version,created_at,` + tx.json("details_json", "verdict") + `,` + tx.json("details_json", "scope") +
+		tx.exactHeadReviews() + ` AND ` + tx.json("details_json", "reviewer_type") + `=? AND ` +
+		tx.json("details_json", "reviewer_id") + `=? AND ` + tx.json("details_json", "source") + `=?`
+	var result storage.ReviewReceipt
+	err := tx.conn.QueryRowContext(tx.ctx, query, executionID, prURL, head, reviewerType, reviewerID, source).
+		Scan(&result.Version, &result.RecordedAt, &result.Verdict, &result.Scope)
+	if err == storage.ErrNotFound {
+		return nil, nil
+	}
+	return &result, err
+}
+
+func (tx *Tx) IndependentReviewChanged(executionID, prURL, head, start, end string, approved bool) (bool, error) {
+	comparison := "="
+	if approved {
+		comparison = "<>"
+	}
+	query := `SELECT EXISTS (SELECT 1` + tx.exactHeadReviews() + ` AND created_at>=? AND created_at<? AND ` +
+		tx.json("details_json", "verdict") + comparison + tx.text("APPROVE") + `)`
+	var changed bool
+	err := tx.conn.QueryRowContext(tx.ctx, query, executionID, prURL, head, start, end).Scan(&changed)
+	return changed, err
+}
+
 func (tx *Tx) HistoryDetails(id string, version int64) (string, error) {
 	var result string
 	err := tx.conn.QueryRowContext(tx.ctx,

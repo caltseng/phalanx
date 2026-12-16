@@ -88,7 +88,7 @@ class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
                         encoding="utf-8")
         current = load_charter(self.config)
         captain = shift.start(self.api, current, "review-captain", config=self.config)["captain"]["id"]
-        item = self.item()
+        item = self.item(target="checked_in")
         launched = shift.launch(self.api, self.config, current, captain, item["id"],
                                 independent_final_head_review=True, charter_revision=current["revision"])
         expected = {"charter_revision": current["revision"], "repository": "repo",
@@ -97,6 +97,10 @@ class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
         projected = launched["kickoff"].split("## Current writer review authority\n\n", 1)[1].split(
             "\n\nThis is the Captain", 1)[0]
         self.assertEqual(json.loads(projected), expected)
+        status, timeline = self.request(f"/v1/items/{item['id']}/executions/{launched['execution_id']}/timeline", OWNER)
+        self.assertEqual(status, 200, timeline)
+        projected = next(event["details"] for event in timeline if event["event"] == "independent_review_required")
+        self.assertEqual(projected["charter_revision"], current["revision"])
         self.assertNotIn(current["notes"], launched["kickoff"])
         self.assertNotIn(current["allowed_actions"][0], projected)
         path.write_text(CHARTER + 'notes = "Current requirement: independent final-head approval."\n',

@@ -200,11 +200,12 @@ class Reconciler:
                 "base_sha": pull.base_sha, "merge_commit": pull.merge_commit_sha, "mergeable": pull.mergeable,
                 "additions": pull.additions, "deletions": pull.deletions,
             }
+            if pull.merged:
+                body["pr"]["merged_at"] = pull.merged_at
             if pull.merged and pull.merge_commit_sha and pull.base_ref == base:
                 # The server records how and when the PR merged with the delivery.
                 if execution.get("outcome") != "checked_in":
                     body["pr"]["merge_method"] = merge_method(github, pull.merge_commit_sha, pull.head_sha, base)
-                body["pr"]["merged_at"] = pull.merged_at
                 if execution.get("outcome") == "ready_for_check_in":
                     verified_head = execution["output_revision"]["head"]
                     if pull.head_sha != verified_head and github.is_on_branch(verified_head, pull.head_sha):

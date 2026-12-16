@@ -23,6 +23,14 @@ func (tx *Tx) WriterRecord(id string) (storage.WriterRecord, error) {
 	return scanWriter(tx.conn.QueryRowContext(tx.ctx, "SELECT "+writerColumns+" FROM writers WHERE id=?", id))
 }
 
+func (tx *Tx) WriterIdentityExists(executionID, identity string) (bool, error) {
+	var found bool
+	err := tx.conn.QueryRowContext(tx.ctx, `SELECT EXISTS (SELECT 1 FROM writers WHERE execution_id=?
+		AND (id=? OR nonce=? OR session_id=? OR session_url=?))`,
+		executionID, identity, identity, identity, identity).Scan(&found)
+	return found, err
+}
+
 func (tx *Tx) WriterByNonce(nonce string) (*storage.WriterRecord, error) {
 	row, err := scanWriter(tx.conn.QueryRowContext(tx.ctx, "SELECT "+writerColumns+" FROM writers WHERE nonce=?", nonce))
 	if err == storage.ErrNotFound {
