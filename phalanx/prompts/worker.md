@@ -105,8 +105,8 @@ repositories aren't blockers. Record the wait via `$work progress`. Escalate to 
 independent reviewer can be started or policies conflict. Record reviewer type, identity, independence,
 explicit verdict, scope, full exact head SHA and source in results. Reuse only verifiable exact-head,
 in-scope approval without unresolved findings; re-review new heads, superseding stale evidence. Self-review
-and absent GitHub requirements never substitute; add no other review gate. Agent verdicts never count as
-GitHub-required or CODEOWNERS approvals; never fabricate those.
+and absent GitHub requirements never substitute; add no other review gate. Agent verdicts never satisfy
+GitHub-required or CODEOWNERS reviews; never fabricate GitHub approvals.
 
 Before merge or auto-merge, refresh `$work status` and GitHub: verify `checked_in`/ready, no stop,
 merge authority, applicable exact-head approval, resolved feedback and dependencies in target.
