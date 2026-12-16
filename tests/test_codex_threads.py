@@ -17,6 +17,7 @@ FAKE_APP_SERVER = r"""
 import json, sys
 state_path = sys.argv[1]
 state = json.load(open(state_path, encoding="utf-8"))
+experimental = False
 def save():
     json.dump(state, open(state_path, "w", encoding="utf-8"))
 for line in sys.stdin:
@@ -26,13 +27,21 @@ for line in sys.stdin:
         continue
     state["calls"].append([method, params]); save()
     result = {}
-    if method == "thread/list":
+    if method == "initialize":
+        experimental = params.get("capabilities", {}).get("experimentalApi") is True
+    elif method == "thread/list":
         result = {"data": [{"id": t["id"], "cwd": t["cwd"]} for t in state["threads"]
                            if t["cwd"] in params["cwd"] and t["turns"]],
                   "nextCursor": None}
     elif method == "thread/read":
         result = {"thread": next(t for t in state["threads"] if t["id"] == params["threadId"])}
     elif method == "thread/turns/list":
+        error = state.get("turn_list_error")
+        if not error and not experimental:
+            error = {"code": -32600, "message": "thread/turns/list requires experimentalApi"}
+        if error:
+            print(json.dumps({"id": message["id"], "error": error}), flush=True)
+            continue
         turns = next(t["turns"] for t in state["threads"] if t["id"] == params["threadId"])
         if params.get("sortDirection", "desc") == "desc":
             turns = turns[::-1]
@@ -134,6 +143,22 @@ class CodexThreadTest(unittest.TestCase):
         self.launch["kickoff"] = "Work the item."
         with self.assertRaisesRegex(ShiftError, "full writer nonce"):
             self.open()
+
+    def test_legacy_turn_list_falls_back_only_for_an_unknown_method(self):
+        self.seed("legacy-thread", self.launch["kickoff"])
+        for message in ("Invalid request: unknown variant `thread/turns/list`", "Invalid request: bad limit"):
+            with self.subTest(message=message):
+                state = self.recorded()
+                state["calls"] = []
+                state["turn_list_error"] = {"code": -32600, "message": message}
+                self.state.write_text(json.dumps(state), encoding="utf-8")
+                if "unknown variant" in message:
+                    self.assertEqual(self.open()["session_id"], "legacy-thread")
+                    self.assertIn("thread/read", [m for m, _ in self.recorded()["calls"]])
+                else:
+                    with self.assertRaisesRegex(ShiftError, "bad limit"):
+                        self.open()
+                    self.assertNotIn("thread/read", [m for m, _ in self.recorded()["calls"]])
 
     def test_cli_confirms_the_reserved_writer_with_the_thread(self):
         from argparse import Namespace

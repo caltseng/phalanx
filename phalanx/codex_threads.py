@@ -2,8 +2,8 @@
 
 The thread is started by path (`thread/start` with `cwd`), so no Codex project has to be
 registered for the worktrees folder. Recovery is by the writer nonce: before starting a
-thread, only the first turn of each thread at this exact worktree is read. A thread whose
-kickoff carries the nonce is reused after an interrupted launch.
+thread, only the first turn of each thread at this exact worktree is requested when
+supported. A thread whose kickoff carries the nonce is reused after an interrupted launch.
 """
 
 from hashlib import sha256
@@ -41,12 +41,21 @@ def _texts(value):
 
 
 def _first_message(server, thread_id):
-    page = server.call("thread/turns/list", {
-        "threadId": thread_id, "limit": 1, "sortDirection": "asc", "itemsView": "full",
-    }) or {}
-    turns = page.get("data") or []
-    if turns:
-        for item in turns[0].get("items") or []:
+    try:
+        page = server.call("thread/turns/list", {
+            "threadId": thread_id, "limit": 1, "sortDirection": "asc", "itemsView": "full",
+        }) or {}
+        turns = page.get("data") or []
+    except RequestError as error:
+        # Older Codex servers report unknown methods as invalid requests.
+        if error.code != -32601 and not (
+            error.code == -32600 and "unknown variant `thread/turns/list`" in str(error)
+        ):
+            raise
+        reply = server.call("thread/read", {"threadId": thread_id, "includeTurns": True}) or {}
+        turns = (reply.get("thread") or {}).get("turns") or []
+    for turn in turns:
+        for item in turn.get("items") or []:
             if isinstance(item, dict) and item.get("type") in ("userMessage", "user_message"):
                 return "\n".join(_texts(item))
     return ""
@@ -112,7 +121,7 @@ def open_captain_thread(cwd, kickoff, name, parent, *, config_path, command=None
 
 def _launch_thread(cwd, kickoff, name, roots, matches_kickoff, identity, command, timeout, *, approval_policy):
     try:
-        with AppServer(command, timeout, proxy=True) as server:
+        with AppServer(command, timeout, proxy=True, experimental=True) as server:
             return _open_thread(server, cwd, kickoff, name, roots, matches_kickoff, identity, approval_policy)
     except (OSError, RequestError) as error:
         raise ShiftError(str(error)) from error

@@ -70,7 +70,8 @@ Codex quota and usage collection, which default to plain `codex app-server` when
 unset. For example, to use a specific daemon socket, set it to
 `["C:\\path\\to\\codex.exe", "app-server", "proxy", "--sock", "<socket>"]`.
 
-The app-server endpoint must support `thread/turns/list` for kickoff lookup.
+On supporting app-server versions, kickoff lookup uses `thread/turns/list` with a one-turn
+limit. Older endpoints that do not recognize the method still use `thread/read`.
 
 A plain `codex app-server` (stdio) server stops when the launcher exits: the thread and its
 kickoff persist, but its first turn is interrupted. Use it only for verification, or have the
