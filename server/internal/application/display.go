@@ -89,7 +89,9 @@ func reasonText(value string, limit int) string {
 	return value
 }
 
-var writerNameURL = regexp.MustCompile(`\S+://\S+`)
+const writerURLWord = `[^\s\p{Z}\v\x{85}\x{1c}-\x{1f}]+`
+
+var writerNameURL = regexp.MustCompile(writerURLWord + `://` + writerURLWord)
 var writerNameLeadIn = regexp.MustCompile(`(?i)^(?:(?:please|give|provide|newly|created|the|a|an) +)+`)
 
 func writerSessionName(goal string) string {
