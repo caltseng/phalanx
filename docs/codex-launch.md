@@ -9,14 +9,14 @@ saved `shift launch` JSON, kept outside the worktree.
 The command talks JSON-RPC to a local Codex app-server and:
 
 1. refuses a launch whose worktree is missing or whose kickoff lacks the full writer nonce;
-2. lists threads whose cwd is exactly the item worktree and reads each first message. One
+2. lists threads whose cwd is exactly the item worktree and reads the first turn of each. One
    carrying the nonce is reused; more than one is refused for the Captain to resolve; threads of
    other writers' nonces are ignored;
 3. otherwise calls `thread/start` with `cwd` set to the worktree, `sandbox: workspace-write` and
    `approvalPolicy: never`, names it `session_name` and sends the kickoff unchanged with
    `turn/start`. Both requests set the same approval policy, explicit writable roots (the
    worktree, its Git directory and the common Git directory) and network access for Git and `gh`;
-4. returns only after the app-server has recorded that nonce-bearing first message, then
+4. checks the first turn until the app-server has recorded that nonce-bearing first message, then
    confirms the writer with the thread ID, exactly like `shift writer --session-id`.
 
 Rerun the same command after an interruption or lost reply: it recovers the thread by nonce and
@@ -69,6 +69,8 @@ packaged Codex CLI, start the daemon with `codex app-server daemon start`, and c
 Codex quota and usage collection, which default to plain `codex app-server` when it is
 unset. For example, to use a specific daemon socket, set it to
 `["C:\\path\\to\\codex.exe", "app-server", "proxy", "--sock", "<socket>"]`.
+
+The app-server endpoint must support `thread/turns/list` for kickoff lookup.
 
 A plain `codex app-server` (stdio) server stops when the launcher exits: the thread and its
 kickoff persist, but its first turn is interrupted. Use it only for verification, or have the
