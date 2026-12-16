@@ -59,6 +59,18 @@ class NativeUsageTest(unittest.TestCase):
         self.assertNotIn("lifetimeTokens", str(snapshot))
         self.assertNotIn("local history", str(snapshot))
 
+    def test_codex_ignores_counters_above_safe_integer_bound(self):
+        started = datetime.fromisoformat(START.replace("Z", "+00:00"))
+        cutoff = datetime.fromisoformat(END.replace("Z", "+00:00"))
+        result = {"threadUsage": {"threadId": SESSION, "groups": [
+            {"inputTokens": 2**53, "outputTokens": 0},
+        ]}}
+        with patch.object(usage_collection, "codex_read",
+                          return_value=([result, self.codex_metadata, self.codex_history], "fixture")):
+            tokens, credits, _, _ = usage_collection._codex(SESSION, started, cutoff, command=None)
+        self.assertEqual(tokens, {"output": 0})
+        self.assertIsNone(credits)
+
     def test_codex_can_report_credits_without_token_breakdown(self):
         result = {"threadUsage": {"threadId": SESSION, "estimatedUsageCreditsMicros": 0, "groups": []}}
         with patch.object(usage_collection, "codex_read",
