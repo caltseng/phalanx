@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from phalanx import shift_archive, shift_cli, usage_collection, work_cli
+from phalanx.api_client import APIError
 
 from fixtures import OWNER, RUNNER, SharedServerFixture, digest, connect
 
@@ -236,6 +237,47 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
                 self.assertEqual(float(credits["amount"]), 1.245)
                 for view in ("item", "execution"):
                     self.assertEqual(usage[view]["credits"], credits)
+
+    def test_copilot_aggregate_timestamps_are_independent_of_the_submission_clock(self):
+        session = "copilot-skewed-writer"
+        _, _, _, token = self.register(session, runtime="copilot-app")
+        writer = self.ok("/v1/writer", token)["writer"]
+        cutoff = (datetime.fromisoformat(writer["created_at"]) - timedelta(minutes=2)).isoformat()
+        with connect(self.path) as db:
+            db.execute("UPDATE writers SET created_at=? WHERE id=?", (cutoff, writer["id"]))
+        path = self.path.parent / "copilot-row.json"
+        args = Namespace(work_command="usage", file=None, copilot_app_session=path)
+
+        def write_aggregate(through):
+            path.write_text(json.dumps({
+                "session_id": session, "session_created_at": cutoff, "window_start": cutoff,
+                "cutoff": through, "last_event_at": cutoff, "events": 1, "input_tokens": 10,
+                "output_tokens": 2, "credit_events": 0, "source_version": "fixture app build",
+            }), encoding="utf-8")
+
+        write_aggregate(cutoff)
+        future = datetime.now(UTC) + timedelta(hours=1)
+        with (patch.object(work_cli, "credential", return_value=(self.url, token)),
+              patch.object(usage_collection, "datetime", wraps=datetime) as writer_clock,
+              redirect_stdout(StringIO())):
+            writer_clock.now.return_value = future
+            work_cli.run_work(args)
+            received = self.ok("/v1/writer", token)["usage"]["snapshot"]
+            self.assertEqual(datetime.fromisoformat(received["observed_at"]), datetime.fromisoformat(cutoff))
+            self.assertEqual(received["tokens"]["input"], 10)
+
+            # Older clients could record a later observation for the same cutoff.
+            legacy_time = writer["confirmed_at"]
+            self.ok("/v1/writer/usage", token, dict(received, sequence=2, observed_at=legacy_time))
+            work_cli.run_work(args)
+            received = self.ok("/v1/writer", token)["usage"]["snapshot"]
+            self.assertEqual((received["sequence"], datetime.fromisoformat(received["observed_at"])),
+                             (3, datetime.fromisoformat(legacy_time)))
+
+            write_aggregate(future.isoformat())
+            with self.assertRaisesRegex(APIError, "Usage observation cannot be in the future") as rejected:
+                work_cli.run_work(args)
+            self.assertEqual(rejected.exception.status, 422)
 
     def test_copilot_archive_check_and_captain_backfill_after_archive(self):
         session = "copilot-backfill"
