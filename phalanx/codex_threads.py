@@ -9,7 +9,6 @@ carries the nonce is reused, so a retry after an interrupted launch never opens 
 from hashlib import sha256
 import os
 from pathlib import Path
-import tempfile
 import time
 
 from .charter import ShiftError
@@ -101,10 +100,10 @@ def open_captain_thread(cwd, kickoff, name, parent, *, config_path, command=None
     if not isinstance(kickoff, str) or not kickoff.strip() or not isinstance(name, str) or not name.strip():
         raise ShiftError("A Codex Captain needs a kickoff and session name")
     cwd = str(Path(cwd).resolve())
-    scope = sha256(os.path.normcase(str(Path(config_path).resolve())).encode()).hexdigest()
+    config_path = Path(config_path).resolve()
+    scope = sha256(os.path.normcase(str(config_path)).encode()).hexdigest()
     marker = f"Phalanx Captain launch: {scope} {parent or 'bootstrap'}\n"
-    key = sha256((os.path.normcase(cwd) + "\n" + scope).encode()).hexdigest()
-    lock = Path(tempfile.gettempdir()) / f"phalanx-codex-{key}.lock"
+    lock = config_path.with_name(f".{config_path.name}.codex-captain.lock")
     with wait_file_lock(lock, error=ShiftError, timeout=timeout):
         return _launch_thread(cwd, marker + "\n" + kickoff, name, [cwd],
                               lambda message: message.startswith(marker),

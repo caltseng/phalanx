@@ -42,7 +42,7 @@ result; the launcher uses its name and kickoff. Both forms use the worker launch
 app-server path, but restrict writes to the Captain workspace and leave first-wake registration
 to the new thread. The first message marks the config and predecessor (or `bootstrap`
 for a keeper with no predecessor), so retries recover the same thread even after a rename.
-A local lock serializes overlapping launches until the kickoff is recorded.
+A lock beside the shift config serializes overlapping launches until the kickoff is recorded.
 Reconcile manually started threads without that marker before launching. The launcher does not
 install a wake: configure the returned thread's five-minute automation separately.
 

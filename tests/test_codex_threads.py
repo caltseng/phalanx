@@ -6,7 +6,6 @@ import sys
 import tempfile
 from threading import Barrier
 import unittest
-from unittest.mock import patch
 
 from phalanx import codex_threads, shift, shift_cli
 from phalanx.charter import ShiftError
@@ -119,7 +118,9 @@ class CodexThreadTest(unittest.TestCase):
 
     def test_captain_cli_starts_and_names_keeper_and_successor_threads(self):
         from argparse import Namespace
-        config = {"runtime": "codex", "codex_app_server": self.command, "shift_command": "phx shift"}
+        config = {"runtime": "codex", "codex_app_server": self.command}
+        home = self.root / "private muster"
+        home.mkdir()
         handoff = self.root / "handoff.json"
         kickoff = "Register with --parent ending-captain and follow First wake."
         handoff.write_text(json.dumps({"captain": {"id": "ending-captain"}, "successors": [],
@@ -129,10 +130,9 @@ class CodexThreadTest(unittest.TestCase):
             (handoff, None, "phx successor", kickoff),
         ):
             with self.subTest(name=expected_name):
-                args = Namespace(cwd=self.worktree, handoff=file, parent=parent, config=self.root / "shift.json")
-                with patch.object(codex_threads.tempfile, "gettempdir", return_value=str(self.root)):
-                    result = shift_cli._codex_captain_command(config, args)
-                    retry = shift_cli._codex_captain_command(config, args)
+                args = Namespace(cwd=self.worktree, handoff=file, parent=parent, config=home / "shift.json")
+                result = shift_cli._codex_captain_command(config, args, home)
+                retry = shift_cli._codex_captain_command(config, args, home)
                 calls = dict(self.recorded()["calls"])
                 self.assertEqual(calls["thread/name/set"], {"threadId": result["session_id"],
                                                            "name": expected_name})
@@ -141,6 +141,7 @@ class CodexThreadTest(unittest.TestCase):
                     self.assertEqual(first_input.split("\n\n", 1)[1], expected_kickoff)
                 else:
                     self.assertIn(expected_kickoff, first_input)
+                    self.assertIn(f'`python -m phalanx shift --home "{home}"`', first_input)
                 self.assertEqual(calls["turn/start"]["sandboxPolicy"]["writableRoots"], [self.worktree])
                 self.assertTrue(retry["reused"])
                 self.assertEqual(retry["session_id"], result["session_id"])
@@ -158,11 +159,10 @@ class CodexThreadTest(unittest.TestCase):
             begin.wait()
             return launch("first.json")
 
-        with patch.object(codex_threads.tempfile, "gettempdir", return_value=str(self.root)):
-            with ThreadPoolExecutor(2) as pool:
-                launches = [pool.submit(concurrent_launch) for _ in range(2)]
-                first, second = [future.result() for future in launches]
-            other = launch("other.json")
+        with ThreadPoolExecutor(2) as pool:
+            launches = [pool.submit(concurrent_launch) for _ in range(2)]
+            first, second = [future.result() for future in launches]
+        other = launch("other.json")
         self.assertEqual(first["session_id"], second["session_id"])
         self.assertEqual(sorted([first["reused"], second["reused"]]), [False, True])
         self.assertNotEqual(first["session_id"], other["session_id"])

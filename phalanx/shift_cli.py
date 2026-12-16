@@ -284,7 +284,12 @@ def _codex_thread_command(api, config, args):
     return {"thread": thread, "writer": confirmed.get("writer", confirmed)}
 
 
-def _codex_captain_command(config, args):
+def _shift_command(config, config_path, home):
+    option = f'--home "{home}"' if home is not None else f'--config "{Path(config_path).resolve()}"'
+    return config.get("shift_command") or f"python -m phalanx shift {option}"
+
+
+def _codex_captain_command(config, args, home=None):
     command = _codex_command(config)
     if args.handoff:
         if args.parent:
@@ -300,7 +305,7 @@ def _codex_captain_command(config, args):
         kickoff, name = handoff.get("kickoff"), handoff.get("session_name")
     else:
         parent, name = args.parent, "phx captain keeper"
-        shift_command = config.get("shift_command") or f"python -m phalanx shift --config {Path(args.config).resolve()}"
+        shift_command = _shift_command(config, args.config, home)
         start = "phx shift start --session-ref <your native session ID>"
         if parent:
             start += f" --parent {parent}"
@@ -329,7 +334,7 @@ def run_shift(args):
     if args.shift_command == "charter":
         result = charter
     elif args.shift_command == "codex-captain":
-        result = _codex_captain_command(config, args)
+        result = _codex_captain_command(config, args, home)
     elif args.shift_command == "codex-rename":
         result = _codex_rename_command(config, args)
     elif args.shift_command == "intake":
@@ -370,7 +375,7 @@ def run_shift(args):
             "action": lambda: api(f"/v1/items/{_q(args.item)}/captain-actions", body={
                 "captain_id": args.captain, "action": args.action, "reason": args.reason}),
             "handoff": lambda: shift.handoff(api, charter, args.captain, args.note,
-                config.get("shift_command") or f"python -m phalanx shift --config {Path(args.config).resolve()}"),
+                _shift_command(config, args.config, home)),
             "retire-reconciler": lambda: api(f"/v1/reconcilers/{_q(args.runner_id)}", method="DELETE"),
             "archive-check": lambda: archive_check(api, config, charter, args.session, args.by,
                 item_id=args.item, worktree=args.worktree, no_worktree=args.no_worktree),
