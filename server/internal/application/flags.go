@@ -375,15 +375,9 @@ func sessionFlags(tx storage.Tx, rows []storage.FlagWriter, now time.Time, curre
 		scopes[key.id][key.runtime] = true
 	}
 	// An identity claimed by more than one reported session is ambiguous and proves nothing.
-	claims := map[string]map[string]bool{}
+	claims := sessionAliasIndex{}
 	for _, session := range reported {
-		for _, name := range append([]string{session.ID}, session.Aliases...) {
-			id := sessionIdentity(name)
-			if claims[id] == nil {
-				claims[id] = map[string]bool{}
-			}
-			claims[id][session.ID] = true
-		}
+		claims.add(session.observedSession)
 	}
 	aliasRegistered := func(session reportedSession) bool {
 		runtime := textValue(session.Runtime)
@@ -431,7 +425,7 @@ func sessionFlags(tx storage.Tx, rows []storage.FlagWriter, now time.Time, curre
 		if name == "" {
 			return nil, fmt.Errorf("Stored native session has no name")
 		}
-		if archived[id] || registered[id] || successors[name] || aliasRegistered(session) {
+		if archived[id] || registered[normalizeSessionID(id)] || successors[name] || aliasRegistered(session) {
 			continue
 		}
 		nonce := textValue(session.WriterNonce)

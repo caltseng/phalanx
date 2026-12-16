@@ -196,6 +196,9 @@ Repeating the request returns the original immutable receipt.
 
 The API records archival evidence; runtime tools perform archival. It refuses an
 `archived` record while the writer, its Captain handoff or creator cleanup is unfinished.
+Reported aliases also protect a Captain from archival: any direct claimant can block it,
+even when the alias is too ambiguous to suppress an unregistered-session flag. Native
+UUIDs match regardless of letter case; opaque identifiers remain case-sensitive.
 An `archived` record is immutable. A refusal can be replaced only by a verified `archived`
 confirmation. See [creator-owned cleanup](direct-path.md#creator-owned-session-cleanup).
 
