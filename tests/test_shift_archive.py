@@ -3,7 +3,6 @@ import hashlib
 from pathlib import Path
 from shutil import copytree
 import subprocess
-from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
@@ -11,7 +10,7 @@ from phalanx import shift, shift_archive, workspaces
 from phalanx.api_client import APIClient
 from phalanx.work_cli import credential
 
-from fixtures import OWNER, ServerFixture, connect, git
+from fixtures import OWNER, SharedServerFixture, git
 from shift_fixtures import ShiftRepositoryFixture
 
 
@@ -48,42 +47,12 @@ class ArchiveRegistrationTest(unittest.TestCase):
             manager.return_value.inspect.assert_called_once_with("item")
 
 
-class ShiftArchiveTest(ShiftRepositoryFixture, ServerFixture, unittest.TestCase):
+class ShiftArchiveTest(ShiftRepositoryFixture, SharedServerFixture, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
         cls.remote = cls.source.parent / "origin.git"
         git(cls.source.parent, "clone", "-q", "--bare", "--shared", str(cls.source), str(cls.remote))
-
-    def setUp(self):
-        # A live SQLite backup can keep retrying a busy target while the prior
-        # case's Go server still owns connections and runs background jobs.
-        directory = self.enterContext(TemporaryDirectory())
-        self.database = Path(directory) / "queue.sqlite3"
-        self.server = self.start_server(self.database)
-        super().setUp()
-
-    def test_archive_fixture_isolates_sqlite_and_releases_server_on_cleanup(self):
-        first = shift.start(self.api, self.charter, "first")["captain"]
-        second = type(self)()
-        try:
-            second.setUp()
-            self.assertNotEqual(second.database, self.database)
-            self.assertNotEqual(second.server.pid, self.server.pid)
-            with connect(self.database) as locked:
-                # Closing this connection rolls back even if an assertion fails.
-                locked.execute("BEGIN IMMEDIATE")
-                another = shift.start(second.api, second.charter, "first")["captain"]
-                self.assertNotEqual(another["id"], first["id"])
-                ended = shift.heartbeat(second.api, second.charter, another["id"], state="ended")
-                self.assertEqual(ended["captain"]["state"], "ended")
-        finally:
-            cleaned = second.doCleanups()
-        self.assertTrue(cleaned, "Secondary archive fixture cleanup failed")
-        self.assertEqual(second.server.poll(), 0)
-        self.assertFalse(second.database.parent.exists())
-        ended = shift.heartbeat(self.api, self.charter, first["id"], state="ended")
-        self.assertEqual(ended["captain"]["state"], "ended")
 
     def prepare_repository(self, root):
         bare, checkout = root / "origin.git", root / "checkout"
