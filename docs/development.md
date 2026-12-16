@@ -36,7 +36,8 @@ directories with `self.enterContext(TemporaryDirectory())` before starting a ser
 cleanup stops the server before deleting its database.
 
 The shift archive tests share one Go server and restore a clean SQLite database
-before each case. Each case still gets its own writable Git remote.
+before each case. The restore has a deadline if background writes keep SQLite
+busy. Each case still gets its own writable Git remote.
 
 `server/internal/sqlite/schema.sql` is the only SQLite DDL; `seed.sql` holds a new store's
 singleton rows. `phalanx-server initialize` applies both, `internal/testdb` builds DDL-only
