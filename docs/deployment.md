@@ -15,18 +15,11 @@ superseded by a serving descendant is skipped. Each deploy:
 
 1. Authenticates through Workload Identity Federation; GitHub holds no keys or tokens.
 2. Requires one revision with all traffic, then reads its commit from the image's
-   `--version`. The planner reads the committed
-   [PostgreSQL manifest](../server/internal/postgres/migration-ledger.json) and SQL file
-   identities. It refuses when the serving commit is unknown, either ledger is
-   incomplete, or a schema differs, unless the logical SQLite schema is unchanged
-   and the candidate only appends
-   [additive migrations](../server/internal/postgres/README.md#additive-migrations) that the
-   serving commit tolerates. It never migrates: apply schema
-   changes through the [upgrade procedure](#standing-authority-for-compatible-upgrades).
-   Runtime startup also refuses mismatches. The December 2026 transition recognizes
-   the two known schema-9 pre-manifest `admin.go` blobs; other pre-manifest builds
-   need the operator upgrade procedure. Remove the bridge once the serving and
-   eligible rollback revisions all carry the manifest.
+   `--version`. It requires a known serving commit and complete
+   [migration manifests](../server/internal/postgres/README.md#migrations).
+   Only unchanged schemas or rollback-safe additive migrations qualify. Apply
+   migrations separately through the [upgrade procedure](#standing-authority-for-compatible-upgrades);
+   runtime startup refuses mismatches.
 3. Builds the `api` image from that commit, pushes it to Artifact Registry and checks the
    pinned linux/amd64 manifest digest reports that commit.
 4. Takes an on-demand Cloud SQL backup and requires `SUCCESSFUL`. These backups persist

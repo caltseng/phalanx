@@ -44,10 +44,7 @@ func migrationSet() ([]migration, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read embedded PostgreSQL migration ledger: %w", err)
 	}
-	var files []struct {
-		Name     string `json:"name"`
-		Additive *bool  `json:"additive"`
-	}
+	var files [][]json.RawMessage
 	if err := json.Unmarshal(ledger, &files); err != nil {
 		return nil, fmt.Errorf("decode embedded PostgreSQL migration ledger: %w", err)
 	}
@@ -60,16 +57,19 @@ func migrationSet() ([]migration, error) {
 	}
 	result := make([]migration, 0, len(files))
 	for index, file := range files {
-		if file.Name != entries[index].Name() || file.Additive == nil {
+		var filename string
+		var additive *bool
+		if len(file) != 2 || json.Unmarshal(file[0], &filename) != nil ||
+			json.Unmarshal(file[1], &additive) != nil || additive == nil || filename != entries[index].Name() {
 			return nil, errors.New("invalid or out-of-order entry in embedded PostgreSQL migration ledger")
 		}
-		name := "migrations/" + file.Name
+		name := "migrations/" + filename
 		body, err := migrations.ReadFile(name)
 		if err != nil {
 			return nil, errors.New("cannot read embedded PostgreSQL migration")
 		}
 		sum := sha256.Sum256(body)
-		result = append(result, migration{index + 1, name, string(body), hex.EncodeToString(sum[:]), *file.Additive})
+		result = append(result, migration{index + 1, name, string(body), hex.EncodeToString(sum[:]), *additive})
 	}
 	return result, nil
 }

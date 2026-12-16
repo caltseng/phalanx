@@ -45,7 +45,10 @@ visibly; `migrate` applies only newer embedded versions in one transaction and
 records released declarations on older rows. Never edit a released migration or
 its declaration: append a new SQL file and its entry in [`migration-ledger.json`](migration-ledger.json),
 then increment `SchemaVersion` in `admin.go`. The runtime and deploy planner both
-read the ordered manifest.
+read the ordered `[filename, additive]` pairs. During the December 2026 transition
+the planner also recognizes two exact schema-9 pre-manifest `admin.go` blobs.
+Other pre-manifest builds need the [operator upgrade procedure](../../../docs/deployment.md#standing-authority-for-compatible-upgrades).
+Remove the bridge once the serving and eligible rollback revisions all carry the manifest.
 A build keeps serving a ledger whose newer versions are all recorded additive and
 refuses undeclared ones; see [additive migrations](#additive-migrations).
 Startup never migrates, so run `migrate` before opening an older database. A

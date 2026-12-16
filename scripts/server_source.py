@@ -59,15 +59,14 @@ def migration_ledger(repo, commit):
     if manifest in files:
         entries = json.loads(read_source(repo, commit, POSTGRES + manifest))
     elif files.get("admin.go") in _PRE_MANIFEST_ADMIN:
-        entries = [{"name": name, "additive": index >= 5}
+        entries = [[name, index >= 5]
                    for index, name in enumerate(_PRE_MANIFEST_NAMES)]
     else:
         raise ValueError("No PostgreSQL migration manifest for this build; "
                          "deploy through the operator upgrade procedure")
     if not isinstance(entries, list) or not entries or any(
-        not isinstance(entry, dict) or not isinstance(entry.get("name"), str)
-        or type(entry.get("additive")) is not bool for entry in entries
-    ) or [entry["name"] for entry in entries] != sorted(blobs):
+        not isinstance(entry, list) or len(entry) != 2 or not isinstance(entry[0], str)
+        or type(entry[1]) is not bool for entry in entries
+    ) or [name for name, _ in entries] != sorted(blobs):
         raise ValueError("Cannot read a complete PostgreSQL migration ledger in file order")
-    return [("migrations/" + entry["name"], blobs[entry["name"]], entry["additive"])
-            for entry in entries]
+    return [("migrations/" + name, blobs[name], additive) for name, additive in entries]

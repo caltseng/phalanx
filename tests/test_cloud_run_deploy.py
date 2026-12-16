@@ -414,9 +414,10 @@ class AdditivePlanTest(unittest.TestCase):
         number = int(latest.name.split("_", 1)[0]) + 1
         name = f"{number:03d}_future.sql"
         (cls.repo / "server/internal/postgres/migrations" / name).write_text("CREATE TABLE future(id int);\n")
-        additive = original + [{"name": name, "additive": True}]
-        for kind, entries in (("false", original + [{"name": name, "additive": False}]),
-                              ("true", additive), ("unsupported", additive[::-1])):
+        additive = original + [[name, True]]
+        for kind, entries in (("false", original + [[name, False]]),
+                              ("true", additive), ("unordered", additive[::-1]),
+                              ("ambiguous", original + [{"name": name, "additive": True, "Additive": False}])):
             manifest.write_text(json.dumps(entries), encoding="utf-8")
             cls.commits[kind] = cls.commit(kind)
         manifest.write_text(json.dumps(additive), encoding="utf-8")
@@ -454,8 +455,10 @@ class AdditivePlanTest(unittest.TestCase):
                 self.plan("tolerant", candidate)
 
     def test_refuses_unrecognized_ledgers(self):
-        with self.assertRaisesRegex(Refusal, "complete PostgreSQL migration ledger"):
-            self.plan("tolerant", "unsupported")
+        for candidate in ("unordered", "ambiguous"):
+            with self.subTest(candidate=candidate), \
+                    self.assertRaisesRegex(Refusal, "complete PostgreSQL migration ledger"):
+                self.plan("tolerant", candidate)
 
     def test_only_exact_known_pre_manifest_builds_can_use_the_bridge(self):
         with self.assertRaisesRegex(Refusal, "operator upgrade procedure"):
