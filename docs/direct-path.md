@@ -320,7 +320,7 @@ and never claim an effect the runtime did not confirm.
 | Native session ID for `--session-ref`/`--session-id` | Session ID from the runtime's session tools (not a project/workspace ID) | The thread's ID |
 | Start a visible worker session in the workspace with the kickoff | `create_session` with `project_id`, `name` and kickoff `prompt` | [`shift codex-thread`](codex-launch.md) starts an app-server thread at the item worktree, without a project, and confirms the writer |
 | Inspect a session's kickoff and list the full inventory (nonce checks, launch recovery) | Session tools: list sessions, read a session's kickoff/metadata | `codex-thread` reads first messages of threads at that worktree; otherwise the owner supplies them, and absence is never inferred |
-| Autonomous mode for workers | Kickoff mode `autopilot` | `codex-thread` sets worktree-confined workspace-write with network and keeps `on-request` approvals |
+| Autonomous mode for workers | Kickoff mode `autopilot` | New `codex-thread` writers use workspace-write with worktree and Git roots, network access and `approvalPolicy: never`; sandbox denials fail the command and writers report unresolved blockers |
 | Recurring Captain wake on its own chat | Session automation (`save_session_automation`, every 5 minutes) | Thread automation on the Captain's thread, every 5 minutes |
 | Early wake when a worker goes idle | An idle notice may invoke the model, but coalesce cleanup when nothing changed. | Codex: only 5-minute wakes verified |
 | Scheduled keeper that starts a fresh run | App automation (`save_workflow`, `*/30 * * * *`) | Standalone or project automation every 30 minutes |
@@ -328,7 +328,7 @@ and never claim an effect the runtime did not confirm.
 | Ending Captain starts its successor | `create_session` with `shift handoff`'s `session_name` and `kickoff` | [`shift codex-captain --handoff`](codex-launch.md#captain-threads) uses the handoff's name and kickoff after reconciling registered and native successors; configure its thread automation separately |
 | Rename a session | `rename_session` | `shift codex-rename` calls `thread/name/set` for the supplied native thread ID |
 | Creator archive | `archive_session` by the creating session | **Refused:** the [verified Codex archive contract](codex-launch.md#archive-capability) cannot enforce creator-only cleanup. After preservation checks, record the refusal and notify the owner once |
-| Repository trust gate | Folder-project trust prompt; trusting the `worktrees` project once covers every item | No project trust root; the owner answers any native Codex trust or approval prompt |
+| Repository trust gate | Folder-project trust prompt; trusting the `worktrees` project once covers every item | No project trust root; any native Codex trust decision stays with the owner |
 | Open the operator dashboard | Browser canvas | In-app browser or preview if available; otherwise give the owner the link |
 
 Rows marked **Limitation** reflect capabilities not verified for Codex when this was written.

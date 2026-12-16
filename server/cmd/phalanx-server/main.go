@@ -273,14 +273,19 @@ func configure(host string, port int, assets string, lookup func(string) (string
 	if !filepath.IsAbs(assets) {
 		return config, errors.New("Server requires an absolute packaged assets directory")
 	}
-	for _, name := range []string{"operator-board.html", "operator-board.js", "operator-board.css",
-		"operator-helpers.js", "operator-http.js", "operator-markdown.js", "operator-shell.js", "phalanx-brand.svg"} {
+	for _, name := range requiredScribeAssets {
 		info, err := os.Stat(filepath.Join(assets, name))
 		if err != nil || !info.Mode().IsRegular() {
 			return config, fmt.Errorf("Missing packaged Scribe asset: %s", name)
 		}
 	}
 	return config, nil
+}
+
+var requiredScribeAssets = [...]string{
+	"operator-board.html", "operator-board.js", "operator-board.css", "operator-helpers.js",
+	"operator-format.js", "operator-rows.js", "operator-detail.js",
+	"operator-http.js", "operator-markdown.js", "operator-shell.js", "phalanx-brand.svg",
 }
 
 func main() {

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,13 +12,7 @@ import (
 )
 
 func TestContainerConfigurationIsExplicit(t *testing.T) {
-	assets := t.TempDir()
-	for _, name := range []string{"operator-board.html", "operator-board.js", "operator-board.css",
-		"operator-helpers.js", "operator-http.js", "operator-markdown.js", "operator-shell.js", "phalanx-brand.svg"} {
-		if err := os.WriteFile(filepath.Join(assets, name), []byte("fixture"), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	assets := scribeAssetFixtures(t)
 	for _, test := range []struct {
 		name, mode, storage, host, portEnv, board string
 		port, wantPort                            int

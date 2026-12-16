@@ -73,13 +73,31 @@ class CodexThreadTest(unittest.TestCase):
         return codex_threads.open_worker_thread(self.launch, command=self.command, timeout=30)
 
     def test_starts_a_projectless_thread_at_the_worktree_and_retry_reuses_it(self):
+        checkout = Path(self.worktree)
+        linked = self.root / "linked"
+        subprocess.run(["git", "-C", str(checkout), "-c", "user.name=Tests", "-c",
+                        "user.email=tests@example.invalid", "commit", "-qm", "seed", "--allow-empty"], check=True)
+        subprocess.run(["git", "-C", str(checkout), "worktree", "add", "-q", "--detach", str(linked)], check=True)
+        linked = linked.resolve()
+        self.worktree = self.launch["worktree"] = str(linked)
+        common_dir = checkout / ".git"
+        roots = [linked, common_dir / "worktrees" / "linked", common_dir]
+
         first = self.open()
         calls = dict((method, params) for method, params in self.recorded()["calls"])
-        self.assertEqual(calls["thread/start"], {"cwd": self.worktree, "sandbox": "workspace-write",
-                                                 "approvalPolicy": "on-request"})
-        policy = calls["turn/start"]["sandboxPolicy"]
-        self.assertEqual((policy["type"], policy["writableRoots"][0]), ("workspaceWrite", self.worktree))
-        self.assertEqual(calls["turn/start"]["input"], [{"type": "text", "text": self.launch["kickoff"]}])
+        thread = calls["thread/start"]
+        self.assertEqual((thread["cwd"], thread["sandbox"], thread["approvalPolicy"]),
+                         (self.worktree, "workspace-write", "never"))
+        config = thread["config"]
+        self.assertEqual(list(map(Path, config["sandbox_workspace_write.writable_roots"])), roots)
+        self.assertIs(config["sandbox_workspace_write.network_access"], True)
+        turn = calls["turn/start"]
+        self.assertEqual(turn["approvalPolicy"], "never")
+        policy = turn["sandboxPolicy"]
+        self.assertEqual(policy["type"], "workspaceWrite")
+        self.assertEqual(list(map(Path, policy["writableRoots"])), roots)
+        self.assertIs(policy["networkAccess"], True)
+        self.assertEqual(turn["input"], [{"type": "text", "text": self.launch["kickoff"]}])
         second = self.open()
         self.assertEqual((first["reused"], second["reused"]), (False, True))
         self.assertEqual(second["session_id"], first["session_id"])
@@ -136,6 +154,8 @@ class CodexThreadTest(unittest.TestCase):
                 calls = dict(self.recorded()["calls"])
                 self.assertEqual(calls["thread/name/set"], {"threadId": result["session_id"],
                                                            "name": expected_name})
+                self.assertEqual(calls["thread/start"]["approvalPolicy"], "on-request")
+                self.assertEqual(calls["turn/start"]["approvalPolicy"], "on-request")
                 first_input = calls["turn/start"]["input"][0]["text"]
                 if file:
                     self.assertEqual(first_input.split("\n\n", 1)[1], expected_kickoff)

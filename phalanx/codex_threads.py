@@ -17,9 +17,6 @@ from .file_lock import wait_file_lock
 from .git import git_text
 
 
-APPROVAL_POLICY = "on-request"
-
-
 def _same_path(left, right):
     return bool(left and right) and os.path.normcase(os.path.normpath(left)) == os.path.normcase(
         os.path.normpath(right))
@@ -73,8 +70,7 @@ def open_worker_thread(launch, *, command=None, timeout=120):
     """Start, or recover by nonce, the Codex thread for a `shift launch` result.
 
     Returns the native thread ID. The thread runs at the exact prepared worktree with
-    workspace-write access confined to it and its Git directories, and keeps Codex's own
-    approval prompts.
+    workspace-write access for it and its Git directories, without command approval prompts.
     """
     worktree = launch.get("worktree")
     identity = launch.get("session_identity") or {}
@@ -90,7 +86,8 @@ def open_worker_thread(launch, *, command=None, timeout=120):
         if not any(_same_path(path, root) for root in roots):
             roots.append(path)
     return _launch_thread(worktree, kickoff, launch.get("session_name"), roots,
-                          lambda message: nonce in message, "writer nonce", command, timeout)
+                          lambda message: nonce in message, "writer nonce", command, timeout,
+                          approval_policy="never")
 
 
 def open_captain_thread(cwd, kickoff, name, parent, *, config_path, command=None, timeout=120):
@@ -107,13 +104,13 @@ def open_captain_thread(cwd, kickoff, name, parent, *, config_path, command=None
     with wait_file_lock(lock, error=ShiftError, timeout=timeout):
         return _launch_thread(cwd, marker + "\n" + kickoff, name, [cwd],
                               lambda message: message.startswith(marker),
-                              "Captain launch identity", command, timeout)
+                              "Captain launch identity", command, timeout, approval_policy="on-request")
 
 
-def _launch_thread(cwd, kickoff, name, roots, matches_kickoff, identity, command, timeout):
+def _launch_thread(cwd, kickoff, name, roots, matches_kickoff, identity, command, timeout, *, approval_policy):
     try:
         with AppServer(command, timeout, proxy=True) as server:
-            return _open_thread(server, cwd, kickoff, name, roots, matches_kickoff, identity)
+            return _open_thread(server, cwd, kickoff, name, roots, matches_kickoff, identity, approval_policy)
     except (OSError, RequestError) as error:
         raise ShiftError(str(error)) from error
 
@@ -127,15 +124,20 @@ def rename_thread(thread_id, name, *, command=None, timeout=120):
         raise ShiftError(str(error)) from error
 
 
-def _open_thread(server, cwd, kickoff, name, roots, matches_kickoff, identity):
+def _open_thread(server, cwd, kickoff, name, roots, matches_kickoff, identity, approval_policy):
     matches = _matching_threads(server, cwd, matches_kickoff)
     if len(matches) > 1:
         raise ShiftError(f"More than one Codex thread carries this {identity}; confirm one and stop the "
                          f"others before retrying: {', '.join(matches)}")
     if matches:
         return {"session_id": matches[0], "reused": True, "cwd": cwd}
-    started = server.call("thread/start", {"cwd": cwd, "sandbox": "workspace-write",
-                                           "approvalPolicy": APPROVAL_POLICY}) or {}
+    started = server.call("thread/start", {
+        "cwd": cwd,
+        "sandbox": "workspace-write",
+        "approvalPolicy": approval_policy,
+        "config": {"sandbox_workspace_write.writable_roots": roots,
+                   "sandbox_workspace_write.network_access": True},
+    }) or {}
     thread = started.get("thread") or {}
     thread_id = thread.get("id")
     if not thread_id or not _same_path(thread.get("cwd") or started.get("cwd"), cwd):
@@ -148,7 +150,7 @@ def _open_thread(server, cwd, kickoff, name, roots, matches_kickoff, identity):
             result["name_error"] = str(error)
     server.call("turn/start", {
         "threadId": thread_id, "input": [{"type": "text", "text": kickoff}],
-        "approvalPolicy": APPROVAL_POLICY,
+        "approvalPolicy": approval_policy,
         "sandboxPolicy": {"type": "workspaceWrite", "writableRoots": roots, "networkAccess": True},
     })
     # Recovery uses the recorded first message, so return only once it is durable.

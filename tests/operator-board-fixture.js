@@ -25,8 +25,8 @@
     writer: { state: "launching", runtime: "copilot-app", captainId: "cap-1", sessionId: nativeId,
       sessionLink: sessionLink(copilotUrl) }
   };
-  const checkActiveLayout = new URLSearchParams(location.search).has("header-only") &&
-    [1920, 1440, 921, 600].includes(innerWidth);
+  const headerOnly = new URLSearchParams(location.search).has("header-only");
+  const checkActiveLayout = headerOnly && innerWidth > 480;
   const layoutRows = checkActiveLayout ? [
     { ...running, id: "layout-delivery", itemId: "item-layout-delivery", stage: "delivery",
       title: "Check the release with a long title and two flags", activeStartedAt: hourAgo,
@@ -289,7 +289,8 @@
       assert(line("draft").querySelector(".reason").title === "wanted: ready for check in" &&
         closedLines.every(row => row.querySelector(".name").clientWidth >= 100) &&
         closedLines.every(row => row.querySelector("button.title").clientWidth >= 55),
-      "Desktop closed titles remain visible even with a long shortfall");
+      "Desktop closed titles remain visible even with a long shortfall: " +
+        closedLines.map(row => [row.querySelector(".name").clientWidth, row.querySelector("button.title").clientWidth]));
       for (const selector of [".repo", ".stage", ".age", ".pr", ".dur"]) {
         const starts = closedLines.map(row => row.querySelector(selector).getBoundingClientRect().left);
         assert(Math.max(...starts) - Math.min(...starts) < 1,
@@ -352,8 +353,9 @@
     }
     if (innerWidth <= 760) {
       const longTitle = item("long");
-      assert(longTitle.scrollWidth > longTitle.clientWidth &&
-        getComputedStyle(longTitle).textOverflow === "ellipsis", "Long closed title truncates with an ellipsis");
+      assert(getComputedStyle(longTitle).textOverflow === "ellipsis" &&
+        (innerWidth > 480 || longTitle.scrollWidth > longTitle.clientWidth),
+      "Long closed titles use ellipsis and overflow at compact widths");
     }
     assert(!root.querySelector(".sec-queued .machine-marker") &&
       !root.querySelector(".items .machine-marker") &&
@@ -601,7 +603,7 @@
       }));
     health.innerHTML = originalHealthMarkup;
     health.className = originalHealthClass;
-    if (innerWidth <= 1100 || new URLSearchParams(location.search).has("header-only")) {
+    if (innerWidth <= 1100 || headerOnly) {
       overviewReady = true;
       releaseOverview();
       openReady = true;

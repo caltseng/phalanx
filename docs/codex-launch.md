@@ -13,9 +13,9 @@ The command talks JSON-RPC to a local Codex app-server and:
    carrying the nonce is reused; more than one is refused for the Captain to resolve; threads of
    other writers' nonces are ignored;
 3. otherwise calls `thread/start` with `cwd` set to the worktree, `sandbox: workspace-write` and
-   `approvalPolicy: on-request`, names it `session_name` and sends the kickoff unchanged with
-   `turn/start`. Its sandbox policy confines writes to the worktree, its Git directory and the
-   common Git directory (needed to commit), with network access for Git and `gh`;
+   `approvalPolicy: never`, names it `session_name` and sends the kickoff unchanged with
+   `turn/start`. Both requests set the same approval policy, explicit writable roots (the
+   worktree, its Git directory and the common Git directory) and network access for Git and `gh`;
 4. returns only after the app-server has recorded that nonce-bearing first message, then
    confirms the writer with the thread ID, exactly like `shift writer --session-id`.
 
@@ -23,10 +23,11 @@ Rerun the same command after an interruption or lost reply: it recovers the thre
 replays the same confirmation. A thread interrupted before its first message is recorded is not
 listed, carries no kickoff, and is never bound.
 
-No Codex project is created or used, so the base checkout is never a workspace root. Codex's
-own approval prompts stay with the native client; Phalanx never answers them. Existing
-project-based configurations are unchanged: `session_workspace` is still passed through for
-runtimes that open sessions in a project, and the owner-started thread flow still works.
+No Codex project is created or used, so the base checkout is never a workspace root.
+Sandbox denials fail the command rather than prompting the owner for escalation. The writer
+uses an in-scope alternative or reports an actionable blocker to the Captain. Native trust
+decisions remain with the owner. Nonce recovery reuses an existing thread without changing
+its settings. Existing project-based configurations and the owner-started thread flow are unchanged.
 
 ## Captain threads
 
@@ -39,7 +40,7 @@ phx shift codex-captain --cwd ABSOLUTE_WORKSPACE --handoff FILE
 
 Use the same shift config and Captain workspace on recovery. `FILE` is the current saved `shift handoff`
 result; the launcher uses its name and kickoff. Both forms use the worker launcher's
-app-server path, but restrict writes to the Captain workspace and leave first-wake registration
+app-server path, but use `approvalPolicy: on-request`, restrict writes to the Captain workspace, and leave first-wake registration
 to the new thread. The first message marks the config and predecessor (or `bootstrap`
 for a keeper with no predecessor), so retries recover the same thread even after a rename.
 A lock beside the shift config serializes overlapping launches until the kickoff is recorded.

@@ -35,9 +35,9 @@ in `tests/postgres_fixture.py`; test modules hold no shared fixtures. Register t
 directories with `self.enterContext(TemporaryDirectory())` before starting a server so
 cleanup stops the server before deleting its database.
 
-The shift archive tests share Git setup but start a fresh SQLite server per case.
-This keeps a preceding case's background jobs and pooled connections out of the
-next case's database setup; Python's online backup can keep retrying a busy target.
+The shift archive tests share one Go server and restore a clean SQLite database
+before each case. The restore has a deadline if background writes keep SQLite
+busy. Each case still gets its own writable Git remote.
 
 `server/internal/sqlite/schema.sql` is the only SQLite DDL; `seed.sql` holds a new store's
 singleton rows. `phalanx-server initialize` applies both, `internal/testdb` builds DDL-only
@@ -49,6 +49,8 @@ including owner connections (`?owner`) and tokenless local mode. The board, rout
 create browser fixtures run headless on the Windows CI runner through
 `python tests/browser_fixtures.py` (standard library plus a local Chrome, Chromium or
 Edge; `PHALANX_CHROME` overrides discovery); pass fixture file names to run a subset.
+The board fixture runs the full scenario at 1920px and layout checks at each
+`operator-board.css` width breakpoint and one pixel above it.
 Their layout checks assume Windows (Segoe UI) font metrics. Never run fixture writes on
 a production muster; HTTP tests do not recertify browser layout.
 
