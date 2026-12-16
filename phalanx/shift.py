@@ -33,9 +33,8 @@ from .session_links import session_reference
 from .transitions import item_branch
 
 # Owner-set idle wake backoff (decisions.md); actionable signals return to the first step.
-WAKE_STEPS_SECONDS = (300, 600, 1800, 3600, 7200)
+WAKE_STEPS_SECONDS = (300, 600, 1800, 3600)
 PERIODIC_AUDIT_SECONDS = 30 * 60
-REINFORCEMENT_SECONDS = 90 * 60
 QUESTION_ESCALATION_SECONDS = 24 * 60 * 60
 # A launch's staged intent. It becomes the live credential once the server accepts its nonce.
 PENDING = "phalanx-writer.pending.json"
@@ -490,6 +489,10 @@ def next_wake(api, charter, captain, now=None, *, items=None, flags=None):
     Open work and flags still receive a progress/stall audit at least every 30 minutes.
     """
     now = now or datetime.now(UTC)
+    max_wake = captain.get("max_wake_seconds")
+    interval_minutes = captain["reinforcement"]["interval_minutes"]
+    if max_wake is None:
+        raise ShiftError("Captain response is missing max_wake_seconds; update the Phalanx server before planning wakes.")
     first = WAKE_STEPS_SECONDS[0]
     created_at = datetime.fromisoformat(captain["created_at"])
     wake_at = (datetime.fromisoformat(captain["wake_at"]) if captain.get("wake_at")
@@ -548,7 +551,9 @@ def next_wake(api, charter, captain, now=None, *, items=None, flags=None):
         step = PERIODIC_AUDIT_SECONDS
     else:
         previous = captain.get("next_wake_seconds") or first
-        step = next((value for value in WAKE_STEPS_SECONDS if value > previous), WAKE_STEPS_SECONDS[-1])
+        step = next((value for value in WAKE_STEPS_SECONDS if value > previous), max_wake)
+    step = min(step, max_wake)
+    reinforcement_seconds = interval_minutes * 60
     age = (now - created_at).total_seconds()
     question_deadlines = [
         QUESTION_ESCALATION_SECONDS - item["wait_age_seconds"]
@@ -556,13 +561,13 @@ def next_wake(api, charter, captain, now=None, *, items=None, flags=None):
         and item["wait_age_seconds"] is not None
         and item["wait_age_seconds"] < QUESTION_ESCALATION_SECONDS
     ]
-    timed = [REINFORCEMENT_SECONDS - age % REINFORCEMENT_SECONDS,
+    timed = [reinforcement_seconds - age % reinforcement_seconds,
              charter["shift"]["max_hours"] * 3600 - age,
              *(due for due in question_deadlines if due > 0)]
     seconds = min([step, *(due for due in timed if due > 0)])
     seconds = max(60, int(seconds) // 60 * 60)
     # The declared step keeps the ladder's position across bounded wakes and only widens
-    # liveness up to the step, never past the two-hour cap.
+    # liveness up to the step, never past the server cap.
     periodic_audit_due = bool(items or flags) and elapsed >= PERIODIC_AUDIT_SECONDS
     return {"seconds": seconds, "minutes": seconds // 60, "step_seconds": step, "idle": not signals,
             "actionable": bool(signals), "periodic_audit_due": periodic_audit_due,

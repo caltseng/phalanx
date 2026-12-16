@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/caltseng/phalanx/server/internal/contract"
 	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
@@ -146,6 +147,7 @@ type CaptainView struct {
 	WakeAt              string            `json:"wake_at,omitempty"`
 	EndingAt            *string           `json:"ending_at"`
 	NextWakeSeconds     *int64            `json:"next_wake_seconds"`
+	MaxWakeSeconds      int64             `json:"max_wake_seconds"`
 	StaleAt             string            `json:"stale_at"`
 	Live                bool              `json:"live"`
 	Stale               bool              `json:"stale"`
@@ -192,7 +194,7 @@ func captainViewWithContext(row storage.Captain, now time.Time, live bool, repor
 		ParentID: row.ParentID, State: row.State, WakeCount: row.WakeCount, CompactionCount: row.CompactionCount,
 		Reinforcement: reinforced, Focus: json.RawMessage(row.FocusJSON), Sessions: json.RawMessage(row.SessionsJSON), HandoffNote: row.HandoffNote,
 		CreatedAt: row.CreatedAt, HeartbeatAt: row.HeartbeatAt, EndingAt: row.EndingAt,
-		WakeAt: wakeAt, NextWakeSeconds: schedule, StaleAt: timestamp(gone),
+		WakeAt: wakeAt, NextWakeSeconds: schedule, MaxWakeSeconds: contract.MaxCaptainWakeSeconds, StaleAt: timestamp(gone),
 		Live: live, Stale: row.State != "ended" && !live, CaptainDetails: details,
 		SuccessorName: "phx captain " + short,
 	}, nil

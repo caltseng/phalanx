@@ -210,8 +210,9 @@ class WakeBackoffTest(unittest.TestCase):
     CHARTER = {"repositories": ["repo"], "shift": {"max_hours": 24}}
 
     def recommend(self, previous=None, *, items=(), flags=(), state="active", age=timedelta(minutes=1),
-                  since=timedelta(minutes=5), max_hours=24):
+                  since=timedelta(minutes=5), max_hours=24, max_wake_seconds=7200, interval_minutes=90):
         captain = {"id": "captain", "state": state, "next_wake_seconds": previous,
+                   "max_wake_seconds": max_wake_seconds, "reinforcement": {"interval_minutes": interval_minutes},
                    "pickup": {"repositories": {"repo": None}},
                    "created_at": (self.NOW - age).isoformat(), "heartbeat_at": (self.NOW - since).isoformat()}
 
@@ -239,11 +240,13 @@ class WakeBackoffTest(unittest.TestCase):
             scheduled.append(result["seconds"])
         self.assertEqual(steps, [600, 1800, 3600, 7200])
         self.assertEqual(scheduled, [600, 1800, 3600, 5340])
-        unbounded = shift.REINFORCEMENT_SECONDS * 2
-        with mock.patch.object(shift, "REINFORCEMENT_SECONDS", unbounded):
-            self.assertEqual(self.recommend(3600)["seconds"], 7200)
-            self.assertEqual(self.recommend(7200)["seconds"], 7200)
         self.assertTrue(self.recommend(7200)["idle"])
+
+    def test_idle_wake_uses_the_server_cap_instead_of_the_next_ladder_step(self):
+        for previous in (1800, 2700):
+            with self.subTest(previous=previous):
+                result = self.recommend(previous, max_wake_seconds=2700)
+                self.assertEqual((result["step_seconds"], result["seconds"]), (2700, 2700))
 
     def test_bounded_wakes_keep_the_ladder_across_reinforcement_boundaries(self):
         age, previous, scheduled = timedelta(minutes=1), None, []
@@ -340,6 +343,7 @@ class WakeBackoffTest(unittest.TestCase):
 
     def test_next_wake_never_passes_reinforcement_or_rotation(self):
         self.assertEqual(self.recommend(3600, age=timedelta(minutes=80))["seconds"], 600)
+        self.assertEqual(self.recommend(3600, age=timedelta(minutes=80), interval_minutes=105)["seconds"], 1500)
         self.assertEqual(self.recommend(3600, age=timedelta(minutes=1), max_hours=1)["seconds"], 3540)
         self.assertEqual(self.recommend(3600, age=timedelta(minutes=89, seconds=50))["seconds"], 60)
 
@@ -401,6 +405,7 @@ class StatusObservationTest(unittest.TestCase):
 
     def test_standalone_wake_schedule_surfaces_a_repeated_cursor(self):
         captain = {"id": "captain", "state": "active",
+                   "max_wake_seconds": 7200, "reinforcement": {"interval_minutes": 90},
                    "pickup": {"repositories": {}},
                    "heartbeat_at": WakeBackoffTest.NOW.isoformat(), "created_at": WakeBackoffTest.NOW.isoformat()}
 
