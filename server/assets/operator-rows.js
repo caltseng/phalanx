@@ -3,7 +3,7 @@
 
   const { h, safeUrl } = window.PhalanxOperatorHelpers;
   const { label, short, firstLine, epoch, stamp, ago, closedTiming, sessionTarget, sessionNode,
-    prNumber, outcomeKey, shortfall, tone, runtimeIcon, glyph, flagGlyph, captainEnvironment,
+    prNumber, outcomeKey, legacySupersedingItem, shortfall, tone, runtimeIcon, glyph, flagGlyph, captainEnvironment,
     captainHelmet, machineMarker } = window.PhalanxOperatorFormat;
 
   // Flags keyed by execution so rows can carry them as chips.
@@ -99,7 +99,7 @@
       "aria-expanded": String(expanded), "aria-controls": "detail-" + item.id, title: item.title, text: item.title });
     const stateText = closed ? label(outcomeKey(item)) : label(item.status);
     const cancellation = cancelled ? item.cancellation : null;
-    const superseded = cancellation?.reason_category === "superseded";
+    const superseded = cancellation?.reason_category === "superseded" || legacySupersedingItem(cancellation);
     const cancellationLabel = superseded ? "Superseded" : cancellation?.reason;
     const wanted = closed ? shortfall(item) : "";
     const cells = closed ? [

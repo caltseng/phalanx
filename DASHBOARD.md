@@ -180,6 +180,11 @@ recorded closure is not a substitute for a missing GitHub merge timestamp. Show 
 wanted target only for a shortfall. Only display text maps `checked_in` to Merged; API,
 filter and storage values stay exact.
 
+Cancelled rows show the reason inline, using **Superseded** for structured supersessions
+and reason-only records in the `Superseded before launch by <item ID>, <explanation>`
+format. The fallback is display-only: details retain the full reason and replacement
+link, while grouping still uses structured metadata.
+
 Operator rows expose original enqueue as `item_created_at`. Closed rows also expose
 `item_active_started_at`: the earliest persisted attempt through that execution, or
 null if unknown. Open age still uses the per-execution `active_started_at`.

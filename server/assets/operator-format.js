@@ -112,6 +112,11 @@
     return String(item.outcome || "").toLowerCase().replaceAll(" ", "_");
   }
 
+  function legacySupersedingItem(cancellation) {
+    if (typeof cancellation?.reason !== "string" || Object.keys(cancellation).length !== 1) return null;
+    return /^Superseded before launch by ([0-9a-f]{32}), \S/.exec(cancellation.reason)?.[1] ?? null;
+  }
+
   function shortfall(item) {
     const outcome = outcomeKey(item);
     if (!item.target || !outcome || outcome === "cancelled" || outcome === item.target ||
@@ -238,6 +243,6 @@
   }
 
   window.PhalanxOperatorFormat = { brand, label, short, firstLine, epoch, localTime, stamp, ago,
-    closedTiming, sessionTarget, sessionNode, prNumber, outcomeKey, shortfall, tone,
+    closedTiming, sessionTarget, sessionNode, prNumber, outcomeKey, legacySupersedingItem, shortfall, tone,
     toolbarIcon, runtimeIcon, glyph, flagGlyph, captainEnvironment, captainHelmet, machineMarker };
 })();
