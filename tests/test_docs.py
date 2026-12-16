@@ -20,7 +20,7 @@ class DocsTest(unittest.TestCase):
 
         paths = [root / "AGENTS.md", root / "SPEC.md"]
         for directory in (prompts, root / "docs", root / ".agents" / "skills"):
-            paths.extend(path for path in directory.rglob("*") if path.is_file())
+            paths.extend(path for path in directory.rglob("*") if path.is_file() and path.suffix != ".gif")
         occurrences = {}
         for path in paths:
             for line in path.read_text(encoding="utf-8").splitlines():
