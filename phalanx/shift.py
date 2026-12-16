@@ -12,12 +12,10 @@ import json
 import logging
 import os
 from pathlib import Path
-import re
 import secrets
 import socket
 import stat
 from string import Template
-import unicodedata
 
 from .api_client import APIError, quote_segment as _q
 from .api_client import ExecutionPaginationError, RepeatedExecutionCursor, iter_executions, repository_remotes
@@ -28,7 +26,6 @@ from .git import run_git
 from .json_utils import write_json as _write_credential
 from .prepared_checks import install_npm, refresh_prepared_checks
 from .workspaces import WorkspaceError, WorkspaceManager, git
-from .display_text import reason_text, short_title
 from .session_links import session_reference
 from .transitions import item_branch
 
@@ -352,16 +349,6 @@ def kickoff(item, worktree, nonce, work_command, base, checks_environment=None, 
     )
 
 
-def writer_session_name(goal):
-    """Task words first; the suffix identifies Phalanx sessions, never individual writers."""
-    text = goal if isinstance(goal, str) else ""
-    text = re.sub(r"\S+://\S+", "[redacted]", text)
-    text = "".join(" " if unicodedata.category(char).startswith("C") else char for char in text)
-    text = reason_text(text, max(len(text), 40))
-    text = re.sub(r"(?i)^(?:(?:please|give|provide|newly|created|the|a|an)\s+)+", "", text)
-    return short_title(text or "Phalanx task", limit=34) + " [phx]"
-
-
 def launch(api, config, charter, captain_id, item_id, *, replaces=None,
            independent_final_head_review=False, charter_revision=None, _on_registration=None):
     """Prepare the item's worktree and register a writer intent, ready for its session to launch.
@@ -384,6 +371,9 @@ def launch(api, config, charter, captain_id, item_id, *, replaces=None,
     reason = _mapping_block(config, repository, mapping)
     if reason is not None:
         raise ShiftError(reason)
+    session_name = item.get("writer_session_name")
+    if not isinstance(session_name, str) or not session_name:
+        raise ShiftError("The item response has no writer session name; update the Phalanx server before launching writers")
     writer_authority = {
         "charter_revision": charter["revision"],
         "repository": repository,
@@ -457,7 +447,7 @@ def launch(api, config, charter, captain_id, item_id, *, replaces=None,
         "stage": binding["state"]["stage"], "status": binding["state"]["status"], "writer": binding["writer"],
         "worktree": str(workspace.path), "repository": {"id": repository, **mapping},
         "session_workspace": config.get("session_workspace"),
-        "session_name": writer_session_name(item.get("goal")),
+        "session_name": session_name,
         "session_identity": {"item_id": item_id, "writer_id": binding["writer"]["id"], "writer_nonce": nonce},
         "writer_authority": writer_authority,
         "kickoff": kickoff(item, workspace.path, nonce, config.get("work_command", "python -m phalanx work"),

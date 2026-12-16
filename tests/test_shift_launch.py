@@ -17,6 +17,14 @@ from shift_fixtures import CHARTER, ShiftFixture
 
 
 class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
+    def test_launch_uses_server_redacted_name_without_changing_goal(self):
+        captain = shift.start(self.api, self.charter, "chat-1", config=self.config)["captain"]["id"]
+        goal = 'Fix token="example"ghp_example in logs'
+        item = self.item(goal=goal)
+        launched = shift.launch(self.api, self.config, self.charter, captain, item["id"])
+        self.assertEqual(launched["session_name"], "Fix [redacted][redacted] in logs [phx]")
+        self.assertIn(goal, launched["kickoff"])
+
     def test_captain_launches_a_replayable_writer_and_counts_wakes(self):
         started = shift.start(self.api, self.charter, "chat-1", config=self.config)
         captain = started["captain"]["id"]
