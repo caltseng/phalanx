@@ -210,11 +210,16 @@ class WakeBackoffTest(unittest.TestCase):
     CHARTER = {"repositories": ["repo"], "shift": {"max_hours": 24}}
 
     def recommend(self, previous=None, *, items=(), flags=(), state="active", age=timedelta(minutes=1),
-                  since=timedelta(minutes=5), max_hours=24, max_wake_seconds=7200, interval_minutes=90):
+                  since=timedelta(minutes=5), max_hours=24, max_wake_seconds=7200,
+                  interval_minutes=90, interval_seconds=5400):
         captain = {"id": "captain", "state": state, "next_wake_seconds": previous,
                    "max_wake_seconds": max_wake_seconds, "reinforcement": {"interval_minutes": interval_minutes},
                    "pickup": {"repositories": {"repo": None}},
                    "created_at": (self.NOW - age).isoformat(), "heartbeat_at": (self.NOW - since).isoformat()}
+        if interval_seconds is not None:
+            captain["reinforcement"]["interval_seconds"] = interval_seconds
+        if max_wake_seconds is None:
+            del captain["max_wake_seconds"]
 
         def api(path):
             if path.startswith("/v1/operator/executions?"):
@@ -247,6 +252,12 @@ class WakeBackoffTest(unittest.TestCase):
             with self.subTest(previous=previous):
                 result = self.recommend(previous, max_wake_seconds=2700)
                 self.assertEqual((result["step_seconds"], result["seconds"]), (2700, 2700))
+
+    def test_legacy_server_still_plans_wakes_without_the_new_timing_fields(self):
+        with self.assertLogs("phalanx.shift", level="WARNING"):
+            result = self.recommend(3600, age=timedelta(minutes=80),
+                                    max_wake_seconds=None, interval_seconds=None)
+        self.assertEqual((result["step_seconds"], result["seconds"]), (3600, 600))
 
     def test_bounded_wakes_keep_the_ladder_across_reinforcement_boundaries(self):
         age, previous, scheduled = timedelta(minutes=1), None, []
@@ -343,7 +354,8 @@ class WakeBackoffTest(unittest.TestCase):
 
     def test_next_wake_never_passes_reinforcement_or_rotation(self):
         self.assertEqual(self.recommend(3600, age=timedelta(minutes=80))["seconds"], 600)
-        self.assertEqual(self.recommend(3600, age=timedelta(minutes=80), interval_minutes=105)["seconds"], 1500)
+        self.assertEqual(self.recommend(3600, age=timedelta(minutes=180, seconds=30),
+                                        interval_seconds=5430)["seconds"], 60)
         self.assertEqual(self.recommend(3600, age=timedelta(minutes=1), max_hours=1)["seconds"], 3540)
         self.assertEqual(self.recommend(3600, age=timedelta(minutes=89, seconds=50))["seconds"], 60)
 

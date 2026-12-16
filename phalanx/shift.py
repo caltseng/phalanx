@@ -490,9 +490,13 @@ def next_wake(api, charter, captain, now=None, *, items=None, flags=None):
     """
     now = now or datetime.now(UTC)
     max_wake = captain.get("max_wake_seconds")
-    interval_minutes = captain["reinforcement"]["interval_minutes"]
     if max_wake is None:
-        raise ShiftError("Captain response is missing max_wake_seconds; update the Phalanx server before planning wakes.")
+        max_wake = WAKE_STEPS_SECONDS[-1]
+        logging.getLogger(__name__).warning("Captain response lacks a wake cap; using the last local backoff step")
+    reinforcement = captain["reinforcement"]
+    reinforcement_seconds = reinforcement.get("interval_seconds")
+    if reinforcement_seconds is None:
+        reinforcement_seconds = reinforcement["interval_minutes"] * 60
     first = WAKE_STEPS_SECONDS[0]
     created_at = datetime.fromisoformat(captain["created_at"])
     wake_at = (datetime.fromisoformat(captain["wake_at"]) if captain.get("wake_at")
@@ -553,7 +557,6 @@ def next_wake(api, charter, captain, now=None, *, items=None, flags=None):
         previous = captain.get("next_wake_seconds") or first
         step = next((value for value in WAKE_STEPS_SECONDS if value > previous), max_wake)
     step = min(step, max_wake)
-    reinforcement_seconds = interval_minutes * 60
     age = (now - created_at).total_seconds()
     question_deadlines = [
         QUESTION_ESCALATION_SECONDS - item["wait_age_seconds"]
