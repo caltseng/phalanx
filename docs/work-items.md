@@ -108,9 +108,8 @@ The CLI sends `quota_pause_percent` to `PUT /v1/dispatch/settings`. When a Capta
 
 ### Provider quota monitoring
 
-Each Captain can report remaining quota for its own dispatch scope: the `runtime` and
-optional `account` from its shift config. Phalanx records only what a supported provider
-source reports and never estimates quota from tokens, history or billing multipliers.
+Each Captain reports remaining quota for its own dispatch scope (shift config `runtime` and optional
+`account`) only from a supported provider source, never estimated from tokens, history or billing.
 
 | Runtime | Supported source | Report with |
 | --- | --- | --- |
@@ -119,10 +118,9 @@ source reports and never estimates quota from tokens, history or billing multipl
 | Copilot App, or any runtime without one | None | `phx shift quota --captain CAPTAIN --unavailable "REASON"` |
 
 Set the Captain's `account` to the account the Codex CLI is signed into; otherwise report
-`--unavailable`. Report on every wake, including while paused, so a quota pause lifts after
-the provider resets. Observations older than 60 minutes are stale. Dispatch settings, muster
-status, `shift status` and the Scribe settings panel show the latest observation per scope;
-the [OpenAPI spec](../server/internal/httpapi/contract-docs/openapi.json) defines the fields.
+`--unavailable`. Report on every wake, including while paused, so a quota pause lifts after the
+provider resets. Dispatch settings, muster status, `shift status` and the Scribe settings panel show
+each scope's latest observation; the [OpenAPI spec](../server/internal/httpapi/contract-docs/openapi.json) defines the fields.
 
 ## Operator work board
 
