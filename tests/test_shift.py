@@ -204,8 +204,7 @@ class ShiftPromptTest(unittest.TestCase):
         text = " ".join(prompt.split("## Merge decision", 1)[1].split("## Bounded optimization", 1)[0].split())
         for requirement in ("start an independent separate-context review agent from your runtime",
                             "a qualified non-author reviewer", "Single-collaborator repositories aren't blockers",
-                            "Escalate to the Captain only if no independent reviewer can be started "
-                            "or policies conflict",
+                            "Escalate to the Captain only if no independent reviewer can be started.",
                             "Record reviewer type, identity, independence, explicit verdict, scope, "
                             "full exact head SHA and source",
                             "re-review new heads", "Self-review and absent GitHub requirements never substitute",

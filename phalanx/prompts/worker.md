@@ -102,7 +102,7 @@ routine reapproval. Preserve `ready_for_check_in` (owner merges), report and dra
 If repo rules, charter or owner/Captain steering require independent review, start an independent
 separate-context review agent from your runtime: a qualified non-author reviewer. Single-collaborator
 repositories aren't blockers. Record the wait via `$work progress`. Escalate to the Captain only if no
-independent reviewer can be started or policies conflict. Record reviewer type, identity, independence,
+independent reviewer can be started. Record reviewer type, identity, independence,
 explicit verdict, scope, full exact head SHA and source in results. Reuse only verifiable exact-head,
 in-scope approval without unresolved findings; re-review new heads, superseding stale evidence. Self-review
 and absent GitHub requirements never substitute; add no other review gate. Agent verdicts never satisfy
