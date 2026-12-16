@@ -2,7 +2,7 @@
   "use strict";
 
   const { h, safeUrl, duration } = window.PhalanxOperatorHelpers;
-  const { label, short, epoch, stamp, ago, sessionTarget, sessionNode, prNumber, outcomeKey } =
+  const { label, short, epoch, stamp, ago, sessionTarget, sessionNode, prNumber, outcomeKey, legacySupersedingItem } =
     window.PhalanxOperatorFormat;
   const { prCell, chips, captainReference, itemCaptain, pager } = window.PhalanxOperatorRows;
 
@@ -109,7 +109,8 @@
     const item = { ...row, ...data.item };
     const writer = item.writer;
     const cancellation = item.cancellation;
-    const replacements = cancellation?.superseded_by || [];
+    const legacyReplacement = outcomeKey(item) === "cancelled" && legacySupersedingItem(cancellation);
+    const replacements = cancellation?.superseded_by || (legacyReplacement ? [{ item_id: legacyReplacement }] : []);
     const pr = safeUrl(item.primaryPrUrl || (item.output?.kind === "pr" ? item.output.url : null));
     const links = h("nav", { class: "detail-links", "aria-label": "Detail links" },
       item.itemId && h("a", { href: "/operator/items/" + encodeURIComponent(item.itemId), text: "Current item" }),

@@ -94,7 +94,18 @@
   const superseded = { reason: "Superseded before launch by " + id +
     ", which adopts both Graphiti fixes (hover preview and one scrollbar) in one ChurchTree repin",
     reason_category: "superseded", superseded_by: [{ item_id: id, title: "Plan v2" }] };
-  const withdrawn = { reason: "Owner withdrew the rollout while the downstream adoption is investigated.\nFollow up after the review." };
+  const legacyTarget = "e".repeat(32);
+  const legacy = { reason: "Superseded before launch by " + legacyTarget +
+    ", which adopts both fixes in the replacement rollout.\nCarry forward the remaining criteria." };
+  const withdrawn = { reason: "Owner withdrew the rollout while the downstream adoption is investigated.\n" + legacy.reason };
+  const explicitCategory = { ...legacy, reason_category: "withdrawn" };
+  const explicitTarget = { ...legacy, superseded_by: [{ item_id: id, title: "Recorded replacement" }] };
+  const readingAges = [9, 12, 180, 2880, 3000, 3010, 3020, 3030];
+  const readingCancellations = new Map([[2, superseded], [4, withdrawn], [5, legacy], [6, legacy],
+    [7, explicitCategory], [8, explicitTarget]].map(([index, cancellation]) => [String(index).repeat(32), cancellation]));
+  const cancelledItem = (id, cancellation) => ({ id, outcome: "cancelled", status: "cancelled", cancellation,
+    target: "ready_for_check_in", title: "Adopt the Graphiti hover-preview drag fix on main-branch.com Church History",
+    repository_id: "churchtree-with-a-long-repository-name", writer: { ...row.writer, captain_id: "captain-long-title" } });
   let ageOffset = 0;
   const waitingRow = () => ({ ...row, status: "waiting_for_input", outcome: null, output: null,
     stage: "development", version: 3, wait_reason: approval, resume_trigger: approval });
@@ -175,9 +186,11 @@
         { id: "cap-ended", state: "ended", live: false, stale: false, heartbeat_at: now, compaction_count: 0 }
       ] });
       if (path === "/v1/operator/items/" + id) return fail ? json({}, 404) : snapshot({ item: withBrief(row) });
-      if (readingLayout && path.startsWith("/v1/operator/executions/" + "2".repeat(32) + "/timeline?")) {
-        return snapshot({ item: withBrief({ ...row, id: "2".repeat(32), outcome: "cancelled",
-          status: "cancelled", cancellation: superseded }), events: [], next_cursor: null });
+      if (readingLayout && path.startsWith("/v1/operator/executions/")) {
+        const executionId = path.split("/")[4];
+        const cancellation = readingCancellations.get(executionId);
+        if (cancellation) return snapshot({ item: withBrief({ ...row, ...cancelledItem(executionId, cancellation) }),
+          events: [], next_cursor: null });
       }
       if (path.startsWith("/v1/operator/executions/" + execution + "/timeline?")) {
         if (fail) return json({}, 404);
@@ -192,21 +205,19 @@
         const params = new URL(path, location.origin).searchParams;
         const cursor = params.get("cursor");
         return snapshot({ items: params.get("q") === "no matches" && !cursor ? [] : params.get("kind") === "closed" ?
-          (readingLayout ? [9, 12, 180, 2880].map((minutes, index) => ({ ...row,
-            id: String(index + 1).repeat(32), closed_at: minutesAgo(minutes),
-            ...(index === 0 ? {
-              stage: "delivery", outcome: "checked_in", output: { kind: "pr", url: "https://github.com/a/b/pull/42" },
-              item_created_at: minutesAgo(minutes + 8100), item_active_started_at: minutesAgo(minutes + 600),
-              delivery: { ...row.delivery, merged_at: minutesAgo(minutes + 1) }
-            } : {}),
-            ...(index === 1 ? { target: "ready_for_check_in", outcome: "cancelled", status: "cancelled",
-              title: "Adopt the Graphiti hover-preview drag fix on main-branch.com Church History",
-              repository_id: "churchtree-with-a-long-repository-name",
-              writer: { ...row.writer, captain_id: "captain-long-title" },
-              cancellation: superseded } : {}),
-            ...(index === 3 ? { outcome: "cancelled", status: "cancelled", cancellation: withdrawn } : {}),
-            ...(index === 2 ? { target: "ready_for_check_in", outcome: "failed", status: "failed" } : {})
-          })) : [row]) : [
+          (readingLayout ? readingAges.map((minutes, index) => {
+            const id = String(index + 1).repeat(32);
+            const cancellation = readingCancellations.get(id);
+            return { ...row, id, closed_at: minutesAgo(minutes),
+              ...(index === 0 ? {
+                stage: "delivery", outcome: "checked_in", output: { kind: "pr", url: "https://github.com/a/b/pull/42" },
+                item_created_at: minutesAgo(minutes + 8100), item_active_started_at: minutesAgo(minutes + 600),
+                delivery: { ...row.delivery, merged_at: minutesAgo(minutes + 1) }
+              } : {}),
+              ...(cancellation ? cancelledItem(id, cancellation) : {}),
+              ...(index === 2 ? { target: "ready_for_check_in", outcome: "failed", status: "failed" } : {})
+            };
+          }) : [row]) : [
           readingLayout ? waitingRow() : { ...row, status: "running", outcome: null, output: null,
             stage: "development", next_action: "A worker is running the development stage" }
         ], next_cursor: cursor ? null : "next_cursor" });
@@ -763,7 +774,7 @@
       return range.getBoundingClientRect().left;
     });
     const before = closedStarts();
-    assert(before.length === 4 && Math.max(...before) - Math.min(...before) < 1,
+    assert(before.length === readingAges.length && Math.max(...before) - Math.min(...before) < 1,
       "Closed label starts align for single/double-digit minutes, hours and days");
     assert([...app.doc.querySelectorAll(".closed .age time")].every(time => time.title && time.getAttribute("aria-label")),
       "Closed ages retain absolute-time accessibility");
@@ -786,11 +797,15 @@
     assert(history.querySelector('.reason[title="wanted: ready for check in"]') &&
       titles.length === 2 && titles.every(button => button.clientWidth >= 85),
     "Long shortfall leaves other History titles visible at 800px");
-    const [replaced, other] = history.querySelectorAll(".cancelled");
+    const [replaced, other, legacyFirst, legacySecond, categorized, targeted] = [...readingCancellations.keys()]
+      .map(id => history.querySelector(`.cancelled[data-id="${id}"]`));
+    assert(!history.querySelector(".cancel-group") && legacyFirst && legacySecond,
+      "Adjacent reason-only supersessions remain individual rows");
     for (const width of [1280, 800, 761, 481, 390, 320]) {
       frame.style.width = width + "px";
       await new Promise(resolve => app.win.requestAnimationFrame(resolve));
-      for (const [cancelledRow, text] of [[replaced, "Superseded"], [other, withdrawn.reason]]) {
+      for (const [cancelledRow, text] of [[replaced, "Superseded"], [legacyFirst, "Superseded"],
+        [legacySecond, "Superseded"], [other, withdrawn.reason], [categorized, legacy.reason], [targeted, legacy.reason]]) {
         const reason = cancelledRow.querySelector(".line .name > .cancel-reason");
         const title = cancelledRow.querySelector(".title").getBoundingClientRect();
         const bounds = reason?.getBoundingClientRect();
@@ -805,12 +820,16 @@
       const reason = other.querySelector(".cancel-reason");
       assert(reason.scrollWidth > reason.clientWidth && app.doc.documentElement.scrollWidth <= width,
         "Long cancellation reasons truncate without widening the board at " + width + "px");
-      const shortLabel = replaced.querySelector(".cancel-reason");
-      assert(shortLabel.scrollWidth === shortLabel.clientWidth &&
-        shortLabel.getBoundingClientRect().right <= replaced.querySelector(".name").getBoundingClientRect().right &&
-        replaced.querySelector(".title").clientWidth > 0 &&
-        replaced.querySelector(".item-captain").clientWidth > 0,
-      "The whole Superseded label stays visible beside a long title at " + width + "px");
+      const structuredHeight = replaced.querySelector(".line").getBoundingClientRect().height;
+      for (const supersededRow of [replaced, legacyFirst, legacySecond]) {
+        const shortLabel = supersededRow.querySelector(".cancel-reason");
+        assert(shortLabel.scrollWidth === shortLabel.clientWidth &&
+          shortLabel.getBoundingClientRect().right <= supersededRow.querySelector(".name").getBoundingClientRect().right &&
+          supersededRow.querySelector(".title").clientWidth > 0 &&
+          supersededRow.querySelector(".item-captain").clientWidth > 0 &&
+          supersededRow.querySelector(".line").getBoundingClientRect().height === structuredHeight,
+        "The whole Superseded label stays visible without adding a line at " + width + "px");
+      }
     }
     frame.style.width = "800px";
     await new Promise(resolve => app.win.requestAnimationFrame(resolve));
@@ -819,13 +838,18 @@
       combined.scrollWidth <= combined.clientWidth &&
       combined.getBoundingClientRect().right <= history.getBoundingClientRect().right,
     "Long combined timing is untruncated in History at 800px");
-    replaced.querySelector(".title").click();
-    const replacementLink = '.detail a[href="/operator/items/' + id + '"][data-focus^="replacement:"]';
-    await until(() => app.doc.querySelector(replacementLink));
-    const replacement = app.doc.querySelector(replacementLink);
-    assert(replacement.textContent === "Plan v2" &&
-      [...app.doc.querySelectorAll(".detail .facts dd")].some(node => node.textContent === superseded.reason),
-    "Existing item details show the full stored reason and link to the replacement");
+    for (const [cancelledRow, reason, target, linkText] of [[replaced, superseded.reason, id, "Plan v2"],
+      [legacyFirst, legacy.reason, legacyTarget, legacyTarget], [targeted, legacy.reason, id, "Recorded replacement"]]) {
+      const executionId = cancelledRow.dataset.id;
+      app.doc.querySelector(`[data-item="${executionId}"]`).click();
+      const detail = "#detail-" + executionId;
+      const replacementLink = detail + ' a[data-focus^="replacement:"]';
+      await until(() => app.doc.querySelector(replacementLink));
+      const replacement = app.doc.querySelector(replacementLink);
+      assert(replacement.getAttribute("href") === "/operator/items/" + target && replacement.textContent === linkText &&
+        [...app.doc.querySelectorAll(detail + " .facts dd")].some(node => node.textContent === reason),
+      "Existing item details show the full stored reason and link to the correct replacement");
+    }
     readingLayout = false;
     frame.style.width = "100%";
 
