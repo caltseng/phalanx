@@ -99,7 +99,8 @@
       "aria-expanded": String(expanded), "aria-controls": "detail-" + item.id, title: item.title, text: item.title });
     const stateText = closed ? label(outcomeKey(item)) : label(item.status);
     const cancellation = cancelled ? item.cancellation : null;
-    const cancellationLabel = cancellation?.reason_category === "superseded" ? "Superseded" : cancellation?.reason;
+    const superseded = cancellation?.reason_category === "superseded";
+    const cancellationLabel = superseded ? "Superseded" : cancellation?.reason;
     const wanted = closed ? shortfall(item) : "";
     const cells = closed ? [
       h("span", { class: "stage", text: stateText }),
@@ -121,7 +122,8 @@
     const line = h("div", { class: "line" },
       glyph(itemTone, stateText),
       h("span", { class: "name" }, itemCaptain(item, captains), title,
-        cancellationLabel && h("span", { class: "cancel-reason", title: cancellationLabel, text: cancellationLabel }),
+        cancellationLabel && h("span", { class: superseded ? "cancel-reason superseded" : "cancel-reason",
+          title: cancellationLabel, text: cancellationLabel }),
         chips(flags)),
       h("span", { class: "repo", title: item.repo, text: item.repo }),
       cells);

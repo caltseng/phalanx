@@ -803,6 +803,10 @@
       const reason = other.querySelector(".cancel-reason");
       assert(reason.scrollWidth > reason.clientWidth && app.doc.documentElement.scrollWidth <= width,
         "Long cancellation reasons truncate without widening the board at " + width + "px");
+      const shortLabel = replaced.querySelector(".cancel-reason");
+      assert(shortLabel.scrollWidth === shortLabel.clientWidth &&
+        shortLabel.getBoundingClientRect().right <= replaced.querySelector(".name").getBoundingClientRect().right,
+      "The whole Superseded label stays visible beside a long title at " + width + "px");
     }
     frame.style.width = "800px";
     await new Promise(resolve => app.win.requestAnimationFrame(resolve));
