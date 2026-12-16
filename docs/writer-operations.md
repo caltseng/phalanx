@@ -114,8 +114,10 @@ replace the writer's checks of CI, branch protection, feedback or dependencies.
 The reconciler records verified merges, including merges made or directed by the owner.
 It raises `independent_review_gate_violation` for the Captain if required approval cannot
 be verified before GitHub's merge timestamp. This flags missing evidence, not the actor;
-later review cannot retroactively satisfy the gate. The pre-merge command does not control
-external GitHub clients, so the writer must also pin the reviewed head in the merge request.
+later review cannot retroactively satisfy the gate. If a verdict that changes approval falls
+within GitHub's reported merge second, it raises `independent_review_order_uncertain` instead.
+The pre-merge command does not control external GitHub clients, so the writer must pin the
+reviewed head in a direct merge request that cannot enqueue the PR.
 
 ## Bounded performance work
 

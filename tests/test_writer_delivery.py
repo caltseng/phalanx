@@ -28,10 +28,11 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
         binding = self.submit(token, binding, reviewed_candidate=HEAD)
         return self.submit(token, binding, pr_url=PR_URL), token
 
-    def record_review(self, token, head=HEAD, verdict="APPROVE"):
+    def record_review(self, token, head=HEAD, verdict="APPROVE", source="Review result 1",
+                      reviewer="independent-agent-run-1"):
         return self.work(token, "review", "--pr", PR_URL, "--head", head, "--reviewer-type", "agent",
-                         "--reviewer-id", "independent-agent-run-1", "--independent", "--verdict", verdict,
-                         "--scope", "Final diff against main", "--source", "Review result 1")
+                         "--reviewer-id", reviewer, "--independent", "--verdict", verdict,
+                         "--scope", "Final diff against main", "--source", source)
 
     def test_pre_merge_requires_current_recorded_independent_approval(self):
         binding, token = self.checked_in_delivery(required=True)
@@ -44,14 +45,18 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
             "reviewer_type": "agent", "reviewer_id": binding["writer"]["id"], "independent": True,
             "verdict": "APPROVE", "scope": "Final diff", "source": "writer's own transcript",
         }, 409)
-        self.record_review(token)
+        approval = self.record_review(token)
         self.assertTrue(self.work(token, *command, HEAD)["passed"])
         with self.assertRaisesRegex(APIError, "not auto-merge"):
             self.work(token, *command, HEAD, "--auto")
-        self.record_review(token, verdict="CHANGES_REQUIRED")
+        self.record_review(token, verdict="CHANGES_REQUIRED", source="Review result 2")
+        self.assertEqual(self.record_review(token), approval)
         with self.assertRaisesRegex(APIError, "No recorded independent APPROVE"):
             self.work(token, *command, HEAD)
-        self.record_review(token)
+        with self.assertRaisesRegex(APIError, "already recorded with different evidence"):
+            self.record_review(token, source="Review result 2")
+        self.record_review(token, source="Review result 3")
+        self.assertTrue(self.work(token, *command, HEAD)["passed"])
 
         self.capacity(token, "building")
         self.capacity(token, "delivering", OTHER)
@@ -61,6 +66,15 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
             self.work(token, *command, OTHER)
         self.record_review(token, OTHER)
         self.assertTrue(self.work(token, *command, OTHER)["passed"])
+
+    def test_replacement_writer_cannot_record_the_previous_writers_approval(self):
+        binding, _ = self.checked_in_delivery(required=True)
+        previous = binding["writer"]["id"]
+        _, replacement, _ = self.register(binding["item_id"], binding["id"], replaces=previous, replaced_stopped=True)
+        with self.assertRaisesRegex(APIError, "former writer"):
+            self.record_review(replacement, reviewer=previous)
+        with self.assertRaisesRegex(APIError, "No recorded independent APPROVE"):
+            self.work(replacement, "pre-merge", "--pr", PR_URL, "--head", HEAD)
 
     def test_pre_merge_can_declare_a_requirement_without_captain_projection(self):
         binding, token = self.checked_in_delivery(required=False)
@@ -74,21 +88,26 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
             self.work(token, *command)
 
     def test_reconciler_flags_missing_stale_and_late_verdicts_without_losing_merge(self):
-        for case in ("missing", "stale", "late", "approved"):
+        for case in ("missing", "stale", "late", "approved", "same_second"):
             with self.subTest(case=case):
                 binding, token = self.checked_in_delivery(required=True)
                 before_review = datetime.now(UTC) - timedelta(seconds=1)
-                if case != "missing":
-                    self.record_review(token)
+                review = self.record_review(token) if case != "missing" else None
                 head = OTHER if case == "stale" else HEAD
                 merged_at = before_review if case == "late" else datetime.now(UTC)
+                if case == "same_second":
+                    merged_at = datetime.fromisoformat(review["recorded_at"]).replace(microsecond=0)
                 observed = self.observe(binding, state="closed", merged=True, head_sha=head,
                                         merge_commit=MERGE, merged_at=merged_at.isoformat())
                 self.assertEqual(observed["state"]["final_output"]["merge_commit"], MERGE)
                 flags = [flag for flag in self.ok("/v1/flags", RUNNER)["flags"]
                          if flag["execution_id"] == binding["id"] and
-                         flag["kind"] == "independent_review_gate_violation"]
-                self.assertEqual(len(flags), 0 if case == "approved" else 1)
+                         flag["kind"].startswith("independent_review_")]
+                expected = {
+                    "approved": [],
+                    "same_second": ["independent_review_order_uncertain"],
+                }.get(case, ["independent_review_gate_violation"])
+                self.assertEqual([flag["kind"] for flag in flags], expected)
                 if flags:
                     self.assertIn(head, flags[0]["reason"])
                 if case != "missing":

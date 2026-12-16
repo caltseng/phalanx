@@ -53,12 +53,13 @@ func (tx *Tx) IndependentReviewRequired(executionID string) (bool, error) {
 	return required, err
 }
 
+func (tx *Tx) exactHeadReviews() string {
+	return ` FROM transition_history WHERE execution_id=? AND event=` + tx.text("independent_review") +
+		` AND ` + tx.json("details_json", "pr_url") + `=? AND ` + tx.json("details_json", "head") + `=?`
+}
+
 func (tx *Tx) IndependentReviewApproved(executionID, prURL, head string, before *string) (bool, error) {
-	field := func(name string) string {
-		return tx.sql("json_extract(details_json,'$."+name+"')", "json_bytes(details_json,'"+name+"')")
-	}
-	query := `SELECT ` + field("verdict") + ` FROM transition_history WHERE execution_id=?
-		AND event=` + tx.text("independent_review") + ` AND ` + field("pr_url") + `=? AND ` + field("head") + `=?`
+	query := `SELECT ` + tx.json("details_json", "verdict") + tx.exactHeadReviews()
 	params := []any{executionID, prURL, head}
 	if before != nil {
 		query += " AND created_at<?"
@@ -70,6 +71,31 @@ func (tx *Tx) IndependentReviewApproved(executionID, prURL, head string, before 
 		return false, nil
 	}
 	return verdict == "APPROVE", err
+}
+
+func (tx *Tx) IndependentReviewReceipt(executionID, prURL, head, reviewerType, reviewerID, source string) (*storage.ReviewReceipt, error) {
+	query := `SELECT version,created_at,` + tx.json("details_json", "verdict") + `,` + tx.json("details_json", "scope") +
+		tx.exactHeadReviews() + ` AND ` + tx.json("details_json", "reviewer_type") + `=? AND ` +
+		tx.json("details_json", "reviewer_id") + `=? AND ` + tx.json("details_json", "source") + `=?`
+	var result storage.ReviewReceipt
+	err := tx.conn.QueryRowContext(tx.ctx, query, executionID, prURL, head, reviewerType, reviewerID, source).
+		Scan(&result.Version, &result.RecordedAt, &result.Verdict, &result.Scope)
+	if err == storage.ErrNotFound {
+		return nil, nil
+	}
+	return &result, err
+}
+
+func (tx *Tx) IndependentReviewChanged(executionID, prURL, head, start, end string, approved bool) (bool, error) {
+	comparison := "="
+	if approved {
+		comparison = "<>"
+	}
+	query := `SELECT EXISTS (SELECT 1` + tx.exactHeadReviews() + ` AND created_at>=? AND created_at<? AND ` +
+		tx.json("details_json", "verdict") + comparison + tx.text("APPROVE") + `)`
+	var changed bool
+	err := tx.conn.QueryRowContext(tx.ctx, query, executionID, prURL, head, start, end).Scan(&changed)
+	return changed, err
 }
 
 func (tx *Tx) HistoryDetails(id string, version int64) (string, error) {

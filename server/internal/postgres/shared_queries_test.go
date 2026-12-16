@@ -121,7 +121,7 @@ func TestSharedQueriesPreserveStorageContract(t *testing.T) {
 					return err
 				}
 				pr := "https://github.com/example/repo/pull/1"
-				verdict := `{"pr_url":"https://github.com/example/repo/pull/1","head":"reviewed-head","verdict":"APPROVE"}`
+				verdict := `{"pr_url":"https://github.com/example/repo/pull/1","head":"reviewed-head","verdict":"APPROVE","reviewer_type":"agent","reviewer_id":"reviewer","source":"run 1","scope":"diff"}`
 				if err := tx.AppendReviewEvent(row, "independent_review", verdict, testdb.QueryTime); err != nil {
 					return err
 				}
@@ -134,6 +134,16 @@ func TestSharedQueriesPreserveStorageContract(t *testing.T) {
 				cutoff := testdb.QueryTime
 				if approved, err := tx.IndependentReviewApproved(row.ID, pr, "reviewed-head", &cutoff); err != nil || approved {
 					t.Fatal("approval did not strictly precede the merge", approved, err)
+				}
+				if receipt, err := tx.IndependentReviewReceipt(row.ID, pr, "reviewed-head", "agent", "reviewer", "run 1"); err != nil ||
+					receipt == nil || receipt.Version != row.Version+1 || receipt.Verdict != "APPROVE" {
+					t.Fatal("review source did not resolve to its original receipt", receipt, err)
+				}
+				if changed, err := tx.IndependentReviewChanged(row.ID, pr, "reviewed-head", cutoff, "2026-12-02T00:00:01.000000+00:00", false); err != nil || !changed {
+					t.Fatal("approval change inside the merge time window was not found", changed, err)
+				}
+				if known, err := tx.WriterIdentityExists(row.ID, "writer"); err != nil || !known {
+					t.Fatal("writer identity was not found", known, err)
 				}
 				return nil
 			}); err != nil {

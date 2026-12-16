@@ -188,7 +188,7 @@ def configure_work_parser(work):
     review.add_argument("--independent", action="store_true", required=True, help="attest that the reviewer did not author the change")
     review.add_argument("--verdict", choices=("APPROVE", "CHANGES_REQUIRED", "INCONCLUSIVE"), required=True)
     review.add_argument("--scope", required=True, help="what the reviewer inspected")
-    review.add_argument("--source", required=True, help="reference to the independent verdict")
+    review.add_argument("--source", required=True, help="stable reference to this specific independent verdict")
     pre_merge.add_argument("--require-review", action="store_true", help="retain the applicable independent review requirement")
     pre_merge.add_argument("--auto", action="store_true", help="check before enabling protected auto-merge")
     progress = actions.add_parser("progress", help="record progress, with an optional note")

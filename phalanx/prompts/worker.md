@@ -108,7 +108,9 @@ repositories aren't blockers. Declare a newly relayed or discovered requirement 
 registered. A missing-verdict refusal still records the requirement. Record the wait via
 `$work progress`; escalate to the Captain if an independent reviewer cannot be started.
 Record the actual verdict with `$work review --pr <URL> --head <SHA> --reviewer-type agent --reviewer-id <ID> --independent --verdict <VERDICT> --scope "<scope>" --source "<reference>"`.
-Use `APPROVE`, `CHANGES_REQUIRED` or `INCONCLUSIVE`. Wait for the receipt; chat, self-review and
+Use `APPROVE`, `CHANGES_REQUIRED` or `INCONCLUSIVE` and a source that identifies the specific
+verdict (for example, reviewer run and turn). Keep the source unchanged when retrying that
+verdict. Wait for the receipt; chat, self-review and
 absent GitHub requirements never substitute. Re-review new heads and resolve open findings.
 Agent verdicts never satisfy GitHub-required or CODEOWNERS reviews; never fabricate GitHub approvals.
 
@@ -118,8 +120,11 @@ Merge only with green CI and GitHub-required reviews (including CODEOWNERS) on t
 Immediately before a writer merge, require a successful `$work pre-merge --pr <URL> --head <SHA>`
 for the fresh GitHub head (add `--auto` when checking whether you can enable auto-merge).
 If independent review applies, disable any armed auto-merge because it can follow a changed head.
-Use a protected direct merge with `gh pr merge <URL> --match-head-commit <SHA>` only when GitHub
-can merge that head immediately. Do not merge if the server cannot confirm the gate.
+Use the protected direct REST merge endpoint, which fails instead of queuing:
+`gh api --method PUT repos/<owner>/<repo>/pulls/<number>/merge -f sha=<SHA> -f merge_method=<method>`.
+Do not use `gh pr merge` on a governed PR: it can queue or enable auto-merge implicitly.
+If the branch requires a merge queue, record the hold and escalate to the Captain without queuing.
+Do not merge if the server cannot confirm the gate.
 Otherwise use protected auto-merge only if rules allow and all other gates pass; keep it off
 for substantive holds or rework. Never bypass protections as admin. Reconcile uncertain
 merges first; merge only the verified primary PR.

@@ -72,8 +72,8 @@ A verified merge into the target by **anyone**, via merge, squash or rebase, com
 PR target. A merge commit must contain the final head as its second parent; a single-parent
 squash/rebase commit must be reachable on the base with the PR's verified final head. No
 Phalanx merge intent is required to record a real merge. For a required independent review,
-reconciliation flags a merge without verifiable prior exact-head approval without discarding
-the merge receipt or inferring who authorized it. Other merge/close outcomes follow the
+reconciliation flags missing prior exact-head approval or timestamp ambiguity separately,
+without discarding the merge receipt or inferring who authorized it. Other merge/close outcomes follow the
 [observation contract](docs/direct-sessions.md#github-reconciliation). An owner merge after
 ready-only completion releases checked-in dependents when observed. Older observations cannot
 overwrite newer facts except a merge.

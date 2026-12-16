@@ -2,7 +2,10 @@ package application
 
 import (
 	"context"
+	"encoding/json"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
 	"github.com/caltseng/phalanx/server/internal/storage"
@@ -57,14 +60,30 @@ func (a *App) WriterReview(ctx context.Context, writerID string, request contrac
 		if err != nil {
 			return err
 		}
-		if !request.Independent || request.ReviewerID == writer.ID || request.ReviewerID == writer.Nonce ||
-			sameText(writer.SessionID, &request.ReviewerID) || sameText(writer.SessionURL, &request.ReviewerID) {
-			return &Conflict{"A writer's own review is not an independent verdict"}
+		isWriter, err := tx.WriterIdentityExists(row.ID, request.ReviewerID)
+		if err != nil {
+			return err
+		}
+		if !request.Independent || isWriter {
+			return &Conflict{"A current or former writer on this execution is not an independent reviewer"}
 		}
 		if err := matchDeliveryHead(tx, row.ID, state.Candidate, request.Head); err != nil {
 			return err
 		}
 		request.PRURL = *state.PrimaryPR
+		receipt, err := tx.IndependentReviewReceipt(row.ID, request.PRURL, request.Head,
+			request.ReviewerType, request.ReviewerID, request.Source)
+		if err != nil {
+			return err
+		}
+		if receipt != nil {
+			if receipt.Verdict != request.Verdict || receipt.Scope != request.Scope {
+				return &Conflict{"This review source is already recorded with different evidence"}
+			}
+			request.ExpectedVersion = json.Number(strconv.FormatInt(receipt.Version-1, 10))
+			result = map[string]any{"recorded": true, "version": receipt.Version, "review": request, "recorded_at": receipt.RecordedAt}
+			return nil
+		}
 		details, err := contract.Canonical(map[string]any{
 			"writer_id": writer.ID, "pr_url": request.PRURL, "head": request.Head, "reviewer_type": request.ReviewerType,
 			"reviewer_id": request.ReviewerID, "independent": request.Independent, "verdict": request.Verdict,
@@ -140,16 +159,34 @@ func flagUnreviewedMerge(tx storage.Tx, itemID, executionID, url string, pull *c
 	if err != nil || !required {
 		return err
 	}
+	kind := "independent_review_gate_violation"
+	reason := url + " merged head " + pull.HeadSHA + " without a recorded independent APPROVE verdict verifiably preceding the merge"
 	if pull.MergedAt != nil {
 		cutoff := timestamp(pull.MergedAt.Time)
 		approved, err := tx.IndependentReviewApproved(executionID, url, pull.HeadSHA, &cutoff)
-		if err != nil || approved {
+		if err != nil {
 			return err
+		}
+		// GitHub normally reports merged_at at second precision. A verdict
+		// within that second can change the outcome, but cannot prove order.
+		uncertain := false
+		if pull.MergedAt.Nanosecond() == 0 {
+			uncertain, err = tx.IndependentReviewChanged(executionID, url, pull.HeadSHA, cutoff,
+				timestamp(pull.MergedAt.Add(time.Second)), approved)
+			if err != nil {
+				return err
+			}
+		}
+		if uncertain {
+			kind = "independent_review_order_uncertain"
+			reason = url + " merged head " + pull.HeadSHA + " in the same reported second as a verdict that changed its approval status"
+		} else if approved {
+			return nil
 		}
 	}
 	_, err = tx.RaiseFlag(storage.FlagRecord{
-		Kind: "independent_review_gate_violation", ItemID: itemID, ExecutionID: executionID,
-		Reason:    url + " merged head " + pull.HeadSHA + " without a recorded independent APPROVE verdict verifiably preceding the merge",
+		Kind: kind, ItemID: itemID, ExecutionID: executionID,
+		Reason:    reason,
 		Recovery:  "The Captain verifies who authorized the merge and reviews the exact merged head; a later review does not satisfy the pre-merge gate",
 		FirstSeen: stamp, UpdatedAt: stamp,
 	})

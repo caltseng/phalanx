@@ -76,6 +76,8 @@ type Tx interface {
 	AppendReviewEvent(row Execution, event, details, now string) error
 	IndependentReviewRequired(executionID string) (bool, error)
 	IndependentReviewApproved(executionID, prURL, head string, before *string) (bool, error)
+	IndependentReviewReceipt(executionID, prURL, head, reviewerType, reviewerID, source string) (*ReviewReceipt, error)
+	IndependentReviewChanged(executionID, prURL, head, start, end string, approved bool) (bool, error)
 	HistoryDetails(id string, version int64) (string, error)
 	CancellationEvents(after CancellationEvent, limit int) ([]CancellationEvent, error)
 	BackfillCancellation(event CancellationEvent, details string) error
@@ -170,6 +172,7 @@ type Tx interface {
 	SaveUsage(writerID string, sequence int64, observedAt string, snapshot, failure *string) error
 	UsageProjection(itemID string) ([]UsageProjectionRow, error)
 	WriterRecord(id string) (WriterRecord, error)
+	WriterIdentityExists(executionID, identity string) (bool, error)
 	WriterByNonce(nonce string) (*WriterRecord, error)
 	OpenWriterRecord(executionID string) (*WriterRecord, error)
 	InsertWriter(w WriterRecord) error

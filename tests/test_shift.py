@@ -204,13 +204,20 @@ class ShiftPromptTest(unittest.TestCase):
         text = " ".join(prompt.split("## Merge decision", 1)[1].split("## Bounded optimization", 1)[0].split())
         for requirement in ("start an independent separate-context review agent from your runtime",
                             "a qualified non-author reviewer", "Single-collaborator repositories aren't blockers",
-                            "Escalate to the Captain only if no independent reviewer can be started.",
-                            "Record reviewer type, identity, independence, explicit verdict, scope, "
-                            "full exact head SHA and source",
-                            "re-review new heads", "Self-review and absent GitHub requirements never substitute",
+                            "escalate to the Captain if an independent reviewer cannot be started",
+                            "phx work review --pr <URL> --head <SHA> --reviewer-type agent "
+                            "--reviewer-id <ID> --independent --verdict <VERDICT> --scope \"<scope>\" "
+                            "--source \"<reference>\"",
+                            "Wait for the receipt; chat, self-review and absent GitHub requirements never substitute",
+                            "Re-review new heads",
+                            "require a successful `phx work pre-merge --pr <URL> --head <SHA>`",
+                            "disable any armed auto-merge",
+                            "gh api --method PUT repos/<owner>/<repo>/pulls/<number>/merge -f sha=<SHA>",
+                            "escalate to the Captain without queuing",
                             "Agent verdicts never satisfy GitHub-required or CODEOWNERS reviews; "
                             "never fabricate GitHub approvals",
-                            "Merge only with green CI and GitHub-required reviews", "never bypass as admin"):
+                            "Merge only with green CI and GitHub-required reviews",
+                            "Never bypass protections as admin"):
             self.assertIn(requirement, text)
 
     def test_kickoff_preserves_prepared_branch_and_explicit_primary_identity(self):

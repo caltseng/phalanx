@@ -157,8 +157,11 @@ execution. `GET /v1/writer` exposes the recorded `independent_final_head_review`
 Writer-only `POST /v1/writer/review` takes `expected_version`, `pr_url`, the full `head` SHA,
 `reviewer_type` (`agent` or `human`), `reviewer_id`, `independent: true`, `verdict`
 (`APPROVE`, `CHANGES_REQUIRED` or `INCONCLUSIVE`), `scope` and `source`. It records the
-timestamped attestation, not a GitHub review. Recording a verdict also establishes the
-requirement. An uncertain reply can be inspected on the execution timeline before retry.
+timestamped attestation, not a GitHub review. The reviewer cannot be a known writer on the
+execution, including a replaced writer. Recording a verdict also establishes the requirement.
+Use a stable reference to the specific verdict as `source`. Repeating the same source, reviewer,
+PR, head and evidence returns the original receipt without changing verdict order. Reusing the
+source for different evidence on the same head and reviewer conflicts.
 
 `POST /v1/writer/pre-merge` takes `expected_version`, `pr_url`, `head`, and optional
 `require_review` and `auto` booleans. A valid declaration with `require_review: true`

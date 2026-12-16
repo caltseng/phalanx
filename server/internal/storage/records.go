@@ -159,6 +159,11 @@ type TimelineEvent struct {
 	State     json.RawMessage `json:"state"`
 }
 
+type ReviewReceipt struct {
+	Version                    int64
+	RecordedAt, Verdict, Scope string
+}
+
 type InboxEntry struct {
 	ItemID       string          `json:"item_id"`
 	ExecutionID  string          `json:"execution_id"`
