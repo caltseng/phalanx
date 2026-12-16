@@ -1,0 +1,11 @@
+[
+  {"name": "001_schema26.sql", "additive": false},
+  {"name": "002_query_helpers.sql", "additive": false},
+  {"name": "003_import_receipt.sql", "additive": false},
+  {"name": "004_json_text.sql", "additive": false},
+  {"name": "005_retained_sqlite26.sql", "additive": false},
+  {"name": "006_dispatch_pauses.sql", "additive": true},
+  {"name": "007_dispatch_pause_resume.sql", "additive": true},
+  {"name": "008_provider_quotas.sql", "additive": true},
+  {"name": "009_captain_briefings.sql", "additive": true}
+]

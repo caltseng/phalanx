@@ -249,15 +249,15 @@ class PlanTest(unittest.TestCase):
         git(cls.repo, "config", "user.email", "test@example.com")
         git(cls.repo, "config", "user.name", "Test")
         git(cls.repo, "config", "commit.gpgsign", "false")
-        for source in [root / "server/internal/postgres/admin.go", root / "server/internal/sqlite/schema.sql",
+        for source in [root / "server/internal/postgres/migration-ledger.json",
+                       root / "server/internal/sqlite/schema.sql",
                        *sorted((root / "server/internal/postgres/migrations").glob("*.sql"))]:
             target = cls.repo / source.relative_to(root)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(source.read_bytes())
         cls.commits = {"base": cls.commit("base")}
         (cls.repo / "server/internal/postgres/admin.go").write_text(
-            (root / "server/internal/postgres/admin.go").read_text(encoding="utf-8") + "\n// unrelated\n",
-            encoding="utf-8")
+            "package postgres\n\nconst SchemaVersion = unrelated\n", encoding="utf-8")
         cls.commits["code"] = cls.commit("code")
         for path in ("docs/deployment.md", "phalanx/prompts/worker.md"):
             target = cls.repo / path
@@ -290,7 +290,7 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(self.plan(self.commits["code"], self.commits["base"])[0], "skip")
 
     def test_refuses_schema_changes_and_unprovable_serving_images(self):
-        with self.assertRaisesRegex(Refusal, "different PostgreSQL schema"):
+        with self.assertRaisesRegex(Refusal, "different PostgreSQL or logical SQLite schema"):
             self.plan(self.commits["code"], self.commits["sqlite"])
         with self.assertRaisesRegex(Refusal, "complete PostgreSQL migration ledger"):
             self.plan(self.commits["code"], self.commits["schema"])
@@ -389,34 +389,45 @@ class AdditivePlanTest(unittest.TestCase):
         git(cls.repo, "config", "user.email", "test@example.com")
         git(cls.repo, "config", "user.name", "Test")
         git(cls.repo, "config", "commit.gpgsign", "false")
-        for source in [root / "server/internal/postgres/admin.go", root / "server/internal/sqlite/schema.sql",
+        for source in [root / "server/internal/sqlite/schema.sql",
                        *sorted((root / "server/internal/postgres/migrations").glob("*.sql"))]:
             target = cls.repo / source.relative_to(root)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(source.read_bytes())
-        cls.admin = cls.repo / "server/internal/postgres/admin.go"
-        original = cls.admin.read_text(encoding="utf-8")
-        cls.admin.write_text(original.replace("const AdditiveLedger = true", "const AdditiveLedger = false"),
-                             encoding="utf-8")
-        cls.commits = {"intolerant": cls.commit("intolerant")}
-        cls.admin.write_text(original, encoding="utf-8")
-        cls.commits["tolerant"] = cls.commit("tolerant")
+        admin = cls.repo / "server/internal/postgres/admin.go"
+        admin.write_text("// Old Go source is not parsed.\n", encoding="utf-8")
+        cls.commits = {}
         migrations = cls.repo / "server/internal/postgres/migrations"
+        later = {path: path.read_bytes() for path in migrations.glob("*.sql") if path.name[:3] > "009"}
+        for path in later:
+            path.unlink()
+        cls.commits["pre-manifest"] = cls.commit("pre-manifest")
+        for path, body in later.items():
+            path.write_bytes(body)
+        cls.legacy_blob = git(cls.repo, "rev-parse", "HEAD:server/internal/postgres/admin.go")
+        manifest_path = "server/internal/postgres/migration-ledger.json"
+        manifest = cls.repo / manifest_path
+        original = json.loads((root / manifest_path).read_text(encoding="utf-8"))
+        manifest.write_text(json.dumps(original), encoding="utf-8")
+        cls.commits["tolerant"] = cls.commit("tolerant")
         latest = max(migrations.glob("*.sql"))
-        last = next(line for line in original.splitlines() if f'"migrations/{latest.name}"' in line)
         number = int(latest.name.split("_", 1)[0]) + 1
         name = f"{number:03d}_future.sql"
         (cls.repo / "server/internal/postgres/migrations" / name).write_text("CREATE TABLE future(id int);\n")
-        for kind in ("true", "false"):
-            cls.admin.write_text(original.replace(last, f'{last}\n\t{{"migrations/{name}", {kind}}},'),
-                                 encoding="utf-8")
+        additive = original + [{"name": name, "additive": True}]
+        for kind, entries in (("false", original + [{"name": name, "additive": False}]),
+                              ("true", additive), ("unsupported", additive[::-1])):
+            manifest.write_text(json.dumps(entries), encoding="utf-8")
             cls.commits[kind] = cls.commit(kind)
+        manifest.write_text(json.dumps(additive), encoding="utf-8")
+        sqlite = cls.repo / "server/internal/sqlite/schema.sql"
+        sql = sqlite.read_text(encoding="utf-8")
+        sqlite.write_text(re.sub(r"(?<=user_version=)\d+", "987", sql), encoding="utf-8")
+        cls.commits["sqlite"] = cls.commit("additive and SQLite schema change")
+        sqlite.write_text(sql, encoding="utf-8")
         first = sorted((cls.repo / "server/internal/postgres/migrations").glob("*.sql"))[0]
         first.write_text(first.read_text(encoding="utf-8") + "-- rewritten\n", encoding="utf-8")
-        cls.admin.write_text(original.replace(last, f'{last}\n\t{{"migrations/{name}", true}},'), encoding="utf-8")
         cls.commits["rewritten"] = cls.commit("rewritten")
-        cls.admin.write_text(original.replace("var migrationFiles", "var renamedFiles"), encoding="utf-8")
-        cls.commits["unsupported"] = cls.commit("unsupported layout")
 
     @classmethod
     def commit(cls, message):
@@ -432,39 +443,29 @@ class AdditivePlanTest(unittest.TestCase):
         return deploy["plan"](str(self.repo), self.commits[deployed], self.commits[candidate])
 
     def test_deploys_declared_additive_migrations_past_a_tolerant_serving_build(self):
-        with mock.patch("subprocess.check_output", wraps=subprocess.check_output) as git_calls:
-            action, reason = self.plan("tolerant", "true")
+        action, reason = self.plan("tolerant", "true")
         self.assertEqual(action, "deploy")
         self.assertIn("_future.sql must already be applied", reason)
-        reads = [tuple(call.args[0][3:]) for call in git_calls.call_args_list]
-        for key in ("tolerant", "true"):
-            sha = self.commits[key]
-            self.assertEqual(reads.count(("show", f"{sha}:server/internal/postgres/admin.go")), 1)
-            self.assertEqual(reads.count(("ls-tree", "-r", sha, "--", "server/internal/postgres/migrations")), 1)
 
-    def test_refuses_intolerant_serving_undeclared_or_rewritten_migrations(self):
-        for deployed, candidate in (("intolerant", "true"), ("tolerant", "false"), ("tolerant", "rewritten")):
-            with self.subTest(deployed=deployed, candidate=candidate), \
-                    self.assertRaisesRegex(Refusal, "different PostgreSQL schema"):
-                self.plan(deployed, candidate)
+    def test_refuses_nonadditive_changes_including_combined_sqlite_changes(self):
+        for candidate in ("false", "rewritten", "sqlite"):
+            with self.subTest(candidate=candidate), \
+                    self.assertRaisesRegex(Refusal, "different PostgreSQL or logical SQLite schema"):
+                self.plan("tolerant", candidate)
 
     def test_refuses_unrecognized_ledgers(self):
         with self.assertRaisesRegex(Refusal, "complete PostgreSQL migration ledger"):
             self.plan("tolerant", "unsupported")
 
-    def test_ledger_accepts_multiline_entries_and_comments(self):
-        sha = self.commits["tolerant"]
-        admin = git(self.repo, "show", f"{sha}:server/internal/postgres/admin.go")
-        tree = git(self.repo, "ls-tree", "-r", sha, "--", "server/internal/postgres/migrations")
-        reformatted = (admin.replace('{"migrations/', '{\n  "migrations/')
-                       .replace('.sql", ', '.sql", /* flag */ ').replace("false},", "false,\n},"))
-        self.assertNotEqual(admin, reformatted)
-        self.assertEqual(server_source.migration_ledger(reformatted, tree),
-                         server_source.migration_ledger(admin, tree))
-        sliced = admin.replace("\n}\n\nfunc migrationSet", "\n}[:1]\n\nfunc migrationSet", 1)
-        self.assertNotEqual(admin, sliced)
-        with self.assertRaisesRegex(ValueError, "complete PostgreSQL migration ledger"):
-            server_source.migration_ledger(sliced, tree)
+    def test_only_exact_known_pre_manifest_builds_can_use_the_bridge(self):
+        with self.assertRaisesRegex(Refusal, "operator upgrade procedure"):
+            self.plan("pre-manifest", "true")
+        with mock.patch.object(server_source, "_PRE_MANIFEST_ADMIN", {self.legacy_blob}):
+            ledger = server_source.migration_ledger(self.repo, self.commits["pre-manifest"])
+        self.assertEqual(len(ledger), 9)
+        self.assertEqual([name for name, _, additive in ledger if additive],
+                         ["migrations/006_dispatch_pauses.sql", "migrations/007_dispatch_pause_resume.sql",
+                          "migrations/008_provider_quotas.sql", "migrations/009_captain_briefings.sql"])
 
 
 class PackageIdentityTest(unittest.TestCase):
