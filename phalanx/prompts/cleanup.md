@@ -69,13 +69,23 @@ Phalanx child you created. Never archive yourself, the current Captain, successo
 sessions. Preserve open PRs, unfinished work, pending input, plans and trust decisions.
 Archive native sessions only; never remove Git worktrees or substitute local backups.
 
-`ended_writers` is a rolling window of at most 100, unchecked first. Process distinct sessions
-in bounded batches. For a verified child blocked before preservation, use `archive-result`
-with `--outcome blocked` and the specific sanitized reason; keep existing check receipts.
-Refresh both sources after progress and drain newly exposed entries. Cross-check remaining
-owned children with `archive-status` even behind a full window of unchanged blockers; match
-exact writer, execution and item before acting. Never rotate blockers by rewriting them.
-Keep unknowns and record gaps in handoff evidence.
+Select work with `phx shift retirement-batch --captain <retiring ID> --by <your native session ID>
+--inventory <file>`. From the fresh inventory, project a JSON list of natively verified writer
+records with `session_id`, `creator` (the exact native creator ID), `writer_id`, `execution_id`
+and `item_id`. Include only archival candidates or exact owned children with a known blocker
+before preservation; use `blocked_reason` for the specific sanitized reason in the latter
+case. For an existing blocked receipt, supply `changed_blocker_at` (its exact `updated_at` from
+`archive-status`) only with fresh evidence that its blocker changed. Keep unknowns and report
+inventory gaps in handoff evidence; reconcile already-confirmed native archives with missing
+receipts under *Creator-owned cleanup*, not by archiving again.
+
+The command is read-only. It prefers the rolling `ended_writers` window, checks exact session
+bindings even behind a full blocked window, and returns at most 100 `actions`, plus `held`
+reasons. Recheck each action against native state before acting. For an action with a
+`blocked_reason`, record `archive-result --outcome blocked` with that reason; otherwise follow
+the preservation check, fresh eligibility check and native-confirmation steps above.
+Never rotate blockers by rewriting them. Refresh both sources after progress and drain newly
+exposed entries.
 
 Stop when a fresh pass finds no actionable progress. Carry unresolved IDs, reasons and resume
 triggers in handoff evidence. Only if a batch ends with actionable owned cleanup left, retain

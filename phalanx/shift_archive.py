@@ -7,6 +7,7 @@ from urllib.parse import urlencode
 from .api_client import quote_segment as _q
 from .api_client import repository_remotes
 from .github import github_repository
+from .session_links import session_reference
 from .workspaces import WorkspaceError, WorkspaceManager, git, status as workspace_status
 
 
@@ -17,6 +18,61 @@ def archive_status(api, session_id):
 def archive_result(api, session_id, outcome, reason, reported_by):
     return api("/v1/session-archives", method="PUT", body={
         "session_id": session_id, "outcome": outcome, "reason": reason, "reported_by": reported_by})
+
+
+def retirement_batch(api, captain_id, creator, inventory, *, runtime=None):
+    """Select a read-only batch from fresh, native-verified writer inventory."""
+    captain = api(f"/v1/captains/{_q(captain_id)}")
+    creator_ref = session_reference(creator, runtime)
+    if (captain["id"], captain["session_ref"], captain["state"]) != (captain_id, creator_ref, "ended"):
+        raise WorkspaceError("Retirement cleanup requires the exact ended Captain")
+    if not isinstance(inventory, list):
+        raise WorkspaceError("Retirement inventory must be a list of verified native writer records")
+
+    owned = {}
+    seen = set()
+    fields = ("session_id", "creator", "writer_id", "execution_id", "item_id")
+    for row in inventory:
+        if (not isinstance(row, dict)
+                or any(not isinstance(row.get(key), str) or not row[key].strip() for key in fields)
+                or any(key in row and (not isinstance(row[key], str) or not row[key].strip())
+                       for key in ("blocked_reason", "changed_blocker_at"))):
+            raise WorkspaceError("Retirement inventory needs exact session, creator, writer, execution and item IDs")
+        session_id = row["session_id"]
+        if session_id in seen:
+            raise WorkspaceError(f"Duplicate native session in retirement inventory: {session_id}")
+        seen.add(session_id)
+        if row["creator"] == creator and session_reference(session_id, runtime) != creator_ref:
+            owned[session_id] = row
+
+    actions, held = [], {}
+    window = [row["session_id"] for row in captain["ended_writers"]]
+    # A full window of prior blockers can hide other owned writers; look up those exact sessions too.
+    for session_id in dict.fromkeys((*window, *owned)):
+        if session_id not in owned:
+            continue
+        row = owned[session_id]
+        current = archive_status(api, session_id)
+        record = current["record"]
+        if record and record["outcome"] in ("archived", "refused"):
+            continue
+        writers = current["writers"]
+        if (len(writers) != 1
+                or any(writers[0][key] != row[source] for key, source in (
+                    ("id", "writer_id"), ("execution_id", "execution_id"), ("item_id", "item_id")))):
+            held[session_id] = "Exact writer binding could not be verified"
+        elif current["active"] or not writers[0]["ended_at"]:
+            held[session_id] = "Writer or Captain cleanup is still active"
+        elif record and record["outcome"] == "blocked" and (
+                record["reason"] == row.get("blocked_reason")
+                or record["updated_at"] != row.get("changed_blocker_at")):
+            held[session_id] = record["reason"]
+        else:
+            actions.append({key: row[key] for key in fields if key != "creator"} | {
+                "blocked_reason": row.get("blocked_reason")})
+            if len(actions) == 100:
+                break
+    return {"actions": actions, "held": held}
 
 
 def _completed_archive_revision(api, item, current, base, remote):
