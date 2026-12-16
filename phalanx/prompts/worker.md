@@ -112,8 +112,8 @@ merge authority, applicable exact-head approval, resolved feedback and dependenc
 Merge only with green CI and GitHub-required reviews (including CODEOWNERS) on that head.
 Use protected auto-merge to wait for GitHub only if rules allow and all other gates pass;
 keep it off for substantive holds or rework. Follow protections, guard the exact head where supported,
-and never bypass as admin. Reconcile uncertain merges before retrying; merge only the verified primary
-PR. Record verified target merges, not as approvals.
+and never bypass as admin. Reconcile uncertain merges first; merge only the verified primary PR.
+Record verified target merges, not approvals.
 
 ## Bounded optimization and decisions
 
@@ -154,8 +154,8 @@ tags (any case) and whitespace. Retry title edit failures next pass without bloc
   `{"outcome": "succeeded", "reviewed_candidate": "<SHA>", "review_notes": "<evidence>"}`, or
   `{"outcome": "changes_required", "candidate": "<SHA>", "review_notes": "<findings>"}`.
 - `publication`: push to `origin` and $publication
-  Retry uncertain creation only if a bounded search finds no matching open PR.
-  Register one primary PR and surface duplicates.
+  Reconcile current-execution PR matches in any state. Retry creation only if a bounded search
+  finds none. Register one primary PR; surface duplicates.
   Put a `Model:` line immediately before the final `Spearheaded by [Phalanx]($pr_footer_url)` footer.
   Name the runtime-reported model(s); for Auto or undisclosed models, say so rather than guessing.
   On every write, ensure the footer occurs exactly once and last; preserve the model line and unrelated content.
