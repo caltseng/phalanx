@@ -28,22 +28,23 @@ several workstreams costs more than writing the code.
 
 ## See it run
 
-Short clips recorded from the real Scribe dashboard code, driven by fictional demo
-data: no real repositories, people or credentials. Select a still to play its clip
-on the live site.
+Looping clips recorded from the real Scribe dashboard code, driven by fictional demo
+data: no real repositories, people or credentials. Each loop shows one step; select
+it to watch the full captioned clip on the live site.
 
-<a href="https://phalanx.main-branch.com/operator/assets/landing/flow.mp4"><img src="server/assets/landing/flow.webp" alt="Scribe dashboard: three writers move work items through self-review and publication in parallel" width="640"></a>
+<a href="https://phalanx.main-branch.com/operator/assets/landing/flow.mp4"><img src="docs/media/flow.gif" alt="Animated Scribe dashboard: four queued items, three writers launch in parallel, commit and self-review, the first PR publishes and the freed slot starts the fourth item" width="800"></a>
 
-**Parallel delivery.** Four items arrive; three writers start in parallel within capacity,
-move through self-review and publication, and the first PR merges.
+**Parallel delivery.** Four items arrive; three writers start in parallel within capacity
+and move through self-review to publication, and the freed slot starts queued work.
+The [full clip](https://phalanx.main-branch.com/operator/assets/landing/flow.mp4) continues to the first merge.
 
-<a href="https://phalanx.main-branch.com/operator/assets/landing/question.mp4"><img src="server/assets/landing/question.webp" alt="Scribe dashboard: a writer's question with options and a proposed default under Needs you" width="640"></a>
+<a href="https://phalanx.main-branch.com/operator/assets/landing/question.mp4"><img src="docs/media/question.gif" alt="Animated Scribe dashboard: a writer's question with two options and a proposed default; after the owner replies, the same writer resumes" width="800"></a>
 
 **Needs you.** Writers resolve routine choices and keep going. When a decision truly needs
 you, the question, options and a proposed default appear under Needs you, and the same
 writer resumes after your reply.
 
-<a href="https://phalanx.main-branch.com/operator/assets/landing/delivery.mp4"><img src="server/assets/landing/delivery.webp" alt="Scribe dashboard timeline: CI on the exact head and an independent approval before the recorded merge" width="640"></a>
+<a href="https://phalanx.main-branch.com/operator/assets/landing/delivery.mp4"><img src="docs/media/delivery.gif" alt="Animated Scribe dashboard timeline: CI passes on the exact head, an independent reviewer approves it, and the merge is recorded" width="800"></a>
 
 **Evidence-backed merges.** In this example repository, which requires independent review,
 the timeline shows CI on the exact head and an independent approval before the merge is recorded.

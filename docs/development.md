@@ -60,8 +60,11 @@ Its script checks for a remembered owner token or a Google session via
 Its demo clips under `server/assets/landing/` are recorded from the real board code
 with fictional data by `python scripts/landing-demo/record.py` (headless Chrome encodes
 WebM and MP4; no ffmpeg), which also writes WebP posters and WebVTT captions.
-`python scripts/landing-demo/record.py og` renders the social card. Re-record when the
-board UI changes noticeably, and keep demo data fictional.
+`python scripts/landing-demo/record.py og` renders the social card. The README's looping
+GIFs under `docs/media/` (not served or packaged) are cut from those clips by
+`python scripts/landing-demo/gif.py`, which needs ffmpeg on PATH or in `FFMPEG` and
+enforces 5 MB per GIF and 15 MB in total; adjust its `SEGMENTS` if a scene's timing changes.
+Re-record both when the board UI changes noticeably, and keep demo data fictional.
 
 ## Route permissions and transactions
 
