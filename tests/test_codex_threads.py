@@ -76,7 +76,8 @@ class CodexThreadTest(unittest.TestCase):
         subprocess.run(["git", "-C", str(checkout), "-c", "user.name=Tests", "-c",
                         "user.email=tests@example.invalid", "commit", "-qm", "seed", "--allow-empty"], check=True)
         subprocess.run(["git", "-C", str(checkout), "worktree", "add", "-q", "--detach", str(linked)], check=True)
-        self.worktree = self.launch["worktree"] = str(linked.resolve())
+        linked = linked.resolve()
+        self.worktree = self.launch["worktree"] = str(linked)
         common_dir = checkout / ".git"
         roots = [linked, common_dir / "worktrees" / "linked", common_dir]
 
