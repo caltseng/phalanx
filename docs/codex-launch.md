@@ -1,4 +1,4 @@
-# Codex path-based worker launch
+# Codex path-based thread launch
 
 `phx shift codex-thread --captain ID --launch FILE` opens a Codex worker thread at an item's
 prepared worktree without registering a Codex project. It is the Codex row of the
@@ -28,6 +28,36 @@ Sandbox denials fail the command rather than prompting the owner for escalation.
 uses an in-scope alternative or reports an actionable blocker to the Captain. Native trust
 decisions remain with the owner. Nonce recovery reuses an existing thread without changing
 its settings. Existing project-based configurations and the owner-started thread flow are unchanged.
+
+## Captain threads
+
+After the keeper or ending Captain reconciles existing sessions, run one of:
+
+```text
+phx shift codex-captain --cwd ABSOLUTE_WORKSPACE --keeper [--parent CAPTAIN_ID]
+phx shift codex-captain --cwd ABSOLUTE_WORKSPACE --handoff FILE
+```
+
+Use the same shift config and Captain workspace on recovery. `FILE` is the current saved `shift handoff`
+result; the launcher uses its name and kickoff. Both forms use the worker launcher's
+app-server path, but use `approvalPolicy: on-request`, restrict writes to the Captain workspace, and leave first-wake registration
+to the new thread. The first message marks the config and predecessor (or `bootstrap`
+for a keeper with no predecessor), so retries recover the same thread even after a rename.
+A lock beside the shift config serializes overlapping launches until the kickoff is recorded.
+Reconcile manually started threads without that marker before launching. The launcher does not
+install a wake: configure the returned thread's five-minute automation separately.
+
+Use `shift codex-rename --session ID --name NAME` to retry a reported naming error or apply
+an authorized rename.
+
+## Archive capability
+
+The installed `codex-cli 0.87.0` schema (`codex app-server generate-json-schema`) exposes
+`thread/archive`, but `ThreadArchiveParams` takes only `threadId`: it cannot bind the caller
+as the creating session or require the target to be stopped. Phalanx's `archive-check`
+checks preservation and queue ownership, not native session authority. Do not use the raw
+RPC to bypass creator-only cleanup. Record `refused` after the preservation check and notify
+the owner once; record `archived` only after native proof of the owner's archive.
 
 ## Host boundary
 

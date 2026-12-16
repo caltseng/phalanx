@@ -221,8 +221,8 @@ cleanup remains, then stop it, and carry unresolved cleanup in the handoff.
 1. Confirm, withdraw or abandon your unconfirmed launches, then run
    `phx shift handoff --captain <id> --note "<charter revision; stage evidence; blockers/actors/resume triggers; holds/pending verification; cleanup>"`.
    It marks you `ending`; settle your remaining `open_intents`.
-2. If there are no `successors`, create a session with the returned `session_name`, `kickoff`
-   and the shift's wake schedule unless one already exists.
+2. If there are no `successors`, [create a session](../../docs/direct-path.md#runtime-capabilities)
+   with the returned `session_name`, `kickoff` and the shift's wake schedule unless one already exists.
 3. Once you own no intents, run `phx shift heartbeat --captain <id> --state ended` without
    waiting for the successor, stop coordinating and keep only needed cleanup wakes. Finish
    within 30 minutes of `ending`; after that any live Captain or keeper may recover your intents.

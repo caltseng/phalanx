@@ -1,11 +1,13 @@
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from threading import Barrier
 import unittest
 
-from phalanx import codex_threads, shift
+from phalanx import codex_threads, shift, shift_cli
 from phalanx.charter import ShiftError
 
 
@@ -119,7 +121,6 @@ class CodexThreadTest(unittest.TestCase):
 
     def test_cli_confirms_the_reserved_writer_with_the_thread(self):
         from argparse import Namespace
-        from phalanx import shift_cli
         launch = {**self.launch, "item_id": "item-1", "execution_id": "exec-1", "writer": {"id": "writer-1"}}
         launch_file = self.root / "launch.json"
         launch_file.write_text(json.dumps(launch), encoding="utf-8")
@@ -132,6 +133,60 @@ class CodexThreadTest(unittest.TestCase):
             "captain_id": "captain-1", "writer_id": "writer-1", "session_id": result["thread"]["session_id"]}})])
         with self.assertRaisesRegex(ShiftError, "runtime is codex"):
             shift_cli._codex_thread_command(api, {"runtime": "copilot-app"}, args)
+
+    def test_captain_cli_starts_and_names_keeper_and_successor_threads(self):
+        from argparse import Namespace
+        config = {"runtime": "codex", "codex_app_server": self.command}
+        home = self.root / "private muster"
+        home.mkdir()
+        handoff = self.root / "handoff.json"
+        kickoff = "Register with --parent ending-captain and follow First wake."
+        handoff.write_text(json.dumps({"captain": {"id": "ending-captain"}, "successors": [],
+                                      "session_name": "phx successor", "kickoff": kickoff}), encoding="utf-8")
+        for file, parent, expected_name, expected_kickoff in (
+            (None, "stale-captain", "phx captain keeper", "--parent stale-captain"),
+            (handoff, None, "phx successor", kickoff),
+        ):
+            with self.subTest(name=expected_name):
+                args = Namespace(cwd=self.worktree, handoff=file, parent=parent, config=home / "shift.json")
+                result = shift_cli._codex_captain_command(config, args, home)
+                retry = shift_cli._codex_captain_command(config, args, home)
+                calls = dict(self.recorded()["calls"])
+                self.assertEqual(calls["thread/name/set"], {"threadId": result["session_id"],
+                                                           "name": expected_name})
+                self.assertEqual(calls["thread/start"]["approvalPolicy"], "on-request")
+                self.assertEqual(calls["turn/start"]["approvalPolicy"], "on-request")
+                first_input = calls["turn/start"]["input"][0]["text"]
+                if file:
+                    self.assertEqual(first_input.split("\n\n", 1)[1], expected_kickoff)
+                else:
+                    self.assertIn(expected_kickoff, first_input)
+                    self.assertIn(f'`python -m phalanx shift --home "{home}"`', first_input)
+                self.assertEqual(calls["turn/start"]["sandboxPolicy"]["writableRoots"], [self.worktree])
+                self.assertTrue(retry["reused"])
+                self.assertEqual(retry["session_id"], result["session_id"])
+        self.assertEqual([m for m, _ in self.recorded()["calls"]].count("turn/start"), 2)
+
+    def test_overlapping_keeper_launches_reuse_one_thread_per_config(self):
+        begin = Barrier(2, timeout=10)
+
+        def launch(config):
+            return codex_threads.open_captain_thread(
+                self.worktree, f"Use {config}", "phx captain keeper", None,
+                config_path=self.root / config, command=self.command, timeout=30)
+
+        def concurrent_launch():
+            begin.wait()
+            return launch("first.json")
+
+        with ThreadPoolExecutor(2) as pool:
+            launches = [pool.submit(concurrent_launch) for _ in range(2)]
+            first, second = [future.result() for future in launches]
+        other = launch("other.json")
+        self.assertEqual(first["session_id"], second["session_id"])
+        self.assertEqual(sorted([first["reused"], second["reused"]]), [False, True])
+        self.assertNotEqual(first["session_id"], other["session_id"])
+        self.assertEqual([m for m, _ in self.recorded()["calls"]].count("turn/start"), 2)
 
     def test_codex_runtime_needs_no_session_workspace(self):
         checkout = str(self.root)

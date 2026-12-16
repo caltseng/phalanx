@@ -131,6 +131,16 @@ def configure_shift_parser(shift):
     codex.add_argument("--captain", required=True)
     codex.add_argument("--launch", type=Path, required=True, help="the saved `shift launch` result JSON")
     codex.add_argument("--timeout", type=float, default=120, help="seconds to wait for the app-server")
+    captain_thread = actions.add_parser("codex-captain", parents=[shared],
+                                        help="open or recover a Codex Captain thread")
+    captain_thread.add_argument("--cwd", type=Path, required=True, help="absolute Captain workspace path")
+    source = captain_thread.add_mutually_exclusive_group(required=True)
+    source.add_argument("--keeper", action="store_true", help="start a Captain from the keeper")
+    source.add_argument("--handoff", type=Path, help="saved `shift handoff` result JSON")
+    captain_thread.add_argument("--parent", help="most recent Captain ID for a keeper launch")
+    rename = actions.add_parser("codex-rename", parents=[shared], help="rename an exact Codex thread")
+    rename.add_argument("--session", required=True)
+    rename.add_argument("--name", required=True)
     writer = actions.choices["writer"]
     writer.add_argument("--session-id", help="the launched native session's ID (confirms the launch)")
     writer.add_argument("--session-url")
@@ -256,18 +266,58 @@ def _writer_command(api, args):
     return api(_writer_route(args), body=body, method="PATCH")
 
 
-def _codex_thread_command(api, config, args):
+def _codex_command(config):
     if config["runtime"] != "codex":
-        raise ShiftError("codex-thread needs a shift config whose runtime is codex")
+        raise ShiftError("This command needs a shift config whose runtime is codex")
+    return config.get("codex_app_server")
+
+
+def _codex_thread_command(api, config, args):
+    command = _codex_command(config)
     launch = json.loads(args.launch.read_text(encoding="utf-8-sig"))
     if not isinstance(launch, dict) or not isinstance(launch.get("writer"), dict):
         raise ShiftError("The launch file must hold one `shift launch` result")
-    command = config.get("codex_app_server")
     thread = codex_threads.open_worker_thread(launch, command=command, timeout=args.timeout)
     route = (f"/v1/items/{_q(launch['item_id'])}/executions/{_q(launch['execution_id'])}/writer")
     confirmed = api(route, method="PATCH", body={
         "captain_id": args.captain, "writer_id": launch["writer"]["id"], "session_id": thread["session_id"]})
     return {"thread": thread, "writer": confirmed.get("writer", confirmed)}
+
+
+def _shift_command(config, config_path, home):
+    option = f'--home "{home}"' if home is not None else f'--config "{Path(config_path).resolve()}"'
+    return config.get("shift_command") or f"python -m phalanx shift {option}"
+
+
+def _codex_captain_command(config, args, home=None):
+    command = _codex_command(config)
+    if args.handoff:
+        if args.parent:
+            raise ShiftError("--parent applies only to a keeper launch")
+        handoff = json.loads(args.handoff.read_text(encoding="utf-8-sig"))
+        if not isinstance(handoff, dict) or not isinstance(handoff.get("captain"), dict):
+            raise ShiftError("The handoff file must hold one `shift handoff` result")
+        if handoff.get("successors") != []:
+            raise ShiftError("Reconcile the registered successors before launching a Captain")
+        parent = handoff["captain"].get("id")
+        if not parent:
+            raise ShiftError("The handoff does not identify a predecessor Captain")
+        kickoff, name = handoff.get("kickoff"), handoff.get("session_name")
+    else:
+        parent, name = args.parent, "phx captain keeper"
+        shift_command = _shift_command(config, args.config, home)
+        start = "phx shift start --session-ref <your native session ID>"
+        if parent:
+            start += f" --parent {parent}"
+        kickoff = (f"In this chat, `phx shift` means `{shift_command}`. "
+                   f"Run `phx shift prompt captain` and follow First wake; register with `{start}`.")
+    return codex_threads.open_captain_thread(args.cwd, kickoff, name, parent,
+                                           config_path=args.config, command=command)
+
+
+def _codex_rename_command(config, args):
+    codex_threads.rename_thread(args.session, args.name, command=_codex_command(config))
+    return {"session_id": args.session, "name": args.name}
 
 
 def run_shift(args):
@@ -283,6 +333,10 @@ def run_shift(args):
     charter = load_charter(config)
     if args.shift_command == "charter":
         result = charter
+    elif args.shift_command == "codex-captain":
+        result = _codex_captain_command(config, args, home)
+    elif args.shift_command == "codex-rename":
+        result = _codex_rename_command(config, args)
     elif args.shift_command == "intake":
         runner_token = os.environ.get("PHALANX_RUNNER_TOKEN")
         owner_token = os.environ.get("PHALANX_OWNER_TOKEN")
@@ -321,7 +375,7 @@ def run_shift(args):
             "action": lambda: api(f"/v1/items/{_q(args.item)}/captain-actions", body={
                 "captain_id": args.captain, "action": args.action, "reason": args.reason}),
             "handoff": lambda: shift.handoff(api, charter, args.captain, args.note,
-                config.get("shift_command") or f"python -m phalanx shift --config {Path(args.config).resolve()}"),
+                _shift_command(config, args.config, home)),
             "retire-reconciler": lambda: api(f"/v1/reconcilers/{_q(args.runner_id)}", method="DELETE"),
             "archive-check": lambda: archive_check(api, config, charter, args.session, args.by,
                 item_id=args.item, worktree=args.worktree, no_worktree=args.no_worktree),
