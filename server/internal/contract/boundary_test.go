@@ -45,6 +45,35 @@ func TestNativeIntegerParameters(t *testing.T) {
 	}
 }
 
+func TestCaptainHeartbeatListIssueOrder(t *testing.T) {
+	focus := make([]any, 101)
+	for i := range focus {
+		focus[i] = "item"
+	}
+	aliases := make([]any, 11)
+	for i := range aliases {
+		aliases[i] = "other"
+	}
+	aliases[0], aliases[10] = " session ", false
+	body := map[string]any{
+		"wake_count": json.Number("0"), "state": "active", "focus": focus,
+		"sessions": []any{map[string]any{"id": "session", "name": "Session", "aliases": aliases}, false},
+		"pickup":   map[string]any{"charter_repositories": "not a list"},
+	}
+	_, issues := ValidateCaptainHeartbeat(body, nil)
+	want := []Issue{
+		{[]any{"body", "charter_revision"}, "Field required"},
+		{[]any{"body", "focus"}, "List should have at most 100 items after validation, not 101"},
+		{[]any{"body", "sessions", 0, "aliases", 0}, "Alias should differ from the session id"},
+		{[]any{"body", "sessions", 0, "aliases", 10}, "Input should be a valid string"},
+		{[]any{"body", "sessions", 1}, "Input should be a valid object"},
+		{[]any{"body", "pickup", "charter_repositories"}, "Input should be a valid list"},
+	}
+	if !reflect.DeepEqual(issues, want) {
+		t.Fatalf("issues = %v, want %v", issues, want)
+	}
+}
+
 func TestStrictIntegerRetainsPrecisionAndMinimumIssues(t *testing.T) {
 	for _, test := range []struct {
 		input   any

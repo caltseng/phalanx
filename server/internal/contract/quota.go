@@ -184,15 +184,14 @@ func ValidateCaptainQuota(value any, keys []string, now time.Time) (QuotaSnapsho
 		result.Reason = &text
 	}
 	if value, exists := body["buckets"]; exists {
-		items, ok := value.([]any)
-		if !ok {
-			v.issue("Input should be a valid list", location(at, "buckets"))
-		} else if len(items) > MaxQuotaBuckets {
-			v.issue("List should have at most "+strconv.Itoa(MaxQuotaBuckets)+" items after validation, not "+strconv.Itoa(len(items)), location(at, "buckets"))
+		where := location(at, "buckets")
+		// Quota rejects oversized lists before validating individual buckets.
+		if items, ok := value.([]any); ok && len(items) > MaxQuotaBuckets {
+			v.tooLong(where, MaxQuotaBuckets, len(items))
 		} else {
-			for index, item := range items {
-				result.Buckets = append(result.Buckets, v.quotaBucket(item, location(location(at, "buckets"), index)))
-			}
+			v.list(value, where, 0, func(entry any, at []any) {
+				result.Buckets = append(result.Buckets, v.quotaBucket(entry, at))
+			})
 		}
 	}
 	v.extras(keys, []string{"provider", "source", "source_version", "observed_at", "status", "reason", "buckets"}, at)
