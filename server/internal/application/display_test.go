@@ -12,6 +12,7 @@ func TestWriterSessionName(t *testing.T) {
 		{"Give newly created Phalanx worker sessions concise human-readable names", "Phalanx worker sessions concise\u2026 [phx]"},
 		{strings.Repeat("\u4fee", 100), strings.Repeat("\u4fee", 33) + "\u2026 [phx]"},
 		{"Fix ghp_example token=example", "Fix [redacted] [redacted] [phx]"},
+		{`token="example"ghp_example`, "[redacted][redacted] [phx]"},
 		{"Fix Bearer example", "Fix [redacted] [phx]"},
 		{"Fix https://user:example@example.test", "Fix [redacted] [phx]"},
 	} {
