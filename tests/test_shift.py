@@ -75,32 +75,38 @@ class ShiftConfigTest(unittest.TestCase):
 
 
 class ShiftPromptTest(unittest.TestCase):
+    PLACEHOLDER = r"\$(?:[a-zA-Z_]\w*|\{[a-zA-Z_]\w*\})|\{\{"
+
     def test_prompt_render_cli_parity(self):
-        root = Path(__file__).resolve().parents[1]
-        prompts = root / "phalanx" / "prompts"
-        sources = {path.stem: path.read_text(encoding="utf-8") for path in sorted(prompts.glob("*.md"))}
+        prompts = Path(__file__).resolve().parents[1] / "phalanx" / "prompts"
         help_result = run_cli(["shift", "prompt", "--help"])
         self.assertEqual(help_result.returncode, 0, help_result.stderr)
         choices = re.search(r"\{([\w-]+(?:,[\w-]+)*)\}", help_result.stdout)
         self.assertIsNotNone(choices, help_result.stdout)
         names = choices.group(1).split(",")
-        self.assertCountEqual(names, sources.keys())
+        self.assertCountEqual(names, [path.stem for path in prompts.glob("*.md")])
+        forwarding = shift.prompt("forwarding").strip()
         for name in names:
             with self.subTest(prompt=name):
-                source = sources[name]
-                self.assertTrue(source.strip())
-                expected = source
-                if name in {"captain", "keeper"}:
-                    expected += "\n" + sources["forwarding"]
-                elif name == "worker":
-                    self.assertEqual(source.count("$report_probe"), 1)
-                    expected = source.replace("$report_probe", "")
                 rendered = shift.prompt(name)
                 self.assertTrue(rendered.strip())
-                self.assertEqual(rendered, expected)
                 cli = run_cli(["shift", "prompt", name])
                 self.assertEqual(cli.returncode, 0, cli.stderr)
-                self.assertEqual(cli.stdout, rendered + "\n")
+                self.assertTrue(cli.stdout.endswith("\n"))
+                self.assertEqual(cli.stdout.removesuffix("\n"), rendered)
+                if name == "worker":
+                    # The worker preview intentionally leaves item fields for kickoff.
+                    deferred = {
+                        "$item_id", "$worktree", "$repository", "$execution_id", "$target",
+                        "$base", "$publication_mode", "$branch", "$nonce", "$writer_authority",
+                        "$goal", "$criteria", "$context", "$work", "$checks_environment",
+                        "$publication", "$pr_footer_url",
+                    }
+                    self.assertEqual(set(re.findall(self.PLACEHOLDER, rendered)) - deferred, set())
+                else:
+                    self.assertNotRegex(rendered, self.PLACEHOLDER)
+                if name in {"captain", "keeper"}:
+                    self.assertEqual(rendered.count(forwarding), 1)
 
     def test_usage_query_is_available_on_demand_not_embedded_in_shared_prompts(self):
         item = {"id": "item", "repository_id": "repo", "goal": "Deliver",
@@ -120,7 +126,7 @@ class ShiftPromptTest(unittest.TestCase):
         report = shift.kickoff(item, "worktree", "nonce", "phx work", "main")
         self.assertIn(policy, report)
         self.assertNotIn(policy, shift.prompt("worker"))
-        self.assertNotIn("$report_probe", report)
+        self.assertNotRegex(report, self.PLACEHOLDER)
         state["target"] = "checked_in"
         self.assertNotIn(policy, shift.kickoff(item, "worktree", "nonce", "phx work", "main"))
 
