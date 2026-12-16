@@ -1160,6 +1160,8 @@ class WriterCaptainTest(WriterBase, unittest.TestCase):
                                   session("other", "copilot-app", app_id.upper())), {"native", "other"})
         self.assertEqual(orphans(session("native", "copilot-app", app_id), session(app_id, "copilot-app")),
                          {"native"})
+        self.assertEqual(orphans(session(app_id.upper(), "copilot-app")), set())
+        self.assertEqual(orphans(session(app_id.upper(), "codex")), {app_id.upper()})
         self.ok(f"/v1/captains/{captain['id']}", RUNNER, {
             "charter_revision": "c1", "wake_count": 1, "state": "active",
             "sessions": [session("native", "copilot-app", "native")]}, 422, method="PUT")
