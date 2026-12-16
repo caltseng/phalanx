@@ -159,7 +159,6 @@ func captainViewWithContext(row storage.Captain, now time.Time, live bool, repor
 	if err != nil {
 		return CaptainView{}, err
 	}
-	runtime := recordedSessionKey(row.SessionRef, textValue(pickup.Runtime)).runtime
 	observed := reports[recordedSessionKey(row.SessionRef, "")]
 	if observed == "" {
 		observed = "unverified"
@@ -188,7 +187,7 @@ func captainViewWithContext(row storage.Captain, now time.Time, live bool, repor
 	}
 	return CaptainView{
 		ID: row.ID, SessionRef: row.SessionRef, CharterRevision: row.CharterRevision, Pickup: json.RawMessage(row.PickupJSON),
-		Runtime: runtime, MachineName: pickup.MachineName,
+		Runtime: pickup.runtime, MachineName: pickup.MachineName,
 		SessionAvailability: observed, SessionLink: sessionTarget(row.SessionRef, "", "", observed, false),
 		ParentID: row.ParentID, State: row.State, WakeCount: row.WakeCount, CompactionCount: row.CompactionCount,
 		Reinforcement: reinforced, Focus: json.RawMessage(row.FocusJSON), Sessions: json.RawMessage(row.SessionsJSON), HandoffNote: row.HandoffNote,

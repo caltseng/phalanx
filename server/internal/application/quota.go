@@ -27,10 +27,11 @@ func (a *App) CaptainQuota(ctx context.Context, id string, snapshot contract.Quo
 		if row.State != "active" {
 			return &Conflict{"Only an active Captain reports provider quota"}
 		}
-		runtime, account, err := captainDispatchScope(row)
+		pickup, err := captainPickup(row)
 		if err != nil {
 			return err
 		}
+		runtime, account := pickup.runtime, pickup.account
 		if runtime == "" {
 			return &Conflict{"Captain has no runtime dispatch scope; set runtime in its shift config and heartbeat"}
 		}
