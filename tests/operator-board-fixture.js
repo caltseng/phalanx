@@ -1059,7 +1059,7 @@
     assert(item("short").closest("li").querySelector(".reason").textContent.endsWith("wanted: merged"), "Ready shortfall visible");
     assert(item("fail").closest("li").querySelector(".reason").textContent === "wanted: merged", "Failed shortfall visible");
     const cancelledRow = item("cancelled").closest("li");
-    assert(!cancelledRow.querySelector(".reason").textContent && cancelledRow.querySelector(".cancel-reason")
+    assert(!cancelledRow.querySelector(".reason").textContent && cancelledRow.querySelector(".line .name > .cancel-reason")
       .textContent === "Owner withdrew the rollout", "Cancellation explains why without a target shortfall");
     assert(cancelledRow.querySelector(".pr").textContent === "why", "Cancellation report has a meaningful label");
     const group = root.querySelector(".cancel-group");
@@ -1072,8 +1072,9 @@
       assert(document.activeElement === item(to), "Keyboard navigation skips collapsed rows in both directions");
     }
     group.querySelector("summary").click();
-    assert(group.open && group.querySelector(".cancel-reason a").getAttribute("href") === "/operator/items/rollout-v2" &&
-      group.querySelector(".cancel-reason a").textContent === "Rollout plan v2", "Disclosure shows linked replacement title");
+    assert(group.open && [...group.querySelectorAll(".line .name > .cancel-reason")]
+      .map(node => node.textContent).join(", ") === "Superseded, Superseded",
+    "Grouped items show the same short inline label");
     group.querySelector("summary").click();
     assert(root.querySelector(".fgroup .captain-ref.captain-ended .t-muted .mark-captain") &&
       root.querySelector(".fgroup .captain-ref.captain-ended").textContent.includes("ended"),

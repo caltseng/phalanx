@@ -302,6 +302,7 @@ body { margin: 0; }
   }
   .closed > .row > .detail { grid-column: 1 / -1; }
   .closed .name > .title:not(:only-child) { min-width: 4.5rem; }
+  .closed .name:has(> .superseded) > .title { min-width: 0; }
   .closed .name > .chip { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 }
 @media (760px < width <= 960px) {
@@ -323,14 +324,16 @@ body { margin: 0; }
 .sec-active .age { text-align: start; }
 .closed .age, .closed .dur { text-align: start; }
 .closed .cancelled .name > .title, .cancel-group > summary, .cancel-reason { color: var(--muted); }
-.cancel-group-row, .cancel-reason { grid-column: 1 / -1; }
+.cancel-group-row { grid-column: 1 / -1; }
 .cancel-group > summary {
-  cursor: pointer; padding: .5rem .6rem; overflow-wrap: anywhere;
+  cursor: pointer; padding: .5rem .6rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .cancel-group > .rows { margin: 0 .6rem .5rem; }
 .cancel-reason {
-  margin: 0 .6rem .45rem 2.95rem; font-size: .9em; overflow-wrap: anywhere;
+  flex: 0 1 auto; min-width: 0; max-width: 40%; font-size: .9em;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+.cancel-reason.superseded { flex: none; max-width: none; }
 .dur .worked-time { color: var(--ink); }
 .sec-recently-closed .worked-time { font-weight: normal; }
 .dur .queue-time { color: var(--muted); }
@@ -506,6 +509,11 @@ body { margin: 0; }
   .tool-button::after { max-width: 11rem; }
   .actions > .new-item::after, .actions > [data-action="search"]::after,
   .actions > [data-action="filters"]::after { right: auto; left: 0; }
+}
+
+@media (width <= 480px) {
+  .closed .cancelled .line > .repo { order: 2; }
+  .closed .cancelled .line > .stage::before { content: "\00b7"; }
 }
 
 /* Sign-in card and report dialog. */

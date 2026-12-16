@@ -91,6 +91,10 @@
   const withBrief = item => ({ ...item, acceptance_criteria: emptyBrief ? [] : criteria,
     context_links: emptyBrief ? [] : context });
   let readingLayout = false;
+  const superseded = { reason: "Superseded before launch by " + id +
+    ", which adopts both Graphiti fixes (hover preview and one scrollbar) in one ChurchTree repin",
+    reason_category: "superseded", superseded_by: [{ item_id: id, title: "Plan v2" }] };
+  const withdrawn = { reason: "Owner withdrew the rollout while the downstream adoption is investigated.\nFollow up after the review." };
   let ageOffset = 0;
   const waitingRow = () => ({ ...row, status: "waiting_for_input", outcome: null, output: null,
     stage: "development", version: 3, wait_reason: approval, resume_trigger: approval });
@@ -171,6 +175,10 @@
         { id: "cap-ended", state: "ended", live: false, stale: false, heartbeat_at: now, compaction_count: 0 }
       ] });
       if (path === "/v1/operator/items/" + id) return fail ? json({}, 404) : snapshot({ item: withBrief(row) });
+      if (readingLayout && path.startsWith("/v1/operator/executions/" + "2".repeat(32) + "/timeline?")) {
+        return snapshot({ item: withBrief({ ...row, id: "2".repeat(32), outcome: "cancelled",
+          status: "cancelled", cancellation: superseded }), events: [], next_cursor: null });
+      }
       if (path.startsWith("/v1/operator/executions/" + execution + "/timeline?")) {
         if (fail) return json({}, 404);
         const cursor = new URL(path, location.origin).searchParams.get("cursor");
@@ -192,8 +200,11 @@
               delivery: { ...row.delivery, merged_at: minutesAgo(minutes + 1) }
             } : {}),
             ...(index === 1 ? { target: "ready_for_check_in", outcome: "cancelled", status: "cancelled",
-              cancellation: { reason: "Replaced by plan v2", reason_category: "superseded",
-                superseded_by: [{ item_id: id, title: "Plan v2" }] } } : {}),
+              title: "Adopt the Graphiti hover-preview drag fix on main-branch.com Church History",
+              repository_id: "churchtree-with-a-long-repository-name",
+              writer: { ...row.writer, captain_id: "captain-long-title" },
+              cancellation: superseded } : {}),
+            ...(index === 3 ? { outcome: "cancelled", status: "cancelled", cancellation: withdrawn } : {}),
             ...(index === 2 ? { target: "ready_for_check_in", outcome: "failed", status: "failed" } : {})
           })) : [row]) : [
           readingLayout ? waitingRow() : { ...row, status: "running", outcome: null, output: null,
@@ -771,19 +782,50 @@
     app = await load("/operator/history");
     await until(() => app.doc.querySelector(".closed [data-item]"));
     const history = app.doc.querySelector(".closed");
-    const titles = [...history.querySelectorAll(".line button.title")];
+    const titles = [...history.querySelectorAll(".row:not(.cancelled) .line button.title")];
     assert(history.querySelector('.reason[title="wanted: ready for check in"]') &&
-      titles.length === 4 && titles.every(button => button.clientWidth >= 85),
-    "Long shortfall leaves every History title visible at 800px");
-    const cancellation = history.querySelector(".cancelled");
-    assert(!cancellation.querySelector(".reason").textContent &&
-      cancellation.querySelector(".cancel-reason a").getAttribute("href") === "/operator/items/" + id,
-    "Scribe projects the cancellation reason and links without a wanted target");
+      titles.length === 2 && titles.every(button => button.clientWidth >= 85),
+    "Long shortfall leaves other History titles visible at 800px");
+    const [replaced, other] = history.querySelectorAll(".cancelled");
+    for (const width of [1280, 800, 761, 481, 390, 320]) {
+      frame.style.width = width + "px";
+      await new Promise(resolve => app.win.requestAnimationFrame(resolve));
+      for (const [cancelledRow, text] of [[replaced, "Superseded"], [other, withdrawn.reason]]) {
+        const reason = cancelledRow.querySelector(".line .name > .cancel-reason");
+        const title = cancelledRow.querySelector(".title").getBoundingClientRect();
+        const bounds = reason?.getBoundingClientRect();
+        const style = reason && app.win.getComputedStyle(reason);
+        assert(reason?.textContent === text && bounds.width > 0 &&
+          bounds.top >= title.top - 1 && bounds.bottom <= title.bottom + 1 &&
+          style.whiteSpace === "nowrap" && style.textOverflow === "ellipsis" &&
+          !cancelledRow.querySelector(".reason").textContent &&
+          cancelledRow.querySelector(".pr").textContent === "why",
+        "Cancellation stays beside the title with its why control at " + width + "px");
+      }
+      const reason = other.querySelector(".cancel-reason");
+      assert(reason.scrollWidth > reason.clientWidth && app.doc.documentElement.scrollWidth <= width,
+        "Long cancellation reasons truncate without widening the board at " + width + "px");
+      const shortLabel = replaced.querySelector(".cancel-reason");
+      assert(shortLabel.scrollWidth === shortLabel.clientWidth &&
+        shortLabel.getBoundingClientRect().right <= replaced.querySelector(".name").getBoundingClientRect().right &&
+        replaced.querySelector(".title").clientWidth > 0 &&
+        replaced.querySelector(".item-captain").clientWidth > 0,
+      "The whole Superseded label stays visible beside a long title at " + width + "px");
+    }
+    frame.style.width = "800px";
+    await new Promise(resolve => app.win.requestAnimationFrame(resolve));
     const combined = history.querySelector(".worked-time")?.closest(".dur");
     assert(combined?.textContent === "Worked 9h 59m (Queued 125h)" &&
       combined.scrollWidth <= combined.clientWidth &&
       combined.getBoundingClientRect().right <= history.getBoundingClientRect().right,
     "Long combined timing is untruncated in History at 800px");
+    replaced.querySelector(".title").click();
+    const replacementLink = '.detail a[href="/operator/items/' + id + '"][data-focus^="replacement:"]';
+    await until(() => app.doc.querySelector(replacementLink));
+    const replacement = app.doc.querySelector(replacementLink);
+    assert(replacement.textContent === "Plan v2" &&
+      [...app.doc.querySelectorAll(".detail .facts dd")].some(node => node.textContent === superseded.reason),
+    "Existing item details show the full stored reason and link to the replacement");
     readingLayout = false;
     frame.style.width = "100%";
 

@@ -134,8 +134,9 @@ with recovery and the owner-approval count visible; approvals stay in Needs you.
 
 Active means running or writer-bound; other open work is queued/waiting.
 Recently closed is newest first with output links and its own pager. Cancelled rows are
-muted and show the recorded reason, a **why** link to the cancellation report, and linked
-replacement titles when available. They do not show a wanted target or timing for an
+muted and show **Superseded** or a single-line reason beside the title, truncated as needed.
+Open the item details for the full recorded reason and linked replacements when available,
+or use **why** to open the cancellation report. Cancelled rows do not show a wanted target or timing for an
 execution that never started. Consecutive supersessions with the same reason share a
 collapsed disclosure within the current page; genuine delivery shortfalls still show
 the wanted target. Historical reasons that explicitly identify replacement items are
