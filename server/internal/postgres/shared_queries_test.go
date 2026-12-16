@@ -115,6 +115,30 @@ func TestSharedQueriesPreserveStorageContract(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
+			if err := store.Write(ctx, func(tx storage.Tx) error {
+				row, err := tx.Execution("item", "execution")
+				if err != nil {
+					return err
+				}
+				pr := "https://github.com/example/repo/pull/1"
+				verdict := `{"pr_url":"https://github.com/example/repo/pull/1","head":"reviewed-head","verdict":"APPROVE"}`
+				if err := tx.AppendReviewEvent(row, "independent_review", verdict, testdb.QueryTime); err != nil {
+					return err
+				}
+				if required, err := tx.IndependentReviewRequired(row.ID); err != nil || !required {
+					t.Fatal("review requirement was not persisted", required, err)
+				}
+				if approved, err := tx.IndependentReviewApproved(row.ID, pr, "reviewed-head", nil); err != nil || !approved {
+					t.Fatal("exact-head approval was not found", approved, err)
+				}
+				cutoff := testdb.QueryTime
+				if approved, err := tx.IndependentReviewApproved(row.ID, pr, "reviewed-head", &cutoff); err != nil || approved {
+					t.Fatal("approval did not strictly precede the merge", approved, err)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
 			var callbackFailure *storage.Failure
 			err := store.Write(ctx, func(tx storage.Tx) error {
 				err := tx.SaveReceipt("scope", "key", "digest", "{}")

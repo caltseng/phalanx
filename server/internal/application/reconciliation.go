@@ -148,6 +148,12 @@ func (a *App) recordObservation(tx storage.Tx, itemID, executionID string, reque
 	if err != nil {
 		return nil, err
 	}
+	if request.PR != nil && request.PR.Merged && request.PR.State == "closed" &&
+		present(request.PR.MergeCommit) && sameText(state.PrimaryPR, &url) {
+		if err := flagUnreviewedMerge(tx, itemID, executionID, url, request.PR, stamp); err != nil {
+			return nil, err
+		}
+	}
 	checked := false
 	if head != "" {
 		checked, err = tx.HasLocalChecks(executionID, head)

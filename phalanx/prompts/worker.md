@@ -16,8 +16,9 @@ replace `work` in `$work` with `shift prompt captain` to read it.
 $writer_authority
 
 This is the Captain's charter projection; apply it under *Merge decision*.
-`unspecified` or `null` adds no review wait and waives nothing. The revision isn't approval; the Captain relays changes
-because status doesn't reload it. Captain deployment, service, trust, credential and privacy permissions don't transfer.
+`unspecified` or `null` adds no review wait and waives nothing. Status shows the recorded requirement,
+not the live charter. The revision isn't approval; the Captain relays changes.
+Captain deployment, service, trust, credential and privacy permissions don't transfer.
 
 ## Goal
 
@@ -99,21 +100,29 @@ The reconciler records actual merges; ended writers stay ended.
 Publish before gates pass; retain this writer. Only `checked_in`/ready authorizes merge without
 routine reapproval. Preserve `ready_for_check_in` (owner merges), report and draft ceilings during outages.
 
-If repo rules, charter or owner/Captain steering require independent review, start an independent
+If `work status` has `independent_final_head_review: true`, or repo rules, charter or
+owner/Captain steering require independent review, start an independent
 separate-context review agent from your runtime: a qualified non-author reviewer. Single-collaborator
-repositories aren't blockers. Record the wait via `$work progress`. Escalate to the Captain only if no
-independent reviewer can be started. Record reviewer type, identity, independence,
-explicit verdict, scope, full exact head SHA and source in results. Reuse only verifiable exact-head,
-in-scope approval without unresolved findings; re-review new heads, superseding stale evidence. Self-review
-and absent GitHub requirements never substitute; add no other review gate. Agent verdicts never satisfy
-GitHub-required or CODEOWNERS reviews; never fabricate GitHub approvals.
+repositories aren't blockers. Declare a newly relayed or discovered requirement with
+`$work pre-merge --require-review --pr <URL> --head <SHA>` as soon as the primary is
+registered. A missing-verdict refusal still records the requirement. Record the wait via
+`$work progress`; escalate to the Captain if an independent reviewer cannot be started.
+Record the actual verdict with `$work review --pr <URL> --head <SHA> --reviewer-type agent --reviewer-id <ID> --independent --verdict <VERDICT> --scope "<scope>" --source "<reference>"`.
+Use `APPROVE`, `CHANGES_REQUIRED` or `INCONCLUSIVE`. Wait for the receipt; chat, self-review and
+absent GitHub requirements never substitute. Re-review new heads and resolve open findings.
+Agent verdicts never satisfy GitHub-required or CODEOWNERS reviews; never fabricate GitHub approvals.
 
 Before merge or auto-merge, refresh `$work status` and GitHub: verify `checked_in`/ready, no stop,
 merge authority, applicable exact-head approval, resolved feedback and dependencies in target.
 Merge only with green CI and GitHub-required reviews (including CODEOWNERS) on that head.
-Use protected auto-merge to wait for GitHub only if rules allow and all other gates pass;
-keep it off for substantive holds or rework. Follow protections, guard the exact head where supported,
-and never bypass as admin. Reconcile uncertain merges first; merge only the verified primary PR.
+Immediately before a writer merge, require a successful `$work pre-merge --pr <URL> --head <SHA>`
+for the fresh GitHub head (add `--auto` when checking whether you can enable auto-merge).
+If independent review applies, disable any armed auto-merge because it can follow a changed head.
+Use a protected direct merge with `gh pr merge <URL> --match-head-commit <SHA>` only when GitHub
+can merge that head immediately. Do not merge if the server cannot confirm the gate.
+Otherwise use protected auto-merge only if rules allow and all other gates pass; keep it off
+for substantive holds or rework. Never bypass protections as admin. Reconcile uncertain
+merges first; merge only the verified primary PR.
 Record verified target merges, not approvals.
 
 ## Bounded optimization and decisions

@@ -214,7 +214,8 @@ For charter-required independent final-head review, `shift launch` accepts
 `--independent-final-head-review --charter-revision <validated SHA-256>`. It refuses a
 missing or changed revision before preparing/registering the writer, and returns
 `writer_authority` with the charter revision, repository and required review constraint
-in both JSON and kickoff. The Captain projects applicable requirements from current
+in both JSON and kickoff. PR writer registration also records the requirement on the
+execution; subsequent launches cannot drop it by omission. The Captain projects applicable requirements from current
 validated authority; the client does not semantically parse free-form historical notes.
 It copies neither full notes nor `allowed_actions`. Omission is `unspecified`, not
 an approval or waiver. See the [writer authority contract](../phalanx/prompts/worker.md#current-writer-review-authority)

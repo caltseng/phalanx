@@ -178,6 +178,19 @@ def configure_work_parser(work):
     actions.add_parser("next", help="open the next stage's attempt, or show the open one")
     capacity = actions.add_parser("capacity", help="acquire Building before rework, or return to delivery")
     capacity.add_argument("phase", choices=("building", "delivering"))
+    review = actions.add_parser("review", help="record an independent verdict on the exact primary PR head")
+    pre_merge = actions.add_parser("pre-merge", help="check the primary PR's exact-head independent review gate")
+    for action in (review, pre_merge):
+        action.add_argument("--pr", required=True, help="registered primary PR URL")
+        action.add_argument("--head", required=True, help="full head SHA verified on GitHub")
+    review.add_argument("--reviewer-type", choices=("agent", "human"), required=True)
+    review.add_argument("--reviewer-id", required=True, help="identity from the independent review source")
+    review.add_argument("--independent", action="store_true", required=True, help="attest that the reviewer did not author the change")
+    review.add_argument("--verdict", choices=("APPROVE", "CHANGES_REQUIRED", "INCONCLUSIVE"), required=True)
+    review.add_argument("--scope", required=True, help="what the reviewer inspected")
+    review.add_argument("--source", required=True, help="reference to the independent verdict")
+    pre_merge.add_argument("--require-review", action="store_true", help="retain the applicable independent review requirement")
+    pre_merge.add_argument("--auto", action="store_true", help="check before enabling protected auto-merge")
     progress = actions.add_parser("progress", help="record progress, with an optional note")
     progress.add_argument("--note")
     usage = actions.add_parser("usage", help="submit optional native cumulative usage; never advances work")
@@ -226,6 +239,15 @@ def run_work(args):
             except ValueError as error:
                 raise ValueError("Cannot read the reviewed commit for the publication handoff") from error
         result = api("/v1/writer/capacity", body=body)
+    elif args.work_command in {"review", "pre-merge"}:
+        current = api("/v1/writer")
+        payload = {"expected_version": current["version"], "pr_url": args.pr, "head": args.head}
+        if args.work_command == "review":
+            payload.update(reviewer_type=args.reviewer_type, reviewer_id=args.reviewer_id,
+                           independent=args.independent, verdict=args.verdict, scope=args.scope, source=args.source)
+        else:
+            payload.update(require_review=args.require_review, auto=args.auto)
+        result = api(f"/v1/writer/{args.work_command}", body=payload)
     elif args.work_command == "progress":
         result = api("/v1/writer/progress", body={"note": args.note})
     elif args.work_command == "usage":

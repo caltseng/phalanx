@@ -49,9 +49,10 @@ publication transition and does not change the report output or delivery ceiling
 ### Publication and delivery targets
 
 Writers merge or enable auto-merge **only** for the current `checked_in` target after the
-[merge decision gates](docs/writer-operations.md#merge-decision-before-auto-merge) pass; this is
-a writer instruction, not an engine gate. A `ready_for_check_in` item is never merged by its
-writer. Steering between PR targets is allowed while open, including delivery. New work on a
+[merge decision gates](docs/writer-operations.md#merge-decision-before-auto-merge) pass.
+The writer pre-merge check refuses a required independent review without an `APPROVE` verdict
+for the registered primary PR's exact final head. A `ready_for_check_in` item is never merged
+by its writer. Steering between PR targets is allowed while open, including delivery. New work on a
 completed item requires a rerun.
 
 An open primary PR on the correct base, ready for review, at a head whose required checks
@@ -70,7 +71,9 @@ at the self-reviewed candidate and target base. It records `draft_published`, wi
 A verified merge into the target by **anyone**, via merge, squash or rebase, completes either
 PR target. A merge commit must contain the final head as its second parent; a single-parent
 squash/rebase commit must be reachable on the base with the PR's verified final head. No
-Phalanx merge intent is required on the direct path; other merge/close outcomes follow the
+Phalanx merge intent is required to record a real merge. For a required independent review,
+reconciliation flags a merge without verifiable prior exact-head approval without discarding
+the merge receipt or inferring who authorized it. Other merge/close outcomes follow the
 [observation contract](docs/direct-sessions.md#github-reconciliation). An owner merge after
 ready-only completion releases checked-in dependents when observed. Older observations cannot
 overwrite newer facts except a merge.

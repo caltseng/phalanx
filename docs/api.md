@@ -18,7 +18,7 @@ themselves. A route test fails if any other route is missing from the spec.
 | --- | --- | --- |
 | Owner | Owner bearer token, or a [Google browser session](#scribe-google-sign-in) | Intake, steering, replies, cancellation, settings and Captain removal |
 | Runner | Trusted runner token | Captain registration/heartbeat, writer registration, reconciler observations, flags and session-archive records |
-| Writer | Scoped writer token from the item's Git directory | Its own binding, attempts, progress, capacity and results only |
+| Writer | Scoped writer token from the item's Git directory | Its own binding, attempts, progress, capacity, review and results only |
 | Viewer | Google session for an email in `PHALANX_GOOGLE_VIEWER_EMAILS` | Board reads only; other routes return 403 `Read-only viewer access` |
 | Intake | Google access token ([ChatGPT dispatch](chatgpt-dispatch.md)) | Repositories, item create/read, owner inbox and replies only |
 
@@ -150,6 +150,21 @@ The writer binding (`GET /v1/writer`) returns the item's current `context_links`
 expose `pickup`, `wait_reason` and `next_action`. Captain pickup ranks eligible items by
 `priority`, then execution age. [Observed usage](usage.md) is display-only and never
 affects state or capacity.
+
+For PR work, writer registration accepts `independent_review_charter_revision` (the
+validated charter's full digest) to require independent final-head review for the
+execution. `GET /v1/writer` exposes the recorded `independent_final_head_review` requirement.
+Writer-only `POST /v1/writer/review` takes `expected_version`, `pr_url`, the full `head` SHA,
+`reviewer_type` (`agent` or `human`), `reviewer_id`, `independent: true`, `verdict`
+(`APPROVE`, `CHANGES_REQUIRED` or `INCONCLUSIVE`), `scope` and `source`. It records the
+timestamped attestation, not a GitHub review. Recording a verdict also establishes the
+requirement. An uncertain reply can be inspected on the execution timeline before retry.
+
+`POST /v1/writer/pre-merge` takes `expected_version`, `pr_url`, `head`, and optional
+`require_review` and `auto` booleans. A valid declaration with `require_review: true`
+is durable even when the gate refuses the merge. For a required review, only the latest
+independent `APPROVE` for the given primary PR and exact head passes; auto-merge is
+refused. GitHub protections and exact-head matching still apply at the GitHub write.
 
 ## Captains
 

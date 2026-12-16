@@ -69,6 +69,8 @@ POST /v1/writer/attempt
 GET /v1/writer
 POST /v1/writer/progress
 POST /v1/writer/capacity
+POST /v1/writer/review
+POST /v1/writer/pre-merge
 POST /v1/writer/usage
 POST /v1/items/{itemID}/executions/{executionID}/result
 POST /v1/items/{itemID}/executions/{executionID}/stop-confirmed`, "writer", "Writer token required"},

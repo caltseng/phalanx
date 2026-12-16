@@ -31,6 +31,47 @@ func (tx *Tx) RecordHistory(id string, version int64, attemptID *string, event, 
 	return err
 }
 
+// Review evidence advances the audit version, not the stage, attempt or scheduling state.
+func (tx *Tx) AppendReviewEvent(row storage.Execution, event, details, now string) error {
+	result, err := tx.conn.ExecContext(tx.ctx, "UPDATE executions SET version=version+1,updated_at=? WHERE id=? AND version=?",
+		now, row.ID, row.Version)
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return err
+	} else if n != 1 {
+		return errors.New("Review event lost its execution version fence")
+	}
+	return tx.RecordHistory(row.ID, row.Version+1, nil, event, details, string(row.State), now)
+}
+
+func (tx *Tx) IndependentReviewRequired(executionID string) (bool, error) {
+	var required bool
+	err := tx.conn.QueryRowContext(tx.ctx, `SELECT EXISTS (SELECT 1 FROM transition_history WHERE execution_id=?
+		AND event IN (`+tx.text("independent_review_required")+`,`+tx.text("independent_review")+`))`, executionID).Scan(&required)
+	return required, err
+}
+
+func (tx *Tx) IndependentReviewApproved(executionID, prURL, head string, before *string) (bool, error) {
+	field := func(name string) string {
+		return tx.sql("json_extract(details_json,'$."+name+"')", "json_bytes(details_json,'"+name+"')")
+	}
+	query := `SELECT ` + field("verdict") + ` FROM transition_history WHERE execution_id=?
+		AND event=` + tx.text("independent_review") + ` AND ` + field("pr_url") + `=? AND ` + field("head") + `=?`
+	params := []any{executionID, prURL, head}
+	if before != nil {
+		query += " AND created_at<?"
+		params = append(params, *before)
+	}
+	var verdict string
+	err := tx.conn.QueryRowContext(tx.ctx, query+" ORDER BY version DESC LIMIT 1", params...).Scan(&verdict)
+	if err == storage.ErrNotFound {
+		return false, nil
+	}
+	return verdict == "APPROVE", err
+}
+
 func (tx *Tx) HistoryDetails(id string, version int64) (string, error) {
 	var result string
 	err := tx.conn.QueryRowContext(tx.ctx,

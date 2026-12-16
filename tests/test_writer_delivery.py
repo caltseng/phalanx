@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from phalanx import work_cli
+from phalanx.api_client import APIError
 from phalanx.transitions import item_branch
 
 from fixtures import OWNER, RUNNER, connect
@@ -18,6 +19,83 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
         with patch.object(work_cli, "credential", return_value=(self.url, token)), patch("builtins.print") as output:
             work_cli.run_work(parser.parse_args(arguments))
         return json.loads(output.call_args.args[0])
+
+    def checked_in_delivery(self, *, required):
+        item, execution = self.pr_item("checked_in")
+        binding, token, _ = self.register(item, execution, **(
+            {"independent_review_charter_revision": "e" * 64} if required else {}))
+        binding = self.submit(token, binding, candidate=HEAD)
+        binding = self.submit(token, binding, reviewed_candidate=HEAD)
+        return self.submit(token, binding, pr_url=PR_URL), token
+
+    def record_review(self, token, head=HEAD, verdict="APPROVE"):
+        return self.work(token, "review", "--pr", PR_URL, "--head", head, "--reviewer-type", "agent",
+                         "--reviewer-id", "independent-agent-run-1", "--independent", "--verdict", verdict,
+                         "--scope", "Final diff against main", "--source", "Review result 1")
+
+    def test_pre_merge_requires_current_recorded_independent_approval(self):
+        binding, token = self.checked_in_delivery(required=True)
+        self.assertTrue(binding["independent_final_head_review"])
+        command = ("pre-merge", "--pr", PR_URL, "--head")
+        with self.assertRaisesRegex(APIError, "No recorded independent APPROVE"):
+            self.work(token, *command, HEAD)
+        self.ok("/v1/writer/review", token, {
+            "expected_version": binding["version"], "pr_url": PR_URL, "head": HEAD,
+            "reviewer_type": "agent", "reviewer_id": binding["writer"]["id"], "independent": True,
+            "verdict": "APPROVE", "scope": "Final diff", "source": "writer's own transcript",
+        }, 409)
+        self.record_review(token)
+        self.assertTrue(self.work(token, *command, HEAD)["passed"])
+        with self.assertRaisesRegex(APIError, "not auto-merge"):
+            self.work(token, *command, HEAD, "--auto")
+        self.record_review(token, verdict="CHANGES_REQUIRED")
+        with self.assertRaisesRegex(APIError, "No recorded independent APPROVE"):
+            self.work(token, *command, HEAD)
+        self.record_review(token)
+
+        self.capacity(token, "building")
+        self.capacity(token, "delivering", OTHER)
+        with self.assertRaisesRegex(APIError, "publication handoff"):
+            self.work(token, *command, HEAD)
+        with self.assertRaisesRegex(APIError, "No recorded independent APPROVE"):
+            self.work(token, *command, OTHER)
+        self.record_review(token, OTHER)
+        self.assertTrue(self.work(token, *command, OTHER)["passed"])
+
+    def test_pre_merge_can_declare_a_requirement_without_captain_projection(self):
+        binding, token = self.checked_in_delivery(required=False)
+        self.assertFalse(binding["independent_final_head_review"])
+        command = ("pre-merge", "--pr", PR_URL, "--head", HEAD)
+        self.assertTrue(self.work(token, *command, "--auto")["passed"])
+        with self.assertRaisesRegex(APIError, "No recorded independent APPROVE"):
+            self.work(token, *command, "--require-review")
+        self.assertTrue(self.ok("/v1/writer", token)["independent_final_head_review"])
+        with self.assertRaisesRegex(APIError, "No recorded independent APPROVE"):
+            self.work(token, *command)
+
+    def test_reconciler_flags_missing_stale_and_late_verdicts_without_losing_merge(self):
+        for case in ("missing", "stale", "late", "approved"):
+            with self.subTest(case=case):
+                binding, token = self.checked_in_delivery(required=True)
+                before_review = datetime.now(UTC) - timedelta(seconds=1)
+                if case != "missing":
+                    self.record_review(token)
+                head = OTHER if case == "stale" else HEAD
+                merged_at = before_review if case == "late" else datetime.now(UTC)
+                observed = self.observe(binding, state="closed", merged=True, head_sha=head,
+                                        merge_commit=MERGE, merged_at=merged_at.isoformat())
+                self.assertEqual(observed["state"]["final_output"]["merge_commit"], MERGE)
+                flags = [flag for flag in self.ok("/v1/flags", RUNNER)["flags"]
+                         if flag["execution_id"] == binding["id"] and
+                         flag["kind"] == "independent_review_gate_violation"]
+                self.assertEqual(len(flags), 0 if case == "approved" else 1)
+                if flags:
+                    self.assertIn(head, flags[0]["reason"])
+                if case != "missing":
+                    events = self.ok(f"/v1/items/{binding['item_id']}/executions/{binding['id']}/timeline", OWNER)
+                    verdict = next(event["details"] for event in events if event["event"] == "independent_review")
+                    self.assertEqual((verdict["head"], verdict["reviewer_id"], verdict["independent"], verdict["verdict"]),
+                                     (HEAD, "independent-agent-run-1", True, "APPROVE"))
 
     def test_external_release_hold_survives_github_observation_and_is_visible(self):
         publication, token = self.publish("ready_for_check_in")

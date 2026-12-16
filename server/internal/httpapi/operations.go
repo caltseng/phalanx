@@ -334,6 +334,16 @@ var serveWriterCapacity = withBody(contract.ValidateWriterCapacity,
 		return h.App.WriterCapacity(q.ctx, q.writerID, request)
 	})
 
+var serveWriterReview = withBody(contract.ValidateWriterReview,
+	func(h *Handler, q *requestState, request contract.WriterReview) (any, error) {
+		return h.App.WriterReview(q.ctx, q.writerID, request)
+	})
+
+var serveWriterPreMerge = withBody(contract.ValidateWriterPreMerge,
+	func(h *Handler, q *requestState, request contract.WriterPreMerge) (any, error) {
+		return h.App.WriterPreMerge(q.ctx, q.writerID, request)
+	})
+
 var serveWriterRegister = withBody(contract.ValidateWriterRegistration,
 	func(h *Handler, q *requestState, request contract.WriterRegistration) (any, error) {
 		q.captainActor = request.CaptainID

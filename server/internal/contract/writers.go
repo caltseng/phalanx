@@ -13,13 +13,14 @@ const URLPattern = `^[a-z][a-z0-9+.-]{0,31}://\S{1,2000}$`
 const SHAPattern = `^[0-9a-f]{40}$`
 
 type WriterRegistration struct {
-	ExpectedVersion json.Number `json:"expected_version"`
-	CaptainID       string      `json:"captain_id"`
-	Runtime         string      `json:"runtime"`
-	Nonce           string      `json:"nonce"`
-	TokenDigest     string      `json:"token_digest"`
-	Replaces        *string     `json:"replaces"`
-	ReplacedStopped bool        `json:"replaced_stopped"`
+	ExpectedVersion       json.Number `json:"expected_version"`
+	CaptainID             string      `json:"captain_id"`
+	Runtime               string      `json:"runtime"`
+	Nonce                 string      `json:"nonce"`
+	TokenDigest           string      `json:"token_digest"`
+	Replaces              *string     `json:"replaces"`
+	ReplacedStopped       bool        `json:"replaced_stopped"`
+	ReviewCharterRevision *string     `json:"independent_review_charter_revision,omitempty"`
 }
 
 type WriterUpdate struct {
@@ -47,6 +48,89 @@ type WriterCapacity struct {
 	Phase            string      `json:"phase"`
 	ExpectedRevision json.Number `json:"expected_revision"`
 	HandoffHead      *string     `json:"handoff_head"`
+}
+
+type ReviewHead struct {
+	ExpectedVersion json.Number `json:"expected_version"`
+	PRURL           string      `json:"pr_url"`
+	Head            string      `json:"head"`
+}
+
+type WriterReview struct {
+	ReviewHead
+	ReviewerType string `json:"reviewer_type"`
+	ReviewerID   string `json:"reviewer_id"`
+	Independent  bool   `json:"independent"`
+	Verdict      string `json:"verdict"`
+	Scope        string `json:"scope"`
+	Source       string `json:"source"`
+}
+
+type WriterPreMerge struct {
+	ReviewHead
+	RequireReview bool `json:"require_review"`
+	Auto          bool `json:"auto"`
+}
+
+func (v *validator) reviewHead(body map[string]any, at []any) ReviewHead {
+	var result ReviewHead
+	if x, ok := v.required(body, "expected_version", at); ok {
+		result.ExpectedVersion = v.strictInteger(x, location(at, "expected_version"), 1)
+	}
+	if x, ok := v.required(body, "pr_url", at); ok {
+		result.PRURL = v.text(x, location(at, "pr_url"), false, 0, 0, pullURL)
+	}
+	if x, ok := v.required(body, "head", at); ok {
+		result.Head = v.text(x, location(at, "head"), false, 0, 0, sha)
+	}
+	return result
+}
+
+func ValidateWriterReview(value any, keys []string) (WriterReview, []Issue) {
+	body, ok := object(value)
+	at := []any{"body"}
+	if !ok {
+		return WriterReview{}, modelIssue(at)
+	}
+	v := validator{}
+	result := WriterReview{ReviewHead: v.reviewHead(body, at)}
+	if x, ok := v.required(body, "reviewer_type", at); ok {
+		result.ReviewerType = v.choice(x, location(at, "reviewer_type"), []string{"agent", "human"})
+	}
+	if x, ok := v.required(body, "independent", at); ok {
+		result.Independent = v.boolean(x, location(at, "independent"), true)
+	}
+	if x, ok := v.required(body, "verdict", at); ok {
+		result.Verdict = v.choice(x, location(at, "verdict"), []string{"APPROVE", "CHANGES_REQUIRED", "INCONCLUSIVE"})
+	}
+	for _, field := range []struct {
+		name string
+		dest *string
+	}{{"reviewer_id", &result.ReviewerID}, {"scope", &result.Scope}, {"source", &result.Source}} {
+		if x, ok := v.required(body, field.name, at); ok {
+			*field.dest = v.text(x, location(at, field.name), true, 1, 2000, nil)
+		}
+	}
+	v.extras(keys, []string{"expected_version", "pr_url", "head", "reviewer_type", "reviewer_id", "independent", "verdict", "scope", "source"}, at)
+	return result, v.issues
+}
+
+func ValidateWriterPreMerge(value any, keys []string) (WriterPreMerge, []Issue) {
+	body, ok := object(value)
+	at := []any{"body"}
+	if !ok {
+		return WriterPreMerge{}, modelIssue(at)
+	}
+	v := validator{}
+	result := WriterPreMerge{ReviewHead: v.reviewHead(body, at)}
+	if x, ok := body["require_review"]; ok {
+		result.RequireReview = v.boolean(x, location(at, "require_review"), true)
+	}
+	if x, ok := body["auto"]; ok {
+		result.Auto = v.boolean(x, location(at, "auto"), true)
+	}
+	v.extras(keys, []string{"expected_version", "pr_url", "head", "require_review", "auto"}, at)
+	return result, v.issues
 }
 
 func (v *validator) boolean(value any, loc []any, strict bool) bool {
@@ -119,7 +203,8 @@ func ValidateWriterRegistration(value any, keys []string) (WriterRegistration, [
 	if x, ok := body["replaced_stopped"]; ok {
 		result.ReplacedStopped = v.boolean(x, location(prefix, "replaced_stopped"), false)
 	}
-	v.extras(keys, []string{"expected_version", "captain_id", "runtime", "nonce", "token_digest", "replaces", "replaced_stopped"}, prefix)
+	result.ReviewCharterRevision = v.optionalPattern(body, "independent_review_charter_revision", prefix, revision)
+	v.extras(keys, []string{"expected_version", "captain_id", "runtime", "nonce", "token_digest", "replaces", "replaced_stopped", "independent_review_charter_revision"}, prefix)
 	return result, v.issues
 }
 

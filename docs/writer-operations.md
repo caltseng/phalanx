@@ -104,8 +104,18 @@ the GitHub observation interface; trusted reconciler checks use
 ### Merge decision before auto-merge
 
 Follow [Merge decision](../phalanx/prompts/worker.md#merge-decision-publication-and-delivery).
-Missing or stale independent approval is a writer pre-merge obligation, not a server
-delivery predicate, and a recorded merge receipt is not review approval.
+The Captain's launch projection persists the requirement on the execution. A writer can
+also declare an applicable requirement with `work pre-merge --require-review`; omitting the
+flag later or replacing the writer does not remove it. `work review` records a timestamped
+verdict scoped to the primary PR and exact head. `work pre-merge` refuses when the latest
+verdict for that head is absent or not `APPROVE`. It is not a GitHub approval and does not
+replace the writer's checks of CI, branch protection, feedback or dependencies.
+
+The reconciler records verified merges, including merges made or directed by the owner.
+It raises `independent_review_gate_violation` for the Captain if required approval cannot
+be verified before GitHub's merge timestamp. This flags missing evidence, not the actor;
+later review cannot retroactively satisfy the gate. The pre-merge command does not control
+external GitHub clients, so the writer must also pin the reviewed head in the merge request.
 
 ## Bounded performance work
 
