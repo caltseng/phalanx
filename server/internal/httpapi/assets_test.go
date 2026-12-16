@@ -25,6 +25,8 @@ func TestScribeAssetsServeRepositoryBytesAndSafeBoundaries(t *testing.T) {
 			path := "/operator/assets/" + name
 			if name == "operator-board.html" {
 				path = "/operator/"
+			} else if name == "operator-board.js" {
+				path += "?split=1"
 			}
 			r := httptest.NewRequest("GET", path, nil)
 			w := httptest.NewRecorder()
