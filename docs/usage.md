@@ -22,9 +22,10 @@ provider's credit estimate. It records unavailable if the provider omits thread 
 metadata cannot prove the last activity fits within writer ownership. Retry at an ordinary
 observation or use a verified bounded snapshot.
 
-**GitHub Copilot app.** The writer prompt includes the
-[local token query](../phalanx/prompts/copilot-usage-query.md) and `phx work usage --copilot-app-session ROW.json`
-at publication or delivery. Writers' snapshots are provisional. When convenient, the Captain
+**GitHub Copilot app.** At publication or delivery, load the
+[local token query](../phalanx/prompts/copilot-usage-query.md) with `phx shift prompt copilot-usage-query`
+and submit its row with `phx work usage --copilot-app-session ROW.json`.
+Writers' snapshots are provisional. When convenient, the Captain
 uses `phx shift prompt cleanup` to query through `ended_at` and submit the final snapshot.
 Captain wake and status surface up to 100 outstanding `usage_backfill` entries per Captain,
 including already archived writers. Use the returned `ended_at` and original `usage_series`

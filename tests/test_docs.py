@@ -13,7 +13,7 @@ class DocsTest(unittest.TestCase):
                 self.assertNotIn("python -m phalanx", source)
 
         words = {name: len(source.split()) for name, source in sources.items()}
-        self.assertLessEqual(words["worker"], 1650)
+        self.assertGreaterEqual(1650 - words["worker"], 200)
         self.assertLessEqual(words["hygiene"], 200)
         self.assertLessEqual(sum(words[name] for name in ("captain", "forwarding", "keeper", "wake")), 3170)
         self.assertEqual(sum(source.count("## PR title convention") for source in sources.values()), 1)
