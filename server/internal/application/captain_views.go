@@ -5,14 +5,16 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/caltseng/phalanx/server/internal/contract"
 	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 type ReinforcementView struct {
-	IntervalMinutes      int64 `json:"interval_minutes"`
-	Interval             int64 `json:"interval"`
-	AcknowledgedInterval int64 `json:"acknowledged_interval"`
-	Due                  bool  `json:"due"`
+	IntervalMinutes      int64   `json:"interval_minutes"`
+	IntervalSeconds      float64 `json:"interval_seconds"`
+	Interval             int64   `json:"interval"`
+	AcknowledgedInterval int64   `json:"acknowledged_interval"`
+	Due                  bool    `json:"due"`
 }
 
 func reinforcement(row storage.Captain, now time.Time) (ReinforcementView, error) {
@@ -21,7 +23,8 @@ func reinforcement(row storage.Captain, now time.Time) (ReinforcementView, error
 		return ReinforcementView{}, err
 	}
 	interval := max(int64(0), (now.UnixMicro()-created.UnixMicro())/int64(captainReinforcementInterval/time.Microsecond))
-	return ReinforcementView{IntervalMinutes: int64(captainReinforcementInterval / time.Minute), Interval: interval,
+	return ReinforcementView{IntervalMinutes: int64(captainReinforcementInterval / time.Minute),
+		IntervalSeconds: captainReinforcementInterval.Seconds(), Interval: interval,
 		AcknowledgedInterval: row.ReinforcedInterval, Due: row.State == "active" && interval > row.ReinforcedInterval}, nil
 }
 
@@ -146,6 +149,7 @@ type CaptainView struct {
 	WakeAt              string            `json:"wake_at,omitempty"`
 	EndingAt            *string           `json:"ending_at"`
 	NextWakeSeconds     *int64            `json:"next_wake_seconds"`
+	MaxWakeSeconds      int64             `json:"max_wake_seconds"`
 	StaleAt             string            `json:"stale_at"`
 	Live                bool              `json:"live"`
 	Stale               bool              `json:"stale"`
@@ -192,7 +196,7 @@ func captainViewWithContext(row storage.Captain, now time.Time, live bool, repor
 		ParentID: row.ParentID, State: row.State, WakeCount: row.WakeCount, CompactionCount: row.CompactionCount,
 		Reinforcement: reinforced, Focus: json.RawMessage(row.FocusJSON), Sessions: json.RawMessage(row.SessionsJSON), HandoffNote: row.HandoffNote,
 		CreatedAt: row.CreatedAt, HeartbeatAt: row.HeartbeatAt, EndingAt: row.EndingAt,
-		WakeAt: wakeAt, NextWakeSeconds: schedule, StaleAt: timestamp(gone),
+		WakeAt: wakeAt, NextWakeSeconds: schedule, MaxWakeSeconds: contract.MaxCaptainWakeSeconds, StaleAt: timestamp(gone),
 		Live: live, Stale: row.State != "ended" && !live, CaptainDetails: details,
 		SuccessorName: "phx captain " + short,
 	}, nil

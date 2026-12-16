@@ -169,8 +169,10 @@ Heartbeats report the short hostname as `pickup.machine_name`.
 
 ### Captain workflow reinforcement
 
-Reinforcement intervals are 90 minutes from registration, measured in server UTC. A wake
-returns the canonical workflow when an interval is due. Acknowledgement
+Captain responses expose `reinforcement.interval_seconds` (from registration) and
+`max_wake_seconds`. Older servers use `reinforcement.interval_minutes`; clients cap
+backoff at their last local step when the server omits its cap.
+A wake returns the canonical workflow when an interval is due. Acknowledgement
 (`PUT /v1/captains/{id}/reinforcement`) only moves forward: it refuses future intervals
 (409), and late or duplicate acknowledgements cannot undo progress. Heartbeats never
 acknowledge reminders, and missed intervals coalesce on the next wake.
