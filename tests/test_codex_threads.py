@@ -1,8 +1,10 @@
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from threading import Barrier
 import unittest
 from unittest.mock import patch
 
@@ -38,9 +40,6 @@ for line in sys.stdin:
         thread = next(t for t in state["threads"] if t["id"] == params["threadId"])
         thread["turns"].append({"items": [{"type": "userMessage", "content": params["input"]}]}); save()
         result = {"turn": {"id": "turn-1", "status": "inProgress"}}
-    elif method == "thread/archive" and params["threadId"] == "missing":
-        print(json.dumps({"id": message["id"], "error": {"message": "thread not found"}}), flush=True)
-        continue
     print(json.dumps({"id": message["id"], "result": result}), flush=True)
 """
 
@@ -130,8 +129,10 @@ class CodexThreadTest(unittest.TestCase):
             (handoff, None, "phx successor", kickoff),
         ):
             with self.subTest(name=expected_name):
-                args = Namespace(cwd=self.worktree, handoff=file, parent=parent)
-                result = shift_cli._codex_captain_command(config, args)
+                args = Namespace(cwd=self.worktree, handoff=file, parent=parent, config=self.root / "shift.json")
+                with patch.object(codex_threads.tempfile, "gettempdir", return_value=str(self.root)):
+                    result = shift_cli._codex_captain_command(config, args)
+                    retry = shift_cli._codex_captain_command(config, args)
                 calls = dict(self.recorded()["calls"])
                 self.assertEqual(calls["thread/name/set"], {"threadId": result["session_id"],
                                                            "name": expected_name})
@@ -141,31 +142,31 @@ class CodexThreadTest(unittest.TestCase):
                 else:
                     self.assertIn(expected_kickoff, first_input)
                 self.assertEqual(calls["turn/start"]["sandboxPolicy"]["writableRoots"], [self.worktree])
-                retry = shift_cli._codex_captain_command(config, args)
                 self.assertTrue(retry["reused"])
                 self.assertEqual(retry["session_id"], result["session_id"])
         self.assertEqual([m for m, _ in self.recorded()["calls"]].count("turn/start"), 2)
 
-    def test_archive_cli_checks_preservation_and_only_records_confirmed_archive(self):
-        from argparse import Namespace
-        config = {"runtime": "codex", "codex_app_server": self.command}
-        args = Namespace(session="writer-thread", by="creator", item="item-1", worktree=None, no_worktree=False)
+    def test_overlapping_keeper_launches_reuse_one_thread_per_config(self):
+        begin = Barrier(2, timeout=10)
 
-        def api(route, *, method, body):
-            self.assertEqual((route, method), ("/v1/session-archives", "PUT"))
-            return body
+        def launch(config):
+            return codex_threads.open_captain_thread(
+                self.worktree, f"Use {config}", "phx captain keeper", None,
+                config_path=self.root / config, command=self.command, timeout=30)
 
-        with patch.object(shift_cli, "archive_check", return_value={"can_archive": False}) as check:
-            self.assertFalse(shift_cli._codex_archive_command(api, config, {}, args)["can_archive"])
-            self.assertEqual(self.recorded()["calls"], [])
-            check.return_value = {"can_archive": True}
-            receipt = shift_cli._codex_archive_command(api, config, {}, args)
-            self.assertIn(["thread/archive", {"threadId": args.session}], self.recorded()["calls"])
-            self.assertEqual((receipt["outcome"], receipt["reported_by"]), ("archived", "creator"))
-            args.session = "missing"
-            refused = shift_cli._codex_archive_command(api, config, {}, args)
-            self.assertEqual(refused["outcome"], "refused")
-            self.assertIn("thread not found", refused["reason"])
+        def concurrent_launch():
+            begin.wait()
+            return launch("first.json")
+
+        with patch.object(codex_threads.tempfile, "gettempdir", return_value=str(self.root)):
+            with ThreadPoolExecutor(2) as pool:
+                launches = [pool.submit(concurrent_launch) for _ in range(2)]
+                first, second = [future.result() for future in launches]
+            other = launch("other.json")
+        self.assertEqual(first["session_id"], second["session_id"])
+        self.assertEqual(sorted([first["reused"], second["reused"]]), [False, True])
+        self.assertNotEqual(first["session_id"], other["session_id"])
+        self.assertEqual([m for m, _ in self.recorded()["calls"]].count("turn/start"), 2)
 
     def test_codex_runtime_needs_no_session_workspace(self):
         checkout = str(self.root)

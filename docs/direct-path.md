@@ -327,7 +327,7 @@ and never claim an effect the runtime did not confirm.
 | Keeper starts a Captain with its own wake | `create_session` with a 5-minute `schedule` | [`shift codex-captain --keeper`](codex-launch.md#captain-threads) launches and names the thread with the keeper kickoff; configure its thread automation separately |
 | Ending Captain starts its successor | `create_session` with `shift handoff`'s `session_name` and `kickoff` | [`shift codex-captain --handoff`](codex-launch.md#captain-threads) uses the handoff's name and kickoff after reconciling registered and native successors; configure its thread automation separately |
 | Rename a session | `rename_session` | `shift codex-rename` calls `thread/name/set` for the supplied native thread ID |
-| Creator archive | `archive_session` by the creating session | `shift codex-archive` runs the preservation check, calls `thread/archive` and records its outcome; it does not remove a worktree |
+| Creator archive | `archive_session` by the creating session | **Refused:** the [verified Codex archive contract](codex-launch.md#archive-capability) cannot enforce creator-only cleanup. After preservation checks, record the refusal and notify the owner once |
 | Repository trust gate | Folder-project trust prompt; trusting the `worktrees` project once covers every item | No project trust root; the owner answers any native Codex trust or approval prompt |
 | Open the operator dashboard | Browser canvas | In-app browser or preview if available; otherwise give the owner the link |
 

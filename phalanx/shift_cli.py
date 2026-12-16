@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 from . import codex_threads, quota as quota_source, shift
-from .api_client import APIClient, APIError, quote_segment as _q
+from .api_client import APIClient, quote_segment as _q
 from .api_client import repository_remotes
 from .charter import ShiftError, delegated_intake, load_charter, load_config
 from .json_utils import print_json
@@ -92,17 +92,14 @@ def configure_shift_parser(shift):
     retire = actions.add_parser("retire-reconciler", parents=[shared],
                                 help="forget a decommissioned reconciler's heartbeat")
     retire.add_argument("runner_id")
-    for action, help_text in (
-        ("archive-check", "check local work before using runtime session tools to archive"),
-        ("codex-archive", "check preservation, archive a Codex thread, and record its result"),
-    ):
-        check = actions.add_parser(action, parents=[shared], help=help_text)
-        check.add_argument("--session", required=True)
-        check.add_argument("--by", required=True, help="reporting native session ID")
-        location = check.add_mutually_exclusive_group(required=True)
-        location.add_argument("--item")
-        location.add_argument("--worktree", type=Path)
-        location.add_argument("--no-worktree", action="store_true")
+    check = actions.add_parser("archive-check", parents=[shared],
+                               help="check local work before using runtime session tools to archive")
+    check.add_argument("--session", required=True)
+    check.add_argument("--by", required=True, help="reporting native session ID")
+    location = check.add_mutually_exclusive_group(required=True)
+    location.add_argument("--item")
+    location.add_argument("--worktree", type=Path)
+    location.add_argument("--no-worktree", action="store_true")
     actions.add_parser("worktree-inventory", parents=[shared],
                        help="report direct worktree storage and lifecycle evidence without removing anything")
     archived = actions.add_parser("archive-result", parents=[shared],
@@ -309,26 +306,8 @@ def _codex_captain_command(config, args):
             start += f" --parent {parent}"
         kickoff = (f"In this chat, `phx shift` means `{shift_command}`. "
                    f"Run `phx shift prompt captain` and follow First wake; register with `{start}`.")
-    return codex_threads.open_captain_thread(args.cwd, kickoff, name, parent, command=command)
-
-
-def _codex_archive_command(api, config, charter, args):
-    command = _codex_command(config)
-    check = archive_check(api, config, charter, args.session, args.by,
-                          item_id=args.item, worktree=args.worktree, no_worktree=args.no_worktree)
-    if not check["can_archive"]:
-        return check
-    try:
-        codex_threads.archive_thread(args.session, command=command)
-    except ShiftError as error:
-        outcome, reason = "refused", str(error)
-    else:
-        outcome, reason = "archived", "Codex thread/archive confirmed"
-    try:
-        return archive_result(api, args.session, outcome, reason, args.by)
-    except APIError as error:
-        raise ShiftError(f"{reason}; recording {outcome} for {args.session} failed: {error}. "
-                         "Reconcile the receipt without repeating the native archive.") from error
+    return codex_threads.open_captain_thread(args.cwd, kickoff, name, parent,
+                                           config_path=args.config, command=command)
 
 
 def _codex_rename_command(config, args):
@@ -376,7 +355,7 @@ def run_shift(args):
         else:
             captain_id = getattr(args, "captain", None)
         captain_session = (session_reference(args.by, config["runtime"])
-                           if args.shift_command in {"archive-check", "archive-result", "codex-archive"} else None)
+                           if args.shift_command in {"archive-check", "archive-result"} else None)
         api = APIClient(config["base_url"], token, captain_id=captain_id, captain_session=captain_session).call
         handlers = {
             "wake": lambda: shift.wake(api, charter, args.captain, config=config),
@@ -396,7 +375,6 @@ def run_shift(args):
             "archive-check": lambda: archive_check(api, config, charter, args.session, args.by,
                 item_id=args.item, worktree=args.worktree, no_worktree=args.no_worktree),
             "archive-result": lambda: archive_result(api, args.session, args.outcome, args.reason, args.by),
-            "codex-archive": lambda: _codex_archive_command(api, config, charter, args),
             "worktree-inventory": lambda: inventory(api, config, charter, repository_remotes(api)),
             "launch": lambda: shift.launch_fill(api, config, charter, args.captain,
                 independent_final_head_review=args.independent_final_head_review, charter_revision=args.charter_revision)

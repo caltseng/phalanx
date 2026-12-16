@@ -37,21 +37,26 @@ phx shift codex-captain --cwd ABSOLUTE_WORKSPACE --keeper [--parent CAPTAIN_ID]
 phx shift codex-captain --cwd ABSOLUTE_WORKSPACE --handoff FILE
 ```
 
-Use the same Captain workspace on recovery. `FILE` is the current saved `shift handoff`
+Use the same shift config and Captain workspace on recovery. `FILE` is the current saved `shift handoff`
 result; the launcher uses its name and kickoff. Both forms use the worker launcher's
 app-server path, but restrict writes to the Captain workspace and leave first-wake registration
-to the new thread. The first message starts with a stable predecessor marker (or `bootstrap`
+to the new thread. The first message marks the config and predecessor (or `bootstrap`
 for a keeper with no predecessor), so retries recover the same thread even after a rename.
+A local lock serializes overlapping launches until the kickoff is recorded.
 Reconcile manually started threads without that marker before launching. The launcher does not
 install a wake: configure the returned thread's five-minute automation separately.
 
 Use `shift codex-rename --session ID --name NAME` to retry a reported naming error or apply
-an authorized rename. Once native cleanup eligibility is verified, use
-`shift codex-archive --session ID --by CREATOR_ID --item ITEM_ID` for a writer, or use
-`--worktree PATH` or `--no-worktree` where `archive-check` permits it. The command records
-`archived` only after Codex confirms `thread/archive`. On refusal or an uncertain result,
-follow the cleanup prompt; do not retry an uncertain archive. Codex archives the thread,
-not the worktree.
+an authorized rename.
+
+## Archive capability
+
+The installed `codex-cli 0.87.0` schema (`codex app-server generate-json-schema`) exposes
+`thread/archive`, but `ThreadArchiveParams` takes only `threadId`: it cannot bind the caller
+as the creating session or require the target to be stopped. Phalanx's `archive-check`
+checks preservation and queue ownership, not native session authority. Do not use the raw
+RPC to bypass creator-only cleanup. Record `refused` after the preservation check and notify
+the owner once; record `archived` only after native proof of the owner's archive.
 
 ## Host boundary
 

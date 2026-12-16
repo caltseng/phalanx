@@ -6,12 +6,15 @@ thread, every thread whose cwd is exactly this worktree is read, and one whose f
 carries the nonce is reused, so a retry after an interrupted launch never opens a second writer.
 """
 
+from hashlib import sha256
 import os
 from pathlib import Path
+import tempfile
 import time
 
 from .charter import ShiftError
 from .codex_rpc import AppServer, RequestError
+from .file_lock import wait_file_lock
 from .git import git_text
 
 
@@ -91,17 +94,21 @@ def open_worker_thread(launch, *, command=None, timeout=120):
                           lambda message: nonce in message, "writer nonce", command, timeout)
 
 
-def open_captain_thread(cwd, kickoff, name, parent, *, command=None, timeout=120):
+def open_captain_thread(cwd, kickoff, name, parent, *, config_path, command=None, timeout=120):
     """Start or recover the Captain for this predecessor (or the initial keeper)."""
     if not Path(cwd).is_absolute() or not Path(cwd).is_dir():
         raise ShiftError("A Codex Captain needs an existing absolute workspace path")
     if not isinstance(kickoff, str) or not kickoff.strip() or not isinstance(name, str) or not name.strip():
         raise ShiftError("A Codex Captain needs a kickoff and session name")
     cwd = str(Path(cwd).resolve())
-    marker = f"Phalanx Captain launch parent: {parent or 'bootstrap'}\n"
-    return _launch_thread(cwd, marker + "\n" + kickoff, name, [cwd],
-                          lambda message: message.startswith(marker),
-                          "Captain launch identity", command, timeout)
+    scope = sha256(os.path.normcase(str(Path(config_path).resolve())).encode()).hexdigest()
+    marker = f"Phalanx Captain launch: {scope} {parent or 'bootstrap'}\n"
+    key = sha256((os.path.normcase(cwd) + "\n" + scope).encode()).hexdigest()
+    lock = Path(tempfile.gettempdir()) / f"phalanx-codex-{key}.lock"
+    with wait_file_lock(lock, error=ShiftError, timeout=timeout):
+        return _launch_thread(cwd, marker + "\n" + kickoff, name, [cwd],
+                              lambda message: message.startswith(marker),
+                              "Captain launch identity", command, timeout)
 
 
 def _launch_thread(cwd, kickoff, name, roots, matches_kickoff, identity, command, timeout):
@@ -113,18 +120,10 @@ def _launch_thread(cwd, kickoff, name, roots, matches_kickoff, identity, command
 
 
 def rename_thread(thread_id, name, *, command=None, timeout=120):
-    _thread_action("thread/name/set", {"threadId": thread_id, "name": name}, command, timeout)
-
-
-def archive_thread(thread_id, *, command=None, timeout=120):
-    _thread_action("thread/archive", {"threadId": thread_id}, command, timeout)
-
-
-def _thread_action(method, params, command, timeout):
     try:
         with AppServer(command, timeout, proxy=True) as server:
-            if not isinstance(server.call(method, params), dict):
-                raise ShiftError(f"Codex {method} did not confirm the action")
+            if not isinstance(server.call("thread/name/set", {"threadId": thread_id, "name": name}), dict):
+                raise ShiftError("Codex thread/name/set did not confirm the rename")
     except (OSError, RequestError) as error:
         raise ShiftError(str(error)) from error
 

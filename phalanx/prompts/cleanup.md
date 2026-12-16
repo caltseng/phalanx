@@ -51,8 +51,6 @@ It changes no execution state, writer release, authorization, preservation or re
    local-work failures keep `orphan_session`.
 2. If true, call the runtime archive-session tool once, then record
    `phx shift archive-result --session <ID> --by <your native session ID> --outcome archived --reason "<native confirmation>"`.
-   In Codex, use `phx shift codex-archive` with the same arguments as `archive-check` instead;
-   it repeats the preservation check, calls `thread/archive` once and records its outcome.
    If the call is refused or uncertain, leave the session, record `--outcome refused` with the
    exact reason and notify the owner once; the `orphan_session` flag remains. Never retry a
    refused archive in a loop. Record `archived` later only on native proof that someone archived it.
