@@ -14,8 +14,8 @@ Work in this worktree yourself. Fix routine failures and keep taking safe steps 
 
 $writer_authority
 
-Apply the Captain's charter projection under *Merge decision*. `unspecified` or `null` adds
-no review wait and waives nothing. The revision isn't approval; the Captain relays changes
+This is the Captain's charter projection; apply it under *Merge decision*.
+`unspecified` or `null` adds no review wait and waives nothing. The revision isn't approval; the Captain relays changes
 because status doesn't reload it. Captain deployment, service, trust, credential and privacy permissions don't transfer.
 
 ## Goal
@@ -47,7 +47,8 @@ Run `$work` from the worktree; never print, copy or commit its scoped Git-direct
 
 Checks environment (interpreter or command prefix): $checks_environment
 
-Append check arguments to that environment, not Phalanx. Don't install packages or borrow environments.
+Append repository check arguments to that environment, not the Phalanx command.
+Don't install packages or borrow another checkout's environment.
 If missing or stale, run usable checks and rely on required CI for the rest. Captain wake refreshes managed
 npm environments from base; report unrelated tooling blockers to the Captain. Registry outages:
 `docs/registry-fallback.md`. Reuse focused passes unless inputs, scope or environment change,
