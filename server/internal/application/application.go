@@ -167,6 +167,8 @@ func inspect(tx storage.Tx, itemID string) (any, error) {
 	body["dependencies"] = links
 	body["execution"] = execution
 	body["last_reply"] = reply
+	goal, _ := body["goal"].(string)
+	body["writer_session_name"] = writerSessionName(goal)
 	return body, nil
 }
 

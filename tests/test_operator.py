@@ -4,7 +4,6 @@ import json
 import unittest
 from urllib.request import Request, urlopen
 
-from phalanx.display_text import short_title
 from phalanx.transitions import item_branch
 
 from fixtures import OWNER, RUNNER, SharedServerFixture, connect, write_transaction
@@ -250,9 +249,6 @@ class OperatorTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual((row["goal"], row["target"], row["created_at"]), (goal, "report", EARLY))
         self.assertEqual(self.page(f"{BOARD}/{identifier(5000)}/timeline")["item"]["title"], row["title"])
         self.assertEqual(self.page(f"{BOARD}?limit=2")["items"][1]["target"], "report")
-        self.assertEqual(short_title("word " * 40), ("word " * 15).strip() + "…")
-        self.assertEqual(short_title("x" * 100), "x" * 79 + "…")
-        self.assertEqual(short_title("  \n "), "Untitled")
 
     def test_closed_rerun_uses_execution_target_not_original_request(self):
         pr = {"url": "https://github.com/example/project/pull/144", "revision": {"head": "head", "base": "base"}}

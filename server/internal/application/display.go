@@ -72,3 +72,22 @@ func reasonText(value string, limit int) string {
 	}
 	return value
 }
+
+var writerNameURL = regexp.MustCompile(`\S+://\S+`)
+var writerNameLeadIn = regexp.MustCompile(`(?i)^(?:(?:please|give|provide|newly|created|the|a|an) +)+`)
+
+func writerSessionName(goal string) string {
+	text := writerNameURL.ReplaceAllString(goal, "[redacted]")
+	text = strings.Map(func(r rune) rune {
+		if !unicode.IsGraphic(r) {
+			return ' '
+		}
+		return r
+	}, text)
+	text = writerNameLeadIn.ReplaceAllString(redactReason(text, false), "")
+	if text == "" {
+		text = "Phalanx task"
+	}
+	const marker = " [phx]"
+	return shortTitle(text, 40-len(marker)) + marker
+}

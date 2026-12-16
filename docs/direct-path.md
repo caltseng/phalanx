@@ -337,7 +337,7 @@ This is one worked example of the table above.
 2. Have the Captain wake every 5 minutes (D5) with a session automation on its own chat (`save_session_automation`, interval `minutes`, `every_minutes` 5). Use the prompt "Wake: run `python -m phalanx shift wake --captain <your registered Captain ID> --config <shift config>`. Follow the returned instructions, status and fresh charter." Idle notifications from workers can wake the Captain sooner.
 3. To launch a worker, the Captain runs `shift launch`, then creates one session with `create_session`:
    - `project_id` set to the returned `session_workspace`: the shift config's folder project for its `worktrees` folder. One project covers every item worktree, so the owner trusts it once. Registering each worktree as its own project would hold every launch on a trust prompt, and autopilot denies tools until it is answered;
-   - `name` set to `session_name`;
+   - `name` set to `session_name`, the server's redacted `writer_session_name` from the item response. Upgrade the server before using a client that expects this field;
    - kickoff `prompt` set to `kickoff`, which names the item worktree, with mode `autopilot`.
 
    It confirms the session with `shift writer --session-id <session ID>` and, when the

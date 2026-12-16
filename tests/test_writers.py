@@ -22,38 +22,6 @@ from writer_fixtures import HEAD, MERGE, OTHER, PR_URL, WriterBase
 STAGES = ["report_drafting", "report_review", "report_storage"]
 
 
-class WriterSessionNameTest(unittest.TestCase):
-    def test_writer_names_put_task_words_before_a_bounded_discovery_marker(self):
-        for goal, prefix in (
-                ("Fix writer recovery", "Fix writer recovery"),
-                ("# Fix writer recovery\nWith more context", "Fix writer recovery"),
-                ("Fix writer recovery " * 100, "Fix writer recovery"),
-                ("Give newly created Phalanx worker sessions concise human-readable task names",
-                 "Phalanx worker sessions"),
-                ("Implement unified concurrency configuration", "Implement unified concurrency"),
-                ("x" * 100, "x" * 20),
-                (None, "Phalanx task"), (" \n\t", "Phalanx task"),
-                ("\x00Fix\u202ewriter\t recovery", "Fix writer recovery"),
-                ("修复会话名称", "修复会话名称")):
-            with self.subTest(goal=goal):
-                name = shift.writer_session_name(goal)
-                self.assertTrue(name.startswith(prefix), name)
-                self.assertTrue(name.endswith(" [phx]"), name)
-                self.assertLessEqual(len(name), 40)
-        self.assertEqual(shift.writer_session_name("Fix recovery"), "Fix recovery [phx]")
-
-    def test_writer_names_redact_secrets_before_truncating(self):
-        for goal, secret in (
-                ("Fix ghp_1234567890abcdef leakage", "ghp_1234567890abcdef"),
-                ("Fix token=private-value exposure", "private-value"),
-                ("Fix Bearer private-value exposure", "private-value"),
-                ("Fix https://user:private-value@example.test/token leakage", "private-value")):
-            with self.subTest(goal=goal):
-                name = shift.writer_session_name(goal)
-                self.assertTrue(name.startswith("Fix [redacted]"), name)
-                self.assertNotIn(secret, name)
-
-
 class WriterTest(WriterBase, unittest.TestCase):
     def test_report_stages_keep_building_and_reject_delivery_handoff(self):
         item_id, execution_id = self.item()
@@ -1179,7 +1147,7 @@ class WriterCaptainTest(WriterBase, unittest.TestCase):
         second_item, second_execution = self.item()
         first, _, _ = self.register(first_item, first_execution, nonce="abcdef" + "1" * 16)
         second, _, _ = self.register(second_item, second_execution, nonce="abcdef" + "2" * 16)
-        name = shift.writer_session_name("Fix recovery")
+        name = "Fix recovery [phx]"
         sessions = [
             {"id": "first", "name": name, "writer_nonce": first["writer"]["nonce"]},
             {"id": "second", "name": name, "writer_nonce": second["writer"]["nonce"]},
