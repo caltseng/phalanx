@@ -96,7 +96,8 @@ def _snapshot_status(tokens, credits, *, pending=False):
     return "observed" if covered else "partial"
 
 
-def _snapshot(binding, runtime, tokens, credits, version, reason, cutoff, *, account=None, series=None, pending=False):
+def _snapshot(binding, runtime, tokens, credits, version, reason, cutoff, *,
+              observed_at, account=None, series=None, pending=False):
     provider, origin, source = _source(runtime)
     series = series or {}
     return {
@@ -105,7 +106,7 @@ def _snapshot(binding, runtime, tokens, credits, version, reason, cutoff, *, acc
         "epoch": series.get("epoch", "session-created"), "model": series.get("model"),
         "sequence": series.get("sequence", 0) + 1,
         "window_start": series.get("window_start", binding["created_at"]),
-        "cutoff": cutoff, "observed_at": datetime.now(UTC).isoformat(),
+        "cutoff": cutoff, "observed_at": observed_at,
         "scope": series.get("scope", "item_exclusive"),
         "status": _snapshot_status(tokens, credits, pending=pending), "reason": reason, "tokens": tokens,
         "credits": credits, "money": None,
@@ -153,6 +154,7 @@ def copilot_snapshot(binding, previous, *, copilot_file=None, unavailable=None, 
     }
     if unavailable is not None:
         tokens, credits, version, reason, cutoff = {}, None, series.get("source_version", "unavailable"), unavailable, ended
+        observed_at = datetime.now(UTC).isoformat()
     else:
         native_series = (series["provider"], series["origin"], series["source"], series["epoch"], series["scope"])
         if (native_series != (provider, origin, source, "session-created", "item_exclusive")
@@ -160,8 +162,12 @@ def copilot_snapshot(binding, previous, *, copilot_file=None, unavailable=None, 
             raise ValueError("This writer has a different usage source, account or scope; submit --file or --unavailable")
         tokens, credits, version, reason, cutoff = _copilot(
             copilot_file, binding["session_id"], started, _timestamp(series["window_start"]), ended)
+        observed_at = cutoff
+        # Older clients may have recorded an observation later than the query cutoff.
+        if previous is not None and _timestamp(previous["observed_at"]) > _timestamp(cutoff):
+            observed_at = previous["observed_at"]
     return _snapshot(binding, "copilot-app", tokens, credits, version, reason, cutoff, account=account,
-                     series=series, pending=not ended)
+                     observed_at=observed_at, series=series, pending=not ended)
 
 
 def active_copilot_snapshot(api, copilot_file):
@@ -204,4 +210,4 @@ def finished_snapshot(api, *, item, execution, writer, runtime, account, copilot
             return None
     tokens, credits, version, reason = _codex(session, started, cutoff, command=codex_command)
     return _snapshot(binding, runtime, tokens, credits, version, reason, binding["ended_at"],
-                     account=account, series=previous)
+                     observed_at=datetime.now(UTC).isoformat(), account=account, series=previous)

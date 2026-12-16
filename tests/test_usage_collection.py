@@ -174,7 +174,7 @@ class NativeUsageTest(unittest.TestCase):
                             snapshot={"provider": "github-copilot", "origin": "app-local-history",
                                       "source": "app_session_metadata", "account": "original-account",
                                       "epoch": "session-created", "model": None, "scope": "item_exclusive",
-                                      "sequence": 4, "window_start": inside})
+                                      "sequence": 4, "window_start": inside, "observed_at": inside})
             file = Path(directory) / "copilot.json"
             self.args.codex_app_server = False
             self.args.copilot_app_session = file
