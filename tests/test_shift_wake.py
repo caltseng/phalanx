@@ -738,19 +738,20 @@ class ShiftPickupTest(ShiftFixture, unittest.TestCase):
         first = self.item()
         dependent = self.item(dependencies=[{"upstream_id": first["id"], "milestone": "report"}])
 
-        def decision(item, code, reason):
+        def decision(item, code, reason, wait_reason=None):
             board = self.api(f"/v1/operator/items/{item['id']}")["item"]
             status = shift.status(self.api, self.charter, captain)
             discovery = next(row for row in status["items"] if row["item_id"] == item["id"])
             self.assertEqual(board["pickup"], discovery["pickup"])
             self.assertEqual(board["wait_reason"], discovery["wait_reason"])
             self.assertEqual(board["pickup"]["code"], code)
-            self.assertIn(reason, board["wait_reason"])
+            self.assertIn(reason, board["pickup"]["reason"])
+            self.assertIn(wait_reason or reason, board["wait_reason"])
             self.assertNotIn(item["id"], status["pickup_candidates"])
             with self.assertRaisesRegex(shift.ShiftError, reason):
                 shift.launch(self.api, self.config, self.charter, captain, item["id"])
 
-        decision(dependent, "dependency", first["id"])
+        decision(dependent, "dependency", first["id"], "Waiting for Write the report to store its report")
         self.assertEqual(self.request("/v1/dispatch/settings", OWNER, {"paused": True}, method="PUT")[0], 200)
         decision(first, "paused", "Dispatch is paused")
         self.assertEqual(self.request("/v1/dispatch/settings", OWNER, {"paused": False}, method="PUT")[0], 200)
