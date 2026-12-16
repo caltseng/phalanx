@@ -993,7 +993,7 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         captain = shift.start(self.api, self.charter, "chat-1")["captain"]["id"]
         config = Path(self.config["charter"]).with_name("shift.json")
         ending = self.cli_json("handoff", "--captain", captain, "--note", "Bye")
-        self.assertIn(f"`phx shift` means `python -m phalanx shift --config {config.resolve()}`", ending["kickoff"])
+        self.assertIn(f'`phx shift` means `python -m phalanx shift --config "{config.resolve()}"`', ending["kickoff"])
 
     def test_cli_archive_refusal_prevents_a_later_archive(self):
         session = ("--session", "helper", "--by", "chat-1")
