@@ -54,7 +54,8 @@ func (a *App) RemoveCaptain(ctx context.Context, id string, request contract.Cap
 		if row.HeartbeatAt != request.ExpectedHeartbeatAt || row.SessionRef != request.SessionRef {
 			return &Conflict{"Captain registration changed; inspect it and verify its native session again"}
 		}
-		identity := recordedSessionKey(row.SessionRef, "")
+		// Owner attestations must name the exact ID, not a normalized lookup key.
+		identity := parseSessionReference(row.SessionRef)
 		if identity.runtime == "" && nativeID.MatchString(identity.id) &&
 			(request.Outcome == "archived" || request.Outcome == "deleted") {
 			// A positive native record lets the owner attest a legacy bare ID's runtime.
@@ -66,7 +67,7 @@ func (a *App) RemoveCaptain(ctx context.Context, id string, request contract.Cap
 				}
 			}
 		}
-		evidenceKey := sessionKey{request.Runtime, normalizeSessionID(request.SessionID)}
+		evidenceKey := sessionKey{request.Runtime, request.SessionID}
 		if !identity.native() || identity != evidenceKey {
 			return &Conflict{"Removal requires the exact native session identity and matching runtime; unresolved bindings must be retained"}
 		}

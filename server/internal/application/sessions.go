@@ -32,20 +32,25 @@ func (key sessionKey) native() bool {
 	return key.runtime != "" && nativeID.MatchString(key.id)
 }
 
-func recordedSessionKey(reference, runtime string) sessionKey {
-	id := reference
+func parseSessionReference(reference string) sessionKey {
 	for _, known := range nativePrefixes {
 		if suffix, found := strings.CutPrefix(reference, known.prefix); found {
-			if runtime == "" {
-				runtime = known.runtime
-			}
 			if nativeID.MatchString(suffix) {
-				id = suffix
+				return sessionKey{known.runtime, suffix}
 			}
-			break
+			return sessionKey{known.runtime, reference}
 		}
 	}
-	return sessionKey{runtime, normalizeSessionID(id)}
+	return sessionKey{id: reference}
+}
+
+func recordedSessionKey(reference, runtime string) sessionKey {
+	key := parseSessionReference(reference)
+	if runtime != "" {
+		key.runtime = runtime
+	}
+	key.id = normalizeSessionID(key.id)
+	return key
 }
 
 // Each entry retains all identities from one report. Do not follow claims transitively.

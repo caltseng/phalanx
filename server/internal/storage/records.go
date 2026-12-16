@@ -122,6 +122,8 @@ type QueueProjection struct {
 
 type CaptainHold struct{ ExecutionID, CaptainID, Reason string }
 
+type SessionReference struct{ Reference, Runtime string }
+
 type UnresolvedArchive struct{ SessionID, Outcome, Reason, UpdatedAt string }
 
 type ActiveWorkProjection struct {

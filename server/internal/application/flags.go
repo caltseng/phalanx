@@ -367,7 +367,10 @@ func sessionFlags(tx storage.Tx, rows []storage.FlagWriter, now time.Time, curre
 	successors := map[string]bool{}
 	scopes := map[string]map[string]bool{}
 	for _, reference := range references {
-		key := recordedSessionKey(reference, "")
+		key := recordedSessionKey(reference.Reference, "")
+		if key.runtime == "" && nativeID.MatchString(key.id) {
+			key.runtime = reference.Runtime
+		}
 		if scopes[key.id] == nil {
 			scopes[key.id] = map[string]bool{}
 		}

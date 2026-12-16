@@ -1162,6 +1162,14 @@ class WriterCaptainTest(WriterBase, unittest.TestCase):
                          {"native"})
         self.assertEqual(orphans(session(app_id.upper(), "copilot-app")), set())
         self.assertEqual(orphans(session(app_id.upper(), "codex")), {app_id.upper()})
+        writer_id = "6a84f054-0000-4000-8000-000000000002"
+        item, execution = self.item()
+        binding, _, _ = self.register(item, execution, runtime="copilot-app")
+        self.ok(f"/v1/items/{item}/executions/{execution}/writer", RUNNER, {
+            "captain_id": self.captain["id"], "writer_id": binding["writer"]["id"], "session_id": writer_id},
+            method="PATCH")
+        self.assertEqual(orphans(session(writer_id.upper(), "copilot-app")), set())
+        self.assertEqual(orphans(session(writer_id.upper(), "codex")), {writer_id.upper()})
         self.ok(f"/v1/captains/{captain['id']}", RUNNER, {
             "charter_revision": "c1", "wake_count": 1, "state": "active",
             "sessions": [session("native", "copilot-app", "native")]}, 422, method="PUT")
