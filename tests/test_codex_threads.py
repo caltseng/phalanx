@@ -17,6 +17,7 @@ FAKE_APP_SERVER = r"""
 import json, sys
 state_path = sys.argv[1]
 state = json.load(open(state_path, encoding="utf-8"))
+experimental = False
 def save():
     json.dump(state, open(state_path, "w", encoding="utf-8"))
 for line in sys.stdin:
@@ -26,11 +27,25 @@ for line in sys.stdin:
         continue
     state["calls"].append([method, params]); save()
     result = {}
-    if method == "thread/list":
-        result = {"data": [t for t in state["threads"] if t["cwd"] in params["cwd"] and t["turns"]],
+    if method == "initialize":
+        experimental = params.get("capabilities", {}).get("experimentalApi") is True
+    elif method == "thread/list":
+        result = {"data": [{"id": t["id"], "cwd": t["cwd"]} for t in state["threads"]
+                           if t["cwd"] in params["cwd"] and t["turns"]],
                   "nextCursor": None}
     elif method == "thread/read":
         result = {"thread": next(t for t in state["threads"] if t["id"] == params["threadId"])}
+    elif method == "thread/turns/list":
+        error = state.get("turn_list_error")
+        if not error and not experimental:
+            error = {"code": -32600, "message": "thread/turns/list requires experimentalApi"}
+        if error:
+            print(json.dumps({"id": message["id"], "error": error}), flush=True)
+            continue
+        turns = next(t["turns"] for t in state["threads"] if t["id"] == params["threadId"])
+        if params.get("sortDirection", "desc") == "desc":
+            turns = turns[::-1]
+        result = {"data": turns[:params.get("limit")]}
     elif method == "thread/start":
         thread = {"id": f"thread-{len(state['threads'])}", "cwd": params["cwd"], "turns": []}
         state["threads"].append(thread); save()
@@ -63,10 +78,11 @@ class CodexThreadTest(unittest.TestCase):
     def recorded(self):
         return json.loads(self.state.read_text(encoding="utf-8"))
 
-    def seed(self, thread_id, text):
+    def seed(self, thread_id, *messages):
         state = self.recorded()
         state["threads"].append({"id": thread_id, "cwd": self.worktree, "turns": [
-            {"items": [{"type": "userMessage", "content": [{"type": "text", "text": text}]}]}]})
+            {"items": [{"type": "userMessage", "content": [{"type": "text", "text": text}]}]}
+            for text in messages]})
         self.state.write_text(json.dumps(state), encoding="utf-8")
 
     def open(self):
@@ -98,17 +114,26 @@ class CodexThreadTest(unittest.TestCase):
         self.assertEqual(list(map(Path, policy["writableRoots"])), roots)
         self.assertIs(policy["networkAccess"], True)
         self.assertEqual(turn["input"], [{"type": "text", "text": self.launch["kickoff"]}])
+        self.assertEqual(calls["thread/turns/list"], {
+            "threadId": first["session_id"], "limit": 1, "sortDirection": "asc", "itemsView": "full",
+        })
         second = self.open()
         self.assertEqual((first["reused"], second["reused"]), (False, True))
         self.assertEqual(second["session_id"], first["session_id"])
         self.assertEqual([m for m, _ in self.recorded()["calls"]].count("thread/start"), 1)
 
     def test_recovers_by_nonce_and_ignores_other_writers_threads(self):
-        self.seed("replaced-writer", "Writer nonce: nonce-0")
-        self.seed("interrupted-launch", self.launch["kickoff"])
+        self.seed("replaced-writer", "Writer nonce: nonce-0", self.launch["kickoff"])
+        self.seed("interrupted-launch", self.launch["kickoff"], "Follow-up")
         result = self.open()
         self.assertEqual((result["session_id"], result["reused"]), ("interrupted-launch", True))
-        self.assertNotIn("thread/start", [m for m, _ in self.recorded()["calls"]])
+        calls = [(method, params) for method, params in self.recorded()["calls"] if method != "initialize"]
+        self.assertEqual(calls, [
+            ("thread/list", {"cwd": self.worktree, "limit": 100}),
+            *[("thread/turns/list", {"threadId": thread_id, "limit": 1,
+                                     "sortDirection": "asc", "itemsView": "full"})
+              for thread_id in ("replaced-writer", "interrupted-launch")],
+        ])
 
     def test_refuses_duplicates_and_kickoffs_without_the_nonce(self):
         self.seed("a", self.launch["kickoff"])
@@ -118,6 +143,22 @@ class CodexThreadTest(unittest.TestCase):
         self.launch["kickoff"] = "Work the item."
         with self.assertRaisesRegex(ShiftError, "full writer nonce"):
             self.open()
+
+    def test_legacy_turn_list_falls_back_only_for_an_unknown_method(self):
+        self.seed("legacy-thread", self.launch["kickoff"])
+        for message in ("Invalid request: unknown variant `thread/turns/list`", "Invalid request: bad limit"):
+            with self.subTest(message=message):
+                state = self.recorded()
+                state["calls"] = []
+                state["turn_list_error"] = {"code": -32600, "message": message}
+                self.state.write_text(json.dumps(state), encoding="utf-8")
+                if "unknown variant" in message:
+                    self.assertEqual(self.open()["session_id"], "legacy-thread")
+                    self.assertIn("thread/read", [m for m, _ in self.recorded()["calls"]])
+                else:
+                    with self.assertRaisesRegex(ShiftError, "bad limit"):
+                        self.open()
+                    self.assertNotIn("thread/read", [m for m, _ in self.recorded()["calls"]])
 
     def test_cli_confirms_the_reserved_writer_with_the_thread(self):
         from argparse import Namespace

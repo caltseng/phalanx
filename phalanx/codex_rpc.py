@@ -13,15 +13,20 @@ import time
 class RequestError(LookupError):
     """The app-server rejected a request."""
 
+    def __init__(self, message, *, code=None):
+        super().__init__(message)
+        self.code = code
+
 
 class AppServer:
-    def __init__(self, command, timeout, *, proxy=False):
+    def __init__(self, command, timeout, *, proxy=False, experimental=False):
         if command is None:
             executable = shutil.which("codex")
             if not executable:
                 raise FileNotFoundError("Codex CLI not found on PATH; set codex_app_server in the shift config")
             command = [executable, "app-server", *(["proxy"] if proxy else [])]
         self.proxy = proxy
+        self.experimental = experimental
         # Keep launch diagnostics local and out of quota and usage snapshots.
         self.stderr = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") if proxy else None
         try:
@@ -47,9 +52,12 @@ class AppServer:
 
     def __enter__(self):
         try:
-            self.hello = self.call("initialize", {"clientInfo": {
+            params = {"clientInfo": {
                 "name": "phalanx", "title": "Phalanx", "version": "1",
-            }})
+            }}
+            if self.experimental:
+                params["capabilities"] = {"experimentalApi": True}
+            self.hello = self.call("initialize", params)
             self._send({"method": "initialized"})
         except BaseException:
             self.__exit__()
@@ -91,7 +99,8 @@ class AppServer:
                 if "error" in reply:
                     error = reply["error"]
                     text = error.get("message") if isinstance(error, dict) else error
-                    raise RequestError(f"Codex {method} failed: {str(text or 'request failed')[:300]}")
+                    code = error.get("code") if isinstance(error, dict) else None
+                    raise RequestError(f"Codex {method} failed: {str(text or 'request failed')[:300]}", code=code)
                 return reply.get("result")
 
     def __exit__(self, *_):
