@@ -613,7 +613,9 @@ def wake(api, charter, captain_id, *, config):
     workflow = prompt("captain")
     instructions = prompt("wake")
     current = api(f"/v1/captains/{_q(captain_id)}")
-    upcoming = next_wake(api, charter, current)
+    items, _ = _open_executions(api)
+    flags = api("/v1/flags")["flags"]
+    upcoming = next_wake(api, charter, current, items=items, flags=flags)
     remotes = repository_remotes(api)
     result = heartbeat(api, charter, captain_id, wake=True, config=config, current=current,
                        next_wake_seconds=upcoming["step_seconds"], include_launch=False, remotes=remotes)
