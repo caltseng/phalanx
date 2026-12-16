@@ -97,14 +97,22 @@ func (a *App) RemoveCaptain(ctx context.Context, id string, request contract.Cap
 	return result, err
 }
 
-func captainPickup(row storage.Captain) (contract.Pickup, error) {
-	var pickup contract.Pickup
-	if err := json.Unmarshal([]byte(row.PickupJSON), &pickup); err != nil {
+type parsedCaptainPickup struct {
+	contract.Pickup
+	runtime string
+	account string
+}
+
+func captainPickup(row storage.Captain) (parsedCaptainPickup, error) {
+	var pickup parsedCaptainPickup
+	if err := json.Unmarshal([]byte(row.PickupJSON), &pickup.Pickup); err != nil {
 		return pickup, err
 	}
 	if pickup.Repositories == nil {
 		return pickup, errors.New("Stored Captain repositories are not an object")
 	}
+	pickup.runtime = recordedSessionKey(row.SessionRef, textValue(pickup.Runtime)).runtime
+	pickup.account = textValue(pickup.Account)
 	return pickup, nil
 }
 
@@ -118,23 +126,6 @@ func captainScope(row storage.Captain) (map[string]*string, error) {
 		scope[id] = pickup.Repositories[id]
 	}
 	return scope, nil
-}
-
-// captainDispatchScope returns the Captain's declared runtime and account, inferring
-// the runtime from a recognized native session reference when none was declared.
-func captainDispatchScope(row storage.Captain) (string, string, error) {
-	var pickup contract.Pickup
-	if err := json.Unmarshal([]byte(row.PickupJSON), &pickup); err != nil {
-		return "", "", err
-	}
-	runtime, account := recordedSessionKey(row.SessionRef, "").runtime, ""
-	if pickup.Runtime != nil {
-		runtime = *pickup.Runtime
-	}
-	if pickup.Account != nil {
-		account = *pickup.Account
-	}
-	return runtime, account, nil
 }
 
 type observedSession struct {
@@ -279,11 +270,11 @@ func captainsMatchingSession(rows []storage.Captain, ref string) ([]storage.Capt
 		if scopedSessionKey(row.SessionRef) != scope {
 			continue
 		}
-		runtime, _, err := captainDispatchScope(row)
+		pickup, err := captainPickup(row)
 		if err != nil {
 			return nil, err
 		}
-		if runtime == scope.runtime {
+		if pickup.runtime == scope.runtime {
 			matches = append(matches, row)
 		}
 	}

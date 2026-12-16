@@ -348,7 +348,7 @@ func TestPickupReadinessReasonsKeepCaptainIdentity(t *testing.T) {
 	}
 }
 
-func TestCaptainDispatchScopeInfersRuntimeFromSession(t *testing.T) {
+func TestCaptainPickupResolvesDispatchScope(t *testing.T) {
 	for _, fixture := range []struct {
 		captain          storage.Captain
 		runtime, account string
@@ -358,9 +358,9 @@ func TestCaptainDispatchScopeInfersRuntimeFromSession(t *testing.T) {
 		{storage.Captain{SessionRef: "codex://threads/00000000-0000-0000-0000-000000000001",
 			PickupJSON: `{"repositories":{},"runtime":"copilot-app","account":"team"}`}, "copilot-app", "team"},
 	} {
-		runtime, account, err := captainDispatchScope(fixture.captain)
-		if err != nil || runtime != fixture.runtime || account != fixture.account {
-			t.Fatal("Captain dispatch scope", runtime, account, err, fixture)
+		pickup, err := captainPickup(fixture.captain)
+		if err != nil || pickup.runtime != fixture.runtime || pickup.account != fixture.account {
+			t.Fatal("Captain dispatch scope", pickup.runtime, pickup.account, err, fixture)
 		}
 	}
 }

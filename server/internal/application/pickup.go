@@ -59,13 +59,9 @@ func pickupSnapshot(tx storage.Tx, now time.Time) (pickupContext, error) {
 		if err != nil {
 			return result, err
 		}
-		runtime, account, err := captainDispatchScope(row)
-		if err != nil {
-			return result, err
-		}
 		result.Captains = append(result.Captains, pickupCaptain{ID: row.ID, Repositories: pickup.Repositories,
 			Initialized: pickup.CharterRepositories != nil,
-			RawPickup:   json.RawMessage(row.PickupJSON), Runtime: runtime, Account: account})
+			RawPickup:   json.RawMessage(row.PickupJSON), Runtime: pickup.runtime, Account: pickup.account})
 	}
 	holds, err := tx.ActiveCaptainHolds()
 	if err != nil {
@@ -118,11 +114,7 @@ func staleReadyPickup(captains []storage.Captain, live map[string]storage.Captai
 		if err != nil {
 			return nil, err
 		}
-		runtime, _, err := captainDispatchScope(captain)
-		if err != nil {
-			return nil, err
-		}
-		entry := stalePickupCaptain{ID: captain.ID, Runtime: runtime, State: captain.State, HeartbeatAt: captain.HeartbeatAt}
+		entry := stalePickupCaptain{ID: captain.ID, Runtime: pickup.runtime, State: captain.State, HeartbeatAt: captain.HeartbeatAt}
 		for repositoryID, blocker := range pickup.Repositories {
 			if blocker == nil {
 				ready[repositoryID] = append(ready[repositoryID], entry)
