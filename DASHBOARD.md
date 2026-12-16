@@ -127,8 +127,7 @@ chats; Copilot app and Codex runtimes show their vendors' unmodified app icons
 generic named glyph. Work rows reserve fixed icon slots before the title so the
 helmet and tool icon align even when titles truncate. Captain rows alone show reported machine markers,
 with a separate icon/machine legend. Missing historical machine identity is omitted,
-never guessed. Older installed Captain clients need a normal client upgrade and wake
-to report `pickup.machine_name`; no re-registration or historical backfill is needed.
+never guessed.
 
 Issue scouting sits in a collapsed disclosure whose heading keeps scan status, failures
 with recovery and the owner-approval count visible; approvals stay in Needs you.
