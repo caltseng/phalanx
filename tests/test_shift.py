@@ -202,24 +202,24 @@ class ShiftPromptTest(unittest.TestCase):
                 "execution": {"id": "execution", "state": {"target": "checked_in", "publication_mode": "ready"}}}
         prompt = shift.kickoff(item, "worktree", "nonce", "phx work", "main")
         text = " ".join(prompt.split("## Merge decision", 1)[1].split("## Bounded optimization", 1)[0].split())
-        for requirement in ("start an independent separate-context review agent from your runtime",
+        for requirement in ("Start an independent separate-context review agent from your runtime",
                             "a qualified non-author reviewer", "Single-collaborator repositories aren't blockers",
-                            "escalate to the Captain if an independent reviewer cannot be started",
+                            "escalate to the Captain if you cannot start a reviewer",
+                            "phx work pre-merge --require-review --pr <URL> --head <SHA>",
                             "phx work review --pr <URL> --head <SHA> --reviewer-type agent "
                             "--reviewer-id <ID> --independent --verdict <VERDICT> --scope \"<scope>\" "
                             "--source \"<reference>\"",
-                            "Wait for the receipt; chat, self-review and absent GitHub requirements never substitute",
+                            "Require a recorded, in-scope `APPROVE`; chat, self-review and absent GitHub "
+                            "requirements never substitute",
                             "Re-review new heads",
-                            "require a successful `phx work pre-merge --pr <URL> --head <SHA>`",
-                            "disable any armed auto-merge and separately remove any existing merge-queue entry",
-                            "verifying the merge credential cannot bypass any applicable GitHub "
-                            "branch protection or ruleset",
-                            "gh api --method PUT repos/<owner>/<repo>/pulls/<number>/merge -f sha=<SHA>",
-                            "escalate to the Captain without queuing",
-                            "Agent verdicts never satisfy GitHub-required or CODEOWNERS reviews; "
-                            "never fabricate GitHub approvals",
-                            "Merge only with green CI and GitHub-required reviews",
-                            "Never bypass protections as admin"):
+                            "Require successful `phx work pre-merge --pr <URL> --head <SHA>`",
+                            "Disable auto-merge and separately remove any merge-queue entry",
+                            "verified non-bypass credentials",
+                            "Hold and escalate if these are unverified or a merge queue is required",
+                            "Never use `gh pr merge` on governed PRs",
+                            "Never substitute agent reviews for GitHub approvals or fabricate approvals",
+                            "green CI and GitHub-required reviews including CODEOWNERS",
+                            "never bypass protections as admin"):
             self.assertIn(requirement, text)
 
     def test_kickoff_preserves_prepared_branch_and_explicit_primary_identity(self):

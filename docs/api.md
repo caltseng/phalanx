@@ -151,23 +151,7 @@ expose `pickup`, `wait_reason` and `next_action`. Captain pickup ranks eligible 
 `priority`, then execution age. [Observed usage](usage.md) is display-only and never
 affects state or capacity.
 
-For PR work, writer registration accepts `independent_review_charter_revision` (the
-validated charter's full digest) to require independent final-head review for the
-execution. `GET /v1/writer` exposes the recorded `independent_final_head_review` requirement.
-Writer-only `POST /v1/writer/review` takes `expected_version`, `pr_url`, the full `head` SHA,
-`reviewer_type` (`agent` or `human`), `reviewer_id`, `independent: true`, `verdict`
-(`APPROVE`, `CHANGES_REQUIRED` or `INCONCLUSIVE`), `scope` and `source`. It records the
-timestamped attestation, not a GitHub review. The reviewer cannot be a known writer on the
-execution, including a replaced writer. Recording a verdict also establishes the requirement.
-Use a stable reference to the specific verdict as `source`. Repeating the same source, reviewer,
-PR, head and evidence returns the original receipt without changing verdict order. Reusing the
-source for different evidence on the same head and reviewer conflicts.
-
-`POST /v1/writer/pre-merge` takes `expected_version`, `pr_url`, `head`, and optional
-`require_review` and `auto` booleans. A valid declaration with `require_review: true`
-is durable even when the gate refuses the merge. For a required review, only the latest
-independent `APPROVE` for the given primary PR and exact head passes; auto-merge is
-refused. GitHub protections and exact-head matching still apply at the GitHub write.
+See the [independent review API](writer-operations.md#review-api).
 
 ## Captains
 
