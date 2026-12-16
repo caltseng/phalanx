@@ -301,13 +301,14 @@ body { margin: 0; }
     display: grid; grid-column: 1 / -1; grid-template-columns: subgrid;
   }
   .closed > .row > .detail { grid-column: 1 / -1; }
+  .closed .name > .title:not(:only-child) { min-width: 4.5rem; }
+  .closed .name > .chip { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 }
 @media (760px < width <= 960px) {
   .rows.closed {
     grid-template-columns: 1.6rem minmax(8rem, 3fr) minmax(4rem, .7fr) 8.5rem max-content 3.6rem max-content fit-content(5rem);
   }
   .rows.closed, .items .line { column-gap: .5rem; }
-  .closed .name > .title:not(:only-child) { min-width: 4.5rem; }
   .closed-prefix { display: none; }
 }
 .name { display: flex; align-items: center; gap: .4rem; }

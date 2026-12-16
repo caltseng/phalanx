@@ -49,6 +49,8 @@ including owner connections (`?owner`) and tokenless local mode. The board, rout
 create browser fixtures run headless on the Windows CI runner through
 `python tests/browser_fixtures.py` (standard library plus a local Chrome, Chromium or
 Edge; `PHALANX_CHROME` overrides discovery); pass fixture file names to run a subset.
+The board fixture runs the full scenario at 1920px and layout checks at each
+`operator-board.css` width breakpoint and one pixel above it.
 Their layout checks assume Windows (Segoe UI) font metrics. Never run fixture writes on
 a production muster; HTTP tests do not recertify browser layout.
 
