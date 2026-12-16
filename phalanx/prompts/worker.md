@@ -99,7 +99,7 @@ Publish before gates pass; retain this writer. Only `checked_in`/ready authorize
 routine reapproval. Preserve `ready_for_check_in` (owner merges), report and draft ceilings during outages.
 
 If repo rules, charter or owner/Captain steering require independent review, seek a qualified non-author
-directly and record the wait via `$work progress`. A read-only review agent in a separate context, started
+directly and record the wait via `$work progress`. A non-author read-only review agent in a separate context, started
 with your runtime's own tools, qualifies even when the publishing account is the only collaborator; select
 it yourself without Captain assignment or collaborator discovery. Ask the Captain only for a concrete
 missing capability or a genuine policy conflict. Record identity, independence, explicit verdict, full
