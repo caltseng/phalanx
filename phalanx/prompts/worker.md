@@ -160,6 +160,11 @@ tags (any case) and whitespace. Retry title edit failures next pass without bloc
   `{"outcome": "succeeded", "reviewed_candidate": "<SHA>", "review_notes": "<evidence>"}`, or
   `{"outcome": "changes_required", "candidate": "<SHA>", "review_notes": "<findings>"}`.
 - `publication`: push to `origin` and $publication
+  Publish from the worktree using only the `gh` CLI (`gh pr create`, `gh pr ready`, and `gh pr edit`
+  for retargeting or other edits), never app-native PR tools. If `gh auth status` shows the owner
+  account with `repo` scope for the repository host, an app-native account or relink error is not
+  an owner blocker; proceed with `gh`. If `gh` itself is unauthenticated, record a blocker naming
+  `gh auth`, not an app project relink.
   Reconcile current-execution PR matches in any state. Retry creation only if a bounded search
   finds none. Register one primary PR; surface duplicates.
   Put a `Model:` line immediately before the final `Spearheaded by [Phalanx]($pr_footer_url)` footer.

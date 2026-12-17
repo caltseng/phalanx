@@ -149,6 +149,30 @@ class ShiftPromptTest(unittest.TestCase):
         self.assertNotIn("open one ready", prompt)
         self.assertNotIn("mark it ready", prompt)
 
+    def test_kickoff_requires_gh_only_publication_in_both_modes(self):
+        for mode, create, ready in (
+            ("ready", "gh pr create --base release", "gh pr ready"),
+            ("draft", "gh pr create --draft --base release", "gh pr ready --undo"),
+        ):
+            with self.subTest(mode=mode):
+                item = {"id": "item", "repository_id": "repo", "goal": "Deliver",
+                        "execution": {"id": "execution", "state": {
+                            "publication_mode": mode, "target": "checked_in"}}}
+                prompt = shift.kickoff(item, "worktree", "nonce", "phx work", "release")
+                publication = " ".join(prompt.split("- `publication`:", 1)[1].split(
+                    "- `delivery`:", 1)[0].split())
+                for guidance in (
+                    f"`{create}`",
+                    f"`{ready}`",
+                    "from the worktree using only the `gh` CLI",
+                    "`gh pr edit` for retargeting or other edits",
+                    "never app-native PR tools",
+                    "`gh auth status` shows the owner account with `repo` scope",
+                    "relink error is not an owner blocker; proceed with `gh`",
+                    "unauthenticated, record a blocker naming `gh auth`, not an app project relink",
+                ):
+                    self.assertIn(guidance, publication)
+
     def test_kickoff_quotes_current_task_context_without_changing_authority(self):
         contexts = [
             None, [],
