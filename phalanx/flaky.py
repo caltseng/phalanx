@@ -19,9 +19,11 @@ FLAG_PREFIX = "flaky_test_suspected_"
 _FLAG_REFERENCE = re.compile(FLAG_PREFIX + "[0-9a-f]{24}")
 SIGNAL_MARKER = "flaky_test_signal "
 LEDGER = "flaky-ledger.json"
-# Evidence that alone makes a test suspect; plain PR failures need two distinct PRs.
-_SUSPECT_ALONE = {"fail_then_pass", "writer_signal", "base_failure"}
-_FAILED = {"action_required", "cancelled", "failure", "startup_failure", "timed_out"}
+# Evidence that makes a test suspect. A plain red check on a PR may be that PR's own regression,
+# so it only supports a suspect; cancelled or superseded runs are not failures.
+_SUSPECT = {"fail_then_pass", "writer_signal", "base_failure"}
+_FAILED = {"failure", "startup_failure", "timed_out"}
+_CHECK_PREFIX = "check:"
 _MAX_EVIDENCE = 20
 
 
@@ -32,7 +34,7 @@ def flag_kind(repository, test_id):
 
 def check_test_id(check):
     """The reconciler only sees check runs, so a check name stands in for its tests."""
-    return f"check:{check}"
+    return _CHECK_PREFIX + check
 
 
 def classify(test_paths, changed_paths, *, recent_failures=(), rerun=None):
@@ -158,27 +160,51 @@ class Ledger:
         write_json(self.path, current)
         self.saved = current
 
-    def record(self, repository, test_id, kind, source, url, at):
-        """Keep the first sighting, so an unchanged suspect keeps an unchanged flag."""
+    def record(self, repository, test_id, kind, source, url, at, check=None):
+        """Keep the first sighting, so an unchanged suspect keeps an unchanged flag.
+
+        Writer signals name their check, so check-level reconciler evidence can join them.
+        """
         key = (repository, test_id, kind, source, url)
         if not any((entry["repository"], entry["test_id"], entry["kind"], entry["source"], entry["url"]) == key
                    for entry in self.entries):
-            self.entries.append({"repository": repository, "test_id": test_id, "kind": kind,
-                                 "source": source, "url": url, "at": at.astimezone(UTC).isoformat()})
+            entry = {"repository": repository, "test_id": test_id, "kind": kind,
+                     "source": source, "url": url, "at": at.astimezone(UTC).isoformat()}
+            if check:
+                entry["check"] = check
+            self.entries.append(entry)
 
     def prune(self, now):
         cutoff = (now - WINDOW).isoformat()
         self.entries = [entry for entry in self.entries if entry["at"] >= cutoff]
 
-    def suspects(self):
-        """Group evidence by (repository, test id); keep only groups that are suspect."""
+    def suspects(self, links=()):
+        """Group evidence by (repository, test id); keep only groups that are suspect.
+
+        One flaky test keeps one flag: check-level reconciler evidence joins the writer test IDs
+        signalled for that check, unless an item already links the check-level flag, in which
+        case those writer signals join it instead.
+        """
+        named = {}
+        for entry in self.entries:
+            if entry["kind"] == "writer_signal" and entry.get("check"):
+                named.setdefault((entry["repository"], entry["check"]), set()).add(entry["test_id"])
         groups = {}
         for entry in self.entries:
-            groups.setdefault((entry["repository"], entry["test_id"]), []).append(entry)
+            repository, test_id = entry["repository"], entry["test_id"]
+            check_level = check_test_id(entry.get("check") or "")
+            if test_id.startswith(_CHECK_PREFIX):
+                check = test_id[len(_CHECK_PREFIX):]
+                if flag_kind(repository, test_id) not in links and named.get((repository, check)):
+                    for target in sorted(named[(repository, check)]):
+                        groups.setdefault((repository, target), []).append(entry)
+                    continue
+            elif entry.get("check") and flag_kind(repository, check_level) in links:
+                test_id = check_level
+            groups.setdefault((repository, test_id), []).append(entry)
         result = {}
         for key, entries in sorted(groups.items()):
-            pull_sources = {entry["source"] for entry in entries if entry["kind"] == "failed"}
-            if len(pull_sources) >= 2 or any(entry["kind"] in _SUSPECT_ALONE for entry in entries):
+            if any(entry["kind"] in _SUSPECT for entry in entries):
                 result[key] = sorted(entries, key=lambda entry: entry["at"], reverse=True)
         return result
 
@@ -236,7 +262,7 @@ def sync_flags(call, ledger, links, now=None):
     """
     now = now or datetime.now(UTC)
     ledger.prune(now)
-    suspects = ledger.suspects()
+    suspects = ledger.suspects(links)
     if not suspects and not ledger.raised:
         return []
     existing = {flag["kind"]: flag for flag in call("/v1/flags")["flags"]

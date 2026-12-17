@@ -20,8 +20,10 @@ managed repository adopts.
   whether the same check fails there. It also reads writer signals from holds and progress notes.
   Evidence lives for 7 days in `flaky-ledger.json` in the reconciler's state directory.
 - **Suspicion flag.** One stored `flaky_test_suspected_<hash>` flag exists per repository and
-  test id (`check:<name>` for check-run evidence). A fail-then-pass, a writer signal or a base
-  failure is enough; plain failures need two or more PRs. The reason lists the evidence and the
+  test id. A fail-then-pass, a writer signal or a base failure makes a test suspect; a plain red
+  check on a PR only adds evidence, since it may be that PR's own regression, and cancelled runs
+  are not failures. Check-run evidence (`check:<name>`) joins the writer test ids signalled for
+  that check, unless an open item already names the check-level flag. The reason lists the evidence and the
   open item whose goal names the flag, if any. The reconciler refreshes it as evidence changes
   and clears flags it raised once their evidence is older than 7 days. Flaky evidence reads never
   delay or fail an ordinary GitHub observation.

@@ -105,20 +105,26 @@ class DetectionTest(unittest.TestCase):
         self.assertEqual(found[0][3], NOW - timedelta(minutes=5))
         self.assertEqual(list(run_evidence([run(1, "success"), run(2, "failure")], HEAD, {"ci"}, NOW))[0][1], "failed")
 
-    def test_suspects_need_one_strong_signal_or_two_pull_requests(self):
+    def test_suspects_need_a_strong_signal_and_fold_into_writer_test_ids(self):
         ledger = Ledger(self.path)
         test = check_test_id("ci")
         ledger.record("repo", test, "failed", PR, "u1", NOW)
         ledger.record("repo", test, "failed", PR, "u1", NOW + timedelta(hours=1))
         self.assertEqual(len(ledger.entries), 1)
-        self.assertEqual(ledger.suspects(), {})
         ledger.record("repo", test, "failed", PR.replace("7", "8"), "u2", NOW)
-        self.assertEqual(list(ledger.suspects()), [("repo", test)])
+        self.assertEqual(ledger.suspects(), {}, "red checks on two PRs may be their own regressions")
+        self.assertEqual(list(run_evidence([run(1, "cancelled"), run(2, "success")], HEAD, {"ci"}, NOW)), [])
         for kind in ("fail_then_pass", "writer_signal", "base_failure"):
             with self.subTest(kind=kind):
                 single = Ledger(self.path)
                 single.record("repo", "t", kind, PR, "u", NOW)
                 self.assertEqual(list(single.suspects()), [("repo", "t")])
+        ledger.record("repo", test, "fail_then_pass", PR, "u3", NOW)
+        ledger.record("repo", "globe::rtl", "writer_signal", PR, "u4", NOW, check="ci")
+        self.assertEqual(list(ledger.suspects()), [("repo", "globe::rtl")])
+        self.assertEqual(len(ledger.suspects()[("repo", "globe::rtl")]), 4)
+        linked = ledger.suspects({flag_kind("repo", test): "item-q"})
+        self.assertEqual(list(linked), [("repo", test)], "an item linking the check-level flag keeps it")
         ledger.prune(NOW + timedelta(days=7, seconds=1))
         self.assertEqual(ledger.entries, [])
 

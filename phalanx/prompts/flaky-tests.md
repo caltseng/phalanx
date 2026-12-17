@@ -33,8 +33,9 @@ Never merge with a red required check, bypass protections or make a check non-re
 ## Captain: `flaky_test_suspected_*` flags
 
 The reconciler keeps one flag per repository and test id (`check:<name>` when only check runs
-are known). It raises it on a fail-then-pass on one head, a writer signal, the same failure on
-the base tip, or failures on two or more PRs within 7 days. The reason lists run evidence and
+are known; check-run evidence joins writer test ids for that check). It raises it on a
+fail-then-pass on one head, a writer signal (two PRs reporting the same test share it), or the
+same failure on the base tip within 7 days. The reason lists run evidence and
 any linked quarantine item.
 
 - Unlinked: without asking the owner, admit one quarantine-and-investigate item for that

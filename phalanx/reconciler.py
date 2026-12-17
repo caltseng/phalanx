@@ -268,7 +268,7 @@ class Reconciler:
         for signal in execution_signals(execution):
             urls = [url for url in signal.get("run_urls") or () if isinstance(url, str)]
             self.ledger.record(execution["repository_id"], signal["test_id"], "writer_signal", source,
-                               urls[0] if urls else "", datetime.now(UTC))
+                               urls[0] if urls else "", datetime.now(UTC), check=signal["check"])
 
     def record_runs(self, github, repo, base, pull, collected, names):
         """Record fail-then-pass and failing check runs; check the base tip for the same failure."""
