@@ -141,10 +141,10 @@ and obsolete exact-head release decisions.
 
 ## PR title convention
 
-On publication, delivery or status passes, read title, `isDraft` and flags. Prefix `[Blocked] ` for input
-waits or substantive blockers (failed checks, conflicts, actionable changes), `[WIP] ` for other drafts,
-otherwise no tag. Pending CI/review and informational flags aren't blockers. Replace only leading
-tags (any case) and whitespace. Retry title edit failures next pass without blocking.
+Check title, `isDraft` and flags at publication, delivery and status. Prefix `[Blocked] ` for input
+waits or substantive blockers (failed checks, conflicts, actionable changes), `[WIP] ` for other drafts.
+Pending CI/review and informational flags aren't blockers. Otherwise remove leading tags. Change only
+leading tags (case-insensitive) and whitespace. Retry failed edits next pass.
 
 ## Stage results
 
@@ -160,24 +160,21 @@ tags (any case) and whitespace. Retry title edit failures next pass without bloc
   `{"outcome": "succeeded", "reviewed_candidate": "<SHA>", "review_notes": "<evidence>"}`, or
   `{"outcome": "changes_required", "candidate": "<SHA>", "review_notes": "<findings>"}`.
 - `publication`: push to `origin` and $publication
-  Publish from the worktree using only the `gh` CLI (`gh pr create`, `gh pr ready`, and `gh pr edit`
-  for retargeting or other edits), never app-native PR tools. If `gh auth status` shows the owner
-  account with `repo` scope for the repository host, an app-native account or relink error is not
-  an owner blocker; proceed with `gh`. If `gh` itself is unauthenticated, record a blocker naming
-  `gh auth`, not an app project relink.
-  Reconcile current-execution PR matches in any state. Retry creation only if a bounded search
-  finds none. Register one primary PR; surface duplicates.
-  Put a `Model:` line immediately before the final `Spearheaded by [Phalanx]($pr_footer_url)` footer.
-  Name the runtime-reported model(s); for Auto or undisclosed models, say so rather than guessing.
-  On every write, ensure the footer occurs exactly once and last; preserve the model line and unrelated content.
-  Link fully resolved GitHub issues from `context_links` with `Fixes <owner>/<repo>#<number>`; use `Refs` for partial work.
+  From the worktree, use `gh pr create`, `gh pr ready`, and `gh pr edit` only, never app-native PR
+  tools. If `gh auth status` confirms the host's owner account and `repo` scope, ignore app relink
+  errors. If `gh` is unauthenticated, record a `gh auth` blocker, not an app relink.
+  Search all PR states for current-execution matches before retrying creation. Register one primary;
+  surface duplicates.
+  End with one `Spearheaded by [Phalanx]($pr_footer_url)` footer immediately after `Model:` (runtime
+  models or Auto/undisclosed). Preserve both and unrelated content on edits.
+  Link resolved `context_links` issues with `Fixes <owner>/<repo>#<number>`; use `Refs` for partial work.
   Submit `{"outcome": "succeeded", "pr_url": "https://github.com/<owner>/<repo>/pull/<number>"}`.
 - `delivery`: inspect status and GitHub every 30 minutes; act on flags under Merge decision.
-  Fix ready PRs on the same branch and writer without an attempt/result. Resume the loop if queued.
-  For drafts, verify candidate and base without ready-only CI; necessary pushes queue self-review,
-  then resubmit the PR URL. If a reply queues delivery, act on `last_reply` (reopen a closed primary
-  PR, restoring its branch if needed), then submit `{"outcome": "succeeded"}` to resume observation.
-  After verified target merge, check `Fixes` issues; close any still open with a comment linking the PR.
+  Fix ready PRs on the same branch and writer without attempt/result; resume if queued.
+  For drafts, verify candidate and base without ready-only CI; pushes queue self-review, then
+  resubmit PR URL. On a queued reply, follow `last_reply` (reopen primary PR, restore branch if
+  needed), then submit `{"outcome": "succeeded"}` to resume observation.
+  After verified target merge, close open `Fixes` issues with a PR-linked comment.
 - Technical failure: `{"outcome": "failed", "failure_reason": "<reason>"}`. Outages alone are
   not failed stages. For an unknown stage, ask.
 

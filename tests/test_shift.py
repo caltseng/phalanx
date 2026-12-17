@@ -164,12 +164,11 @@ class ShiftPromptTest(unittest.TestCase):
                 for guidance in (
                     f"`{create}`",
                     f"`{ready}`",
-                    "from the worktree using only the `gh` CLI",
-                    "`gh pr edit` for retargeting or other edits",
+                    "From the worktree, use `gh pr create`, `gh pr ready`, and `gh pr edit` only",
                     "never app-native PR tools",
-                    "`gh auth status` shows the owner account with `repo` scope",
-                    "relink error is not an owner blocker; proceed with `gh`",
-                    "unauthenticated, record a blocker naming `gh auth`, not an app project relink",
+                    "`gh auth status` confirms the host's owner account and `repo` scope",
+                    "ignore app relink errors",
+                    "If `gh` is unauthenticated, record a `gh auth` blocker, not an app relink",
                 ):
                     self.assertIn(guidance, publication)
 
