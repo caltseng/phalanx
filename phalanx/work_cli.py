@@ -8,9 +8,11 @@ from datetime import UTC, datetime
 import hashlib
 import json
 from pathlib import Path
+import re
 import time
 
 from .api_client import APIClient, APIError, quote_segment
+from .flaky import classify, flag_kind, signal_text
 from .git import git_text
 from .json_utils import print_json
 from .workspaces import owner_ref
@@ -172,6 +174,47 @@ def post_result(api, attempt, payload, key=None, *, version=None):
         resent = True
 
 
+def check_failure(api, args, cwd=None):
+    """Classify a failing required check against the diff, record it, and hold delivery if unrelated.
+
+    The progress note carries the classification and, when unrelated, the structured flaky signal
+    the reconciler deduplicates. A red check also gets a delivery hold naming the quarantine item.
+    """
+    if not re.fullmatch(r"[0-9a-f]{40}", args.head):
+        raise ValueError("--head must be the full PR head SHA")
+    try:
+        changed = git_text(cwd, "diff", "--name-only", f"{args.base}...{args.head}", error=ValueError).splitlines()
+    except ValueError as error:
+        raise ValueError(f"Cannot diff {args.base}...{args.head}; fetch both and retry. Nothing was posted") from error
+    verdict = classify(args.test_paths, changed, recent_failures=args.recent_failures, rerun=args.rerun)
+    unrelated = verdict["classification"] == "unrelated"
+    kind = flag_kind(args.repository, args.test_id)
+    signal = {"repository": args.repository, "check": args.check, "test_id": args.test_id,
+              "run_urls": args.run_urls, "head": args.head, "flag": kind}
+    if args.runner:
+        signal["runner"] = args.runner
+    if args.quarantine_item:
+        signal["quarantine_item"] = args.quarantine_item
+    note = (f"Required check {args.check} failed on {args.head}: {verdict['classification']} to this diff "
+            f"(test {args.test_id}). Evidence: {'; '.join(verdict['evidence'])}.")
+    if unrelated:
+        note += " " + signal_text(signal)
+    api("/v1/writer/progress", body={"note": note})
+    binding = api("/v1/writer")
+    hold = None
+    if unrelated and args.rerun != "passed":
+        state = binding["state"]
+        if (state["stage"], state["status"]) != ("delivery", "waiting_for_external"):
+            hold = "not recorded: hold delivery with this command once delivery is waiting on GitHub"
+        else:
+            owner = f"quarantine item {args.quarantine_item}" if args.quarantine_item else f"the quarantine item for {kind}"
+            wait = {"reason": f"Captain ({owner}): required check {args.check} fails for a test unrelated "
+                              f"to this diff. {signal_text(signal)}",
+                    "trigger": f"{args.test_id} is quarantined on the base, or {args.check} passes on {args.head}"}
+            hold = post_result(api, None, {"outcome": "external_wait", "wait": wait}, version=binding["version"])
+    return {**verdict, "flag": kind, "hold": hold}
+
+
 def configure_work_parser(work):
     actions = work.add_subparsers(dest="work_command", required=True)
     actions.add_parser("status", help="show this writer, its execution and open attempt")
@@ -221,6 +264,20 @@ def configure_work_parser(work):
     rework.add_argument("--version", type=int, required=True, help="inspected active question version")
     rework.add_argument("--decision-head", required=True, help="full PR head named by the question")
     rework.add_argument("--reason", required=True, help="fresh evidence the decision no longer applies and code needs rework")
+    failure = actions.add_parser("check-failure", help="classify a failing required check; hold delivery if unrelated")
+    failure.add_argument("--repository", required=True, help="the kickoff's Phalanx repository ID")
+    failure.add_argument("--base", required=True, help="target ref the diff is taken from, such as origin/main")
+    failure.add_argument("--head", required=True, help="full PR head SHA the check failed on")
+    failure.add_argument("--check", required=True, help="failing required check name")
+    failure.add_argument("--test", required=True, dest="test_id", help="stable failing test ID")
+    failure.add_argument("--run-url", action="append", required=True, dest="run_urls", help="failing run URL")
+    failure.add_argument("--test-path", action="append", default=[], dest="test_paths",
+                         help="the test, its fixtures and helpers, and the code they import")
+    failure.add_argument("--recent-failure", action="append", default=[], dest="recent_failures",
+                         help="run URL where the same test failed on the base or another PR within 7 days")
+    failure.add_argument("--rerun", choices=("passed", "failed"), help="the single same-head diagnostic rerun")
+    failure.add_argument("--runner", help="runner class or CPU, if known")
+    failure.add_argument("--quarantine-item", help="the quarantine item, once the Captain names it")
 
 
 def run_work(args):
@@ -279,6 +336,8 @@ def run_work(args):
             "outcome": "question_obsolete", "decision_head": args.decision_head,
             "wait": {"reason": args.reason, "trigger": "The same writer obtains Building before code rework"},
         }, version=args.version)
+    elif args.work_command == "check-failure":
+        result = check_failure(api, args)
     else:
         question = {"prompt": args.prompt, "options": args.options, "handoff": args.handoff}
         if args.proposed_default:

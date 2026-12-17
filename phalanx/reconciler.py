@@ -1,7 +1,8 @@
 """Background reconciler: read GitHub and git, post observations, and run trusted pre-PR checks.
 
 It never changes an execution's state and never blocks work. The server derives
-flags from what it posts. Local check results are reported, never gated on.
+flags from what it posts; it also keeps deduplicated flaky-test suspicion flags (see flaky.py).
+Local check results are reported, never gated on.
 """
 
 from contextlib import ExitStack, contextmanager
@@ -22,12 +23,13 @@ from .file_lock import try_file_lock
 from .git import run_git
 from .github import DEPLOYMENT_WINDOW, GitHubClient, GitHubError, github_repository, merge_method
 from .github_checks import collect_github_checks
+from .flaky import LEDGER, Ledger, check_test_id, execution_signals, quarantine_flags, run_evidence, sync_flags
 from .local_checks import CheckCommandError, run_check
 from .muster import direct_config
 from .json_utils import print_json
 from .priority import foreground_priority
 from .transitions import item_branch
-from .validation import Phase, PreOutcome
+from .validation import CheckKind, Phase, PreOutcome
 from .validation_policy import ValidationPolicyError, load_validation_policy
 from .workspaces import WorkspaceError, WorkspaceManager
 
@@ -59,6 +61,8 @@ class Reconciler:
         self.backoff = {}
         self.notified = set()
         self.last_heartbeat = None
+        self.ledger = Ledger(self.state / LEDGER)
+        self.base_runs = {}
         for repo, mapping in config.get("repositories", {}).items():
             check = mapping.get("post_merge_check")
             if check is not None and (not isinstance(check, str) or not check.strip() or len(check) > 255):
@@ -71,10 +75,17 @@ class Reconciler:
         remotes = repository_remotes(self.api.call)
         fetched, policies = {}, {}
         observed = 0
+        self.ledger = Ledger.load(self.state / LEDGER)
+        self.ledger.prune(datetime.now(UTC))
+        self.base_runs, links = {}, {}
         for execution in self.executions(errors):
             self.heartbeat()
             try:
                 repo = execution["repository_id"]
+                if execution.get("outcome") is None:
+                    links.update(dict.fromkeys(quarantine_flags(execution), execution["item_id"]))
+                if repo in self.config.get("repositories", {}):
+                    self.record_signals(execution)
                 if repo not in self.config.get("repositories", {}) or self.backoff.get(repo, 0) > self.clock():
                     continue
                 posted, job = self.observe(execution, remotes.get(repo, ""), fetched, policies)
@@ -101,6 +112,14 @@ class Reconciler:
                 self.api.call(path, {"head": head, "failures": failures})
             except (APIError, ReconcilerError, OSError, subprocess.SubprocessError) as error:
                 errors.append(f"{path}: {error}")
+        try:
+            sync_flags(self.api.call, self.ledger, links)
+        except (APIError, ReconcilerError) as error:
+            errors.append(f"flaky tests: {error}")
+        try:
+            self.ledger.save()
+        except OSError as error:
+            errors.append(f"flaky tests: cannot save {LEDGER}: {error}")
         try:
             self.notify_owner()
         except (APIError, ReconcilerError) as error:
@@ -180,6 +199,7 @@ class Reconciler:
         pull, duplicate_count = self.find_pull(github, owner, branch, primary)
         body = {"observed_at": datetime.now(UTC).isoformat()}
         checks = ()
+        evidence = None
         if pull is None:
             if execution.get("outcome") == "ready_for_check_in":
                 raise ReconcilerError("Completed ready execution's primary PR was not found")
@@ -229,14 +249,51 @@ class Reconciler:
                                           retry_after_seconds=collected.retry_after_seconds)
                     body["checks"] = collected.gate.state
                     body["check_reasons"] = [_clip(reason) for reason in collected.gate.reasons[:20]]
+                    if collected.head_runs:
+                        evidence = collected, {check.name for check in required if check.kind == CheckKind.CHECK_RUN}
                 if policy is not None:
                     checks = policy.local_checks or ()
                 body["feedback"] = [_clip(text) for _, text in self.feedback(github, pull.number)[:50]]
         execution_path = f"/v1/items/{quote_segment(item_id)}/executions/{quote_segment(execution['id'])}"
         result = self.api.call(execution_path + "/github-observation", body)
+        if evidence is not None:
+            self.record_runs(github, repo, base, pull, *evidence)
         if not checks or result["local_checks_recorded"]:
             return 1, None
         return 1, (execution_path + "/local-checks", pull.head_sha, self.checkout(repo, remote, fetched), checks)
+
+    def record_signals(self, execution):
+        """Fold writer flaky-test signals from holds and progress notes into the ledger."""
+        source = execution.get("primary_pr_url") or execution["item_id"]
+        for signal in execution_signals(execution):
+            urls = [url for url in signal.get("run_urls") or () if isinstance(url, str)]
+            self.ledger.record(execution["repository_id"], signal["test_id"], "writer_signal", source,
+                               urls[0] if urls else "", datetime.now(UTC), check=signal["check"])
+
+    def record_runs(self, github, repo, base, pull, collected, names):
+        """Record fail-then-pass and failing check runs; check the base tip for the same failure."""
+        now = datetime.now(UTC)
+        for name, kind, url, at in run_evidence(collected.head_runs, pull.head_sha, names, now):
+            test = check_test_id(name)
+            self.ledger.record(repo, test, kind, pull.url, url, at)
+            if kind != "failed":
+                continue
+            for base_name, base_kind, base_url, base_at in self.base_evidence(github, repo, base, names, now):
+                if base_name == name:
+                    self.ledger.record(repo, test, "base_failure" if base_kind == "failed" else base_kind,
+                                       f"base:{base}", base_url, base_at)
+
+    def base_evidence(self, github, repo, base, names, now):
+        """Read the base tip's check runs once a pass; flaky evidence never blocks observation."""
+        key = repo, base, frozenset(names)
+        if key not in self.base_runs:
+            try:
+                tip = github.get_branch_tip(base)
+                runs = github.get_commit_checks(tip, include_statuses=False, all_runs=True).check_runs
+                self.base_runs[key] = list(run_evidence(runs, tip, names, now))
+            except GitHubError:
+                self.base_runs[key] = []
+        return self.base_runs[key]
 
     @staticmethod
     def deployment(github, commit, name):

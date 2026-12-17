@@ -30,6 +30,17 @@ The retained writer then uses the control that matches the blocker:
   a still-applicable or unbound question, or one involving standing authority, trust,
   privacy or hard contracts. Resuming rework grants no release authority.
 
+### Failing required checks
+
+Writers classify a red required check against their diff before debugging, following the
+[flaky-tests prompt](../phalanx/prompts/flaky-tests.md) (`python -m phalanx shift prompt flaky-tests`).
+`python -m phalanx work check-failure` records the classification and evidence as progress.
+For an unrelated failure it also reports the structured flaky signal and, while the check is
+red, records the external hold above with the quarantine item and resume trigger. One
+same-head diagnostic rerun is allowed; rerunning until a pass is not. The hold never permits a
+merge with a red required check. [Flaky tests](flaky-tests.md) covers detection, deduplication
+and the quarantine convention.
+
 ### Attempt-free delivery results
 
 Use the bound writer, `stage: "delivery"` and exact `expected_version`; omit `attempt_id`.
@@ -59,6 +70,7 @@ python -m phalanx work capacity delivering
 python -m phalanx work progress --note "Current progress"
 python -m phalanx work result --attempt ATTEMPT --file RESULT_JSON
 python -m phalanx work question "Decision needed" --attempt ATTEMPT --handoff "Resume context"
+python -m phalanx work check-failure --repository REPO --base origin/main --head SHA --check NAME --test TEST --run-url URL
 ```
 
 Capacity transitions are fenced by writer identity/allocation revision, not lease expiry.

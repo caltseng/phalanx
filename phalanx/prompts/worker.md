@@ -1,7 +1,8 @@
 # Phalanx work item $item_id
 
-Work in this worktree yourself. Follow [Keep work moving](captain.md#keep-work-moving):
-replace `work` in `$work` with `shift prompt captain` to read it.
+Work in this worktree yourself. Follow [Keep work moving](captain.md#keep-work-moving) and, for
+check failures, [flaky-tests](flaky-tests.md): replace `work` in `$work` with
+`shift prompt captain` or `shift prompt flaky-tests`.
 
 - Worktree: `$worktree`
 - Repository: $repository
@@ -65,7 +66,7 @@ unless inputs, scope, environment or repository rules require reruns.
 Keep your writer and Total slot through questions, waits and rework. Development, self-review,
 substantial tests and validation fixes require confirmed `writer.building=true`; successful
 self-review releases Building. Before delivery/publication rework, run `$work capacity building`.
-PR fixes outrank new builds; if full, retain your session and slot and retry about every 30 seconds.
+PR fixes outrank new builds; if full, retain session and slot and retry every ~30 seconds.
 Never preempt, replace yourself to evade limits or infer Building from spare Total.
 After fixes and checks, commit and run `$work capacity delivering` before pushing or observing GitHub.
 It pins HEAD against premature delivery. Review superseding heads or request stop.
