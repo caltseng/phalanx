@@ -130,24 +130,29 @@ says it is not configured; the [worker prompt](../phalanx/prompts/worker.md) cov
 ### Prepared checks environments
 
 Keep each repository's prepared checks environment outside item worktrees and record its
-exact interpreter or command prefix in the shift mapping. For Windows npm/Playwright checks,
-use a private shim that delegates to the tracked [`scripts/checks.ps1`](../scripts/checks.ps1)
-with `-EnvironmentRoot $PSScriptRoot` and `@args`:
+exact interpreter or command prefix in the shift mapping. Windows npm/Playwright checks use a private
+`checks.ps1` shim delegating to the tracked [`scripts/checks.ps1`](../scripts/checks.ps1):
+
+```powershell
+& "C:\muster\phalanx\scripts\checks.ps1" -EnvironmentRoot $PSScriptRoot @args
+exit $global:LASTEXITCODE
+```
+
+Arguments like `node -e` and exit codes pass through unchanged. PowerShell drops a bare
+`--`; quote it (`'--'`).
 
 ```json
 {"checks_environment": "& \"C:\\muster\\envs\\example\\checks.ps1\""}
 ```
 
-Writers invoke it from their item worktree, for example
-`& "C:\muster\envs\example\checks.ps1" npm run ci`. `checks.ps1` is Windows-only;
+Writers run it from their item worktree, e.g. `& "C:\muster\envs\example\checks.ps1" npm run ci`.
 macOS/Linux use a POSIX prefix such as `/srv/muster/envs/example/run npm run ci`.
 
-The tracked Windows wrapper copies dependencies into an isolated, temporary worktree
-`node_modules`. It unlinks a recognized legacy prepared junction without touching
-its target, and refuses to replace other existing dependencies. Operators must
-replace private shims that still create junctions with delegating shims and retire
-their existing prepared junctions while checks are idle. Never run `npm ci` or
-`npm install` in a prepared-env worktree, directly or through the shim.
+The tracked wrapper copies dependencies into a temporary worktree `node_modules`. It
+unlinks a recognized legacy prepared junction without touching its target and refuses
+to replace other dependencies. Operators must replace junction-creating shims and
+retire prepared junctions while checks are idle. Never run `npm ci` or `npm install`
+in a prepared-env worktree.
 
 The [Captain wake automatically refreshes managed npm environments](npm-provisioning.md#prepared-checks-refresh); writers use CI while their local environment is stale.
 

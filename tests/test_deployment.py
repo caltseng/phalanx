@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import signal
 import subprocess
@@ -573,6 +574,44 @@ class ChecksWrapperTest(unittest.TestCase):
             self.assertEqual(result.returncode, 1)
             self.assertIn("refusing to replace", result.stderr)
             self.assertEqual((tree / "node_modules" / "preserve").read_text(), "local state")
+
+    def test_documented_shim_forwards_arguments_and_exact_exit_code(self):
+        root_path = Path(__file__).resolve().parents[1]
+        docs = (root_path / "docs" / "direct-path.md").read_text(encoding="utf-8")
+        shim = re.search(r"```powershell\n(.*?)```", docs, re.DOTALL).group(1)
+        wrapper = str(root_path / "scripts" / "checks.ps1")
+        self.assertIn(r"C:\muster\phalanx\scripts\checks.ps1", shim)
+        shim = shim.replace(r"C:\muster\phalanx\scripts\checks.ps1", wrapper)
+
+        def quote(value):
+            return "'" + str(value).replace("'", "''") + "'"
+
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            environment = root / "env"
+            tree = root / "worktree"
+            (environment / "node_modules").mkdir(parents=True)
+            tree.mkdir()
+            lock = '{"lockfileVersion":3}\n'
+            (environment / "lock.sha256").write_text(hashlib.sha256(lock.encode()).hexdigest())
+            (tree / "package-lock.json").write_text(lock)
+            (environment / "checks.ps1").write_text(shim, encoding="utf-8")
+            probe = root / "probe.py"
+            probe.write_text("import sys\nprint(sys.argv[1:])\nsys.exit(int(sys.argv[-1]))\n")
+            # The writer's own scope assigns LASTEXITCODE; the wrapper must still report the command's code.
+            driver = root / "driver.ps1"
+            driver.write_text(
+                "$LASTEXITCODE = 0\n"
+                f"& {quote(environment / 'checks.ps1')} {quote(sys.executable)} {quote(probe)} "
+                "-e 'a b' -EnvironmentRoot -Env 7\n"
+                "\"exit=$global:LASTEXITCODE\"\nexit $global:LASTEXITCODE\n", encoding="utf-8")
+            result = subprocess.run(["powershell", "-NoProfile", "-File", str(driver)],
+                                    cwd=tree, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
+            self.assertIn("['-e', 'a b', '-EnvironmentRoot', '-Env', '7']", result.stdout)
+            self.assertIn("exit=7", result.stdout)
+            self.assertFalse((tree / "node_modules").exists())
+            self.assertEqual(list(tree.glob(".phalanx-checks-*")), [])
 
 
 class ServerPriorityTest(unittest.TestCase):
