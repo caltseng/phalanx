@@ -39,7 +39,8 @@
   const queued = {
     id: "queue", itemId: "item-queue", title: "Tidy docs", repo: "example/docs",
     stage: "development", status: "queued", lastAdvancedAt: hourAgo, createdAt: hourAgo, publicationMode: "draft",
-    nextAction: "Waiting on a prerequisite with a very long explanation that must stay discoverable without stacking desktop metadata"
+    nextAction: "Waiting on a prerequisite with a very long explanation that must stay discoverable without stacking desktop metadata. " +
+      "The prerequisite has not cleared and the next writer will resume this work after the dependency is ready."
   };
   const external = { ...queued, id: "external", title: "Await CI", status: "waiting_for_external" };
   const upstreamIds = ["a1".repeat(16), "725408f472f0484e90cc9af8fd3774d6"];
@@ -54,7 +55,7 @@
         phrase: "to reach its milestone (Prerequisite execution is missing. Repair or replace it.)",
         reason: "Prerequisite execution is missing. Repair or replace it." }
     ] };
-  const resumed = { ...queued, id: "resumed", title: "Resumed work",
+  const resumed = { ...queued, id: "resumed", title: "Resumed work", nextAction: null,
     writer: { state: "ended", runtime: "codex", captainId: "cap-ended", sessionId: nativeId, sessionLink: sessionLink(codexUrl) } };
   const failure = {
     id: "fail", title: "Audit build", repo: "example/service", stage: "report_drafting",
@@ -157,7 +158,7 @@
     item, attempt: "att2",
     usage: item.id === "run" ? usageFixture : undefined,
     question: item.id === "wait" ? { prompt: "Which target?", options: ["staging", "prod"], proposedDefault: "staging" } : null,
-    dependencies: [{ title: "Build", milestone: "verified", status: "satisfied" }],
+    dependencies: item.waitDependencies || [{ title: "Build", milestone: "verified", status: "satisfied" }],
     events: [{
       at: now, event: "result", fromStage: cursor ? "development" : "self_review",
       stage: cursor ? "self_review" : "development", status: "queued", reason: "Review loop"
@@ -208,7 +209,7 @@
         return new Promise(resolve => { pending = resolve; });
       }
       return snapshot("detail:" + id + ":" + cursor,
-        detailData([running, success, observed, ready, short, failure, draft].find(row => row.id === id), cursor));
+        detailData([running, success, observed, ready, short, failure, draft, blocked].find(row => row.id === id), cursor));
     }
   };
   let releaseOverview;
@@ -288,7 +289,7 @@
         }
       }
       if (innerWidth >= 360) {
-        const mobileLines = row.querySelector(".reason").textContent ? 3 : 2;
+        const mobileLines = row.querySelector(".reason.faint")?.textContent ? 3 : 2;
         assert(bands.length <= (innerWidth > 760 ? 1 : mobileLines),
           "Closed row uses too many lines at " + innerWidth + "px: " + row.textContent);
       }
@@ -410,8 +411,17 @@
     assert(line("resumed").querySelector(".writer").textContent === "session",
       "Historical session links do not repeat meaningless ended labels");
     const blockedReason = line("blocked").querySelector(".reason");
+    const queueReason = line("queue").lastElementChild;
+    const queueStyle = getComputedStyle(queueReason);
+    assert(queueReason.textContent === queued.nextAction && queueReason.title === queued.nextAction &&
+      queueReason.clientWidth > 0 && queueReason.scrollWidth > queueReason.clientWidth &&
+      queueStyle.whiteSpace === "nowrap" && queueStyle.textOverflow === "ellipsis" &&
+      line("queue").querySelector(".repo").clientWidth > 0,
+    "Long queue reason truncates in the final cell without hiding the repository at " + innerWidth + "px");
+    assert(line("resumed").lastElementChild.textContent === "queued" &&
+      line("done").querySelector(".stage").textContent === "Merged", "Rows without a reason keep their status labels");
     const dependencyLinks = [...blockedReason.querySelectorAll("a.dependency")];
-    assert(blockedReason.textContent === blocked.waitReason && !/[0-9a-f]{32}/.test(blockedReason.textContent) &&
+    assert(blockedReason.innerText === blocked.waitReason && !/[0-9a-f]{32}/.test(blockedReason.innerText) &&
       dependencyLinks.length === 2 && dependencyLinks[0].getAttribute("href") === "/operator/items/" + upstreamIds[0] &&
       dependencyLinks[0].textContent === "Add the host-configurable motion contract" &&
       dependencyLinks[1].textContent === "item 725408f4",
@@ -419,9 +429,9 @@
     assert(upstreamIds.every(id => blockedReason.title.includes(id)) &&
       blockedReason.title.includes("Prerequisite execution is missing"),
     "The dependency tooltip keeps full IDs and recorded reasons");
-    assert(dependencyLinks.every(link => getComputedStyle(link).display === "inline" &&
-      [...link.getClientRects()].every(rect => rect.height < 30)),
-    "Prerequisite links stay inline with the sentence at " + innerWidth + "px");
+    assert(dependencyLinks.every(link => innerWidth <= 760 ? !link.getClientRects().length :
+      getComputedStyle(link).display === "inline" && link.getClientRects().length > 0),
+    "Prerequisite links stay inline on desktop and leave the tab order on narrow rows");
     if (innerWidth > 760) {
       for (const selector of [".captains", ".sec-active .items", ".sec-queued .items", ".closed"]) {
         const rows = [...root.querySelectorAll(selector + " > .row > .line")];
@@ -640,6 +650,14 @@
         JSON.stringify({ health: health.textContent, counts: summary.querySelector(".counts").textContent }));
       checkClosedTiming();
       checkCompactRows();
+      if (innerWidth <= 760) {
+        item("blocked").closest(".line").lastElementChild.click();
+        await tick();
+        const detail = document.getElementById(item("blocked").getAttribute("aria-controls"));
+        assert(item("blocked").getAttribute("aria-expanded") === "true" &&
+          upstreamIds.every(id => detail?.querySelector(`a[href="/operator/items/${id}"]`)?.getClientRects().length),
+        "Clicking the narrow summary expands the item with both prerequisite links");
+      }
       if (checkActiveLayout) {
         const rows = [...section("active").querySelectorAll(".line")];
         const cells = selector => rows.map(row => row.querySelector(selector));
@@ -1084,8 +1102,10 @@
     assert(item("short").closest("li").querySelector(".reason").textContent.endsWith("wanted: merged"), "Ready shortfall visible");
     assert(item("fail").closest("li").querySelector(".reason").textContent === "wanted: merged", "Failed shortfall visible");
     const cancelledRow = item("cancelled").closest("li");
-    assert(!cancelledRow.querySelector(".reason").textContent && cancelledRow.querySelector(".line .name > .cancel-reason")
-      .textContent === "Owner withdrew the rollout", "Cancellation explains why without a target shortfall");
+    assert(cancelledRow.querySelector(".line").lastElementChild.textContent === cancelled.cancellation.reason &&
+      !cancelledRow.querySelector(".stage").textContent &&
+      !cancelledRow.querySelector(".name").textContent.includes(cancelled.cancellation.reason),
+    "Cancellation explains why only in the final cell");
     assert(cancelledRow.querySelector(".pr").textContent === "why", "Cancellation report has a meaningful label");
     const group = root.querySelector(".cancel-group");
     assert(group && !group.open && group.querySelector("summary").textContent.includes("2 superseded items") &&
@@ -1097,9 +1117,9 @@
       assert(document.activeElement === item(to), "Keyboard navigation skips collapsed rows in both directions");
     }
     group.querySelector("summary").click();
-    assert(group.open && [...group.querySelectorAll(".line .name > .cancel-reason")]
+    assert(group.open && [...group.querySelectorAll(".line > .reason-summary")]
       .map(node => node.textContent).join(", ") === "Superseded, Superseded",
-    "Grouped items show the same short inline label");
+    "Grouped items show the same short label in the final cell");
     group.querySelector("summary").click();
     assert(root.querySelector(".fgroup .captain-ref.captain-ended .t-muted .mark-captain") &&
       root.querySelector(".fgroup .captain-ref.captain-ended").textContent.includes("ended"),

@@ -302,12 +302,11 @@ body { margin: 0; }
   }
   .closed > .row > .detail { grid-column: 1 / -1; }
   .closed .name > .title:not(:only-child) { min-width: 4.5rem; }
-  .closed .name:has(> .superseded) > .title { min-width: 0; }
   .closed .name > .chip { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 }
 @media (760px < width <= 960px) {
   .rows.closed {
-    grid-template-columns: 1.6rem minmax(8rem, 3fr) minmax(4rem, .7fr) 8.5rem max-content 3.6rem max-content fit-content(5rem);
+    grid-template-columns: 1.6rem minmax(8rem, 3fr) minmax(4rem, .7fr) 8.5rem max-content 3.6rem max-content fit-content(6rem);
   }
   .rows.closed, .items .line { column-gap: .5rem; }
   .closed-prefix { display: none; }
@@ -323,22 +322,18 @@ body { margin: 0; }
 .age { color: var(--muted); }
 .sec-active .age { text-align: start; }
 .closed .age, .closed .dur { text-align: start; }
-.closed .cancelled .name > .title, .cancel-group > summary, .cancel-reason { color: var(--muted); }
+.closed .cancelled .name > .title, .cancel-group > summary { color: var(--muted); }
 .cancel-group-row { grid-column: 1 / -1; }
 .cancel-group > summary {
   cursor: pointer; padding: .5rem .6rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .cancel-group > .rows { margin: 0 .6rem .5rem; }
-.cancel-reason {
-  flex: 0 1 auto; min-width: 0; max-width: 40%; font-size: .9em;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.cancel-reason.superseded { flex: none; max-width: none; }
 .dur .worked-time { color: var(--ink); }
 .sec-recently-closed .worked-time { font-weight: normal; }
 .dur .queue-time { color: var(--muted); }
 .reason { color: var(--muted); }
-/* Prerequisite links read as part of the sentence, even where standalone links grow to 44px. */
+.closed .reason-summary { font-size: .9em; }
+.reason-label { display: none; }
 .phalanx-board .reason a.dependency { display: inline; min-width: 0; min-height: 0; }
 .item-captain, .captain-environment { display: inline-grid; align-items: center; gap: .4rem; flex: none; }
 .item-captain { grid-template-columns: var(--helmet-width, 16px) 16px; }
@@ -491,15 +486,20 @@ body { margin: 0; }
   .items .line > .reason {
     order: 3; flex: 1 1 100%; padding-left: 0; white-space: normal; overflow-wrap: anywhere;
   }
+  .items .line > .reason-summary { white-space: nowrap; overflow-wrap: normal; }
+  /* Keep clipped links out of the narrow row's tab order; the row opens the full list. */
+  .reason-links { display: none; }
+  .reason-label { display: inline; }
   .captains .captain-name { flex-wrap: wrap; }
   .captains .line > .captain-helmet { order: 0; flex: 0 0 44px; justify-content: center; }
   .item-captain { --helmet-width: 44px; }
   /* Closed rows: title, repository and output above the outcome, age and worked/queued time. */
   .closed .line > .repo { order: 0; max-width: 30%; }
   .closed .line > .reason { order: 3; flex: 1 1 100%; }
+  .closed .line > .reason-summary { flex-basis: 0; }
   .closed .line > .pr { order: 1; }
   .closed .line > .dur { flex: none; margin-inline-start: auto; }
-  .closed .line > :is(.dur, .reason):empty, .closed-prefix { display: none; }
+  .closed .line > :is(.stage, .dur, .reason):empty, .closed-prefix { display: none; }
   .closed .line > .stage::before { content: none; }
   .detail { padding-left: .9rem; }
   /* The header scrolls away on phones instead of covering a third of the screen. */

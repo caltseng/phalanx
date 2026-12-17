@@ -32,18 +32,21 @@
   // reason is exactly the readable sentence built from those prerequisites.
   function reasonCell(item, flags) {
     const text = rowReason(item, flags);
+    const className = "reason" + (item.status === "queued" || item.status === "waiting_for_external" || item.waitReason
+      ? " reason-summary" : "");
     const dependencies = item.waitDependencies || [];
     if (!dependencies.length || item.waitReason !==
       "Waiting for " + dependencies.map(dependency => dependency.title + " " + dependency.phrase).join("; ")) {
-      return h("span", { class: "reason", title: text, text });
+      return h("span", { class: className, title: text, text });
     }
     const detail = dependencies.map(dependency => dependency.title + " (item " + dependency.itemId + ") · " +
       label(dependency.milestone || "milestone") + " · " + dependency.reason);
-    return h("span", { class: "reason", title: "Waiting for:\n" + detail.join("\n") }, "Waiting for ",
-      dependencies.flatMap((dependency, i) => [i ? "; " : "",
+    return h("span", { class: className, title: "Waiting for:\n" + detail.join("\n") },
+      h("span", { class: "reason-label", text }),
+      h("span", { class: "reason-links" }, "Waiting for ", dependencies.flatMap((dependency, i) => [i ? "; " : "",
         h("a", { class: "dependency", href: "/operator/items/" + encodeURIComponent(dependency.itemId),
           "data-focus": "dependency:" + item.id + ":" + i, text: dependency.title }),
-        " " + dependency.phrase]));
+        " " + dependency.phrase])));
   }
 
   function writerCell(item) {
@@ -118,15 +121,16 @@
     const stateText = closed ? label(outcomeKey(item)) : label(item.status);
     const cancellation = cancelled ? item.cancellation : null;
     const superseded = cancellation?.reason_category === "superseded" || legacySupersedingItem(cancellation);
-    const cancellationLabel = superseded ? "Superseded" : cancellation?.reason;
+    const cancellationSummary = superseded ? "Superseded" : firstLine(cancellation?.reason);
     const wanted = closed ? shortfall(item) : "";
     const cells = closed ? [
-      h("span", { class: "stage", text: stateText }),
+      h("span", { class: "stage", text: cancellationSummary ? "" : stateText }),
       h("span", { class: "age" }, h("span", { class: "closed-prefix", text: "closed " }),
         ago(item.closedAt, now, { "aria-label": "Closed" })),
       prCell(item, recordReport),
       closedTiming(item),
-      h("span", { class: "reason faint", title: wanted || null, text: wanted })
+      h("span", { class: cancellationSummary ? "reason reason-summary" : "reason faint",
+        title: cancellation?.reason || cancellationSummary || wanted || null, text: cancellationSummary || wanted })
     ] : [
       h("span", { class: "stage", title: "Stage " + label(item.stage) + " · " + label(item.status),
         text: label(item.stage) + (item.publicationMode === "draft" ? " · draft only" : "") }),
@@ -139,10 +143,7 @@
     ];
     const line = h("div", { class: "line" },
       glyph(itemTone, stateText),
-      h("span", { class: "name" }, itemCaptain(item, captains), title,
-        cancellationLabel && h("span", { class: superseded ? "cancel-reason superseded" : "cancel-reason",
-          title: cancellationLabel, text: cancellationLabel }),
-        chips(flags)),
+      h("span", { class: "name" }, itemCaptain(item, captains), title, chips(flags)),
       h("span", { class: "repo", title: item.repo, text: item.repo }),
       cells);
     const row = h("li", { class: "row t-" + itemTone + (cancelled ? " cancelled" : "") + (expanded ? " open" : "") +

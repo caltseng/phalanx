@@ -134,7 +134,7 @@ with recovery and the owner-approval count visible; approvals stay in Needs you.
 
 Active means running or writer-bound; other open work is queued/waiting.
 Recently closed is newest first with output links and its own pager. Cancelled rows are
-muted and show **Superseded** or a single-line reason beside the title, truncated as needed.
+muted and show **Superseded** or a single-line reason in the final column, truncated as needed.
 Open the item details for the full recorded reason and linked replacements when available,
 or use **why** to open the cancellation report. Cancelled rows do not show a wanted target or timing for an
 execution that never started. Consecutive supersessions with the same reason share a
@@ -145,7 +145,8 @@ abbreviations and dependency references are not displayed as replacements. Backl
 overdue-dispatch and pickup-blocked warnings come from server flags with their reason
 and recovery; dependencies and pause are not missed launches. Dependency waits read
 `Waiting for <prerequisite title> to merge` (or the required milestone), with each title
-linked to its item page; the reason tooltip and item details keep the item IDs and
+linked to its item page on desktop. On narrow screens, open the row for the full list of links.
+The reason tooltip and item details keep the item IDs and
 recorded reasons, and an unavailable title falls back to a short item ID.
 
 ### New work item (local board)
@@ -166,7 +167,8 @@ inserts the row without changing filters, pager or scroll.
 Open columns: accessible status glyph, short server-derived title/flags, repository,
 stage/time, primary PR/report, writer state and reason/next action. Writer states include
 busy, idle, unconfirmed launch, stopped/error and no writer. Narrow rows wrap title/
-age, metadata, then reason without truncating it.
+age, metadata, then reason. Queue and wait summaries stay on one line and truncate as needed;
+the status glyph and expanded details still identify the underlying status.
 
 Open **active** age starts at the first persisted attempt and survives waits, rework and
 replacements; reruns start a new clock. Before activation, **queued** age is elapsed
@@ -183,7 +185,7 @@ recorded closure is not a substitute for a missing GitHub merge timestamp. Show 
 wanted target only for a shortfall. Only display text maps `checked_in` to Merged; API,
 filter and storage values stay exact.
 
-Cancelled rows show the reason inline, using **Superseded** for structured supersessions
+Cancelled rows show the final reason instead of repeating **Cancelled**, using **Superseded** for structured supersessions
 and reason-only records in the `Superseded before launch by <item ID>, <explanation>`
 format. The fallback is display-only: details retain the full reason and replacement
 link, while grouping still uses structured metadata.
