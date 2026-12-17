@@ -163,8 +163,8 @@ leading tags (case-insensitive) and whitespace. Retry failed edits next pass.
   From the worktree, use `gh pr create`, `gh pr ready`, and `gh pr edit` only, never app-native PR
   tools. If `gh auth status` confirms the host's owner account and `repo` scope, ignore app relink
   errors. If `gh` is unauthenticated, record a `gh auth` blocker, not an app relink.
-  Search all PR states for current-execution matches before retrying creation. Register one primary;
-  surface duplicates.
+  Retry creation only if a bounded all-state search finds no current-execution PR. Register one
+  primary PR; surface duplicates.
   End with one `Spearheaded by [Phalanx]($pr_footer_url)` footer immediately after `Model:` (runtime
   models or Auto/undisclosed). Preserve both and unrelated content on edits.
   Link resolved `context_links` issues with `Fixes <owner>/<repo>#<number>`; use `Refs` for partial work.
