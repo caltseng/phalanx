@@ -160,13 +160,13 @@ leading tags (case-insensitive) and whitespace. Retry failed edits next pass.
   `{"outcome": "succeeded", "reviewed_candidate": "<SHA>", "review_notes": "<evidence>"}`, or
   `{"outcome": "changes_required", "candidate": "<SHA>", "review_notes": "<findings>"}`.
 - `publication`: push to `origin` and $publication
-  From the worktree, use `gh pr create`, `gh pr ready`, and `gh pr edit` only, never app-native PR
-  tools. If `gh auth status` confirms the host's owner account and `repo` scope, ignore app relink
-  errors. If `gh` is unauthenticated, record a `gh auth` blocker, not an app relink.
-  Retry creation only if a bounded all-state search finds no current-execution PR. Register one
-  primary PR; surface duplicates.
+  Use the `gh` CLI from the worktree (`gh pr create`, `gh pr ready`, `gh pr edit`), never app-native
+  PR tools. If `gh auth status` confirms the host's owner account and `repo` scope, ignore app
+  relink errors. If `gh` is unauthenticated, record a `gh auth` blocker, not an app relink.
+  Reconcile current-execution PRs in all states. Create only if a bounded search finds no match.
+  Register one primary; surface duplicates.
   End with one `Spearheaded by [Phalanx]($pr_footer_url)` footer immediately after `Model:` (runtime
-  models or Auto/undisclosed). Preserve both and unrelated content on edits.
+  models or Auto/undisclosed). Preserve both and unrelated content.
   Link resolved `context_links` issues with `Fixes <owner>/<repo>#<number>`; use `Refs` for partial work.
   Submit `{"outcome": "succeeded", "pr_url": "https://github.com/<owner>/<repo>/pull/<number>"}`.
 - `delivery`: inspect status and GitHub every 30 minutes; act on flags under Merge decision.

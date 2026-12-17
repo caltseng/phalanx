@@ -164,7 +164,7 @@ class ShiftPromptTest(unittest.TestCase):
                 for guidance in (
                     f"`{create}`",
                     f"`{ready}`",
-                    "From the worktree, use `gh pr create`, `gh pr ready`, and `gh pr edit` only",
+                    "Use the `gh` CLI from the worktree (`gh pr create`, `gh pr ready`, `gh pr edit`)",
                     "never app-native PR tools",
                     "`gh auth status` confirms the host's owner account and `repo` scope",
                     "ignore app relink errors",
