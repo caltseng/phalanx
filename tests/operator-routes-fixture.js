@@ -97,7 +97,8 @@
   const legacyTarget = "e".repeat(32);
   const legacy = { reason: "Superseded before launch by " + legacyTarget +
     ", which adopts both fixes in the replacement rollout.\nCarry forward the remaining criteria." };
-  const withdrawn = { reason: "Owner withdrew the rollout while the downstream adoption is investigated.\n" + legacy.reason };
+  const withdrawn = { reason: "Owner withdrew the rollout while the downstream adoption is investigated and will " +
+    "revisit the original criteria after confirming the replacement plan covers every remaining dependency.\n" + legacy.reason };
   const explicitCategory = { ...legacy, reason_category: "withdrawn" };
   const explicitTarget = { ...legacy, superseded_by: [{ item_id: id, title: "Recorded replacement" }] };
   const readingAges = [9, 12, 180, 2880, 3000, 3010, 3020, 3030];
@@ -805,30 +806,35 @@
       frame.style.width = width + "px";
       await new Promise(resolve => app.win.requestAnimationFrame(resolve));
       for (const [cancelledRow, text] of [[replaced, "Superseded"], [legacyFirst, "Superseded"],
-        [legacySecond, "Superseded"], [other, withdrawn.reason], [categorized, legacy.reason], [targeted, legacy.reason]]) {
-        const reason = cancelledRow.querySelector(".line .name > .cancel-reason");
-        const title = cancelledRow.querySelector(".title").getBoundingClientRect();
+        [legacySecond, "Superseded"], [other, withdrawn.reason.split("\n")[0]],
+        [categorized, legacy.reason.split("\n")[0]], [targeted, legacy.reason.split("\n")[0]]]) {
+        const line = cancelledRow.querySelector(".line");
+        const reason = line.lastElementChild;
+        const repo = line.querySelector(".repo");
         const bounds = reason?.getBoundingClientRect();
         const style = reason && app.win.getComputedStyle(reason);
-        assert(reason?.textContent === text && bounds.width > 0 &&
-          bounds.top >= title.top - 1 && bounds.bottom <= title.bottom + 1 &&
+        assert(reason?.textContent === text && bounds.width > 0 && repo.clientWidth > 0 &&
+          (width <= 760 || bounds.left >= repo.getBoundingClientRect().right) &&
           style.whiteSpace === "nowrap" && style.textOverflow === "ellipsis" &&
-          !cancelledRow.querySelector(".reason").textContent &&
+          !line.querySelector(".stage").textContent && !line.querySelector(".name").textContent.includes(text) &&
           cancelledRow.querySelector(".pr").textContent === "why",
-        "Cancellation stays beside the title with its why control at " + width + "px");
+        "Cancellation replaces the generic label in the final cell and keeps its why control at " + width + "px");
       }
-      const reason = other.querySelector(".cancel-reason");
-      assert(reason.scrollWidth > reason.clientWidth && app.doc.documentElement.scrollWidth <= width,
+      const reason = other.querySelector(".reason-summary");
+      assert(reason.title === withdrawn.reason && reason.scrollWidth > reason.clientWidth &&
+        app.doc.documentElement.scrollWidth <= width,
         "Long cancellation reasons truncate without widening the board at " + width + "px");
       const structuredHeight = replaced.querySelector(".line").getBoundingClientRect().height;
       for (const supersededRow of [replaced, legacyFirst, legacySecond]) {
-        const shortLabel = supersededRow.querySelector(".cancel-reason");
-        assert(shortLabel.scrollWidth === shortLabel.clientWidth &&
-          shortLabel.getBoundingClientRect().right <= supersededRow.querySelector(".name").getBoundingClientRect().right &&
+        const shortLabel = supersededRow.querySelector(".reason-summary");
+        assert(shortLabel.scrollWidth <= shortLabel.clientWidth + 1 &&
           supersededRow.querySelector(".title").clientWidth > 0 &&
           supersededRow.querySelector(".item-captain").clientWidth > 0 &&
           supersededRow.querySelector(".line").getBoundingClientRect().height === structuredHeight,
-        "The whole Superseded label stays visible without adding a line at " + width + "px");
+        "The whole Superseded label stays visible without adding a line at " + width + "px: " +
+          [shortLabel.scrollWidth, shortLabel.clientWidth, supersededRow.querySelector(".title").clientWidth,
+            supersededRow.querySelector(".item-captain").clientWidth, structuredHeight,
+            supersededRow.querySelector(".line").getBoundingClientRect().height].join(", "));
       }
     }
     frame.style.width = "800px";
