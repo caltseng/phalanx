@@ -56,10 +56,11 @@ class ShiftConfigTest(unittest.TestCase):
         item = {"id": "item", "repository_id": "repo", "target": "checked_in", "goal": "Footer",
                 "execution": {"id": "execution", "state": {"publication_mode": "ready", "target": "checked_in"}}}
         default = shift.kickoff(item, "worktree", "nonce", "phx work", "main")
-        self.assertIn("`Spearheaded by [Phalanx](https://github.com/caltseng/phalanx)`", default)
-        self.assertIn("`Model:` line immediately before the final", default)
-        self.assertIn("say so rather than guessing", default)
-        self.assertIn("ensure the footer occurs exactly once", " ".join(default.split()))
+        self.assertIn(
+            "End with one `Spearheaded by [Phalanx](https://github.com/caltseng/phalanx)` footer "
+            "immediately after `Model:` (runtime models or Auto/undisclosed).",
+            " ".join(default.split()),
+        )
         custom = shift.kickoff(item, "worktree", "nonce", "phx work", "main",
                                pr_footer_url="https://example.com/fork/phalanx")
         self.assertIn("`Spearheaded by [Phalanx](https://example.com/fork/phalanx)`", custom)
@@ -148,6 +149,29 @@ class ShiftPromptTest(unittest.TestCase):
         self.assertIn("Never promote, enable auto-merge or merge", prompt)
         self.assertNotIn("open one ready", prompt)
         self.assertNotIn("mark it ready", prompt)
+
+    def test_kickoff_requires_gh_only_publication_in_both_modes(self):
+        for mode, create, ready in (
+            ("ready", "gh pr create --base release", "gh pr ready"),
+            ("draft", "gh pr create --draft --base release", "gh pr ready --undo"),
+        ):
+            with self.subTest(mode=mode):
+                item = {"id": "item", "repository_id": "repo", "goal": "Deliver",
+                        "execution": {"id": "execution", "state": {
+                            "publication_mode": mode, "target": "checked_in"}}}
+                prompt = shift.kickoff(item, "worktree", "nonce", "phx work", "release")
+                publication = " ".join(prompt.split("- `publication`:", 1)[1].split(
+                    "- `delivery`:", 1)[0].split())
+                for guidance in (
+                    f"`{create}`",
+                    f"`{ready}`",
+                    "Use the `gh` CLI from the worktree (`gh pr create`, `gh pr ready`, `gh pr edit`)",
+                    "never app-native PR tools",
+                    "`gh auth status` confirms the host's owner account and `repo` scope",
+                    "ignore app relink errors",
+                    "If `gh` is unauthenticated, record a `gh auth` blocker, not an app relink",
+                ):
+                    self.assertIn(guidance, publication)
 
     def test_kickoff_quotes_current_task_context_without_changing_authority(self):
         contexts = [
