@@ -24,6 +24,7 @@ STAMP = "lock.sha256"
 MANAGED_SUFFIX = ".phalanx-npm"
 MANAGED_OWNER = ".phalanx-npm-owner"
 REFRESH_LOCK = ".phalanx-refresh.lock"
+BROWSER_BASELINE = ".phalanx-playwright-browsers.json"
 CURSOR = ".phalanx-checks-refresh.json"
 REFRESH_INSTALL_SECONDS = 180
 INSTALL_HOOKS = {"preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare"}
@@ -70,18 +71,39 @@ def install_npm(directory: Path, *, timeout=300) -> None:
         raise ShiftError(f"npm ci --ignore-scripts failed (exit {result.returncode}{detail})")
 
 
-def _require_script_free(manifest, lock_text):
+def _lock_packages(lock):
+    packages = lock.get("packages")
+    if not isinstance(packages, dict) or not all(isinstance(entry, dict) for entry in packages.values()):
+        raise ShiftError("Automatic refresh requires an npm lockfile with package install metadata")
+    return packages
+
+
+def _require_script_free(manifest, packages):
     package = json.loads(manifest)
     if not isinstance(package, dict) or not isinstance(package.get("scripts", {}), dict):
         raise ShiftError("Automatic refresh requires a valid base package.json")
     if INSTALL_HOOKS.intersection(package.get("scripts", {})):
         raise ShiftError("The base manifest has npm install hooks; provision dependencies with approved tooling")
-    lock = json.loads(lock_text)
-    packages = lock.get("packages") if isinstance(lock, dict) else None
-    if not isinstance(packages, dict) or not all(isinstance(entry, dict) for entry in packages.values()):
-        raise ShiftError("Automatic refresh requires an npm lockfile with package install metadata")
     if any(entry.get("hasInstallScript") for entry in packages.values()):
         raise ShiftError("The base lockfile requires lifecycle scripts; provision dependencies with approved tooling")
+
+
+def _prepared_browsers(root):
+    baseline = root / BROWSER_BASELINE
+    try:
+        descriptor = (root / "node_modules" / "playwright-core" / "browsers.json").read_bytes()
+    except FileNotFoundError:
+        try:
+            text = json.loads(baseline.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        if not isinstance(text, str):
+            raise ShiftError(f"Invalid {BROWSER_BASELINE}; provision Playwright with approved tooling")
+        return text.encode("utf-8")
+    text = descriptor.decode("utf-8")
+    if not baseline.exists() or json.loads(baseline.read_text(encoding="utf-8")) != text:
+        write_json(baseline, text)
+    return descriptor
 
 
 def _require_prepared_browsers(root, staging):
@@ -92,13 +114,42 @@ def _require_prepared_browsers(root, staging):
     if not copies:
         return
     try:
-        prepared = (root / "node_modules" / "playwright-core" / "browsers.json").read_bytes()
+        prepared = _prepared_browsers(root)
         matched = ((root / "ms-playwright").is_dir()
                    and all((path / "browsers.json").read_bytes() == prepared for path in copies))
     except FileNotFoundError:
         matched = False
     if not matched:
         raise ShiftError("Playwright browsers changed or are missing; provision them with approved tooling")
+
+
+def _complete_modules(directory, packages):
+    modules = directory / "node_modules"
+    if not modules.is_dir() or modules.is_symlink() or modules.is_junction():
+        return False
+    for location, entry in packages.items():
+        parts = location.split("/")
+        if parts[0] != "node_modules":
+            continue
+        if any(part in {"", ".", ".."} or "\\" in part or ":" in part for part in parts):
+            raise ShiftError("Invalid package path in the base npm lockfile")
+        package = directory.joinpath(*parts)
+        if (entry.get("optional") or entry.get("devOptional")) and not package.exists():
+            continue
+        if not (package / "package.json").is_file():
+            return False
+        if package.name == "playwright-core" and not (package / "browsers.json").is_file():
+            return False
+        bins = entry.get("bin", {})
+        if isinstance(bins, dict):
+            parent = max(i for i, part in enumerate(parts) if part == "node_modules") + 1
+            for name in bins:
+                if not name or name in {".", ".."} or any(char in name for char in "/\\:"):
+                    raise ShiftError("Invalid executable name in the base npm lockfile")
+                shim = directory.joinpath(*parts[:parent], ".bin", name)
+                if not shim.is_file() or (os.name == "nt" and not shim.with_name(name + ".cmd").is_file()):
+                    return False
+    return True
 
 
 def _environment_root(mapping):
@@ -196,16 +247,33 @@ def _refresh(root, remote, mapping, worktrees):
         manifest, lock = inputs
         lock_text = lock.decode("utf-8-sig").replace("\r\n", "\n")
         digest = hashlib.sha256(lock_text.encode()).hexdigest()
+        lock_data = json.loads(lock_text)
+        if not isinstance(lock_data, dict):
+            raise ShiftError("Automatic refresh requires a valid base npm lockfile")
+        legacy = lock_data.get("lockfileVersion") == 1 and "packages" not in lock_data
+        if legacy:
+            dependencies = lock_data.get("dependencies", {})
+            if not isinstance(dependencies, dict) or not all(isinstance(entry, dict) for entry in dependencies.values()):
+                raise ShiftError("Invalid dependencies in the base npm v1 lockfile")
+            packages = {f"node_modules/{name}": entry for name, entry in dependencies.items()}
+        else:
+            packages = _lock_packages(lock_data)
         _check_managed_owner(root, target)
+        if (root / "ms-playwright").is_dir():
+            _prepared_browsers(root)
         for directory in (target, root):
             stamp = directory / STAMP
             try:
-                if ((directory / "node_modules").is_dir()
-                        and stamp.read_text(encoding="utf-8-sig").strip().lower() == digest):
-                    return True
+                if stamp.read_text(encoding="utf-8-sig").strip().lower() == digest:
+                    if _complete_modules(directory, packages):
+                        return True
+                    # The shim will prefer this matching stamp, even if a fallback is healthy.
+                    break
             except FileNotFoundError:
                 continue
-        _require_script_free(manifest, lock_text)
+        if legacy:
+            raise ShiftError("Automatic refresh requires an npm lockfile with package install metadata")
+        _require_script_free(manifest, packages)
         with TemporaryDirectory(prefix="phalanx-refresh-", dir=root.parent) as temporary:
             staging = Path(temporary) / "next"
             staging.mkdir()
@@ -213,6 +281,8 @@ def _refresh(root, remote, mapping, worktrees):
             (staging / LOCKFILE).write_bytes(lock)
             install_npm(staging, timeout=REFRESH_INSTALL_SECONDS)
             (staging / "node_modules").mkdir(exist_ok=True)
+            if not _complete_modules(staging, packages):
+                raise ShiftError("npm completed but required packages or executables are missing")
             _require_prepared_browsers(root, staging)
             _publish(root, target, staging, digest)
     return True

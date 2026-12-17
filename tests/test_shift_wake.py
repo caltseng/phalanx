@@ -54,6 +54,8 @@ class PreparedChecksTest(unittest.TestCase):
                 (package / "browsers.json").write_text('{"browsers":[]}', encoding="utf-8")
             (legacy / "ms-playwright").mkdir()
             prepared_checks._require_prepared_browsers(legacy, staged)
+            (legacy / "node_modules" / "playwright-core" / "browsers.json").unlink()
+            prepared_checks._require_prepared_browsers(legacy, staged)
             (directories[-1] / "playwright-core" / "browsers.json").write_text(
                 '{"browsers":[{"name":"chromium","revision":"1234"}]}', encoding="utf-8")
             with self.assertRaisesRegex(shift.ShiftError, "Playwright browsers changed"):
@@ -62,7 +64,62 @@ class PreparedChecksTest(unittest.TestCase):
     def test_skipped_root_prepare_hook_is_not_safe_to_stamp(self):
         with self.assertRaisesRegex(shift.ShiftError, "base manifest has npm install hooks"):
             prepared_checks._require_script_free(
-                b'{"scripts":{"prepare":"node patch-dependencies.js"}}', '{"packages":{}}')
+                b'{"scripts":{"prepare":"node patch-dependencies.js"}}', {})
+
+    def test_matching_stamp_repairs_empty_legacy_and_incomplete_preferred_tree(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            legacy = root / "checks"
+            managed = root / "checks.phalanx-npm"
+            (legacy / "node_modules").mkdir(parents=True)
+            lock = b'{"packages":{"node_modules/tool":{"bin":{"tool":"cli.js"}}}}\n'
+            (legacy / "lock.sha256").write_text(hashlib.sha256(lock).hexdigest())
+            mapping = {"checkout": str(root / "checkout"), "base_branch": "main"}
+
+            def populate(directory):
+                tool = directory / "node_modules" / "tool"
+                tool.mkdir(parents=True, exist_ok=True)
+                (tool / "package.json").write_text("{}")
+                shims = tool.parent / ".bin"
+                shims.mkdir(exist_ok=True)
+                (shims / "tool").touch()
+                if os.name == "nt":
+                    (shims / "tool.cmd").touch()
+
+            def install(staging, *, timeout):
+                self.assertEqual((staging / "package-lock.json").read_bytes(), lock)
+                populate(staging)
+
+            with mock.patch.object(prepared_checks, "_base_inputs", return_value=(b"{}", lock)), \
+                 mock.patch.object(prepared_checks, "install_npm", side_effect=install) as npm:
+                for count in (1, 2):
+                    self.assertTrue(prepared_checks._refresh(legacy, "remote", mapping, root / "worktrees"))
+                    self.assertTrue((managed / "node_modules" / ".bin" / "tool").is_file())
+                    self.assertEqual(npm.call_count, count)
+                    if count == 1:
+                        populate(legacy)
+                        shim = "tool.cmd" if os.name == "nt" else "tool"
+                        (managed / "node_modules" / ".bin" / shim).unlink()
+                self.assertTrue(prepared_checks._refresh(legacy, "remote", mapping, root / "worktrees"))
+                self.assertEqual(npm.call_count, 2)
+
+    def test_matching_legacy_v1_lock_accepts_prepared_install_but_never_reinstalls(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            legacy = root / "checks"
+            package = legacy / "node_modules" / "tool"
+            package.mkdir(parents=True)
+            (package / "package.json").write_text("{}")
+            lock = b'{"lockfileVersion":1,"dependencies":{"tool":{"version":"1.0.0"}}}\n'
+            (legacy / "lock.sha256").write_text(hashlib.sha256(lock).hexdigest())
+            mapping = {"checkout": str(root / "checkout"), "base_branch": "main"}
+            with mock.patch.object(prepared_checks, "_base_inputs", return_value=(b"{}", lock)), \
+                 mock.patch.object(prepared_checks, "install_npm") as npm:
+                self.assertTrue(prepared_checks._refresh(legacy, "remote", mapping, root / "worktrees"))
+                (package / "package.json").unlink()
+                with self.assertRaisesRegex(shift.ShiftError, "requires an npm lockfile with package install metadata"):
+                    prepared_checks._refresh(legacy, "remote", mapping, root / "worktrees")
+                npm.assert_not_called()
 
     def test_publication_refuses_unowned_sibling_and_recovers_owned_unstamped_tree(self):
         with TemporaryDirectory() as temporary:

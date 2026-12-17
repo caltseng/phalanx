@@ -22,6 +22,8 @@ try {
 }
 $managed = $envRoot + '.phalanx-npm'
 $stamp = $null
+$scratch = $null
+$ownsModules = $false
 try {
     $directories = @($envRoot)
     if (Test-Path -LiteralPath $managed -PathType Container) {
@@ -65,16 +67,38 @@ try {
         if ($current -notin $preparedTargets) {
             throw 'existing node_modules does not point to the prepared environment; refusing to replace it'
         }
-        if ($current -ne $target) {
-            [IO.Directory]::Delete($modules)
+        [IO.Directory]::Delete($modules)
+    }
+    # Reject linked packages rather than silently omit them or copy outside the prepared tree.
+    $pending = [Collections.Generic.Stack[string]]::new()
+    $pending.Push($target)
+    while ($pending.Count) {
+        $directory = $pending.Pop()
+        if ([IO.File]::GetAttributes($directory) -band [IO.FileAttributes]::ReparsePoint) {
+            throw 'prepared node_modules contains a linked directory; use CI'
+        }
+        foreach ($entry in [IO.Directory]::EnumerateFileSystemEntries($directory)) {
+            $attributes = [IO.File]::GetAttributes($entry)
+            if ($attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw 'prepared node_modules contains a symbolic link; use CI'
+            }
+            if ($attributes -band [IO.FileAttributes]::Directory) { $pending.Push($entry) }
         }
     }
-    if (-not (Test-Path -LiteralPath $modules)) {
-        New-Item -ItemType Junction -Path $modules -Target $target | Out-Null
+    # Stage a physical copy, then claim node_modules without replacing another check's copy.
+    $scratch = Join-Path (Get-Location) ('.phalanx-checks-' + [guid]::NewGuid().ToString('N'))
+    $null = [IO.Directory]::CreateDirectory($scratch)
+    $PSNativeCommandUseErrorActionPreference = $false
+    & robocopy.exe $target $scratch /E /XJ /COPY:DT /R:0 /W:0 /NFL /NDL /NJH /NJS /NP
+    if ($LASTEXITCODE -ge 8) {
+        throw "Cannot copy prepared node_modules (robocopy exit $LASTEXITCODE); use CI"
     }
+    [IO.Directory]::Move($scratch, $modules)
+    $ownsModules = $true
     $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $envRoot 'ms-playwright'
     $exe = $Command[0]
     $rest = @($Command | Select-Object -Skip 1)
+    $LASTEXITCODE = 0
     # Windows PowerShell must not turn native stderr into a terminating error.
     $ErrorActionPreference = 'Continue'
     & $exe @rest
@@ -85,4 +109,10 @@ try {
     exit $LASTEXITCODE
 } finally {
     if ($stamp) { $stamp.Dispose() }
+    if ($ownsModules -and [IO.Directory]::Exists($modules)) {
+        [IO.Directory]::Delete($modules, $true)
+    }
+    if ($scratch -and [IO.Directory]::Exists($scratch)) {
+        [IO.Directory]::Delete($scratch, $true)
+    }
 }

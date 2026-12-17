@@ -418,6 +418,8 @@ class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
                 self.assertIn("python -m phalanx work question", prompt)
                 self.assertIn("Append repository check arguments to that environment, not the Phalanx command.",
                               " ".join(prompt.split()))
+                self.assertIn("No `npm ci`/`npm install` in prepared-env worktrees, even via the shim.",
+                              " ".join(prompt.split()))
         self.config["pr_footer_url"] = "https://example.com/fork"
         prompt = shift.launch(self.api, self.config, self.charter, captain, item["id"])["kickoff"]
         self.assertIn("`Spearheaded by [Phalanx](https://example.com/fork)`", prompt)

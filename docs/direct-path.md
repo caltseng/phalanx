@@ -142,6 +142,13 @@ Writers invoke it from their item worktree, for example
 `& "C:\muster\envs\example\checks.ps1" npm run ci`. `checks.ps1` is Windows-only;
 macOS/Linux use a POSIX prefix such as `/srv/muster/envs/example/run npm run ci`.
 
+The tracked Windows wrapper copies dependencies into an isolated, temporary worktree
+`node_modules`. It unlinks a recognized legacy prepared junction without touching
+its target, and refuses to replace other existing dependencies. Operators must
+replace private shims that still create junctions with delegating shims and retire
+their existing prepared junctions while checks are idle. Never run `npm ci` or
+`npm install` in a prepared-env worktree, directly or through the shim.
+
 The [Captain wake automatically refreshes managed npm environments](npm-provisioning.md#prepared-checks-refresh); writers use CI while their local environment is stale.
 
 ### Captain and delegated intake
