@@ -24,6 +24,8 @@ class CheckCollection:
     candidate: PublishedCandidate | None = None
     observations: tuple[PublishedEvidence, ...] = ()
     retry_after_seconds: int | None = None
+    # Every attempt of the head's check runs, including reruns, for flaky-test evidence.
+    head_runs: tuple[dict, ...] = ()
 
 
 # A moved target or a concurrent PR update is observed afresh on the next attempt.
@@ -144,7 +146,7 @@ def collect_github_checks(
                     if parents == (revision.base, revision.head):
                         merge_sha = pull.merge_commit_sha
         current = PublishedCandidate(pull.url, revision, pull.draft, expected.head_sha, merge_sha)
-        observations = []
+        observations, head_runs = [], ()
         if gather:
             for use_merge, sha in ((False, revision.head), (True, merge_sha)):
                 if sha is None:
@@ -157,6 +159,8 @@ def collect_github_checks(
                         sha, include_runs=include_runs, include_statuses=include_statuses,
                         all_runs=True,
                     )
+                    if not use_merge:
+                        head_runs = checks.check_runs
                     observations.extend(
                         PublishedEvidence(pull.url, revision, sha, phase, name, kind, outcome, app)
                         for name, kind, outcome, app in _check_rows(pull, checks, selected)
@@ -174,7 +178,7 @@ def collect_github_checks(
                             retry_after_seconds=_CHANGED_RETRY_SECONDS)
         return CheckCollection(
             evaluate_published_checks(current, phase, required, observations),
-            current, tuple(observations),
+            current, tuple(observations), head_runs=tuple(head_runs),
         )
     except GitHubError as error:
         return _blocked(str(error), retry_after_seconds=error.retry_after_seconds)

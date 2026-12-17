@@ -23,8 +23,8 @@ in duplicate, and route release or external holds to the retained writer via
 `active_overdue` counts 90 minutes from the first persisted attempt, including waits; only a
 rerun resets it. For each `next_wake.overdue_development_investigations` entry, find the
 blocking step or test and duration from timestamped evidence. Distinguish a healthy wait
-from a stall and apply the blocker path above. Admit a scoped follow-up for recurring
-causes such as slow or flaky tests without weakening safeguards.
+from a stall and apply the blocker path above. Admit scoped follow-ups for recurring
+causes such as slow tests without weakening safeguards; flaky tests follow `phx shift prompt flaky-tests`.
 
 ## Owner decisions
 
