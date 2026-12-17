@@ -49,11 +49,11 @@ Run `$work` from the worktree; never print, copy or commit its scoped Git-direct
 
 Checks environment (interpreter or command prefix): $checks_environment
 
-Pass check arguments to the environment, not `$work`. Don't borrow environments or install
-packages: no `npm ci`/`npm install` in prepared-env worktrees, even via the shim. If stale/missing,
-use available checks and CI. Captain wake refreshes npm from base; report other
-blockers to the Captain. See `docs/registry-fallback.md`. Reuse conclusive checks unless
-inputs, scope, environment or repository rules change.
+Append repository check arguments to that environment, not the Phalanx command.
+Don't install packages or borrow another checkout's environment. No `npm ci`/`npm install` in
+prepared-env worktrees, even via the shim. For stale/missing tooling, use available checks and CI.
+Captain wake refreshes managed npm from base; report other blockers to the Captain.
+See `docs/registry-fallback.md`. Reuse conclusive checks while applicable.
 
 1. Run `$work status`; if `writer.attempt_id` is null, run `$work next`.
    Follow `state.stage` and confirm your allocation before working.
