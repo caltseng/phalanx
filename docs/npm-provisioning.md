@@ -29,7 +29,9 @@ shims; no lockfile means no npm refresh. For a new hash or incomplete install, i
 `npm ci --ignore-scripts` from the exact base manifest and lockfile and publishes the
 result in an adjacent `<environment>.phalanx-npm` directory. Reserve that sibling path,
 make the parent writable by the Captain and keep the paired .phalanx-npm-owner files with their
-directories. Already running checks and older shims stay safe.
+directories. Refresh does not replace the legacy environment. A matching npm v1
+lockfile can still use an operator-prepared install, but automatic repair requires
+modern install metadata.
 
 Automatic refresh never runs newly downloaded install code as the Captain. If lifecycle
 hooks or a different Playwright browser set are needed, the Captain repairs the original

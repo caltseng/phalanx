@@ -71,9 +71,8 @@ def install_npm(directory: Path, *, timeout=300) -> None:
         raise ShiftError(f"npm ci --ignore-scripts failed (exit {result.returncode}{detail})")
 
 
-def _lock_packages(lock_text):
-    lock = json.loads(lock_text)
-    packages = lock.get("packages") if isinstance(lock, dict) else None
+def _lock_packages(lock):
+    packages = lock.get("packages")
     if not isinstance(packages, dict) or not all(isinstance(entry, dict) for entry in packages.values()):
         raise ShiftError("Automatic refresh requires an npm lockfile with package install metadata")
     return packages
@@ -147,7 +146,8 @@ def _complete_modules(directory, packages):
             for name in bins:
                 if not name or name in {".", ".."} or any(char in name for char in "/\\:"):
                     raise ShiftError("Invalid executable name in the base npm lockfile")
-                if not directory.joinpath(*parts[:parent], ".bin", name).is_file():
+                shim = directory.joinpath(*parts[:parent], ".bin", name)
+                if not shim.is_file() or (os.name == "nt" and not shim.with_name(name + ".cmd").is_file()):
                     return False
     return True
 
@@ -247,7 +247,17 @@ def _refresh(root, remote, mapping, worktrees):
         manifest, lock = inputs
         lock_text = lock.decode("utf-8-sig").replace("\r\n", "\n")
         digest = hashlib.sha256(lock_text.encode()).hexdigest()
-        packages = _lock_packages(lock_text)
+        lock_data = json.loads(lock_text)
+        if not isinstance(lock_data, dict):
+            raise ShiftError("Automatic refresh requires a valid base npm lockfile")
+        legacy = lock_data.get("lockfileVersion") == 1 and "packages" not in lock_data
+        if legacy:
+            dependencies = lock_data.get("dependencies", {})
+            if not isinstance(dependencies, dict) or not all(isinstance(entry, dict) for entry in dependencies.values()):
+                raise ShiftError("Invalid dependencies in the base npm v1 lockfile")
+            packages = {f"node_modules/{name}": entry for name, entry in dependencies.items()}
+        else:
+            packages = _lock_packages(lock_data)
         _check_managed_owner(root, target)
         if (root / "ms-playwright").is_dir():
             _prepared_browsers(root)
@@ -261,6 +271,8 @@ def _refresh(root, remote, mapping, worktrees):
                     break
             except FileNotFoundError:
                 continue
+        if legacy:
+            raise ShiftError("Automatic refresh requires an npm lockfile with package install metadata")
         _require_script_free(manifest, packages)
         with TemporaryDirectory(prefix="phalanx-refresh-", dir=root.parent) as temporary:
             staging = Path(temporary) / "next"

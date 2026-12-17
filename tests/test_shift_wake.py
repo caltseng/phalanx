@@ -83,6 +83,8 @@ class PreparedChecksTest(unittest.TestCase):
                 shims = tool.parent / ".bin"
                 shims.mkdir(exist_ok=True)
                 (shims / "tool").touch()
+                if os.name == "nt":
+                    (shims / "tool.cmd").touch()
 
             def install(staging, *, timeout):
                 self.assertEqual((staging / "package-lock.json").read_bytes(), lock)
@@ -96,9 +98,28 @@ class PreparedChecksTest(unittest.TestCase):
                     self.assertEqual(npm.call_count, count)
                     if count == 1:
                         populate(legacy)
-                        (managed / "node_modules" / ".bin" / "tool").unlink()
+                        shim = "tool.cmd" if os.name == "nt" else "tool"
+                        (managed / "node_modules" / ".bin" / shim).unlink()
                 self.assertTrue(prepared_checks._refresh(legacy, "remote", mapping, root / "worktrees"))
                 self.assertEqual(npm.call_count, 2)
+
+    def test_matching_legacy_v1_lock_accepts_prepared_install_but_never_reinstalls(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            legacy = root / "checks"
+            package = legacy / "node_modules" / "tool"
+            package.mkdir(parents=True)
+            (package / "package.json").write_text("{}")
+            lock = b'{"lockfileVersion":1,"dependencies":{"tool":{"version":"1.0.0"}}}\n'
+            (legacy / "lock.sha256").write_text(hashlib.sha256(lock).hexdigest())
+            mapping = {"checkout": str(root / "checkout"), "base_branch": "main"}
+            with mock.patch.object(prepared_checks, "_base_inputs", return_value=(b"{}", lock)), \
+                 mock.patch.object(prepared_checks, "install_npm") as npm:
+                self.assertTrue(prepared_checks._refresh(legacy, "remote", mapping, root / "worktrees"))
+                (package / "package.json").unlink()
+                with self.assertRaisesRegex(shift.ShiftError, "requires an npm lockfile with package install metadata"):
+                    prepared_checks._refresh(legacy, "remote", mapping, root / "worktrees")
+                npm.assert_not_called()
 
     def test_publication_refuses_unowned_sibling_and_recovers_owned_unstamped_tree(self):
         with TemporaryDirectory() as temporary:
