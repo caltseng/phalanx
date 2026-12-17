@@ -50,7 +50,8 @@ Run `$work` from the worktree; never print, copy or commit its scoped Git-direct
 Checks environment (interpreter or command prefix): $checks_environment
 
 Append repository check arguments to that environment, not the Phalanx command.
-Don't install packages or borrow another checkout's environment.
+Don't install packages or borrow another checkout's environment. Never run `npm ci` or
+`npm install` in a prepared-env worktree, directly or through its checks shim.
 If missing or stale, run usable checks and rely on CI. Captain wake refreshes managed npm from base;
 report other tooling blockers to the Captain. See `docs/registry-fallback.md`. Reuse conclusive focused passes
 unless inputs, scope, environment or repository rules require reruns.

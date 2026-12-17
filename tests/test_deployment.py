@@ -489,7 +489,7 @@ class DeploymentTest(unittest.TestCase):
 
 @unittest.skipUnless(os.name == "nt", "Windows prepared npm environment wrapper")
 class ChecksWrapperTest(unittest.TestCase):
-    def test_normalized_hash_link_target_arguments_and_exit_status(self):
+    def test_normalized_hash_isolated_modules_arguments_and_exit_status(self):
         import ctypes
         from ctypes import wintypes
 
@@ -500,6 +500,7 @@ class ChecksWrapperTest(unittest.TestCase):
             environment.mkdir()
             tree.mkdir()
             (environment / "node_modules").mkdir()
+            (environment / "node_modules" / "sentinel").write_text("legacy")
             lock = '{"lockfileVersion":3}\n'
             (environment / "lock.sha256").write_text(hashlib.sha256(lock.encode()).hexdigest())
             (tree / "package-lock.json").write_bytes(lock.replace("\n", "\r\n").encode())
@@ -507,19 +508,32 @@ class ChecksWrapperTest(unittest.TestCase):
             probe.write_text(
                 "import os,sys\nfrom pathlib import Path\n"
                 "browsers = Path(os.environ['PLAYWRIGHT_BROWSERS_PATH'])\nprint(browsers)\n"
-                "stamp = (Path.cwd() / 'node_modules').resolve().parent / 'lock.sha256'\n"
+                "modules = Path.cwd() / 'node_modules'\n"
+                "sentinel = modules / 'sentinel'\n"
+                "source = browsers.parent\n"
+                "kind = sentinel.read_text()\n"
+                "print(kind)\n"
+                "sentinel.unlink()\n"
+                "if kind == 'managed': source = source.with_name(source.name + '.phalanx-npm')\n"
+                "stamp = source / 'lock.sha256'\n"
                 "try:\n    stamp.rename(stamp.with_suffix('.retired'))\n"
                 "except PermissionError:\n    print('stamp protected during check')\n"
                 "print(sys.argv[1])\nsys.exit(7)\n")
             script = Path(__file__).resolve().parents[1] / "scripts" / "checks.ps1"
             command = ["powershell", "-NoProfile", "-File", str(script),
                        "-EnvironmentRoot", str(environment), sys.executable, str(probe), "two words"]
+            subprocess.run(
+                ["powershell", "-NoProfile", "-Command",
+                 "New-Item -ItemType Junction -Path node_modules -Target $env:PREPARED_MODULES | Out-Null"],
+                cwd=tree, env={**os.environ, "PREPARED_MODULES": str(environment / "node_modules")},
+                check=True)
             result = subprocess.run(command, cwd=tree, capture_output=True, text=True)
             self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
             self.assertIn(str(environment / "ms-playwright"), result.stdout)
             self.assertIn("two words", result.stdout)
             self.assertIn("stamp protected during check", result.stdout)
-            self.assertEqual((tree / "node_modules").resolve(), (environment / "node_modules").resolve())
+            self.assertFalse((tree / "node_modules").exists())
+            self.assertEqual((environment / "node_modules" / "sentinel").read_text(), "legacy")
             short_path = ctypes.WinDLL("kernel32", use_last_error=True).GetShortPathNameW
             short_path.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
             short_path.restype = wintypes.DWORD
@@ -530,6 +544,7 @@ class ChecksWrapperTest(unittest.TestCase):
             command[5] = buffer.value
             managed = environment.with_name(environment.name + ".phalanx-npm")
             (managed / "node_modules").mkdir(parents=True)
+            (managed / "node_modules" / "sentinel").write_text("managed")
             new_lock = '{"lockfileVersion":3,"name":"new"}\n'
             (managed / "lock.sha256").write_text(hashlib.sha256(new_lock.encode()).hexdigest())
             owner = '"0123456789abcdef0123456789abcdef"'
@@ -539,19 +554,19 @@ class ChecksWrapperTest(unittest.TestCase):
             result = subprocess.run(command, cwd=tree, capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 7)
             self.assertIn("checks env stale", result.stderr)
-            self.assertEqual((tree / "node_modules").resolve(), (environment / "node_modules").resolve())
+            self.assertFalse((tree / "node_modules").exists())
             (managed / ".phalanx-npm-owner").write_text(owner, encoding="ascii")
             result = subprocess.run(command, cwd=tree, capture_output=True, text=True)
             self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
             self.assertIn("stamp protected during check", result.stdout)
-            self.assertEqual((tree / "node_modules").resolve(), (managed / "node_modules").resolve())
-            self.assertTrue((environment / "node_modules").is_dir())
+            self.assertIn("managed", result.stdout)
+            self.assertFalse((tree / "node_modules").exists())
+            self.assertEqual((managed / "node_modules" / "sentinel").read_text(), "managed")
             (tree / "package-lock.json").write_text("changed")
             result = subprocess.run(command, cwd=tree, capture_output=True, text=True)
             self.assertEqual(result.returncode, 1)
             self.assertIn("stale", result.stderr)
             (tree / "package-lock.json").write_text(lock)
-            (tree / "node_modules").rmdir()
             (tree / "node_modules").mkdir()
             (tree / "node_modules" / "preserve").write_text("local state")
             result = subprocess.run(command, cwd=tree, capture_output=True, text=True)

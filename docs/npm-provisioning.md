@@ -24,7 +24,8 @@ Give each repository a separate environment outside its checkout and writer work
 Other checks prefixes and worktree-local installs are unchanged.
 
 The wake fetches the configured base branch and compares its root `package-lock.json`
-to the prepared stamps; no lockfile means no npm refresh. For a new hash, it runs
+to the prepared stamps and checks for required package manifests and executable
+shims; no lockfile means no npm refresh. For a new hash or incomplete install, it runs
 `npm ci --ignore-scripts` from the exact base manifest and lockfile and publishes the
 result in an adjacent `<environment>.phalanx-npm` directory. Reserve that sibling path,
 make the parent writable by the Captain and keep the paired .phalanx-npm-owner files with their
@@ -32,7 +33,9 @@ directories. Already running checks and older shims stay safe.
 
 Automatic refresh never runs newly downloaded install code as the Captain. If lifecycle
 hooks or a different Playwright browser set are needed, the Captain repairs the original
-environment with approved tooling. For initial setup,
+environment with approved tooling. The Captain records the prepared Playwright
+browser descriptor outside `node_modules` so later dependency loss does not erase
+the compatibility baseline. For initial setup,
 use an empty `lock.sha256` to enable script-free refresh, or prepare the dependencies
 and Playwright browsers with approved tooling and stamp the base lockfile hash.
 A failed refresh leaves one non-gating Captain flag, retries on later wakes, and clears
