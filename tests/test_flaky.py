@@ -78,6 +78,7 @@ class ClassificationTest(unittest.TestCase):
         self.assertEqual(parse_signal(hold), signal)
         self.assertIsNone(parse_signal("flaky_test_signal {not json"))
         self.assertIsNone(parse_signal(signal_text({"check": "browser"})))
+        self.assertIsNone(parse_signal(signal_text({"check": "browser", "test_id": "t", "run_urls": 5})))
         execution = {"wait_reason": hold, "writer": {"progress_note": "Note " + signal_text(signal)}}
         self.assertEqual(execution_signals(execution), [signal, signal])
         self.assertEqual(execution_signals({"wait_reason": None, "writer": None}), [])

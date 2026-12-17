@@ -79,7 +79,7 @@ def parse_signal(text):
     except ValueError:
         return None
     if (not isinstance(signal, dict) or not isinstance(signal.get("test_id"), str) or not signal["test_id"]
-            or not isinstance(signal.get("check"), str)):
+            or not isinstance(signal.get("check"), str) or not isinstance(signal.get("run_urls", []), list)):
         return None
     return signal
 
