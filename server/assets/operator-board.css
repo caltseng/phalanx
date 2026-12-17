@@ -333,7 +333,7 @@ body { margin: 0; }
 .dur .queue-time { color: var(--muted); }
 .reason { color: var(--muted); }
 .closed .reason-summary { font-size: .9em; }
-/* Prerequisite links read as part of the sentence, even where standalone links grow to 44px. */
+.reason-label { display: none; }
 .phalanx-board .reason a.dependency { display: inline; min-width: 0; min-height: 0; }
 .item-captain, .captain-environment { display: inline-grid; align-items: center; gap: .4rem; flex: none; }
 .item-captain { grid-template-columns: var(--helmet-width, 16px) 16px; }
@@ -487,6 +487,9 @@ body { margin: 0; }
     order: 3; flex: 1 1 100%; padding-left: 0; white-space: normal; overflow-wrap: anywhere;
   }
   .items .line > .reason-summary { white-space: nowrap; overflow-wrap: normal; }
+  /* Keep clipped links out of the narrow row's tab order; the row opens the full list. */
+  .reason-links { display: none; }
+  .reason-label { display: inline; }
   .captains .captain-name { flex-wrap: wrap; }
   .captains .line > .captain-helmet { order: 0; flex: 0 0 44px; justify-content: center; }
   .item-captain { --helmet-width: 44px; }

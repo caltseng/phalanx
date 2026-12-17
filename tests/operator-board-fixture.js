@@ -158,7 +158,7 @@
     item, attempt: "att2",
     usage: item.id === "run" ? usageFixture : undefined,
     question: item.id === "wait" ? { prompt: "Which target?", options: ["staging", "prod"], proposedDefault: "staging" } : null,
-    dependencies: [{ title: "Build", milestone: "verified", status: "satisfied" }],
+    dependencies: item.waitDependencies || [{ title: "Build", milestone: "verified", status: "satisfied" }],
     events: [{
       at: now, event: "result", fromStage: cursor ? "development" : "self_review",
       stage: cursor ? "self_review" : "development", status: "queued", reason: "Review loop"
@@ -209,7 +209,7 @@
         return new Promise(resolve => { pending = resolve; });
       }
       return snapshot("detail:" + id + ":" + cursor,
-        detailData([running, success, observed, ready, short, failure, draft].find(row => row.id === id), cursor));
+        detailData([running, success, observed, ready, short, failure, draft, blocked].find(row => row.id === id), cursor));
     }
   };
   let releaseOverview;
@@ -421,7 +421,7 @@
     assert(line("resumed").lastElementChild.textContent === "queued" &&
       line("done").querySelector(".stage").textContent === "Merged", "Rows without a reason keep their status labels");
     const dependencyLinks = [...blockedReason.querySelectorAll("a.dependency")];
-    assert(blockedReason.textContent === blocked.waitReason && !/[0-9a-f]{32}/.test(blockedReason.textContent) &&
+    assert(blockedReason.innerText === blocked.waitReason && !/[0-9a-f]{32}/.test(blockedReason.innerText) &&
       dependencyLinks.length === 2 && dependencyLinks[0].getAttribute("href") === "/operator/items/" + upstreamIds[0] &&
       dependencyLinks[0].textContent === "Add the host-configurable motion contract" &&
       dependencyLinks[1].textContent === "item 725408f4",
@@ -429,9 +429,9 @@
     assert(upstreamIds.every(id => blockedReason.title.includes(id)) &&
       blockedReason.title.includes("Prerequisite execution is missing"),
     "The dependency tooltip keeps full IDs and recorded reasons");
-    assert(dependencyLinks.every(link => getComputedStyle(link).display === "inline" &&
-      [...link.getClientRects()].every(rect => rect.height < 30)),
-    "Prerequisite links stay inline with the sentence at " + innerWidth + "px");
+    assert(dependencyLinks.every(link => innerWidth <= 760 ? !link.getClientRects().length :
+      getComputedStyle(link).display === "inline" && link.getClientRects().length > 0),
+    "Prerequisite links stay inline on desktop and leave the tab order on narrow rows");
     if (innerWidth > 760) {
       for (const selector of [".captains", ".sec-active .items", ".sec-queued .items", ".closed"]) {
         const rows = [...root.querySelectorAll(selector + " > .row > .line")];
@@ -650,6 +650,14 @@
         JSON.stringify({ health: health.textContent, counts: summary.querySelector(".counts").textContent }));
       checkClosedTiming();
       checkCompactRows();
+      if (innerWidth <= 760) {
+        item("blocked").closest(".line").lastElementChild.click();
+        await tick();
+        const detail = document.getElementById(item("blocked").getAttribute("aria-controls"));
+        assert(item("blocked").getAttribute("aria-expanded") === "true" &&
+          upstreamIds.every(id => detail?.querySelector(`a[href="/operator/items/${id}"]`)?.getClientRects().length),
+        "Clicking the narrow summary expands the item with both prerequisite links");
+      }
       if (checkActiveLayout) {
         const rows = [...section("active").querySelectorAll(".line")];
         const cells = selector => rows.map(row => row.querySelector(selector));

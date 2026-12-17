@@ -41,11 +41,12 @@
     }
     const detail = dependencies.map(dependency => dependency.title + " (item " + dependency.itemId + ") · " +
       label(dependency.milestone || "milestone") + " · " + dependency.reason);
-    return h("span", { class: className, title: "Waiting for:\n" + detail.join("\n") }, "Waiting for ",
-      dependencies.flatMap((dependency, i) => [i ? "; " : "",
+    return h("span", { class: className, title: "Waiting for:\n" + detail.join("\n") },
+      h("span", { class: "reason-label", text }),
+      h("span", { class: "reason-links" }, "Waiting for ", dependencies.flatMap((dependency, i) => [i ? "; " : "",
         h("a", { class: "dependency", href: "/operator/items/" + encodeURIComponent(dependency.itemId),
           "data-focus": "dependency:" + item.id + ":" + i, text: dependency.title }),
-        " " + dependency.phrase]));
+        " " + dependency.phrase])));
   }
 
   function writerCell(item) {

@@ -145,7 +145,8 @@ abbreviations and dependency references are not displayed as replacements. Backl
 overdue-dispatch and pickup-blocked warnings come from server flags with their reason
 and recovery; dependencies and pause are not missed launches. Dependency waits read
 `Waiting for <prerequisite title> to merge` (or the required milestone), with each title
-linked to its item page; the reason tooltip and item details keep the item IDs and
+linked to its item page on desktop. On narrow screens, open the row for the full list of links.
+The reason tooltip and item details keep the item IDs and
 recorded reasons, and an unavailable title falls back to a short item ID.
 
 ### New work item (local board)
