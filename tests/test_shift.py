@@ -56,10 +56,11 @@ class ShiftConfigTest(unittest.TestCase):
         item = {"id": "item", "repository_id": "repo", "target": "checked_in", "goal": "Footer",
                 "execution": {"id": "execution", "state": {"publication_mode": "ready", "target": "checked_in"}}}
         default = shift.kickoff(item, "worktree", "nonce", "phx work", "main")
-        self.assertIn("`Spearheaded by [Phalanx](https://github.com/caltseng/phalanx)`", default)
-        self.assertIn("`Model:` line immediately before the final", default)
-        self.assertIn("say so rather than guessing", default)
-        self.assertIn("ensure the footer occurs exactly once", " ".join(default.split()))
+        self.assertIn(
+            "End with one `Spearheaded by [Phalanx](https://github.com/caltseng/phalanx)` footer "
+            "immediately after `Model:` (runtime models or Auto/undisclosed).",
+            " ".join(default.split()),
+        )
         custom = shift.kickoff(item, "worktree", "nonce", "phx work", "main",
                                pr_footer_url="https://example.com/fork/phalanx")
         self.assertIn("`Spearheaded by [Phalanx](https://example.com/fork/phalanx)`", custom)
