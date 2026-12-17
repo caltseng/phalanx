@@ -1,12 +1,12 @@
-param(
-    [string]$EnvironmentRoot
-)
-
+# No param block: a declared parameter would capture command arguments that prefix-match it,
+# such as node -e or a literal -EnvironmentRoot, when a shim splats @args.
 $ErrorActionPreference = 'Stop'
-$Command = $args
-if (-not $EnvironmentRoot -or -not $Command) {
+if ($args.Count -lt 3 -or [string]$args[0] -notin @('-EnvironmentRoot', '-EnvironmentRoot:') -or
+    -not $args[1]) {
     throw 'usage: checks.ps1 -EnvironmentRoot <prepared environment> <command> [args...]'
 }
+$EnvironmentRoot = [string]$args[1]
+$Command = @($args[2..($args.Count - 1)])
 $envRoot = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $EnvironmentRoot).Path)
 $lock = Join-Path (Get-Location) 'package-lock.json'
 if (-not (Test-Path -LiteralPath $lock -PathType Leaf)) {
@@ -90,23 +90,24 @@ try {
     $null = [IO.Directory]::CreateDirectory($scratch)
     $PSNativeCommandUseErrorActionPreference = $false
     & robocopy.exe $target $scratch /E /XJ /COPY:DT /R:0 /W:0 /NFL /NDL /NJH /NJS /NP
-    if ($LASTEXITCODE -ge 8) {
-        throw "Cannot copy prepared node_modules (robocopy exit $LASTEXITCODE); use CI"
+    # Native commands set the global; a caller's script-scoped LASTEXITCODE must not shadow it.
+    $robocopyExit = $global:LASTEXITCODE
+    if ($robocopyExit -ge 8) {
+        throw "Cannot copy prepared node_modules (robocopy exit $robocopyExit); use CI"
     }
     [IO.Directory]::Move($scratch, $modules)
     $ownsModules = $true
     $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $envRoot 'ms-playwright'
     $exe = $Command[0]
     $rest = @($Command | Select-Object -Skip 1)
-    $LASTEXITCODE = 0
+    $global:LASTEXITCODE = 0
     # Windows PowerShell must not turn native stderr into a terminating error.
     $ErrorActionPreference = 'Continue'
     & $exe @rest
-    if (-not $?) {
-        if ($LASTEXITCODE) { exit $LASTEXITCODE }
-        exit 1
-    }
-    exit $LASTEXITCODE
+    $succeeded = $?
+    $code = $global:LASTEXITCODE
+    if (-not $succeeded -and -not $code) { $code = 1 }
+    exit $code
 } finally {
     if ($stamp) { $stamp.Dispose() }
     if ($ownsModules -and [IO.Directory]::Exists($modules)) {
