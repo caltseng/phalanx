@@ -257,6 +257,31 @@ class WorkspaceTests(unittest.TestCase):
         with self.assertRaisesRegex(WorkspaceError, "registration conflicts"):
             inspect()
 
+    def test_completed_inspection_accepts_detached_delivered_head_only_at_its_path(self):
+        workspace = self.prepare()
+        branch = "topic/completed"
+        git(workspace.path, "branch", "-m", branch)
+        git(workspace.path, "switch", "-q", "--detach")
+
+        def inspect():
+            return self.manager.inspect_completed("item", branch=branch, head=workspace.head)
+
+        self.assertEqual(inspect().head, workspace.head)
+        with self.assertRaisesRegex(WorkspaceError, "registration conflicts"):
+            self.manager.inspect("item")
+        with self.assertRaisesRegex(WorkspaceError, "delivered head"):
+            self.manager.inspect_completed("item", branch=branch, head="0" * 40)
+        elsewhere = self.directory / "branch-elsewhere"
+        git(self.checkout, "worktree", "add", "-q", str(elsewhere), branch)
+        with self.assertRaisesRegex(WorkspaceError, "registration conflicts"):
+            inspect()
+        git(self.checkout, "worktree", "remove", str(elsewhere))
+        git(workspace.path, "switch", "-q", "-c", "topic/other")
+        with self.assertRaisesRegex(WorkspaceError, "registration conflicts"):
+            inspect()
+        git(workspace.path, "switch", "-q", "--detach")
+        self.assertEqual(inspect().head, workspace.head)
+
     def test_reattaches_reserved_branch_without_resetting_tip(self):
         workspace = self.prepare()
         git(workspace.path, "commit", "--allow-empty", "-m", "checkpoint")

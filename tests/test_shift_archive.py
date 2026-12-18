@@ -297,6 +297,27 @@ class ShiftArchiveTest(ShiftRepositoryFixture, SharedServerFixture, unittest.Tes
         self.assertIn("exact merge tree", checked["reason"])
         self.assertEqual((worktree / "unrelated.txt").read_text(), "Not part of this execution\n")
 
+    def test_completed_archive_accepts_clean_detached_merged_head_only(self):
+        item, worktree, head = self.completed_nondefault_writer(squash=True)
+        branch = "topic/registered-delivery"
+        git(worktree, "switch", "-q", "--detach")
+        self.assert_completed_archive_checks_once(item)
+        git(worktree, "branch", "-q", "-D", branch)
+        git(worktree, "push", "-q", "origin", "--delete", branch)
+        self.assert_completed_archive_checks_once(item)
+        (worktree / "notes.txt").write_text("Keep local notes\n", encoding="utf-8")
+        checked = self.check_archive(item)
+        self.assertFalse(checked["can_archive"], checked)
+        self.assertIn("local changes", checked["reason"])
+        (worktree / "notes.txt").unlink()
+        # The squash merge has this tree, but the detached commit itself exists only locally.
+        git(worktree, "commit", "--allow-empty", "-qm", "Unpushed detached commit")
+        checked = self.check_archive(item)
+        self.assertFalse(checked["can_archive"], checked)
+        self.assertIn("not pushed", checked["reason"])
+        git(worktree, "switch", "-q", "--detach", head)
+        self.assertTrue(self.check_archive(item)["can_archive"])
+
     def test_completed_archive_blocks_dirty_unpushed_and_different_pushed_heads(self):
         item, worktree, _ = self.completed_nondefault_writer()
         (worktree / "notes.txt").write_text("Keep local notes\n", encoding="utf-8")

@@ -54,6 +54,15 @@ def status(path: Path, *flags: str) -> str:
                "--ignore-submodules=none", *flags)
 
 
+def symbolic_head(path: Path, *flags: str, allow_detached: bool = False) -> str | None:
+    """Return HEAD's symbolic ref, or None for a detached HEAD when the caller allows it."""
+    if not allow_detached:
+        return git(path, "symbolic-ref", *flags, "HEAD").rstrip("\n")
+    result = run_git(path, "symbolic-ref", "-q", *flags, "HEAD", error=WorkspaceError,
+                     check=False, allowed_returncodes=(0, 1))
+    return result.stdout.decode("utf-8", errors="surrogateescape").rstrip("\n") if not result.returncode else None
+
+
 def _remote_identity(remote: str, checkout: Path) -> tuple:
     if not remote or any(char in remote for char in "\r\n\0"):
         raise WorkspaceError("A single nonempty origin URL is required")
@@ -147,7 +156,7 @@ class WorkspaceManager:
             raise WorkspaceError(f"Workspace path resolves elsewhere: {path}")
         return path, branch, owner_ref(path)
 
-    def _registered(self, path: Path, branch: str) -> bool:
+    def _registered(self, path: Path, branch: str, *, allow_detached: bool = False) -> bool:
         records = git(self.checkout, "worktree", "list", "--porcelain", "-z")
         found = False
         for record in records.split("\0\0"):
@@ -156,7 +165,9 @@ class WorkspaceManager:
                 continue
             matches_branch = f"branch refs/heads/{branch}" in fields
             matches_path = Path(location.removeprefix("worktree ")) == path
-            if matches_branch and matches_path and not found:
+            # A delivered writer may leave its checkout detached; the caller verifies that HEAD.
+            if matches_path and not found and (
+                    matches_branch or (allow_detached and "detached" in fields)):
                 if "locked initializing" in fields or any(
                     field.startswith("prunable") for field in fields
                 ):
@@ -170,15 +181,16 @@ class WorkspaceManager:
         return found
 
     def worktree_identity(self, path: Path, branch: str, common: Path,
-                          *, git_flags: tuple[str, ...] = ()) -> tuple[Path, str]:
+                          *, git_flags: tuple[str, ...] = (),
+                          allow_detached: bool = False) -> tuple[Path, str]:
         """Verify the checkout and return its Git directory and HEAD without a status scan."""
         top, actual_common, git_dir, head = _rev_parse(
             path, "--show-toplevel", "--path-format=absolute", "--git-common-dir",
             "--absolute-git-dir", "--verify", "HEAD^{commit}", count=4, git_flags=git_flags,
         )
-        actual_branch = git(path, "symbolic-ref", "--no-recurse", "HEAD").rstrip("\n")
+        actual_branch = symbolic_head(path, "--no-recurse", allow_detached=allow_detached)
         if (Path(top).resolve() != path or Path(actual_common).resolve() != common
-                or actual_branch != f"refs/heads/{branch}"):
+                or actual_branch not in (f"refs/heads/{branch}", *((None,) if allow_detached else ()))):
             raise WorkspaceError(f"Workspace checkout identity changed: {path}")
         # Verify the backlink as well as the shared repository and symbolic branch.
         # A copied .git pointer can otherwise impersonate the registered checkout.
@@ -193,8 +205,8 @@ class WorkspaceManager:
             raise WorkspaceError(f"Workspace Git metadata points to a different checkout: {path}")
         return git_dir, head
 
-    def _snapshot(self, path: Path, branch: str, common: Path) -> Workspace:
-        _, head = self.worktree_identity(path, branch, common)
+    def _snapshot(self, path: Path, branch: str, common: Path, *, allow_detached: bool = False) -> Workspace:
+        _, head = self.worktree_identity(path, branch, common, allow_detached=allow_detached)
         # Ignored build output cannot change the candidate, so it is not dirty.
         dirty = bool(status(path))
         return Workspace(path, branch, head, dirty)
@@ -215,12 +227,13 @@ class WorkspaceManager:
             path, branch, owner_ref = self.reserved_location(common, item_id)
             if completed is not None:
                 branch = completed[0]
-            if not self._registered(path, branch):
+            detached = completed is not None
+            if not self._registered(path, branch, allow_detached=detached):
                 raise WorkspaceError("The item worktree is absent")
             owners = git(self.checkout, "for-each-ref", "--format=%(refname)", owner_ref)
             if owner_ref not in owners.splitlines():
                 raise WorkspaceError("Cannot verify workspace ownership")
-            snapshot = self._snapshot(path, branch, common)
+            snapshot = self._snapshot(path, branch, common, allow_detached=detached)
             if completed is not None and snapshot.head != completed[1]:
                 merge = completed[2]
                 if not merge or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", merge):
