@@ -26,6 +26,19 @@ def _writer_route(args, suffix=""):
     return f"/v1/items/{_q(args.item)}/executions/{_q(args.execution)}/writer{suffix}"
 
 
+def _hold_command(api, args):
+    fields = (args.reason, args.actor, args.trigger)
+    if (args.clear and any(field is not None for field in fields)) or (
+        not args.clear and not all(field and field.strip() for field in fields)
+    ):
+        raise ShiftError("Use --clear alone or provide --reason, --actor and --trigger")
+    wait = None if args.clear else {"reason": f"{args.actor.strip()}: {args.reason.strip()}",
+                                    "trigger": args.trigger.strip()}
+    return api(f"/v1/items/{_q(args.item)}/executions/{_q(args.execution)}/hold",
+               body={"captain_id": args.captain, "expected_version": args.version, "wait": wait},
+               key=f"{args.execution}-hold-{args.version}")
+
+
 def configure_shift_parser(shift):
     # --config is accepted before or after the action. The action's copy only overrides when given.
     shared = ArgumentParser(add_help=False)
@@ -91,6 +104,16 @@ def configure_shift_parser(shift):
     act.add_argument("--item", required=True)
     act.add_argument("--action", required=True, help="what you did, for example `launched` or `replaced`")
     act.add_argument("--reason", required=True)
+    hold = actions.add_parser("hold", parents=[shared],
+                              help="record or clear an owner-directed hold on attempt-free work before delivery")
+    hold.add_argument("--captain", required=True)
+    hold.add_argument("--item", required=True)
+    hold.add_argument("--execution", required=True)
+    hold.add_argument("--version", type=int, required=True, help="inspected execution version")
+    hold.add_argument("--reason")
+    hold.add_argument("--actor", help="role responsible for the next action")
+    hold.add_argument("--trigger", help="observable event that resumes the work")
+    hold.add_argument("--clear", action="store_true", help="requeue the held work at its stage")
     end = actions.add_parser("handoff", parents=[shared],
                              help="start ending this shift and get the successor's name and kickoff")
     end.add_argument("--captain", required=True)
@@ -446,6 +469,7 @@ def run_shift(args):
             "current": lambda: api(captain_lookup_route(args.session_ref)),
             "action": lambda: api(f"/v1/items/{_q(args.item)}/captain-actions", body={
                 "captain_id": args.captain, "action": args.action, "reason": args.reason}),
+            "hold": lambda: _hold_command(api, args),
             "handoff": lambda: shift.handoff(api, charter, args.captain, args.note,
                 _shift_command(config, args.config, home)),
             "retire-reconciler": lambda: api(f"/v1/reconcilers/{_q(args.runner_id)}", method="DELETE"),

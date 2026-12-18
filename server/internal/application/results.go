@@ -115,15 +115,21 @@ func (a *App) result(tx storage.Tx, itemID, executionID, writerID string, reques
 		external := state.Status == WaitingForExternal &&
 			(outcome == NeedsInput && request.Question != nil || outcome == ExternalWait)
 		obsolete := state.Status == WaitingForInput && outcome == QuestionObsolete && request.Wait != nil
-		if writer.EndedAt != nil || writer.AttemptID != nil || active != nil || state.Stage != Delivery ||
-			request.Stage != string(state.Stage) || state.Stopping != nil || state.PendingOutput != nil || !(external || obsolete) {
-			return storage.Execution{}, &Conflict{"An attempt-free delivery result requires the matching active wait and writer"}
+		delivery := state.Stage == Delivery && (external || obsolete)
+		held := state.Stage != Delivery && outcome == ExternalWait &&
+			(state.Status == Queued && request.Wait != nil || WorkHeld(state))
+		if writer.EndedAt != nil || writer.AttemptID != nil || active != nil || !(delivery || held) ||
+			request.Stage != string(state.Stage) || state.Stopping != nil || state.PendingOutput != nil {
+			return storage.Execution{}, &Conflict{"An attempt-free result requires the bound writer without an open attempt, " +
+				"and either the matching delivery wait or queued or held work before delivery"}
 		}
-		if state.PublicationMode != ReadyMode && (outcome == ExternalWait || request.DecisionHead != nil) {
+		if delivery && state.PublicationMode != ReadyMode && (outcome == ExternalWait || request.DecisionHead != nil) {
 			return storage.Execution{}, &Conflict{"Release waits and exact-head decisions require ready delivery"}
 		}
-		if err := checkDeliveryDecision(tx, row, state, outcome, request.DecisionHead); err != nil {
-			return storage.Execution{}, err
+		if delivery {
+			if err := checkDeliveryDecision(tx, row, state, outcome, request.DecisionHead); err != nil {
+				return storage.Execution{}, err
+			}
 		}
 	} else if err := checkAttempt(tx, writerID, executionID, state, *request.AttemptID, request.Stage); err != nil {
 		return storage.Execution{}, err

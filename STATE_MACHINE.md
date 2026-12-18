@@ -114,6 +114,9 @@ stateDiagram-v2
     running --> completed: Output verified
     waiting_for_input --> queued: Reply or exact-head rework
     waiting_for_external --> waiting_for_external: Record or clear ready-delivery wait
+    queued --> waiting_for_external: Work hold before delivery
+    running --> waiting_for_external: Work hold on the open attempt
+    waiting_for_external --> queued: Work hold cleared at the same stage
     waiting_for_external --> queued: GitHub observation requires self-review
     waiting_for_external --> waiting_for_input: Owner action
     waiting_for_external --> completed: Output verified
@@ -129,13 +132,14 @@ stateDiagram-v2
 | Event | Server behavior |
 | --- | --- |
 | Registration and attempts | Check expected version, eligibility, dispatch pause and prerequisites; verify the scoped token and pin exact upstream outputs. Building and Total are enforced per [SPEC settings](SPEC.md#settings-and-dispatch-gates); capacity never changes lifecycle stage or merge policy. |
-| Valid result | Check attempt, writer binding, version, stage and evidence. Record outcome and history atomically; end that attempt. Open the next runnable attempt for the same writer or retain the writer through the wait. Old attempts/tokens cannot advance state. Attempt-free controls are limited to delivery waits and questions, never successful stage results. |
+| Valid result | Check attempt, writer binding, version, stage and evidence. Record outcome and history atomically; end that attempt. Open the next runnable attempt for the same writer or retain the writer through the wait. Old attempts/tokens cannot advance state. Attempt-free controls are limited to delivery waits and questions and pre-delivery work holds, never successful stage results. |
 | Paused dispatch | Refuse new registrations and attempts. Existing attempts can post progress/results. Resume makes runnable work available again. |
 | Provider exhaustion | Only a stopped-session Captain withdrawal carrying a verbatim provider quota/rate-limit signal qualifies. Atomically requeue the open attempt at its stage without counting a retry, record the signal and checkpoint, pause only that runtime/account until the reported reset, and end the writer so an unpaused Captain registers the next one. See [provider exhaustion](docs/work-items.md#report-provider-exhaustion). |
 | Prerequisite satisfied | Re-evaluate durable milestones in bounded batches and at claim time. Unrelated items remain runnable. Failed/cancelled upstream work never qualifies through its disposition report. |
 | Human judgment | Save question/options/default/handoff and notify. A bound writer in attempt-free `delivery`/`waiting_for_external` may submit versioned `needs_input` through the same result route without an attempt, transitioning to `waiting_for_input` and Needs-you without changing allocations. Refuse stale versions, stops/finalization and open attempts; do not renew an already-open question. Captain replies record `answered_by: captain`; owner is the default. Reply queues the same stage, retaining its writer and context; `work next` opens the fresh attempt. An obsolete, explicitly head-bound ready-delivery release question can instead be retired with that head, exact question version and evidence; rework still requires Building and retirement does not record a reply. |
 | Repository pickup | A registered repository without an eligible runner stays queued with a checkout, placement or trust reason. |
 | External wait | Store the delivery or finalization reason and resume trigger. A writer can record or clear an explicit ready-delivery wait; open-PR readiness cannot complete while held. A verified target merge still completes; report finalization retries independently. |
+| Work hold | Before delivery, the bound writer (version-checked; with its open attempt, or attempt-free on queued or held work) or an acting Captain (version-checked, no open attempt) records an owner-directed reason and resume trigger in `external_hold`, moving the execution to `waiting_for_external` at its stage. Held work is outside pickup and `active_overdue`. Clearing the hold requeues the same stage for the retained writer. See [work holds](docs/writer-operations.md#work-holds-before-delivery). |
 | Interrupted writer | No timed expiry. Verify native state, exact session and preserved local work. Discover uncertain launch by nonce before launching. Replacement must name the current writer and attest it stopped; atomically transfer allocations/pending requests and revoke the old credential. |
 | Repeated lack of progress | Bound retries/repeated findings and ask for a decision with prior attempts and next action. Silence and stale-progress flags alone do not authorize replacing a writer. |
 | Cancel requested | Stop new work and reconcile in-flight effects; confirm the exact worker stopped. If a merge succeeded, record it rather than claiming cancellation. Store a disposition report when needed. |

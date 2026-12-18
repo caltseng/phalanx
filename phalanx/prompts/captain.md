@@ -21,7 +21,8 @@ in duplicate, and route release or external holds to the retained writer via
 [Delivery blockers](../../docs/writer-operations.md#delivery-blockers).
 
 `active_overdue` counts 90 minutes from the first persisted attempt, including waits; only a
-rerun resets it. For each `next_wake.overdue_development_investigations` entry, find the
+rerun resets it. A [work hold](../../docs/writer-operations.md#work-holds-before-delivery)
+pauses it, and pickup, until cleared. For each `next_wake.overdue_development_investigations` entry, find the
 blocking step or test and duration from timestamped evidence. Distinguish a healthy wait
 from a stall and apply the blocker path above. Admit scoped follow-ups for recurring
 causes such as slow tests without weakening safeguards; flaky tests follow `phx shift prompt flaky-tests`.

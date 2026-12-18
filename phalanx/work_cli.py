@@ -134,10 +134,14 @@ def post_result(api, attempt, payload, key=None, *, version=None):
         raise ValueError("The inspected wait version changed; read status before taking action")
     outcome = payload.get("outcome")
     if attempt is None:
+        state = binding["state"]
         expected_status = {"question_obsolete": "waiting_for_input", "needs_input": "waiting_for_external",
                            "external_wait": "waiting_for_external"}.get(outcome)
-        if binding["state"]["stage"] != "delivery" or binding["state"]["status"] != expected_status:
-            raise ValueError("An attempt ID is required except for a delivery control during its matching wait")
+        held = (outcome == "external_wait" and state["stage"] != "delivery"
+                and state["status"] in {"queued", "waiting_for_external"})
+        if not held and (state["stage"] != "delivery" or state["status"] != expected_status):
+            raise ValueError("An attempt ID is required except for a delivery control during its matching wait "
+                             "or a work hold on queued or held work before delivery")
     if binding["writer"]["attempt_id"] != attempt:
         raise ValueError(f"Attempt {attempt} is not open; its result may already be accepted. "
                          "Check `phx work status` before posting again")
@@ -256,12 +260,14 @@ def configure_work_parser(work):
     question.add_argument("--default", dest="proposed_default")
     question.add_argument("--decision-head", help="full PR head for a revocable exact-head release decision only")
     question.add_argument("--key", help="idempotency key; defaults to one per attempt or delivery version")
-    wait = actions.add_parser("wait", help="record or clear a concrete external blocker during ready delivery")
+    wait = actions.add_parser("wait", help="record or clear a concrete external blocker during ready delivery, "
+                                           "or an owner-directed hold before delivery")
     wait.add_argument("--version", type=int, required=True, help="inspected execution version")
+    wait.add_argument("--attempt", help="the open attempt to park under the hold; omit when no attempt is open")
     wait.add_argument("--reason")
     wait.add_argument("--actor", help="role responsible for the next action")
-    wait.add_argument("--trigger", help="observable event that resumes delivery")
-    wait.add_argument("--clear", action="store_true", help="restore normal GitHub observation")
+    wait.add_argument("--trigger", help="observable event that resumes the work")
+    wait.add_argument("--clear", action="store_true", help="restore normal GitHub observation, or requeue held work")
     rework = actions.add_parser("resume-rework", help="retire an obsolete exact-head delivery question without a reply")
     rework.add_argument("--version", type=int, required=True, help="inspected active question version")
     rework.add_argument("--decision-head", required=True, help="full PR head named by the question")
@@ -348,9 +354,11 @@ def run_work(args):
             not args.clear and not all(field and field.strip() for field in fields)
         ):
             raise ValueError("Use --clear alone or provide --reason, --actor and --trigger")
+        if args.clear and args.attempt:
+            raise ValueError("Clearing a hold is attempt-free")
         wait = None if args.clear else {"reason": f"{args.actor.strip()}: {args.reason.strip()}",
                                         "trigger": args.trigger.strip()}
-        result = post_result(api, None, {"outcome": "external_wait", "wait": wait}, version=args.version)
+        result = post_result(api, args.attempt, {"outcome": "external_wait", "wait": wait}, version=args.version)
     elif args.work_command == "resume-rework":
         result = post_result(api, None, {
             "outcome": "question_obsolete", "decision_head": args.decision_head,

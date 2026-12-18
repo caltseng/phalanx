@@ -137,7 +137,8 @@ Ask the owner only in this child, never via a Captain prompt or relay.
 Resume on the versioned reply and verify the gate.
 Report material changes and next actions once.
 See [Delivery blockers](../../docs/writer-operations.md#delivery-blockers) for external holds
-and obsolete exact-head release decisions.
+and obsolete exact-head release decisions, and [Work holds](../../docs/writer-operations.md#work-holds-before-delivery)
+to record an owner's hold before delivery with `$work wait`.
 
 ## PR title convention
 
