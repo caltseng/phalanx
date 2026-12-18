@@ -80,7 +80,7 @@ The stage and recovery contract is shared; integration status varies by runtime.
 | Claude Code | `claude-code` | [Adapter](docs/claude-code.md) and contract tests; live pilot pending ([audit](docs/pilots/claude-code-audit.md)) | `claude-code://sessions/<UUID>` |
 | GitHub Copilot CLI | None | Not yet audited; no Phalanx adapter ([PH-23](IMPLEMENTATION_PLAN.md#remaining-roadmap-work)) | None |
 
-See the [runtime capabilities](docs/direct-path.md#runtime-capabilities) for each native operation.
+See the [runtime capabilities](docs/runtime-capabilities.md) for each native operation.
 
 ### In your agent app
 
