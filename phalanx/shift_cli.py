@@ -10,11 +10,16 @@ from . import claude_code, codex_threads, quota as quota_source, shift
 from .api_client import APIClient, quote_segment as _q
 from .api_client import repository_remotes
 from .charter import ShiftError, delegated_intake, load_charter, load_config
+from .client_check import client_check, client_mismatch
 from .json_utils import print_json
 from .muster import direct_config
 from .session_links import captain_lookup_route, session_reference
 from .shift_archive import archive_check, archive_result, archive_status, retirement_batch
 from .worktree_inventory import inventory
+
+
+PROMPTS = ("captain", "keeper", "worker", "report-probe", "intake", "forwarding", "hygiene", "cleanup", "context",
+           "wake", "copilot-usage-query", "flaky-tests")
 
 
 def _writer_route(args, suffix=""):
@@ -31,10 +36,10 @@ def configure_shift_parser(shift):
     shift.add_argument("--home", help="existing muster directory (otherwise PHALANX_HOME or user locator)")
     actions = shift.add_subparsers(dest="shift_command", required=True)
     show = actions.add_parser("prompt", parents=[shared], help="print a canonical operating prompt")
-    show.add_argument("name", choices=["captain", "keeper", "worker", "report-probe", "intake", "forwarding",
-                                       "hygiene", "cleanup", "context", "wake", "copilot-usage-query",
-                                       "flaky-tests"])
+    show.add_argument("name", choices=PROMPTS)
     actions.add_parser("charter", parents=[shared], help="validate the charter and show its revision")
+    actions.add_parser("client-check", parents=[shared],
+                       help="after a client adoption, verify work_command and the kickoff's commands run this client")
     wake_up = actions.add_parser("wake", parents=[shared],
                                  help="heartbeat, scout, and print current status and any due reinforcement")
     wake_up.add_argument("--captain", required=True)
@@ -391,6 +396,12 @@ def run_shift(args):
     charter = load_charter(config)
     if args.shift_command == "charter":
         result = charter
+    elif args.shift_command == "client-check":
+        result = client_check(config)
+        print_json(result)
+        if not result["ok"]:
+            raise SystemExit(1)
+        return
     elif args.shift_command == "codex-captain":
         result = _codex_captain_command(config, args, home)
     elif args.shift_command == "codex-rename":
@@ -458,4 +469,9 @@ def run_shift(args):
             "withdraw": lambda: _withdraw_command(api, args),
         }
         result = handlers[args.shift_command]()
+        # Kickoffs embed work_command, so flag a partial client adoption before writers launch.
+        if args.shift_command in {"launch", "status"}:
+            mismatch = client_mismatch(config)
+            if mismatch is not None:
+                result["client_mismatch"] = mismatch
     print_json(result)
