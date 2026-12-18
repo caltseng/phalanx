@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 
-from . import codex_threads, quota as quota_source, shift
+from . import claude_code, codex_threads, quota as quota_source, shift
 from .api_client import APIClient, quote_segment as _q
 from .api_client import repository_remotes
 from .charter import ShiftError, delegated_intake, load_charter, load_config
@@ -151,6 +151,17 @@ def configure_shift_parser(shift):
     rename = actions.add_parser("codex-rename", parents=[shared], help="rename an exact Codex thread")
     rename.add_argument("--session", required=True)
     rename.add_argument("--name", required=True)
+    claude = actions.add_parser("claude-writer", parents=[shared],
+                                help="start or recover a launch's Claude Code session at its worktree and "
+                                     "confirm the writer")
+    claude.add_argument("--captain", required=True)
+    claude.add_argument("--launch", type=Path, required=True, help="the saved `shift launch` result JSON")
+    claude.add_argument("--restart", action="store_true",
+                        help="start again after verifying the earlier terminal never ran the session")
+    claude_sessions = actions.add_parser("claude-sessions", parents=[shared],
+                                         help="list Claude Code sessions recorded at item worktrees or --cwd")
+    claude_sessions.add_argument("--cwd", type=Path, action="append",
+                                 help="a working directory to inspect instead of every item worktree; repeat")
     writer = actions.choices["writer"]
     writer.add_argument("--session-id", help="the launched native session's ID (confirms the launch)")
     writer.add_argument("--session-url")
@@ -175,8 +186,10 @@ def configure_shift_parser(shift):
                               help="read completed writer usage for its exact local Codex thread")
     usage_source.add_argument("--copilot-app-session", type=Path, metavar="FILE",
                               help="aggregate row from the Copilot app's local usage query")
+    usage_source.add_argument("--claude-code", action="store_true",
+                              help="read completed writer usage from its local Claude Code transcript")
     usage_source.add_argument("--unavailable", metavar="REASON",
-                              help="record why final Copilot App usage could not be acquired")
+                              help="record why final provisional-series usage could not be acquired")
     quota = actions.add_parser("quota", parents=[shared],
                                help="report this Captain's provider quota from a verified source, or that none exists")
     quota.add_argument("--captain", required=True)
@@ -225,12 +238,21 @@ def _usage_command(api, args, config=None):
     else:
         from .usage_collection import finished_snapshot
 
-        runtime = "codex" if args.codex_app_server else "copilot-app"
+        if getattr(args, "codex_app_server", False):
+            runtime = "codex"
+        elif getattr(args, "claude_code", False):
+            runtime = "claude-code"
+        elif getattr(args, "copilot_app_session", None):
+            runtime = "copilot-app"
+        else:
+            # --unavailable finalizes a provisional series, which only these runtimes record.
+            runtime = config["runtime"] if config["runtime"] == "claude-code" else "copilot-app"
         if config["runtime"] != runtime:
             raise ShiftError("Collect usage from the Captain's configured runtime and account")
         snapshot = finished_snapshot(api, item=args.item, execution=args.execution, writer=args.writer,
                                      runtime=runtime, account=config.get("account"),
-                                     copilot_file=args.copilot_app_session, unavailable=getattr(args, "unavailable", None),
+                                     copilot_file=getattr(args, "copilot_app_session", None),
+                                     unavailable=getattr(args, "unavailable", None),
                                      codex_command=config.get("codex_app_server"))
         if snapshot is None:
             return {"accepted": False, "reason": "Completed writer usage is already observed"}
@@ -294,6 +316,32 @@ def _codex_thread_command(api, config, args):
     return {"thread": thread, "writer": confirmed.get("writer", confirmed)}
 
 
+def _claude_writer_command(api, config, args):
+    if config["runtime"] != claude_code.RUNTIME:
+        raise ShiftError("This command needs a shift config whose runtime is claude-code")
+    launch = json.loads(args.launch.read_text(encoding="utf-8-sig"))
+    if not isinstance(launch, dict) or not isinstance(launch.get("writer"), dict):
+        raise ShiftError("The launch file must hold one `shift launch` result")
+    plan = claude_code.writer_launch(launch, command=config.get("claude_code"))
+    session_id, worktree = plan["session_id"], plan["worktree"]
+    if plan["session"] is None:
+        staged = claude_code.kickoff_path(worktree)
+        if staged.exists() and staged.read_text(encoding="utf-8") == launch["kickoff"] and not args.restart:
+            return {"status": "pending", "session_id": session_id, "cwd": worktree, "argv": plan["argv"],
+                    "next": "The kickoff was already staged for a start. Rerun once the visible session "
+                            "records its first message; use --restart only after verifying it never ran."}
+        claude_code.stage_kickoff(worktree, launch["kickoff"])
+        started = claude_code.start(plan["argv"], worktree, config.get("claude_code_terminal"))
+        return {"status": "starting" if started else "not_started", "session_id": session_id, "cwd": worktree,
+                "argv": plan["argv"],
+                "next": ("Rerun once the visible session records its first message" if started else
+                         "Start argv unchanged in a new visible terminal at cwd, then rerun")}
+    route = f"/v1/items/{_q(launch['item_id'])}/executions/{_q(launch['execution_id'])}/writer"
+    confirmed = api(route, method="PATCH", body={
+        "captain_id": args.captain, "writer_id": launch["writer"]["id"], "session_id": session_id})
+    return {"status": "confirmed", "session_id": session_id, "writer": confirmed.get("writer", confirmed)}
+
+
 def _shift_command(config, config_path, home):
     option = f'--home "{home}"' if home is not None else f'--config "{Path(config_path).resolve()}"'
     return config.get("shift_command") or f"python -m phalanx shift {option}"
@@ -347,6 +395,9 @@ def run_shift(args):
         result = _codex_captain_command(config, args, home)
     elif args.shift_command == "codex-rename":
         result = _codex_rename_command(config, args)
+    elif args.shift_command == "claude-sessions":
+        directories = args.cwd or [path for path in Path(config["worktrees"]).glob("*") if path.is_dir()]
+        result = {"sessions": claude_code.inventory(directories)}
     elif args.shift_command == "intake":
         runner_token = os.environ.get("PHALANX_RUNNER_TOKEN")
         owner_token = os.environ.get("PHALANX_OWNER_TOKEN")
@@ -403,6 +454,7 @@ def run_shift(args):
             "quota": lambda: _quota_command(api, config, args),
             "writer": lambda: _writer_command(api, args),
             "codex-thread": lambda: _codex_thread_command(api, config, args),
+            "claude-writer": lambda: _claude_writer_command(api, config, args),
             "withdraw": lambda: _withdraw_command(api, args),
         }
         result = handlers[args.shift_command]()

@@ -26,14 +26,18 @@ func (tx *Tx) usageBackfill(group, selector string, filter storage.UsageBackfill
 	status := tx.sql(`json_extract(observation,'$.status')`, `bytes(`+postgresObservation+`->>'status')`)
 	cutoff := tx.usageTimestampMicros(tx.sql(`json_extract(observation,'$.cutoff')`, `(`+postgresObservation+`->>'cutoff')`))
 	ended := tx.usageTimestampMicros(tx.sql("ended_at", `convert_from(ended_at,'UTF8')`))
-	args := append([]any{filter.Runtime, filter.EndReason}, parameters...)
+	args := []any{}
+	for _, runtime := range filter.Runtimes {
+		args = append(args, runtime)
+	}
+	args = append(append(args, filter.EndReason), parameters...)
 	args = append(args, filter.PendingStatus, filter.Limit)
 	rows, err := tx.conn.QueryContext(tx.ctx, `WITH candidates AS (
 		SELECT `+group+` AS group_id,w.id,w.item_id,w.execution_id,w.session_id,
 		w.created_at,w.ended_at,COALESCE(u.failure_json,u.snapshot_json) AS observation,a.outcome
 		FROM writers w LEFT JOIN writer_usage u ON u.writer_id=w.id
 		LEFT JOIN session_archives a ON a.session_id=w.session_id
-		WHERE w.runtime=? AND w.end_reason=?
+		WHERE w.runtime IN (`+strings.TrimSuffix(strings.Repeat("?,", len(filter.Runtimes)), ",")+`) AND w.end_reason=?
 		AND w.session_id IS NOT NULL AND w.confirmed_at IS NOT NULL AND w.ended_at IS NOT NULL
 		AND `+selector+`
 	), ranked AS (

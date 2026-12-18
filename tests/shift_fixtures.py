@@ -29,6 +29,8 @@ target_branches = ["main"]
 
 
 class ShiftRepositoryFixture:
+    RUNTIME = "any-runtime"
+
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
@@ -55,7 +57,7 @@ class ShiftRepositoryFixture:
         (root / "charter").mkdir()
         charter = root / "charter" / "charter.toml"
         charter.write_text(CHARTER + "[shift]\nmax_hours = 4\n", encoding="utf-8")
-        self.config = {"base_url": self.url, "runtime": "any-runtime", "worktrees": str(root / "worktrees"),
+        self.config = {"base_url": self.url, "runtime": self.RUNTIME, "worktrees": str(root / "worktrees"),
                        "charter": str(charter), "session_workspace": "ws-1",
                        "repositories": {"repo": {"checkout": str(checkout), "base_branch": "main"}}}
         for repository, remote in (("repo", remote), ("other", "https://github.com/e/o.git")):

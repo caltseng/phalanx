@@ -26,7 +26,7 @@ from .git import run_git
 from .json_utils import write_json as _write_credential
 from .prepared_checks import install_npm, refresh_prepared_checks
 from .workspaces import WorkspaceError, WorkspaceManager, git
-from .session_links import session_reference
+from .session_links import PATH_LAUNCHED, session_reference
 from .transitions import item_branch
 
 # Owner-set idle wake backoff (decisions.md); actionable signals return to the first step.
@@ -86,8 +86,7 @@ def _mapping_block(config, repository, mapping):
         return f"Repository {repository} mapping needs checkout and base_branch; use `python -m phalanx onboard`"
     if not Path(mapping["checkout"]).is_dir():
         return f"Repository {repository} checkout {mapping['checkout']} is missing; use `python -m phalanx onboard`"
-    # Codex workers open by worktree path through its app-server, so they need no shared project.
-    if not config.get("session_workspace") and config.get("runtime") != "codex":
+    if not config.get("session_workspace") and config.get("runtime") not in PATH_LAUNCHED:
         return "Native session_workspace is not configured on this runner"
     return None
 

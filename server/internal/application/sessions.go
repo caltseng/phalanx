@@ -9,14 +9,22 @@ import (
 	"unicode"
 )
 
-const copilotAppRuntime = "copilot-app"
+const (
+	copilotAppRuntime = "copilot-app"
+	claudeCodeRuntime = "claude-code"
+)
 
 var nativeID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 var ipvFutureHost = regexp.MustCompile(`^v[0-9A-Fa-f]+\..+$`)
 
-var nativePrefixes = []struct{ runtime, prefix string }{
-	{copilotAppRuntime, "ghapp://sessions/"},
-	{"codex", "codex://threads/"},
+// Linkable prefixes are URL schemes the runtime opens; others only scope native identities.
+var nativePrefixes = []struct {
+	runtime, prefix string
+	linkable        bool
+}{
+	{copilotAppRuntime, "ghapp://sessions/", true},
+	{"codex", "codex://threads/", true},
+	{claudeCodeRuntime, "claude-code://sessions/", false},
 }
 
 func normalizeSessionID(id string) string {
@@ -30,6 +38,15 @@ type sessionKey struct{ runtime, id string }
 
 func (key sessionKey) native() bool {
 	return key.runtime != "" && nativeID.MatchString(key.id)
+}
+
+func unlinkable(runtime string) bool {
+	for _, known := range nativePrefixes {
+		if known.runtime == runtime {
+			return !known.linkable
+		}
+	}
+	return false
 }
 
 func parseSessionReference(reference string) sessionKey {
@@ -83,14 +100,14 @@ func sessionTarget(reference, runtime, identity, availability string, explicitUR
 	}
 	prefix := ""
 	for _, known := range nativePrefixes {
-		if known.runtime == runtime {
+		if known.runtime == runtime && known.linkable {
 			prefix = known.prefix
 		}
 	}
 	var target *string
 	if reference != "" {
 		key := recordedSessionKey(reference, "")
-		if key.native() && (prefix == "" || strings.HasPrefix(reference, prefix)) &&
+		if key.native() && !unlinkable(key.runtime) && (prefix == "" || strings.HasPrefix(reference, prefix)) &&
 			(identity == "" || normalizeSessionID(identity) == key.id) {
 			target = &reference
 		} else if strings.HasPrefix(reference, "https://") && !strings.ContainsRune(reference, '\\') {
@@ -129,6 +146,9 @@ func sessionTarget(reference, runtime, identity, availability string, explicitUR
 		target = &value
 	}
 	reason := "session unavailable: host or identity unknown, or invalid link"
+	if target == nil && (unlinkable(runtime) || unlinkable(recordedSessionKey(reference, "").runtime)) {
+		reason = "recorded session; this runtime has no openable session link"
+	}
 	if target != nil {
 		reason = "recorded session; existence unverified"
 		if availability == "present" {

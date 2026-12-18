@@ -245,7 +245,7 @@ class WriterTest(WriterBase, unittest.TestCase):
             self.ok(f"/v1/captains/{observer['id']}", RUNNER, {
                 "charter_revision": "c1", "wake_count": 1, "state": "active",
                 "sessions": [{"id": native, "name": "Ended writer [phx]", "availability": availability,
-                              "runtime": "any-runtime"}],
+                              "runtime": self.RUNTIME}],
             }, method="PUT")
             recorded = self.ok(f"/v1/operator/items/{item_id}", OWNER)["item"]["writer"]
             self.assertEqual(recorded["session_availability"], availability)
