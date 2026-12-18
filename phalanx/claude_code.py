@@ -90,7 +90,9 @@ def read_session(path, cwd=None):
         return None
     session_id = Path(path).stem
     own = [record for record in records if record.get("sessionId") in (None, session_id)]
-    if cwd is not None and any(record.get("cwd") and not _same_path(record["cwd"], cwd) for record in own):
+    # Later records follow the session's shell into subdirectories; only the launch must match.
+    launched = next((record["cwd"] for record in own if record.get("cwd")), None)
+    if cwd is not None and launched and not _same_path(launched, cwd):
         raise ShiftError(f"Claude Code session {session_id} ran outside {cwd}")
     first = next((record for record in own if record.get("type") == "user"
                   and not record.get("isSidechain") and not record.get("isMeta")), None)
@@ -185,7 +187,8 @@ def inventory(directories, home=None):
         for path in sorted(folder.glob("*.jsonl")) if folder.is_dir() else ():
             try:
                 session = read_session(path, Path(directory).resolve())
-            except ShiftError:
+            except ShiftError as error:
+                sessions.append({"id": path.stem, "cwd": str(Path(directory).resolve()), "error": str(error)})
                 continue
             if session is None:
                 continue

@@ -65,6 +65,7 @@ This maps each row of the [runtime capabilities](direct-path.md#runtime-capabili
    must be started unchanged in a new visible terminal at its `cwd`, by the Captain or the owner.
 4. Rerun the command until it reports `confirmed`. A `pending` result means a start was already
    staged: verify that terminal before using `--restart`, and never start a second one.
-5. Report inventory from `shift claude-sessions` on every wake. Treat a missing transcript as
+5. Report inventory from `shift claude-sessions` on every wake. Entries with an `error` were
+   launched elsewhere; inspect them, never adopt them. Treat a missing transcript as
    absence only for the configured Claude Code directory (`CLAUDE_CONFIG_DIR` or `~/.claude`)
    on this host.

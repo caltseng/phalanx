@@ -121,8 +121,18 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
             claude_code.writer_launch(launch, home=self.home)
         write_transcript(path, session_id, worktree.resolve(), kickoff_records("nonce-1", datetime.now(UTC)))
         self.assertEqual(claude_code.writer_launch(launch, home=self.home)["session"]["session_id"], session_id)
+        later = [{**record, "cwd": str(worktree.resolve() / "server")} for record in
+                 kickoff_records("nonce-1", datetime.now(UTC))[1:]]
+        records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()[:-1]]
+        path.write_text("\n".join(json.dumps(record) for record in [*records, *later]) + "\n", encoding="utf-8")
+        self.assertEqual(claude_code.writer_launch(launch, home=self.home)["session"]["session_id"], session_id)
+        foreign = claude_code.transcript_path(worktree.resolve(), "foreign", self.home)
+        write_transcript(foreign, "foreign", self.home, kickoff_records("x", datetime.now(UTC)))
+        rejected, = [entry for entry in claude_code.inventory([worktree], self.home) if entry["id"] == "foreign"]
+        self.assertIn("ran outside", rejected["error"])
+        foreign.unlink()
         listed, = claude_code.inventory([worktree], self.home)
-        self.assertEqual((listed["id"], listed["writer_nonce"], listed["compaction_count"]), (session_id, "nonce-1", 1))
+        self.assertEqual((listed["id"], listed["writer_nonce"], listed["compaction_count"]), (session_id, "nonce-1", 2))
         for prompt_text in (claude_code.prompt("x"),):
             self.assertNotRegex(prompt_text, r"[\"'\n\\]")
 
