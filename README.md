@@ -79,7 +79,7 @@ Each runtime has one adapter; the shared stage and recovery contract is the same
 | Codex app | `codex` | Field-piloted | `codex://threads/<UUID>` |
 | Claude Code | `claude-code` | [Adapter](docs/claude-code.md) and contract tests; live pilot pending ([audit](docs/pilots/claude-code-audit.md)) | `claude-code://sessions/<UUID>` |
 
-See the [runtime capabilities](docs/direct-path.md#runtime-capabilities) for each native operation.
+See the [runtime capabilities](docs/runtime-capabilities.md) for each native operation.
 
 ### In your agent app
 
