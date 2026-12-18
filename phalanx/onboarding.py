@@ -6,7 +6,7 @@ from pathlib import Path
 from .api_client import APIClient, APIError, repository_remotes
 from .github import GitHubClient, GitHubError, github_repository
 from .json_utils import write_json
-from .session_links import PATH_LAUNCHED
+from .session_links import PATH_LAUNCHED, has_session_workspace
 from .workspaces import WorkspaceError, WorkspaceManager, git
 
 DONE, OK, MISSING, MANUAL = "done", "ok", "missing", "manual"
@@ -146,7 +146,7 @@ def onboard(config_path: Path, state: Path, repository: str, *, remote=None, che
     # 3. Shared runtime workspace. Only the Captain's runtime can resolve it.
     if config.get("runtime") in PATH_LAUNCHED:
         step("runtime_project", OK, "Workers launch from their worktree paths; no workspace is needed")
-    elif config.get("session_workspace"):
+    elif has_session_workspace(config):
         step("runtime_project", OK, "Shared session_workspace is configured; the Captain "
              "verifies native workspace identity and trust before launching writers")
     else:

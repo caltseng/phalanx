@@ -88,6 +88,9 @@ class OnboardingTests(SharedServerFixture, unittest.TestCase):
         self.assertEqual(set(self.statuses(report).values()), {"ok", "manual"})
 
     def test_workspace_runtime_writes_mapping_before_shared_workspace_is_configured(self):
+        config = json.loads(self.config.read_text(encoding="utf-8"))
+        config.update(runtime="copilot-app", session_workspace="SET_NATIVE_WORKSPACE")
+        self.config.write_text(json.dumps(config), encoding="utf-8")
         report, _ = self.onboard(remote=str(self.remote), checkout=str(self.checkout), owner_token=OWNER)
         details = {step["step"]: step for step in report["steps"]}
         self.assertEqual(details["mapping"]["status"], "done")
