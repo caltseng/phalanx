@@ -41,6 +41,11 @@ environment with approved tooling. The Captain records the prepared Playwright
 browser descriptor outside `node_modules` so later dependency loss does not erase
 the compatibility baseline. For initial setup, use an empty `lock.sha256` to enable refresh,
 or prepare the dependencies and Playwright browsers with approved tooling and stamp the base lockfile hash.
+A managed sibling must have its `managed-checks.json` alongside the lock stamp. It records
+the Node ABI when required, candidate approval, and the Playwright descriptor and installed
+revision directories when present. Keep the metadata with its tree; older managed trees
+without it are refreshed on the next maintenance pass. Missing or changed browser revisions
+need approved provisioning, not a manually edited stamp.
 A failed refresh leaves one non-gating Captain flag, retries on later wakes, and clears
 the flag on recovery. Writers use repository CI when no prepared stamp matches.
 
@@ -83,7 +88,8 @@ including exact package versions, sources and integrity. To authorize provisioni
 Maintenance fetches the named branch from the registered origin and requires that exact head.
 It builds from the two tracked Git blobs in scratch, never from a writer checkout. The result
 uses the separate `<environment>.phalanx-npm-candidate` sibling and the wrapper selects it
-only for the approved head's published lock hash. The current base tree remains available.
+only when both the branch and exact head still match the approval and the worktree lock
+matches the published hash. The current base tree remains available.
 There is one candidate slot per environment; changing or removing the approval makes the old
 slot unavailable to the wrapper. Review and approve a new exact head when its dependencies
 change. Running local checks does not grant PR approval or waive CI.

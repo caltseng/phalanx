@@ -557,6 +557,7 @@ class ChecksWrapperTest(unittest.TestCase):
             self.assertIn("checks env stale", result.stderr)
             self.assertFalse((tree / "node_modules").exists())
             (managed / ".phalanx-npm-owner").write_text(owner, encoding="ascii")
+            (managed / "managed-checks.json").write_text('{"runtime":null,"review":null,"playwright":null}')
             result = subprocess.run(command, cwd=tree, capture_output=True, text=True)
             self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
             self.assertIn("stamp protected during check", result.stdout)
@@ -628,7 +629,7 @@ class ChecksWrapperTest(unittest.TestCase):
             lock = b'{"lockfileVersion":3,"name":"candidate"}\n'
             (tree / "package-lock.json").write_bytes(lock)
             (candidate / "lock.sha256").write_text(hashlib.sha256(lock).hexdigest())
-            (candidate / "reviewed-head").write_text("a" * 40)
+            metadata = candidate / "managed-checks.json"
             script = Path(__file__).resolve().parents[1] / "scripts" / "checks.ps1"
             probe = root / "probe.py"
             probe.write_text("from pathlib import Path\nprint(Path('node_modules/sentinel').read_text())\n")
@@ -639,16 +640,36 @@ class ChecksWrapperTest(unittest.TestCase):
                 return subprocess.run(command, cwd=tree, capture_output=True, text=True)
 
             approval = environment / "reviewed-candidate.json"
+            review = {"branch": "candidate", "head": "a" * 40}
+            runtime = {"runtime": None, "review": review, "playwright": None}
+            approval.write_text(json.dumps(review))
+            self.assertIn("missing managed metadata", run().stderr)
+            metadata.write_text(json.dumps(runtime))
             approval.write_text(json.dumps({"branch": "candidate", "head": "b" * 40}))
             self.assertIn("checks env stale", run().stderr)
-            approval.write_text(json.dumps({"branch": "candidate", "head": "a" * 40}))
+            for other in ({"head": review["head"]}, {**review, "branch": "other"}):
+                approval.write_text(json.dumps(other))
+                self.assertIn("checks env stale", run().stderr)
+            approval.write_text(json.dumps(review))
             result = run()
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("candidate", result.stdout)
             self.assertFalse((tree / "node_modules").exists())
-            (candidate / "node-runtime").write_text("win32-x64-000")
+            metadata.write_text(json.dumps({**runtime, "runtime": "win32-x64-000"}))
             self.assertIn("different Node platform or ABI", run().stderr)
-            (candidate / "node-runtime").unlink()
+            descriptor = '{"browsers":[{"name":"chromium","revision":"1234"}]}'
+            (environment / ".phalanx-playwright-browsers.json").write_text(json.dumps(descriptor))
+            revision = environment / "ms-playwright" / "chromium-1234"
+            revision.mkdir(parents=True)
+            metadata.write_text(json.dumps({**runtime, "playwright": {
+                "descriptor_sha256": hashlib.sha256(descriptor.encode()).hexdigest(),
+                "installed": [revision.name],
+            }}))
+            result = run()
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            revision.rename(revision.with_name("chromium-5678"))
+            self.assertIn("Playwright browser cache changed or is missing", run().stderr)
+            metadata.write_text(json.dumps(runtime))
             original = modules.rename(candidate / "original")
             subprocess.run(
                 ["powershell", "-NoProfile", "-Command",

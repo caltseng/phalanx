@@ -129,7 +129,8 @@ class PreparedChecksTest(unittest.TestCase):
                 archive.write_bytes(original)
                 self.assertTrue(refresh())
                 target = root / "heartbeat.phalanx-npm"
-                self.assertEqual((target / "node-runtime").read_text().strip(), "win32-x64-115")
+                metadata = json.loads((target / "managed-checks.json").read_text())
+                self.assertEqual(metadata["runtime"], "win32-x64-115")
                 installed = target / "node_modules" / "better-sqlite3" / prepared_native.SQLITE_MEMBER
                 self.assertEqual(installed.read_bytes(), binary)
                 self.assertTrue(refresh())
@@ -273,6 +274,11 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
                 self.assertEqual(api.call_args_list.count(mock.call("/v1/repositories")), 1)
                 self.assertFalse(any(flag["kind"].startswith("checks_refresh_failed_")
                                      for flag in result["status"]["flags"]))
+            (environment / "node_modules" / "playwright-core" / "browsers.json").write_text(
+                '{"browsers":[{"name":"chromium","revision":"1234"}]}', encoding="utf-8")
+            wake = shift.wake(api, self.charter, captain, config=self.config)
+            self.assertTrue(any("Playwright browsers changed" in flag["reason"]
+                                for flag in wake["status"]["flags"]))
         npm.assert_called_once()
         digest = hashlib.sha256(b'{"lockfileVersion":3,"name":"web","packages":{}}\n').hexdigest()
         managed = environment.with_name(environment.name + ".phalanx-npm")
@@ -304,9 +310,14 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
             git(origin, "commit", "--allow-empty", "-m", "Unreviewed head")
             with self.assertRaisesRegex(shift.ShiftError, "no longer matches its reviewed head"):
                 prepared_checks._refresh(environment, origin.as_uri(), mapping, self.config["worktrees"])
+            git(checkout, "config", f"url.{(checkout.parent / 'other-origin').as_uri()}.insteadOf",
+                git(checkout, "config", "remote.origin.url"))
+            with self.assertRaisesRegex(shift.ShiftError, "Cannot verify, fetch or read the registered origin"):
+                prepared_checks._refresh(environment, origin.as_uri(), mapping, self.config["worktrees"])
             npm.assert_called_once()
         candidate = environment.with_name(environment.name + ".phalanx-npm-candidate")
-        self.assertEqual((candidate / "reviewed-head").read_text().strip(), head)
+        metadata = json.loads((candidate / "managed-checks.json").read_text())
+        self.assertEqual(metadata["review"], {"branch": "candidate", "head": head})
         self.assertEqual((environment / "lock.sha256").read_bytes(), base_stamp)
 
     def test_refresh_failure_is_one_non_gating_flag_and_clears_after_recovery(self):

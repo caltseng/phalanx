@@ -22,9 +22,46 @@ try {
 }
 $managed = $envRoot + '.phalanx-npm'
 $candidate = $managed + '-candidate'
+$browserCache = Join-Path $envRoot 'ms-playwright'
 $stamp = $null
 $scratch = $null
 $ownsModules = $false
+
+function Read-PreparedJson($path) {
+    $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if ($item -and -not $item.PSIsContainer -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($item.FullName))
+    }
+}
+
+function Assert-PreparedBrowsers($browsers) {
+    $descriptor = Join-Path $envRoot 'node_modules\playwright-core\browsers.json'
+    if (Test-Path -LiteralPath $descriptor -PathType Leaf) {
+        $digest = (Get-FileHash -LiteralPath $descriptor -Algorithm SHA256).Hash
+    } else {
+        $baselinePath = Join-Path $envRoot '.phalanx-playwright-browsers.json'
+        if (Test-Path -LiteralPath $baselinePath -PathType Leaf) {
+            # Windows PowerShell only parses object/array JSON at the top level.
+            $baseline = ConvertFrom-Json ('{"descriptor":' + [IO.File]::ReadAllText($baselinePath) + '}')
+            $hash = [Security.Cryptography.SHA256]::Create()
+            try {
+                $digest = -join ($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($baseline.descriptor)) |
+                    ForEach-Object { $_.ToString('x2') })
+            } finally { $hash.Dispose() }
+        }
+    }
+    if ($null -eq $browsers.installed -or $browsers.descriptor_sha256 -cnotmatch '^[a-f0-9]{64}$' -or
+        $digest -ne $browsers.descriptor_sha256 -or -not (Test-Path -LiteralPath $browserCache -PathType Container)) {
+        throw 'Playwright browser cache changed or is missing; use CI'
+    }
+    foreach ($revision in $browsers.installed) {
+        if ($revision -cnotmatch '^[a-z0-9_]+-[0-9]+$' -or
+            -not (Test-Path -LiteralPath (Join-Path $browserCache $revision) -PathType Container)) {
+            throw 'Playwright browser cache changed or is missing; use CI'
+        }
+    }
+}
+
 try {
     $directories = @($envRoot)
     $owner = Get-Item -LiteralPath (Join-Path $envRoot '.phalanx-npm-owner') -Force -ErrorAction SilentlyContinue
@@ -53,24 +90,30 @@ try {
         $stamp = [IO.StreamReader]::new([IO.File]::Open($stampPath, 'Open', 'Read', 'Read'))
         if ($actual -eq $stamp.ReadToEnd().Trim().ToLowerInvariant()) {
             $approved = $true
-            if ($directory -eq $candidate) {
-                $review = Get-Item -LiteralPath (Join-Path $envRoot 'reviewed-candidate.json') -Force -ErrorAction SilentlyContinue
-                $head = Get-Item -LiteralPath (Join-Path $candidate 'reviewed-head') -Force -ErrorAction SilentlyContinue
-                $approved = $false
-                if ($review -and $head -and -not ($review.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
-                    -not ($head.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-                    $approval = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($review.FullName))
-                    $approved = $approval.head -cmatch '^([a-f0-9]{40}|[a-f0-9]{64})$' -and
-                        $approval.head -ceq [IO.File]::ReadAllText($head.FullName).Trim()
+            if ($directory -ne $envRoot) {
+                $metadata = Read-PreparedJson (Join-Path $directory 'managed-checks.json')
+                if (-not $metadata -or -not $metadata.PSObject.Properties['runtime'] -or
+                    -not $metadata.PSObject.Properties['review'] -or -not $metadata.PSObject.Properties['playwright']) {
+                    throw 'checks environment is missing managed metadata; use CI'
+                }
+                if ($directory -eq $candidate) {
+                    $approval = Read-PreparedJson (Join-Path $envRoot 'reviewed-candidate.json')
+                    $approved = $approval.branch -is [string] -and $approval.branch -and
+                        $approval.head -cmatch '^([a-f0-9]{40}|[a-f0-9]{64})$' -and
+                        $approval.branch -ceq $metadata.review.branch -and $approval.head -ceq $metadata.review.head
+                } elseif ($null -ne $metadata.review) {
+                    throw 'checks environment has unexpected candidate metadata; use CI'
                 }
             }
             if ($approved) {
-                $runtimeStamp = Join-Path $directory 'node-runtime'
-                if ($directory -ne $envRoot -and (Test-Path -LiteralPath $runtimeStamp -PathType Leaf)) {
-                    $runtime = & node -p "[process.platform,process.arch,process.versions.modules].join('-')"
-                    if ($global:LASTEXITCODE -ne 0 -or $runtime -cne [IO.File]::ReadAllText($runtimeStamp).Trim()) {
-                        throw 'checks environment uses a different Node platform or ABI; use CI'
+                if ($directory -ne $envRoot) {
+                    if ($null -ne $metadata.runtime) {
+                        $runtime = & node -p "[process.platform,process.arch,process.versions.modules].join('-')"
+                        if ($global:LASTEXITCODE -ne 0 -or $runtime -cne $metadata.runtime) {
+                            throw 'checks environment uses a different Node platform or ABI; use CI'
+                        }
                     }
+                    if ($null -ne $metadata.playwright) { Assert-PreparedBrowsers $metadata.playwright }
                 }
                 $target = [IO.Path]::GetFullPath((Join-Path $directory 'node_modules'))
                 break
@@ -126,7 +169,7 @@ try {
     }
     [IO.Directory]::Move($scratch, $modules)
     $ownsModules = $true
-    $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $envRoot 'ms-playwright'
+    $env:PLAYWRIGHT_BROWSERS_PATH = $browserCache
     $exe = $Command[0]
     $rest = @($Command | Select-Object -Skip 1)
     $global:LASTEXITCODE = 0

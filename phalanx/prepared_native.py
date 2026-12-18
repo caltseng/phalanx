@@ -10,7 +10,6 @@ import tarfile
 from .charter import ShiftError
 
 
-RUNTIME_STAMP = "node-runtime"
 SQLITE_ARCHIVE = "better-sqlite3-v12.9.1-node-v115-win32-x64.tar.gz"
 SQLITE_ARCHIVE_BYTES = 1037452
 SQLITE_ARCHIVE_SHA256 = "e3ef628751e557172adfff1cd55189cae0630dd1aa6421053e3c7b82f64e5e2e"

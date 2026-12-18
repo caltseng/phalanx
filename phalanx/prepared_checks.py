@@ -25,7 +25,7 @@ STAMP = "lock.sha256"
 MANAGED_SUFFIX = ".phalanx-npm"
 MANAGED_OWNER = ".phalanx-npm-owner"
 REVIEWED_CANDIDATE = "reviewed-candidate.json"
-CANDIDATE_HEAD = "reviewed-head"
+CHECKS_METADATA = "managed-checks.json"
 REFRESH_LOCK = ".phalanx-refresh.lock"
 BROWSER_BASELINE = ".phalanx-playwright-browsers.json"
 CURSOR = ".phalanx-checks-refresh.json"
@@ -129,15 +129,24 @@ def _require_prepared_browsers(root, staging):
     copies = [path for path in (staging / "node_modules").rglob("playwright-core")
               if path.parent.name == "node_modules" and path.is_dir()]
     if not copies:
-        return
+        return None
+    cache = root / "ms-playwright"
     try:
         prepared = _prepared_browsers(root)
-        matched = ((root / "ms-playwright").is_dir()
+        matched = (prepared is not None and cache.is_dir()
                    and all((path / "browsers.json").read_bytes() == prepared for path in copies))
     except FileNotFoundError:
         matched = False
     if not matched:
         raise ShiftError("Playwright browsers changed or are missing; provision them with approved tooling")
+    installed = sorted(path.name for path in cache.iterdir()
+                       if path.is_dir() and re.fullmatch(r"[a-z0-9_]+-[0-9]+", path.name))
+    descriptor = json.loads(prepared)
+    if not isinstance(descriptor, dict) or not isinstance(descriptor.get("browsers"), list):
+        raise ShiftError("Invalid Playwright browser descriptor; provision it with approved tooling")
+    if not installed and descriptor["browsers"]:
+        raise ShiftError("Playwright browser cache is empty; provision it with approved tooling")
+    return {"descriptor_sha256": hashlib.sha256(prepared).hexdigest(), "installed": installed}
 
 
 def _complete_modules(directory, packages):
@@ -185,6 +194,7 @@ def _environment_root(mapping):
 
 def _base_inputs(manager, branch, *, reviewed_head=None):
     try:
+        manager.verify_origin_transport()
         head = manager.resolve_origin_base(branch, fetch=True)
         if reviewed_head is not None and head != reviewed_head:
             raise ShiftError("The origin candidate branch no longer matches its reviewed head")
@@ -199,7 +209,8 @@ def _base_inputs(manager, branch, *, reviewed_head=None):
         return tuple(run_git(manager.checkout, "--no-replace-objects", "cat-file", "blob", files[name][2],
                              error=WorkspaceError).stdout for name in (MANIFEST, LOCKFILE))
     except WorkspaceError as exc:
-        raise ShiftError("Cannot fetch or read the registered origin branch; check origin access and the branch mapping") from exc
+        raise ShiftError("Cannot verify, fetch or read the registered origin branch; "
+                         "check origin access and the branch mapping") from exc
 
 
 def _reviewed_commit(root):
@@ -213,7 +224,7 @@ def _reviewed_commit(root):
             or not review["branch"] or not isinstance(review.get("head"), str)
             or not re.fullmatch(r"(?:[a-f0-9]{40}|[a-f0-9]{64})", review["head"])):
         raise ShiftError(f"{REVIEWED_CANDIDATE} requires an origin branch and full reviewed commit SHA")
-    return review["branch"], review["head"]
+    return {key: review[key] for key in ("branch", "head")}
 
 
 def _check_managed_owner(root, target):
@@ -263,7 +274,7 @@ def _publish(root, target, staging, digest):
         raise ShiftError("Cannot publish prepared files; check environment permissions and running local checks") from exc
 
 
-def _refresh_tree(root, target, inputs, *, reviewed_head=None):
+def _refresh_tree(root, target, inputs, *, review=None):
     manifest, lock = inputs
     lock_text = lock.decode("utf-8-sig").replace("\r\n", "\n")
     digest = hashlib.sha256(lock_text.encode()).hexdigest()
@@ -282,19 +293,21 @@ def _refresh_tree(root, target, inputs, *, reviewed_head=None):
     runtime = None
     plan = set()
     needs_prebuild = any(entry.get("hasInstallScript") for entry in packages.values())
-    for directory in ((target,) if reviewed_head else (target, root)):
+    for directory in ((target,) if review else (target, root)):
         stamp = directory / STAMP
         try:
             if stamp.is_symlink() or stamp.read_text(encoding="utf-8-sig").strip().lower() != digest:
                 continue
-            if reviewed_head and (directory / CANDIDATE_HEAD).read_text(encoding="ascii").strip() != reviewed_head:
-                break
             if not _complete_modules(directory, packages):
                 break
-            if directory == target and needs_prebuild:
-                runtime = _node_runtime()
-                plan = prepared_native.recipes(packages, runtime)
-                if ((directory / prepared_native.RUNTIME_STAMP).read_text(encoding="ascii").strip() != runtime
+            if directory == target:
+                metadata_file = prepared_native.unlinked(directory, CHECKS_METADATA)
+                metadata = json.loads(metadata_file.read_text(encoding="utf-8"))
+                if needs_prebuild:
+                    runtime = _node_runtime()
+                    plan = prepared_native.recipes(packages, runtime)
+                browsers = _require_prepared_browsers(root, directory)
+                if (not _matching_metadata(metadata, runtime, review, browsers)
                         or not prepared_native.complete(directory, plan)):
                     break
             return
@@ -326,12 +339,26 @@ def _refresh_tree(root, target, inputs, *, reviewed_head=None):
                 native.write(binary)
         if not prepared_native.complete(staging, plan):
             raise ShiftError("npm completed but its reviewed native dependency set is incomplete")
-        if runtime is not None:
-            (staging / prepared_native.RUNTIME_STAMP).write_text(runtime + "\n", encoding="ascii")
-        if reviewed_head:
-            (staging / CANDIDATE_HEAD).write_text(reviewed_head + "\n", encoding="ascii")
-        _require_prepared_browsers(root, staging)
+        browsers = _require_prepared_browsers(root, staging)
+        write_json(staging / CHECKS_METADATA, {"runtime": runtime, "review": review, "playwright": browsers})
         _publish(root, target, staging, digest)
+
+
+def _matching_metadata(metadata, runtime, review, browsers):
+    if (not isinstance(metadata, dict) or set(metadata) != {"runtime", "review", "playwright"}
+            or metadata["runtime"] != runtime or metadata["review"] != review):
+        return False
+    recorded = metadata["playwright"]
+    if browsers is None:
+        return recorded is None
+    if not isinstance(recorded, dict) or recorded.get("descriptor_sha256") != browsers["descriptor_sha256"]:
+        return False
+    installed = recorded.get("installed")
+    if not isinstance(installed, list) or not all(isinstance(name, str) for name in installed):
+        return False
+    if not set(installed).issubset(browsers["installed"]):
+        raise ShiftError("Playwright browser cache lost installed revisions; provision it with approved tooling")
+    return True
 
 
 def _refresh(root, remote, mapping, worktrees):
@@ -352,11 +379,10 @@ def _refresh(root, remote, mapping, worktrees):
         if inputs is not None:
             _refresh_tree(root, target, inputs)
         if review := _reviewed_commit(root):
-            branch, head = review
-            inputs = _base_inputs(manager, branch, reviewed_head=head)
+            inputs = _base_inputs(manager, review["branch"], reviewed_head=review["head"])
             if inputs is None:
                 raise ShiftError("The reviewed origin candidate has no tracked package-lock.json")
-            _refresh_tree(root, candidate, inputs, reviewed_head=head)
+            _refresh_tree(root, candidate, inputs, review=review)
     return True
 
 
