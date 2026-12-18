@@ -81,6 +81,33 @@ type AttemptEvent struct {
 	Stage           string      `json:"stage"`
 }
 
+// WorkHold is a Captain's owner-directed hold, or its clearing (nil Wait), on attempt-free work before delivery.
+type WorkHold struct {
+	CaptainID       string      `json:"captain_id"`
+	ExpectedVersion json.Number `json:"expected_version"`
+	Wait            *WaitInput  `json:"wait"`
+}
+
+func ValidateWorkHold(value any, keys []string) (WorkHold, []Issue) {
+	body, ok := object(value)
+	prefix := []any{"body"}
+	if !ok {
+		return WorkHold{}, modelIssue(prefix)
+	}
+	v, result := validator{}, WorkHold{}
+	if x, exists := v.required(body, "captain_id", prefix); exists {
+		result.CaptainID = v.text(x, location(prefix, "captain_id"), false, 0, 0, identifier)
+	}
+	if x, exists := v.required(body, "expected_version", prefix); exists {
+		result.ExpectedVersion = v.strictInteger(x, location(prefix, "expected_version"), 1)
+	}
+	if x, exists := v.required(body, "wait", prefix); exists && x != nil {
+		result.Wait = v.waitInput(x, location(prefix, "wait"))
+	}
+	v.extras(keys, []string{"captain_id", "expected_version", "wait"}, prefix)
+	return result, v.issues
+}
+
 func (v *validator) optionalText(body map[string]any, name string, prefix []any) *string {
 	if value, exists := body[name]; exists && value != nil {
 		text := v.text(value, location(prefix, name), true, 1, 16000, nil)
@@ -191,10 +218,13 @@ func ValidateWriterResult(value any, keys []string) (WriterResult, []Issue) {
 			v.issue("An exact decision head is only accepted for an attempt-free delivery question or its retirement", prefix)
 		}
 		switch result.Outcome {
-		case "external_wait", "question_obsolete":
-			if !deliveryControl || result.Question != nil ||
-				(result.Outcome == "question_obsolete" && (result.DecisionHead == nil || result.Wait == nil)) {
-				v.issue("A delivery wait or obsolete-question result requires attempt-free delivery; retirement requires a head, reason and trigger", prefix)
+		case "external_wait":
+			if result.Question != nil || result.AttemptID != nil && (result.Stage == "delivery" || result.Wait == nil) {
+				v.issue("A wait result takes no question; delivery waits and clearing a hold are attempt-free, and an attempt's hold needs a reason and trigger", prefix)
+			}
+		case "question_obsolete":
+			if !deliveryControl || result.Question != nil || result.DecisionHead == nil || result.Wait == nil {
+				v.issue("An obsolete-question result requires attempt-free delivery with a head, reason and trigger", prefix)
 			}
 		default:
 			if result.AttemptID == nil && !(deliveryControl && result.Outcome == "needs_input" && result.Question != nil) {

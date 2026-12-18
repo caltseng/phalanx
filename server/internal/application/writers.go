@@ -519,10 +519,10 @@ func (a *App) WriterCapacity(ctx context.Context, writerID string, request contr
 			if err != nil {
 				return err
 			}
-			if state.Status == WaitingForInput || dependencyWait ||
+			if state.Status == WaitingForInput || WorkHeld(state) || dependencyWait ||
 				(execution.RetryAt != nil && *execution.RetryAt > now) ||
 				(state.Status == Queued && (execution.ReadySince == nil || *execution.ReadySince > now)) {
-				return &Conflict{"Resolve input, dependencies or scheduling wait before starting building work"}
+				return &Conflict{"Resolve input, holds, dependencies or scheduling wait before starting building work"}
 			}
 			_, snapshot, err = a.acquireBuilding(tx, writer, nil)
 			if err != nil {

@@ -427,3 +427,9 @@ var serveCaptainAction = withBody(contract.ValidateCaptainAction,
 		q.captainActor = request.CaptainID
 		return h.App.CaptainAction(q.ctx, q.route.itemID, request, q.key)
 	})
+
+var serveWorkHold = withBody(contract.ValidateWorkHold,
+	func(h *Handler, q *requestState, request contract.WorkHold) (any, error) {
+		q.captainActor = request.CaptainID
+		return h.App.WorkHold(q.ctx, q.route.itemID, q.route.executionID, request, q.key)
+	})

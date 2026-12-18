@@ -50,6 +50,7 @@ const (
 	StopConfirmed Event = "stop_confirmed"
 	PRObserved    Event = "pr_observed"
 	Finalize      Event = "finalize"
+	Hold          Event = "hold"
 
 	Succeeded        Outcome = "succeeded"
 	ChangesRequired  Outcome = "changes_required"
@@ -229,6 +230,28 @@ func deliveryWait(state State) *Wait {
 		return &Wait{"Verify the primary PR is an open draft at the reviewed candidate and target base", "reconciler observation"}
 	}
 	return &Wait{"GitHub checks, reviews and merge of the primary PR", "reconciler observation"}
+}
+
+// WorkHeld reports an owner-directed hold recorded before delivery. It parks the execution
+// outside pickup and active-overdue accounting until the hold is cleared.
+func WorkHeld(state State) bool {
+	return state.Stage != Delivery && state.Status == WaitingForExternal && state.ExternalHold != nil && state.Stopping == nil
+}
+
+// holdWork records, replaces or clears (nil wait) a work hold before delivery.
+func holdWork(state State, wait *Wait) (State, error) {
+	if wait == nil {
+		if !WorkHeld(state) {
+			return State{}, &Conflict{"No work hold is active"}
+		}
+		state.ExternalHold = nil
+		return queue(state, ""), nil
+	}
+	if state.Status != Queued && state.Status != Running && !WorkHeld(state) {
+		return State{}, &Conflict{"A work hold requires queued work, an open attempt or an active work hold"}
+	}
+	state.ExternalHold = wait
+	return waiting(state, WaitingForExternal, wait)
 }
 
 func prObserved(state State, evidence Evidence) (State, error) {
@@ -456,6 +479,12 @@ func Decide(state State, event Event, options DecisionOptions) (State, error) {
 			state.ReadyRevision = nil
 			return queue(state, Delivery), nil
 		}
+	}
+	if event == Hold || event == Result && options.Outcome == ExternalWait {
+		if state.Stage == Delivery {
+			return State{}, &Conflict{"Delivery holds use the writer's attempt-free delivery wait"}
+		}
+		return holdWork(state, options.Wait)
 	}
 	if event != Result || state.Status != Running {
 		return State{}, &Conflict{"Stage results require a running attempt"}

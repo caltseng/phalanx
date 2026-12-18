@@ -115,15 +115,21 @@ func (a *App) result(tx storage.Tx, itemID, executionID, writerID string, reques
 		external := state.Status == WaitingForExternal &&
 			(outcome == NeedsInput && request.Question != nil || outcome == ExternalWait)
 		obsolete := state.Status == WaitingForInput && outcome == QuestionObsolete && request.Wait != nil
-		if writer.EndedAt != nil || writer.AttemptID != nil || active != nil || state.Stage != Delivery ||
-			request.Stage != string(state.Stage) || state.Stopping != nil || state.PendingOutput != nil || !(external || obsolete) {
-			return storage.Execution{}, &Conflict{"An attempt-free delivery result requires the matching active wait and writer"}
+		delivery := state.Stage == Delivery && (external || obsolete)
+		held := state.Stage != Delivery && outcome == ExternalWait &&
+			(state.Status == Queued && request.Wait != nil || WorkHeld(state))
+		if writer.EndedAt != nil || writer.AttemptID != nil || active != nil || !(delivery || held) ||
+			request.Stage != string(state.Stage) || state.Stopping != nil || state.PendingOutput != nil {
+			return storage.Execution{}, &Conflict{"An attempt-free result requires the bound writer without an open attempt, " +
+				"and either the matching delivery wait or queued or held work before delivery"}
 		}
-		if state.PublicationMode != ReadyMode && (outcome == ExternalWait || request.DecisionHead != nil) {
+		if delivery && state.PublicationMode != ReadyMode && (outcome == ExternalWait || request.DecisionHead != nil) {
 			return storage.Execution{}, &Conflict{"Release waits and exact-head decisions require ready delivery"}
 		}
-		if err := checkDeliveryDecision(tx, row, state, outcome, request.DecisionHead); err != nil {
-			return storage.Execution{}, err
+		if delivery {
+			if err := checkDeliveryDecision(tx, row, state, outcome, request.DecisionHead); err != nil {
+				return storage.Execution{}, err
+			}
 		}
 	} else if err := checkAttempt(tx, writerID, executionID, state, *request.AttemptID, request.Stage); err != nil {
 		return storage.Execution{}, err
@@ -270,12 +276,33 @@ func (a *App) result(tx storage.Tx, itemID, executionID, writerID string, reques
 	if outcome == ChangesRequired {
 		findings = request.ReviewNotes
 	}
-	return a.apply(tx, itemID, row, state, Result, details, DecisionOptions{
+	view, err := a.apply(tx, itemID, row, state, Result, details, DecisionOptions{
 		Outcome: outcome, Wait: wait, RetryAllowed: retryAt != nil,
 		Evidence: Evidence{Candidate: request.Candidate, ReviewedCandidate: request.ReviewedCandidate,
 			ReportDraft: draft, ReviewedReport: draft, ReportReviewNotes: request.ReportReviewNotes,
 			Findings: findings, PublishedPR: published},
 	}, request.AttemptID, retryAt)
+	if err != nil || outcome != ExternalWait || state.Stage == Delivery {
+		return view, err
+	}
+	return view, releaseHeldBuilding(tx, view, &writerID)
+}
+
+// releaseHeldBuilding frees Building from a held execution's writer; it keeps Total, and
+// claimNext reacquires Building when the cleared hold requeues the stage.
+func releaseHeldBuilding(tx storage.Tx, view storage.Execution, writerID *string) error {
+	next, err := readState(view.State)
+	if err != nil || !WorkHeld(next) {
+		return err
+	}
+	if writerID == nil {
+		writer, err := tx.OpenWriterRecord(view.ID)
+		if err != nil || writer == nil {
+			return err
+		}
+		writerID = &writer.ID
+	}
+	return tx.RelinquishBuilding(*writerID)
 }
 
 func (a *App) advanceWriter(tx storage.Tx, writerID string, previousAttempt *string, view storage.Execution) (any, error) {

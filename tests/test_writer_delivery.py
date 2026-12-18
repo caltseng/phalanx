@@ -1,14 +1,15 @@
-from argparse import ArgumentParser
+from argparse import ArgumentParser, Namespace
 from datetime import UTC, datetime, timedelta
 import json
 import unittest
 from unittest.mock import patch
 
-from phalanx import work_cli
+from phalanx import shift, shift_cli, work_cli
 from phalanx.api_client import APIError
+from phalanx.charter import ShiftError
 from phalanx.transitions import item_branch
 
-from fixtures import OWNER, RUNNER, connect
+from fixtures import OWNER, RUNNER, connect, write_transaction
 from writer_fixtures import BASE, HEAD, MERGE, OTHER, PR_URL, WriterBase
 
 
@@ -148,6 +149,86 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
         cleared = self.work(token, "wait", "--clear", "--version", str(observed["version"]))
         self.assertEqual(cleared["writer"]["id"], held["writer"]["id"])
         self.assertEqual(self.observe(cleared)["state"]["status"], "completed")
+
+    def test_work_hold_parks_open_attempt_and_queued_development_until_cleared(self):
+        item_id, execution_id = self.pr_item("checked_in")
+        binding, token, _ = self.register(item_id, execution_id)
+        attempt = binding["writer"]["attempt_id"]
+        hold = ("--actor", "Owner", "--reason", "Hold for a fresh hosted miss", "--trigger", "A fresh hosted miss")
+        held = self.work(token, "wait", "--version", str(binding["version"]), "--attempt", attempt, *hold)
+        self.assertEqual((held["state"]["stage"], held["state"]["status"]), ("development", "waiting_for_external"))
+        self.assertEqual(held["state"]["wait"], {"reason": "Owner: Hold for a fresh hosted miss",
+                                                 "trigger": "A fresh hosted miss"})
+        self.assertIsNone(held["writer"]["attempt_id"])
+        self.assertFalse(held["writer"]["building"])
+        self.assertEqual(self.ok("/v1/writer/attempt", token, method="POST")["state"]["status"], "waiting_for_external")
+        board = self.ok(f"/v1/operator/executions/{execution_id}/timeline", OWNER)["item"]
+        self.assertEqual((board["wait_reason"], board["resume_trigger"]),
+                         ("Owner: Hold for a fresh hosted miss", "A fresh hosted miss"))
+        with write_transaction(self.path) as db:
+            db.execute("UPDATE attempts SET started_at=? WHERE execution_id=?",
+                       ((datetime.now(UTC) - timedelta(minutes=91)).isoformat(timespec="microseconds"), execution_id))
+        overdue = lambda: [flag for flag in self.ok("/v1/flags", RUNNER)["flags"]
+                           if flag["kind"] == "active_overdue" and flag["execution_id"] == execution_id]
+        self.assertEqual(overdue(), [])
+
+        route = f"/v1/items/{item_id}/executions/{execution_id}/result"
+        clear = {"stage": "development", "outcome": "external_wait", "wait": None}
+        self.ok(route, token, {**clear, "expected_version": binding["version"]}, 409)
+        with self.assertRaisesRegex(ValueError, "version changed"):
+            self.work(token, "wait", "--clear", "--version", str(binding["version"]))
+        resumed = self.work(token, "wait", "--clear", "--version", str(held["version"]))
+        self.assertIsNone(resumed["state"]["wait"])
+        self.assertIn(resumed["state"]["status"], {"queued", "running"})
+        self.assertEqual(len(overdue()), 1)
+
+        current = self.ok("/v1/writer/attempt", token, method="POST")
+        question = self.work(token, "question", "Owner: probe now or wait?", "--attempt",
+                             current["writer"]["attempt_id"], "--handoff", "Probe plan is ready")
+        self.ok(route.replace("/result", "/reply"), OWNER, {"answer": "Hold for a fresh hosted miss",
+                                                            "expected_version": question["version"]},
+                headers={"Idempotency-Key": "hold-reply"})
+        queued = self.ok("/v1/writer", token)
+        self.assertEqual((queued["state"]["status"], queued["writer"]["attempt_id"]), ("queued", None))
+        held = self.work(token, "wait", "--version", str(queued["version"]), *hold)
+        self.assertEqual(held["state"]["status"], "waiting_for_external")
+        self.assertEqual(overdue(), [])
+
+        _, other_token, _ = self.register(*self.pr_item("checked_in"))
+        self.ok(route, other_token, {**clear, "expected_version": held["version"]}, 403)
+        captain_hold = f"/v1/items/{item_id}/executions/{execution_id}/hold"
+        self.ok(captain_hold, RUNNER, {"captain_id": self.captain["id"], "expected_version": queued["version"],
+                                       "wait": None}, 409)
+        cleared = self.ok(captain_hold, RUNNER, {"captain_id": self.captain["id"],
+                                                 "expected_version": held["version"], "wait": None})
+        self.assertEqual((cleared["state"]["status"], cleared["state"]["wait"]), ("queued", None))
+
+    def test_captain_hold_removes_unlaunched_work_from_pickup_until_cleared(self):
+        item_id, execution_id = self.pr_item("checked_in")
+        status = lambda: shift.status(lambda route: self.ok(route, RUNNER), {"repositories": ["repo"]})
+        self.assertIn(item_id, status()["pickup_candidates"])
+        version = self.ok(f"/v1/items/{item_id}", OWNER)["execution"]["version"]
+        calls = []
+
+        def api(route, body=None, key=None):
+            calls.append(key)
+            return self.ok(route, RUNNER, body, headers={"Idempotency-Key": key})
+
+        arguments = Namespace(captain=self.captain["id"], item=item_id, execution=execution_id, version=version,
+                              reason="Wait for the upstream release", actor="Owner", trigger="Upstream v2 ships",
+                              clear=False)
+        held = shift_cli._hold_command(api, arguments)
+        self.assertEqual(held["state"]["wait"], {"reason": "Owner: Wait for the upstream release",
+                                                 "trigger": "Upstream v2 ships"})
+        self.assertEqual(shift_cli._hold_command(api, arguments), held)
+        self.assertNotIn(item_id, status()["pickup_candidates"])
+        with self.assertRaisesRegex(ShiftError, "--clear alone"):
+            shift_cli._hold_command(api, Namespace(**{**vars(arguments), "clear": True}))
+        cleared = shift_cli._hold_command(api, Namespace(**{**vars(arguments), "version": held["version"], "clear": True,
+                                                            "reason": None, "actor": None, "trigger": None}))
+        self.assertEqual(cleared["state"]["status"], "queued")
+        self.assertIn(item_id, status()["pickup_candidates"])
+        self.assertEqual(calls[0], calls[1])
 
     def test_exact_head_decision_can_be_retired_for_rework_without_owner_approval(self):
         publication, token = self.publish("checked_in")

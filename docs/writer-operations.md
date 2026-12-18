@@ -15,6 +15,7 @@ the [writer's merge gates](../phalanx/prompts/worker.md#merge-decision-publicati
 At ready publication, include any known delivery blocker (including missing release or
 deployment authority) as `wait.reason` (with the responsible role) and `wait.trigger`
 alongside `pr_url`. This records the hold before reconciliation can complete delivery.
+Holds on work before delivery use [Work holds before delivery](#work-holds-before-delivery).
 The retained writer then uses the control that matches the blocker:
 
 - **External prerequisite:** During attempt-free ready delivery, use `phx work wait
@@ -29,6 +30,29 @@ The retained writer then uses the control that matches the blocker:
   Building before editing and re-ask any decision required for the new head. Never retire
   a still-applicable or unbound question, or one involving standing authority, trust,
   privacy or hard contracts. Resuming rework grants no release authority.
+
+## Work holds before delivery
+
+An owner-directed hold parks development, self-review, report or publication work with a
+recorded `wait.reason` (with the responsible role) and `wait.trigger`, for example "Hold for a
+fresh hosted miss". The execution moves to `waiting_for_external` with the hold in
+`state.external_hold` and `state.wait`, so `wait_reason` and `resume_trigger` show on reads.
+Held work leaves pickup and the `launch_deficit`, and `active_overdue` skips it until it
+resumes. The writer keeps its Total slot but releases Building; `work next` reacquires
+Building after the hold clears, and `work capacity building` is refused while held.
+
+- **Writer, queued or already held work (no open attempt):** `phx work wait --version
+  <version> --actor "<role>" --reason "<hold>" --trigger "<event>"`.
+- **Writer, open attempt:** add `--attempt <ID>`; the attempt ends and the stage is parked.
+- **Captain, no open attempt:** `phx shift hold --captain <id> --item <item> --execution
+  <execution> --version <version> --actor "<role>" --reason "<hold>" --trigger "<event>"`.
+  An open attempt belongs to its writer.
+
+Both forms require the current execution version, and writers can only hold their own item.
+When the trigger fires or the owner lifts the hold, the writer runs `phx work wait --version
+<version> --clear` or the Captain runs `phx shift hold ... --version <version> --clear`. The
+item requeues at the same stage and the bound writer continues with `phx work next`. Re-record
+a changed reason or trigger with the same command.
 
 ### Failing required checks
 
@@ -70,6 +94,8 @@ python -m phalanx work capacity delivering
 python -m phalanx work progress --note "Current progress"
 python -m phalanx work result --attempt ATTEMPT --file RESULT_JSON
 python -m phalanx work question "Decision needed" --attempt ATTEMPT --handoff "Resume context"
+python -m phalanx work wait --version VERSION [--attempt ATTEMPT] --actor ROLE --reason "Hold" --trigger "Event"
+python -m phalanx work wait --version VERSION --clear
 python -m phalanx work check-failure --repository REPO --base origin/main --head SHA --check NAME --test TEST --run-url URL
 ```
 

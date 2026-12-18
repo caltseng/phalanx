@@ -376,6 +376,47 @@ func (a *App) RetryFinalization(ctx context.Context, itemID, executionID string,
 	return a.finishResponse(ctx, result)
 }
 
+// WorkHold lets a Captain record or clear an owner-directed hold on attempt-free work before delivery.
+func (a *App) WorkHold(ctx context.Context, itemID, executionID string, request contract.WorkHold, key *string) (any, error) {
+	var result any
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
+		var err error
+		result, err = replay(tx, "hold:"+itemID+":"+executionID, key, request, func() (any, error) {
+			if _, err := requireActingCaptain(tx, request.CaptainID, "An ended Captain cannot hold work"); err != nil {
+				return nil, err
+			}
+			row, state, err := checkCurrent(tx, itemID, executionID, request.ExpectedVersion)
+			if err != nil {
+				return nil, err
+			}
+			active, err := tx.OpenAttempt(executionID)
+			if err != nil {
+				return nil, err
+			}
+			if active != nil {
+				return nil, &Conflict{"An open attempt is held by its writer with `work wait --attempt`"}
+			}
+			var wait *Wait
+			if request.Wait != nil {
+				if wait, err = newWait(request.Wait.Reason, request.Wait.Trigger); err != nil {
+					return nil, err
+				}
+			}
+			view, err := a.apply(tx, itemID, row, state, Hold, map[string]any{"captain_id": request.CaptainID, "wait": request.Wait},
+				DecisionOptions{Wait: wait}, nil, nil)
+			if err != nil {
+				return nil, err
+			}
+			return view, releaseHeldBuilding(tx, view, nil)
+		})
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return a.finishResponse(ctx, result)
+}
+
 func (a *App) finishResponse(ctx context.Context, result any) (any, error) {
 	var execution storage.Execution
 	var receipt *receiptRef

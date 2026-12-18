@@ -85,6 +85,7 @@ PUT /v1/session-archives
 POST /v1/issue-scout/passes/{passID}/page
 POST /v1/issue-scout/passes/{passID}/failure
 POST /v1/items/{itemID}/captain-actions
+POST /v1/items/{itemID}/executions/{executionID}/hold
 POST /v1/items/{itemID}/executions/{executionID}/writer
 PATCH /v1/items/{itemID}/executions/{executionID}/writer
 POST /v1/items/{itemID}/executions/{executionID}/writer/withdraw
