@@ -32,6 +32,15 @@ CURSOR = ".phalanx-checks-refresh.json"
 REFRESH_INSTALL_SECONDS = 180
 INSTALL_HOOKS = {"preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare"}
 SHIM = re.compile(r"""&\s+(?:"([^"]+)"|'([^']+)')""")
+WINDOWS_BROWSER_EXECUTABLES = {
+    "chromium": ("chrome-win64/chrome.exe", "chrome-win/chrome.exe"),
+    "chromium-headless-shell": ("chrome-headless-shell-win64/chrome-headless-shell.exe",
+                                "chrome-win/headless_shell.exe"),
+    "firefox": ("firefox/firefox.exe",),
+    "webkit": ("Playwright.exe",),
+    "ffmpeg": ("ffmpeg-win64.exe", "ffmpeg-win32.exe"),
+    "winldd": ("winldd.exe",),
+}
 
 
 def _npm_command() -> list[str]:
@@ -139,14 +148,39 @@ def _require_prepared_browsers(root, staging):
         matched = False
     if not matched:
         raise ShiftError("Playwright browsers changed or are missing; provision them with approved tooling")
-    installed = sorted(path.name for path in cache.iterdir()
-                       if path.is_dir() and re.fullmatch(r"[a-z0-9_]+-[0-9]+", path.name))
     descriptor = json.loads(prepared)
     if not isinstance(descriptor, dict) or not isinstance(descriptor.get("browsers"), list):
         raise ShiftError("Invalid Playwright browser descriptor; provision it with approved tooling")
-    if not installed and descriptor["browsers"]:
-        raise ShiftError("Playwright browser cache is empty; provision it with approved tooling")
-    return {"descriptor_sha256": hashlib.sha256(prepared).hexdigest(), "installed": installed}
+    installed = []
+    browser_available = False
+    for browser in descriptor["browsers"]:
+        if not isinstance(browser, dict) or not isinstance(browser.get("name"), str):
+            raise ShiftError("Invalid Playwright browser entry")
+        name = browser["name"]
+        if name not in WINDOWS_BROWSER_EXECUTABLES:
+            continue
+        overrides = browser.get("revisionOverrides", {})
+        if not isinstance(overrides, dict):
+            raise ShiftError("Invalid Playwright browser revision overrides")
+        revisions = (browser.get("revision"), *overrides.values())
+        if not all(isinstance(revision, str) and re.fullmatch(r"[0-9]+", revision) for revision in revisions):
+            raise ShiftError("Invalid Playwright browser revision")
+        for revision in set(revisions):
+            directory = f"{name.replace('-', '_')}-{revision}"
+            if not (cache / directory).exists():
+                continue
+            for exe in WINDOWS_BROWSER_EXECUTABLES[name]:
+                relative = f"{directory}/{exe}"
+                path = prepared_native.unlinked(cache, relative)
+                if path.is_file() and path.stat().st_size:
+                    installed.append(relative)
+                    browser_available |= name not in {"ffmpeg", "winldd"}
+                    break
+            else:
+                raise ShiftError("Playwright browser executable is missing; provision it with approved tooling")
+    if not browser_available and descriptor["browsers"]:
+        raise ShiftError("Playwright browser cache has no matching executables; provision it with approved tooling")
+    return {"descriptor_sha256": hashlib.sha256(prepared).hexdigest(), "installed": sorted(installed)}
 
 
 def _complete_modules(directory, packages):
@@ -357,7 +391,7 @@ def _matching_metadata(metadata, runtime, review, browsers):
     if not isinstance(installed, list) or not all(isinstance(name, str) for name in installed):
         return False
     if not set(installed).issubset(browsers["installed"]):
-        raise ShiftError("Playwright browser cache lost installed revisions; provision it with approved tooling")
+        raise ShiftError("Playwright browser cache lost installed executables; provision it with approved tooling")
     return True
 
 

@@ -43,9 +43,9 @@ the compatibility baseline. For initial setup, use an empty `lock.sha256` to ena
 or prepare the dependencies and Playwright browsers with approved tooling and stamp the base lockfile hash.
 A managed sibling must have its `managed-checks.json` alongside the lock stamp. It records
 the Node ABI when required, candidate approval, and the Playwright descriptor and installed
-revision directories when present. Keep the metadata with its tree; older managed trees
-without it are refreshed on the next maintenance pass. Missing or changed browser revisions
-need approved provisioning, not a manually edited stamp.
+browser executables when present. Keep the metadata with its tree; older managed trees
+without it are refreshed on the next maintenance pass. Missing executables or changed
+browser revisions need approved provisioning, not a manually edited stamp.
 A failed refresh leaves one non-gating Captain flag, retries on later wakes, and clears
 the flag on recovery. Writers use repository CI when no prepared stamp matches.
 
@@ -60,7 +60,8 @@ the flag on recovery. Writers use repository CI when no prepared stamp matches.
    lockfile's `@esbuild/win32-x64@0.25.12` binary directly; the recipe checks both SHA-512 lock
    integrity pins and requires the executable to be present after npm installs it. Darwin-only
    optional `fsevents@2.3.3` must be absent on Windows. The shim rejects native trees built
-   for a different Node platform or ABI.
+   for a different Node platform or ABI. The shim uses the same validated Node executable
+   for both the ABI probe and npm, including when npm has its own adjacent Node executable.
 3. If an approved candidate needs `better-sqlite3@12.9.1`, use Windows x64 Node ABI 115
    (Node 20). In the private environment's `prebuilds` directory, stage the original
    [upstream release asset](https://github.com/WiseLibs/better-sqlite3/releases/tag/v12.9.1):

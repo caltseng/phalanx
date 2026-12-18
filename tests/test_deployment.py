@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import socket
 import signal
 import subprocess
@@ -659,15 +660,17 @@ class ChecksWrapperTest(unittest.TestCase):
             self.assertIn("different Node platform or ABI", run().stderr)
             descriptor = '{"browsers":[{"name":"chromium","revision":"1234"}]}'
             (environment / ".phalanx-playwright-browsers.json").write_text(json.dumps(descriptor))
-            revision = environment / "ms-playwright" / "chromium-1234"
-            revision.mkdir(parents=True)
+            relative = "chromium-1234/chrome-win64/chrome.exe"
+            browser = environment / "ms-playwright" / relative
+            browser.parent.mkdir(parents=True)
+            browser.write_bytes(b"prepared executable")
             metadata.write_text(json.dumps({**runtime, "playwright": {
                 "descriptor_sha256": hashlib.sha256(descriptor.encode()).hexdigest(),
-                "installed": [revision.name],
+                "installed": [relative],
             }}))
             result = run()
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            revision.rename(revision.with_name("chromium-5678"))
+            browser.unlink()
             self.assertIn("Playwright browser cache changed or is missing", run().stderr)
             metadata.write_text(json.dumps(runtime))
             original = modules.rename(candidate / "original")
@@ -677,6 +680,47 @@ class ChecksWrapperTest(unittest.TestCase):
                 cwd=candidate, env={**os.environ, "PREPARED_MODULES": str(original)}, check=True)
             self.assertIn("prepared node_modules contains a linked directory", run().stderr)
             self.assertEqual((original / "sentinel").read_text(), "candidate")
+            self.assertFalse((tree / "node_modules").exists())
+
+    def test_native_checks_invoke_npm_with_the_node_that_was_probed(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            environment, tree, toolchain = root / "heartbeat", root / "worktree", root / "npm"
+            managed = root / "heartbeat.phalanx-npm"
+            for directory in (environment, tree, toolchain, managed):
+                directory.mkdir()
+            (managed / "node_modules").mkdir()
+            owner = '"' + "a" * 32 + '"'
+            for directory in (environment, managed):
+                (directory / ".phalanx-npm-owner").write_text(owner)
+            lock = b'{"lockfileVersion":3}\n'
+            (tree / "package-lock.json").write_bytes(lock)
+            (managed / "lock.sha256").write_text(hashlib.sha256(lock).hexdigest())
+            node = shutil.which("node.exe")
+            self.assertIsNotNone(node, "a Node runtime is required for native npm check tests")
+            npm_node = toolchain / "node.exe"
+            shutil.copyfile(node, npm_node)
+            runtime = subprocess.check_output(
+                [node, "-p", "[process.platform,process.arch,process.versions.modules].join('-')"], text=True).strip()
+            (managed / "managed-checks.json").write_text(
+                json.dumps({"runtime": runtime, "review": None, "playwright": None}))
+            npm = toolchain / "npm.cmd"
+            npm.write_text("@exit /b 86\n")
+            cli = toolchain / "node_modules" / "npm" / "bin" / "npm-cli.js"
+            cli.parent.mkdir(parents=True)
+            cli.write_text("console.log(process.execPath, process.argv.slice(2).join(' '));")
+            trace = root / "node-trace.txt"
+            preload = root / "trace-node.cjs"
+            preload.write_text(
+                f"require('node:fs').appendFileSync({json.dumps(str(trace))}, process.execPath + '\\n');")
+            script = Path(__file__).resolve().parents[1] / "scripts" / "checks.ps1"
+            result = subprocess.run(["powershell", "-NoProfile", "-File", str(script),
+                                     "-EnvironmentRoot", str(environment), str(npm), "run", "ci"],
+                                    cwd=tree, env={**os.environ, "NODE_OPTIONS": f"--require {json.dumps(str(preload))}"},
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn(f"{npm_node} run ci", result.stdout)
+            self.assertEqual(trace.read_text().splitlines(), [str(npm_node), str(npm_node)])
             self.assertFalse((tree / "node_modules").exists())
 
 

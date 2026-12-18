@@ -50,16 +50,23 @@ class PreparedChecksTest(unittest.TestCase):
             legacy, staged = root / "legacy", root / "staging"
             directories = [legacy / "node_modules", staged / "node_modules",
                            staged / "node_modules" / "example" / "node_modules"]
+            descriptor = '{"browsers":[{"name":"chromium","revision":"1234"}]}'
             for directory in directories:
                 package = directory / "playwright-core"
                 package.mkdir(parents=True)
-                (package / "browsers.json").write_text('{"browsers":[]}', encoding="utf-8")
-            (legacy / "ms-playwright").mkdir()
+                (package / "browsers.json").write_text(descriptor, encoding="utf-8")
+            exe = legacy / "ms-playwright" / "chromium-1234" / "chrome-win64" / "chrome.exe"
+            exe.parent.mkdir(parents=True)
+            exe.write_bytes(b"prepared executable")
             prepared_checks._require_prepared_browsers(legacy, staged)
             (legacy / "node_modules" / "playwright-core" / "browsers.json").unlink()
             prepared_checks._require_prepared_browsers(legacy, staged)
+            exe.unlink()
+            with self.assertRaisesRegex(shift.ShiftError, "Playwright browser executable is missing"):
+                prepared_checks._require_prepared_browsers(legacy, staged)
+            exe.write_bytes(b"prepared executable")
             (directories[-1] / "playwright-core" / "browsers.json").write_text(
-                '{"browsers":[{"name":"chromium","revision":"1234"}]}', encoding="utf-8")
+                '{"browsers":[{"name":"chromium","revision":"5678"}]}', encoding="utf-8")
             with self.assertRaisesRegex(shift.ShiftError, "Playwright browsers changed"):
                 prepared_checks._require_prepared_browsers(legacy, staged)
 

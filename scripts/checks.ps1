@@ -7,6 +7,8 @@ if ($args.Count -lt 3 -or [string]$args[0] -notin @('-EnvironmentRoot', '-Enviro
 }
 $EnvironmentRoot = [string]$args[1]
 $Command = @($args[2..($args.Count - 1)])
+$exe = $Command[0]
+$rest = @($Command | Select-Object -Skip 1)
 $envRoot = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $EnvironmentRoot).Path)
 $lock = Join-Path (Get-Location) 'package-lock.json'
 if (-not (Test-Path -LiteralPath $lock -PathType Leaf)) {
@@ -26,6 +28,8 @@ $browserCache = Join-Path $envRoot 'ms-playwright'
 $stamp = $null
 $scratch = $null
 $ownsModules = $false
+$boundNode = $null
+$originalPath = $env:Path
 
 function Read-PreparedJson($path) {
     $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
@@ -36,6 +40,7 @@ function Read-PreparedJson($path) {
 
 function Assert-PreparedBrowsers($browsers) {
     $descriptor = Join-Path $envRoot 'node_modules\playwright-core\browsers.json'
+    $digest = $null
     if (Test-Path -LiteralPath $descriptor -PathType Leaf) {
         $digest = (Get-FileHash -LiteralPath $descriptor -Algorithm SHA256).Hash
     } else {
@@ -54,9 +59,13 @@ function Assert-PreparedBrowsers($browsers) {
         $digest -ne $browsers.descriptor_sha256 -or -not (Test-Path -LiteralPath $browserCache -PathType Container)) {
         throw 'Playwright browser cache changed or is missing; use CI'
     }
-    foreach ($revision in $browsers.installed) {
-        if ($revision -cnotmatch '^[a-z0-9_]+-[0-9]+$' -or
-            -not (Test-Path -LiteralPath (Join-Path $browserCache $revision) -PathType Container)) {
+    foreach ($browserExe in $browsers.installed) {
+        if ($browserExe -cnotmatch '^[a-z0-9_]+-[0-9]+/(?:[A-Za-z0-9_-]+/)?[A-Za-z0-9_-]+\.exe$') {
+            throw 'Invalid prepared Playwright executable path; use CI'
+        }
+        $browserFile = Get-Item -LiteralPath (Join-Path $browserCache $browserExe) -Force -ErrorAction SilentlyContinue
+        if (-not $browserFile -or $browserFile.PSIsContainer -or -not $browserFile.Length -or
+            ($browserFile.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
             throw 'Playwright browser cache changed or is missing; use CI'
         }
     }
@@ -108,7 +117,28 @@ try {
             if ($approved) {
                 if ($directory -ne $envRoot) {
                     if ($null -ne $metadata.runtime) {
-                        $runtime = & node -p "[process.platform,process.arch,process.versions.modules].join('-')"
+                        $tool = Split-Path -Leaf $exe
+                        if ($tool -match '^(npm|npx)(?:\.(?:cmd|ps1))?$') {
+                            $cliName = $Matches[1].ToLowerInvariant() + '-cli.js'
+                            $shim = Get-Command $exe -CommandType Application,ExternalScript -ErrorAction Stop
+                            $toolDir = Split-Path -Parent $shim.Source
+                            $cli = Join-Path $toolDir "node_modules\npm\bin\$cliName"
+                            if (-not (Test-Path -LiteralPath $cli -PathType Leaf)) {
+                                throw 'cannot locate npm JavaScript CLI for native checks; use CI'
+                            }
+                            $boundNode = Join-Path $toolDir 'node.exe'
+                            if (-not (Test-Path -LiteralPath $boundNode -PathType Leaf)) {
+                                $boundNode = (Get-Command node.exe -CommandType Application).Source
+                            }
+                            $exe = $boundNode
+                            $rest = @($cli) + $rest
+                        } elseif ($tool -match '^node(?:\.exe)?$') {
+                            $boundNode = (Get-Command $exe -CommandType Application).Source
+                            $exe = $boundNode
+                        } else {
+                            $boundNode = (Get-Command node.exe -CommandType Application).Source
+                        }
+                        $runtime = & $boundNode -p "[process.platform,process.arch,process.versions.modules].join('-')"
                         if ($global:LASTEXITCODE -ne 0 -or $runtime -cne $metadata.runtime) {
                             throw 'checks environment uses a different Node platform or ABI; use CI'
                         }
@@ -170,8 +200,7 @@ try {
     [IO.Directory]::Move($scratch, $modules)
     $ownsModules = $true
     $env:PLAYWRIGHT_BROWSERS_PATH = $browserCache
-    $exe = $Command[0]
-    $rest = @($Command | Select-Object -Skip 1)
+    if ($boundNode) { $env:Path = (Split-Path -Parent $boundNode) + ';' + $originalPath }
     $global:LASTEXITCODE = 0
     # Windows PowerShell must not turn native stderr into a terminating error.
     $ErrorActionPreference = 'Continue'
@@ -181,6 +210,7 @@ try {
     if (-not $succeeded -and -not $code) { $code = 1 }
     exit $code
 } finally {
+    if ($boundNode) { $env:Path = $originalPath }
     if ($stamp) { $stamp.Dispose() }
     if ($ownsModules -and [IO.Directory]::Exists($modules)) {
         [IO.Directory]::Delete($modules, $true)
