@@ -11,16 +11,12 @@ import (
 	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
-func exhaustionResume(t *testing.T, value time.Time) *contract.Timestamp {
-	t.Helper()
-	return &contract.Timestamp{Time: value.UTC().Truncate(time.Microsecond)}
-}
-
 func TestProviderExhaustionPausesOnlyItsScopeAndRequeuesOnce(t *testing.T) {
 	for _, provider := range []struct{ runtime, funded, signal string }{
 		{"codex", "copilot-app", "codex_error_info:usageLimitExceeded"},
 		{"copilot-app", "codex", "session_error_type:quota"},
 		{"copilot-cli", "codex", "session_error_type:rate_limit"},
+		{"claude-code", "codex", "claude_code_error:rate_limit"},
 	} {
 		for _, next := range []string{"funded", "resumed"} {
 			t.Run(provider.runtime+"/"+next, func(t *testing.T) {
@@ -59,9 +55,15 @@ func exhaustAndRequeue(t *testing.T, runtime, funded, signal, next string) {
 		t.Fatal(err)
 	}
 	resume := now.Add(time.Hour)
-	report := contract.Exhaustion{Signal: signal, Evidence: "provider refused the turn", ResumeAt: exhaustionResume(t, resume)}
-	if _, err := app.WithdrawWriter(ctx, "up", "execution", contract.WriterWithdrawal{CaptainID: "captain",
-		WriterID: writerID, Reason: "native session failed", Stopped: true, Exhaustion: &report}); err != nil {
+	body := map[string]any{
+		"captain_id": "captain", "writer_id": writerID, "reason": "native session failed", "stopped": true,
+		"exhaustion": map[string]any{"signal": signal, "evidence": "provider refused the turn", "resume_at": timestamp(resume)},
+	}
+	withdrawal, issues := contract.ValidateWriterWithdrawal(body, contract.ObjectKeys(body))
+	if len(issues) != 0 {
+		t.Fatalf("provider exhaustion rejected: %+v", issues)
+	}
+	if _, err := app.WithdrawWriter(ctx, "up", "execution", withdrawal); err != nil {
 		t.Fatal(err)
 	}
 	var status, stage, event, details string

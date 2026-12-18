@@ -109,6 +109,7 @@ A writer whose provider refuses work for quota or rate limits is reported as exh
 | `codex_error_info:usageLimitExceeded` | Codex app-server `error` notification or failed turn whose `codexErrorInfo` is `usageLimitExceeded`; the reset is `resetsAt` (Unix seconds; pass it as RFC3339) from `account/rateLimits/read`. |
 | `session_error_type:quota` | Copilot SDK `session.error` whose `errorType` is `quota`; the reset is `resetDate` from `account.getQuota`. |
 | `session_error_type:rate_limit` | Copilot SDK `session.error` whose `errorType` is `rate_limit`. |
+| `claude_code_error:rate_limit` | Claude Code [session JSONL](https://github.com/anthropics/claude-code/issues/68816) record with `type: "assistant"`, `isApiErrorMessage: true` and top-level `error: "rate_limit"`. Use `resume_at` only if the provider gives a clear reset time. |
 
 Other errors, HTTP failures without one of these codes and an unavailable quota read are not exhaustion: report them as `failed`. When the writer's native session has stopped on such a signal, the Captain withdraws it:
 

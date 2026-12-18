@@ -41,10 +41,13 @@ type WriterResult struct {
 }
 
 // ExhaustionSignals are the provider-emitted codes that prove quota or rate-limit
-// exhaustion, named by the documented protocol field that carries them: the
-// Codex app-server error codexErrorInfo, and the Copilot SDK session.error
-// errorType. Any other failure, including an unavailable quota read, is not exhaustion.
-var ExhaustionSignals = []string{"codex_error_info:usageLimitExceeded", "session_error_type:quota", "session_error_type:rate_limit"}
+// exhaustion. See docs/work-items.md for the source field for each signal.
+var ExhaustionSignals = []string{
+	"codex_error_info:usageLimitExceeded",
+	"session_error_type:quota",
+	"session_error_type:rate_limit",
+	"claude_code_error:rate_limit",
+}
 
 // Exhaustion is a Captain's report that a stopped writer's provider refused
 // work for quota or rate limits. ResumeAt is the provider's reset time, when known.
