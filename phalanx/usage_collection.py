@@ -232,7 +232,7 @@ def finished_snapshot(api, *, item, execution, writer, runtime, account, copilot
     sessions = [row for row in detail["usage"]["sessions"] if row["execution_id"] == execution]
     binding = next((row for row in sessions if row["writer_id"] == writer), None)
     if (summary["item_id"] != item or summary["status"] != "completed" or binding is None
-            or (runtime == "codex" and len(sessions) != 1)):
+            or (runtime == "codex" and len(sessions) != 1 and unavailable is None)):
         raise ValueError("Native usage collection needs one writer on the specified completed execution")
     session = binding.get("session_id")
     if (binding["runtime"] != runtime or not session or not binding.get("ended_at")
@@ -257,6 +257,9 @@ def finished_snapshot(api, *, item, execution, writer, runtime, account, copilot
             raise ValueError("This writer already has a different usage series")
         if binding["status"] == "observed":
             return None
-    tokens, credits, version, reason = _codex(session, started, cutoff, command=codex_command)
+    if unavailable is not None:
+        tokens, credits, version, reason = {}, None, "unavailable", unavailable
+    else:
+        tokens, credits, version, reason = _codex(session, started, cutoff, command=codex_command)
     return _snapshot(binding, runtime, tokens, credits, version, reason, binding["ended_at"],
                      observed_at=datetime.now(UTC).isoformat(), account=account, series=previous)

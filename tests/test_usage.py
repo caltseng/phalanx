@@ -349,19 +349,22 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
         })
 
     def test_unavailable_final_acquisition_clears_backfill(self):
-        session = "copilot-no-history"
-        self.item, self.execution, self.writer, self.token = self.register(session, runtime="copilot-app")
-        self.finish()
         runner = lambda route, body=None, method=None: self.ok(route, RUNNER, body, method=method)
-        pending, = runner(f"/v1/captains/{self.captain}")["usage_backfill"]
-        self.assertIsNone(pending["usage_series"])
-        args = Namespace(file=None, codex_app_server=False, copilot_app_session=None, unavailable="Native history expired",
-                         item=self.item, execution=self.execution, writer=self.writer, captain=self.captain)
-        self.assertTrue(shift_cli._usage_command(runner, args, {"runtime": "copilot-app"})["accepted"])
-        self.assertEqual(runner(f"/v1/session-archives?session_id={session}")["usage_backfill"], [])
-        usage = self.detail()["usage"]
-        self.assertIsNone(usage["item"]["tokens"]["input"])
-        self.assertEqual(usage["sessions"][0]["reason"], "Native history expired")
+        for runtime in ("copilot-app", "codex"):
+            with self.subTest(runtime=runtime):
+                session = runtime + "-no-history"
+                self.item, self.execution, self.writer, self.token = self.register(session, runtime=runtime)
+                self.finish()
+                pending, = runner(f"/v1/captains/{self.captain}")["usage_backfill"]
+                self.assertIsNone(pending["usage_series"])
+                args = Namespace(file=None, codex_app_server=False, copilot_app_session=None,
+                                 unavailable="Native history expired", item=self.item, execution=self.execution,
+                                 writer=self.writer, captain=self.captain)
+                self.assertTrue(shift_cli._usage_command(runner, args, {"runtime": runtime})["accepted"])
+                self.assertEqual(runner(f"/v1/session-archives?session_id={session}")["usage_backfill"], [])
+                usage = self.detail()["usage"]
+                self.assertIsNone(usage["item"]["tokens"]["input"])
+                self.assertEqual(usage["sessions"][0]["reason"], "Native history expired")
 
     def test_backfill_limits_pending_rows_per_session_and_captain(self):
         session = "capped-backfill"
