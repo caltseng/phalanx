@@ -100,8 +100,6 @@ def build_parser():
     onboard.add_argument("--remote", help="origin URL to register and clone")
     onboard.add_argument("--checkout", help="local clone path; cloned when absent or empty")
     onboard.add_argument("--base-branch", help="default: the existing mapping, then origin/HEAD")
-    onboard.add_argument("--project-id", help="worker runtime project for the checkout")
-    onboard.add_argument("--host-id", help="worker runtime host; default: the one other mappings share")
     cancel = commands.add_parser("cancel", help="cancel an item's current execution")
     cancel.add_argument("item_id")
     cancel.add_argument("--reason", required=True)
@@ -136,7 +134,7 @@ def _run_onboard(args):
     from .registries import check_registries
     result = onboard(
         args.config, args.state, args.repository, remote=args.remote, checkout=args.checkout,
-        base_branch=args.base_branch, project_id=args.project_id, host_id=args.host_id,
+        base_branch=args.base_branch,
         owner_token=os.environ.get("PHALANX_OWNER_TOKEN"),
         runner_token=os.environ.get("PHALANX_RUNNER_TOKEN"),
         github_token=os.environ.get("PHALANX_GITHUB_TOKEN"),
