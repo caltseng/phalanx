@@ -98,6 +98,7 @@ type writerBinding struct {
 	storage.Execution
 	ItemID                     string               `json:"item_id"`
 	ContextLinks               any                  `json:"context_links"`
+	SourceIssue                any                  `json:"source_issue,omitempty"`
 	LastReply                  *storage.Reply       `json:"last_reply"`
 	Usage                      *storage.LatestUsage `json:"usage"`
 	Writer                     writerView           `json:"writer"`
@@ -153,7 +154,7 @@ func (a *App) bindingWithContext(tx storage.Tx, writer storage.WriterRecord, cur
 		state = "ended"
 	}
 	return writerBinding{
-		Execution: execution, ItemID: writer.ItemID, ContextLinks: contextLinks, LastReply: reply, Usage: usage,
+		Execution: execution, ItemID: writer.ItemID, ContextLinks: contextLinks, SourceIssue: request["source_issue"], LastReply: reply, Usage: usage,
 		IndependentFinalHeadReview: required,
 		Writer: writerView{
 			ID: writer.ID, CaptainID: writer.CaptainID, Runtime: writer.Runtime, Nonce: writer.Nonce,

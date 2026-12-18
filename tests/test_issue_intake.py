@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from phalanx.__main__ import main
 from phalanx.api_client import APIClient
-from phalanx.github import GitHubClient, GitHubError, HTTPResponse
+from phalanx.github import GitHubClient, GitHubError, HTTPResponse, github_issue_key
 from phalanx.issue_intake import ingest_issue
 
 from fixtures import OWNER, RUNNER, SharedServerFixture, connect
@@ -104,6 +104,7 @@ class IssueIntakeTest(SharedServerFixture, unittest.TestCase):
                 main()
         item = json.loads(output.getvalue())
         self.assertEqual(item["context_links"], [ISSUE_URL])
+        self.assertEqual(item["source_issue"], {"repository": "example/project", "number": 42})
         self.assertIn("Original context", item["goal"])
         self.assertIn("Acceptance criteria: preserve behavior", item["goal"])
         self.assertIn("Follow-up context", item["goal"])
@@ -123,6 +124,7 @@ class IssueIntakeTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual(assignment["item_id"], item["id"])
         self.assertEqual(assignment["request"]["goal"], item["goal"])
         self.assertEqual(assignment["request"]["context_links"], [ISSUE_URL])
+        self.assertEqual(assignment["request"]["source_issue"], item["source_issue"])
         self.assertNotIn("local-github-token", json.dumps(assignment))
 
     def test_cli_issue_target_defaults_to_merge_and_preserves_explicit_targets(self):
@@ -137,6 +139,28 @@ class IssueIntakeTest(SharedServerFixture, unittest.TestCase):
                     main()
                 item = json.loads(output.getvalue())
                 self.assertEqual(item["execution"]["state"]["target"], target or "checked_in")
+
+    def test_source_identity_is_bound_to_the_registered_repository(self):
+        response, _ = self.request("/v1/items", OWNER, {
+            "repository_id": "example", "goal": "Fix issue", "source_issue": {
+                "repository": "example/different", "number": 42}})
+        self.assertEqual(response, 409)
+        self.assertEqual(self.item_count(), 0)
+
+    def test_replay_pre_metadata_receipt_does_not_create_or_retag_an_item(self):
+        original = self.github_request
+        self.comments = []
+        with patch.object(self, "github_request", side_effect=lambda request, timeout:
+                          HTTPResponse(200, {}, b"[]") if "/comments" in request.full_url
+                          else original(request, timeout)):
+            status, item = self.request("/v1/items", OWNER, {
+                "repository_id": "example", "goal": f"Fix the bug\n\nGitHub issue: {ISSUE_URL}\n\nOriginal context",
+                "context_links": [ISSUE_URL], "target": "ready_for_check_in",
+            }, key=github_issue_key("example", "example/project", 42))
+            self.assertEqual(status, 201, item)
+            self.assertEqual(self.ingest(), item)
+        self.assertEqual(self.item_count(), 1)
+        self.assertNotIn("source_issue", item)
 
     def test_changed_snapshot_and_target_conflict_without_duplicate(self):
         original = self.ingest()

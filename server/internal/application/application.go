@@ -8,6 +8,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -196,7 +198,8 @@ func (a *App) intake(tx storage.Tx, request contract.Intake, key *string) (any, 
 	if key != nil {
 		receipt, err := tx.Receipt("intake", *key)
 		if err == nil {
-			if receipt.Digest != contract.Digest(compatible) && receipt.Digest != contract.Digest(current) {
+			if receipt.Digest != contract.Digest(compatible) && receipt.Digest != contract.Digest(current) &&
+				!legacyIssueReceipt(request, *key, receipt.Digest) {
 				return nil, &Conflict{"Idempotency key was already used with a different request"}
 			}
 			// Do not inspect mutable item state or rewrite the receipt.
@@ -223,12 +226,35 @@ func (a *App) intake(tx storage.Tx, request contract.Intake, key *string) (any, 
 	return result, nil
 }
 
+func legacyIssueReceipt(request contract.Intake, key, digest string) bool {
+	issue := request.SourceIssue
+	if issue == nil || key != githubIssueKey(request.RepositoryID, issue.Repository, strconv.FormatInt(issue.Number, 10)) {
+		return false
+	}
+	request.SourceIssue = nil
+	material := request.Material()
+	current, err := contract.Canonical(material)
+	if err != nil {
+		return false
+	}
+	material["runner_affinity"] = nil
+	legacy, err := contract.Canonical(material)
+	return err == nil && (digest == contract.Digest(current) || digest == contract.Digest(legacy))
+}
+
 func (a *App) create(tx storage.Tx, request contract.Intake) (any, error) {
-	if _, err := tx.Repository(request.RepositoryID); err != nil {
+	repository, err := tx.Repository(request.RepositoryID)
+	if err != nil {
 		if err == storage.ErrNotFound {
 			return nil, &Missing{"Repository not registered"}
 		}
 		return nil, err
+	}
+	if issue := request.SourceIssue; issue != nil {
+		name := githubRepository(repository.Remote)
+		if name == nil || !strings.EqualFold(*name, issue.Repository) {
+			return nil, &Conflict{"Source issue must belong to the registered GitHub repository"}
+		}
 	}
 	itemID, err := a.ID()
 	if err != nil {

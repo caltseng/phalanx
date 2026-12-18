@@ -17,7 +17,7 @@ themselves. A route test fails if any other route is missing from the spec.
 | Role | Credential | Scope |
 | --- | --- | --- |
 | Owner | Owner bearer token, or a [Google browser session](#scribe-google-sign-in) | Intake, steering, replies, cancellation, settings and Captain removal |
-| Runner | Trusted runner token | Captain registration/heartbeat, writer registration, reconciler observations, flags and session-archive records |
+| Runner | Trusted runner token | Captain registration/heartbeat, writer registration, reconciler observations and source-issue closures, flags and session-archive records |
 | Writer | Scoped writer token from the item's Git directory | Its own binding, attempts, progress, capacity, review and results only |
 | Viewer | Google session for an email in `PHALANX_GOOGLE_VIEWER_EMAILS` | Board reads only; other routes return 403 `Read-only viewer access` |
 | Intake | Google access token ([ChatGPT dispatch](chatgpt-dispatch.md)) | Repositories, item create/read, owner inbox and replies only |
@@ -106,6 +106,8 @@ Intake requires `repository_id` and `goal`. `target` defaults to `checked_in`; e
 execution from a closed one and keeps the item's output type. When live Captains exist
 but none charters the repository, intake returns `warnings` and parks the execution in
 `waiting_for_input` so the owner can extend a charter or cancel.
+
+See [issue closures](work-items.md#source-issue-closure).
 
 Steering (`PATCH` on an execution) is allowed only while queued, with these exceptions:
 

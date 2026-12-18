@@ -61,7 +61,9 @@ POST /v1/items/{itemID}/executions/{executionID}/retry-finalization
 POST /v1/items/{itemID}/executions/{executionID}/rerun`, "owner", "Owner token required"},
 	{`
 GET /v1/runner/status
+GET /v1/repositories/{repositoryID}/issue-closures
 POST /v1/items/{itemID}/executions/{executionID}/github-observation
+POST /v1/items/{itemID}/executions/{executionID}/issue-closure
 POST /v1/items/{itemID}/executions/{executionID}/local-checks
 POST /v1/reconcilers/{runnerID}/heartbeat`, "runner", "Runner token required"},
 	{`

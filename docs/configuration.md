@@ -97,7 +97,7 @@ timeline, see [operator board data](api.md#operator-board-data).
 | `PHALANX_GOOGLE_VIEWER_EMAILS` | Server | Optional comma-separated verified Google accounts (each optionally `email=subject`) that get read-only board access in Scribe; requires the five Google settings and must not repeat an owner email. See [read-only viewers](google-sign-in.md#read-only-viewers). |
 | `PHALANX_GOOGLE_INTAKE_CLIENT_ID`, `PHALANX_GOOGLE_INTAKE_EMAILS` | Server | Optional; both or neither. See [ChatGPT dispatch](chatgpt-dispatch.md). |
 | `PHALANX_API_URL` | Owner CLI commands | API base URL; defaults to `http://127.0.0.1:8000`. `--api-url` before the command overrides it. |
-| `PHALANX_GITHUB_TOKEN` | Reconciler, `onboard`, `ingest-issue` | Local GitHub reads, onboarding CI discovery and issue import. Direct writers publish using their configured Git/GitHub credentials. |
+| `PHALANX_GITHUB_TOKEN` | Reconciler, `onboard`, `ingest-issue` | Local GitHub reads, onboarding CI discovery and issue import. Source issue fallback uses the same token and only writes where it already has permission. Direct writers publish using their configured Git/GitHub credentials. |
 | `FORWARDED_ALLOW_IPS` | HTTP server | Trusted proxy peer IPs/networks; unset trusts only `127.0.0.1`, explicit empty trusts none, explicit `*` trusts all peers. Trusted forwarded scheme affects bearer same-origin checks and redirects, never tokenless local-board authority. |
 
 ### Local storage modes

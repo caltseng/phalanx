@@ -73,7 +73,7 @@ type Tx interface {
 	Inbox(limit int, afterTime, afterID string) ([]InboxEntry, error)
 	UpdateExecution(id string, version int64, state, now string, readySince, retryAt *int64, retryCount int64) error
 	RecordHistory(id string, version int64, attemptID *string, event, details, state, now string) error
-	AppendReviewEvent(row Execution, event, details, now string) error
+	AppendAuditEvent(row Execution, event, details, now string) error
 	IndependentReviewRequired(executionID string) (bool, error)
 	IndependentReviewApproved(executionID, prURL, head string, before *string) (bool, error)
 	IndependentReviewReceipt(executionID, prURL, head, reviewerType, reviewerID, source string) (*ReviewReceipt, error)
@@ -115,6 +115,8 @@ type Tx interface {
 	OperatorPrerequisites(executionID string) ([]OperatorPrerequisite, error)
 	OperatorQuestion(executionID string, version int64) (*string, error)
 	OperatorEvents(executionID string, after *OperatorEventCursor, limit int) ([]OperatorEvent, error)
+	IssueClosureCandidates(repositoryID, after, claimedAfter string, limit int) ([]IssueClosureCandidate, error)
+	LatestIssueClosure(executionID string) (event, details, createdAt string, err error)
 	MusterWriters() ([]MusterWriter, error)
 	LatestObservationTime(executionID string) (*string, error)
 	RecordObservation(executionID, url, head, digest string, version int64, stamp, payload string) (bool, error)

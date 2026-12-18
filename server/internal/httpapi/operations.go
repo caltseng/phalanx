@@ -162,6 +162,22 @@ var serveGithubObservation = withBody(contract.ValidateObservation,
 		return h.App.RecordObservation(q.ctx, q.route.itemID, q.route.executionID, request)
 	})
 
+func (h *Handler) serveIssueClosures(w http.ResponseWriter, r *http.Request, q *requestState) {
+	after := r.URL.Query().Get("after")
+	var issues []contract.Issue
+	if after != "" && len(contract.ValidateIdentifier(after, "after")) != 0 {
+		issues = []contract.Issue{{Loc: []any{"query", "after"}, Msg: "Invalid execution cursor"}}
+	}
+	h.respondValid(w, q, issues, func() (any, error) {
+		return h.App.IssueClosures(q.ctx, q.route.repositoryID, after)
+	})
+}
+
+var serveIssueClosure = withBody(contract.ValidateIssueClosure,
+	func(h *Handler, q *requestState, request contract.IssueClosure) (any, error) {
+		return h.App.IssueClosure(q.ctx, q.route.itemID, q.route.executionID, request)
+	})
+
 var serveLocalChecks = withBody(contract.ValidateLocalChecks,
 	func(h *Handler, q *requestState, request contract.LocalChecks) (any, error) {
 		return h.App.RecordLocalChecks(q.ctx, q.route.itemID, q.route.executionID, request)

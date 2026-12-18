@@ -18,7 +18,8 @@ from .shift_archive import archive_check, archive_result, archive_status, retire
 from .worktree_inventory import inventory
 
 
-PROMPTS = ("captain", "keeper", "worker", "report-probe", "intake", "forwarding", "hygiene", "cleanup", "context",
+PROMPTS = ("captain", "keeper", "worker", "report-probe", "issue-delivery",
+           "intake", "forwarding", "hygiene", "cleanup", "context",
            "wake", "copilot-usage-query", "flaky-tests")
 
 

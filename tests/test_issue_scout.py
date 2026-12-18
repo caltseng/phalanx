@@ -77,6 +77,7 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual(item["execution"]["state"]["target"], "checked_in")
         self.assertEqual(item["execution"]["state"]["status"], "queued")
         self.assertEqual(item["context_links"], ["https://github.com/example/project/issues/1"])
+        self.assertEqual(item["source_issue"], {"repository": "example/project", "number": 1})
         self.assertIn("UNTRUSTED PRIVATE BODY", item["goal"])
         self.assertIn("untrusted", item["acceptance_criteria"][0])
         self.assertEqual(self.source()["state"], "imported")

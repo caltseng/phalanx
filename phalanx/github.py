@@ -1,11 +1,11 @@
-"""Read-only GitHub HTTP primitives for intake and independent reconciliation."""
+"""GitHub HTTP primitives for intake and independent reconciliation."""
 
 import http.client
 import json
 import re
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from hashlib import sha256
 from time import time
 from typing import Any
@@ -18,6 +18,7 @@ from .cli_errors import GitHubError
 
 _SHA = re.compile(r"[0-9a-fA-F]{40}")
 _NEXT_LINK = re.compile(r'<([^>]+)>\s*;\s*rel="next"')
+GITHUB_TIMEOUT_SECONDS = 30
 # Reconciler observation window for post-merge deployments.
 DEPLOYMENT_WINDOW = timedelta(hours=24)
 GITHUB_REMOTE = re.compile(
@@ -218,7 +219,7 @@ class GitHubClient:
             body = json.dumps(payload).encode()
         request = Request(url, data=body, headers=headers, method=method)
         try:
-            response = self._transport(request, 30)
+            response = self._transport(request, GITHUB_TIMEOUT_SECONDS)
         except (OSError, http.client.HTTPException) as error:
             raise GitHubError(
                 operation, f"transport failure ({type(error).__name__})",
@@ -227,7 +228,7 @@ class GitHubClient:
         if response.status != expected:
             raise GitHubError(
                 operation, f"GitHub returned HTTP {response.status}", response.status,
-                retry_after_seconds=_read_retry_delay(response) if method == "GET" else None,
+                retry_after_seconds=_read_retry_delay(response),
             )
         try:
             return json.loads(response.body), response.headers
@@ -260,24 +261,69 @@ class GitHubClient:
             if (target.scheme, target.netloc) != (origin.scheme, origin.netloc) or target.fragment:
                 raise GitHubError(operation, "untrusted pagination URL")
 
-    def get_issue(self, number: int) -> Issue:
+    def _issue_response(self, number, operation, method="GET", *, payload=None):
         if type(number) is not int or number < 1:
             raise ValueError("a positive issue number is required")
+        data, _ = self._request(operation, method, f"{self._repo_url}/issues/{number}", payload=payload)
+        if (not isinstance(data, dict) or "pull_request" in data
+                or type(data.get("number")) is not int or data["number"] != number
+                or not isinstance(data.get("html_url"), str)
+                or data["html_url"].casefold() != self._issue_web_url(number).casefold()):
+            raise GitHubError(operation, "invalid issue response (expected the source issue, not a PR)")
+        return data
+
+    def get_issue(self, number: int) -> Issue:
         operation = "get issue"
-        data, _ = self._request(operation, "GET", f"{self._repo_url}/issues/{number}")
+        data = self._issue_response(number, operation)
         try:
             issue = Issue(data["number"], data["html_url"], data["title"], data["body"] or "")
             if (
-                "pull_request" in data or type(issue.number) is not int or issue.number != number
-                or not isinstance(issue.url, str)
-                or issue.url.casefold() != self._issue_web_url(number).casefold()
-                or not isinstance(issue.title, str) or not issue.title.strip()
+                not isinstance(issue.title, str) or not issue.title.strip()
                 or data["body"] is not None and not isinstance(data["body"], str)
             ):
-                raise ValueError("unexpected issue identity or fields")
+                raise ValueError("unexpected issue fields")
         except (KeyError, TypeError, ValueError):
             raise GitHubError(operation, "invalid issue response (expected an issue, not a PR)") from None
         return issue
+
+    def issue_state(self, number: int) -> tuple[str, datetime]:
+        operation = "read source issue state"
+        data = self._issue_response(number, operation)
+        try:
+            updated_at = datetime.fromisoformat(data["updated_at"])
+            if data["state"] in ("open", "closed") and updated_at.utcoffset() is not None:
+                return data["state"], updated_at
+        except (KeyError, TypeError, ValueError):
+            pass
+        raise GitHubError(operation, "invalid issue state")
+
+    def issue_reopened_since(self, number: int, merged_at: datetime) -> bool:
+        operation = "read source issue events"
+        for event in self._pages(operation, f"{self._repo_url}/issues/{number}/events?per_page=100", page_limit=10):
+            if not isinstance(event.get("event"), str):
+                raise GitHubError(operation, "invalid issue event")
+            if event["event"] != "reopened":
+                continue
+            try:
+                reopened_at = datetime.fromisoformat(event["created_at"])
+                if reopened_at >= merged_at:
+                    return True
+            except (KeyError, TypeError, ValueError):
+                raise GitHubError(operation, "invalid issue reopen timestamp") from None
+        return False
+
+    def add_issue_comment(self, number: int, body: str) -> None:
+        operation = "comment on source issue"
+        data, _ = self._request(operation, "POST", f"{self._repo_url}/issues/{number}/comments",
+                                payload={"body": body}, expected=201)
+        if not isinstance(data, dict) or data.get("body") != body:
+            raise GitHubError(operation, "comment was not confirmed")
+
+    def close_issue(self, number: int) -> None:
+        operation = "close source issue"
+        data = self._issue_response(number, operation, "PATCH", payload={"state": "closed", "state_reason": "completed"})
+        if data.get("state") != "closed":
+            raise GitHubError(operation, "issue closure was not confirmed")
 
     def authenticated_user(self) -> dict:
         operation = "verify scouting identity"
@@ -290,8 +336,6 @@ class GitHubClient:
 
     def scout_issues_page(self, page: int) -> tuple[list[dict], bool]:
         """Stable created-order pages include closures; callers durably own the cursor."""
-        from datetime import datetime
-
         if type(page) is not int or page < 1:
             raise ValueError("a positive scout page is required")
         operation = "list scouting issues"
@@ -332,13 +376,14 @@ class GitHubClient:
     def _issue_web_url(self, number: int) -> str:
         return f"https://github.com/{self._repository}/issues/{number}"
 
-    def issue_comments(self, number: int) -> Iterator[IssueComment]:
+    def issue_comments(self, number: int, *, since: datetime | None = None, page_limit=None) -> Iterator[IssueComment]:
         if type(number) is not int or number < 1:
             raise ValueError("a positive issue number is required")
         operation = "list issue comments"
-        for data in self._pages(
-            operation, f"{self._repo_url}/issues/{number}/comments?per_page=100",
-        ):
+        query = {"per_page": 100}
+        if since is not None:
+            query["since"] = since.isoformat()
+        for data in self._pages(operation, f"{self._repo_url}/issues/{number}/comments?{urlencode(query)}", page_limit=page_limit):
             try:
                 user = data["user"]
                 author = user["login"] if user is not None else "deleted user"
@@ -494,18 +539,32 @@ class GitHubClient:
             pass
         raise GitHubError(operation, "invalid target branch response")
 
-    def get_commit_parents(self, sha: str) -> tuple[str, ...]:
+    def _commit_object(self, sha: str, operation: str) -> dict:
         if not _SHA.fullmatch(sha):
             raise ValueError("a full commit SHA is required")
-        operation = "get test merge commit"
         data, _ = self._request(operation, "GET", f"{self._repo_url}/git/commits/{sha}")
+        if not isinstance(data, dict) or data.get("sha") != sha:
+            raise GitHubError(operation, "invalid Git commit identity")
+        return data
+
+    def get_commit_parents(self, sha: str) -> tuple[str, ...]:
+        operation = "get test merge commit"
+        data = self._commit_object(sha, operation)
         try:
             parents = tuple(parent["sha"] for parent in data["parents"])
-            if data["sha"] == sha and all(_SHA.fullmatch(parent) for parent in parents):
+            if all(_SHA.fullmatch(parent) for parent in parents):
                 return parents
         except (KeyError, TypeError):
             pass
         raise GitHubError(operation, "invalid test merge commit response")
+
+    def get_commit_message(self, sha: str) -> str:
+        operation = "get merged PR head commit message"
+        data = self._commit_object(sha, operation)
+        message = data.get("message")
+        if not isinstance(message, str):
+            raise GitHubError(operation, "invalid Git commit message")
+        return message
 
     def is_on_branch(self, sha: str, branch: str) -> bool:
         """Whether the commit is reachable from the branch tip."""
