@@ -16,7 +16,7 @@ def declares_full_delivery(message, repository, number):
     return scope == [f"phalanx-full-delivery: {repository.casefold()}#{number}"]
 
 
-def close_delivered_issue(github, job, reserve_comment):
+def close_delivered_issue(github, job, comment_reservation):
     issue, output = job["source_issue"], job["pull"]
     repository, number = issue["repository"], issue["number"]
     prefix = f"https://github.com/{repository}/pull/"
@@ -63,12 +63,18 @@ def close_delivered_issue(github, job, reserve_comment):
             return protected
         comment = f"Delivered by {url} (verified Phalanx check-in)."
         if not any(existing.body == comment for existing in github.issue_comments(number, since=merged_at, page_limit=5)):
-            reservation = reserve_comment()
+            reservation = comment_reservation(True)
             if not reservation["reserved"]:
                 return "skipped", "A prior PR-linked comment attempt could not be confirmed; not posting again"
             expires = datetime.fromisoformat(reservation["expires_at"])
             require_live_claim()
-            github.add_issue_comment(number, comment)
+            try:
+                github.add_issue_comment(number, comment)
+            except GitHubError as error:
+                # A throttle rejected the POST; timeouts and server errors might have applied it.
+                if error.status == 429 or (error.status == 403 and error.retry_after_seconds is not None):
+                    comment_reservation(False)
+                raise
         # End on a fresh state read, not a potentially long history scan.
         protected = protected_state()
         if protected:

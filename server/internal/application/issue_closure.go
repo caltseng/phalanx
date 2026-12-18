@@ -34,12 +34,12 @@ func (a *App) IssueClosures(ctx context.Context, repositoryID, after string) (an
 }
 
 type issueClosureDetails struct {
-	ClaimID         string                `json:"claim_id"`
-	CommentReserved bool                  `json:"comment_reserved,omitempty"`
-	Outcome         string                `json:"outcome,omitempty"`
-	Reason          string                `json:"reason"`
-	Issue           *contract.SourceIssue `json:"source_issue,omitempty"`
-	PRURL           string                `json:"pr_url,omitempty"`
+	ClaimID            string                `json:"claim_id"`
+	CommentReservation string                `json:"comment_reservation,omitempty"`
+	Outcome            string                `json:"outcome,omitempty"`
+	Reason             string                `json:"reason"`
+	Issue              *contract.SourceIssue `json:"source_issue,omitempty"`
+	PRURL              string                `json:"pr_url,omitempty"`
 }
 
 func (a *App) IssueClosure(ctx context.Context, itemID, executionID string, request contract.IssueClosure) (any, error) {
@@ -93,26 +93,33 @@ func (a *App) IssueClosure(ctx context.Context, itemID, executionID string, requ
 		now := a.Clock()
 		leaseActive := event == "issue_closure_claimed" && created > timestamp(now.Add(-issueClosureLease))
 		expires := timestamp(now.Add(issueClosureLease))
-		appendClaim := func(commentReserved bool, reason string) error {
+		appendClaim := func(commentReservation, reason string) error {
 			details, err := contract.Canonical(issueClosureDetails{
-				ClaimID: request.ClaimID, CommentReserved: commentReserved, Reason: reason,
+				ClaimID: request.ClaimID, CommentReservation: commentReservation, Reason: reason,
 			})
 			if err != nil {
 				return err
 			}
 			return tx.AppendAuditEvent(row, "issue_closure_claimed", details, timestamp(now))
 		}
-		if request.ReserveComment {
+		if request.ReserveComment != nil {
 			if !leaseActive || request.ClaimID != previous.ClaimID {
 				return &Conflict{"Issue closure comment reservation requires its active claim"}
 			}
+			if !*request.ReserveComment {
+				if previous.CommentReservation != request.ClaimID {
+					return &Conflict{"Only the active claim that reserved the comment can release it"}
+				}
+				result = map[string]any{"reserved": false}
+				return appendClaim("", "PR-linked comment reservation released after GitHub rate limit")
+			}
 			// A lost reply is not permission to repeat a non-idempotent GitHub POST.
-			if previous.CommentReserved {
+			if previous.CommentReservation != "" {
 				result = map[string]any{"reserved": false}
 				return nil
 			}
 			result = map[string]any{"reserved": true, "expires_at": expires}
-			return appendClaim(true, "PR-linked comment attempt reserved")
+			return appendClaim(request.ClaimID, "PR-linked comment attempt reserved")
 		}
 		if request.Outcome == "" {
 			if event == "issue_closure" || leaseActive && request.ClaimID != previous.ClaimID {
@@ -126,7 +133,7 @@ func (a *App) IssueClosure(ctx context.Context, itemID, executionID string, requ
 				}
 				expires = timestamp(stamp.Add(issueClosureLease))
 			} else {
-				if err := appendClaim(previous.CommentReserved, "Source issue reconciliation started"); err != nil {
+				if err := appendClaim(previous.CommentReservation, "Source issue reconciliation started"); err != nil {
 					return err
 				}
 			}

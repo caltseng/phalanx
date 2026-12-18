@@ -6,6 +6,7 @@ func (tx *Tx) IssueClosureCandidates(repositoryID, after, claimedAfter string, l
 	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT e.item_id,e.id FROM executions e JOIN work_items i ON i.id=e.item_id
 		WHERE i.repository_id=? AND e.id>? AND e.outcome=`+tx.text("checked_in")+`
 		AND `+tx.json("e.state_json", "target")+`=`+tx.text("checked_in")+`
+		AND `+tx.json("e.state_json", "publication_mode")+`=`+tx.text("ready")+`
 		AND `+tx.json("i.request_json", "source_issue", "repository")+` IS NOT NULL
 		AND NOT EXISTS (SELECT 1 FROM transition_history h WHERE h.execution_id=e.id
 			AND (h.event=`+tx.text("issue_closure")+` OR h.event=`+tx.text("issue_closure_claimed")+` AND h.created_at>?))

@@ -152,7 +152,7 @@ class Reconciler:
                             continue
                         github = self.github_client(*repository.split("/"), token=self.github_token)
                         outcome, reason = close_delivered_issue(
-                            github, job, lambda: self.api.call(execution, {**claim, "reserve_comment": True}))
+                            github, job, lambda reserve: self.api.call(execution, {**claim, "reserve_comment": reserve}))
                         self.api.call(execution, {**claim, "outcome": outcome, "reason": _clip(reason)[:400]})
                     except GitHubError as error:
                         errors.append(f"{row['item_id']}: source issue closure: {error}")

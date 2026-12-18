@@ -267,12 +267,15 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
             ("closed during history scan", "Fixes #42", True, "open", "already_closed", ["POST"]),
             ("uncertain comment applied", "Fixes #42", True, "open", "closed", ["POST", "PATCH"]),
             ("uncertain comment absent", "Fixes #42", True, "open", "skipped", ["POST"]),
+            ("rate limited", "Fixes #42", True, "open", "closed", ["POST", "POST", "PATCH"]),
+            ("merged draft", "Fixes #42", True, "open", None, []),
         )
         for index, (name, body, full, state, outcome, methods) in enumerate(cases):
             with self.subTest(name=name):
                 pr_url = f"https://github.com/example/repo/pull/{7 + index}"
                 status, item = self.request("/v1/items", OWNER, {
                     "repository_id": "repo", "goal": name, "target_branch": "main",
+                    "publication_mode": "draft" if name == "merged draft" else "ready",
                     "source_issue": {"repository": "example/repo", "number": 42}})
                 self.assertEqual(status, 201, item)
                 path = f"/v1/items/{item['id']}/executions/{item['execution']['id']}"
@@ -322,6 +325,8 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
                         data = json.loads(request.data)
                         if request.method == "POST":
                             self.assertEqual(data["body"], comment)
+                            if name == "rate limited" and mutations == ["POST"]:
+                                return HTTPResponse(429, {"Retry-After": "60"}, b"{}")
                             if name == "reopened during reconciliation":
                                 events.append({"event": "reopened", "created_at": datetime.now(UTC).isoformat()})
                             if name != "uncertain comment absent":
@@ -344,10 +349,12 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
                 with patch.multiple(github, list_matching_pull_requests=reads.list_matching_pull_requests,
                                     get_commit_parents=reads.get_commit_parents):
                     first = reconciler.run_pass()
-                    if name.startswith("uncertain comment"):
+                    if name.startswith("uncertain comment") or name == "rate limited":
                         self.assertEqual(mutations, ["POST"])
                         error, = first["errors"]
-                        self.assertIn("comment on source issue: GitHub returned HTTP 500", error)
+                        status = 429 if name == "rate limited" else 500
+                        self.assertIn(f"comment on source issue: GitHub returned HTTP {status}", error)
+                        self.assertGreater(reconciler.backoff["repo"], reconciler.clock())
                         self.assertEqual(api.call(queue)["items"], [])
                         with write_transaction(self.path) as db:
                             db.execute("UPDATE transition_history SET created_at=? "
@@ -360,8 +367,15 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
                     self.assertEqual(reconciler.run_pass(), {"observed": 0, "checked": 0, "errors": []})
                 self.assertEqual(mutations, methods)
                 self.assertEqual(api.call(queue)["items"], [])
-                details, = [entry["details"] for entry in api.call(path + "/timeline")
-                            if entry["event"] == "issue_closure"]
+                closure_events = [entry["details"] for entry in api.call(path + "/timeline")
+                                  if entry["event"] == "issue_closure"]
+                if name == "merged draft":
+                    delivered = api.call(f"/v1/items/{item['id']}")["execution"]["state"]
+                    self.assertEqual(delivered["final_output"]["merge_commit"], OTHER)
+                    self.assertEqual(delivered["publication_mode"], "draft")
+                    self.assertEqual(closure_events, [])
+                    continue
+                details, = closure_events
                 self.assertEqual((details["outcome"], details["pr_url"]), (outcome, pr_url))
                 self.assertTrue(details["reason"])
                 self.assertEqual(api.call(path + "/issue-closure", {

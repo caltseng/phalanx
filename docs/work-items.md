@@ -58,14 +58,15 @@ The [reconciler](direct-path.md#run-the-github-reconciler) uses its existing Git
 to comment with the merged PR and close the issue if it is still open. It skips issues
 reopened at or after the merge and rereads issue state after checking history. GitHub does
 not offer an atomic check and close. On an uncertain comment write, it looks for the comment
-before closing and never retries the POST.
+before closing and never retries the POST. It retries a definitively rate-limited POST after backoff.
 
 The runner lists pending deliveries at `GET /v1/repositories/{repository_id}/issue-closures`.
 It acquires or reads an active claim with `claim_id` at
 `POST /v1/items/{item_id}/executions/{execution_id}/issue-closure`. Adding `reserve_comment: true`
-renews the claim and grants one comment attempt, even across takeovers. Submit the claim ID
-with `outcome` (`closed`, `already_closed` or `skipped`) and `reason` to record the final
-result on the timeline. Expired claims can be taken over.
+renews the claim and grants one comment attempt across takeovers. Only the active claim that
+reserved the comment can release it (`reserve_comment: false`), after a rate-limit rejection.
+Submit the claim ID with `outcome` (`closed`, `already_closed` or `skipped`) and `reason` to
+record the final result on the timeline. Expired claims can be taken over.
 
 ## Answer a waiting item
 

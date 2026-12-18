@@ -2,7 +2,7 @@ package contract
 
 type IssueClosure struct {
 	ClaimID        string
-	ReserveComment bool
+	ReserveComment *bool
 	Outcome        string
 	Reason         string
 }
@@ -25,12 +25,13 @@ func ValidateIssueClosure(value any, keys []string) (IssueClosure, []Issue) {
 		result.Reason = v.text(reason, location(at, "reason"), true, 1, 400, singleLine)
 	}
 	if reserve, ok := body["reserve_comment"]; ok {
-		result.ReserveComment = v.boolean(reserve, location(at, "reserve_comment"), false)
+		value := v.boolean(reserve, location(at, "reserve_comment"), false)
+		result.ReserveComment = &value
 	}
 	if len(v.issues) == 0 && (result.Outcome == "") != (result.Reason == "") {
 		v.issue("Outcome and reason must be supplied together", at)
 	}
-	if result.ReserveComment && result.Outcome != "" {
+	if result.ReserveComment != nil && result.Outcome != "" {
 		v.issue("Comment reservation and closure outcome must be supplied separately", at)
 	}
 	v.extras(keys, []string{"claim_id", "reserve_comment", "outcome", "reason"}, at)
