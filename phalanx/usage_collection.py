@@ -1,20 +1,18 @@
-"""Collect the first attributable usage observation for a completed native writer."""
+"""Collect attributable usage for a bound native writer."""
 
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
+from functools import partial
 import json
 from pathlib import Path
 
 from .api_client import quote_segment
 from .codex_rpc import codex_read
-from .quota import _count, provider_for
+from .quota import CODEX_PROVIDER, COPILOT_PROVIDER, _count
 
 
-SOURCES = {
-    "codex": ("app-server", "account/usage/read"),
-    "copilot-app": ("app-local-history", "app_session_metadata"),
-    "claude-code": ("local-transcript", "claude_code_session_jsonl"),
-}
 CODEX_COUNTERS = {
     "input": "inputTokens", "output": "outputTokens", "cache_read": "cachedInputTokens", "total": "totalTokens",
 }
@@ -25,9 +23,38 @@ COPILOT_COUNTERS = {
 _MAX_COUNT = 2**53 - 1
 
 
+@dataclass(frozen=True)
+class UsageSource:
+    provider: str
+    origin: str
+    name: str
+    snapshot: Callable
+    requires_file: bool = False
+    lifetime_totals: bool = False
+
+
 def _source(runtime):
-    origin, source = SOURCES[runtime]
-    return provider_for(runtime), origin, source
+    source = SOURCES.get(runtime)
+    if source is None:
+        raise ValueError(f"No native usage source for runtime {runtime!r}; submit --file with a verified snapshot")
+    return source
+
+
+def add_usage_arguments(parser, *, allow_unavailable=False):
+    options = parser.add_mutually_exclusive_group(required=True)
+    options.add_argument("--file", type=Path, help="allowlisted cumulative snapshot JSON")
+    options.add_argument("--native", nargs="?", const="", metavar="ROW.json",
+                         help="collect from the bound runtime, with a native usage row if required")
+    if allow_unavailable:
+        options.add_argument("--unavailable", metavar="REASON",
+                             help="record why final usage could not be acquired")
+
+
+def read_snapshot(path):
+    snapshot = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(snapshot, dict):
+        raise ValueError("The usage file must hold a JSON object")
+    return snapshot
 
 
 def _quantity(value, exponent, unit, basis, source):
@@ -100,10 +127,11 @@ def _snapshot_status(tokens, credits, *, pending=False):
 
 def _snapshot(binding, runtime, tokens, credits, version, reason, cutoff, *,
               observed_at, account=None, series=None, pending=False):
-    provider, origin, source = _source(runtime)
+    source = _source(runtime)
     series = series or {}
     return {
-        "runtime": runtime, "provider": provider, "origin": origin, "source": source, "source_version": version,
+        "runtime": runtime, "provider": source.provider, "origin": source.origin, "source": source.name,
+        "source_version": version,
         "account": series.get("account", account or "local"), "session_id": binding["session_id"],
         "epoch": series.get("epoch", "session-created"), "model": series.get("model"),
         "sequence": series.get("sequence", 0) + 1,
@@ -115,8 +143,8 @@ def _snapshot(binding, runtime, tokens, credits, version, reason, cutoff, *,
     }
 
 
-def _copilot(path, session, started, window_start, cutoff=None):
-    row = json.loads(path.read_text(encoding="utf-8-sig"))
+def _copilot(session, started, window_start, cutoff, native_file):
+    row = json.loads(Path(native_file).read_text(encoding="utf-8-sig"))
     if not isinstance(row, dict) or row.get("session_id") != session:
         raise ValueError("Copilot usage must contain the confirmed session ID in a single aggregate row")
     version = row.get("source_version")
@@ -145,13 +173,12 @@ def _copilot(path, session, started, window_start, cutoff=None):
     return tokens, credits, version, "Copilot native usage events within writer ownership", cutoff_text
 
 
-def _claude_code(session_id, started, window_start, ended, home=None):
+def _claude_code(session_id, started, window_start, ended, _native_file):
     from . import claude_code
 
     cutoff = _timestamp(ended) if ended else datetime.now(UTC)
     cutoff_text = ended or cutoff.isoformat()
-    root = Path(home) if home else claude_code.config_dir()
-    paths = list(root.glob(f"projects/*/{session_id}.jsonl"))
+    paths = list(claude_code.config_dir().glob(f"projects/*/{session_id}.jsonl"))
     if len(paths) != 1:
         return {}, None, "transcript", "No unique Claude Code transcript for the confirmed session", cutoff_text
     session = claude_code.read_session(paths[0])
@@ -167,27 +194,17 @@ def _claude_code(session_id, started, window_start, ended, home=None):
             "separate subagent transcripts excluded", cutoff_text)
 
 
-def copilot_snapshot(binding, previous, *, copilot_file=None, unavailable=None, account=None):
-    return _provisional_snapshot(
-        "copilot-app", binding, previous, unavailable=unavailable, account=account,
-        read=lambda started, window_start, ended: _copilot(
-            copilot_file, binding["session_id"], started, window_start, ended))
-
-
-def claude_code_snapshot(binding, previous, *, home=None, unavailable=None, account=None):
-    return _provisional_snapshot(
-        "claude-code", binding, previous, unavailable=unavailable, account=account,
-        read=lambda started, window_start, ended: _claude_code(
-            binding["session_id"], started, window_start, ended, home))
-
-
-def _provisional_snapshot(runtime, binding, previous, *, read, unavailable=None, account=None):
+def _window_snapshot(binding, previous, *, read, config, native_file, unavailable):
     """Writers submit provisional snapshots; the Captain finalizes through the writer's ended_at."""
-    started = _timestamp(binding["created_at"])
+    runtime = binding["runtime"]
     ended = binding.get("ended_at")
-    provider, origin, source = _source(runtime)
+    if ended and binding["status"] == "observed":
+        return None
+    started = _timestamp(binding["created_at"])
+    account = config.get("account")
+    source = _source(runtime)
     series = previous or {
-        "provider": provider, "origin": origin, "source": source, "account": account or "local",
+        "provider": source.provider, "origin": source.origin, "source": source.name, "account": account or "local",
         "epoch": "session-created", "model": None, "scope": "item_exclusive",
         "window_start": binding["created_at"],
     }
@@ -196,10 +213,11 @@ def _provisional_snapshot(runtime, binding, previous, *, read, unavailable=None,
         observed_at = datetime.now(UTC).isoformat()
     else:
         native_series = (series["provider"], series["origin"], series["source"], series["epoch"], series["scope"])
-        if (native_series != (provider, origin, source, "session-created", "item_exclusive")
+        if (native_series != (source.provider, source.origin, source.name, "session-created", "item_exclusive")
                 or ended and series["account"] not in ("local", account)):
             raise ValueError("This writer has a different usage source, account or scope; submit --file or --unavailable")
-        tokens, credits, version, reason, cutoff = read(started, _timestamp(series["window_start"]), ended)
+        tokens, credits, version, reason, cutoff = read(
+            binding["session_id"], started, _timestamp(series["window_start"]), ended, native_file)
         observed_at = cutoff
         # Older clients may have recorded an observation later than the query cutoff.
         if previous is not None and _timestamp(previous["observed_at"]) > _timestamp(cutoff):
@@ -208,62 +226,78 @@ def _provisional_snapshot(runtime, binding, previous, *, read, unavailable=None,
                      observed_at=observed_at, series=series, pending=not ended)
 
 
-def active_copilot_snapshot(api, copilot_file):
-    return active_snapshot(api, "copilot-app", copilot_file=copilot_file)
-
-
-def active_snapshot(api, runtime, *, copilot_file=None, home=None):
-    current = api("/v1/writer")
-    writer = current["writer"]
-    if writer["runtime"] != runtime or not writer["session_id"] or writer["ended_at"]:
-        raise ValueError(f"This usage source needs an active confirmed {runtime} writer")
-    usage = current.get("usage") or {}
-    previous = usage.get("acquisition_error") or usage.get("snapshot")
-    if runtime == "claude-code":
-        return claude_code_snapshot(writer, previous, home=home)
-    return copilot_snapshot(writer, previous, copilot_file=copilot_file)
-
-
-def finished_snapshot(api, *, item, execution, writer, runtime, account, copilot_file=None, unavailable=None,
-                      codex_command=None, claude_home=None):
-    """Bind an acquisition to a completed writer before reading native usage."""
-    detail = api(f"/v1/operator/executions/{quote_segment(execution)}/timeline?limit=1")
-    summary = detail["item"]
-    sessions = [row for row in detail["usage"]["sessions"] if row["execution_id"] == execution]
-    binding = next((row for row in sessions if row["writer_id"] == writer), None)
-    if (summary["item_id"] != item or summary["status"] != "completed" or binding is None
-            or (runtime == "codex" and len(sessions) != 1 and unavailable is None)):
-        raise ValueError("Native usage collection needs one writer on the specified completed execution")
-    session = binding.get("session_id")
-    if (binding["runtime"] != runtime or not session or not binding.get("ended_at")
-            or (unavailable is None and not binding.get("unique_binding"))):
-        raise ValueError("Native usage collection needs a unique session bound to this Captain's runtime")
-    previous = binding.get("acquisition_error") or binding.get("snapshot")
-    if runtime == "copilot-app":
-        if binding["status"] == "observed":
-            return None
-        return copilot_snapshot(binding, previous, copilot_file=copilot_file, unavailable=unavailable, account=account)
-    if runtime == "claude-code":
-        if binding["status"] == "observed":
-            return None
-        return claude_code_snapshot(binding, previous, home=claude_home, unavailable=unavailable, account=account)
+def _codex_snapshot(binding, previous, *, config, native_file, unavailable):
+    runtime = binding["runtime"]
     started = _timestamp(binding.get("created_at"))
     cutoff = _timestamp(binding.get("ended_at"))
-    account = account or "local"
-    _, origin, source = _source(runtime)
+    account = config.get("account") or "local"
+    source = _source(runtime)
     if previous is not None:
         if binding["status"] == "observed" and previous.get("cutoff") and _timestamp(previous["cutoff"]) == cutoff:
             return None
         if unavailable is None and (previous["source"], previous["origin"], previous["account"], previous["scope"]) != (
-                source, origin, account, "item_exclusive"):
+                source.name, source.origin, account, "item_exclusive"):
             raise ValueError("This writer already has a different usage series; submit --unavailable")
     if unavailable is not None:
         tokens, credits, version, reason = {}, None, (previous or {}).get("source_version", "unavailable"), unavailable
     else:
-        tokens, credits, version, reason = _codex(session, started, cutoff, command=codex_command)
+        tokens, credits, version, reason = _codex(binding["session_id"], started, cutoff,
+                                                  command=config.get("codex_app_server"))
     snapshot = _snapshot(binding, runtime, tokens, credits, version, reason, binding["ended_at"],
                          observed_at=datetime.now(UTC).isoformat(), account=account, series=previous)
     # A final unavailable observation keeps the series' original attribution.
     if unavailable is not None and previous is not None:
         snapshot.update({key: previous[key] for key in ("provider", "origin", "source") if key in previous})
     return snapshot
+
+
+SOURCES = {
+    "codex": UsageSource(CODEX_PROVIDER, "app-server", "account/usage/read", _codex_snapshot, lifetime_totals=True),
+    "copilot-app": UsageSource(COPILOT_PROVIDER, "app-local-history", "app_session_metadata",
+                               partial(_window_snapshot, read=_copilot), requires_file=True),
+    "claude-code": UsageSource("anthropic", "local-transcript", "claude_code_session_jsonl",
+                               partial(_window_snapshot, read=_claude_code)),
+}
+
+
+def _collect(source, binding, previous, *, config, native_file, unavailable=None):
+    runtime = binding["runtime"]
+    if unavailable is None and bool(native_file) != source.requires_file:
+        if source.requires_file:
+            raise ValueError(f"Native usage for runtime {runtime!r} requires --native ROW.json")
+        raise ValueError(f"Native usage for runtime {runtime!r} does not take a usage row")
+    return source.snapshot(binding, previous, config=config, native_file=native_file, unavailable=unavailable)
+
+
+def active_snapshot(api, *, native_file=None):
+    current = api("/v1/writer")
+    writer = current["writer"]
+    runtime = writer["runtime"]
+    source = _source(runtime)
+    if source.lifetime_totals:
+        raise ValueError(f"Native usage for runtime {runtime!r} can only be collected after the writer ends")
+    if not writer["session_id"] or writer["ended_at"]:
+        raise ValueError(f"This usage source needs an active confirmed {runtime} writer")
+    usage = current.get("usage") or {}
+    previous = usage.get("acquisition_error") or usage.get("snapshot")
+    return _collect(source, writer, previous, config={}, native_file=native_file)
+
+
+def finished_snapshot(api, *, item, execution, writer, config, native_file=None, unavailable=None):
+    """Bind an acquisition to a completed writer before reading native usage."""
+    runtime = config["runtime"]
+    source = _source(runtime)
+    detail = api(f"/v1/operator/executions/{quote_segment(execution)}/timeline?limit=1")
+    summary = detail["item"]
+    sessions = [row for row in detail["usage"]["sessions"] if row["execution_id"] == execution]
+    binding = next((row for row in sessions if row["writer_id"] == writer), None)
+    if (summary["item_id"] != item or summary["status"] != "completed" or binding is None
+            or (source.lifetime_totals and len(sessions) != 1 and unavailable is None)):
+        raise ValueError("Native usage collection needs one writer on the specified completed execution")
+    if binding["runtime"] != runtime:
+        raise ValueError(f"Writer runtime {binding['runtime']!r} does not match the Captain's runtime {runtime!r}")
+    if (not binding.get("session_id") or not binding.get("ended_at")
+            or (unavailable is None and not binding.get("unique_binding"))):
+        raise ValueError(f"Native usage collection needs a unique session bound to this Captain's runtime {runtime!r}")
+    previous = binding.get("acquisition_error") or binding.get("snapshot")
+    return _collect(source, binding, previous, config=config, native_file=native_file, unavailable=unavailable)

@@ -11,11 +11,15 @@ Confirm the registered session was created exclusively for this execution and fi
 last turn. Collect before or after archiving. Use the native provider account and a live Captain
 authorized for the item's repository.
 
+`--native` selects the usage source from the writer's bound runtime (`work usage`) or the
+Captain's configured runtime (`shift usage`). Pass a row file only if that source needs one.
+If the runtime has no native collector, submit a verified snapshot with `--file` instead.
+
 **Codex Desktop.** Writers submit nothing; completed Codex writers appear in `usage_backfill`
 until the Captain collects them. Use a local App Server that supports `account/usage/read` with `threadId`.
 
 ```text
-phx shift usage --captain CAPTAIN --item ITEM --execution EXECUTION --writer WRITER --codex-app-server
+phx shift usage --captain CAPTAIN --item ITEM --execution EXECUTION --writer WRITER --native
 ```
 
 Phalanx reads exact-thread totals and metadata with turn contents omitted. It labels the
@@ -25,7 +29,7 @@ observation or use a verified bounded snapshot.
 
 **GitHub Copilot app.** At publication or delivery, load the
 [local token query](../phalanx/prompts/copilot-usage-query.md) with `phx shift prompt copilot-usage-query`
-and submit its row with `phx work usage --copilot-app-session ROW.json`.
+and submit its row with `phx work usage --native ROW.json`.
 Keep the query's UTC cutoff unchanged when saving or retrying a row. Phalanx uses that cutoff,
 not the submission machine's clock, as the observation time, retaining any later timestamp
 already accepted for the same series. The API accepts observations up to 60 seconds ahead of its
@@ -44,10 +48,10 @@ the earlier quantity with its original cutoff, but it is not counted as a final 
 Scribe shows missing credits as unavailable, not zero.
 
 ```text
-phx shift usage --captain CAPTAIN --item ITEM --execution EXECUTION --writer WRITER --copilot-app-session ROW.json
+phx shift usage --captain CAPTAIN --item ITEM --execution EXECUTION --writer WRITER --native ROW.json
 ```
 
-**Claude Code.** Writers run `phx work usage --claude-code` from the worktree at publication or
+**Claude Code.** Writers run `phx work usage --native` from the worktree at publication or
 delivery. Phalanx reads the confirmed session's local transcript under `CLAUDE_CONFIG_DIR` (or
 `~/.claude`), counts each assistant message's input, output and cache tokens once, and keeps
 only events inside writer ownership. It reports no credits. Separate subagent transcripts are
@@ -55,7 +59,7 @@ excluded. These snapshots are provisional like Copilot's and appear in `usage_ba
 Captain finalizes them through `ended_at` with:
 
 ```text
-phx shift usage --captain CAPTAIN --item ITEM --execution EXECUTION --writer WRITER --claude-code
+phx shift usage --captain CAPTAIN --item ITEM --execution EXECUTION --writer WRITER --native
 ```
 
 If the transcript is missing or not unique, the snapshot records that reason as unavailable.

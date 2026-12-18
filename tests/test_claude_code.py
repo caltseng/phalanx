@@ -202,7 +202,7 @@ class ClaudeCodeCaptainTest(ShiftFixture, unittest.TestCase):
 
         token = json.loads(shift.credential_path(worktree).read_text(encoding="utf-8"))["token"]
         writer_api = lambda route, body=None: self.ok(route, token, body)
-        provisional = usage_collection.active_snapshot(writer_api, RUNTIME)
+        provisional = usage_collection.active_snapshot(writer_api)
         self.assertEqual((provisional["status"], provisional["provider"]), ("pending_final", "anthropic"))
         self.assertEqual(provisional["tokens"]["input"], 10)
         self.ok("/v1/writer/usage", token, provisional)
@@ -217,7 +217,7 @@ class ClaudeCodeCaptainTest(ShiftFixture, unittest.TestCase):
         pending, = self.api(f"/v1/captains/{captain['id']}")["usage_backfill"]
         self.assertEqual(pending["session_id"], session_id)
         final = Namespace(file=None, item=item["id"], execution=pending["execution_id"], writer=pending["writer_id"],
-                          captain=captain["id"], claude_code=True)
+                          captain=captain["id"], native=None, unavailable=None)
         self.assertTrue(shift_cli._usage_command(self.api, final, self.config)["accepted"])
         self.assertEqual(self.api(f"/v1/captains/{captain['id']}")["usage_backfill"], [])
 

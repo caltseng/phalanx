@@ -99,16 +99,16 @@ For each `usage_backfill` entry, verify the exact native writer and its final tu
 `ended_at` as the cutoff, not the current time. Collect when convenient, before or after
 archiving; pending usage never blocks `archive-check`.
 
-Claude Code: run `phx shift usage --captain CAPTAIN --item ITEM --execution EXECUTION --writer WRITER --claude-code`;
-it reads the writer's local transcript through `ended_at`. Codex: run
-`phx shift usage --captain CAPTAIN --item ITEM --execution EXECUTION --writer WRITER --codex-app-server`.
-Copilot App: run the query from
+Collect with
+`phx shift usage --captain CAPTAIN --item ITEM --execution EXECUTION --writer WRITER --native`.
+If no native source applies, use a verified `--file` snapshot or leave usage pending.
+For Copilot App, run the query from
 `phx shift prompt copilot-usage-query` using those values.
 
 Submit the row:
 
 ```text
-phx shift usage --captain CAPTAIN --item ITEM --execution EXECUTION --writer WRITER --copilot-app-session ROW.json
+phx shift usage --captain CAPTAIN --item ITEM --execution EXECUTION --writer WRITER --native ROW.json
 ```
 
 If the query has no row, the history is inaccessible, or the existing series cannot be

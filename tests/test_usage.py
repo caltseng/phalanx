@@ -216,7 +216,7 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
                         "events": 2, "input_tokens": 100, "output_tokens": 12,
                         "credit_events": 2, "total_nano_aiu": 1245000000, "source_version": "fixture app build",
                     }), encoding="utf-8")
-                args = Namespace(file=None, codex_app_server=runtime == "codex", copilot_app_session=provider_file,
+                args = Namespace(file=None, native=provider_file, unavailable=None,
                                  item=self.item, execution=self.execution, writer=self.writer, captain=self.captain)
                 metadata = {"thread": {"id": session, "createdAt": int(created.timestamp()),
                                        "updatedAt": int(created.timestamp()) + 1, "status": {"type": "notLoaded"}}}
@@ -249,7 +249,7 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
         with connect(self.path) as db:
             db.execute("UPDATE writers SET created_at=? WHERE id=?", (cutoff, writer["id"]))
         path = self.path.parent / "copilot-row.json"
-        args = Namespace(work_command="usage", file=None, copilot_app_session=path)
+        args = Namespace(work_command="usage", file=None, native=path)
 
         def write_aggregate(through):
             path.write_text(json.dumps({
@@ -309,8 +309,8 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
                 }), encoding="utf-8")
 
             aggregate(datetime.now(UTC).isoformat(), 12, 12_000_000)
-            provisional = usage_collection.active_copilot_snapshot(
-                lambda route: self.ok(route, self.token), path)
+            provisional = usage_collection.active_snapshot(
+                lambda route: self.ok(route, self.token), native_file=path)
             self.assertEqual(provisional["status"], "pending_final")
             self.ok("/v1/writer/usage", self.token, provisional)
             self.finish()
@@ -333,7 +333,7 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
             self.assertEqual(archived, {**pending, "archive_outcome": "archived"})
             ended = datetime.fromisoformat(archived["ended_at"])
             aggregate(ended.astimezone(timezone(timedelta(hours=20))).isoformat(), 20)
-            args = Namespace(file=None, codex_app_server=False, copilot_app_session=path,
+            args = Namespace(file=None, native=path, unavailable=None,
                              item=self.item, execution=self.execution, writer=self.writer, captain=self.captain)
             self.assertTrue(shift_cli._usage_command(runner, args, {"runtime": "copilot-app"})["accepted"])
         self.assertEqual(runner(captain_route)["usage_backfill"], [])
@@ -361,7 +361,7 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
                 self.finish()
                 pending, = runner(f"/v1/captains/{self.captain}")["usage_backfill"]
                 self.assertEqual(pending["writer_id"], self.writer)
-                args = Namespace(file=None, codex_app_server=False, copilot_app_session=None,
+                args = Namespace(file=None, native=None,
                                  unavailable="Native history expired", item=self.item, execution=self.execution,
                                  writer=self.writer, captain=self.captain)
                 self.assertTrue(shift_cli._usage_command(runner, args, {"runtime": runtime})["accepted"])
@@ -370,6 +370,25 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
                 if runtime != "codex":
                     self.assertIsNone(usage["item"]["tokens"]["input"])
                 self.assertEqual(usage["sessions"][0]["reason"], "Native history expired")
+
+    def test_backfill_includes_observed_usage_from_any_runtime(self):
+        routes = ("/v1/session-archives?session_id=native-writer", f"/v1/captains/{self.captain}")
+        provisional = self.snapshot()
+        self.ok("/v1/writer/usage", self.token, provisional)
+        for route in routes:
+            self.assertEqual(self.ok(route, RUNNER)["usage_backfill"], [])
+
+        self.finish()
+        for route in routes:
+            pending, = self.ok(route, RUNNER)["usage_backfill"]
+            self.assertEqual(pending["writer_id"], self.writer)
+            self.assertEqual(pending["usage_series"]["runtime"], "native-app")
+
+        final = dict(provisional, sequence=2, status="observed", cutoff=pending["ended_at"],
+                     observed_at=datetime.now(UTC).isoformat())
+        self.ok(self.coordinator_route(), RUNNER, {"captain_id": self.captain, "snapshot": final})
+        for route in routes:
+            self.assertEqual(self.ok(route, RUNNER)["usage_backfill"], [])
 
     def test_backfill_limits_pending_rows_per_session_and_captain(self):
         session = "capped-backfill"
