@@ -8,7 +8,7 @@ from .api_client import quote_segment as _q
 from .api_client import repository_remotes
 from .github import github_repository
 from .session_links import session_reference
-from .workspaces import WorkspaceError, WorkspaceManager, git, status as workspace_status
+from .workspaces import WorkspaceError, WorkspaceManager, git, status as workspace_status, symbolic_head
 
 
 def archive_status(api, session_id):
@@ -110,7 +110,7 @@ def _completed_archive_revision(api, item, current, base, remote):
     return pr["head_ref"], revision["head"], output["merge_commit"]
 
 
-def _archive_local_revision(path):
+def _archive_local_revision(path, *, allow_detached=False):
     if workspace_status(path):
         raise WorkspaceError(f"Worktree has local changes or untracked files: {path}")
     entries = git(path, "ls-files", "-v", "-z")
@@ -122,18 +122,21 @@ def _archive_local_revision(path):
             "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD",
             "rebase-merge", "rebase-apply", "sequencer", "BISECT_START")):
         raise WorkspaceError(f"Worktree has an in-progress Git operation: {path}")
-    branch = git(path, "symbolic-ref", "--short", "HEAD").strip()
-    git(path, "check-ref-format", f"refs/heads/{branch}")
+    branch = symbolic_head(path, "--short", allow_detached=allow_detached)
+    if branch is not None:
+        git(path, "check-ref-format", f"refs/heads/{branch}")
     head = git(path, "--no-replace-objects", "rev-parse", "--verify", "HEAD^{commit}").strip()
     return branch, head
 
 
 def _archive_preservation(path, fallback_branch, *, completed=None):
-    revision = _archive_local_revision(path)
-    branch = revision[0]
+    # Only a completed delivery names the branch a detached checkout must be preserved on.
+    revision = _archive_local_revision(path, allow_detached=completed is not None)
+    branch = revision[0] or completed[0]
     branch_exists = git(path, "ls-remote", "--heads", "origin", f"refs/heads/{branch}").strip()
     # A squash merge preserves the exact delivery without preserving its head ancestry.
-    deleted_delivered_head = not branch_exists and completed is not None and revision == completed[:2]
+    deleted_delivered_head = (not branch_exists and completed is not None
+                              and (branch, revision[1]) == completed[:2])
     if not branch_exists:
         if not fallback_branch:
             raise WorkspaceError(f"Origin branch {branch} is absent; use --item to identify its base")
@@ -151,7 +154,7 @@ def _archive_preservation(path, fallback_branch, *, completed=None):
             git(path, "fetch", "--quiet", "origin", f"+refs/heads/{fallback_branch}:{target}")
         if git(path, "--no-replace-objects", "rev-list", completed[2], "--not", target).strip():
             raise WorkspaceError("Completed merge is not preserved on the registered origin target")
-    if _archive_local_revision(path) != revision:
+    if _archive_local_revision(path, allow_detached=completed is not None) != revision:
         raise WorkspaceError("Worktree changed during archive preservation checks")
 
 
