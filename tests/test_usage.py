@@ -197,6 +197,8 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
                 session = runtime + "-completed-session"
                 self.item, self.execution, self.writer, self.token = self.register(session, runtime=runtime)
                 self.finish()
+                pending, = self.ok(f"/v1/captains/{self.captain}", RUNNER)["usage_backfill"]
+                self.assertEqual(pending["writer_id"], self.writer)
                 session_view = self.detail()["usage"]["sessions"][0]
                 self.assertTrue(session_view["unique_binding"])
                 created = datetime.fromisoformat(session_view["created_at"])
@@ -227,6 +229,7 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
                     self.assertTrue(shift_cli._usage_command(api, args, {"runtime": runtime})["accepted"])
                     self.assertFalse(shift_cli._usage_command(api, args, {"runtime": runtime})["accepted"])
                 self.assertEqual(self.lifecycle(), before)
+                self.assertEqual(self.ok(f"/v1/captains/{self.captain}", RUNNER)["usage_backfill"], [])
                 usage = self.detail()["usage"]
                 for view in ("item", "execution"):
                     self.assertEqual(usage[view]["status"], "observed")
