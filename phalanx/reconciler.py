@@ -1,4 +1,4 @@
-"""Background reconciler: read GitHub and git, post observations, and run trusted pre-PR checks.
+"""Background reconciler: observe delivery, reconcile source issues, and run trusted pre-PR checks.
 
 It never changes an execution's state and never blocks work. The server derives
 flags from what it posts; it also keeps deduplicated flaky-test suspicion flags (see flaky.py).
@@ -16,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+from uuid import uuid4
 
 from .api_client import APIClient, APIError, ExecutionPaginationError, iter_executions, quote_segment, repository_remotes
 from .cli_errors import ReconcilerError
@@ -23,6 +24,7 @@ from .file_lock import try_file_lock
 from .git import run_git
 from .github import DEPLOYMENT_WINDOW, GitHubClient, GitHubError, github_repository, merge_method
 from .github_checks import collect_github_checks
+from .issue_closure import close_delivered_issue
 from .flaky import LEDGER, Ledger, check_test_id, execution_signals, quarantine_flags, run_evidence, sync_flags
 from .local_checks import CheckCommandError, run_check
 from .muster import direct_config
@@ -105,6 +107,9 @@ class Reconciler:
             observed += posted
             if job is not None:
                 jobs.append(job)
+        for repo, remote in remotes.items():
+            if repo in self.config.get("repositories", {}) and self.backoff.get(repo, 0) <= self.clock():
+                self.reconcile_source_issues(repo, remote, errors)
         # Checks run after observing, so a long suite never delays an observation in this pass.
         for path, head, checkout, checks in jobs:
             try:
@@ -125,6 +130,45 @@ class Reconciler:
         except (APIError, ReconcilerError) as error:
             errors.append(f"flags: {error}")
         return {"observed": observed, "checked": len(jobs), "errors": errors}
+
+    def reconcile_source_issues(self, repo, remote, errors):
+        repository = github_repository(remote)
+        if repository is None:
+            return
+        route = f"/v1/repositories/{quote_segment(repo)}/issue-closures"
+        after = ""
+        try:
+            for _ in range(100):
+                self.heartbeat()
+                page = self.api.call(route + (f"?after={quote_segment(after)}" if after else ""))
+                for row in page["items"]:
+                    self.heartbeat()
+                    execution = (f"/v1/items/{quote_segment(row['item_id'])}"
+                                 f"/executions/{quote_segment(row['execution_id'])}/issue-closure")
+                    claim = {"claim_id": uuid4().hex}
+                    try:
+                        job = self.api.call(execution, claim)
+                        if not job["claimed"]:
+                            continue
+                        github = self.github_client(*repository.split("/"), token=self.github_token)
+                        outcome, reason = close_delivered_issue(github, job)
+                        self.api.call(execution, {**claim, "outcome": outcome, "reason": _clip(reason)[:400]})
+                    except GitHubError as error:
+                        errors.append(f"{row['item_id']}: source issue closure: {error}")
+                        if error.retry_after_seconds is not None:
+                            self.backoff[repo] = self.clock() + max(error.retry_after_seconds, BACKOFF_SECONDS)
+                            return
+                    except (APIError, ReconcilerError, ValueError) as error:
+                        errors.append(f"{row['item_id']}: source issue closure: {error}")
+                cursor = page["next_cursor"]
+                if cursor is None:
+                    return
+                if cursor <= after:
+                    raise ReconcilerError("Source issue closure pagination did not advance")
+                after = cursor
+            raise ReconcilerError("Source issue closure exceeded the 100-page reconciliation bound")
+        except (APIError, ReconcilerError) as error:
+            errors.append(f"{repo}: source issue closures: {error}")
 
     def heartbeat(self, force=False):
         now = self.clock()

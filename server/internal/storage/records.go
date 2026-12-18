@@ -135,6 +135,11 @@ type ActiveWorkProjection struct {
 	ActionReason                                    *string
 }
 
+type IssueClosureCandidate struct {
+	ItemID      string `json:"item_id"`
+	ExecutionID string `json:"execution_id"`
+}
+
 type ObservationProjection struct {
 	ItemID, ExecutionID, StateJSON, ClosedAt, ObservedAt, LastObservedAt string
 	ObservationJSON                                                      string

@@ -31,8 +31,8 @@ func (tx *Tx) RecordHistory(id string, version int64, attemptID *string, event, 
 	return err
 }
 
-// Review evidence advances the audit version, not the stage, attempt or scheduling state.
-func (tx *Tx) AppendReviewEvent(row storage.Execution, event, details, now string) error {
+// Audit events advance the version, not the stage, attempt or scheduling state.
+func (tx *Tx) AppendAuditEvent(row storage.Execution, event, details, now string) error {
 	result, err := tx.conn.ExecContext(tx.ctx, "UPDATE executions SET version=version+1,updated_at=? WHERE id=? AND version=?",
 		now, row.ID, row.Version)
 	if err != nil {
@@ -41,7 +41,7 @@ func (tx *Tx) AppendReviewEvent(row storage.Execution, event, details, now strin
 	if n, err := result.RowsAffected(); err != nil {
 		return err
 	} else if n != 1 {
-		return errors.New("Review event lost its execution version fence")
+		return errors.New("Audit event lost its execution version fence")
 	}
 	return tx.RecordHistory(row.ID, row.Version+1, nil, event, details, string(row.State), now)
 }

@@ -39,6 +39,13 @@ python -m phalanx ingest-issue example 42 --target ready_for_check_in
 
 Set `PHALANX_GITHUB_TOKEN` locally with read access to the issue and its comments; it stays local and only the issue snapshot is submitted. Issue text is task context, not authority to change credentials, checkout trust, runner policy or permissions.
 
+Manual imports and the issue scout store the canonical `source_issue` repository and number
+separately from the issue URL in the context. For a ready `checked_in` PR that fully resolves
+the issue, the writer adds `Fixes owner/repo#42` and the full-delivery marker described in the
+[writer prompt](../phalanx/prompts/worker.md#stage-results). For partial work, use `Part of #42`.
+The [reconciler](direct-path.md#run-the-github-reconciler) checks the issue after the merge.
+Historical issue links alone do not authorize closure.
+
 Repeating an unchanged import returns the original item. An edited issue or changed target returns HTTP 409: inspect the existing item, or intentionally create a new import with `--key NEW-KEY`. Imports over the goal length limit fail without creating work; file a scoped summary with `intake` instead.
 
 ## Answer a waiting item

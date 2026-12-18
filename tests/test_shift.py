@@ -101,7 +101,7 @@ class ShiftPromptTest(unittest.TestCase):
                         "$item_id", "$worktree", "$repository", "$execution_id", "$target",
                         "$base", "$publication_mode", "$branch", "$nonce", "$writer_authority",
                         "$goal", "$criteria", "$context", "$work", "$checks_environment",
-                        "$publication", "$pr_footer_url",
+                        "$publication", "$pr_footer_url", "$source_issue",
                     }
                     self.assertEqual(set(re.findall(self.PLACEHOLDER, rendered)) - deferred, set())
                 else:
@@ -220,6 +220,20 @@ class ShiftPromptTest(unittest.TestCase):
                 self.assertIn("act on flags under Merge decision", delivery)
                 self.assertNotIn("enable GitHub auto-merge with any method", prompt)
                 self.assertNotIn("enable GitHub auto-merge only for `checked_in`", delivery)
+
+    def test_issue_kickoff_distinguishes_closing_and_partial_pr_bodies(self):
+        item = {"id": "item", "repository_id": "repo", "goal": "Deliver",
+                "source_issue": {"repository": "example/project", "number": 42},
+                "context_links": ["https://github.com/example/project/issues/8"],
+                "execution": {"id": "execution", "state": {
+                    "target": "checked_in", "publication_mode": "ready"}}}
+        prompt = shift.kickoff(item, "worktree", "nonce", "phx work", "main")
+        self.assertIn("Source issue: `example/project#42`", prompt)
+        self.assertIn("fully resolves the structured source issue", prompt)
+        self.assertIn("`Fixes <owner>/<repo>#<number>`", prompt)
+        self.assertIn("`<!-- phalanx:full-delivery <owner>/<repo>#<number> -->`", prompt)
+        self.assertIn("`Part of #<number>`", prompt)
+        self.assertIn("Never infer source identity", prompt)
 
     def test_kickoff_lets_writers_start_their_own_independent_reviewer(self):
         item = {"id": "item", "repository_id": "repo", "goal": "Deliver",

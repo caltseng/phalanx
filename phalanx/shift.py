@@ -338,6 +338,8 @@ def kickoff(item, worktree, nonce, work_command, base, checks_environment=None, 
         base=base, branch=item_branch(item["id"]), publication=publication, publication_mode=mode,
         pr_footer_url=pr_footer_url,
         report_probe=report_probe,
+        source_issue=(f"- Source issue: `{item['source_issue']['repository']}#{item['source_issue']['number']}`\n"
+                      if item.get("source_issue") else ""),
         checks_environment=(f"`{checks_environment}`" if checks_environment is not None
                             else "Not configured. Do not guess an interpreter or command prefix."),
         criteria="\n".join(f"- {entry}" for entry in criteria) or "- None beyond the goal",

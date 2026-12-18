@@ -20,7 +20,7 @@ func requireIndependentReview(tx storage.Tx, row storage.Execution, stamp string
 	if err != nil {
 		return err
 	}
-	return tx.AppendReviewEvent(row, "independent_review_required", encoded, stamp)
+	return tx.AppendAuditEvent(row, "independent_review_required", encoded, stamp)
 }
 
 func reviewContext(tx storage.Tx, writerID string, request contract.ReviewHead) (storage.WriterRecord, storage.Execution, State, error) {
@@ -93,7 +93,7 @@ func (a *App) WriterReview(ctx context.Context, writerID string, request contrac
 			return err
 		}
 		now := timestamp(a.Clock())
-		if err := tx.AppendReviewEvent(row, "independent_review", details, now); err != nil {
+		if err := tx.AppendAuditEvent(row, "independent_review", details, now); err != nil {
 			return err
 		}
 		result = map[string]any{"recorded": true, "version": row.Version + 1, "review": request, "recorded_at": now}

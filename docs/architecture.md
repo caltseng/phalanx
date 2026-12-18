@@ -18,7 +18,7 @@ the [installation](install.md), [work item](work-items.md) and
 ```mermaid
 flowchart LR
     accTitle: Direct-session component ownership
-    accDescr: Owners, Scribe, Captains, scoped writers and the reconciler call the API. Only the API owns queue state. Writers publish to GitHub and the reconciler reads provider facts.
+    accDescr: Only the API owns queue state. Writers publish PRs; the reconciler reads provider facts and handles source issues after verified check-in.
     Owner["Owner CLI / explicit issue import"] -->|Owner bearer: intake, replies, steering| API
     Receiving["Native session receiving direct owner work"] -->|Owner-authenticated intake, even without local pickup| API
     Receiving -->|Optional local pickup using the verified native binding and existing receipt| Captain
@@ -32,15 +32,17 @@ flowchart LR
     Writer -->|Work in isolated item worktree| Git["Local Git and GitHub credentials"]
     Git -->|Push and publish; authorized auto-merge only| GH["GitHub PR, checks, reviews and merge"]
     Reconciler["Independent reconcile process"] -->|Read PR, checks, feedback and merge facts| GH
+    Reconciler -->|Comment and close fully delivered source issues| GH
     Reconciler -->|Read mapped checkout; serial trusted checks| Scratch["Private reconciler scratch worktree"]
-    Reconciler -->|Runner bearer: observations, local-check facts, heartbeat| API
+    Reconciler -->|Runner bearer: observations, local-check facts, issue closure claims and outcomes, heartbeat| API
     API["HTTP API: server-owned transitions"] --> DB[("Server store: SQLite (local default) or PostgreSQL (Cloud SQL in production)")]
 ```
 
 The arrows name the initiating caller, not an API push channel. Scribe polls the API;
 Native sessions verify their own runtime bindings; the API does not attest those
 identities. Captains inspect native sessions themselves; writers submit their own results. The
-reconciler does not launch sessions, write GitHub or merge PRs.
+reconciler does not launch sessions or merge PRs. Its only GitHub writes are
+[source-issue closures](direct-path.md#run-the-github-reconciler) after a verified full delivery.
 
 | Boundary | Authoritative state / responsibility | Implementation |
 | --- | --- | --- |
@@ -52,7 +54,7 @@ reconciler does not launch sessions, write GitHub or merge PRs.
 | Scribe browser | Board rendering, Markdown, authenticated fetches and forms; session targets are resolved by the server | [static assets](../server/assets), [session targets](../phalanx/session_links.py) |
 | Writer runtime | Implement, run repository checks, self-review, commit, publish, and fix its primary PR through delivery | [native writer binding](../server/internal/application/writers.go), [work CLI](../phalanx/work_cli.py), [worker prompt](../phalanx/prompts/worker.md) |
 | Execution host | Mapped checkouts, isolated item worktrees, Git credentials, prepared checks environments, scoped credential files and artifacts | [workspaces](../phalanx/workspaces.py), [configuration](configuration.md) |
-| Reconciler | Read provider facts independently, post timestamped observations, run trusted local checks serially, keep [flaky-test](flaky-tests.md) suspicion flags and notify on owner-needed flags | [reconciler](../phalanx/reconciler.py), [flaky](../phalanx/flaky.py), [validation policy](validation-policy.md) |
+| Reconciler | Post independent provider observations, reconcile source issues after check-in, run trusted local checks serially, keep [flaky-test](flaky-tests.md) suspicion flags and notify on owner-needed flags | [reconciler](../phalanx/reconciler.py), [issue closure client](../phalanx/issue_closure.py), [server claims and outcomes](../server/internal/application/issue_closure.go), [validation policy](validation-policy.md) |
 | Observed usage | Optional allowlisted native writer measurements, separate from lifecycle state | [contract](usage.md), [native projection](../server/internal/application/usage.go) |
 | Provider quota | Captain-reported quota from verified provider sources per runtime/account, with an optional owner threshold that applies scoped pauses | [contract](work-items.md#provider-quota-monitoring), [collectors](../phalanx/quota.py), [native projection](../server/internal/application/quota.go) |
 | Periodic issue scouting | Owner settings, cursor and fenced page claims on the server; the local credential verifies the configured identity; ordinary intake owns admitted work | [native server](../server/internal/application/scout.go), [wake client](../phalanx/issue_scout_client.py), [activation](direct-path.md#periodic-github-issue-scouting) |

@@ -122,7 +122,7 @@ func TestSharedQueriesPreserveStorageContract(t *testing.T) {
 				}
 				pr := "https://github.com/example/repo/pull/1"
 				verdict := `{"pr_url":"https://github.com/example/repo/pull/1","head":"reviewed-head","verdict":"APPROVE","reviewer_type":"agent","reviewer_id":"reviewer","source":"run 1","scope":"diff"}`
-				if err := tx.AppendReviewEvent(row, "independent_review", verdict, testdb.QueryTime); err != nil {
+				if err := tx.AppendAuditEvent(row, "independent_review", verdict, testdb.QueryTime); err != nil {
 					return err
 				}
 				if required, err := tx.IndependentReviewRequired(row.ID); err != nil || !required {
@@ -144,6 +144,36 @@ func TestSharedQueriesPreserveStorageContract(t *testing.T) {
 				}
 				if known, err := tx.WriterIdentityExists(row.ID, "writer"); err != nil || !known {
 					t.Fatal("writer identity was not found", known, err)
+				}
+				request := `{"goal":"Close issue","source_issue":{"repository":"example/repo","number":42}}`
+				if err := tx.InsertItem(storage.Item{ID: "issue-item", RepositoryID: "repo", Request: request, CreatedAt: testdb.QueryTime}); err != nil {
+					return err
+				}
+				if err := tx.InsertExecution("issue-execution", "issue-item", testdb.ClosedQueryState, "{}", testdb.QueryTime, "repo", 0, 0, nil); err != nil {
+					return err
+				}
+				candidates, err := tx.IssueClosureCandidates("repo", "", "", 2)
+				if err != nil || len(candidates) != 1 || candidates[0].ExecutionID != "issue-execution" {
+					t.Fatal("eligible source issue delivery not found", candidates, err)
+				}
+				row, err = tx.Execution("issue-item", "issue-execution")
+				if err != nil {
+					return err
+				}
+				if err := tx.AppendAuditEvent(row, "issue_closure_claimed", `{"claim_id":"writer"}`, testdb.QueryTime); err != nil {
+					return err
+				}
+				candidates, err = tx.IssueClosureCandidates("repo", "", "2026-12-01T23:59:59.000000+00:00", 2)
+				if err != nil || len(candidates) != 0 {
+					t.Fatal("active closure claim was offered again", candidates, err)
+				}
+				candidates, err = tx.IssueClosureCandidates("repo", "", testdb.QueryTime, 2)
+				if err != nil || len(candidates) != 1 {
+					t.Fatal("expired closure claim was not offered again", candidates, err)
+				}
+				event, _, stamp, err := tx.LatestIssueClosure(row.ID)
+				if err != nil || event != "issue_closure_claimed" || stamp != testdb.QueryTime {
+					t.Fatal("closure claim was not persisted", event, stamp, err)
 				}
 				return nil
 			}); err != nil {

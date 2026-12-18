@@ -10,11 +10,12 @@ from threading import Event
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from phalanx.api_client import APIClient, APIError
 from phalanx.local_checks import run_check
-from phalanx.github import DEPLOYMENT_WINDOW, CommitChecks, GitHubError
+from phalanx.github import DEPLOYMENT_WINDOW, CommitChecks, GitHubClient, GitHubError, HTTPResponse
 from phalanx.github_checks import CheckCollection
 from phalanx.reconciler import Reconciler, ReconcilerError
 from phalanx.validation import GateResult, GateState
@@ -218,6 +219,8 @@ class FakeAPI:
             if "outcome=ready_for_check_in" in path:
                 rows = [row for row in rows if row.get("outcome") == "ready_for_check_in"]
             return {"items": list(rows), "next_cursor": None}
+        if path.endswith("/issue-closures"):
+            return {"items": [], "next_cursor": None}
         if path.endswith("/heartbeat"):
             self.heartbeats.append(body)
             return {}
@@ -243,6 +246,93 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
         super().setUp()
         self.root = Path(self.enterContext(TemporaryDirectory()))
 
+    def test_verified_check_in_reconciles_only_full_unreopened_source_issues(self):
+        api = APIClient(self.url, RUNNER)
+        self.assertEqual(self.request("/v1/repositories", OWNER, {
+            "id": "repo", "remote": "https://github.com/example/repo"})[0], 200)
+        queue = "/v1/repositories/repo/issue-closures"
+        config = {"reconciler_id": "local", "repositories": {"repo": {"base_branch": "main"}}}
+        issue = {"number": 42, "html_url": "https://github.com/example/repo/issues/42"}
+        merge_time = (datetime.now(UTC) - timedelta(minutes=5)).isoformat(timespec="seconds")
+        cases = (
+            ("bot merge", "Fixes example/repo#42", "open", False, False, "closed", ["POST", "PATCH"]),
+            ("no keyword", "<!-- phalanx:full-delivery example/repo#42 -->", "open", False, False,
+             "closed", ["POST", "PATCH"]),
+            ("comment already written", "Fixes #42", "open", False, True, "closed", ["PATCH"]),
+            ("partial", "Fixes #42\nPart of #42", "open", False, False, "skipped", []),
+            ("quoted", "```\nFixes #42\n```", "open", False, False, "skipped", []),
+            ("already closed", "Fixes #42", "closed", False, False, "already_closed", []),
+            ("reopened", "Fixes #42", "open", True, False, "skipped", []),
+            ("reopened during reconciliation", "Fixes #42", "open", False, False, "skipped", ["POST"]),
+        )
+        for index, (name, body, state, reopened, commented, outcome, methods) in enumerate(cases):
+            with self.subTest(name=name):
+                pr_url = f"https://github.com/example/repo/pull/{7 + index}"
+                status, item = self.request("/v1/items", OWNER, {
+                    "repository_id": "repo", "goal": name, "target_branch": "main",
+                    "source_issue": {"repository": "example/repo", "number": 42}})
+                self.assertEqual(status, 201, item)
+                path = f"/v1/items/{item['id']}/executions/{item['execution']['id']}"
+                self.assertEqual(self.request(path + "/issue-closure", RUNNER,
+                                              {"claim_id": uuid4().hex})[0], 409)
+                writer_token = str(index) * 32
+                claimed = claim_stage(self, item["id"], writer_token, session_ref=f"closure-{index}")
+                version, attempt = claimed["execution"]["version"], claimed["attempt_id"]
+                for stage, evidence in (("development", {"candidate": HEAD}),
+                                        ("self_review", {"reviewed_candidate": HEAD}),
+                                        ("publication", {"pr_url": pr_url})):
+                    code, binding = self.request(path + "/result", writer_token, {
+                        "expected_version": version, "attempt_id": attempt, "stage": stage,
+                        "outcome": "succeeded", **evidence})
+                    self.assertEqual(code, 200, binding)
+                    version, attempt = binding["version"], binding["writer"]["attempt_id"]
+                primary = replace(pull_request(HEAD, item_branch(item["id"]), state="closed"),
+                                  number=7 + index, url=pr_url, merged=True, merge_commit_sha=OTHER,
+                                  merged_at=merge_time, body=body)
+                source = {**issue, "state": state}
+                mutations = []
+                comment = f"Delivered by {pr_url} (verified Phalanx check-in)."
+                comments = [{"id": 1, "user": {"login": "bot"}, "body": comment,
+                             "html_url": issue["html_url"] + "#issuecomment-1"}] if commented else []
+                events = [{"event": "reopened", "created_at": merge_time}] if reopened else []
+
+                def transport(request, timeout):
+                    route = urlsplit(request.full_url).path
+                    self.assertIn("/repos/example/repo/issues/42", route)
+                    if request.method != "GET":
+                        self.assertEqual(api.call(f"/v1/items/{item['id']}")["execution"]["state"]["status"],
+                                         "completed")
+                        mutations.append(request.method)
+                        data = json.loads(request.data)
+                        if request.method == "POST":
+                            self.assertEqual(data["body"], comment)
+                            if name == "reopened during reconciliation":
+                                events.append({"event": "reopened", "created_at": datetime.now(UTC).isoformat()})
+                            return HTTPResponse(201, {}, request.data)
+                        self.assertEqual(data, {"state": "closed", "state_reason": "completed"})
+                        source["state"] = "closed"
+                    result = events if route.endswith("/events") else comments if route.endswith("/comments") else source
+                    return HTTPResponse(200, {}, json.dumps(result).encode())
+
+                github = GitHubClient("example", "repo", token="token", transport=transport)
+                reconciler = Reconciler(config, self.root / "state", api, github_token="token",
+                                        github_client=lambda *args, **kwargs: github)
+                reads = FakeGitHub([primary], parents=(BASE, HEAD))
+                with patch.multiple(github, get_pull_request=reads.get_pull_request,
+                                    list_matching_pull_requests=reads.list_matching_pull_requests,
+                                    get_commit_parents=reads.get_commit_parents):
+                    self.assertEqual(reconciler.run_pass(), {"observed": 1, "checked": 0, "errors": []})
+                    self.assertEqual(reconciler.run_pass(), {"observed": 0, "checked": 0, "errors": []})
+                self.assertEqual(mutations, methods)
+                self.assertEqual(api.call(queue)["items"], [])
+                details, = [entry["details"] for entry in api.call(path + "/timeline")
+                            if entry["event"] == "issue_closure"]
+                self.assertEqual((details["outcome"], details["pr_url"]), (outcome, pr_url))
+                self.assertTrue(details["reason"])
+                self.assertEqual(api.call(path + "/issue-closure", {
+                    "claim_id": details["claim_id"], "outcome": outcome, "reason": details["reason"],
+                }), {"recorded": False})
+
     def test_pass_uses_execution_pages_for_report_target_branch_and_draft_mode(self):
         api = APIClient(self.url, RUNNER)
         self.assertEqual(self.request("/v1/repositories", OWNER, {
@@ -252,7 +342,8 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
             "target_branch": "release", "publication_mode": "draft"})
         self.assertEqual(status, 201, item)
         self.assertEqual(self.request("/v1/items", OWNER, {
-            "repository_id": "repo", "goal": "Report", "target": "report"})[0], 201)
+            "repository_id": "repo", "goal": "Report", "target": "report",
+            "source_issue": {"repository": "example/repo", "number": 42}})[0], 201)
         github = FakeGitHub([replace(pull_request(HEAD, item_branch(item["id"]), draft=True),
                                     base_ref="release")],
                             feedback_error=GitHubError("graphql", "must not read draft feedback"))
@@ -278,7 +369,8 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
         for merged_head in (HEAD, OTHER):
             with self.subTest(merged_head=merged_head):
                 status, item = self.request("/v1/items", OWNER, {
-                    "repository_id": "repo", "goal": "Ship it", "target": "ready_for_check_in"})
+                    "repository_id": "repo", "goal": "Ship it", "target": "ready_for_check_in",
+                    "source_issue": {"repository": "example/repo", "number": 42}})
                 self.assertEqual(status, 201, item)
                 primary = "https://github.com/example/repo/pull/7"
                 revision = {"head": HEAD, "base": BASE}
@@ -310,6 +402,7 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
                 self.assertEqual(row["delivery"]["merge_commit"], BASE)
                 output = api.call(f"/v1/items/{item['id']}")["execution"]["state"]["final_output"]
                 self.assertEqual(output["revision"]["head"], merged_head)
+                self.assertEqual(api.call("/v1/repositories/repo/issue-closures")["items"], [])
 
     def test_registered_primary_nondefault_head_replaces_historical_observation(self):
         api = APIClient(self.url, RUNNER)

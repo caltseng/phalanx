@@ -41,6 +41,8 @@ class FakeAPI:
             return [{"id": "repo", "remote": "https://github.com/example/repo"}]
         if route.startswith("/v1/operator/executions?"):
             return {"items": self.executions if "kind=open" in route else [], "next_cursor": None}
+        if route.endswith("/issue-closures"):
+            return {"items": [], "next_cursor": None}
         if route.endswith("/heartbeat"):
             return {}
         if route.endswith("/github-observation"):

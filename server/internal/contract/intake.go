@@ -28,6 +28,7 @@ var (
 	pullURL     = compileTextPattern(PullURLPattern)
 	scoutLogin  = compileTextPattern(ScoutLoginPattern)
 	scoutAuthor = compileTextPattern(ScoutAuthorPattern)
+	githubName  = compileTextPattern(`(?i)^[a-z0-9_.-]+/[a-z0-9_.-]+$`)
 	usageAmount = compileTextPattern(UsageAmountPattern)
 	nonspace    = compileTextPattern(`\S`)
 	singleLine  = compileTextPattern(`^[^\r\n]+$`)
@@ -36,6 +37,11 @@ var (
 type Prerequisite struct {
 	UpstreamID string `json:"upstream_id"`
 	Milestone  string `json:"milestone"`
+}
+
+type SourceIssue struct {
+	Repository string `json:"repository"`
+	Number     int64  `json:"number"`
 }
 
 type Intake struct {
@@ -49,6 +55,7 @@ type Intake struct {
 	Label              *string        `json:"label"`
 	Dependencies       []Prerequisite `json:"dependencies"`
 	PublicationMode    string         `json:"publication_mode"`
+	SourceIssue        *SourceIssue   `json:"source_issue,omitempty"`
 	// Actor is the authenticated principal set by the HTTP layer, never the request body.
 	Actor string `json:"-"`
 }
@@ -237,7 +244,30 @@ func ValidateIntake(value any, keys []string) (Intake, []Issue) {
 	if x, ok := body["publication_mode"]; ok {
 		result.PublicationMode = v.choice(x, location(prefix, "publication_mode"), []string{"ready", "draft"})
 	}
-	v.extras(keys, []string{"repository_id", "goal", "target", "context_links", "acceptance_criteria", "target_branch", "priority", "label", "dependencies", "publication_mode"}, prefix)
+	if x, ok := body["source_issue"]; ok {
+		at := location(prefix, "source_issue")
+		if issue, valid := object(x); valid {
+			result.SourceIssue = &SourceIssue{}
+			if repo, ok := v.required(issue, "repository", at); ok {
+				result.SourceIssue.Repository = strings.ToLower(v.text(repo, location(at, "repository"), false, 1, 150, githubName))
+			}
+			if number, ok := v.required(issue, "number", at); ok {
+				where := location(at, "number")
+				n := v.positive(number, where)
+				if n != "" {
+					value, err := n.Int64()
+					if err != nil {
+						v.issue("Issue number is out of range", where)
+					}
+					result.SourceIssue.Number = value
+				}
+			}
+			v.extras(ObjectKeys(issue), []string{"repository", "number"}, at)
+		} else {
+			v.issue("Input should be a valid object", at)
+		}
+	}
+	v.extras(keys, []string{"repository_id", "goal", "target", "context_links", "acceptance_criteria", "target_branch", "priority", "label", "dependencies", "publication_mode", "source_issue"}, prefix)
 	if len(v.issues) == 0 && result.Target == "report" && result.PublicationMode == "draft" {
 		v.issue("Value error, Draft publication requires a PR target", prefix)
 	}
@@ -285,10 +315,14 @@ func (request Intake) Material() map[string]any {
 	if request.Label != nil {
 		label = *request.Label
 	}
-	return map[string]any{
+	result := map[string]any{
 		"repository_id": request.RepositoryID, "goal": request.Goal, "target": request.Target,
 		"context_links": request.ContextLinks, "acceptance_criteria": request.AcceptanceCriteria,
 		"target_branch": branch, "priority": request.Priority, "label": label,
 		"dependencies": request.Dependencies, "publication_mode": request.PublicationMode,
 	}
+	if request.SourceIssue != nil {
+		result["source_issue"] = request.SourceIssue
+	}
+	return result
 }

@@ -26,7 +26,8 @@ def ingest_issue(api, repository_id, number, target, *, key=None, publication_mo
         goal += f"\n\n## Comment by @{comment.author}\n{comment.url}\n\n{comment.body}"
     # The server owns intake limits: an oversized issue is rejected with HTTP 422 and creates no item.
     payload = {"repository_id": repository_id, "goal": goal, "target": target,
-               "context_links": [issue.url], "publication_mode": publication_mode}
+               "context_links": [issue.url], "publication_mode": publication_mode,
+               "source_issue": {"repository": repository, "number": issue.number}}
     # Keep issue edits from silently creating another item after an uncertain POST.
     key = key or github_issue_key(repository_id, repository, number)
     return api("/v1/items", key=key, body=payload)
