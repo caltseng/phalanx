@@ -276,12 +276,33 @@ func (a *App) result(tx storage.Tx, itemID, executionID, writerID string, reques
 	if outcome == ChangesRequired {
 		findings = request.ReviewNotes
 	}
-	return a.apply(tx, itemID, row, state, Result, details, DecisionOptions{
+	view, err := a.apply(tx, itemID, row, state, Result, details, DecisionOptions{
 		Outcome: outcome, Wait: wait, RetryAllowed: retryAt != nil,
 		Evidence: Evidence{Candidate: request.Candidate, ReviewedCandidate: request.ReviewedCandidate,
 			ReportDraft: draft, ReviewedReport: draft, ReportReviewNotes: request.ReportReviewNotes,
 			Findings: findings, PublishedPR: published},
 	}, request.AttemptID, retryAt)
+	if err != nil || outcome != ExternalWait || state.Stage == Delivery {
+		return view, err
+	}
+	return view, releaseHeldBuilding(tx, view, &writerID)
+}
+
+// releaseHeldBuilding frees Building from a held execution's writer; it keeps Total, and
+// claimNext reacquires Building when the cleared hold requeues the stage.
+func releaseHeldBuilding(tx storage.Tx, view storage.Execution, writerID *string) error {
+	next, err := readState(view.State)
+	if err != nil || !WorkHeld(next) {
+		return err
+	}
+	if writerID == nil {
+		writer, err := tx.OpenWriterRecord(view.ID)
+		if err != nil || writer == nil {
+			return err
+		}
+		writerID = &writer.ID
+	}
+	return tx.RelinquishBuilding(*writerID)
 }
 
 func (a *App) advanceWriter(tx storage.Tx, writerID string, previousAttempt *string, view storage.Execution) (any, error) {

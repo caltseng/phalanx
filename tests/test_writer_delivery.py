@@ -160,6 +160,7 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
         self.assertEqual(held["state"]["wait"], {"reason": "Owner: Hold for a fresh hosted miss",
                                                  "trigger": "A fresh hosted miss"})
         self.assertIsNone(held["writer"]["attempt_id"])
+        self.assertFalse(held["writer"]["building"])
         self.assertEqual(self.ok("/v1/writer/attempt", token, method="POST")["state"]["status"], "waiting_for_external")
         board = self.ok(f"/v1/operator/executions/{execution_id}/timeline", OWNER)["item"]
         self.assertEqual((board["wait_reason"], board["resume_trigger"]),

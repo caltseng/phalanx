@@ -37,7 +37,8 @@ recorded `wait.reason` (with the responsible role) and `wait.trigger`, for examp
 fresh hosted miss". The execution moves to `waiting_for_external` with the hold in
 `state.external_hold` and `state.wait`, so `wait_reason` and `resume_trigger` show on reads.
 Held work leaves pickup and the `launch_deficit`, and `active_overdue` skips it until it
-resumes. The writer keeps its slots, as in an input wait.
+resumes. The writer keeps its Total slot but releases Building; `work next` reacquires
+Building after the hold clears, and `work capacity building` is refused while held.
 
 - **Writer, queued or already held work (no open attempt):** `phx work wait --version
   <version> --actor "<role>" --reason "<hold>" --trigger "<event>"`.

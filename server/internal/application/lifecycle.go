@@ -402,8 +402,12 @@ func (a *App) WorkHold(ctx context.Context, itemID, executionID string, request 
 					return nil, err
 				}
 			}
-			return a.apply(tx, itemID, row, state, Hold, map[string]any{"captain_id": request.CaptainID, "wait": request.Wait},
+			view, err := a.apply(tx, itemID, row, state, Hold, map[string]any{"captain_id": request.CaptainID, "wait": request.Wait},
 				DecisionOptions{Wait: wait}, nil, nil)
+			if err != nil {
+				return nil, err
+			}
+			return view, releaseHeldBuilding(tx, view, nil)
 		})
 		return err
 	})
