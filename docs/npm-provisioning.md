@@ -33,12 +33,67 @@ directories. Refresh does not replace the legacy environment. A matching npm v1
 lockfile can still use an operator-prepared install, but automatic repair requires
 modern install metadata.
 
-Automatic refresh never runs newly downloaded install code as the Captain. If lifecycle
-hooks or a different Playwright browser set are needed, the Captain repairs the original
+Automatic refresh never runs dependency lifecycle scripts as the Captain. Root install hooks
+and unrecognized dependency install hooks cannot be refreshed automatically. The Windows x64
+recipes below are the exceptions to rejecting a lockfile that declares install scripts, not
+exceptions to `--ignore-scripts`. For a different Playwright browser set, provision the original
 environment with approved tooling. The Captain records the prepared Playwright
 browser descriptor outside `node_modules` so later dependency loss does not erase
-the compatibility baseline. For initial setup,
-use an empty `lock.sha256` to enable script-free refresh, or prepare the dependencies
+the compatibility baseline. Managed refresh requires the full default Windows browser set,
+including Chromium's separate headless shell and Playwright's Windows dependency helper.
+If only a subset is provisioned, use repository CI or keep the existing operator-prepared setup.
+For initial setup, use an empty `lock.sha256` to enable refresh, or prepare the dependencies
 and Playwright browsers with approved tooling and stamp the base lockfile hash.
+A managed sibling must have its `managed-checks.json` alongside the lock stamp. It records
+the Node ABI when required, candidate approval, and the Playwright descriptor and installed
+browser executables when present. Keep the metadata with its tree; older managed trees
+without it are refreshed on the next maintenance pass. Missing executables or changed
+browser revisions need approved provisioning, not a manually edited stamp.
 A failed refresh leaves one non-gating Captain flag, retries on later wakes, and clears
 the flag on recovery. Writers use repository CI when no prepared stamp matches.
+
+### Heartbeat on Windows x64
+
+1. Once the Captain runtime includes these recipes, keep the Heartbeat `checks_environment`
+   mapping and `prepared_environment` mode. Update its private `checks.ps1` to preserve the
+   host Node.js PATH selection and delegate to the [tracked wrapper](direct-path.md#prepared-checks-environments)
+   from the adopted runtime. Create an empty `lock.sha256` in that environment to opt in;
+   never copy a writer's installed dependencies or stamp a tree that has not been verified.
+2. The Captain can refresh the verified base on a maintenance pass. `esbuild@0.25.12` uses the
+   lockfile's `@esbuild/win32-x64@0.25.12` binary directly; the recipe checks both SHA-512 lock
+   integrity pins and requires the executable to be present after npm installs it. Darwin-only
+   optional `fsevents@2.3.3` must be absent on Windows. The shim rejects native trees built
+   for a different Node platform or ABI. The shim uses the same validated Node executable
+   for both the ABI probe and npm, including when npm has its own adjacent Node executable.
+3. If an approved candidate needs `better-sqlite3@12.9.1`, use Windows x64 Node ABI 115
+   (Node 20). In the private environment's `prebuilds` directory, stage the original
+   [upstream release asset](https://github.com/WiseLibs/better-sqlite3/releases/tag/v12.9.1):
+
+   ```powershell
+   gh release download v12.9.1 --repo WiseLibs/better-sqlite3 --pattern 'better-sqlite3-v12.9.1-node-v115-win32-x64.tar.gz' --dir '<environment>\prebuilds'
+   ```
+
+   The recipe checks the published archive SHA-256, reads only the known `.node` member,
+   verifies its checksum before publishing, and never invokes the package installer or a compiler.
+4. After the maintenance pass publishes the matching tree, run `npm run ci` through the
+   mapped Heartbeat shim from the prepared worktree. If the registry is unreachable, use CI
+   and restore HTTPS access or use an operator-approved package source before retrying.
+
+### A reviewed branch lockfile
+
+The Captain or operator reviews a pushed branch's root `package.json` and `package-lock.json`,
+including exact package versions, sources and integrity. To authorize provisioning, write
+`reviewed-candidate.json` in the *private checks environment*, not in the repository:
+
+```json
+{"branch": "phalanx/example", "head": "<full lowercase Git commit SHA>"}
+```
+
+Maintenance fetches the named branch from the registered origin and requires that exact head.
+It builds from the two tracked Git blobs in scratch, never from a writer checkout. The result
+uses the separate `<environment>.phalanx-npm-candidate` sibling and the wrapper selects it
+only when both the branch and exact head still match the approval and the worktree lock
+matches the published hash. The current base tree remains available.
+There is one candidate slot per environment; changing or removing the approval makes the old
+slot unavailable to the wrapper. Review and approve a new exact head when its dependencies
+change. Running local checks does not grant PR approval or waive CI.

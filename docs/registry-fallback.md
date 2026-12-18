@@ -94,3 +94,9 @@ Only collaborators who can dispatch workflows can run it, and the token is read-
 If the workflow is missing and cannot be added under the repository's rules, tell the
 Captain which dependency change is blocked; ask with `work question` only when no other
 route can produce the lockfile.
+
+This fallback produces a lockfile, not a local `node_modules`. For a branch with new pinned
+dependencies, the Captain can [provision its reviewed lockfile](npm-provisioning.md#a-reviewed-branch-lockfile)
+once a trusted registry is reachable. See [Heartbeat's prebuild setup](npm-provisioning.md#heartbeat-on-windows-x64)
+for native dependencies. Never run npm install or npm ci in a prepared writer worktree;
+use repository CI until the managed tree matches.

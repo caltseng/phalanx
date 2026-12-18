@@ -1,4 +1,4 @@
-"""Refresh the managed npm checks shim from a verified base tree, never a writer tree."""
+"""Refresh managed npm checks from verified origin commits, never local worktree files."""
 
 import hashlib
 import json
@@ -11,6 +11,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
+from . import prepared_native
 from .charter import ShiftError
 from .file_lock import try_file_lock
 from .git import run_git
@@ -23,12 +24,23 @@ LOCKFILE = "package-lock.json"
 STAMP = "lock.sha256"
 MANAGED_SUFFIX = ".phalanx-npm"
 MANAGED_OWNER = ".phalanx-npm-owner"
+REVIEWED_CANDIDATE = "reviewed-candidate.json"
+CHECKS_METADATA = "managed-checks.json"
 REFRESH_LOCK = ".phalanx-refresh.lock"
 BROWSER_BASELINE = ".phalanx-playwright-browsers.json"
 CURSOR = ".phalanx-checks-refresh.json"
 REFRESH_INSTALL_SECONDS = 180
 INSTALL_HOOKS = {"preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare"}
 SHIM = re.compile(r"""&\s+(?:"([^"]+)"|'([^']+)')""")
+WINDOWS_BROWSER_EXECUTABLES = {
+    "chromium": ("chrome-win64/chrome.exe", "chrome-win/chrome.exe"),
+    "chromium-headless-shell": ("chrome-headless-shell-win64/chrome-headless-shell.exe",
+                                "chrome-win/headless_shell.exe"),
+    "firefox": ("firefox/firefox.exe",),
+    "webkit": ("Playwright.exe",),
+    "ffmpeg": ("ffmpeg-win64.exe",),
+    "winldd": ("PrintDeps.exe",),
+}
 
 
 def _npm_command() -> list[str]:
@@ -78,14 +90,28 @@ def _lock_packages(lock):
     return packages
 
 
-def _require_script_free(manifest, packages):
+def _require_no_root_hooks(manifest):
     package = json.loads(manifest)
     if not isinstance(package, dict) or not isinstance(package.get("scripts", {}), dict):
         raise ShiftError("Automatic refresh requires a valid base package.json")
     if INSTALL_HOOKS.intersection(package.get("scripts", {})):
         raise ShiftError("The base manifest has npm install hooks; provision dependencies with approved tooling")
-    if any(entry.get("hasInstallScript") for entry in packages.values()):
-        raise ShiftError("The base lockfile requires lifecycle scripts; provision dependencies with approved tooling")
+
+
+def _node_runtime():
+    node = shutil.which("node")
+    if not node:
+        raise ShiftError("Node.js is required to select a reviewed npm prebuild")
+    try:
+        runtime = subprocess.check_output(
+            [node, "-p", "[process.platform,process.arch,process.versions.modules].join('-')"],
+            env=_installer_environment(), timeout=10, stderr=subprocess.DEVNULL,
+        ).decode("ascii").strip()
+    except (OSError, UnicodeError, subprocess.SubprocessError) as exc:
+        raise ShiftError("Cannot determine the Captain's Node.js platform and ABI") from exc
+    if not re.fullmatch(r"[a-z0-9]+-[a-z0-9]+-[0-9]+", runtime):
+        raise ShiftError("Invalid Node.js platform or ABI")
+    return runtime
 
 
 def _prepared_browsers(root):
@@ -112,15 +138,54 @@ def _require_prepared_browsers(root, staging):
     copies = [path for path in (staging / "node_modules").rglob("playwright-core")
               if path.parent.name == "node_modules" and path.is_dir()]
     if not copies:
-        return
+        return None
+    cache = root / "ms-playwright"
     try:
         prepared = _prepared_browsers(root)
-        matched = ((root / "ms-playwright").is_dir()
+        matched = (prepared is not None and cache.is_dir()
                    and all((path / "browsers.json").read_bytes() == prepared for path in copies))
     except FileNotFoundError:
         matched = False
     if not matched:
         raise ShiftError("Playwright browsers changed or are missing; provision them with approved tooling")
+    descriptor = json.loads(prepared)
+    if not isinstance(descriptor, dict) or not isinstance(descriptor.get("browsers"), list):
+        raise ShiftError("Invalid Playwright browser descriptor; provision it with approved tooling")
+    installed = []
+    browser_available = False
+    for browser in descriptor["browsers"]:
+        if (not isinstance(browser, dict) or not isinstance(browser.get("name"), str)
+                or not isinstance(browser.get("installByDefault"), bool)):
+            raise ShiftError("Invalid Playwright browser entry")
+        name = browser["name"]
+        # Playwright's registry installs this helper by default on Windows, independently of the descriptor flag.
+        required = browser["installByDefault"] or name == "winldd"
+        if name not in WINDOWS_BROWSER_EXECUTABLES:
+            if required:
+                raise ShiftError(f"Unrecognized default Playwright browser {name!r}; use CI")
+            continue
+        overrides = browser.get("revisionOverrides", {})
+        if not isinstance(overrides, dict):
+            raise ShiftError("Invalid Playwright browser revision overrides")
+        revision = overrides.get("win64", browser.get("revision"))
+        if not isinstance(revision, str) or not re.fullmatch(r"[0-9]+", revision):
+            raise ShiftError("Invalid Playwright browser revision")
+        directory = f"{name.replace('-', '_')}-{revision}"
+        if not required and not (cache / directory).exists():
+            continue
+        for exe in WINDOWS_BROWSER_EXECUTABLES[name]:
+            relative = f"{directory}/{exe}"
+            path = prepared_native.unlinked(cache, relative)
+            if path.is_file() and path.stat().st_size:
+                installed.append(relative)
+                browser_available |= name not in {"ffmpeg", "winldd"}
+                break
+        else:
+            raise ShiftError(f"Playwright browser executable is missing for {directory}; "
+                             "provision it with approved tooling")
+    if not browser_available and descriptor["browsers"]:
+        raise ShiftError("Playwright browser cache has no matching executables; provision it with approved tooling")
+    return {"descriptor_sha256": hashlib.sha256(prepared).hexdigest(), "installed": sorted(installed)}
 
 
 def _complete_modules(directory, packages):
@@ -166,9 +231,12 @@ def _environment_root(mapping):
     return None
 
 
-def _base_inputs(manager, branch):
+def _base_inputs(manager, branch, *, reviewed_head=None):
     try:
+        manager.verify_origin_transport()
         head = manager.resolve_origin_base(branch, fetch=True)
+        if reviewed_head is not None and head != reviewed_head:
+            raise ShiftError("The origin candidate branch no longer matches its reviewed head")
         entries = git(manager.checkout, "--no-replace-objects", "ls-tree", head, "--", MANIFEST, LOCKFILE)
         files = {path: metadata.split() for metadata, path in
                  (line.split("\t", 1) for line in entries.splitlines())}
@@ -180,7 +248,22 @@ def _base_inputs(manager, branch):
         return tuple(run_git(manager.checkout, "--no-replace-objects", "cat-file", "blob", files[name][2],
                              error=WorkspaceError).stdout for name in (MANIFEST, LOCKFILE))
     except WorkspaceError as exc:
-        raise ShiftError("Cannot fetch or read the registered base branch; check origin access and the base mapping") from exc
+        raise ShiftError("Cannot verify, fetch or read the registered origin branch; "
+                         "check origin access and the branch mapping") from exc
+
+
+def _reviewed_commit(root):
+    approval = root / REVIEWED_CANDIDATE
+    if not os.path.lexists(approval):
+        return None
+    if approval.is_symlink() or not approval.is_file():
+        raise ShiftError(f"{REVIEWED_CANDIDATE} must be a regular file")
+    review = json.loads(approval.read_text(encoding="utf-8-sig"))
+    if (not isinstance(review, dict) or not isinstance(review.get("branch"), str)
+            or not review["branch"] or not isinstance(review.get("head"), str)
+            or not re.fullmatch(r"(?:[a-f0-9]{40}|[a-f0-9]{64})", review["head"])):
+        raise ShiftError(f"{REVIEWED_CANDIDATE} requires an origin branch and full reviewed commit SHA")
+    return {key: review[key] for key in ("branch", "head")}
 
 
 def _check_managed_owner(root, target):
@@ -230,61 +313,115 @@ def _publish(root, target, staging, digest):
         raise ShiftError("Cannot publish prepared files; check environment permissions and running local checks") from exc
 
 
+def _refresh_tree(root, target, inputs, *, review=None):
+    manifest, lock = inputs
+    lock_text = lock.decode("utf-8-sig").replace("\r\n", "\n")
+    digest = hashlib.sha256(lock_text.encode()).hexdigest()
+    lock_data = json.loads(lock_text)
+    if not isinstance(lock_data, dict):
+        raise ShiftError("Automatic refresh requires a valid npm lockfile")
+    legacy = lock_data.get("lockfileVersion") == 1 and "packages" not in lock_data
+    if legacy:
+        dependencies = lock_data.get("dependencies", {})
+        if not isinstance(dependencies, dict) or not all(isinstance(entry, dict) for entry in dependencies.values()):
+            raise ShiftError("Invalid dependencies in the base npm v1 lockfile")
+        packages = {f"node_modules/{name}": entry for name, entry in dependencies.items()}
+    else:
+        packages = _lock_packages(lock_data)
+    _check_managed_owner(root, target)
+    runtime = None
+    plan = set()
+    needs_prebuild = any(entry.get("hasInstallScript") for entry in packages.values())
+    for directory in ((target,) if review else (target, root)):
+        stamp = directory / STAMP
+        try:
+            if stamp.is_symlink() or stamp.read_text(encoding="utf-8-sig").strip().lower() != digest:
+                continue
+            if not _complete_modules(directory, packages):
+                break
+            if directory == target:
+                metadata_file = prepared_native.unlinked(directory, CHECKS_METADATA)
+                metadata = json.loads(metadata_file.read_text(encoding="utf-8"))
+                if needs_prebuild:
+                    runtime = _node_runtime()
+                    plan = prepared_native.recipes(packages, runtime)
+                browsers = _require_prepared_browsers(root, directory)
+                if (not _matching_metadata(metadata, runtime, review, browsers)
+                        or not prepared_native.complete(directory, plan)):
+                    break
+            return
+        except FileNotFoundError:
+            # A matching managed stamp takes precedence over legacy even if its metadata is missing.
+            if stamp.is_file():
+                break
+    if legacy:
+        raise ShiftError("Automatic refresh requires an npm lockfile with package install metadata")
+    _require_no_root_hooks(manifest)
+    if needs_prebuild and runtime is None:
+        runtime = _node_runtime()
+        plan = prepared_native.recipes(packages, runtime)
+    binary = prepared_native.sqlite_prebuild(root) if "sqlite" in plan else None
+    with TemporaryDirectory(prefix="phalanx-refresh-", dir=root.parent) as temporary:
+        staging = Path(temporary) / "next"
+        staging.mkdir()
+        (staging / MANIFEST).write_bytes(manifest)
+        (staging / LOCKFILE).write_bytes(lock)
+        install_npm(staging, timeout=REFRESH_INSTALL_SECONDS)
+        (staging / "node_modules").mkdir(exist_ok=True)
+        if not _complete_modules(staging, packages):
+            raise ShiftError("npm completed but required packages or executables are missing")
+        if binary is not None:
+            destination = prepared_native.unlinked(
+                staging, f"node_modules/better-sqlite3/{prepared_native.SQLITE_MEMBER}")
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with destination.open("xb") as native:
+                native.write(binary)
+        if not prepared_native.complete(staging, plan):
+            raise ShiftError("npm completed but its reviewed native dependency set is incomplete")
+        browsers = _require_prepared_browsers(root, staging)
+        write_json(staging / CHECKS_METADATA, {"runtime": runtime, "review": review, "playwright": browsers})
+        _publish(root, target, staging, digest)
+
+
+def _matching_metadata(metadata, runtime, review, browsers):
+    if (not isinstance(metadata, dict) or set(metadata) != {"runtime", "review", "playwright"}
+            or metadata["runtime"] != runtime or metadata["review"] != review):
+        return False
+    recorded = metadata["playwright"]
+    if browsers is None:
+        return recorded is None
+    if not isinstance(recorded, dict) or recorded.get("descriptor_sha256") != browsers["descriptor_sha256"]:
+        return False
+    installed = recorded.get("installed")
+    if not isinstance(installed, list) or not all(isinstance(name, str) for name in installed):
+        return False
+    if not set(installed).issubset(browsers["installed"]):
+        raise ShiftError("Playwright browser cache lost installed executables; provision it with approved tooling")
+    return True
+
+
 def _refresh(root, remote, mapping, worktrees):
     checkout = Path(mapping["checkout"])
-    # Keep the managed tree out of Node's upward search path through legacy node_modules.
+    # Keep the managed trees out of Node's upward search path through legacy node_modules.
     target = root.with_name(root.name + MANAGED_SUFFIX)
+    candidate = target.with_name(target.name + "-candidate")
     if any(path.is_relative_to(Path(worktrees).resolve()) or path.is_relative_to(checkout.resolve())
-           or checkout.resolve().is_relative_to(path) for path in (root, target)):
+           or checkout.resolve().is_relative_to(path) for path in (root, target, candidate)):
         raise ShiftError("Place the prepared environment outside the checkout and item worktrees")
     manager = WorkspaceManager(checkout, remote, Path(worktrees))
     with try_file_lock(root / REFRESH_LOCK) as locked:
         if not locked:
             return False
-        inputs = _base_inputs(manager, mapping["base_branch"])
-        if inputs is None:
-            return True
-        manifest, lock = inputs
-        lock_text = lock.decode("utf-8-sig").replace("\r\n", "\n")
-        digest = hashlib.sha256(lock_text.encode()).hexdigest()
-        lock_data = json.loads(lock_text)
-        if not isinstance(lock_data, dict):
-            raise ShiftError("Automatic refresh requires a valid base npm lockfile")
-        legacy = lock_data.get("lockfileVersion") == 1 and "packages" not in lock_data
-        if legacy:
-            dependencies = lock_data.get("dependencies", {})
-            if not isinstance(dependencies, dict) or not all(isinstance(entry, dict) for entry in dependencies.values()):
-                raise ShiftError("Invalid dependencies in the base npm v1 lockfile")
-            packages = {f"node_modules/{name}": entry for name, entry in dependencies.items()}
-        else:
-            packages = _lock_packages(lock_data)
-        _check_managed_owner(root, target)
         if (root / "ms-playwright").is_dir():
             _prepared_browsers(root)
-        for directory in (target, root):
-            stamp = directory / STAMP
-            try:
-                if stamp.read_text(encoding="utf-8-sig").strip().lower() == digest:
-                    if _complete_modules(directory, packages):
-                        return True
-                    # The shim will prefer this matching stamp, even if a fallback is healthy.
-                    break
-            except FileNotFoundError:
-                continue
-        if legacy:
-            raise ShiftError("Automatic refresh requires an npm lockfile with package install metadata")
-        _require_script_free(manifest, packages)
-        with TemporaryDirectory(prefix="phalanx-refresh-", dir=root.parent) as temporary:
-            staging = Path(temporary) / "next"
-            staging.mkdir()
-            (staging / MANIFEST).write_bytes(manifest)
-            (staging / LOCKFILE).write_bytes(lock)
-            install_npm(staging, timeout=REFRESH_INSTALL_SECONDS)
-            (staging / "node_modules").mkdir(exist_ok=True)
-            if not _complete_modules(staging, packages):
-                raise ShiftError("npm completed but required packages or executables are missing")
-            _require_prepared_browsers(root, staging)
-            _publish(root, target, staging, digest)
+        inputs = _base_inputs(manager, mapping["base_branch"])
+        if inputs is not None:
+            _refresh_tree(root, target, inputs)
+        if review := _reviewed_commit(root):
+            inputs = _base_inputs(manager, review["branch"], reviewed_head=review["head"])
+            if inputs is None:
+                raise ShiftError("The reviewed origin candidate has no tracked package-lock.json")
+            _refresh_tree(root, candidate, inputs, review=review)
     return True
 
 
