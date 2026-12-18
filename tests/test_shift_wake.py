@@ -50,7 +50,11 @@ class PreparedChecksTest(unittest.TestCase):
             legacy, staged = root / "legacy", root / "staging"
             directories = [legacy / "node_modules", staged / "node_modules",
                            staged / "node_modules" / "example" / "node_modules"]
-            descriptor = '{"browsers":[{"name":"chromium","revision":"1234"}]}'
+            descriptor = json.dumps({"browsers": [
+                {"name": "chromium", "revision": "1234", "installByDefault": True},
+                {"name": "chromium-headless-shell", "revision": "1234", "installByDefault": True},
+                {"name": "chromium-tip-of-tree", "revision": "9999", "installByDefault": False},
+            ]})
             for directory in directories:
                 package = directory / "playwright-core"
                 package.mkdir(parents=True)
@@ -58,6 +62,12 @@ class PreparedChecksTest(unittest.TestCase):
             exe = legacy / "ms-playwright" / "chromium-1234" / "chrome-win64" / "chrome.exe"
             exe.parent.mkdir(parents=True)
             exe.write_bytes(b"prepared executable")
+            shell = (legacy / "ms-playwright" / "chromium_headless_shell-1234"
+                     / "chrome-headless-shell-win64" / "chrome-headless-shell.exe")
+            with self.assertRaisesRegex(shift.ShiftError, "missing for chromium_headless_shell-1234"):
+                prepared_checks._require_prepared_browsers(legacy, staged)
+            shell.parent.mkdir(parents=True)
+            shell.write_bytes(b"prepared executable")
             prepared_checks._require_prepared_browsers(legacy, staged)
             (legacy / "node_modules" / "playwright-core" / "browsers.json").unlink()
             prepared_checks._require_prepared_browsers(legacy, staged)

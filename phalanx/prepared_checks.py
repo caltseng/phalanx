@@ -154,30 +154,34 @@ def _require_prepared_browsers(root, staging):
     installed = []
     browser_available = False
     for browser in descriptor["browsers"]:
-        if not isinstance(browser, dict) or not isinstance(browser.get("name"), str):
+        if (not isinstance(browser, dict) or not isinstance(browser.get("name"), str)
+                or not isinstance(browser.get("installByDefault"), bool)):
             raise ShiftError("Invalid Playwright browser entry")
         name = browser["name"]
+        required = browser["installByDefault"]
         if name not in WINDOWS_BROWSER_EXECUTABLES:
+            if required:
+                raise ShiftError(f"Unrecognized default Playwright browser {name!r}; use CI")
             continue
         overrides = browser.get("revisionOverrides", {})
         if not isinstance(overrides, dict):
             raise ShiftError("Invalid Playwright browser revision overrides")
-        revisions = (browser.get("revision"), *overrides.values())
-        if not all(isinstance(revision, str) and re.fullmatch(r"[0-9]+", revision) for revision in revisions):
+        revision = overrides.get("win64", browser.get("revision"))
+        if not isinstance(revision, str) or not re.fullmatch(r"[0-9]+", revision):
             raise ShiftError("Invalid Playwright browser revision")
-        for revision in set(revisions):
-            directory = f"{name.replace('-', '_')}-{revision}"
-            if not (cache / directory).exists():
-                continue
-            for exe in WINDOWS_BROWSER_EXECUTABLES[name]:
-                relative = f"{directory}/{exe}"
-                path = prepared_native.unlinked(cache, relative)
-                if path.is_file() and path.stat().st_size:
-                    installed.append(relative)
-                    browser_available |= name not in {"ffmpeg", "winldd"}
-                    break
-            else:
-                raise ShiftError("Playwright browser executable is missing; provision it with approved tooling")
+        directory = f"{name.replace('-', '_')}-{revision}"
+        if not required and not (cache / directory).exists():
+            continue
+        for exe in WINDOWS_BROWSER_EXECUTABLES[name]:
+            relative = f"{directory}/{exe}"
+            path = prepared_native.unlinked(cache, relative)
+            if path.is_file() and path.stat().st_size:
+                installed.append(relative)
+                browser_available |= name not in {"ffmpeg", "winldd"}
+                break
+        else:
+            raise ShiftError(f"Playwright browser executable is missing for {directory}; "
+                             "provision it with approved tooling")
     if not browser_available and descriptor["browsers"]:
         raise ShiftError("Playwright browser cache has no matching executables; provision it with approved tooling")
     return {"descriptor_sha256": hashlib.sha256(prepared).hexdigest(), "installed": sorted(installed)}

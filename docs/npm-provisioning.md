@@ -39,7 +39,9 @@ recipes below are the exceptions to rejecting a lockfile that declares install s
 exceptions to `--ignore-scripts`. For a different Playwright browser set, provision the original
 environment with approved tooling. The Captain records the prepared Playwright
 browser descriptor outside `node_modules` so later dependency loss does not erase
-the compatibility baseline. For initial setup, use an empty `lock.sha256` to enable refresh,
+the compatibility baseline. Managed refresh requires the descriptor's full default Windows
+browser set, including Chromium's separate headless shell. If only a subset is provisioned,
+use repository CI or keep the existing operator-prepared setup. For initial setup, use an empty `lock.sha256` to enable refresh,
 or prepare the dependencies and Playwright browsers with approved tooling and stamp the base lockfile hash.
 A managed sibling must have its `managed-checks.json` alongside the lock stamp. It records
 the Node ABI when required, candidate approval, and the Playwright descriptor and installed
