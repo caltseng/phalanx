@@ -1,5 +1,5 @@
-from argparse import Namespace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 import json
 from pathlib import Path
 import sqlite3
@@ -7,8 +7,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from phalanx import shift, shift_cli
-from phalanx import usage_collection
+from phalanx import shift, shift_cli, usage_collection, work_cli
+from phalanx.__main__ import build_parser
 
 
 START = "2026-12-12T10:00:00.020000Z"
@@ -29,8 +29,10 @@ class NativeUsageTest(unittest.TestCase):
             "usage": {"sessions": [self.row]},
         }
         self.api = Mock(side_effect=[self.detail, {"accepted": True}])
-        self.args = Namespace(item="item", execution="execution", writer="writer", captain="captain",
-                              file=None, codex_app_server=True, copilot_app_session=None)
+        self.args = build_parser().parse_args([
+            "shift", "usage", "--item", "item", "--execution", "execution",
+            "--writer", "writer", "--captain", "captain", "--native",
+        ])
         self.codex_metadata = {"thread": {"id": SESSION, "createdAt": 1797069600, "updatedAt": 1797069898,
                                           "status": {"type": "notLoaded"}, "path": "local history"}}
         self.codex_history = {"data": [{"status": "completed", "completedAt": 1797069898, "items": []}]}
@@ -79,6 +81,53 @@ class NativeUsageTest(unittest.TestCase):
         snapshot = self.api.call_args.kwargs["body"]["snapshot"]
         self.assertEqual((snapshot["status"], snapshot["tokens"], snapshot["credits"]["amount"]),
                          ("observed", {}, "0"))
+
+    def test_registered_source_is_used_by_both_clis_without_runtime_flags(self):
+        runtime = "test-runtime"
+        self.row["runtime"] = runtime
+        read = Mock(side_effect=lambda session, started, window, ended, path: (
+            {"input": 7, "output": 3}, None, "fixture", "bounded usage", ended or CREATED
+        ))
+        source = usage_collection.UsageSource("test-provider", "local", "test-source",
+                                              partial(usage_collection._window_snapshot, read=read))
+        writer_api = Mock(side_effect=[{"writer": dict(self.row, ended_at=None)}, {"accepted": True}])
+        work = build_parser().parse_args(["work", "usage", "--native"])
+        with (patch.dict(usage_collection.SOURCES, {runtime: source}),
+              patch.object(work_cli, "credential", return_value=("https://example.test", "fixture")),
+              patch.object(work_cli, "guarded", return_value=writer_api),
+              patch.object(work_cli, "print_json")):
+            work_cli.run_work(work)
+            self.assertTrue(shift_cli._usage_command(self.api, self.args, {"runtime": runtime})["accepted"])
+        active = writer_api.call_args.kwargs["body"]
+        final = self.api.call_args.kwargs["body"]["snapshot"]
+        self.assertEqual((active["runtime"], active["provider"], active["source"], active["status"]),
+                         (runtime, "test-provider", "test-source", "pending_final"))
+        self.assertEqual((final["session_id"], final["tokens"], final["cutoff"], final["status"]),
+                         (SESSION, {"input": 7, "output": 3}, END, "observed"))
+
+    def test_unsupported_runtime_is_named_without_collecting_or_posting_usage(self):
+        runtime = "unknown-runtime"
+        with self.assertRaisesRegex(ValueError, runtime):
+            shift_cli._usage_command(self.api, self.args, {"runtime": runtime})
+        self.api.assert_not_called()
+        self.row["runtime"] = runtime
+        with self.assertRaisesRegex(ValueError, f"{runtime}.*codex"):
+            shift_cli._usage_command(self.api, self.args, {"runtime": "codex"})
+        self.api.assert_called_once_with("/v1/operator/executions/execution/timeline?limit=1")
+        writer_api = Mock(return_value={"writer": dict(self.row, runtime=runtime, ended_at=None)})
+        with self.assertRaisesRegex(ValueError, runtime):
+            usage_collection.active_snapshot(writer_api)
+        writer_api.assert_called_once_with("/v1/writer")
+
+    def test_native_row_is_required_only_by_its_registered_source(self):
+        self.row["runtime"] = "copilot-app"
+        with self.assertRaisesRegex(ValueError, "copilot-app.*--native ROW.json"):
+            shift_cli._usage_command(self.api, self.args, {"runtime": "copilot-app"})
+        self.row["runtime"] = "codex"
+        self.args.native = "unexpected.json"
+        self.api.side_effect = [self.detail]
+        with self.assertRaisesRegex(ValueError, "codex.*does not take a usage row"):
+            shift_cli._usage_command(self.api, self.args, {"runtime": "codex"})
 
     def test_codex_null_or_wrong_thread_never_publishes_account_usage(self):
         for thread in (None, {**self.codex_usage["threadUsage"], "threadId": "elsewhere"}):
@@ -150,7 +199,7 @@ class NativeUsageTest(unittest.TestCase):
         worker = shift.prompt("worker")
         cleanup = shift.prompt("cleanup")
         query = shift.prompt("copilot-usage-query").split("```sql\n", 1)[1].split("\n```", 1)[0]
-        self.assertIn("usage --copilot-app-session", worker)
+        self.assertIn("usage --native <row.json>", worker)
         self.assertIn("--unavailable", cleanup)
         window = now.isoformat(timespec="microseconds").replace("+00:00", "Z")
         query = query.replace("<cutoff>", end).replace("<session-id>", SESSION).replace("<window-start>", window)
@@ -176,8 +225,7 @@ class NativeUsageTest(unittest.TestCase):
                                       "epoch": "session-created", "model": None, "scope": "item_exclusive",
                                       "sequence": 4, "window_start": inside, "observed_at": inside})
             file = Path(directory) / "copilot.json"
-            self.args.codex_app_server = False
-            self.args.copilot_app_session = file
+            self.args.native = file
             result = dict(db.execute(query).fetchone(), source_version="fixture app build")
             file.write_text(json.dumps(result), encoding="utf-8")
             shift_cli._usage_command(self.api, self.args, {"runtime": "copilot-app", "account": "original-account"})
@@ -205,8 +253,7 @@ class NativeUsageTest(unittest.TestCase):
         self.row["runtime"] = "copilot-app"
         with TemporaryDirectory() as directory:
             file = Path(directory) / "copilot.json"
-            self.args.codex_app_server = False
-            self.args.copilot_app_session = file
+            self.args.native = file
             for fields, message in (({"session_id": "wrong"}, "confirmed session"), ({"cutoff": CREATED}, "cutoff")):
                 with self.subTest(fields=fields):
                     result = dict(dict(session_id=SESSION, session_created_at=CREATED, cutoff=END,

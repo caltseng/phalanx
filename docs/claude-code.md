@@ -42,7 +42,7 @@ This maps each row of the [runtime capabilities](direct-path.md#runtime-capabili
 | Repository trust gate | Claude Code asks whether to trust each new folder at first start. The owner answers in the writer's terminal unless their version inherits trust from the `worktrees` folder (verify in the pilot) |
 | Open the operator dashboard | Give the owner the link |
 | Provider exhaustion | The Captain checks the stopped writer's last turn in its local session JSONL for the assistant API error listed under [Report provider exhaustion](work-items.md#report-provider-exhaustion). An idle terminal, a generic HTTP error or a normal turn stopping is not evidence on its own. |
-| Writer usage | `work usage --claude-code` at publication or delivery; the Captain finalizes with `shift usage --claude-code` from `usage_backfill` ([usage](usage.md)) |
+| Writer usage | `work usage --native` at publication or delivery; the Captain finalizes with `shift usage --native` from `usage_backfill` ([usage](usage.md)) |
 | Cumulative compactions for `--compaction-count` | `compaction_count` from `shift claude-sessions --cwd <Captain directory>` for the Captain's own session ID |
 
 ## Start a Captain

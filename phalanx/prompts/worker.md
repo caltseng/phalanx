@@ -179,11 +179,12 @@ leading tags (case-insensitive) and whitespace. Retry failed edits next pass.
 
 ## Usage at publication or delivery
 
-At publication or delivery (reports: before storage):
-Claude Code: `$work usage --claude-code`.
-Copilot App: run the query from
+At publication or delivery (reports: before storage), run `$work usage --native`.
+If the source requires an ended writer, as Codex does, the Captain collects it instead.
+
+For Copilot App, run the query from
 `phx shift prompt copilot-usage-query`. Use `$work status` for `writer.session_id` and
 `window_start` from `usage.acquisition_error` or `usage.snapshot` (else `writer.created_at`);
-cut off at current UTC; submit `$work usage --copilot-app-session <row.json>`.
-Codex: nothing; the Captain collects it after the writer ends.
-Others: `$work usage --file <snapshot.json>` (`docs/usage.md`). Never delay delivery for usage.
+cut off at current UTC; submit `$work usage --native <row.json>`.
+If there is no native source, use `$work usage --file <snapshot.json>` with a verified snapshot
+(`docs/usage.md`). Never delay delivery for usage.

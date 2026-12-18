@@ -209,16 +209,9 @@ def configure_shift_parser(shift):
                                help="observe a bound writer's usage, including after delivery")
     for option in ("--captain", "--item", "--execution", "--writer"):
         usage.add_argument(option, required=True)
-    usage_source = usage.add_mutually_exclusive_group(required=True)
-    usage_source.add_argument("--file", type=Path, help="allowlisted cumulative snapshot JSON")
-    usage_source.add_argument("--codex-app-server", action="store_true",
-                              help="read completed writer usage for its exact local Codex thread")
-    usage_source.add_argument("--copilot-app-session", type=Path, metavar="FILE",
-                              help="aggregate row from the Copilot app's local usage query")
-    usage_source.add_argument("--claude-code", action="store_true",
-                              help="read completed writer usage from its local Claude Code transcript")
-    usage_source.add_argument("--unavailable", metavar="REASON",
-                              help="record why final provisional-series usage could not be acquired")
+    from .usage_collection import add_usage_arguments
+
+    add_usage_arguments(usage, allow_unavailable=True)
     quota = actions.add_parser("quota", parents=[shared],
                                help="report this Captain's provider quota from a verified source, or that none exists")
     quota.add_argument("--captain", required=True)
@@ -260,29 +253,13 @@ def _heartbeat_command(api, config, charter, args):
 
 
 def _usage_command(api, args, config=None):
-    if args.file is not None:
-        snapshot = json.loads(args.file.read_text(encoding="utf-8"))
-        if not isinstance(snapshot, dict):
-            raise ValueError("The usage file must hold a JSON object")
-    else:
-        from .usage_collection import finished_snapshot
+    from .usage_collection import finished_snapshot, read_snapshot
 
-        if getattr(args, "codex_app_server", False):
-            runtime = "codex"
-        elif getattr(args, "claude_code", False):
-            runtime = "claude-code"
-        elif getattr(args, "copilot_app_session", None):
-            runtime = "copilot-app"
-        else:
-            # --unavailable finalizes usage the Captain collects for its own runtime.
-            runtime = config["runtime"] if config["runtime"] in ("claude-code", "codex") else "copilot-app"
-        if config["runtime"] != runtime:
-            raise ShiftError("Collect usage from the Captain's configured runtime and account")
+    if args.file is not None:
+        snapshot = read_snapshot(args.file)
+    else:
         snapshot = finished_snapshot(api, item=args.item, execution=args.execution, writer=args.writer,
-                                     runtime=runtime, account=config.get("account"),
-                                     copilot_file=getattr(args, "copilot_app_session", None),
-                                     unavailable=getattr(args, "unavailable", None),
-                                     codex_command=config.get("codex_app_server"))
+                                     config=config, native_file=args.native, unavailable=args.unavailable)
         if snapshot is None:
             return {"accepted": False, "reason": "Completed writer usage is already observed"}
     route = (f"/v1/items/{_q(args.item)}/executions/{_q(args.execution)}"
