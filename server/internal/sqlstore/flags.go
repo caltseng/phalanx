@@ -200,7 +200,7 @@ func (tx *Tx) ActiveOverdue(cutoff, executionID string, limit int) ([]storage.Ac
 			WHERE latest.execution_id=e.id ORDER BY latest.created_at DESC,latest.` + tx.ordinal() + ` DESC LIMIT 1)
 		WHERE e.status NOT IN ` + tx.terminalStatuses() + ` AND (SELECT ` + tx.aggregateText("min", "a.started_at") + ` FROM attempts a WHERE a.execution_id=e.id)<?
 		AND NOT (e.stage!=` + tx.text("delivery") + ` AND e.status=` + tx.text("waiting_for_external") + `
-			AND ` + tx.json("e.state_json", "external_hold") + ` IS NOT NULL)`
+			AND ` + tx.json("e.state_json", "external_hold") + ` IS NOT NULL AND ` + tx.json("e.state_json", "stopping") + ` IS NULL)`
 	parameters := []any{cutoff}
 	if executionID != "" {
 		query += " AND e.id=?"

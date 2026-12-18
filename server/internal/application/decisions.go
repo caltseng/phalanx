@@ -235,7 +235,7 @@ func deliveryWait(state State) *Wait {
 // WorkHeld reports an owner-directed hold recorded before delivery. It parks the execution
 // outside pickup and active-overdue accounting until the hold is cleared.
 func WorkHeld(state State) bool {
-	return state.Stage != Delivery && state.Status == WaitingForExternal && state.ExternalHold != nil
+	return state.Stage != Delivery && state.Status == WaitingForExternal && state.ExternalHold != nil && state.Stopping == nil
 }
 
 // holdWork records, replaces or clears (nil wait) a work hold before delivery.
