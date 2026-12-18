@@ -15,6 +15,7 @@ the [writer's merge gates](../phalanx/prompts/worker.md#merge-decision-publicati
 At ready publication, include any known delivery blocker (including missing release or
 deployment authority) as `wait.reason` (with the responsible role) and `wait.trigger`
 alongside `pr_url`. This records the hold before reconciliation can complete delivery.
+Holds on work before delivery use [Work holds before delivery](#work-holds-before-delivery).
 The retained writer then uses the control that matches the blocker:
 
 - **External prerequisite:** During attempt-free ready delivery, use `phx work wait
