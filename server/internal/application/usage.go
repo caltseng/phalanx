@@ -43,8 +43,8 @@ func storedUsageJSON(raw *string) (*storedUsageSnapshot, error) {
 
 func usageBackfillFilter() storage.UsageBackfillFilter {
 	return storage.UsageBackfillFilter{
-		// Runtimes whose writers submit provisional snapshots that a Captain finalizes.
-		Runtimes: []string{copilotAppRuntime, claudeCodeRuntime}, EndReason: executionEndReason(Completed), PendingStatus: "pending_final", Limit: 100,
+		// Runtimes whose completed writers' final usage a Captain must collect.
+		Runtimes: []string{copilotAppRuntime, claudeCodeRuntime, codexRuntime}, EndReason: executionEndReason(Completed), PendingStatus: "pending_final", Limit: 100,
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 const (
 	copilotAppRuntime = "copilot-app"
 	claudeCodeRuntime = "claude-code"
+	codexRuntime      = "codex"
 )
 
 var nativeID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
@@ -23,7 +24,7 @@ var nativePrefixes = []struct {
 	linkable        bool
 }{
 	{copilotAppRuntime, "ghapp://sessions/", true},
-	{"codex", "codex://threads/", true},
+	{codexRuntime, "codex://threads/", true},
 	{claudeCodeRuntime, "claude-code://sessions/", false},
 }
 

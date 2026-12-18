@@ -126,7 +126,7 @@ class NativeUsageTest(unittest.TestCase):
 
     def test_already_observed_is_no_op_and_unavailable_can_retry(self):
         self.row["snapshot"] = {"source": "account/usage/read", "origin": "app-server", "account": "local",
-                                "scope": "item_exclusive", "sequence": 3}
+                                "scope": "item_exclusive", "sequence": 3, "cutoff": self.row["ended_at"]}
         self.row["status"] = "observed"
         with patch.object(usage_collection, "codex_read") as native:
             result = shift_cli._usage_command(self.api, self.args, {"runtime": "codex"})

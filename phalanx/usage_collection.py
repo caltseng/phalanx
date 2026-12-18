@@ -232,7 +232,7 @@ def finished_snapshot(api, *, item, execution, writer, runtime, account, copilot
     sessions = [row for row in detail["usage"]["sessions"] if row["execution_id"] == execution]
     binding = next((row for row in sessions if row["writer_id"] == writer), None)
     if (summary["item_id"] != item or summary["status"] != "completed" or binding is None
-            or (runtime == "codex" and len(sessions) != 1)):
+            or (runtime == "codex" and len(sessions) != 1 and unavailable is None)):
         raise ValueError("Native usage collection needs one writer on the specified completed execution")
     session = binding.get("session_id")
     if (binding["runtime"] != runtime or not session or not binding.get("ended_at")
@@ -252,11 +252,18 @@ def finished_snapshot(api, *, item, execution, writer, runtime, account, copilot
     account = account or "local"
     _, origin, source = _source(runtime)
     if previous is not None:
-        if (previous["source"], previous["origin"], previous["account"], previous["scope"]) != (
-                source, origin, account, "item_exclusive"):
-            raise ValueError("This writer already has a different usage series")
-        if binding["status"] == "observed":
+        if binding["status"] == "observed" and previous.get("cutoff") and _timestamp(previous["cutoff"]) == cutoff:
             return None
-    tokens, credits, version, reason = _codex(session, started, cutoff, command=codex_command)
-    return _snapshot(binding, runtime, tokens, credits, version, reason, binding["ended_at"],
-                     observed_at=datetime.now(UTC).isoformat(), account=account, series=previous)
+        if unavailable is None and (previous["source"], previous["origin"], previous["account"], previous["scope"]) != (
+                source, origin, account, "item_exclusive"):
+            raise ValueError("This writer already has a different usage series; submit --unavailable")
+    if unavailable is not None:
+        tokens, credits, version, reason = {}, None, (previous or {}).get("source_version", "unavailable"), unavailable
+    else:
+        tokens, credits, version, reason = _codex(session, started, cutoff, command=codex_command)
+    snapshot = _snapshot(binding, runtime, tokens, credits, version, reason, binding["ended_at"],
+                         observed_at=datetime.now(UTC).isoformat(), account=account, series=previous)
+    # A final unavailable observation keeps the series' original attribution.
+    if unavailable is not None and previous is not None:
+        snapshot.update({key: previous[key] for key in ("provider", "origin", "source") if key in previous})
+    return snapshot

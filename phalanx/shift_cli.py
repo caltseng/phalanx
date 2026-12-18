@@ -274,8 +274,8 @@ def _usage_command(api, args, config=None):
         elif getattr(args, "copilot_app_session", None):
             runtime = "copilot-app"
         else:
-            # --unavailable finalizes a provisional series, which only these runtimes record.
-            runtime = config["runtime"] if config["runtime"] == "claude-code" else "copilot-app"
+            # --unavailable finalizes usage the Captain collects for its own runtime.
+            runtime = config["runtime"] if config["runtime"] in ("claude-code", "codex") else "copilot-app"
         if config["runtime"] != runtime:
             raise ShiftError("Collect usage from the Captain's configured runtime and account")
         snapshot = finished_snapshot(api, item=args.item, execution=args.execution, writer=args.writer,

@@ -11,7 +11,8 @@ Confirm the registered session was created exclusively for this execution and fi
 last turn. Collect before or after archiving. Use the native provider account and a live Captain
 authorized for the item's repository.
 
-**Codex Desktop.** Use a local App Server that supports `account/usage/read` with `threadId`.
+**Codex Desktop.** Writers submit nothing; completed Codex writers appear in `usage_backfill`
+until the Captain collects them. Use a local App Server that supports `account/usage/read` with `threadId`.
 
 ```text
 phx shift usage --captain CAPTAIN --item ITEM --execution EXECUTION --writer WRITER --codex-app-server
