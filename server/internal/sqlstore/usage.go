@@ -37,7 +37,8 @@ func (tx *Tx) usageBackfill(group, selector string, filter storage.UsageBackfill
 		w.created_at,w.ended_at,COALESCE(u.failure_json,u.snapshot_json) AS observation,a.outcome
 		FROM writers w LEFT JOIN writer_usage u ON u.writer_id=w.id
 		LEFT JOIN session_archives a ON a.session_id=w.session_id
-		WHERE w.runtime IN (`+strings.TrimSuffix(strings.Repeat("?,", len(filter.Runtimes)), ",")+`) AND w.end_reason=?
+		WHERE (w.runtime IN (`+strings.TrimSuffix(strings.Repeat("?,", len(filter.Runtimes)), ",")+`) OR u.writer_id IS NOT NULL)
+		AND w.end_reason=?
 		AND w.session_id IS NOT NULL AND w.confirmed_at IS NOT NULL AND w.ended_at IS NOT NULL
 		AND `+selector+`
 	), ranked AS (

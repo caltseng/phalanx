@@ -71,9 +71,9 @@ assumptions.
 1. **Live Claude Code pilot (closes PH-23 for Claude Code).**
    Acceptance: a Claude Code Captain registers, wakes and launches two writers through
    `shift claude-writer`. Each writer reaches a merged PR with a confirmed binding, and
-   `shift claude-sessions` reports its session and compactions. `work usage --claude-code`
-   records nonzero tokens, and finalization clears `usage_backfill`. Any adapter mismatch is
-   fixed with a regression test.
+   `shift claude-sessions` reports its session and compactions. The [usage commands](../usage.md)
+   record nonzero tokens and finalization clears `usage_backfill`. Fix adapter mismatches with
+   regression tests.
 2. **Captain wake automation.** Claude Code has no verified recurring session automation.
    Acceptance: document and pilot a visible, owner-approved wake (an in-session bounded wait
    loop or an OS scheduler that resumes the same session). Record the measured wake interval,

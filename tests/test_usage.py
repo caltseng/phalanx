@@ -371,6 +371,25 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
                     self.assertIsNone(usage["item"]["tokens"]["input"])
                 self.assertEqual(usage["sessions"][0]["reason"], "Native history expired")
 
+    def test_backfill_includes_observed_usage_from_any_runtime(self):
+        routes = ("/v1/session-archives?session_id=native-writer", f"/v1/captains/{self.captain}")
+        provisional = self.snapshot()
+        self.ok("/v1/writer/usage", self.token, provisional)
+        for route in routes:
+            self.assertEqual(self.ok(route, RUNNER)["usage_backfill"], [])
+
+        self.finish()
+        for route in routes:
+            pending, = self.ok(route, RUNNER)["usage_backfill"]
+            self.assertEqual(pending["writer_id"], self.writer)
+            self.assertEqual(pending["usage_series"]["runtime"], "native-app")
+
+        final = dict(provisional, sequence=2, status="observed", cutoff=pending["ended_at"],
+                     observed_at=datetime.now(UTC).isoformat())
+        self.ok(self.coordinator_route(), RUNNER, {"captain_id": self.captain, "snapshot": final})
+        for route in routes:
+            self.assertEqual(self.ok(route, RUNNER)["usage_backfill"], [])
+
     def test_backfill_limits_pending_rows_per_session_and_captain(self):
         session = "capped-backfill"
         self.item, self.execution, self.writer, self.token = self.register(session, runtime="copilot-app")

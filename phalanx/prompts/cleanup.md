@@ -101,6 +101,7 @@ archiving; pending usage never blocks `archive-check`.
 
 Collect with
 `phx shift usage --captain CAPTAIN --item ITEM --execution EXECUTION --writer WRITER --native`.
+If no native source applies, use a verified `--file` snapshot or leave usage pending.
 For Copilot App, run the query from
 `phx shift prompt copilot-usage-query` using those values.
 
