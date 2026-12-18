@@ -180,11 +180,10 @@ leading tags (case-insensitive) and whitespace. Retry failed edits next pass.
 ## Usage at publication or delivery
 
 At publication or delivery (reports: before storage), run `$work usage --native`.
-If the source requires an ended writer, as Codex does, the Captain collects it instead.
+The Captain handles sources requiring an ended writer, such as Codex.
 
-For Copilot App, run the query from
-`phx shift prompt copilot-usage-query`. Use `$work status` for `writer.session_id` and
+For Copilot App, follow `phx shift prompt copilot-usage-query`. Use `$work status` for `writer.session_id` and
 `window_start` from `usage.acquisition_error` or `usage.snapshot` (else `writer.created_at`);
 cut off at current UTC; submit `$work usage --native <row.json>`.
-If there is no native source, use `$work usage --file <snapshot.json>` with a verified snapshot
-(`docs/usage.md`). Never delay delivery for usage.
+Without a native source, submit a verified snapshot with `$work usage --file <snapshot.json>`
+([usage](../../docs/usage.md)). Never delay delivery for usage.
