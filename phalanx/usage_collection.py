@@ -3,6 +3,7 @@
 from datetime import UTC, datetime
 from decimal import Decimal
 import json
+from pathlib import Path
 
 from .api_client import quote_segment
 from .codex_rpc import codex_read
@@ -12,6 +13,7 @@ from .quota import _count, provider_for
 SOURCES = {
     "codex": ("app-server", "account/usage/read"),
     "copilot-app": ("app-local-history", "app_session_metadata"),
+    "claude-code": ("local-transcript", "claude_code_session_jsonl"),
 }
 CODEX_COUNTERS = {
     "input": "inputTokens", "output": "outputTokens", "cache_read": "cachedInputTokens", "total": "totalTokens",
@@ -143,10 +145,47 @@ def _copilot(path, session, started, window_start, cutoff=None):
     return tokens, credits, version, "Copilot native usage events within writer ownership", cutoff_text
 
 
+def _claude_code(session_id, started, window_start, ended, home=None):
+    from . import claude_code
+
+    cutoff = _timestamp(ended) if ended else datetime.now(UTC)
+    cutoff_text = ended or cutoff.isoformat()
+    root = Path(home) if home else claude_code.config_dir()
+    paths = list(root.glob(f"projects/*/{session_id}.jsonl"))
+    if len(paths) != 1:
+        return {}, None, "transcript", "No unique Claude Code transcript for the confirmed session", cutoff_text
+    session = claude_code.read_session(paths[0])
+    versions = [record["version"] for record in session["records"] if isinstance(record.get("version"), str)]
+    version = f"claude-code {versions[-1]}" if versions else "transcript"
+    created = session["created_at"] and _timestamp(session["created_at"])
+    if not created or not started.replace(microsecond=started.microsecond // 1000 * 1000) <= created <= cutoff:
+        return {}, None, version, "Claude Code session creation was outside writer ownership", cutoff_text
+    tokens, messages = claude_code.usage(session, max(created, window_start), cutoff)
+    if not messages:
+        return {}, None, version, "No Claude Code usage within writer ownership", cutoff_text
+    return (tokens, None, version, "Claude Code main-session transcript usage within writer ownership; "
+            "separate subagent transcripts excluded", cutoff_text)
+
+
 def copilot_snapshot(binding, previous, *, copilot_file=None, unavailable=None, account=None):
+    return _provisional_snapshot(
+        "copilot-app", binding, previous, unavailable=unavailable, account=account,
+        read=lambda started, window_start, ended: _copilot(
+            copilot_file, binding["session_id"], started, window_start, ended))
+
+
+def claude_code_snapshot(binding, previous, *, home=None, unavailable=None, account=None):
+    return _provisional_snapshot(
+        "claude-code", binding, previous, unavailable=unavailable, account=account,
+        read=lambda started, window_start, ended: _claude_code(
+            binding["session_id"], started, window_start, ended, home))
+
+
+def _provisional_snapshot(runtime, binding, previous, *, read, unavailable=None, account=None):
+    """Writers submit provisional snapshots; the Captain finalizes through the writer's ended_at."""
     started = _timestamp(binding["created_at"])
     ended = binding.get("ended_at")
-    provider, origin, source = _source("copilot-app")
+    provider, origin, source = _source(runtime)
     series = previous or {
         "provider": provider, "origin": origin, "source": source, "account": account or "local",
         "epoch": "session-created", "model": None, "scope": "item_exclusive",
@@ -160,27 +199,33 @@ def copilot_snapshot(binding, previous, *, copilot_file=None, unavailable=None, 
         if (native_series != (provider, origin, source, "session-created", "item_exclusive")
                 or ended and series["account"] not in ("local", account)):
             raise ValueError("This writer has a different usage source, account or scope; submit --file or --unavailable")
-        tokens, credits, version, reason, cutoff = _copilot(
-            copilot_file, binding["session_id"], started, _timestamp(series["window_start"]), ended)
+        tokens, credits, version, reason, cutoff = read(started, _timestamp(series["window_start"]), ended)
         observed_at = cutoff
         # Older clients may have recorded an observation later than the query cutoff.
         if previous is not None and _timestamp(previous["observed_at"]) > _timestamp(cutoff):
             observed_at = previous["observed_at"]
-    return _snapshot(binding, "copilot-app", tokens, credits, version, reason, cutoff, account=account,
+    return _snapshot(binding, runtime, tokens, credits, version, reason, cutoff, account=account,
                      observed_at=observed_at, series=series, pending=not ended)
 
 
 def active_copilot_snapshot(api, copilot_file):
+    return active_snapshot(api, "copilot-app", copilot_file=copilot_file)
+
+
+def active_snapshot(api, runtime, *, copilot_file=None, home=None):
     current = api("/v1/writer")
     writer = current["writer"]
-    if writer["runtime"] != "copilot-app" or not writer["session_id"] or writer["ended_at"]:
-        raise ValueError("Copilot usage needs an active confirmed Copilot App writer")
+    if writer["runtime"] != runtime or not writer["session_id"] or writer["ended_at"]:
+        raise ValueError(f"This usage source needs an active confirmed {runtime} writer")
     usage = current.get("usage") or {}
-    return copilot_snapshot(writer, usage.get("acquisition_error") or usage.get("snapshot"), copilot_file=copilot_file)
+    previous = usage.get("acquisition_error") or usage.get("snapshot")
+    if runtime == "claude-code":
+        return claude_code_snapshot(writer, previous, home=home)
+    return copilot_snapshot(writer, previous, copilot_file=copilot_file)
 
 
 def finished_snapshot(api, *, item, execution, writer, runtime, account, copilot_file=None, unavailable=None,
-                      codex_command=None):
+                      codex_command=None, claude_home=None):
     """Bind an acquisition to a completed writer before reading native usage."""
     detail = api(f"/v1/operator/executions/{quote_segment(execution)}/timeline?limit=1")
     summary = detail["item"]
@@ -198,6 +243,10 @@ def finished_snapshot(api, *, item, execution, writer, runtime, account, copilot
         if binding["status"] == "observed":
             return None
         return copilot_snapshot(binding, previous, copilot_file=copilot_file, unavailable=unavailable, account=account)
+    if runtime == "claude-code":
+        if binding["status"] == "observed":
+            return None
+        return claude_code_snapshot(binding, previous, home=claude_home, unavailable=unavailable, account=account)
     started = _timestamp(binding.get("created_at"))
     cutoff = _timestamp(binding.get("ended_at"))
     account = account or "local"

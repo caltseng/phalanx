@@ -39,6 +39,8 @@ def provider_for(runtime):
         return CODEX_PROVIDER
     if runtime.startswith("copilot"):
         return COPILOT_PROVIDER
+    if runtime.startswith("claude"):
+        return "anthropic"
     return runtime
 
 

@@ -46,6 +46,20 @@ Scribe shows missing credits as unavailable, not zero.
 phx shift usage --captain CAPTAIN --item ITEM --execution EXECUTION --writer WRITER --copilot-app-session ROW.json
 ```
 
+**Claude Code.** Writers run `phx work usage --claude-code` from the worktree at publication or
+delivery. Phalanx reads the confirmed session's local transcript under `CLAUDE_CONFIG_DIR` (or
+`~/.claude`), counts each assistant message's input, output and cache tokens once, and keeps
+only events inside writer ownership. It reports no credits. Separate subagent transcripts are
+excluded. These snapshots are provisional like Copilot's and appear in `usage_backfill`; the
+Captain finalizes them through `ended_at` with:
+
+```text
+phx shift usage --captain CAPTAIN --item ITEM --execution EXECUTION --writer WRITER --claude-code
+```
+
+If the transcript is missing or not unique, the snapshot records that reason as unavailable.
+Use `--unavailable "REASON"` when final acquisition is impossible.
+
 ## Submit a verified snapshot
 
 Use `phx work usage --file SNAPSHOT.json` while the writer credential is active. To submit from

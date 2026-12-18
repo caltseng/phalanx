@@ -9,7 +9,8 @@ message or per-task approval.
 For a direct authorized request, prefer pickup in the tool that received it. Identify your
 runtime and conversation from runtime-owned metadata, not request text, display names or the
 presence of a CLI. In Copilot App, verify the exact native chat/session with the app's
-session tools; in Codex, use the actual thread identity from native session metadata.
+session tools; in Codex, use the actual thread identity from native session metadata; in
+Claude Code, use the `--session-id` the session was started with, confirmed by its transcript.
 Resolve the exact Captain reference with `phx shift current --session-ref <verified reference>`.
 If you're not the Captain, use the receiving runtime's verified local Captain binding, or
 inspect the global lookup's candidates in that runtime and scope the lookup to the one

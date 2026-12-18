@@ -5,7 +5,10 @@ from urllib.parse import urlencode
 
 
 NATIVE_ID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
-PREFIX = {"copilot-app": "ghapp://sessions/", "codex": "codex://threads/"}
+PREFIX = {"copilot-app": "ghapp://sessions/", "codex": "codex://threads/",
+          "claude-code": "claude-code://sessions/"}
+# Runtimes whose workers open by worktree path and need no shared native workspace.
+PATH_LAUNCHED = {"codex", "claude-code"}
 
 
 def session_reference(reference, runtime=None):

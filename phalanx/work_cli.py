@@ -241,6 +241,8 @@ def configure_work_parser(work):
     usage_source.add_argument("--file", type=Path, help="allowlisted usage snapshot JSON")
     usage_source.add_argument("--copilot-app-session", type=Path, metavar="FILE",
                               help="aggregate row from this writer's local usage query")
+    usage_source.add_argument("--claude-code", action="store_true",
+                              help="read this writer's local Claude Code session transcript")
     result = actions.add_parser("result", help="post the open attempt's stage result")
     result.add_argument("--attempt", required=True, help="the attempt ID from `phx work next` or status")
     result.add_argument("--file", type=Path, required=True,
@@ -313,9 +315,12 @@ def run_work(args):
             if not isinstance(payload, dict):
                 raise ValueError("The usage file must hold a JSON object")
         else:
-            from .usage_collection import active_copilot_snapshot
+            from .usage_collection import active_snapshot
 
-            payload = active_copilot_snapshot(api, args.copilot_app_session)
+            if getattr(args, "claude_code", False):
+                payload = active_snapshot(api, "claude-code")
+            else:
+                payload = active_snapshot(api, "copilot-app", copilot_file=args.copilot_app_session)
         result = api("/v1/writer/usage", body=payload)
     elif args.work_command == "result":
         payload = json.loads(args.file.read_text(encoding="utf-8"))

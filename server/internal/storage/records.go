@@ -28,8 +28,9 @@ type UsageBackfillRow struct {
 }
 
 type UsageBackfillFilter struct {
-	Runtime, EndReason, PendingStatus string
-	Limit                             int
+	Runtimes                 []string
+	EndReason, PendingStatus string
+	Limit                    int
 }
 
 type Captain struct {

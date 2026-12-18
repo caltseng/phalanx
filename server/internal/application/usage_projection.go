@@ -143,5 +143,6 @@ func usageProjection(tx storage.Tx, itemID, executionID string) (map[string]any,
 		"capabilities": map[string]string{
 			"copilot-app": "Session tokens and available provider credits from the authorized local usage aggregate",
 			"codex":       "Exact-thread token counts and provider credit estimates when the local app-server exposes them",
+			"claude-code": "Main-session token counts from the local session transcript; no provider credits",
 		}}, nil
 }

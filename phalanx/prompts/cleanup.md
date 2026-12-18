@@ -92,14 +92,16 @@ triggers in handoff evidence. Only if a batch ends with actionable owned cleanup
 a bounded cleanup-only wake; cancel it when drained or blocked. `cleanup_pending` includes
 live writers and blockers, not a reason to spin. Never resume dispatch or coordination.
 
-### Non-blocking Copilot App usage backfill
+### Non-blocking usage backfill
 
 For each `usage_backfill` entry, verify the exact native writer and its final turn. Use
 `session_id`, `usage_series.window_start` (or `created_at` when there is no series), and
 `ended_at` as the cutoff, not the current time. Collect when convenient, before or after
 archiving; pending usage never blocks `archive-check`.
 
-Run the query from `phx shift prompt copilot-usage-query` using those values.
+Claude Code: run `phx shift usage --captain CAPTAIN --item ITEM --execution EXECUTION --writer WRITER --claude-code`;
+it reads the writer's local transcript through `ended_at`. Copilot App: run the query from
+`phx shift prompt copilot-usage-query` using those values.
 
 Submit the row:
 

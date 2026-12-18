@@ -109,12 +109,12 @@ macOS/Linux use POSIX paths, like `/srv/phalanx/shift.json` and
 - `worktrees` is the root for item worktrees, separate from reconciler scratch worktrees.
 - `work_command` is how a worker session runs `phx work` from its worktree. Default: `python -m phalanx work`.
 - `shift_command` is the concrete `phx shift` command, including its config and anything that loads the runner token, which `shift handoff` names in the successor's kickoff. Default: `python -m phalanx shift --config <this config's path>`.
-- `session_workspace` is the runtime's workspace for the `worktrees` folder, where every worker session opens. Phalanx treats it as an opaque string; `codex` doesn't need it. See [Runtime capabilities](#runtime-capabilities) for what to use in each runtime.
-- Optional `codex_app_server` is the [Codex launcher's](codex-launch.md) app-server client argv.
+- `session_workspace` is the runtime's workspace for the `worktrees` folder, where every worker session opens. Phalanx treats it as an opaque string; `codex`/`claude-code` don't need it. See [Runtime capabilities](#runtime-capabilities) for what to use in each runtime.
+- Optional `codex_app_server` and `claude_code`/`claude_code_terminal` configure the [Codex](codex-launch.md) and [Claude Code](claude-code.md) launchers.
 - Optional `pr_footer_url` (`http(s)`) overrides the PR footer link, default `https://github.com/caltseng/phalanx`.
 
-For `copilot-app` and `codex`, `shift start` records a UUID native session reference as
-`ghapp://sessions/<UUID>` or `codex://threads/<UUID>` so Scribe can link to the right app;
+For `copilot-app`/`codex`/`claude-code`, `shift start` records a UUID native session reference as
+`ghapp://sessions/<UUID>`, `codex://threads/<UUID>` or `claude-code://sessions/<UUID>` so Scribe can link supported apps;
 other references are preserved. The server never opens an app or starts a conversation.
 
 After an explicit native session lookup, a heartbeat may report
@@ -321,7 +321,7 @@ For local storage accounting, see [direct worktree inventory and retention](work
 ### Runtime capabilities
 
 The Captain, keeper and worker prompts describe capabilities, not one runtime's tools. Map each
-capability to your runtime's native mechanism. When a runtime lacks one, use the stated
+capability to your runtime's native mechanism ([Claude Code](claude-code.md#runtime-capabilities)). When a runtime lacks one, use the stated
 fallback and report the gap; never substitute a hidden or headless process for a visible session,
 and never claim an effect the runtime did not confirm.
 
@@ -345,7 +345,7 @@ and never claim an effect the runtime did not confirm.
 | Open the operator dashboard | Browser canvas | In-app browser or preview if available; otherwise give the owner the link |
 
 Rows marked **Limitation** reflect capabilities not verified for Codex when this was written.
-If your Codex version provides one, use it and keep the same ordering and evidence rules.
+If your Codex version provides one, use it with the same ordering and evidence rules.
 
 ### In the GitHub Copilot app
 

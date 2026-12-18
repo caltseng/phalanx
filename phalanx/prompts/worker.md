@@ -180,8 +180,10 @@ leading tags (case-insensitive) and whitespace. Retry failed edits next pass.
 
 ## Usage at publication or delivery
 
-Copilot App: at publication or delivery (reports: before storage), run the query from
+At publication or delivery (reports: before storage):
+Claude Code: `$work usage --claude-code`.
+Copilot App: run the query from
 `phx shift prompt copilot-usage-query`. Use `$work status` for `writer.session_id` and
 `window_start` from `usage.acquisition_error` or `usage.snapshot` (else `writer.created_at`);
-cut off at current UTC. Submit `$work usage --copilot-app-session <row.json>` while bound.
-Other runtimes: `$work usage --file <snapshot.json>` (see `docs/usage.md`). Never delay delivery for usage.
+cut off at current UTC; submit `$work usage --copilot-app-session <row.json>`.
+Others: `$work usage --file <snapshot.json>` (`docs/usage.md`). Never delay delivery for usage.
