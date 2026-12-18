@@ -61,6 +61,16 @@ class ClientCheckTest(unittest.TestCase):
         self.assertIn("shift prompt flaky-tests",
                       client_check.client_mismatch({"work_command": cases["missing kickoff commands"][0]})["reason"])
 
+    def test_probe_ignores_the_captain_wrappers_pythonpath(self):
+        script = self.root / "pythonpath_launcher.py"
+        active = client_info()
+        stale = {**active, "phalanx": str(self.root / "installed" / "phalanx")}
+        script.write_text(f"import json, os\nprint(json.dumps({active!r} if os.environ.get('PYTHONPATH') else {stale!r}))\n",
+                          encoding="utf-8")
+        with mock.patch.dict(os.environ, {"PYTHONPATH": str(Path(active["phalanx"]).parent)}):
+            mismatch = client_check.client_mismatch({"work_command": f'"{sys.executable}" "{script}"'})
+        self.assertIn("not the active client", mismatch["reason"])
+
     def run_shift(self, command, work_command):
         config = {"work_command": work_command, "base_url": "http://127.0.0.1:1", "runtime": "codex"}
         args = Namespace(shift_command=command, config=self.root / "shift.json", home=None,

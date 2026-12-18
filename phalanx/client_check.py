@@ -15,6 +15,8 @@ import subprocess
 
 DEFAULT_WORK_COMMAND = "python -m phalanx work"
 PROBE_TIMEOUT_SECONDS = 120
+# Writer sessions start from the kickoff text, not the Captain wrapper's interpreter environment.
+_WRAPPER_ENVIRONMENT = ("PYTHONPATH", "PYTHONHOME")
 _KICKOFF_WORK = re.compile(r"`\$work ([a-z][a-z-]*)")
 _SHIFT_PROMPT = re.compile(r"shift prompt ([a-z][a-z-]*)")
 _PHX_WORK = re.compile(r"`phx work ([a-z][a-z-]*)")
@@ -45,8 +47,10 @@ def kickoff_references():
 
 @lru_cache(maxsize=None)
 def _probe(work_command, cwd):
-    completed = subprocess.run(f"{work_command} client", shell=True, cwd=cwd, stdin=subprocess.DEVNULL,
-                               capture_output=True, text=True, timeout=PROBE_TIMEOUT_SECONDS)
+    environment = {key: value for key, value in os.environ.items() if key.upper() not in _WRAPPER_ENVIRONMENT}
+    completed = subprocess.run(f"{work_command} client", shell=True, cwd=cwd, env=environment,
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                               timeout=PROBE_TIMEOUT_SECONDS)
     if completed.returncode:
         detail = (completed.stderr or completed.stdout).strip().splitlines()
         raise ValueError(f"exit {completed.returncode}: {detail[-1] if detail else 'no output'}")
