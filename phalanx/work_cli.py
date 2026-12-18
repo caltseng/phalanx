@@ -317,7 +317,7 @@ def run_work(args):
         else:
             from .usage_collection import active_snapshot
 
-            if args.claude_code:
+            if getattr(args, "claude_code", False):
                 payload = active_snapshot(api, "claude-code")
             else:
                 payload = active_snapshot(api, "copilot-app", copilot_file=args.copilot_app_session)
