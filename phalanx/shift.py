@@ -332,14 +332,16 @@ def kickoff(item, worktree, nonce, work_command, base, checks_environment=None, 
     template = Template(_read_prompt("worker"))
     report_probe = (resources.files("phalanx").joinpath("prompts", "report-probe.md").read_text(encoding="utf-8")
                     if item["execution"]["state"]["target"] == "report" else "")
+    issue = item.get("source_issue")
+    source_issue = Template(_read_prompt("issue-delivery")).substitute(
+        repository=issue["repository"], number=issue["number"]) + "\n" if issue else ""
     return template.substitute(
         item_id=item["id"], execution_id=item["execution"]["id"], repository=item["repository_id"],
         target=item["execution"]["state"]["target"], goal=item["goal"], worktree=worktree, nonce=nonce, work=work_command,
         base=base, branch=item_branch(item["id"]), publication=publication, publication_mode=mode,
         pr_footer_url=pr_footer_url,
         report_probe=report_probe,
-        source_issue=(f"- Source issue: `{item['source_issue']['repository']}#{item['source_issue']['number']}`\n"
-                      if item.get("source_issue") else ""),
+        source_issue=source_issue,
         checks_environment=(f"`{checks_environment}`" if checks_environment is not None
                             else "Not configured. Do not guess an interpreter or command prefix."),
         criteria="\n".join(f"- {entry}" for entry in criteria) or "- None beyond the goal",

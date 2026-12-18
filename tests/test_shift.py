@@ -104,6 +104,8 @@ class ShiftPromptTest(unittest.TestCase):
                         "$publication", "$pr_footer_url", "$source_issue",
                     }
                     self.assertEqual(set(re.findall(self.PLACEHOLDER, rendered)) - deferred, set())
+                elif name == "issue-delivery":
+                    self.assertEqual(set(re.findall(self.PLACEHOLDER, rendered)), {"$repository", "$number"})
                 else:
                     self.assertNotRegex(rendered, self.PLACEHOLDER)
                 if name in {"captain", "keeper"}:
@@ -229,11 +231,14 @@ class ShiftPromptTest(unittest.TestCase):
                     "target": "checked_in", "publication_mode": "ready"}}}
         prompt = shift.kickoff(item, "worktree", "nonce", "phx work", "main")
         self.assertIn("Source issue: `example/project#42`", prompt)
-        self.assertIn("fully resolves the structured source issue", prompt)
-        self.assertIn("`Fixes <owner>/<repo>#<number>`", prompt)
-        self.assertIn("`<!-- phalanx:full-delivery <owner>/<repo>#<number> -->`", prompt)
-        self.assertIn("`Part of #<number>`", prompt)
+        self.assertIn("ready `checked_in` PR that fully resolves this issue", prompt)
+        self.assertIn("`Fixes example/project#42`", prompt)
+        self.assertIn("`Phalanx-Full-Delivery: example/project#42`", prompt)
+        self.assertIn("`Part of #42`", prompt)
         self.assertIn("Never infer source identity", prompt)
+        del item["source_issue"]
+        prompt = shift.kickoff(item, "worktree", "nonce", "phx work", "main")
+        self.assertNotIn("Phalanx-Full-Delivery", prompt)
 
     def test_kickoff_lets_writers_start_their_own_independent_reviewer(self):
         item = {"id": "item", "repository_id": "repo", "goal": "Deliver",

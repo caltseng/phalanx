@@ -160,19 +160,24 @@ func TestSharedQueriesPreserveStorageContract(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				if err := tx.AppendAuditEvent(row, "issue_closure_claimed", `{"claim_id":"writer"}`, testdb.QueryTime); err != nil {
+				claimTime := "2026-12-02T00:00:01.000000+00:00"
+				if err := tx.AppendAuditEvent(row, "issue_closure_claimed", `{"claim_id":"writer"}`, claimTime); err != nil {
 					return err
+				}
+				updated, err := tx.Execution("issue-item", row.ID)
+				if err != nil || updated.Version != row.Version+1 || updated.UpdatedAt != row.UpdatedAt {
+					t.Fatal("closure claim moved the execution's close time or did not advance its version", updated, err)
 				}
 				candidates, err = tx.IssueClosureCandidates("repo", "", "2026-12-01T23:59:59.000000+00:00", 2)
 				if err != nil || len(candidates) != 0 {
 					t.Fatal("active closure claim was offered again", candidates, err)
 				}
-				candidates, err = tx.IssueClosureCandidates("repo", "", testdb.QueryTime, 2)
+				candidates, err = tx.IssueClosureCandidates("repo", "", claimTime, 2)
 				if err != nil || len(candidates) != 1 {
 					t.Fatal("expired closure claim was not offered again", candidates, err)
 				}
 				event, _, stamp, err := tx.LatestIssueClosure(row.ID)
-				if err != nil || event != "issue_closure_claimed" || stamp != testdb.QueryTime {
+				if err != nil || event != "issue_closure_claimed" || stamp != claimTime {
 					t.Fatal("closure claim was not persisted", event, stamp, err)
 				}
 				return nil

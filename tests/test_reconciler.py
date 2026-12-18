@@ -252,20 +252,23 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
             "id": "repo", "remote": "https://github.com/example/repo"})[0], 200)
         queue = "/v1/repositories/repo/issue-closures"
         config = {"reconciler_id": "local", "repositories": {"repo": {"base_branch": "main"}}}
-        issue = {"number": 42, "html_url": "https://github.com/example/repo/issues/42"}
         merge_time = (datetime.now(UTC) - timedelta(minutes=5)).isoformat(timespec="seconds")
+        issue = {"number": 42, "html_url": "https://github.com/example/repo/issues/42", "updated_at": merge_time}
         cases = (
-            ("bot merge", "Fixes example/repo#42", "open", False, False, "closed", ["POST", "PATCH"]),
-            ("no keyword", "<!-- phalanx:full-delivery example/repo#42 -->", "open", False, False,
-             "closed", ["POST", "PATCH"]),
-            ("comment already written", "Fixes #42", "open", False, True, "closed", ["PATCH"]),
-            ("partial", "Fixes #42\nPart of #42", "open", False, False, "skipped", []),
-            ("quoted", "```\nFixes #42\n```", "open", False, False, "skipped", []),
-            ("already closed", "Fixes #42", "closed", False, False, "already_closed", []),
-            ("reopened", "Fixes #42", "open", True, False, "skipped", []),
-            ("reopened during reconciliation", "Fixes #42", "open", False, False, "skipped", ["POST"]),
+            ("bot merge", "Fixes example/repo#42", True, "open", "closed", ["POST", "PATCH"]),
+            ("no keyword", "", True, "open", "closed", ["POST", "PATCH"]),
+            ("comment already written", "Fixes #42", True, "open", "closed", ["PATCH"]),
+            ("partial", "Part of #42", False, "open", "skipped", []),
+            ("edited after merge", "Fixes example/repo#42", False, "open", "skipped", []),
+            ("quoted", "`example\nFixes #42\n`", False, "open", "skipped", []),
+            ("already closed", "Fixes #42", True, "closed", "already_closed", []),
+            ("reopened", "Fixes #42", True, "open", "skipped", []),
+            ("reopened during reconciliation", "Fixes #42", True, "open", "skipped", ["POST"]),
+            ("closed during history scan", "Fixes #42", True, "open", "already_closed", ["POST"]),
+            ("uncertain comment applied", "Fixes #42", True, "open", "closed", ["POST", "PATCH"]),
+            ("uncertain comment absent", "Fixes #42", True, "open", "skipped", ["POST"]),
         )
-        for index, (name, body, state, reopened, commented, outcome, methods) in enumerate(cases):
+        for index, (name, body, full, state, outcome, methods) in enumerate(cases):
             with self.subTest(name=name):
                 pr_url = f"https://github.com/example/repo/pull/{7 + index}"
                 status, item = self.request("/v1/items", OWNER, {
@@ -275,7 +278,7 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
                 path = f"/v1/items/{item['id']}/executions/{item['execution']['id']}"
                 self.assertEqual(self.request(path + "/issue-closure", RUNNER,
                                               {"claim_id": uuid4().hex})[0], 409)
-                writer_token = str(index) * 32
+                writer_token = f"{index:032x}"
                 claimed = claim_stage(self, item["id"], writer_token, session_ref=f"closure-{index}")
                 version, attempt = claimed["execution"]["version"], claimed["attempt_id"]
                 for stage, evidence in (("development", {"candidate": HEAD}),
@@ -288,16 +291,29 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
                     version, attempt = binding["version"], binding["writer"]["attempt_id"]
                 primary = replace(pull_request(HEAD, item_branch(item["id"]), state="closed"),
                                   number=7 + index, url=pr_url, merged=True, merge_commit_sha=OTHER,
-                                  merged_at=merge_time, body=body)
+                                  merged_at=merge_time)
                 source = {**issue, "state": state}
                 mutations = []
                 comment = f"Delivered by {pr_url} (verified Phalanx check-in)."
-                comments = [{"id": 1, "user": {"login": "bot"}, "body": comment,
-                             "html_url": issue["html_url"] + "#issuecomment-1"}] if commented else []
-                events = [{"event": "reopened", "created_at": merge_time}] if reopened else []
+                comment_row = {"id": 1, "user": {"login": "bot"}, "body": comment,
+                               "html_url": issue["html_url"] + "#issuecomment-1"}
+                comments = [comment_row] if name == "comment already written" else []
+                events = [{"event": "reopened", "created_at": merge_time}] if name == "reopened" else []
 
                 def transport(request, timeout):
                     route = urlsplit(request.full_url).path
+                    if route == f"/repos/example/repo/pulls/{primary.number}":
+                        payload = {"html_url": pr_url, "number": primary.number, "node_id": "node",
+                                   "state": "closed", "merged": True, "draft": False, "mergeable": None,
+                                   "head": {"ref": primary.head_ref, "sha": HEAD},
+                                   "base": {"ref": "main", "sha": BASE, "repo": {"full_name": "example/repo"}},
+                                   "merge_commit_sha": OTHER, "merged_at": merge_time, "body": body}
+                        return HTTPResponse(200, {}, json.dumps(payload).encode())
+                    if route == f"/repos/example/repo/git/commits/{HEAD}":
+                        message = "Deliver change"
+                        if full:
+                            message += "\n\nPhalanx-Full-Delivery: example/repo#42\nCo-authored-by: reviewer <r@example.com>"
+                        return HTTPResponse(200, {}, json.dumps({"sha": HEAD, "message": message}).encode())
                     self.assertIn("/repos/example/repo/issues/42", route)
                     if request.method != "GET":
                         self.assertEqual(api.call(f"/v1/items/{item['id']}")["execution"]["state"]["status"],
@@ -308,8 +324,15 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
                             self.assertEqual(data["body"], comment)
                             if name == "reopened during reconciliation":
                                 events.append({"event": "reopened", "created_at": datetime.now(UTC).isoformat()})
+                            if name != "uncertain comment absent":
+                                comments.append(comment_row)
+                            if name.startswith("uncertain comment"):
+                                return HTTPResponse(500, {}, b"{}")
                             return HTTPResponse(201, {}, request.data)
                         self.assertEqual(data, {"state": "closed", "state_reason": "completed"})
+                        source["state"] = "closed"
+                    elif (name == "closed during history scan" and mutations == ["POST"]
+                          and route.endswith("/events")):
                         source["state"] = "closed"
                     result = events if route.endswith("/events") else comments if route.endswith("/comments") else source
                     return HTTPResponse(200, {}, json.dumps(result).encode())
@@ -318,10 +341,22 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
                 reconciler = Reconciler(config, self.root / "state", api, github_token="token",
                                         github_client=lambda *args, **kwargs: github)
                 reads = FakeGitHub([primary], parents=(BASE, HEAD))
-                with patch.multiple(github, get_pull_request=reads.get_pull_request,
-                                    list_matching_pull_requests=reads.list_matching_pull_requests,
+                with patch.multiple(github, list_matching_pull_requests=reads.list_matching_pull_requests,
                                     get_commit_parents=reads.get_commit_parents):
-                    self.assertEqual(reconciler.run_pass(), {"observed": 1, "checked": 0, "errors": []})
+                    first = reconciler.run_pass()
+                    if name.startswith("uncertain comment"):
+                        self.assertEqual(mutations, ["POST"])
+                        error, = first["errors"]
+                        self.assertIn("comment on source issue: GitHub returned HTTP 500", error)
+                        self.assertEqual(api.call(queue)["items"], [])
+                        with write_transaction(self.path) as db:
+                            db.execute("UPDATE transition_history SET created_at=? "
+                                       "WHERE execution_id=? AND event='issue_closure_claimed'",
+                                       ((datetime.now(UTC) - timedelta(hours=1)).isoformat(),
+                                        item["execution"]["id"]))
+                        reconciler.backoff.clear()
+                    else:
+                        self.assertEqual(first, {"observed": 1, "checked": 0, "errors": []})
                     self.assertEqual(reconciler.run_pass(), {"observed": 0, "checked": 0, "errors": []})
                 self.assertEqual(mutations, methods)
                 self.assertEqual(api.call(queue)["items"], [])

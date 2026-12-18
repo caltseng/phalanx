@@ -31,9 +31,10 @@ func (tx *Tx) RecordHistory(id string, version int64, attemptID *string, event, 
 	return err
 }
 
-// Audit events advance the version, not the stage, attempt or scheduling state.
+// Audit events advance the version without moving a completed execution's close time.
 func (tx *Tx) AppendAuditEvent(row storage.Execution, event, details, now string) error {
-	result, err := tx.conn.ExecContext(tx.ctx, "UPDATE executions SET version=version+1,updated_at=? WHERE id=? AND version=?",
+	result, err := tx.conn.ExecContext(tx.ctx, `UPDATE executions SET version=version+1,
+		updated_at=CASE WHEN outcome IS NULL THEN ? ELSE updated_at END WHERE id=? AND version=?`,
 		now, row.ID, row.Version)
 	if err != nil {
 		return err

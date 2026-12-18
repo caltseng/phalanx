@@ -18,6 +18,7 @@ from .cli_errors import GitHubError
 
 _SHA = re.compile(r"[0-9a-fA-F]{40}")
 _NEXT_LINK = re.compile(r'<([^>]+)>\s*;\s*rel="next"')
+GITHUB_TIMEOUT_SECONDS = 30
 # Reconciler observation window for post-merge deployments.
 DEPLOYMENT_WINDOW = timedelta(hours=24)
 GITHUB_REMOTE = re.compile(
@@ -116,7 +117,6 @@ class PullRequest:
     merged_at: str | None = None
     additions: int | None = None
     deletions: int | None = None
-    body: str = ""
 
 
 def _pull_request(data: dict, *, exact: bool = False) -> PullRequest:
@@ -141,7 +141,6 @@ def _pull_request(data: dict, *, exact: bool = False) -> PullRequest:
         merged_at=data.get("merged_at"),
         additions=data.get("additions"),
         deletions=data.get("deletions"),
-        body="" if data.get("body") is None else data["body"],
     )
     if (
         type(result.number) is not int or result.number < 1
@@ -166,7 +165,6 @@ def _pull_request(data: dict, *, exact: bool = False) -> PullRequest:
         or not _SHA.fullmatch(result.base_sha)
         or (result.merge_commit_sha is not None and not _SHA.fullmatch(result.merge_commit_sha))
         or (result.merged_at is not None and not isinstance(result.merged_at, str))
-        or not isinstance(result.body, str)
     ):
         raise ValueError("invalid pull request fields")
     return result
@@ -221,7 +219,7 @@ class GitHubClient:
             body = json.dumps(payload).encode()
         request = Request(url, data=body, headers=headers, method=method)
         try:
-            response = self._transport(request, 30)
+            response = self._transport(request, GITHUB_TIMEOUT_SECONDS)
         except (OSError, http.client.HTTPException) as error:
             raise GitHubError(
                 operation, f"transport failure ({type(error).__name__})",
@@ -288,12 +286,16 @@ class GitHubClient:
             raise GitHubError(operation, "invalid issue response (expected an issue, not a PR)") from None
         return issue
 
-    def issue_state(self, number: int) -> str:
+    def issue_state(self, number: int) -> tuple[str, datetime]:
         operation = "read source issue state"
-        state = self._issue_response(number, operation).get("state")
-        if state not in ("open", "closed"):
-            raise GitHubError(operation, "invalid issue state")
-        return state
+        data = self._issue_response(number, operation)
+        try:
+            updated_at = datetime.fromisoformat(data["updated_at"])
+            if data["state"] in ("open", "closed") and updated_at.utcoffset() is not None:
+                return data["state"], updated_at
+        except (KeyError, TypeError, ValueError):
+            pass
+        raise GitHubError(operation, "invalid issue state")
 
     def issue_reopened_since(self, number: int, merged_at: datetime) -> bool:
         operation = "read source issue events"
@@ -537,18 +539,32 @@ class GitHubClient:
             pass
         raise GitHubError(operation, "invalid target branch response")
 
-    def get_commit_parents(self, sha: str) -> tuple[str, ...]:
+    def _commit_object(self, sha: str, operation: str) -> dict:
         if not _SHA.fullmatch(sha):
             raise ValueError("a full commit SHA is required")
-        operation = "get test merge commit"
         data, _ = self._request(operation, "GET", f"{self._repo_url}/git/commits/{sha}")
+        if not isinstance(data, dict) or data.get("sha") != sha:
+            raise GitHubError(operation, "invalid Git commit identity")
+        return data
+
+    def get_commit_parents(self, sha: str) -> tuple[str, ...]:
+        operation = "get test merge commit"
+        data = self._commit_object(sha, operation)
         try:
             parents = tuple(parent["sha"] for parent in data["parents"])
-            if data["sha"] == sha and all(_SHA.fullmatch(parent) for parent in parents):
+            if all(_SHA.fullmatch(parent) for parent in parents):
                 return parents
         except (KeyError, TypeError):
             pass
         raise GitHubError(operation, "invalid test merge commit response")
+
+    def get_commit_message(self, sha: str) -> str:
+        operation = "get merged PR head commit message"
+        data = self._commit_object(sha, operation)
+        message = data.get("message")
+        if not isinstance(message, str):
+            raise GitHubError(operation, "invalid Git commit message")
+        return message
 
     def is_on_branch(self, sha: str, branch: str) -> bool:
         """Whether the commit is reachable from the branch tip."""

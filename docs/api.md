@@ -107,13 +107,7 @@ execution from a closed one and keeps the item's output type. When live Captains
 but none charters the repository, intake returns `warnings` and parks the execution in
 `waiting_for_input` so the owner can extend a charter or cancel.
 
-Issue imports set `source_issue: {"repository": "owner/repo", "number": 42}`. Its
-repository must match the registered GitHub remote. The runner lists pending verified
-check-ins at `GET /v1/repositories/{repository_id}/issue-closures` and uses
-`POST /v1/items/{item_id}/executions/{execution_id}/issue-closure` with a `claim_id`.
-Reusing the ID reads the same active claim. Submitting that ID with the `outcome`
-(`closed`, `already_closed` or `skipped`) and `reason` records the result on the timeline.
-An expired claim can be taken over; a recorded result is final for that execution.
+See [issue closures](work-items.md#source-issue-closure).
 
 Steering (`PATCH` on an execution) is allowed only while queued, with these exceptions:
 

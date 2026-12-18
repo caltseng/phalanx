@@ -1,47 +1,22 @@
 """Close only the authorized source issue of a verified, full delivery."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 import re
 
 from .cli_errors import GitHubError, ReconcilerError
+from .github import GITHUB_TIMEOUT_SECONDS
 
 
-def delivery_scope(body, repository, number):
-    qualified = re.escape(f"{repository}#{number}")
-    reference = rf"(?:{qualified}|#{number})"
-    full = re.compile(rf"(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+{reference}[.]?", re.I)
-    partial = re.compile(rf"(?:part of|refs):?\s+{reference}[.]?", re.I)
-    marker = f"<!-- phalanx:full-delivery {repository}#{number} -->".casefold()
-    found_full, fence, end_html = False, None, None
-    for line in body.splitlines():
-        text = line.strip()
-        if fence:
-            if re.fullmatch(re.escape(fence[0]) + "{%d,}" % len(fence), text):
-                fence = None
-            continue
-        if end_html:
-            if end_html in text.casefold():
-                end_html = None
-            continue
-        if len(line) - len(line.lstrip(" ")) >= 4 or line.startswith("\t"):
-            continue
-        opener = re.match(r"`{3,}|~{3,}", text)
-        if opener:
-            fence = opener[0]
-        elif partial.fullmatch(text):
-            return "partial"
-        elif line == line.lstrip() and (text.casefold() == marker or full.fullmatch(text)):
-            found_full = True
-        else:
-            html = re.search(r"<!--|<(pre|code|script|style)(?:\s|>)", text, re.I)
-            if html:
-                end = "-->" if html[1] is None else f"</{html[1].lower()}>"
-                if end not in text[html.end():].casefold() and not text.casefold().endswith(end):
-                    end_html = end
-    return "full" if found_full else None
+def declares_full_delivery(message, repository, number):
+    _, separator, tail = "\n".join(message.splitlines()).rstrip("\n").rpartition("\n\n")
+    lines = tail.splitlines()
+    if not separator or not all(re.fullmatch(r"[A-Za-z0-9-]+: \S.*", line) for line in lines):
+        return False
+    scope = [line.casefold() for line in lines if line.casefold().startswith("phalanx-full-delivery:")]
+    return scope == [f"phalanx-full-delivery: {repository.casefold()}#{number}"]
 
 
-def close_delivered_issue(github, job):
+def close_delivered_issue(github, job, reserve_comment):
     issue, output = job["source_issue"], job["pull"]
     repository, number = issue["repository"], issue["number"]
     prefix = f"https://github.com/{repository}/pull/"
@@ -53,10 +28,6 @@ def close_delivered_issue(github, job):
             or pull.merge_commit_sha != output["merge_commit"] or pull.head_sha != output["revision"]["head"]
             or job["target_branch"] and pull.base_ref != job["target_branch"]):
         raise ReconcilerError("GitHub did not confirm the delivered primary PR merge")
-    scope = delivery_scope(pull.body, repository, number)
-    if scope != "full":
-        return "skipped", ("Primary PR is a partial delivery" if scope == "partial"
-                           else "Primary PR does not declare full delivery of this issue")
     if not pull.merged_at:
         raise ReconcilerError("GitHub did not provide the primary PR merge time")
     merged_at = datetime.fromisoformat(pull.merged_at)
@@ -67,25 +38,38 @@ def close_delivered_issue(github, job):
     expires = datetime.fromisoformat(job["expires_at"])
 
     def require_live_claim():
-        if datetime.now(UTC) >= expires:
-            raise ReconcilerError("Source issue closure claim expired before the GitHub write")
+        if datetime.now(UTC) + timedelta(seconds=GITHUB_TIMEOUT_SECONDS) >= expires:
+            raise ReconcilerError("Source issue closure claim has insufficient time for the GitHub write")
 
     def protected_state():
-        if github.issue_state(number) == "closed":
+        before = github.issue_state(number)
+        if before[0] == "closed":
             return "already_closed", "Source issue was already closed"
         if github.issue_reopened_since(number, merged_at):
             return "skipped", "Source issue was reopened at or after the primary PR merge"
+        after = github.issue_state(number)
+        if after[0] == "closed":
+            return "already_closed", "Source issue was already closed"
+        if before != after:
+            raise ReconcilerError("Source issue changed while its history was read; retry before closing")
         return None
 
     try:
+        message = github.get_commit_message(pull.head_sha)
+        if not declares_full_delivery(message, repository, number):
+            return "skipped", "Merged PR head does not declare full delivery of this issue"
         protected = protected_state()
         if protected:
             return protected
         comment = f"Delivered by {url} (verified Phalanx check-in)."
         if not any(existing.body == comment for existing in github.issue_comments(number, since=merged_at, page_limit=5)):
+            reservation = reserve_comment()
+            if not reservation["reserved"]:
+                return "skipped", "A prior PR-linked comment attempt could not be confirmed; not posting again"
+            expires = datetime.fromisoformat(reservation["expires_at"])
             require_live_claim()
             github.add_issue_comment(number, comment)
-        # Re-read immediately before the write; GitHub does not support conditional issue PATCHes.
+        # End on a fresh state read, not a potentially long history scan.
         protected = protected_state()
         if protected:
             return protected
