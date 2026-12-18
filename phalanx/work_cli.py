@@ -278,9 +278,24 @@ def configure_work_parser(work):
     failure.add_argument("--rerun", choices=("passed", "failed"), help="the single same-head diagnostic rerun")
     failure.add_argument("--runner", help="runner class or CPU, if known")
     failure.add_argument("--quarantine-item", help="the quarantine item, once the Captain names it")
+    actions.add_parser("client", help="show the Phalanx client this command runs; needs no credential")
+    return actions
+
+
+def client_info():
+    """The client this work command runs: its package, work subcommands and shift prompts."""
+    from argparse import ArgumentParser
+    from .shift_cli import PROMPTS
+
+    return {"phalanx": str(Path(__file__).resolve().parent),
+            "work_commands": sorted(configure_work_parser(ArgumentParser()).choices),
+            "prompts": sorted(PROMPTS)}
 
 
 def run_work(args):
+    if args.work_command == "client":
+        print_json(client_info())
+        return
     base_url, token = credential()
     api = guarded(APIClient(base_url, token).call, token)
     if args.work_command == "status":

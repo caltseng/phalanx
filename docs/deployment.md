@@ -37,8 +37,8 @@ Repository variables configure it: `PHALANX_DEPLOY_WIF_PROVIDER`,
 `PHALANX_DEPLOY_SERVICE_ACCOUNT`, `PHALANX_DEPLOY_PROJECT`, `PHALANX_DEPLOY_REGION`,
 `PHALANX_DEPLOY_SERVICE`, `PHALANX_DEPLOY_IMAGE` (repository path without tag),
 `PHALANX_DEPLOY_SQL_INSTANCE` and optional `PHALANX_DEPLOY_PROBE_SECRET`. Without the first
-two the workflow skips. The pipeline is Google Cloud-specific and needs an existing service:
-[first-time bootstrap](cloud-run-bootstrap.md) creates it, the database, least-privilege
+two the workflow skips. The Google Cloud-specific pipeline needs an existing service, which
+[first-time bootstrap](cloud-run-bootstrap.md) creates with its database, least-privilege
 accounts and Workload Identity Federation.
 
 **Pause** by setting `PHALANX_DEPLOY_PAUSED` to `true` or disabling the workflow; later
@@ -95,11 +95,17 @@ sections verbatim and record recipient/revision/acknowledgment; a sent message i
 readback. Notify the current Captain after a rollout for bounded reconciliation; this
 grants no capacity increase.
 
+## Client adoption
+
+Switch the `phx` wrapper and every snapshot-bound shift-config command (like `work_command`)
+together: hold `phx shift launch`, back them up, replace all, then run
+`phx shift client-check --config <config>` through the new wrapper to verify every kickoff
+command runs this client. Restore every backup on any failure.
+
 ## Local self-host (unsupported for production)
 
 Templates default to [SQLite](configuration.md#local-storage-modes); run a verified
-[Go package](../server/README.md#build-a-package). `python -m phalanx deploy --help` lists
-every subcommand and option.
+[Go package](../server/README.md#build-a-package).
 
 ### New installation
 
@@ -135,9 +141,9 @@ restart loops. On Windows run the API and reconciler tasks at Normal priority.
 ### Existing installations
 
 **Never run `deploy init` on a live home, rename it, change its locator or relocate its
-database.** `deploy check --config <file>` checks paths and credential presence read-only.
-It uses the configured `server.go_binary` to validate storage settings without opening the
-store, acquiring a lock, or starting a server.
+database.** `deploy check --config <file>` read-only checks paths, credential presence and,
+through `server.go_binary`, storage settings, without opening the store, locking or starting
+a server.
 Upgrade and roll back through the [upgrade procedure](#standing-authority-for-compatible-upgrades):
 select the verified package with [package selection](configuration.md#http-package-selection);
 rollback selects the verified previous package on compatible current data. Retire an old
