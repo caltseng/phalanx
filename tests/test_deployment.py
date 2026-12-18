@@ -613,6 +613,51 @@ class ChecksWrapperTest(unittest.TestCase):
             self.assertFalse((tree / "node_modules").exists())
             self.assertEqual(list(tree.glob(".phalanx-checks-*")), [])
 
+    def test_candidate_requires_a_current_approval_and_refuses_linked_modules(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            environment, tree = root / "heartbeat", root / "worktree"
+            environment.mkdir()
+            tree.mkdir()
+            candidate = root / "heartbeat.phalanx-npm-candidate"
+            modules = candidate / "node_modules"
+            modules.mkdir(parents=True)
+            (modules / "sentinel").write_text("candidate")
+            for directory in (environment, candidate):
+                (directory / ".phalanx-npm-owner").write_text('"' + "a" * 32 + '"')
+            lock = b'{"lockfileVersion":3,"name":"candidate"}\n'
+            (tree / "package-lock.json").write_bytes(lock)
+            (candidate / "lock.sha256").write_text(hashlib.sha256(lock).hexdigest())
+            (candidate / "reviewed-head").write_text("a" * 40)
+            script = Path(__file__).resolve().parents[1] / "scripts" / "checks.ps1"
+            probe = root / "probe.py"
+            probe.write_text("from pathlib import Path\nprint(Path('node_modules/sentinel').read_text())\n")
+            command = ["powershell", "-NoProfile", "-File", str(script),
+                       "-EnvironmentRoot", str(environment), sys.executable, str(probe)]
+
+            def run():
+                return subprocess.run(command, cwd=tree, capture_output=True, text=True)
+
+            approval = environment / "reviewed-candidate.json"
+            approval.write_text(json.dumps({"branch": "candidate", "head": "b" * 40}))
+            self.assertIn("checks env stale", run().stderr)
+            approval.write_text(json.dumps({"branch": "candidate", "head": "a" * 40}))
+            result = run()
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("candidate", result.stdout)
+            self.assertFalse((tree / "node_modules").exists())
+            (candidate / "node-runtime").write_text("win32-x64-000")
+            self.assertIn("different Node platform or ABI", run().stderr)
+            (candidate / "node-runtime").unlink()
+            original = modules.rename(candidate / "original")
+            subprocess.run(
+                ["powershell", "-NoProfile", "-Command",
+                 "New-Item -ItemType Junction -Path node_modules -Target $env:PREPARED_MODULES | Out-Null"],
+                cwd=candidate, env={**os.environ, "PREPARED_MODULES": str(original)}, check=True)
+            self.assertIn("prepared node_modules contains a linked directory", run().stderr)
+            self.assertEqual((original / "sentinel").read_text(), "candidate")
+            self.assertFalse((tree / "node_modules").exists())
+
 
 class ServerPriorityTest(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "Windows process scheduling")

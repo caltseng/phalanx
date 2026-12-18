@@ -21,31 +21,60 @@ try {
     $sha.Dispose()
 }
 $managed = $envRoot + '.phalanx-npm'
+$candidate = $managed + '-candidate'
 $stamp = $null
 $scratch = $null
 $ownsModules = $false
 try {
     $directories = @($envRoot)
-    if (Test-Path -LiteralPath $managed -PathType Container) {
-        $marker = Join-Path $managed '.phalanx-npm-owner'
-        $owner = Join-Path $envRoot '.phalanx-npm-owner'
-        if (-not ((Get-Item -LiteralPath $managed -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -and
-            (Test-Path -LiteralPath $marker -PathType Leaf) -and
-            (Test-Path -LiteralPath $owner -PathType Leaf)) {
-            $token = [IO.File]::ReadAllText($owner)
-            if ($token -cmatch '^"[0-9a-f]{32}"$' -and [IO.File]::ReadAllText($marker) -ceq $token) {
-                $directories = @($managed, $envRoot)
+    $owner = Get-Item -LiteralPath (Join-Path $envRoot '.phalanx-npm-owner') -Force -ErrorAction SilentlyContinue
+    if ($owner -and -not $owner.PSIsContainer -and -not ($owner.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        $token = [IO.File]::ReadAllText($owner.FullName)
+        if ($token -cmatch '^"[0-9a-f]{32}"$') {
+            foreach ($sibling in @($candidate, $managed)) {
+                if (-not (Test-Path -LiteralPath $sibling -PathType Container) -or
+                    ((Get-Item -LiteralPath $sibling -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+                $marker = Get-Item -LiteralPath (Join-Path $sibling '.phalanx-npm-owner') -Force -ErrorAction SilentlyContinue
+                if ($marker -and -not $marker.PSIsContainer -and
+                    -not ($marker.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+                    [IO.File]::ReadAllText($marker.FullName) -ceq $token) {
+                    $directories = @($sibling) + $directories
+                }
             }
         }
     }
     foreach ($directory in $directories) {
         $stampPath = Join-Path $directory 'lock.sha256'
         if (-not (Test-Path -LiteralPath $stampPath -PathType Leaf)) { continue }
+        if ((Get-Item -LiteralPath $stampPath -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw 'checks environment has a linked lock stamp; use CI'
+        }
         # Readers share the stamp; refresh cannot retire it until managed checks finish.
         $stamp = [IO.StreamReader]::new([IO.File]::Open($stampPath, 'Open', 'Read', 'Read'))
         if ($actual -eq $stamp.ReadToEnd().Trim().ToLowerInvariant()) {
-            $target = [IO.Path]::GetFullPath((Join-Path $directory 'node_modules'))
-            break
+            $approved = $true
+            if ($directory -eq $candidate) {
+                $review = Get-Item -LiteralPath (Join-Path $envRoot 'reviewed-candidate.json') -Force -ErrorAction SilentlyContinue
+                $head = Get-Item -LiteralPath (Join-Path $candidate 'reviewed-head') -Force -ErrorAction SilentlyContinue
+                $approved = $false
+                if ($review -and $head -and -not ($review.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+                    -not ($head.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                    $approval = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($review.FullName))
+                    $approved = $approval.head -cmatch '^([a-f0-9]{40}|[a-f0-9]{64})$' -and
+                        $approval.head -ceq [IO.File]::ReadAllText($head.FullName).Trim()
+                }
+            }
+            if ($approved) {
+                $runtimeStamp = Join-Path $directory 'node-runtime'
+                if ($directory -ne $envRoot -and (Test-Path -LiteralPath $runtimeStamp -PathType Leaf)) {
+                    $runtime = & node -p "[process.platform,process.arch,process.versions.modules].join('-')"
+                    if ($global:LASTEXITCODE -ne 0 -or $runtime -cne [IO.File]::ReadAllText($runtimeStamp).Trim()) {
+                        throw 'checks environment uses a different Node platform or ABI; use CI'
+                    }
+                }
+                $target = [IO.Path]::GetFullPath((Join-Path $directory 'node_modules'))
+                break
+            }
         }
         $stamp.Dispose()
         $stamp = $null

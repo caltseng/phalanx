@@ -152,7 +152,9 @@ to replace other dependencies. Operators must replace junction-creating shims an
 retire prepared junctions while checks are idle. Never run `npm ci` or `npm install`
 in a prepared-env worktree.
 
-The [Captain wake automatically refreshes managed npm environments](npm-provisioning.md#prepared-checks-refresh); writers use CI while their local environment is stale.
+The [Captain wake automatically refreshes managed npm environments](npm-provisioning.md#prepared-checks-refresh),
+including [Heartbeat's reviewed prebuilds](npm-provisioning.md#heartbeat-on-windows-x64) and an optional
+[reviewed branch lockfile](npm-provisioning.md#a-reviewed-branch-lockfile). Writers use CI while their local environment is stale.
 
 ### Captain and delegated intake
 

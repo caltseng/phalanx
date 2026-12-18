@@ -1,16 +1,18 @@
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import sqlite3
+import tarfile
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from phalanx import prepared_checks, shift, shift_cli, workspaces
+from phalanx import prepared_checks, prepared_native, shift, shift_cli, workspaces
 from phalanx.api_client import APIClient, APIError
 from phalanx.charter import load_charter
 from phalanx.work_cli import credential
@@ -63,8 +65,79 @@ class PreparedChecksTest(unittest.TestCase):
 
     def test_skipped_root_prepare_hook_is_not_safe_to_stamp(self):
         with self.assertRaisesRegex(shift.ShiftError, "base manifest has npm install hooks"):
-            prepared_checks._require_script_free(
-                b'{"scripts":{"prepare":"node patch-dependencies.js"}}', {})
+            prepared_checks._require_no_root_hooks(b'{"scripts":{"prepare":"node patch-dependencies.js"}}')
+
+    def test_heartbeat_mapping_publishes_only_complete_reviewed_native_files(self):
+        def registry(name, version, **metadata):
+            return {"version": version,
+                    "resolved": f"https://registry.npmjs.org/{name}/-/{name.rsplit('/', 1)[-1]}-{version}.tgz",
+                    "integrity": "sha512-" + "A" * 86 + "==", **metadata}
+
+        packages = {
+            "node_modules/esbuild": registry("esbuild", "0.25.12", hasInstallScript=True),
+            "node_modules/@esbuild/win32-x64": registry("@esbuild/win32-x64", "0.25.12", optional=True),
+            "node_modules/fsevents": registry("fsevents", "2.3.3", hasInstallScript=True, optional=True, os=["darwin"]),
+            "node_modules/better-sqlite3": registry("better-sqlite3", "12.9.1", hasInstallScript=True),
+        }
+        packages["node_modules/esbuild"]["integrity"] = prepared_native.ESBUILD_INTEGRITY
+        packages["node_modules/@esbuild/win32-x64"]["integrity"] = prepared_native.ESBUILD_WIN_INTEGRITY
+        lock = json.dumps({"packages": packages}).encode()
+        binary = b"reviewed native binary"
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            environment = root / "heartbeat"
+            environment.mkdir()
+            mapping = {"checkout": str(root / "checkout"), "base_branch": "main",
+                       "checks_environment": f'& "{environment / "checks.ps1"}"'}
+            self.assertIsNone(prepared_checks._environment_root(mapping))
+            (environment / "lock.sha256").touch()
+            self.assertEqual(prepared_checks._environment_root(mapping), environment)
+            prebuilds = environment / "prebuilds"
+            prebuilds.mkdir()
+            archive = prebuilds / prepared_native.SQLITE_ARCHIVE
+            with tarfile.open(archive, "w:gz") as tar:
+                member = tarfile.TarInfo(prepared_native.SQLITE_MEMBER)
+                member.size = len(binary)
+                tar.addfile(member, io.BytesIO(binary))
+            original = archive.read_bytes()
+
+            def install(staging, *, timeout):
+                self.assertEqual((staging / "package-lock.json").read_bytes(), lock)
+                self.assertFalse(staging.is_relative_to(root / "worktrees"))
+                for location in ("esbuild", "@esbuild/win32-x64", "better-sqlite3"):
+                    package = staging / "node_modules" / location
+                    package.mkdir(parents=True)
+                    (package / "package.json").write_text("{}")
+                (staging / "node_modules/@esbuild/win32-x64/esbuild.exe").write_bytes(b"registry prebuild")
+
+            with mock.patch.object(prepared_checks, "_base_inputs", return_value=(b"{}", lock)), \
+                 mock.patch.object(prepared_checks, "_node_runtime", return_value="win32-x64-115") as runtime, \
+                 mock.patch.object(prepared_checks, "install_npm", side_effect=install) as npm, \
+                 mock.patch.object(prepared_native, "SQLITE_ARCHIVE_SHA256", hashlib.sha256(original).hexdigest()), \
+                 mock.patch.object(prepared_native, "SQLITE_BINARY_SHA256", hashlib.sha256(binary).hexdigest()):
+                def refresh():
+                    return prepared_checks._refresh(environment, "remote", mapping, root / "worktrees")
+
+                runtime.return_value = "win32-x64-127"
+                with self.assertRaisesRegex(shift.ShiftError, "without a reviewed prebuild"):
+                    refresh()
+                runtime.return_value = "win32-x64-115"
+                archive.write_bytes(b"unverified")
+                with self.assertRaisesRegex(shift.ShiftError, "archive checksum"):
+                    refresh()
+                npm.assert_not_called()
+                archive.write_bytes(original)
+                self.assertTrue(refresh())
+                target = root / "heartbeat.phalanx-npm"
+                self.assertEqual((target / "node-runtime").read_text().strip(), "win32-x64-115")
+                installed = target / "node_modules" / "better-sqlite3" / prepared_native.SQLITE_MEMBER
+                self.assertEqual(installed.read_bytes(), binary)
+                self.assertTrue(refresh())
+                npm.assert_called_once()
+                installed.write_bytes(b"damaged")
+                self.assertTrue(refresh())
+                self.assertEqual(installed.read_bytes(), binary)
+                self.assertEqual(npm.call_count, 2)
 
     def test_matching_stamp_repairs_empty_legacy_and_incomplete_preferred_tree(self):
         with TemporaryDirectory() as temporary:
@@ -209,6 +282,33 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         self.assertNotEqual((environment / "lock.sha256").read_text(encoding="ascii").strip(), digest)
         self.assertEqual((checkout / "package-lock.json").read_text(encoding="utf-8"), "dirty")
 
+    def test_reviewed_origin_candidate_uses_a_separate_tree_and_rejects_moved_head(self):
+        origin, checkout, environment = self._prepared_web()
+        lock = b'{"lockfileVersion":3,"name":"candidate","packages":{}}\n'
+        git(origin, "switch", "-c", "candidate")
+        (origin / "package-lock.json").write_bytes(lock)
+        git(origin, "-c", "core.autocrlf=false", "add", "package-lock.json")
+        git(origin, "commit", "-m", "Pinned dependency input")
+        head = git(origin, "rev-parse", "HEAD").strip()
+        review = environment / "reviewed-candidate.json"
+        review.write_text(json.dumps({"branch": "candidate", "head": head}), encoding="utf-8")
+        (checkout / "package-lock.json").write_text("dirty", encoding="utf-8")
+        base_stamp = (environment / "lock.sha256").read_bytes()
+
+        def install(staging, *, timeout):
+            self.assertEqual((staging / "package-lock.json").read_bytes(), lock)
+
+        mapping = self.config["repositories"]["web"]
+        with mock.patch.object(prepared_checks, "install_npm", side_effect=install) as npm:
+            self.assertTrue(prepared_checks._refresh(environment, origin.as_uri(), mapping, self.config["worktrees"]))
+            git(origin, "commit", "--allow-empty", "-m", "Unreviewed head")
+            with self.assertRaisesRegex(shift.ShiftError, "no longer matches its reviewed head"):
+                prepared_checks._refresh(environment, origin.as_uri(), mapping, self.config["worktrees"])
+            npm.assert_called_once()
+        candidate = environment.with_name(environment.name + ".phalanx-npm-candidate")
+        self.assertEqual((candidate / "reviewed-head").read_text().strip(), head)
+        self.assertEqual((environment / "lock.sha256").read_bytes(), base_stamp)
+
     def test_refresh_failure_is_one_non_gating_flag_and_clears_after_recovery(self):
         origin, _, environment = self._prepared_web()
         before = (environment / "lock.sha256").read_bytes()
@@ -218,7 +318,8 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
                             encoding="utf-8")
         git(origin, "commit", "-am", "Change lockfile")
         api = mock.Mock(wraps=self.api)
-        with mock.patch("phalanx.prepared_checks.install_npm") as npm:
+        with mock.patch("phalanx.prepared_checks.install_npm") as npm, \
+             mock.patch("phalanx.prepared_checks._node_runtime", return_value="win32-x64-115"):
             for _ in range(2):
                 wake = shift.wake(api, self.charter, captain, config=self.config)
                 flags = [flag for flag in wake["status"]["flags"] if flag["kind"].startswith("checks_refresh_failed_")]
