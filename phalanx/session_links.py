@@ -9,6 +9,12 @@ PREFIX = {"copilot-app": "ghapp://sessions/", "codex": "codex://threads/",
           "claude-code": "claude-code://sessions/"}
 # Runtimes whose workers open by worktree path and need no shared native workspace.
 PATH_LAUNCHED = {"codex", "claude-code"}
+WORKSPACE_PLACEHOLDER = "SET_NATIVE_WORKSPACE"
+
+
+def has_session_workspace(config):
+    workspace = config.get("session_workspace")
+    return isinstance(workspace, str) and bool(workspace.strip()) and workspace.strip() != WORKSPACE_PLACEHOLDER
 
 
 def session_reference(reference, runtime=None):

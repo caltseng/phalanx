@@ -50,8 +50,17 @@ class OnboardingTests(SharedServerFixture, unittest.TestCase):
     def statuses(self, report):
         return {step["step"]: step["status"] for step in report["steps"]}
 
-    def test_onboards_from_nothing_then_verifies_without_rewriting(self):
-        report, found = self.onboard(remote=str(self.remote), checkout=str(self.checkout), project_id="p1",
+    def test_onboards_codex_without_project_or_host(self):
+        self.assert_onboards_by_path("codex")
+
+    def test_onboards_claude_code_without_project_or_host(self):
+        self.assert_onboards_by_path("claude-code")
+
+    def assert_onboards_by_path(self, runtime):
+        config = json.loads(self.config.read_text(encoding="utf-8"))
+        config["runtime"] = runtime
+        self.config.write_text(json.dumps(config), encoding="utf-8")
+        report, found = self.onboard(remote=str(self.remote), checkout=str(self.checkout),
                                      owner_token=OWNER, runner_token=RUNNER, github_token="gh")
         self.assertEqual(self.statuses(report), {
             "registration": "done", "checkout": "done", "runtime_project": "ok", "mapping": "done",
@@ -63,8 +72,9 @@ class OnboardingTests(SharedServerFixture, unittest.TestCase):
         self.assertTrue((self.checkout / "README").exists())
         config = json.loads(self.config.read_text(encoding="utf-8"))
         self.assertEqual(config["repositories"]["repo"], {
-            "checkout": str(self.checkout), "base_branch": "trunk", "host_id": "local", "project_id": "p1"})
-        self.assertIn("other", config["repositories"])
+            "checkout": str(self.checkout), "base_branch": "trunk"})
+        self.assertEqual(config["repositories"]["other"], {
+            "checkout": "x", "base_branch": "main", "host_id": "local", "project_id": "p0"})
         policy = json.loads(self.policy.read_text(encoding="utf-8"))
         self.assertEqual(policy["repositories"]["repo"], {
             "local_checks": None, "draft_checks": [],
@@ -77,14 +87,29 @@ class OnboardingTests(SharedServerFixture, unittest.TestCase):
         self.assertEqual(found, [])
         self.assertEqual(set(self.statuses(report).values()), {"ok", "manual"})
 
+    def test_workspace_runtime_writes_mapping_before_shared_workspace_is_configured(self):
+        config = json.loads(self.config.read_text(encoding="utf-8"))
+        config.update(runtime="copilot-app", session_workspace="SET_NATIVE_WORKSPACE")
+        self.config.write_text(json.dumps(config), encoding="utf-8")
+        report, _ = self.onboard(remote=str(self.remote), checkout=str(self.checkout), owner_token=OWNER)
+        details = {step["step"]: step for step in report["steps"]}
+        self.assertEqual(details["mapping"]["status"], "done")
+        self.assertEqual(details["runtime_project"]["status"], "missing")
+        self.assertIn("session_workspace", details["runtime_project"]["detail"])
+
+        config = json.loads(self.config.read_text(encoding="utf-8"))
+        config["session_workspace"] = "shared-worktrees"
+        self.config.write_text(json.dumps(config), encoding="utf-8")
+        report, _ = self.onboard(runner_token=RUNNER)
+        self.assertEqual(self.statuses(report)["runtime_project"], "ok")
+        self.assertEqual(self.statuses(report)["mapping"], "ok")
+
     def test_reports_each_missing_step_without_partial_mapping(self):
-        report, _ = self.onboard(remote=str(self.remote), checkout=str(self.checkout), host_id="",
-                                 runner_token=RUNNER)
+        report, _ = self.onboard(remote=str(self.remote), checkout=str(self.checkout), runner_token=RUNNER)
         self.assertFalse(report["complete"])
         details = {step["step"]: step for step in report["steps"]}
         self.assertIn("python -m phalanx register repo", details["registration"]["detail"])
         self.assertEqual(details["checkout"]["status"], "missing")
-        self.assertIn("--project-id", details["runtime_project"]["detail"])
         self.assertEqual(details["mapping"]["status"], "missing")
         self.assertNotIn("repo", json.loads(self.config.read_text(encoding="utf-8"))["repositories"])
         self.assertFalse(self.checkout.exists())
