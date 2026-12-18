@@ -38,8 +38,8 @@ WINDOWS_BROWSER_EXECUTABLES = {
                                 "chrome-win/headless_shell.exe"),
     "firefox": ("firefox/firefox.exe",),
     "webkit": ("Playwright.exe",),
-    "ffmpeg": ("ffmpeg-win64.exe", "ffmpeg-win32.exe"),
-    "winldd": ("winldd.exe",),
+    "ffmpeg": ("ffmpeg-win64.exe",),
+    "winldd": ("PrintDeps.exe",),
 }
 
 
@@ -158,7 +158,8 @@ def _require_prepared_browsers(root, staging):
                 or not isinstance(browser.get("installByDefault"), bool)):
             raise ShiftError("Invalid Playwright browser entry")
         name = browser["name"]
-        required = browser["installByDefault"]
+        # Playwright's registry installs this helper by default on Windows, independently of the descriptor flag.
+        required = browser["installByDefault"] or name == "winldd"
         if name not in WINDOWS_BROWSER_EXECUTABLES:
             if required:
                 raise ShiftError(f"Unrecognized default Playwright browser {name!r}; use CI")

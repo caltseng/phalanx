@@ -54,6 +54,10 @@ class PreparedChecksTest(unittest.TestCase):
                 {"name": "chromium", "revision": "1234", "installByDefault": True},
                 {"name": "chromium-headless-shell", "revision": "1234", "installByDefault": True},
                 {"name": "chromium-tip-of-tree", "revision": "9999", "installByDefault": False},
+                {"name": "firefox", "revision": "1509", "installByDefault": True},
+                {"name": "webkit", "revision": "2248", "installByDefault": True},
+                {"name": "ffmpeg", "revision": "1011", "installByDefault": True},
+                {"name": "winldd", "revision": "1007", "installByDefault": False},
             ]})
             for directory in directories:
                 package = directory / "playwright-core"
@@ -68,7 +72,18 @@ class PreparedChecksTest(unittest.TestCase):
                 prepared_checks._require_prepared_browsers(legacy, staged)
             shell.parent.mkdir(parents=True)
             shell.write_bytes(b"prepared executable")
-            prepared_checks._require_prepared_browsers(legacy, staged)
+            for path in ("firefox-1509/firefox/firefox.exe", "webkit-2248/Playwright.exe",
+                         "ffmpeg-1011/ffmpeg-win64.exe"):
+                executable = legacy / "ms-playwright" / path
+                executable.parent.mkdir(parents=True)
+                executable.write_bytes(b"prepared executable")
+            with self.assertRaisesRegex(shift.ShiftError, "missing for winldd-1007"):
+                prepared_checks._require_prepared_browsers(legacy, staged)
+            helper = legacy / "ms-playwright" / "winldd-1007" / "PrintDeps.exe"
+            helper.parent.mkdir()
+            helper.write_bytes(b"prepared executable")
+            metadata = prepared_checks._require_prepared_browsers(legacy, staged)
+            self.assertIn("winldd-1007/PrintDeps.exe", metadata["installed"])
             (legacy / "node_modules" / "playwright-core" / "browsers.json").unlink()
             prepared_checks._require_prepared_browsers(legacy, staged)
             exe.unlink()
