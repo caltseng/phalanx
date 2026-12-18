@@ -235,6 +235,11 @@ class CodexThreadTest(unittest.TestCase):
         self.assertIsNone(shift._mapping_block({"runtime": "codex"}, "repo", mapping))
         self.assertIn("session_workspace", shift._mapping_block({"runtime": "copilot-app"}, "repo", mapping))
 
+    def test_workspace_runtime_cannot_launch_with_starter_placeholder(self):
+        mapping = {"checkout": str(self.root), "base_branch": "main"}
+        config = {"runtime": "copilot-app", "session_workspace": "SET_NATIVE_WORKSPACE"}
+        self.assertIn("session_workspace", shift._mapping_block(config, "repo", mapping))
+
 
 if __name__ == "__main__":
     unittest.main()

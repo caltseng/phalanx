@@ -24,7 +24,7 @@ several workstreams costs more than writing the code.
 - **1 writer** per item, in its own worktree.
 - **Exact-head** self-review, CI and optional independent review.
 - **Verified** merge or stored report, every time.
-- **Any runtime** with visible agent sessions.
+- **Visible agent sessions** in [supported runtimes](#how-it-works).
 
 ## See it run
 
@@ -65,21 +65,22 @@ Ordinary authorized API and Scribe intake uses the server repository registry fo
 Captains still need a usable local checkout and native trust. Charter notes may order work;
 Captain status and Scribe show the actual prerequisite when a repository cannot be picked up.
 
-Phalanx is runtime-neutral: Codex, GitHub Copilot CLI or app, Claude Code, and other
-runtimes with visible sessions can follow the [direct-session contract](docs/direct-sessions.md).
+Phalanx uses a runtime-neutral [direct-session contract](docs/direct-sessions.md).
+Runtime integrations use native tools to launch and manage visible agent sessions.
 The CLI, Captain/writer clients and reconciler support Windows, macOS and Linux.
 Each operator supplies their own identities, credentials, paths and repository mappings;
 configured identity verification and ownership checks still apply.
 
-Each runtime has one adapter; the shared stage and recovery contract is the same for all.
+The stage and recovery contract is shared; integration status varies by runtime.
 
 | Runtime | Shift `runtime` | Status | Session reference |
 | --- | --- | --- | --- |
 | GitHub Copilot app | `copilot-app` | Field-piloted | `ghapp://sessions/<UUID>` |
 | Codex app | `codex` | Field-piloted | `codex://threads/<UUID>` |
 | Claude Code | `claude-code` | [Adapter](docs/claude-code.md) and contract tests; live pilot pending ([audit](docs/pilots/claude-code-audit.md)) | `claude-code://sessions/<UUID>` |
+| GitHub Copilot CLI | None | Not yet audited; no Phalanx adapter ([PH-23](IMPLEMENTATION_PLAN.md#remaining-roadmap-work)) | None |
 
-See the [runtime capabilities](docs/direct-path.md#runtime-capabilities) for each native operation.
+See the [runtime capabilities](docs/runtime-capabilities.md) for each native operation.
 
 ### In your agent app
 

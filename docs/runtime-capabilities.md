@@ -1,0 +1,35 @@
+# Runtime capabilities
+
+The Captain, keeper and worker prompts define the shared workflow. Use this table to map it
+to native tools. If a capability is unavailable, use the stated fallback and report the gap.
+Never substitute a hidden or headless process for a visible session, claim an unconfirmed
+effect, or infer absence from incomplete inventory.
+
+| Capability | GitHub Copilot app | Codex app | Claude Code ([pilot pending](pilots/claude-code-audit.md)) |
+| --- | --- | --- | --- |
+| Shift config `runtime` | `copilot-app` | `codex` | `claude-code` |
+| Optional shift config `account` ([scoped dispatch pauses](api.md#direct-writers-and-dispatch)) | Operator-chosen account label | Operator-chosen account label | Operator-chosen account label |
+| Worker workspace (`session_workspace`) | Folder project ID that `add_repository` returns for the `worktrees` folder | Not needed; launch by worktree path | Not needed; launch by worktree path |
+| Native ID for `--session-ref` / `--session-id` | Session ID, not a project or workspace ID | Thread ID | UUID passed to `claude --session-id` and confirmed by its transcript |
+| Start a visible writer with the kickoff | `create_session` with `project_id`, `name` and kickoff `prompt` | [`shift codex-thread`](codex-launch.md) starts and confirms a thread at the worktree without a project | [`shift claude-writer`](claude-code.md#launch-a-writer) starts or returns the command for a visible terminal and confirms against the transcript |
+| Inspect kickoff and inventory for launch recovery | Native session list and kickoff or metadata inspection | `codex-thread` reads first messages at the item worktree; for other inventory the owner supplies evidence | `shift claude-sessions` reads local transcripts, including session IDs, kickoff nonces and timestamps; absence is scoped to the configured Claude Code directory |
+| Start a visible decision or helper session (not a writer) | `create_session` with a focused kickoff | Start a separate visible thread in the app, or use `thread/start` and `turn/start` on its durable [App Server](codex-launch.md#host-boundary) | Start a separate visible terminal with `claude --session-id <new UUID>` and a focused kickoff |
+| Cross-session messaging | `send_session_message` to the verified session ID for agent messages; use native original-message forwarding only when provenance is supported | On a supporting App Server, send to the verified idle thread with [`turn/start.toolOutput.kind: delegation`](https://github.com/openai/codex/blob/main/codex-rs/app-server/README.md#delivered-prompts-in-turn-summaries). This labels agent text; it does not authenticate the sender. If unsupported, report the gap rather than sending agent text as user input | No verified messaging route between separate visible terminals; report the gap |
+| Autonomous mode for writers | Kickoff mode `autopilot` | `codex-thread` configures workspace-write, explicit writable roots, network access and `approvalPolicy: never`; denials fail rather than escalating | Owner-chosen `claude_code` argv or permission settings; otherwise approval prompts appear in the terminal |
+| Recurring Captain wake on its own chat | Session automation (`save_session_automation`), every 5 minutes | Thread automation on the Captain's thread, every 5 minutes | No verified native automation; use a bounded wait and wake again in the same visible session |
+| Early wake when a writer goes idle | Idle notices can wake the Captain early; coalesce cleanup when nothing changed | No early wake documented; use the 5-minute wake | No early wake documented; use the Captain's wake loop |
+| Scheduled keeper that starts a fresh run | App automation (`save_workflow`, `*/30 * * * *`) | Standalone or project automation every 30 minutes | No verified native scheduler; an OS scheduler can open a visible terminal with the keeper prompt |
+| Keeper starts a Captain with its own wake | `create_session` with a 5-minute `schedule` | [`shift codex-captain --keeper`](codex-launch.md#captain-threads); configure thread automation separately | Start a [visible Captain](claude-code.md#start-a-captain) with the keeper kickoff and register its UUID |
+| Ending Captain starts its successor | `create_session` with `shift handoff`'s `session_name` and `kickoff` | [`shift codex-captain --handoff`](codex-launch.md#captain-threads) reconciles and starts the successor; configure its wake separately | Start a visible Captain with `shift handoff`'s kickoff and register its UUID |
+| Rename a session | `rename_session` | `shift codex-rename` calls `thread/name/set` | No verified rename; retain the name in Phalanx records |
+| Creator archive | `archive_session` by the creating session | **Refused:** the [Codex archive contract](codex-launch.md#archive-capability) cannot enforce creator-only cleanup | **Refused:** no native archive; after preservation checks, the creator may close the terminal |
+| Repository trust gate | Owner trusts the folder project once for all item worktrees | No project trust root; any native trust decision belongs to the owner | Owner answers first-start folder trust in the terminal; inherited trust from `worktrees` is not verified |
+| Open the operator dashboard | Browser canvas | In-app browser or preview if available; otherwise give the owner the link | Give the owner the link |
+| [Provider exhaustion](work-items.md#report-provider-exhaustion) | Copilot SDK `session.error` with a supported quota or rate-limit type | App-server error or failed turn with `usageLimitExceeded` | Stopped writer's local session JSONL with the supported assistant API error |
+| [Writer usage](usage.md) | Writer submits the `copilot-usage-query` row; Captain finalizes from `usage_backfill` | Captain collects usage after the writer ends; no writer submission | Writer reads the confirmed session transcript; Captain finalizes from `usage_backfill` |
+| Cumulative compactions (`--compaction-count`) | No documented cumulative source; omit unless verified by runtime telemetry | Count the Captain thread's own persisted `compacted` records if its version records them and the rollout is verified complete; omit when the count cannot be verified | `compaction_count` for the Captain's exact session ID from `shift claude-sessions --cwd <Captain directory>` |
+
+Use the [forwarding policy](../phalanx/prompts/forwarding.md) for owner messages. If the
+runtime cannot preserve original-message provenance, report blocked forwarding; ordinary
+agent messages do not carry owner authority. For refused archives, follow the
+[cleanup policy](../phalanx/prompts/cleanup.md#creator-owned-cleanup).

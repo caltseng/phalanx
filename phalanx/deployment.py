@@ -12,6 +12,7 @@ from .charter import SHIFT_DEFAULTS
 from .file_lock import try_file_lock
 from .json_utils import unique_object, write_json
 from .muster import SERVER_ONLY_SETTINGS, read_environment, resolve_home
+from .session_links import WORKSPACE_PLACEHOLDER
 
 DEFAULT_HOME = ".phalanx_muster"
 
@@ -40,7 +41,7 @@ def initialize(home=None, *, api_url=None, port=8000):
             "base_url": api_url, "runtime": "SET_RUNTIME",
             "charter": str(root / "charter.toml"),
             "worktrees": str(root / "worktrees"),
-            "session_workspace": "SET_NATIVE_WORKSPACE",
+            "session_workspace": WORKSPACE_PLACEHOLDER,
             "repositories": {},
         },
         "reconciler.json": {

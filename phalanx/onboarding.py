@@ -6,6 +6,7 @@ from pathlib import Path
 from .api_client import APIClient, APIError, repository_remotes
 from .github import GitHubClient, GitHubError, github_repository
 from .json_utils import write_json
+from .session_links import PATH_LAUNCHED, has_session_workspace
 from .workspaces import WorkspaceError, WorkspaceManager, git
 
 DONE, OK, MISSING, MANUAL = "done", "ok", "missing", "manual"
@@ -67,7 +68,7 @@ def _head_branch_deletion(remote: str | None, token: str | None) -> tuple[str, s
 
 
 def onboard(config_path: Path, state: Path, repository: str, *, remote=None, checkout=None,
-            base_branch=None, project_id=None, host_id=None, owner_token=None, runner_token=None,
+            base_branch=None, owner_token=None, runner_token=None,
             github_token=None, discover=discover_ready_checks) -> dict:
     """Apply each Captain onboarding step that has its inputs and report the rest.
 
@@ -142,22 +143,18 @@ def onboard(config_path: Path, state: Path, repository: str, *, remote=None, che
         except WorkspaceError as error:
             step("checkout", MISSING, str(error))
 
-    # 3. Runtime project. Only the Captain's runtime can resolve it.
-    project_id = project_id or mapping.get("project_id")
-    hosts = {other.get("host_id") for other in mappings.values() if other.get("host_id")}
-    host_id = host_id or mapping.get("host_id") or (hosts.pop() if len(hosts) == 1 else None)
-    if project_id and host_id:
-        step("runtime_project", OK, f"project {project_id} on host {host_id}; the Captain "
+    # 3. Shared runtime workspace. Only the Captain's runtime can resolve it.
+    if config.get("runtime") in PATH_LAUNCHED:
+        step("runtime_project", OK, "Workers launch from their worktree paths; no workspace is needed")
+    elif has_session_workspace(config):
+        step("runtime_project", OK, "Shared session_workspace is configured; the Captain "
              "verifies native workspace identity and trust before launching writers")
     else:
-        step("runtime_project", MISSING, "Create or open a runtime project for the checkout and pass "
-             + " and ".join(flag for flag, value in (("--project-id", project_id), ("--host-id", host_id))
-                            if not value))
+        step("runtime_project", MISSING, f"Set session_workspace for the shared worktrees folder in {config_path}")
 
     # 4. Write only complete repository mappings.
-    if checkout_ok and project_id and host_id:
-        wanted = {**mapping, "checkout": str(checkout), "base_branch": base_branch,
-                  "host_id": host_id, "project_id": project_id}
+    if checkout_ok:
+        wanted = {**mapping, "checkout": str(checkout), "base_branch": base_branch}
         if wanted == mappings.get(repository):
             step("mapping", OK, f"{config_path} maps {repository}")
         else:
@@ -165,7 +162,7 @@ def onboard(config_path: Path, state: Path, repository: str, *, remote=None, che
             write_json(config_path, config, indent=2, newline=True)
             step("mapping", DONE, f"wrote {repository} to {config_path}")
     else:
-        step("mapping", MISSING, "Complete the checkout and runtime project steps to write the mapping")
+        step("mapping", MISSING, "Complete the checkout step to write the mapping")
 
     # 5. Validation policy entry.
     from .validation_policy import ValidationPolicyError, load_validation_policy
