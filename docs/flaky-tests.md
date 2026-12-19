@@ -57,13 +57,14 @@ registry in its tests.
 ## Phalanx stabilization register
 
 Item `246bc24c01c545689dac7d5c8827980f`. No test was quarantined. The two same-head
-failures below identify job exits, not failing test cases. Both commands cover
-protected behavior, so CI keeps requiring them through `Tests`.
+failures below cover protected behavior, so CI keeps requiring them through `Tests`.
+Read historical logs by run and attempt (`gh run view <run-id> --attempt 1 --log`);
+per-job log output can show the rerun instead.
 
 | Check | Same-head evidence and failure signature | Suspected cause and stabilization |
 | --- | --- | --- |
-| Envelope probe (`ubuntu-latest`) | [`Run envelope probe once` exited 1](https://github.com/caltseng/phalanx/actions/runs/49714383089/job/153142616460), despite a completed report with `"violations": []`. `scenario_timeout: 600.0` was configuration, not a timeout. The [rerun passed](https://github.com/caltseng/phalanx/actions/runs/49714383089/job/153145732222) on `d9692a073c50cd0f90bda13ce2d6153abd7ad5ee`. | Suspect harness or runner exit reporting; no product invariant violation was observed and the cause is unconfirmed. Preserve the report, exit status, and teardown diagnostics together on failure. Keep the probe's authorization and safety assertions blocking. |
-| Browser fixtures (`windows-latest`) | [`Run operator browser fixtures in headless Chrome` exited 1](https://github.com/caltseng/phalanx/actions/runs/49696491852/job/153082934728), but every logged board viewport and both the routes and create fixtures reported `PASS`. The [rerun passed](https://github.com/caltseng/phalanx/actions/runs/49696491852/job/153085940156) on `34b534299ea8adfdfbf391c462be3f0262fea5d7`. | Suspect harness teardown or runner exit reporting; no product assertion failure was observed and the cause is unconfirmed. Capture headless Chrome cleanup errors and the final fixture counts and exit status. Keep the routes and owner-authorization coverage blocking. |
+| Envelope probe (`ubuntu-latest`) | [Attempt 1](https://github.com/caltseng/phalanx/actions/runs/49714383089/attempts/1) reported six HTTP 503s outside simulated fault windows (two intake, three progress, one result), with SQLite read/write admission busy. `scenario_timeout: 600.0` was configuration, not the failure. [Attempt 2](https://github.com/caltseng/phalanx/actions/runs/49714383089/attempts/2) passed on the same head. | Observed product-side admission contention under probe load; investigate admission wait times around restart/outage boundaries and verify fault-window timing. Keep the probe's failure, authorization, and safety assertions blocking. |
+| `operator-routes-fixture.html` at 800px (`windows-latest`) | [Attempt 1](https://github.com/caltseng/phalanx/actions/runs/49696491852/attempts/1) timed out waiting for `.board-navigation` after session and execution requests. The create fixture passed. [Attempt 2](https://github.com/caltseng/phalanx/actions/runs/49696491852/attempts/2) passed on the same head. | Could be fixture timing or a product initialization stall. Instrument the transition from auth/session and execution responses to navigation rendering, then stabilize the failing path without swallowing a missing navigation element or disabling the fixture's authorization coverage. |
 
 `Tests` failed on [the Envelope run](https://github.com/caltseng/phalanx/actions/runs/49714383089/job/153145406469)
 and [the Browser run](https://github.com/caltseng/phalanx/actions/runs/49696491852/job/153085756635)
