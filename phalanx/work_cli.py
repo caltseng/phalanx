@@ -222,6 +222,9 @@ def check_failure(api, args, cwd=None):
 def configure_work_parser(work):
     actions = work.add_subparsers(dest="work_command", required=True)
     actions.add_parser("status", help="show this writer, its execution and open attempt")
+    snapshot = actions.add_parser("issue-snapshot", help="read a source issue and its complete comment snapshot")
+    snapshot.add_argument("repository", help="canonical source issue owner/repo")
+    snapshot.add_argument("number", type=int)
     actions.add_parser("next", help="open the next stage's attempt, or show the open one")
     capacity = actions.add_parser("capacity", help="acquire Building before rework, or return to delivery")
     capacity.add_argument("phase", choices=("building", "delivering"))
@@ -300,6 +303,11 @@ def client_info():
 def run_work(args):
     if args.work_command == "client":
         print_json(client_info())
+        return
+    if args.work_command == "issue-snapshot":
+        from .issue_snapshot import writer_issue_snapshot
+
+        print_json(writer_issue_snapshot(args.repository, args.number))
         return
     base_url, token = credential()
     api = guarded(APIClient(base_url, token).call, token)

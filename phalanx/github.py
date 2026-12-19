@@ -88,6 +88,9 @@ class IssueComment:
     url: str
     author: str
     body: str
+    created_at: str
+    updated_at: str
+    author_id: int | None
 
 
 @dataclass(frozen=True)
@@ -387,7 +390,8 @@ class GitHubClient:
             try:
                 user = data["user"]
                 author = user["login"] if user is not None else "deleted user"
-                comment = IssueComment(data["html_url"], author, data["body"])
+                comment = IssueComment(data["html_url"], author, data["body"],
+                                       data["created_at"], data["updated_at"], user["id"] if user else None)
                 if (
                     type(data["id"]) is not int or data["id"] < 1
                     or not isinstance(comment.url, str)
@@ -395,6 +399,9 @@ class GitHubClient:
                     != f"{self._issue_web_url(number)}#issuecomment-{data['id']}".casefold()
                     or not isinstance(author, str) or not author.strip()
                     or not isinstance(comment.body, str)
+                    or user is not None and (type(comment.author_id) is not int or comment.author_id < 1)
+                    or datetime.fromisoformat(comment.created_at).utcoffset() is None
+                    or datetime.fromisoformat(comment.updated_at).utcoffset() is None
                 ):
                     raise ValueError("invalid comment fields")
             except (KeyError, TypeError, ValueError):

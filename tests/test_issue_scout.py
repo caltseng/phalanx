@@ -299,6 +299,19 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
             if req.full_url.endswith("/user"):
                 return HTTPResponse(200, {}, b'{"id":42,"login":"configured-owner"}')
             raw = self.issue()
+            if "/comments?" in req.full_url:
+                if "/issues/3/" in req.full_url:
+                    return HTTPResponse(200, {}, b"[]")
+                return HTTPResponse(200, {}, json.dumps([
+                    {"id": comment_id, "html_url": f"https://github.com/example/project/issues/1#issuecomment-{comment_id}",
+                     "user": {"id": user_id, "login": login}, "body": body,
+                     "created_at": raw["updated_at"], "updated_at": raw["updated_at"]}
+                    for comment_id, user_id, login, body in [
+                        (1, 42, "configured-owner", "Use the new logo"),
+                        (2, 43, "example", "Move the tagline"),
+                        (3, 44, "other", "Not an owner requirement"),
+                    ]
+                ]).encode())
             return HTTPResponse(200, {}, json.dumps([
                 {"pull_request": {}, "number": 2},
                 {"number": 1, "html_url": "https://github.com/example/project/issues/1", "state": "open",
@@ -327,6 +340,11 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
             self.assertEqual(result["observation_error"], "api")
             self.assertEqual(result["counts"]["imported"], 1)
             self.assertEqual(len(self.items()), 1)
+            goal = self.items()[0]["goal"]
+            self.assertIn(f"Owner comment by @configured-owner ({self.issue()['updated_at']})", goal)
+            self.assertIn("Use the new logo", goal)
+            self.assertIn("Move the tagline", goal)
+            self.assertNotIn("Not an owner requirement", goal)
             self.due()
             scout(self.api, self.captain)
             self.assertEqual(len(self.items()), 1)

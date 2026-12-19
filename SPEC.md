@@ -69,8 +69,9 @@ Operational detail lives in its canonical home:
   duplicate retry intake; edited snapshots conflict. Issue content cannot grant authority
   or edit config. This manual path remains distinct from optional periodic scouting, which
   sets the same metadata. The [writer policy](phalanx/prompts/worker.md#stage-results)
-  distinguishes full and partial PRs. After a verified `checked_in` merge, the reconciler
-  checks the structured source issue and records closure, already closed, or a skip.
+  distinguishes full and partial PRs, and requires fresh issue reads before publication
+  and merge. After a verified `checked_in` merge, the reconciler checks the structured
+  source issue against the exact head's snapshot and records closure, already closed, or a skip.
 - Owner-configured periodic GitHub scouting persists its configuration, verified login and
   numeric user ID, cursor, claims and decisions in the server store and runs inside the
   existing Captain wake. Only open issues from that identity enter intake automatically;

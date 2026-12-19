@@ -5,15 +5,21 @@ import re
 
 from .cli_errors import GitHubError, ReconcilerError
 from .github import GITHUB_TIMEOUT_SECONDS
+from .issue_snapshot import read_issue_snapshot
 
 
-def declares_full_delivery(message, repository, number):
+def delivered_issue_snapshot(message, repository, number):
     _, separator, tail = "\n".join(message.splitlines()).rstrip("\n").rpartition("\n\n")
     lines = tail.splitlines()
     if not separator or not all(re.fullmatch(r"[A-Za-z0-9-]+: \S.*", line) for line in lines):
-        return False
+        return None
     scope = [line.casefold() for line in lines if line.casefold().startswith("phalanx-full-delivery:")]
-    return scope == [f"phalanx-full-delivery: {repository.casefold()}#{number}"]
+    snapshots = [line for line in lines if line.casefold().startswith("phalanx-issue-snapshot:")]
+    if scope == [f"phalanx-full-delivery: {repository.casefold()}#{number}"] and len(snapshots) == 1:
+        match = re.fullmatch(r"Phalanx-Issue-Snapshot: ([0-9a-f]{64})", snapshots[0], re.IGNORECASE)
+        if match:
+            return match[1].lower()
+    return None
 
 
 def close_delivered_issue(github, job, comment_reservation):
@@ -41,27 +47,31 @@ def close_delivered_issue(github, job, comment_reservation):
         if datetime.now(UTC) + timedelta(seconds=GITHUB_TIMEOUT_SECONDS) >= expires:
             raise ReconcilerError("Source issue closure claim has insufficient time for the GitHub write")
 
-    def protected_state():
+    def protected_state(expected_snapshot):
         before = github.issue_state(number)
         if before[0] == "closed":
             return "already_closed", "Source issue was already closed"
         if github.issue_reopened_since(number, merged_at):
             return "skipped", "Source issue was reopened at or after the primary PR merge"
+        actual_snapshot = read_issue_snapshot(github, number, delivery_comment=comment)["fingerprint"]
         after = github.issue_state(number)
         if after[0] == "closed":
             return "already_closed", "Source issue was already closed"
         if before != after:
             raise ReconcilerError("Source issue changed while its history was read; retry before closing")
+        if actual_snapshot != expected_snapshot:
+            return "skipped", "Source issue content changed after the writer's snapshot; left open for review"
         return None
 
+    comment = f"Delivered by {url} (verified Phalanx check-in)."
     try:
         message = github.get_commit_message(pull.head_sha)
-        if not declares_full_delivery(message, repository, number):
-            return "skipped", "Merged PR head does not declare full delivery of this issue"
-        protected = protected_state()
+        expected_snapshot = delivered_issue_snapshot(message, repository, number)
+        if not expected_snapshot:
+            return "skipped", "Merged PR head does not declare full delivery of an exact source issue snapshot"
+        protected = protected_state(expected_snapshot)
         if protected:
             return protected
-        comment = f"Delivered by {url} (verified Phalanx check-in)."
         if not any(existing.body == comment for existing in github.issue_comments(number, since=merged_at, page_limit=5)):
             reservation = comment_reservation(True)
             if not reservation["reserved"]:
@@ -76,7 +86,7 @@ def close_delivered_issue(github, job, comment_reservation):
                     comment_reservation(False)
                 raise
         # End on a fresh state read, not a potentially long history scan.
-        protected = protected_state()
+        protected = protected_state(expected_snapshot)
         if protected:
             return protected
         require_live_claim()

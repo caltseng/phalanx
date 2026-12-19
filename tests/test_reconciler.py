@@ -253,13 +253,19 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
         queue = "/v1/repositories/repo/issue-closures"
         config = {"reconciler_id": "local", "repositories": {"repo": {"base_branch": "main"}}}
         merge_time = (datetime.now(UTC) - timedelta(minutes=5)).isoformat(timespec="seconds")
-        issue = {"number": 42, "html_url": "https://github.com/example/repo/issues/42", "updated_at": merge_time}
+        from phalanx.issue_snapshot import read_issue_snapshot
+
+        issue = {"number": 42, "html_url": "https://github.com/example/repo/issues/42", "updated_at": merge_time,
+                 "title": "Ship the initial change", "body": "Original requirements"}
         cases = (
             ("bot merge", "Fixes example/repo#42", True, "open", "closed", ["POST", "PATCH"]),
             ("no keyword", "", True, "open", "closed", ["POST", "PATCH"]),
             ("comment already written", "Fixes #42", True, "open", "closed", ["PATCH"]),
             ("partial", "Part of #42", False, "open", "skipped", []),
             ("edited after merge", "Fixes example/repo#42", False, "open", "skipped", []),
+            ("legacy trailer", "Refs #42", True, "open", "skipped", []),
+            ("owner comment after snapshot", "Refs #42", True, "open", "skipped", []),
+            ("owner comment just before closure", "Refs #42", True, "open", "skipped", ["POST"]),
             ("quoted", "`example\nFixes #42\n`", False, "open", "skipped", []),
             ("already closed", "Fixes #42", True, "closed", "already_closed", []),
             ("reopened", "Fixes #42", True, "open", "skipped", []),
@@ -298,8 +304,13 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
                 source = {**issue, "state": state}
                 mutations = []
                 comment = f"Delivered by {pr_url} (verified Phalanx check-in)."
-                comment_row = {"id": 1, "user": {"login": "bot"}, "body": comment,
-                               "html_url": issue["html_url"] + "#issuecomment-1"}
+                comment_row = {"id": 1, "user": {"login": "bot", "id": 20}, "body": comment,
+                               "html_url": issue["html_url"] + "#issuecomment-1",
+                               "created_at": merge_time, "updated_at": merge_time}
+                owner_comment = {
+                    **comment_row, "id": 2, "user": {"login": "example", "id": 21},
+                    "body": "Add another requirement", "html_url": issue["html_url"] + "#issuecomment-2",
+                }
                 comments = [comment_row] if name == "comment already written" else []
                 events = [{"event": "reopened", "created_at": merge_time}] if name == "reopened" else []
 
@@ -316,6 +327,8 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
                         message = "Deliver change"
                         if full:
                             message += "\n\nPhalanx-Full-Delivery: example/repo#42\nCo-authored-by: reviewer <r@example.com>"
+                            if name != "legacy trailer":
+                                message += f"\nPhalanx-Issue-Snapshot: {fingerprint}"
                         return HTTPResponse(200, {}, json.dumps({"sha": HEAD, "message": message}).encode())
                     self.assertIn("/repos/example/repo/issues/42", route)
                     if request.method != "GET":
@@ -331,6 +344,8 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
                                 events.append({"event": "reopened", "created_at": datetime.now(UTC).isoformat()})
                             if name != "uncertain comment absent":
                                 comments.append(comment_row)
+                            if name == "owner comment just before closure":
+                                comments.append(owner_comment)
                             if name.startswith("uncertain comment"):
                                 return HTTPResponse(500, {}, b"{}")
                             return HTTPResponse(201, {}, request.data)
@@ -343,6 +358,9 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
                     return HTTPResponse(200, {}, json.dumps(result).encode())
 
                 github = GitHubClient("example", "repo", token="token", transport=transport)
+                fingerprint = read_issue_snapshot(github, 42, delivery_comment=comment)["fingerprint"]
+                if name == "owner comment after snapshot":
+                    comments.append(owner_comment)
                 reconciler = Reconciler(config, self.root / "state", api, github_token="token",
                                         github_client=lambda *args, **kwargs: github)
                 reads = FakeGitHub([primary], parents=(BASE, HEAD))
