@@ -105,7 +105,7 @@ class ShiftPromptTest(unittest.TestCase):
                     }
                     self.assertEqual(set(re.findall(self.PLACEHOLDER, rendered)) - deferred, set())
                 elif name == "issue-delivery":
-                    self.assertEqual(set(re.findall(self.PLACEHOLDER, rendered)), {"$repository", "$number"})
+                    self.assertEqual(set(re.findall(self.PLACEHOLDER, rendered)), {"$repository", "$number", "$work"})
                 else:
                     self.assertNotRegex(rendered, self.PLACEHOLDER)
                 if name in {"captain", "keeper"}:
@@ -223,7 +223,7 @@ class ShiftPromptTest(unittest.TestCase):
                 self.assertNotIn("enable GitHub auto-merge with any method", prompt)
                 self.assertNotIn("enable GitHub auto-merge only for `checked_in`", delivery)
 
-    def test_issue_kickoff_distinguishes_closing_and_partial_pr_bodies(self):
+    def test_issue_kickoff_requires_live_reads_and_nonclosing_pr_references(self):
         item = {"id": "item", "repository_id": "repo", "goal": "Deliver",
                 "source_issue": {"repository": "example/project", "number": 42},
                 "context_links": ["https://github.com/example/project/issues/8"],
@@ -231,10 +231,14 @@ class ShiftPromptTest(unittest.TestCase):
                     "target": "checked_in", "publication_mode": "ready"}}}
         prompt = shift.kickoff(item, "worktree", "nonce", "phx work", "main")
         self.assertIn("Source issue: `example/project#42`", prompt)
-        self.assertIn("ready `checked_in` PR that fully resolves this issue", prompt)
-        self.assertIn("`Fixes example/project#42`", prompt)
+        self.assertIn("`Refs example/project#42`", prompt)
         self.assertIn("`Phalanx-Full-Delivery: example/project#42`", prompt)
-        self.assertIn("`Part of #42`", prompt)
+        self.assertIn("issue-snapshot example/project 42`", prompt)
+        self.assertIn("publication, and immediately before merge", prompt)
+        self.assertIn("`Phalanx-Issue-Snapshot: <fingerprint>`", prompt)
+        self.assertNotIn("`Fixes example/project#42`", prompt)
+        self.assertIn("On retained PRs, immediately disable auto-merge", prompt)
+        self.assertIn("Never enable auto-merge or enqueue a source-issue PR", prompt)
         self.assertIn("Never infer source identity", prompt)
         del item["source_issue"]
         prompt = shift.kickoff(item, "worktree", "nonce", "phx work", "main")

@@ -4,6 +4,10 @@ import os
 
 from .api_client import APIError
 from .github import GitHubClient, GitHubError, github_repository
+from .issue_snapshot import comment_context
+
+
+SCOUT_GOAL_LIMIT = 16_000
 
 
 def scout(api, captain_id):
@@ -47,6 +51,14 @@ def _scout(api, captain_id):
                 failure = "identity"
             else:
                 issues, has_more = client.scout_issues_page(claim["page"])
+                for issue in issues:
+                    if issue["state"] == "open":
+                        body = issue["body"] + comment_context(client.issue_comments(issue["number"]),
+                                                               repository, configuration, owner_only=True)
+                        if len(body.rstrip()) > SCOUT_GOAL_LIMIT:
+                            # Keep it over the per-issue intake limit without rejecting the entire page.
+                            body = body[:SCOUT_GOAL_LIMIT] + "\n\n[Over the issue intake limit; scope before importing.]"
+                        issue["body"] = body
         except GitHubError as error:
             failure = "github"
             http_status = error.status

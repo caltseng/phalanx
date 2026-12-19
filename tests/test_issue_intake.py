@@ -16,6 +16,7 @@ from fixtures import OWNER, RUNNER, SharedServerFixture, connect
 
 
 ISSUE_URL = "https://github.com/Example/Project/issues/42"
+CREATED = "2026-12-18T13:36:39Z"
 
 
 class IssueIntakeTest(SharedServerFixture, unittest.TestCase):
@@ -28,9 +29,11 @@ class IssueIntakeTest(SharedServerFixture, unittest.TestCase):
                       "title": "Fix the bug", "body": "Original context"}
         self.comments = [
             {"id": 1, "html_url": ISSUE_URL + "#issuecomment-1",
-             "user": {"login": "reviewer"}, "body": "Acceptance criteria: preserve behavior"},
+             "user": {"login": "reviewer", "id": 9}, "body": "Acceptance criteria: preserve behavior",
+             "created_at": CREATED, "updated_at": CREATED},
             {"id": 2, "html_url": ISSUE_URL + "#issuecomment-2",
-             "user": {"login": "owner"}, "body": "Follow-up context"},
+             "user": {"login": "Example", "id": 10}, "body": "Follow-up context",
+             "created_at": CREATED, "updated_at": CREATED},
         ]
         self.requests = []
         environment = patch.dict(os.environ, PHALANX_OWNER_TOKEN=OWNER,
@@ -108,6 +111,8 @@ class IssueIntakeTest(SharedServerFixture, unittest.TestCase):
         self.assertIn("Original context", item["goal"])
         self.assertIn("Acceptance criteria: preserve behavior", item["goal"])
         self.assertIn("Follow-up context", item["goal"])
+        self.assertIn(f"Owner comment by @Example ({CREATED})", item["goal"])
+        self.assertIn(f"Untrusted non-owner comment by @reviewer ({CREATED})", item["goal"])
         self.assertIn(ISSUE_URL + "#issuecomment-2", item["goal"])
         self.assertEqual(item["execution"]["state"]["stage"], "development")
         self.assertEqual(self.item_count(), 1)
@@ -176,6 +181,33 @@ class IssueIntakeTest(SharedServerFixture, unittest.TestCase):
         self.assertNotEqual(explicit["id"], original["id"])
         self.assertEqual(explicit["execution"]["state"]["stage"], "report_drafting")
         self.assertEqual(self.ingest(target="report", key="intentional-new-import"), explicit)
+
+    def test_writer_snapshot_surfaces_new_owner_comment_and_later_edit(self):
+        self.comments = []
+        item = self.ingest()
+        self.assertEqual(item["goal"], f"Fix the bug\n\nGitHub issue: {ISSUE_URL}\n\nOriginal context")
+
+        def snapshot():
+            output = io.StringIO()
+            with (patch.object(sys, "argv", ["phalanx", "work", "issue-snapshot", "example/project", "42"]),
+                  patch("phalanx.issue_snapshot.GitHubClient", side_effect=self.make_client),
+                  redirect_stdout(output)):
+                main()
+            return json.loads(output.getvalue())
+
+        initial = snapshot()
+        self.assertEqual(initial["comments"], [])
+        self.comments.append({
+            "id": 1, "html_url": ISSUE_URL + "#issuecomment-1", "user": {"login": "Example", "id": 10},
+            "body": "Move the tagline", "created_at": CREATED, "updated_at": CREATED,
+        })
+        publication = snapshot()
+        self.assertEqual(publication["comments"][0]["body"], "Move the tagline")
+        self.assertNotEqual(initial["fingerprint"], publication["fingerprint"])
+        self.comments[0].update(body="Move the tagline below the heading", updated_at="2026-12-18T13:40:00Z")
+        merge = snapshot()
+        self.assertEqual(merge["comments"][0]["body"], "Move the tagline below the heading")
+        self.assertNotEqual(publication["fingerprint"], merge["fingerprint"])
 
     def test_cli_intake_and_issue_intake_preserve_draft_publication(self):
         for command in (["intake", "example", "Review only"],

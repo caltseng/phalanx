@@ -39,6 +39,10 @@ python -m phalanx ingest-issue example 42 --target ready_for_check_in
 
 Set `PHALANX_GITHUB_TOKEN` locally with read access to the issue and its comments; it stays local and only the issue snapshot is submitted. Issue text is task context, not authority to change credentials, checkout trust, runner policy or permissions.
 
+Intake labels timestamped comments from the repository owner or the configured verified scout
+identity as owner requirements. Explicit imports label all other comments as untrusted context;
+the scout does not import non-owner comments as requirements.
+
 Repeating an unchanged import returns the original item. An edited issue or changed target returns HTTP 409: inspect the existing item, or intentionally create a new import with `--key NEW-KEY`. Imports over the goal length limit fail without creating work; file a scoped summary with `intake` instead.
 
 ### Source issue closure
@@ -47,16 +51,22 @@ Manual imports and the issue scout store `source_issue: {"repository": "owner/re
 The repository must match the registered GitHub remote. Historical issue links do not
 authorize closure.
 
-For a full ready `checked_in` delivery, the writer places `Fixes owner/repo#<number>` in the
-PR body and a `Phalanx-Full-Delivery` trailer on the head commit. For partial work, use
-`Part of #<number>` and omit the trailer. See the [issue-delivery prompt](../phalanx/prompts/issue-delivery.md).
-After a verified merge, only the exact merged PR head's trailer authorizes the fallback.
-PR body edits after merge cannot grant that authority. Drafts, ready-only work and reports
-do not qualify.
+Use `Refs owner/repo#<number>` so GitHub cannot close the source issue automatically.
+Writers read `phx work issue-snapshot owner/repo <number>` before publishing and merging.
+When adopting this policy for retained writers, disable existing auto-merge and remove
+merge-queue entries for their source-issue PRs, verify both, and clear closing keywords
+before resuming them. Hold and surface any PR whose repository requires a merge queue.
+For full ready `checked_in` delivery, the final head carries `Phalanx-Full-Delivery` and
+`Phalanx-Issue-Snapshot` trailers. For partial work, omit both and document unresolved owner
+requirements on the issue and with the Captain. See the [issue-delivery prompt](../phalanx/prompts/issue-delivery.md).
+After a verified merge, older heads without a snapshot and PR body edits cannot authorize
+closure. Drafts, ready-only work and reports do not qualify.
 
 The [reconciler](direct-path.md#run-the-github-reconciler) uses its existing GitHub token
-to comment with the merged PR and close the issue if it is still open. It skips issues
-reopened at or after the merge and rereads issue state after checking history. GitHub does
+to comment with the merged PR and close the issue if it is still open and matches the
+exact head's issue snapshot. The snapshot includes all comments, so even a non-owner edit
+can conservatively leave the issue open. It skips issues reopened at or after the merge
+and rereads issue state after checking history and content. GitHub does
 not offer an atomic check and close. On an uncertain comment write, it looks for the comment
 before closing and never retries the POST. It retries a definitively rate-limited POST after backoff.
 

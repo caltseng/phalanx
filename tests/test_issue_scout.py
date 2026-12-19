@@ -299,6 +299,26 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
             if req.full_url.endswith("/user"):
                 return HTTPResponse(200, {}, b'{"id":42,"login":"configured-owner"}')
             raw = self.issue()
+            if "/comments?" in req.full_url:
+                if "/issues/4/" in req.full_url:
+                    return HTTPResponse(200, {}, json.dumps([
+                        {"id": index, "html_url": f"https://github.com/example/project/issues/4#issuecomment-{index}",
+                         "user": {"id": 42, "login": "configured-owner"}, "body": "x" * 65_000,
+                         "created_at": raw["updated_at"], "updated_at": raw["updated_at"]}
+                        for index in range(1, 17)
+                    ]).encode())
+                if "/issues/1/" not in req.full_url:
+                    return HTTPResponse(200, {}, b"[]")
+                return HTTPResponse(200, {}, json.dumps([
+                    {"id": comment_id, "html_url": f"https://github.com/example/project/issues/1#issuecomment-{comment_id}",
+                     "user": {"id": user_id, "login": login}, "body": body,
+                     "created_at": raw["updated_at"], "updated_at": raw["updated_at"]}
+                    for comment_id, user_id, login, body in [
+                        (1, 42, "configured-owner", "Use the new logo"),
+                        (2, 43, "example", "Move the tagline"),
+                        (3, 44, "other", "Not an owner requirement"),
+                    ]
+                ]).encode())
             return HTTPResponse(200, {}, json.dumps([
                 {"pull_request": {}, "number": 2},
                 {"number": 1, "html_url": "https://github.com/example/project/issues/1", "state": "open",
@@ -306,7 +326,11 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
                  "user": {"id": 42, "login": "configured-owner"}},
                 {"number": 3, "html_url": "https://github.com/example/project/issues/3", "state": "open",
                  "title": "Bot request", "body": "", "updated_at": raw["updated_at"],
-                 "user": {"id": 99, "login": "dependabot[bot]"}}]).encode())
+                 "user": {"id": 99, "login": "dependabot[bot]"}},
+                *({"number": number, "html_url": f"https://github.com/example/project/issues/{number}",
+                   "state": "open", "title": "Other issue", "body": "", "updated_at": raw["updated_at"],
+                   "user": {"id": 42, "login": "configured-owner"}} for number in (4, 5)),
+            ]).encode())
 
         def client(owner, name, *, token):
             return GitHubClient(owner, name, token=token, transport=transport)
@@ -325,14 +349,22 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
               patch("phalanx.issue_scout_client.GitHubClient", side_effect=client)):
             result = scout(unreliable_api, self.captain)
             self.assertEqual(result["observation_error"], "api")
-            self.assertEqual(result["counts"]["imported"], 1)
-            self.assertEqual(len(self.items()), 1)
+            self.assertEqual(result["counts"]["imported"], 2)
+            self.assertEqual(len(self.items()), 2)
+            goal = next(item["goal"] for item in self.items() if item["source_issue"]["number"] == 1)
+            self.assertIn(f"Owner comment by @configured-owner ({self.issue()['updated_at']})", goal)
+            self.assertIn("Use the new logo", goal)
+            self.assertIn("Move the tagline", goal)
+            self.assertNotIn("Not an owner requirement", goal)
             self.due()
             scout(self.api, self.captain)
-            self.assertEqual(len(self.items()), 1)
+            self.assertEqual(len(self.items()), 2)
         self.assertTrue(calls[0].endswith("/user"))
         self.assertEqual(self.source()["state"], "imported")
         self.assertEqual(self.source(3)["state"], "needs_owner")
+        self.assertEqual(self.source(4)["state"], "skipped")
+        self.assertIn("exceeds intake limit", self.source(4)["reason"])
+        self.assertEqual(self.source(5)["state"], "imported")
 
     def test_client_missing_credentials_github_failure_and_identity_mismatch_are_durable(self):
         with patch.dict(os.environ, PHALANX_GITHUB_TOKEN=""):

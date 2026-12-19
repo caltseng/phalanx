@@ -35,13 +35,17 @@ class GitHubClientTests(unittest.TestCase):
 
     def test_issue_snapshot_and_paginated_comments_preserve_sources(self):
         issue_url = "https://github.com/Owner/Repo/issues/7"
+        created = "2026-12-18T13:35:13Z"
+        edited = "2026-12-18T13:36:39Z"
         self.responses.extend([
             response({"number": 7, "html_url": issue_url, "title": "Fix this", "body": None}),
             response([{"id": 1, "html_url": issue_url + "#issuecomment-1",
-                       "user": {"login": "reviewer"}, "body": "First comment"}],
+                       "user": {"id": 1, "login": "reviewer"}, "body": "First comment",
+                       "created_at": created, "updated_at": created}],
                      next_url=f"{API}/repos/owner/repo/issues/7/comments?page=2"),
             response([{"id": 2, "html_url": issue_url + "#issuecomment-2",
-                       "user": None, "body": "Second comment"}]),
+                       "user": None, "body": "Second comment",
+                       "created_at": created, "updated_at": edited}]),
         ])
         issue = self.client.get_issue(7)
         self.assertEqual((issue.number, issue.title, issue.body, issue.url),
@@ -50,6 +54,8 @@ class GitHubClientTests(unittest.TestCase):
         self.assertEqual([(c.author, c.body) for c in comments],
                          [("reviewer", "First comment"), ("deleted user", "Second comment")])
         self.assertEqual(comments[-1].url, issue_url + "#issuecomment-2")
+        self.assertEqual((comments[0].author_id, comments[-1].created_at, comments[-1].updated_at),
+                         (1, created, edited))
         self.assertEqual([r.method for r in self.requests], ["GET"] * 3)
         self.assertEqual(self.requests[0].full_url, f"{API}/repos/owner/repo/issues/7")
 
