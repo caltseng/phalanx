@@ -53,3 +53,22 @@ Each managed repository adopts this convention with its first quarantine item:
 
 `phalanx.flaky.validate_registry` checks the registry's shape; Phalanx validates its own
 registry in its tests.
+
+## Phalanx stabilization register
+
+Item `246bc24c01c545689dac7d5c8827980f`. No test was quarantined. The two same-head
+failures below identify job exits, not failing test cases. Both commands cover
+protected behavior, so CI keeps requiring them through `Tests`.
+
+| Check | Same-head evidence and failure signature | Suspected cause and stabilization |
+| --- | --- | --- |
+| Envelope probe (`ubuntu-latest`) | [`Run envelope probe once` exited 1](https://github.com/caltseng/phalanx/actions/runs/49714383089/job/153142616460), despite a completed report with `"violations": []`. `scenario_timeout: 600.0` was configuration, not a timeout. The [rerun passed](https://github.com/caltseng/phalanx/actions/runs/49714383089/job/153145732222) on `d9692a073c50cd0f90bda13ce2d6153abd7ad5ee`. | Suspect harness or runner exit reporting; no product invariant violation was observed and the cause is unconfirmed. Preserve the report, exit status, and teardown diagnostics together on failure. Keep the probe's authorization and safety assertions blocking. |
+| Browser fixtures (`windows-latest`) | [`Run operator browser fixtures in headless Chrome` exited 1](https://github.com/caltseng/phalanx/actions/runs/49696491852/job/153082934728), but every logged board viewport and both the routes and create fixtures reported `PASS`. The [rerun passed](https://github.com/caltseng/phalanx/actions/runs/49696491852/job/153085940156) on `34b534299ea8adfdfbf391c462be3f0262fea5d7`. | Suspect harness teardown or runner exit reporting; no product assertion failure was observed and the cause is unconfirmed. Capture headless Chrome cleanup errors and the final fixture counts and exit status. Keep the routes and owner-authorization coverage blocking. |
+
+`Tests` failed on [the Envelope run](https://github.com/caltseng/phalanx/actions/runs/49714383089/job/153145406469)
+and [the Browser run](https://github.com/caltseng/phalanx/actions/runs/49696491852/job/153085756635)
+because it correctly rejected a failed dependency; it is not a separate flake.
+The cited [Deploy run](https://github.com/caltseng/phalanx/actions/runs/49187446260)
+reported deployment not configured or paused on [attempt 1](https://github.com/caltseng/phalanx/actions/runs/49187446260/job/151314374863);
+[attempt 2](https://github.com/caltseng/phalanx/actions/runs/49187446260/job/151327736416) deployed.
+There was no failing deployment test to quarantine.
