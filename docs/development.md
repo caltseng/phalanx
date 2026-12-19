@@ -17,6 +17,11 @@ the required `Tests` aggregate; `python tests/shard.py INDEX COUNT` reproduces o
 locally. When changing sharding or shared fixtures, compare shard runtimes and workflow
 wall time against the baseline over three consecutive runs.
 
+The blocking [Envelope probe](../tests/envelope_probe.py) drives mixed traffic against a
+disposable SQLite store. Its outage injector retries exclusive lock acquisition without
+holding a pending lock between attempts. The JSON separates acquisition time from the
+actual outage; the fault window starts only once the exclusive lock is held.
+
 ### Real PostgreSQL concurrency and recovery
 
 `python tests/postgres_acceptance.py --pg-bin <PostgreSQL-17-bin> --output <new-evidence-directory>`
