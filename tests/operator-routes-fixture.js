@@ -116,13 +116,24 @@
   let pollFailure = false;
   let fail = false;
   let shell;
+  let loadingPath;
   const errors = [];
 
-  async function load(path) {
-    await new Promise(resolve => {
-      frame.onload = resolve;
-      frame.src = "operator-routes-fixture.html?child";
+  async function navigateFrame(path) {
+    const previous = frame.contentDocument;
+    const url = new URL(path, location.href).href;
+    frame.src = url;
+    // The shell written into the previous document can fire a late iframe load event.
+    await until(() => {
+      const doc = frame.contentDocument;
+      return doc && doc !== previous && doc.URL === url && doc.readyState === "complete";
     });
+  }
+
+  async function load(path) {
+    loadingPath = path;
+    calls = [];
+    await navigateFrame("operator-routes-fixture.html?child");
     const win = frame.contentWindow;
     const doc = win.document;
     const intervals = [];
@@ -146,7 +157,6 @@
     win.history.replaceState(null, "", path);
     doc.open();
     win.onerror = message => errors.push(message);
-    calls = [];
     win.fetch = async (path, options = {}) => {
       calls.push(String(path));
       if (pollFailure) throw new Error("Fixture poll disconnected");
@@ -889,10 +899,8 @@
     assert(app.doc.querySelector(".sec-detail").textContent.includes("may not exist"), "Missing detail has a visible failure");
     for (const width of [1280, 600, 500, 390, 320]) {
       frame.style.width = width + "px";
-      await new Promise(resolve => {
-        frame.onload = resolve;
-        frame.src = "operator-board-fixture.html?preview=1&header-only=1";
-      });
+      loadingPath = "settings preview at " + width + "px";
+      await navigateFrame("operator-board-fixture.html?preview=1&header-only=1");
       await until(() => ["passed", "failed"].includes(
         frame.contentDocument.querySelector("#result")?.dataset.status), 30000);
       const doc = frame.contentDocument;
@@ -911,9 +919,11 @@
     result.textContent = "PASS";
     result.dataset.status = "passed";
   } catch (error) {
+    const doc = frame.contentDocument;
     result.textContent = "FAIL - " + error.message + " Requests: " + JSON.stringify(calls) +
-      " Errors: " + JSON.stringify(errors) + " URL: " + frame.contentWindow.location.href +
-      " Page: " + frame.contentDocument.body.textContent.slice(0, 200);
+      " Errors: " + JSON.stringify(errors) + " Route: " + loadingPath + " URL: " + doc?.URL +
+      " Session status: " + (doc?.querySelector("#operator-session-status")?.textContent ?? "(unavailable)") +
+      " Page: " + doc?.body?.textContent.slice(0, 200);
     result.dataset.status = "failed";
   } finally {
     if (result.dataset.status === "passed" && !["formation", "needs", "report"].includes(preview)) frame.remove();
