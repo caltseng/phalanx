@@ -74,6 +74,28 @@ def read_store(path):
         yield db
 
 
+@contextmanager
+def outage_lock(path, pause):
+    # A blocking BEGIN EXCLUSIVE can hold a pending lock and deny new reads
+    # before the outage starts. Release all locks between acquisition attempts.
+    with closing(sqlite3.connect(path, timeout=0, autocommit=True)) as db:
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                db.execute("BEGIN EXCLUSIVE")
+            except sqlite3.OperationalError as error:
+                remaining = deadline - time.monotonic()
+                if error.sqlite_errorcode != sqlite3.SQLITE_BUSY or remaining <= 0:
+                    raise
+                pause(min(0.02, remaining))
+            else:
+                break
+        try:
+            yield
+        finally:
+            db.execute("ROLLBACK")
+
+
 def percentile(values, fraction):
     if not values:
         return None
@@ -789,19 +811,17 @@ class Probe:
         """Hold an exclusive SQLite lock so every server transaction sees a storage outage."""
         self.at(self.config.outage_at)
         client = Client(self)
-        db = sqlite3.connect(self.path, timeout=30, isolation_level=None)
-        db.execute("BEGIN EXCLUSIVE")
-        started = time.monotonic()
-        status, body = client.call("health", "GET", "/health", retry=False)
-        health = status
-        if health != 503:
-            self.violation(f"Storage outage health returned {health}, expected 503: {body}")
-        self.pause(max(0.0, started + self.config.outage_seconds - time.monotonic()))
-        db.execute("ROLLBACK")
-        db.close()
+        acquiring = time.monotonic()
+        with outage_lock(self.path, self.pause):
+            started = time.monotonic()
+            health, body = client.call("health", "GET", "/health", retry=False)
+            if health != 503:
+                self.violation(f"Storage outage health returned {health}, expected 503: {body}")
+            self.pause(max(0.0, started + self.config.outage_seconds - time.monotonic()))
         ended = time.monotonic()
         self.window("outage", started, ended + self.config.fault_grace)
-        self.results["outage"] = {"seconds": round(ended - started, 2), "health_status": health,
+        self.results["outage"] = {"seconds": round(ended - started, 2),
+                                  "lock_acquisition_seconds": round(started - acquiring, 3), "health_status": health,
                                   "health_detail": body}
         self.outage_span = (started, ended)
 
