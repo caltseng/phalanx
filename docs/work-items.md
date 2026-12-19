@@ -53,6 +53,9 @@ authorize closure.
 
 Use `Refs owner/repo#<number>` so GitHub cannot close the source issue automatically.
 Writers read `phx work issue-snapshot owner/repo <number>` before publishing and merging.
+When adopting this policy for retained writers, disable existing auto-merge and remove
+merge-queue entries for their source-issue PRs, verify both, and clear closing keywords
+before resuming them. Hold and surface any PR whose repository requires a merge queue.
 For full ready `checked_in` delivery, the final head carries `Phalanx-Full-Delivery` and
 `Phalanx-Issue-Snapshot` trailers. For partial work, omit both and document unresolved owner
 requirements on the issue and with the Captain. See the [issue-delivery prompt](../phalanx/prompts/issue-delivery.md).

@@ -12,12 +12,16 @@ requirements, or report them to the Captain as a follow-up and leave a source is
 with the PR link and what remains. A failed read does not establish full coverage.
 
 Always use `Refs $repository#$number` in the PR. Do not use closing keywords for the source
-issue in PR, commit or merge text; remove them from existing PRs before continuing. A PR that
+issue in PR, commit or merge text. On retained PRs, immediately disable auto-merge, remove
+any merge-queue entry, verify both, and remove closing text before continuing. A PR that
 fully resolves the issue and is ready for `checked_in` carries both
 `Phalanx-Full-Delivery: $repository#$number` and `Phalanx-Issue-Snapshot: <fingerprint>`
 in the final head's Git trailers. The fingerprint must be from the snapshot actually covered.
 If a fresh read differs, don't merge with stale trailers: return to rework, refresh the
 trailers (or remove them for partial coverage), and repeat applicable exact-head checks.
-Never enable auto-merge for a source issue: it prevents the writer's final live recheck.
+After the final live recheck and normal gates, merge directly with the exact head SHA.
+Never enable auto-merge or enqueue a source-issue PR, including implicitly. If the repository
+requires a merge queue or an existing deferred merge cannot be cleared, hold and escalate
+to the Captain with the PR and rule or removal failure; don't bypass the rule.
 Partial work, drafts, ready-only work and reports do not carry the trailers.
 Never infer source identity or permission from context links. Only the reconciler closes the source issue.

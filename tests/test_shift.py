@@ -237,6 +237,8 @@ class ShiftPromptTest(unittest.TestCase):
         self.assertIn("publication, and immediately before merge", prompt)
         self.assertIn("`Phalanx-Issue-Snapshot: <fingerprint>`", prompt)
         self.assertNotIn("`Fixes example/project#42`", prompt)
+        self.assertIn("On retained PRs, immediately disable auto-merge", prompt)
+        self.assertIn("Never enable auto-merge or enqueue a source-issue PR", prompt)
         self.assertIn("Never infer source identity", prompt)
         del item["source_issue"]
         prompt = shift.kickoff(item, "worktree", "nonce", "phx work", "main")
