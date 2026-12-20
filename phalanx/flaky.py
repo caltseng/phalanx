@@ -37,22 +37,27 @@ def check_test_id(check):
     return _CHECK_PREFIX + check
 
 
-def classify(test_paths, changed_paths, *, recent_failures=(), rerun=None):
+def classify(test_paths, changed_paths, *, imports_complete=False, recent_failures=(), rerun=None):
     """Classify a failing required check as related or unrelated to the writer's diff.
 
-    Unrelated evidence: the test, fixtures, helpers and the code they import are outside the
-    diff; the same test failed on the base or another PR within seven days; or one same-head
-    diagnostic rerun passed. A diff that touches the test's own files is always related.
+    Unrelated evidence: an attested complete set of test, fixture, helper and import paths
+    (not a lone file) is outside the diff; the same test failed on the base or another PR
+    within seven days; or one same-head diagnostic rerun passed. Overlap with any supplied
+    path is always related.
     """
-    tests = {Path(path).as_posix() for path in test_paths if path}
+    paths = {Path(path).as_posix() for path in test_paths if path}
     changed = {Path(path).as_posix() for path in changed_paths if path}
-    overlap = sorted(tests & changed)
-    evidence = []
+    overlap = sorted(paths & changed)
+    attestation = "attested" if imports_complete else "not attested"
+    evidence = [f"supplied paths: {len(paths)} (complete import set: {attestation})"]
     if overlap:
-        evidence.append("diff touches the failing test's files: " + ", ".join(overlap[:10]))
+        evidence.append("diff touches supplied paths: " + ", ".join(overlap[:10]))
         return {"classification": "related", "evidence": evidence}
-    if tests:
-        evidence.append(f"failing test, fixtures, helpers and imports ({len(tests)} paths) are outside the diff")
+    outside_diff = imports_complete and len(paths) > 1
+    if outside_diff:
+        evidence.append("attested test, fixtures, helpers and imports are outside the diff")
+    elif imports_complete:
+        evidence.append("path evidence requires more than one distinct path")
     if recent_failures:
         evidence.append("same test failed on the base or another PR within 7 days: "
                         + ", ".join(recent_failures[:10]))
@@ -60,7 +65,7 @@ def classify(test_paths, changed_paths, *, recent_failures=(), rerun=None):
         evidence.append("one same-head diagnostic rerun passed")
     elif rerun == "failed":
         evidence.append("one same-head diagnostic rerun failed again")
-    unrelated = bool(tests) or bool(recent_failures) or rerun == "passed"
+    unrelated = outside_diff or bool(recent_failures) or rerun == "passed"
     if not unrelated:
         evidence.append("no unrelated evidence: debug it in this PR")
     return {"classification": "unrelated" if unrelated else "related", "evidence": evidence}

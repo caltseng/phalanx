@@ -190,7 +190,8 @@ def check_failure(api, args, cwd=None):
         changed = git_text(cwd, "diff", "--name-only", f"{args.base}...{args.head}", error=ValueError).splitlines()
     except ValueError as error:
         raise ValueError(f"Cannot diff {args.base}...{args.head}; fetch both and retry. Nothing was posted") from error
-    verdict = classify(args.test_paths, changed, recent_failures=args.recent_failures, rerun=args.rerun)
+    verdict = classify(args.test_paths, changed, imports_complete=args.imports_complete,
+                       recent_failures=args.recent_failures, rerun=args.rerun)
     unrelated = verdict["classification"] == "unrelated"
     kind = flag_kind(args.repository, args.test_id)
     signal = {"repository": args.repository, "check": args.check, "test_id": args.test_id,
@@ -280,7 +281,10 @@ def configure_work_parser(work):
     failure.add_argument("--test", required=True, dest="test_id", help="stable failing test ID")
     failure.add_argument("--run-url", action="append", required=True, dest="run_urls", help="failing run URL")
     failure.add_argument("--test-path", action="append", default=[], dest="test_paths",
-                         help="the test, its fixtures and helpers, and the code they import")
+                         help="a path to the test, a fixture or helper, or code they import")
+    failure.add_argument("--imports-complete", action="store_true",
+                         help="attest that --test-path covers the test, all fixtures and helpers, "
+                              "and all code they import; a lone file does not qualify")
     failure.add_argument("--recent-failure", action="append", default=[], dest="recent_failures",
                          help="run URL where the same test failed on the base or another PR within 7 days")
     failure.add_argument("--rerun", choices=("passed", "failed"), help="the single same-head diagnostic rerun")

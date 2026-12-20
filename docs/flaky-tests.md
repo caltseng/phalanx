@@ -9,11 +9,17 @@ managed repository adopts.
 
 - **Writer classification.** `phx work check-failure` diffs `--base...--head`, classifies the
   failing check as related or unrelated, and records the result and evidence with
-  `work progress`. An unrelated failure adds a signal line, `flaky_test_signal {json}`, with
-  `repository`, `check`, `test_id`, `run_urls`, `head`, optional `runner` and `quarantine_item`,
-  and `flag`. While the check is red the same signal goes into the ready-delivery
-  [external hold](writer-operations.md#delivery-blockers), so the PR stays held with its resume
-  trigger until the test is quarantined on the base or the check passes.
+  `work progress`, including the path count and whether the writer attested to completeness.
+  Paths outside the diff count as unrelated evidence only with `--imports-complete`: the
+  writer confirms that `--test-path` lists the failing test, all its fixtures and helpers,
+  and all code they import. A partial list or a lone file, such as a test or check script,
+  does not qualify. Any supplied path in the diff makes the failure related. A failure of the
+  same test on the base or another PR within 7 days, or a passing same-head rerun, still counts
+  as unrelated evidence when there is no overlap. An unrelated failure adds a signal line,
+  `flaky_test_signal {json}`, with `repository`, `check`, `test_id`, `run_urls`, `head`, `flag`,
+  and optional `runner` and `quarantine_item`. While the check is red the same signal goes into
+  the ready-delivery [external hold](writer-operations.md#delivery-blockers), so the PR stays
+  held with its resume trigger until the test is quarantined on the base or the check passes.
 - **Reconciler evidence.** Each pass, the reconciler reads every attempt of the required check
   runs on an open PR's head (reruns included). It records a fail-then-pass on one head and a
   failing latest attempt; after a failure it also reads the base tip's runs once per pass to see
