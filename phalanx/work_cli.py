@@ -7,6 +7,7 @@ item's worktree. The file is a credential under the git directory, never committ
 from datetime import UTC, datetime
 import hashlib
 import json
+from os.path import normpath
 from pathlib import Path
 import re
 import time
@@ -178,6 +179,16 @@ def post_result(api, attempt, payload, key=None, *, version=None):
         resent = True
 
 
+def _diff_path(path):
+    """Normalize Windows drive and UNC aliases without resolving missing Git paths."""
+    path = Path(normpath(path))
+    if path.drive.upper().startswith("\\\\?\\UNC\\"):
+        return Path("\\\\" + str(path)[8:])
+    if path.drive.startswith("\\\\?\\") and re.fullmatch(r"[A-Za-z]:", path.drive[4:]):
+        return Path(str(path)[4:])
+    return path
+
+
 def check_failure(api, args, cwd=None):
     """Classify a failing required check against the diff, record it, and hold delivery if unrelated.
 
@@ -187,10 +198,18 @@ def check_failure(api, args, cwd=None):
     if not re.fullmatch(r"[0-9a-f]{40}", args.head):
         raise ValueError("--head must be the full PR head SHA")
     try:
-        changed = git_text(cwd, "diff", "--name-only", f"{args.base}...{args.head}", error=ValueError).splitlines()
+        root = Path(git_text(cwd, "rev-parse", "--show-toplevel", error=ValueError).rstrip("\r\n"))
+        changed = git_text(root, "diff", "--no-renames", "--name-only", "-z",
+                           f"{args.base}...{args.head}", "--", error=ValueError).split("\0")
     except ValueError as error:
         raise ValueError(f"Cannot diff {args.base}...{args.head}; fetch both and retry. Nothing was posted") from error
-    verdict = classify(args.test_paths, changed, recent_failures=args.recent_failures, rerun=args.rerun)
+    diff_root = _diff_path(root)
+    try:
+        paths = [_diff_path(diff_root / path).relative_to(diff_root) for path in args.test_paths if path]
+    except ValueError as error:
+        raise ValueError(f"--test-path must be inside the worktree: {error}. Nothing was posted") from error
+    verdict = classify(paths, changed, imports_complete=args.imports_complete,
+                       recent_failures=args.recent_failures, rerun=args.rerun)
     unrelated = verdict["classification"] == "unrelated"
     kind = flag_kind(args.repository, args.test_id)
     signal = {"repository": args.repository, "check": args.check, "test_id": args.test_id,
@@ -280,7 +299,11 @@ def configure_work_parser(work):
     failure.add_argument("--test", required=True, dest="test_id", help="stable failing test ID")
     failure.add_argument("--run-url", action="append", required=True, dest="run_urls", help="failing run URL")
     failure.add_argument("--test-path", action="append", default=[], dest="test_paths",
-                         help="the test, its fixtures and helpers, and the code they import")
+                         help="a worktree-relative or absolute path to the test, a fixture or helper, "
+                              "or code they import")
+    failure.add_argument("--imports-complete", action="store_true",
+                         help="attest that --test-path covers the test, all fixtures and helpers, "
+                              "and all code they import; a lone file does not qualify")
     failure.add_argument("--recent-failure", action="append", default=[], dest="recent_failures",
                          help="run URL where the same test failed on the base or another PR within 7 days")
     failure.add_argument("--rerun", choices=("passed", "failed"), help="the single same-head diagnostic rerun")

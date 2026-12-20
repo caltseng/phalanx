@@ -7,16 +7,21 @@ non-blocking job and re-enabling. Writers run `phx work` as their kickoff's work
 ## Writer: a required check failed
 
 1. Classify before debugging. Any one is evidence the failure is unrelated to your diff:
-   - the failing test, its fixtures and helpers, and the code they import are outside the changed files;
+   - you verified the complete set of paths for the failing test, its fixtures and helpers,
+     and all code they import, and none of those paths are in the diff;
    - the same test failed on the base branch or another PR within the last 7 days;
    - one diagnostic rerun on the same head passes.
 
-   A diff that touches the test's own files makes it related.
+   A diff that touches any supplied path makes the failure related.
 2. You get at most one diagnostic rerun of the failed jobs on the same head
    (`gh run rerun <run-id> --failed`). Never rerun until it passes.
 3. Record it: `phx work check-failure --repository <kickoff repository> --base origin/<base>
    --head <full SHA> --check <name> --test <test id> --run-url <url>`, adding every
-   `--test-path`, `--recent-failure`, `--rerun` and `--runner` you know. It posts the
+   `--test-path`, `--recent-failure`, `--rerun` and `--runner` you know. Add `--imports-complete`
+   only after verifying that the supplied paths cover the full set described above. A partial
+   list, a lone test file, or a lone check script is not evidence that the failure is unrelated.
+   Without that attestation, paths can show overlap but cannot establish that a failure is unrelated.
+   The command posts the path count, whether you attested to completeness, and the
    classification and evidence as progress. When unrelated, it adds a structured flaky signal
    (repository, check, test id, run URLs, head, runner) that Phalanx deduplicates by
    repository and test id, and, while the check is red, holds delivery naming the quarantine

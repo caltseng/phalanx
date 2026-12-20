@@ -1,5 +1,7 @@
+from argparse import ArgumentParser
 from datetime import UTC, datetime, timedelta
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -15,8 +17,9 @@ from phalanx.github_checks import CheckCollection
 from phalanx.reconciler import Reconciler
 from phalanx.transitions import item_branch
 from phalanx.validation import CheckKind, GateResult, GateState
-from phalanx.work_cli import check_failure
+from phalanx.work_cli import check_failure, configure_work_parser
 
+from fixtures import git
 from reconciler_fixtures import FakeGitHub, pull_request
 
 HEAD, TIP = "a" * 40, "d" * 40
@@ -60,16 +63,25 @@ class FakeAPI:
 
 
 class ClassificationTest(unittest.TestCase):
+    def test_paths_need_an_attested_complete_set(self):
+        for paths in ([], ["tests/test_globe.py"], ["scripts/check-types.ts"]):
+            for attested in (False, True):
+                with self.subTest(paths=paths, attested=attested):
+                    result = classify(paths, ["app.py"], imports_complete=attested)
+                    self.assertEqual(result["classification"], "related")
+                    self.assertFalse(any("outside the diff" in detail for detail in result["evidence"]))
+
     def test_unrelated_evidence_and_overlap(self):
-        outside = classify(["tests/test_globe.py", "tests/fixtures/globe.json"], ["docs/readme.md"])
+        paths = ["tests/test_globe.py", "tests/fixtures/globe.json", "tests/globe_helper.py", "app.py"]
+        self.assertEqual(classify(paths, ["docs/readme.md"])["classification"], "related")
+        outside = classify(paths, ["docs/readme.md"], imports_complete=True)
         self.assertEqual(outside["classification"], "unrelated")
         for evidence in ({"recent_failures": ["https://github.com/o/r/actions/runs/1"]}, {"rerun": "passed"}):
             with self.subTest(evidence=evidence):
-                self.assertEqual(classify([], ["app.py"], **evidence)["classification"], "unrelated")
-        # A diff touching the test's own files is related, whatever else is known.
-        touched = classify(["tests/test_globe.py"], ["tests/test_globe.py"], rerun="passed")
+                self.assertEqual(classify(["tests/test_globe.py"], ["app.py"], **evidence)["classification"], "unrelated")
+        touched = classify(paths, ["app.py"], imports_complete=True, rerun="passed")
         self.assertEqual(touched["classification"], "related")
-        self.assertIn("tests/test_globe.py", touched["evidence"][0])
+        self.assertIn("diff touches supplied paths: app.py", touched["evidence"])
         unknown = classify([], ["app.py"], rerun="failed")
         self.assertEqual(unknown["classification"], "related")
 
@@ -204,11 +216,18 @@ class ReconcilerFlakyTest(unittest.TestCase):
 
 
 class CheckFailureCommandTest(unittest.TestCase):
-    def args(self, **fields):
-        return SimpleNamespace(**{"repository": "repo", "base": "origin/main", "head": HEAD, "check": "browser",
-                                  "test_id": "globe::rtl", "run_urls": ["https://github.com/o/r/actions/runs/9"],
-                                  "test_paths": ["tests/globe.spec.ts"], "recent_failures": [], "rerun": None,
-                                  "runner": "ubuntu-latest", "quarantine_item": None, **fields})
+    def args(self, *options, base="origin/main", head=HEAD):
+        parser = ArgumentParser()
+        configure_work_parser(parser)
+        return parser.parse_args([
+            "check-failure", "--repository", "repo", "--base", base, "--head", head,
+            "--check", "browser", "--test", "globe::rtl", "--run-url", "https://github.com/o/r/actions/runs/9",
+            "--test-path", "tests/globe.spec.ts", "--runner", "ubuntu-latest", *options,
+        ])
+
+    def check(self, api, args, changed):
+        with patch("phalanx.work_cli.git_text", side_effect=[str(Path.cwd()) + "\n", changed + "\0"]):
+            return check_failure(api, args)
 
     def binding(self, status="waiting_for_external"):
         return {"version": 4, "id": "e", "item_id": "i", "writer": {"attempt_id": None},
@@ -224,10 +243,11 @@ class CheckFailureCommandTest(unittest.TestCase):
 
     def test_unrelated_failure_records_progress_signal_and_hold(self):
         api, calls = self.fake()
-        with patch("phalanx.work_cli.git_text", return_value="docs/note.md\n"):
-            result = check_failure(api, self.args())
+        result = self.check(api, self.args("--test-path", "app.ts", "--imports-complete"), "docs/note.md")
         self.assertEqual(result["classification"], "unrelated")
         progress = next(body for route, body in calls if route == "/v1/writer/progress")
+        self.assertIn("supplied paths: 2 (complete import set: attested)", progress["note"])
+        self.assertIn("imports are outside the diff", progress["note"])
         self.assertEqual(parse_signal(progress["note"])["runner"], "ubuntu-latest")
         hold = next(body for route, body in calls if route.endswith("/result"))
         self.assertEqual((hold["outcome"], hold["expected_version"]), ("external_wait", 4))
@@ -235,19 +255,58 @@ class CheckFailureCommandTest(unittest.TestCase):
         self.assertIn("is quarantined on the base, or browser passes on " + HEAD, hold["wait"]["trigger"])
 
     def test_related_or_green_failures_do_not_hold(self):
-        for fields, changed, classification in (({}, "tests/globe.spec.ts\n", "related"),
-                                                ({"rerun": "passed"}, "app.ts\n", "unrelated")):
-            with self.subTest(fields=fields):
+        for options, changed, classification in (
+            ((), "app.ts", "related"),
+            ((), "tests/globe.spec.ts", "related"),
+            (("--rerun", "passed"), "app.ts", "unrelated"),
+        ):
+            with self.subTest(options=options, changed=changed):
                 api, calls = self.fake()
-                with patch("phalanx.work_cli.git_text", return_value=changed):
-                    result = check_failure(api, self.args(**fields))
+                result = self.check(api, self.args(*options), changed)
                 self.assertEqual((result["classification"], result["hold"]), (classification, None))
+                note = next(body["note"] for route, body in calls if route == "/v1/writer/progress")
+                self.assertIn("supplied paths: 1 (complete import set: not attested)", note)
+                self.assertNotIn("imports are outside the diff", note)
+                self.assertEqual(parse_signal(note) is not None, classification == "unrelated")
                 self.assertFalse(any(route.endswith("/result") for route, _ in calls))
         api, calls = self.fake(status="running")
-        with patch("phalanx.work_cli.git_text", return_value="app.ts\n"):
-            self.assertTrue(check_failure(api, self.args())["hold"].startswith("not recorded"))
+        args = self.args("--recent-failure", "https://github.com/o/r/actions/runs/8")
+        self.assertTrue(self.check(api, args, "app.ts")["hold"].startswith("not recorded"))
         with self.assertRaisesRegex(ValueError, "full PR head"):
             check_failure(api, self.args(head="abc"))
+
+    def test_real_diff_checks_path_aliases_and_renamed_imports(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            test = root / "tests" / "globe.spec.ts"
+            imported = "caf\u00e9.ts"
+            test.parent.mkdir()
+            test.touch()
+            (root / imported).write_text("export const x = 1;\n", encoding="utf-8")
+            git(root, "init", "-q")
+            git(root, "add", ".")
+            git(root, "commit", "-qm", "base")
+            base = git(root, "rev-parse", "HEAD")
+            git(root, "mv", imported, "renamed.ts")
+            git(root, "commit", "-qm", "rename import")
+            head = git(root, "rev-parse", "HEAD")
+            cases = [(root / imported, 2), (test, 1), ("tests/../tests/globe.spec.ts", 1)]
+            if os.name == "nt":
+                for path, count in ((root / imported, 2), (test, 1)):
+                    absolute = str(path).removeprefix("\\\\?\\")
+                    extended = "\\\\?\\UNC\\" + absolute[2:] if absolute.startswith("\\\\") else "\\\\?\\" + absolute
+                    cases.append((extended, count))
+            for path, count in cases:
+                with self.subTest(path=path):
+                    api, calls = self.fake()
+                    args = self.args("--imports-complete", "--test-path", str(path), base=base, head=head)
+                    result = check_failure(api, args, cwd=test.parent)
+                    self.assertEqual((result["classification"], result["hold"]), ("related", None))
+                    note = next(body["note"] for route, body in calls if route == "/v1/writer/progress")
+                    self.assertIn(f"supplied paths: {count} (complete import set: attested)", note)
+                    if count == 2:
+                        self.assertIn(f"diff touches supplied paths: {imported}", note)
+                    self.assertIsNone(parse_signal(note))
 
 
 if __name__ == "__main__":
