@@ -7,6 +7,7 @@ item's worktree. The file is a credential under the git directory, never committ
 from datetime import UTC, datetime
 import hashlib
 import json
+from os.path import normpath
 from pathlib import Path
 import re
 import time
@@ -187,10 +188,16 @@ def check_failure(api, args, cwd=None):
     if not re.fullmatch(r"[0-9a-f]{40}", args.head):
         raise ValueError("--head must be the full PR head SHA")
     try:
-        changed = git_text(cwd, "diff", "--name-only", f"{args.base}...{args.head}", error=ValueError).splitlines()
+        root = Path(git_text(cwd, "rev-parse", "--show-toplevel", error=ValueError).rstrip("\r\n"))
+        changed = git_text(root, "diff", "--no-renames", "--name-only", "-z",
+                           f"{args.base}...{args.head}", "--", error=ValueError).split("\0")
     except ValueError as error:
         raise ValueError(f"Cannot diff {args.base}...{args.head}; fetch both and retry. Nothing was posted") from error
-    verdict = classify(args.test_paths, changed, imports_complete=args.imports_complete,
+    try:
+        paths = [Path(normpath(root / path)).relative_to(root) for path in args.test_paths if path]
+    except ValueError as error:
+        raise ValueError(f"--test-path must be inside the worktree: {error}. Nothing was posted") from error
+    verdict = classify(paths, changed, imports_complete=args.imports_complete,
                        recent_failures=args.recent_failures, rerun=args.rerun)
     unrelated = verdict["classification"] == "unrelated"
     kind = flag_kind(args.repository, args.test_id)
@@ -281,7 +288,8 @@ def configure_work_parser(work):
     failure.add_argument("--test", required=True, dest="test_id", help="stable failing test ID")
     failure.add_argument("--run-url", action="append", required=True, dest="run_urls", help="failing run URL")
     failure.add_argument("--test-path", action="append", default=[], dest="test_paths",
-                         help="a path to the test, a fixture or helper, or code they import")
+                         help="a worktree-relative or absolute path to the test, a fixture or helper, "
+                              "or code they import")
     failure.add_argument("--imports-complete", action="store_true",
                          help="attest that --test-path covers the test, all fixtures and helpers, "
                               "and all code they import; a lone file does not qualify")

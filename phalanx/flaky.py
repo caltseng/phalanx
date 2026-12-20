@@ -45,13 +45,13 @@ def classify(test_paths, changed_paths, *, imports_complete=False, recent_failur
     within seven days; or one same-head diagnostic rerun passed. Overlap with any supplied
     path is always related.
     """
-    paths = {Path(path).as_posix() for path in test_paths if path}
-    changed = {Path(path).as_posix() for path in changed_paths if path}
+    paths = {Path(path) for path in test_paths if path}
+    changed = {Path(path) for path in changed_paths if path}
     overlap = sorted(paths & changed)
     attestation = "attested" if imports_complete else "not attested"
     evidence = [f"supplied paths: {len(paths)} (complete import set: {attestation})"]
     if overlap:
-        evidence.append("diff touches supplied paths: " + ", ".join(overlap[:10]))
+        evidence.append("diff touches supplied paths: " + ", ".join(path.as_posix() for path in overlap[:10]))
         return {"classification": "related", "evidence": evidence}
     outside_diff = imports_complete and len(paths) > 1
     if outside_diff:

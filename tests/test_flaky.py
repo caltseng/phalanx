@@ -18,6 +18,7 @@ from phalanx.transitions import item_branch
 from phalanx.validation import CheckKind, GateResult, GateState
 from phalanx.work_cli import check_failure, configure_work_parser
 
+from fixtures import git
 from reconciler_fixtures import FakeGitHub, pull_request
 
 HEAD, TIP = "a" * 40, "d" * 40
@@ -214,14 +215,18 @@ class ReconcilerFlakyTest(unittest.TestCase):
 
 
 class CheckFailureCommandTest(unittest.TestCase):
-    def args(self, *options, head=HEAD):
+    def args(self, *options, base="origin/main", head=HEAD):
         parser = ArgumentParser()
         configure_work_parser(parser)
         return parser.parse_args([
-            "check-failure", "--repository", "repo", "--base", "origin/main", "--head", head,
+            "check-failure", "--repository", "repo", "--base", base, "--head", head,
             "--check", "browser", "--test", "globe::rtl", "--run-url", "https://github.com/o/r/actions/runs/9",
             "--test-path", "tests/globe.spec.ts", "--runner", "ubuntu-latest", *options,
         ])
+
+    def check(self, api, args, changed):
+        with patch("phalanx.work_cli.git_text", side_effect=[str(Path.cwd()) + "\n", changed + "\0"]):
+            return check_failure(api, args)
 
     def binding(self, status="waiting_for_external"):
         return {"version": 4, "id": "e", "item_id": "i", "writer": {"attempt_id": None},
@@ -237,8 +242,7 @@ class CheckFailureCommandTest(unittest.TestCase):
 
     def test_unrelated_failure_records_progress_signal_and_hold(self):
         api, calls = self.fake()
-        with patch("phalanx.work_cli.git_text", return_value="docs/note.md\n"):
-            result = check_failure(api, self.args("--test-path", "app.ts", "--imports-complete"))
+        result = self.check(api, self.args("--test-path", "app.ts", "--imports-complete"), "docs/note.md")
         self.assertEqual(result["classification"], "unrelated")
         progress = next(body for route, body in calls if route == "/v1/writer/progress")
         self.assertIn("supplied paths: 2 (complete import set: attested)", progress["note"])
@@ -251,14 +255,13 @@ class CheckFailureCommandTest(unittest.TestCase):
 
     def test_related_or_green_failures_do_not_hold(self):
         for options, changed, classification in (
-            ((), "app.ts\n", "related"),
-            ((), "tests/globe.spec.ts\n", "related"),
-            (("--rerun", "passed"), "app.ts\n", "unrelated"),
+            ((), "app.ts", "related"),
+            ((), "tests/globe.spec.ts", "related"),
+            (("--rerun", "passed"), "app.ts", "unrelated"),
         ):
             with self.subTest(options=options, changed=changed):
                 api, calls = self.fake()
-                with patch("phalanx.work_cli.git_text", return_value=changed):
-                    result = check_failure(api, self.args(*options))
+                result = self.check(api, self.args(*options), changed)
                 self.assertEqual((result["classification"], result["hold"]), (classification, None))
                 note = next(body["note"] for route, body in calls if route == "/v1/writer/progress")
                 self.assertIn("supplied paths: 1 (complete import set: not attested)", note)
@@ -266,11 +269,37 @@ class CheckFailureCommandTest(unittest.TestCase):
                 self.assertEqual(parse_signal(note) is not None, classification == "unrelated")
                 self.assertFalse(any(route.endswith("/result") for route, _ in calls))
         api, calls = self.fake(status="running")
-        with patch("phalanx.work_cli.git_text", return_value="app.ts\n"):
-            args = self.args("--recent-failure", "https://github.com/o/r/actions/runs/8")
-            self.assertTrue(check_failure(api, args)["hold"].startswith("not recorded"))
+        args = self.args("--recent-failure", "https://github.com/o/r/actions/runs/8")
+        self.assertTrue(self.check(api, args, "app.ts")["hold"].startswith("not recorded"))
         with self.assertRaisesRegex(ValueError, "full PR head"):
             check_failure(api, self.args(head="abc"))
+
+    def test_real_diff_checks_path_aliases_and_renamed_imports(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            test = root / "tests" / "globe.spec.ts"
+            imported = "caf\u00e9.ts"
+            test.parent.mkdir()
+            test.touch()
+            (root / imported).write_text("export const x = 1;\n", encoding="utf-8")
+            git(root, "init", "-q")
+            git(root, "add", ".")
+            git(root, "commit", "-qm", "base")
+            base = git(root, "rev-parse", "HEAD")
+            git(root, "mv", imported, "renamed.ts")
+            git(root, "commit", "-qm", "rename import")
+            head = git(root, "rev-parse", "HEAD")
+            for path, count in ((root / imported, 2), (test, 1), ("tests/../tests/globe.spec.ts", 1)):
+                with self.subTest(path=path):
+                    api, calls = self.fake()
+                    args = self.args("--imports-complete", "--test-path", str(path), base=base, head=head)
+                    result = check_failure(api, args, cwd=test.parent)
+                    self.assertEqual((result["classification"], result["hold"]), ("related", None))
+                    note = next(body["note"] for route, body in calls if route == "/v1/writer/progress")
+                    self.assertIn(f"supplied paths: {count} (complete import set: attested)", note)
+                    if count == 2:
+                        self.assertIn(f"diff touches supplied paths: {imported}", note)
+                    self.assertIsNone(parse_signal(note))
 
 
 if __name__ == "__main__":

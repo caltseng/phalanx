@@ -12,10 +12,12 @@ managed repository adopts.
   `work progress`, including the path count and whether the writer attested to completeness.
   Paths outside the diff count as unrelated evidence only with `--imports-complete`: the
   writer confirms that `--test-path` lists the failing test, all its fixtures and helpers,
-  and all code they import. A partial list or a lone file, such as a test or check script,
-  does not qualify. Any supplied path in the diff makes the failure related. A failure of the
-  same test on the base or another PR within 7 days, or a passing same-head rerun, still counts
-  as unrelated evidence when there is no overlap. An unrelated failure adds a signal line,
+  and all code they import in the worktree. Paths can be relative to the worktree root or
+  absolute; multiple spellings of the same path count once. A partial list or a lone file
+  (such as a test or check script) does not qualify. Any supplied path in the diff makes the
+  failure related. A failure of the same test on the base or another PR within 7 days, or a
+  passing same-head rerun, still counts as unrelated evidence when there is no overlap.
+  An unrelated failure adds a signal line,
   `flaky_test_signal {json}`, with `repository`, `check`, `test_id`, `run_urls`, `head`, `flag`,
   and optional `runner` and `quarantine_item`. While the check is red the same signal goes into
   the ready-delivery [external hold](writer-operations.md#delivery-blockers), so the PR stays
