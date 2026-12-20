@@ -1,6 +1,7 @@
 from argparse import ArgumentParser
 from datetime import UTC, datetime, timedelta
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -289,7 +290,13 @@ class CheckFailureCommandTest(unittest.TestCase):
             git(root, "mv", imported, "renamed.ts")
             git(root, "commit", "-qm", "rename import")
             head = git(root, "rev-parse", "HEAD")
-            for path, count in ((root / imported, 2), (test, 1), ("tests/../tests/globe.spec.ts", 1)):
+            cases = [(root / imported, 2), (test, 1), ("tests/../tests/globe.spec.ts", 1)]
+            if os.name == "nt":
+                for path, count in ((root / imported, 2), (test, 1)):
+                    absolute = str(path).removeprefix("\\\\?\\")
+                    extended = "\\\\?\\UNC\\" + absolute[2:] if absolute.startswith("\\\\") else "\\\\?\\" + absolute
+                    cases.append((extended, count))
+            for path, count in cases:
                 with self.subTest(path=path):
                     api, calls = self.fake()
                     args = self.args("--imports-complete", "--test-path", str(path), base=base, head=head)

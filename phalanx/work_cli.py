@@ -179,6 +179,16 @@ def post_result(api, attempt, payload, key=None, *, version=None):
         resent = True
 
 
+def _diff_path(path):
+    """Normalize Windows drive and UNC aliases without resolving missing Git paths."""
+    path = Path(normpath(path))
+    if path.drive.upper().startswith("\\\\?\\UNC\\"):
+        return Path("\\\\" + str(path)[8:])
+    if path.drive.startswith("\\\\?\\") and re.fullmatch(r"[A-Za-z]:", path.drive[4:]):
+        return Path(str(path)[4:])
+    return path
+
+
 def check_failure(api, args, cwd=None):
     """Classify a failing required check against the diff, record it, and hold delivery if unrelated.
 
@@ -193,8 +203,9 @@ def check_failure(api, args, cwd=None):
                            f"{args.base}...{args.head}", "--", error=ValueError).split("\0")
     except ValueError as error:
         raise ValueError(f"Cannot diff {args.base}...{args.head}; fetch both and retry. Nothing was posted") from error
+    diff_root = _diff_path(root)
     try:
-        paths = [Path(normpath(root / path)).relative_to(root) for path in args.test_paths if path]
+        paths = [_diff_path(diff_root / path).relative_to(diff_root) for path in args.test_paths if path]
     except ValueError as error:
         raise ValueError(f"--test-path must be inside the worktree: {error}. Nothing was posted") from error
     verdict = classify(paths, changed, imports_complete=args.imports_complete,
