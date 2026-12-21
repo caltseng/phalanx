@@ -249,9 +249,9 @@ class ShiftPromptTest(unittest.TestCase):
                 "execution": {"id": "execution", "state": {"target": "checked_in", "publication_mode": "ready"}}}
         prompt = shift.kickoff(item, "worktree", "nonce", "phx work", "main")
         text = " ".join(prompt.split())
-        self.assertIn("validation based on what the diff touches, as a best effort", text)
-        self.assertIn("Do not duplicate coverage already provided by a required check on the same head", text)
-        self.assertIn("Do not rerun a passing check on the same head without recording a concrete reason in "
+        self.assertIn("Best effort: choose validation by what the diff touches", text)
+        self.assertIn("Don't duplicate required-check coverage on the same head", text)
+        self.assertIn("rerun passing checks on that head without recording a concrete reason via "
                       "`phx work progress`", text)
         self.assertIn("Never skip repository-required gates", text)
 
