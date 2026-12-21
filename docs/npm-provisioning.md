@@ -31,7 +31,9 @@ result in an adjacent `<environment>.phalanx-npm` directory. Reserve that siblin
 make the parent writable by the Captain and keep the paired .phalanx-npm-owner files with their
 directories. Refresh does not replace the legacy environment. A matching npm v1
 lockfile can still use an operator-prepared install, but automatic repair requires
-modern install metadata.
+modern install metadata. For local npm dependencies, refresh stages only regular,
+tracked lowercase `vendor/*.tgz` files from the same Git commit, verified against
+the lockfile's SHA-512 integrity. It does not read them from the checkout.
 
 Automatic refresh never runs dependency lifecycle scripts as the Captain. Root install hooks
 and unrecognized dependency install hooks cannot be refreshed automatically. The Windows x64
@@ -65,19 +67,23 @@ the flag on recovery. Writers use repository CI when no prepared stamp matches.
    optional `fsevents@2.3.3` must be absent on Windows. The shim rejects native trees built
    for a different Node platform or ABI. The shim uses the same validated Node executable
    for both the ABI probe and npm, including when npm has its own adjacent Node executable.
-3. If an approved candidate needs `better-sqlite3@12.9.1`, use Windows x64 Node ABI 115
-   (Node 20). In the private environment's `prebuilds` directory, stage the original
-   [upstream release asset](https://github.com/WiseLibs/better-sqlite3/releases/tag/v12.9.1):
+3. For `better-sqlite3` 12.9.0 or 12.9.1, use Windows x64 Node ABI 115 (Node 20)
+   for both the Captain's refresh and the checks shim. Stage the original upstream
+   release asset for the **exact** lockfile version in the private environment's
+   `prebuilds` directory. For example, for 12.9.0:
 
    ```powershell
-   gh release download v12.9.1 --repo WiseLibs/better-sqlite3 --pattern 'better-sqlite3-v12.9.1-node-v115-win32-x64.tar.gz' --dir '<environment>\prebuilds'
+   gh release download v12.9.0 --repo WiseLibs/better-sqlite3 --pattern 'better-sqlite3-v12.9.0-node-v115-win32-x64.tar.gz' --dir '<environment>\prebuilds'
    ```
 
    The recipe checks the published archive SHA-256, reads only the known `.node` member,
    verifies its checksum before publishing, and never invokes the package installer or a compiler.
-4. After the maintenance pass publishes the matching tree, run `npm run ci` through the
-   mapped Heartbeat shim from the prepared worktree. If the registry is unreachable, use CI
-   and restore HTTPS access or use an operator-approved package source before retrying.
+4. Provision and verify Playwright browsers only when the Heartbeat lockfile and CI require
+   them. When CI uses installed Edge instead, there is no Playwright browser stamp.
+   After the maintenance pass publishes the matching tree, run `npm run typecheck` and a
+   focused test through the mapped Heartbeat shim from the prepared worktree. If the
+   registry is unreachable, use CI and restore HTTPS access or use an operator-approved
+   package source before retrying.
 
 ### A reviewed branch lockfile
 

@@ -6,14 +6,31 @@ import os
 from pathlib import Path
 import re
 import tarfile
+from typing import NamedTuple
 
 from .charter import ShiftError
 
 
-SQLITE_ARCHIVE = "better-sqlite3-v12.9.1-node-v115-win32-x64.tar.gz"
-SQLITE_ARCHIVE_BYTES = 1037452
-SQLITE_ARCHIVE_SHA256 = "e3ef628751e557172adfff1cd55189cae0630dd1aa6421053e3c7b82f64e5e2e"
-SQLITE_BINARY_SHA256 = "ff833e12914350ae898bf8c84f41b53687d946f5ce72ade1dc8522b17ea76d74"
+class SqlitePrebuild(NamedTuple):
+    archive_bytes: int
+    archive_sha256: str
+    binary_sha256: str
+    integrity: str | None = None
+
+
+SQLITE_PREBUILDS = {
+    "12.9.0": SqlitePrebuild(
+        1035935,
+        "41f64f24bec4311723299fe287a7627039c12ffe8d180daa4865ae1b5f569a4b",
+        "06225cabbcaceb458121bc1d69200c30b29405414df54e87d50ed196f54adc22",
+        "sha512-wqUv4Gm3toFpHDQmaKD4QhZm3g1DjUBI0yzS4UBl6lElUmXFYdTQmmEDpAFa5o8FiFiymURypEnfVHzILKaxqQ==",
+    ),
+    "12.9.1": SqlitePrebuild(
+        1037452,
+        "e3ef628751e557172adfff1cd55189cae0630dd1aa6421053e3c7b82f64e5e2e",
+        "ff833e12914350ae898bf8c84f41b53687d946f5ce72ade1dc8522b17ea76d74",
+    ),
+}
 SQLITE_MEMBER = "build/Release/better_sqlite3.node"
 ESBUILD_VERSION = "0.25.12"
 ESBUILD_INTEGRITY = "sha512-bbPBYYrtZbkt6Os6FiTLCTFxvq4tt3JKall1vRwshA3fdVztsLAatFaZobhkBC8/BrPetoa0oksYoKXoG4ryJg=="
@@ -30,7 +47,7 @@ def _registry_entry(entry, name, version, integrity=None):
 
 def recipes(packages, runtime):
     """Only these exact lock entries have reviewed script-free alternatives."""
-    plan = set()
+    plan: dict[str, str | None] = {}
     platform, arch, abi = runtime.split("-")
     for location, entry in packages.items():
         if not entry.get("hasInstallScript"):
@@ -40,15 +57,17 @@ def recipes(packages, runtime):
                     and _registry_entry(entry, "esbuild", ESBUILD_VERSION, ESBUILD_INTEGRITY)
                     and _registry_entry(packages.get("node_modules/@esbuild/win32-x64", {}),
                                         "@esbuild/win32-x64", ESBUILD_VERSION, ESBUILD_WIN_INTEGRITY)):
-                plan.add("esbuild")
+                plan["esbuild"] = None
                 continue
-            if (abi == "115" and location == "node_modules/better-sqlite3"
-                    and _registry_entry(entry, "better-sqlite3", "12.9.1")):
-                plan.add("sqlite")
-                continue
+            if abi == "115" and location == "node_modules/better-sqlite3":
+                version = entry.get("version")
+                prebuild = SQLITE_PREBUILDS.get(version) if isinstance(version, str) else None
+                if prebuild is not None and _registry_entry(entry, "better-sqlite3", version, prebuild.integrity):
+                    plan["sqlite"] = version
+                    continue
             if (location == "node_modules/fsevents" and entry.get("optional") is True
                     and entry.get("os") == ["darwin"] and _registry_entry(entry, "fsevents", "2.3.3")):
-                plan.add("no-fsevents")
+                plan["no-fsevents"] = None
                 continue
         raise ShiftError("The base lockfile requires lifecycle scripts without a reviewed prebuild "
                          "for this Node runtime; provision dependencies with approved tooling")
@@ -64,13 +83,15 @@ def unlinked(root: Path, relative: str) -> Path:
     return path
 
 
-def sqlite_prebuild(root):
-    archive = unlinked(root, f"prebuilds/{SQLITE_ARCHIVE}")
+def sqlite_prebuild(root, version):
+    recipe = SQLITE_PREBUILDS[version]
+    name = f"better-sqlite3-v{version}-node-v115-win32-x64.tar.gz"
+    archive = unlinked(root, f"prebuilds/{name}")
     if not archive.is_file():
-        raise ShiftError(f"Place the reviewed {SQLITE_ARCHIVE} release asset in the environment's prebuilds directory")
+        raise ShiftError(f"Place the reviewed {name} release asset in the environment's prebuilds directory")
     with archive.open("rb") as source:
-        contents = source.read(SQLITE_ARCHIVE_BYTES + 1)
-    if hashlib.sha256(contents).hexdigest() != SQLITE_ARCHIVE_SHA256:
+        contents = source.read(recipe.archive_bytes + 1)
+    if hashlib.sha256(contents).hexdigest() != recipe.archive_sha256:
         raise ShiftError("better-sqlite3 prebuild archive checksum does not match the reviewed release")
     with tarfile.open(fileobj=io.BytesIO(contents), mode="r:gz") as tar:
         binary = tar.extractfile(SQLITE_MEMBER)
@@ -88,8 +109,8 @@ def complete(directory, plan):
         exe = unlinked(directory, "node_modules/@esbuild/win32-x64/esbuild.exe")
         if not exe.is_file() or exe.stat().st_size == 0:
             return False
-    if "sqlite" in plan:
+    if (version := plan.get("sqlite")) is not None:
         binary = unlinked(directory, f"node_modules/better-sqlite3/{SQLITE_MEMBER}")
-        if not binary.is_file() or hashlib.sha256(binary.read_bytes()).hexdigest() != SQLITE_BINARY_SHA256:
+        if not binary.is_file() or hashlib.sha256(binary.read_bytes()).hexdigest() != SQLITE_PREBUILDS[version].binary_sha256:
             return False
     return True

@@ -1,5 +1,6 @@
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
+import base64
 import hashlib
 import io
 import json
@@ -100,6 +101,11 @@ class PreparedChecksTest(unittest.TestCase):
             prepared_checks._require_no_root_hooks(b'{"scripts":{"prepare":"node patch-dependencies.js"}}')
 
     def test_heartbeat_mapping_publishes_only_complete_reviewed_native_files(self):
+        for version in ("12.9.0", "12.9.1"):
+            with self.subTest(version=version):
+                self._check_heartbeat_native_refresh(version)
+
+    def _check_heartbeat_native_refresh(self, version):
         def registry(name, version, **metadata):
             return {"version": version,
                     "resolved": f"https://registry.npmjs.org/{name}/-/{name.rsplit('/', 1)[-1]}-{version}.tgz",
@@ -109,10 +115,23 @@ class PreparedChecksTest(unittest.TestCase):
             "node_modules/esbuild": registry("esbuild", "0.25.12", hasInstallScript=True),
             "node_modules/@esbuild/win32-x64": registry("@esbuild/win32-x64", "0.25.12", optional=True),
             "node_modules/fsevents": registry("fsevents", "2.3.3", hasInstallScript=True, optional=True, os=["darwin"]),
-            "node_modules/better-sqlite3": registry("better-sqlite3", "12.9.1", hasInstallScript=True),
+            "node_modules/better-sqlite3": registry("better-sqlite3", version, hasInstallScript=True),
         }
+        sqlite = prepared_native.SQLITE_PREBUILDS[version]
+        if version == "12.9.0":
+            with self.assertRaisesRegex(shift.ShiftError, "without a reviewed prebuild"):
+                prepared_native.recipes({"node_modules/better-sqlite3": packages["node_modules/better-sqlite3"]},
+                                        "win32-x64-115")
+            packages["node_modules/better-sqlite3"]["integrity"] = (
+                "sha512-wqUv4Gm3toFpHDQmaKD4QhZm3g1DjUBI0yzS4UBl6lElUmXFYdTQmmEDpAFa5o8FiFiymURypEnfVHzILKaxqQ=="
+            )
         packages["node_modules/esbuild"]["integrity"] = prepared_native.ESBUILD_INTEGRITY
         packages["node_modules/@esbuild/win32-x64"]["integrity"] = prepared_native.ESBUILD_WIN_INTEGRITY
+        vendor_path = "vendor/graphiti-fixture.tgz"
+        vendor_bytes = b"vendored archive"
+        vendor_integrity = base64.b64encode(hashlib.sha512(vendor_bytes).digest()).decode("ascii")
+        packages["node_modules/graphiti"] = {"resolved": f"file:{vendor_path}",
+                                            "integrity": f"sha512-{vendor_integrity}"}
         lock = json.dumps({"packages": packages}).encode()
         binary = b"reviewed native binary"
         with TemporaryDirectory() as temporary:
@@ -126,27 +145,31 @@ class PreparedChecksTest(unittest.TestCase):
             self.assertEqual(prepared_checks._environment_root(mapping), environment)
             prebuilds = environment / "prebuilds"
             prebuilds.mkdir()
-            archive = prebuilds / prepared_native.SQLITE_ARCHIVE
+            archive = prebuilds / f"better-sqlite3-v{version}-node-v115-win32-x64.tar.gz"
             with tarfile.open(archive, "w:gz") as tar:
                 member = tarfile.TarInfo(prepared_native.SQLITE_MEMBER)
                 member.size = len(binary)
                 tar.addfile(member, io.BytesIO(binary))
             original = archive.read_bytes()
+            fixture = sqlite._replace(archive_bytes=len(original),
+                                      archive_sha256=hashlib.sha256(original).hexdigest(),
+                                      binary_sha256=hashlib.sha256(binary).hexdigest())
 
             def install(staging, *, timeout):
                 self.assertEqual((staging / "package-lock.json").read_bytes(), lock)
                 self.assertFalse(staging.is_relative_to(root / "worktrees"))
-                for location in ("esbuild", "@esbuild/win32-x64", "better-sqlite3"):
+                self.assertEqual((staging / vendor_path).read_bytes(), vendor_bytes)
+                for location in ("esbuild", "@esbuild/win32-x64", "better-sqlite3", "graphiti"):
                     package = staging / "node_modules" / location
                     package.mkdir(parents=True)
                     (package / "package.json").write_text("{}")
                 (staging / "node_modules/@esbuild/win32-x64/esbuild.exe").write_bytes(b"registry prebuild")
 
-            with mock.patch.object(prepared_checks, "_base_inputs", return_value=(b"{}", lock)), \
+            read_blobs = mock.Mock()
+            with mock.patch.object(prepared_checks, "_base_inputs", return_value=(b"{}", lock, read_blobs)), \
                  mock.patch.object(prepared_checks, "_node_runtime", return_value="win32-x64-115") as runtime, \
                  mock.patch.object(prepared_checks, "install_npm", side_effect=install) as npm, \
-                 mock.patch.object(prepared_native, "SQLITE_ARCHIVE_SHA256", hashlib.sha256(original).hexdigest()), \
-                 mock.patch.object(prepared_native, "SQLITE_BINARY_SHA256", hashlib.sha256(binary).hexdigest()):
+                 mock.patch.dict(prepared_native.SQLITE_PREBUILDS, {version: fixture}):
                 def refresh():
                     return prepared_checks._refresh(environment, "remote", mapping, root / "worktrees")
 
@@ -159,6 +182,11 @@ class PreparedChecksTest(unittest.TestCase):
                     refresh()
                 npm.assert_not_called()
                 archive.write_bytes(original)
+                read_blobs.return_value = {vendor_path: b"unexpected archive"}
+                with self.assertRaisesRegex(shift.ShiftError, "does not match its lockfile integrity"):
+                    refresh()
+                npm.assert_not_called()
+                read_blobs.return_value = {vendor_path: vendor_bytes}
                 self.assertTrue(refresh())
                 target = root / "heartbeat.phalanx-npm"
                 metadata = json.loads((target / "managed-checks.json").read_text())
@@ -171,6 +199,8 @@ class PreparedChecksTest(unittest.TestCase):
                 self.assertTrue(refresh())
                 self.assertEqual(installed.read_bytes(), binary)
                 self.assertEqual(npm.call_count, 2)
+                self.assertEqual((target / "lock.sha256").read_text().strip(), hashlib.sha256(lock).hexdigest())
+                self.assertIsNone(metadata["playwright"])
 
     def test_matching_stamp_repairs_empty_legacy_and_incomplete_preferred_tree(self):
         with TemporaryDirectory() as temporary:
@@ -196,7 +226,7 @@ class PreparedChecksTest(unittest.TestCase):
                 self.assertEqual((staging / "package-lock.json").read_bytes(), lock)
                 populate(staging)
 
-            with mock.patch.object(prepared_checks, "_base_inputs", return_value=(b"{}", lock)), \
+            with mock.patch.object(prepared_checks, "_base_inputs", return_value=(b"{}", lock, mock.Mock())), \
                  mock.patch.object(prepared_checks, "install_npm", side_effect=install) as npm:
                 for count in (1, 2):
                     self.assertTrue(prepared_checks._refresh(legacy, "remote", mapping, root / "worktrees"))
@@ -219,7 +249,7 @@ class PreparedChecksTest(unittest.TestCase):
             lock = b'{"lockfileVersion":1,"dependencies":{"tool":{"version":"1.0.0"}}}\n'
             (legacy / "lock.sha256").write_text(hashlib.sha256(lock).hexdigest())
             mapping = {"checkout": str(root / "checkout"), "base_branch": "main"}
-            with mock.patch.object(prepared_checks, "_base_inputs", return_value=(b"{}", lock)), \
+            with mock.patch.object(prepared_checks, "_base_inputs", return_value=(b"{}", lock, mock.Mock())), \
                  mock.patch.object(prepared_checks, "install_npm") as npm:
                 self.assertTrue(prepared_checks._refresh(legacy, "remote", mapping, root / "worktrees"))
                 (package / "package.json").unlink()
@@ -286,14 +316,28 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         origin, checkout, environment = self._prepared_web()
         captain = shift.start(self.api, self.charter, "checks-refresh", config=self.config)["captain"]["id"]
         (checkout / "package-lock.json").write_text("dirty", encoding="utf-8")
-        lockfile = b'\xef\xbb\xbf{"lockfileVersion":3,"name":"web","packages":{}}\r\n'
+        vendor = "vendor/fixture.tgz"
+        vendored_bytes = b"tracked tarball"
+        integrity = base64.b64encode(hashlib.sha512(vendored_bytes).digest()).decode("ascii")
+        normalized_lock = json.dumps({"lockfileVersion": 3, "name": "web", "packages": {
+            "node_modules/vendor-fixture": {"resolved": f"file:{vendor}", "integrity": f"sha512-{integrity}"},
+        }}) + "\n"
+        lockfile = normalized_lock.replace("\n", "\r\n").encode("utf-8-sig")
         (origin / "package-lock.json").write_bytes(lockfile)
-        git(origin, "-c", "core.autocrlf=false", "add", "package-lock.json")
+        (origin / "vendor").mkdir()
+        (origin / vendor).write_bytes(vendored_bytes)
+        (checkout / "vendor").mkdir()
+        (checkout / vendor).write_bytes(b"untracked checkout bytes")
+        git(origin, "-c", "core.autocrlf=false", "add", "package-lock.json", vendor)
         git(origin, "commit", "-m", "Change base lockfile")
 
         def install(staging, *, timeout):
             self.assertEqual((staging / "package.json").read_text(encoding="utf-8"), '{"name":"web"}\n')
             self.assertEqual((staging / "package-lock.json").read_bytes(), lockfile)
+            self.assertEqual((staging / vendor).read_bytes(), vendored_bytes)
+            package = staging / "node_modules" / "vendor-fixture"
+            package.mkdir(parents=True)
+            (package / "package.json").write_text("{}")
             playwright = staging / "node_modules" / "playwright-core"
             playwright.mkdir(parents=True)
             (playwright / "browsers.json").write_bytes(
@@ -312,7 +356,7 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
             self.assertTrue(any("Playwright browsers changed" in flag["reason"]
                                 for flag in wake["status"]["flags"]))
         npm.assert_called_once()
-        digest = hashlib.sha256(b'{"lockfileVersion":3,"name":"web","packages":{}}\n').hexdigest()
+        digest = hashlib.sha256(normalized_lock.encode()).hexdigest()
         managed = environment.with_name(environment.name + ".phalanx-npm")
         self.assertEqual((managed / "lock.sha256").read_text(encoding="ascii").strip(), digest)
         self.assertTrue((managed / "node_modules" / "playwright-core" / "browsers.json").is_file())
