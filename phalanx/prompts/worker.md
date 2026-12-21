@@ -16,8 +16,8 @@ replace `work` in `$work` with
 
 $writer_authority
 
-Apply this charter projection under *Merge decision*: `unspecified`/`null` neither adds waits nor waives gates.
-Status shows recorded policy, not the live charter; the Captain relays changes.
+This is the Captain's projection. Under *Merge decision*, `unspecified`/`null` adds no review wait and waives nothing.
+Status shows recorded policy, not live charter; the Captain relays changes.
 Revision isn't approval. Captain deployment, service, trust, credential and privacy permissions don't transfer.
 
 ## Goal
