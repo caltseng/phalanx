@@ -40,7 +40,11 @@
 ## Working in repositories
 
 - Verify the checkout and its working-tree state before editing. Preserve existing changes. For work dispatched to another repo, follow that repo’s applicable instructions and keep the work scoped to the item.
-- Use `phalanx/` for new topic branches unless the owner or the target repo specifies otherwise. Run checks appropriate to the change and report any gaps.
+- Use `phalanx/` for new topic branches unless the owner or the target repo specifies otherwise.
+- As a best effort, select validation based on what the diff touches and report any gaps. Don't
+  duplicate coverage from a required check on the same head or rerun a passing check on that head
+  without recording a concrete reason. Never skip repository-required gates, including the local
+  checks below. See the [writer work loop](phalanx/prompts/worker.md#work-loop).
 - Before you open or update a Phalanx PR, run only the tests that cover the change, one module at a time with `python -m unittest discover -s tests -p test_x.py`. The full suite runs in GitHub CI and gates the merge. Run:
   - every changed test module;
   - every test module that imports a changed `phalanx/` module;
