@@ -1,5 +1,7 @@
 """Refresh managed npm checks from verified origin commits, never local worktree files."""
 
+import base64
+from functools import partial
 import hashlib
 import json
 import os
@@ -32,6 +34,7 @@ CURSOR = ".phalanx-checks-refresh.json"
 REFRESH_INSTALL_SECONDS = 180
 INSTALL_HOOKS = {"preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare"}
 SHIM = re.compile(r"""&\s+(?:"([^"]+)"|'([^']+)')""")
+VENDOR_TARBALL = re.compile(r"vendor/(?!(?:aux|con|nul|prn|com[0-9]|lpt[0-9])\.)[a-z0-9][a-z0-9._-]*\.tgz")
 WINDOWS_BROWSER_EXECUTABLES = {
     "chromium": ("chrome-win64/chrome.exe", "chrome-win/chrome.exe"),
     "chromium-headless-shell": ("chrome-headless-shell-win64/chrome-headless-shell.exe",
@@ -231,25 +234,68 @@ def _environment_root(mapping):
     return None
 
 
+def _tracked_blobs(checkout, head, paths):
+    listing = git(checkout, "--no-replace-objects", "ls-tree", "-r", head, "--", *paths)
+    entries = {path: metadata.split() for metadata, path in
+               (line.split("\t", 1) for line in listing.splitlines())}
+    return {
+        path: run_git(checkout, "--no-replace-objects", "cat-file", "blob", entries[path][2],
+                      error=WorkspaceError).stdout
+        for path in paths if entries.get(path, [])[:2] in (["100644", "blob"], ["100755", "blob"])
+    }
+
+
 def _base_inputs(manager, branch, *, reviewed_head=None):
     try:
         manager.verify_origin_transport()
         head = manager.resolve_origin_base(branch, fetch=True)
         if reviewed_head is not None and head != reviewed_head:
             raise ShiftError("The origin candidate branch no longer matches its reviewed head")
-        entries = git(manager.checkout, "--no-replace-objects", "ls-tree", head, "--", MANIFEST, LOCKFILE)
-        files = {path: metadata.split() for metadata, path in
-                 (line.split("\t", 1) for line in entries.splitlines())}
-        if LOCKFILE not in files:
+        read_blobs = partial(_tracked_blobs, manager.checkout, head)
+        listing = git(manager.checkout, "--no-replace-objects", "ls-tree", head, "--", LOCKFILE)
+        if not listing:
             return None
-        if any(files.get(name, [])[:2] not in (["100644", "blob"], ["100755", "blob"])
-               for name in (MANIFEST, LOCKFILE)):
+        files = read_blobs((MANIFEST, LOCKFILE))
+        if len(files) != 2:
             raise ShiftError("The base branch needs tracked, regular package.json and package-lock.json files")
-        return tuple(run_git(manager.checkout, "--no-replace-objects", "cat-file", "blob", files[name][2],
-                             error=WorkspaceError).stdout for name in (MANIFEST, LOCKFILE))
+        return files[MANIFEST], files[LOCKFILE], read_blobs
     except WorkspaceError as exc:
         raise ShiftError("Cannot verify, fetch or read the registered origin branch; "
                          "check origin access and the branch mapping") from exc
+
+
+def _stage_vendored_tarballs(staging, packages, read_blobs):
+    expected = {}
+    for entry in packages.values():
+        source = entry.get("resolved")
+        if not isinstance(source, str) or not source.startswith("file:"):
+            continue
+        path = source.removeprefix("file:")
+        integrity = entry.get("integrity")
+        if (not VENDOR_TARBALL.fullmatch(path)
+                or not isinstance(integrity, str)
+                or not re.fullmatch(r"sha512-[A-Za-z0-9+/]{86}==", integrity)
+                or entry.get("link") or expected.get(path, integrity) != integrity):
+            raise ShiftError("Automatic refresh requires local npm dependencies to be SHA-512-pinned lowercase "
+                             "vendor/*.tgz files")
+        expected[path] = integrity
+    if not expected:
+        return
+    try:
+        blobs = read_blobs(tuple(expected))
+    except WorkspaceError as exc:
+        raise ShiftError("Cannot read vendored npm tarballs from the verified origin commit") from exc
+    for path, integrity in expected.items():
+        data = blobs.get(path)
+        if data is None:
+            raise ShiftError("A vendored npm tarball is not a tracked, regular file in the verified origin commit")
+        actual = "sha512-" + base64.b64encode(hashlib.sha512(data).digest()).decode("ascii")
+        if actual != integrity:
+            raise ShiftError("A vendored npm tarball does not match its lockfile integrity")
+        destination = staging / path
+        destination.parent.mkdir(exist_ok=True)
+        with destination.open("xb") as archive:
+            archive.write(data)
 
 
 def _reviewed_commit(root):
@@ -314,7 +360,7 @@ def _publish(root, target, staging, digest):
 
 
 def _refresh_tree(root, target, inputs, *, review=None):
-    manifest, lock = inputs
+    manifest, lock, read_blobs = inputs
     lock_text = lock.decode("utf-8-sig").replace("\r\n", "\n")
     digest = hashlib.sha256(lock_text.encode()).hexdigest()
     lock_data = json.loads(lock_text)
@@ -330,7 +376,7 @@ def _refresh_tree(root, target, inputs, *, review=None):
         packages = _lock_packages(lock_data)
     _check_managed_owner(root, target)
     runtime = None
-    plan = set()
+    plan = {}
     needs_prebuild = any(entry.get("hasInstallScript") for entry in packages.values())
     for directory in ((target,) if review else (target, root)):
         stamp = directory / STAMP
@@ -360,12 +406,14 @@ def _refresh_tree(root, target, inputs, *, review=None):
     if needs_prebuild and runtime is None:
         runtime = _node_runtime()
         plan = prepared_native.recipes(packages, runtime)
-    binary = prepared_native.sqlite_prebuild(root) if "sqlite" in plan else None
+    sqlite_version = plan.get("sqlite")
+    binary = prepared_native.sqlite_prebuild(root, sqlite_version) if sqlite_version is not None else None
     with TemporaryDirectory(prefix="phalanx-refresh-", dir=root.parent) as temporary:
         staging = Path(temporary) / "next"
         staging.mkdir()
         (staging / MANIFEST).write_bytes(manifest)
         (staging / LOCKFILE).write_bytes(lock)
+        _stage_vendored_tarballs(staging, packages, read_blobs)
         install_npm(staging, timeout=REFRESH_INSTALL_SECONDS)
         (staging / "node_modules").mkdir(exist_ok=True)
         if not _complete_modules(staging, packages):
