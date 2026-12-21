@@ -244,6 +244,17 @@ class ShiftPromptTest(unittest.TestCase):
         prompt = shift.kickoff(item, "worktree", "nonce", "phx work", "main")
         self.assertNotIn("Phalanx-Full-Delivery", prompt)
 
+    def test_kickoff_scopes_validation_without_waiving_gates(self):
+        item = {"id": "item", "repository_id": "repo", "goal": "Deliver",
+                "execution": {"id": "execution", "state": {"target": "checked_in", "publication_mode": "ready"}}}
+        prompt = shift.kickoff(item, "worktree", "nonce", "phx work", "main")
+        text = " ".join(prompt.split())
+        self.assertIn("validation based on what the diff touches, as a best effort", text)
+        self.assertIn("Do not duplicate coverage already provided by a required check on the same head", text)
+        self.assertIn("Do not rerun a passing check on the same head without recording a concrete reason in "
+                      "`phx work progress`", text)
+        self.assertIn("Never skip repository-required gates", text)
+
     def test_kickoff_lets_writers_start_their_own_independent_reviewer(self):
         item = {"id": "item", "repository_id": "repo", "goal": "Deliver",
                 "execution": {"id": "execution", "state": {"target": "checked_in", "publication_mode": "ready"}}}

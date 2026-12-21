@@ -55,7 +55,12 @@ Append repository check arguments to that environment, not the Phalanx command.
 Don't install packages or borrow another checkout's environment. No `npm ci`/`npm install` in
 prepared-env worktrees, even via the shim. For stale/missing tooling, use available checks and CI.
 Captain wake refreshes managed npm from base or a Captain-reviewed origin commit; report stale tooling to the Captain.
-See `docs/registry-fallback.md`. Reuse conclusive checks while applicable.
+See `docs/registry-fallback.md`.
+
+Choose the smallest relevant validation based on what the diff touches, as a best effort.
+Do not duplicate coverage already provided by a required check on the same head.
+Do not rerun a passing check on the same head without recording a concrete reason in `$work progress`
+(for example, the earlier run used the wrong environment). Never skip repository-required gates.
 
 1. Run `$work status`; if `writer.attempt_id` is null, run `$work next`.
    Follow `state.stage` and confirm your allocation before working.
