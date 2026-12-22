@@ -34,8 +34,9 @@ Apply refreshes Git registrations once per repository under the local workspace 
 The command rechecks the target's checkout identity, reservation, current execution and
 ended writer, local index and worktree, and commits in HEAD and the worktree's HEAD
 history. Each candidate uses fresh origin heads for its published or target branch;
-the command does not fetch, interpret squash-merged trees as ancestry, or use stale
-tracking refs. Unknown metadata (including local report drafts), in-progress Git
+if origin cannot be read, the remaining candidates in that repository are left alone
+for this batch. The command does not fetch, interpret squash-merged trees as ancestry,
+or use stale tracking refs. Unknown metadata (including local report drafts), in-progress Git
 operations, unpreserved commits, tracked changes, non-ignored untracked files and
 nested Git repositories (including ignored bare repositories) block removal. Other
 ignored output such as `node_modules`, build products and test artifacts is disposable.

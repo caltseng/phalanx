@@ -9,7 +9,7 @@ from fixtures import git
 from phalanx.git import run_git
 from phalanx.api_client import APIError
 from phalanx.worktree_inventory import _storage_bytes, inventory, reclaim
-from phalanx.workspaces import WorkspaceManager, _git_lock
+from phalanx.workspaces import WorkspaceError, WorkspaceManager, _git_lock
 
 
 class WorktreeInventoryTests(unittest.TestCase):
@@ -271,6 +271,16 @@ class WorktreeInventoryTests(unittest.TestCase):
         self.assertEqual(result["remaining_blockers"],
                          {"Worktree HEAD or reflog contains commits not verified on current origin": 1})
         self.assertTrue(path.is_dir())
+
+    def test_apply_stops_checking_repository_candidates_when_origin_becomes_unavailable(self):
+        other = self.prepared("other")
+        api = self.api(self.execution("item"), self.execution("other"))
+        with patch("phalanx.worktree_inventory._remote_heads", side_effect=[
+                {"refs/heads/main": self.workspace.head}, WorkspaceError("Origin timed out")]):
+            result = self.reclaim(api, apply=True)
+        self.assertEqual(result["reclaimed_count"], 0)
+        self.assertEqual(result["remaining_blockers"], {"Current origin heads could not be reverified": 2})
+        self.assertTrue(self.workspace.path.is_dir() and other.is_dir())
 
     def test_reclaim_retains_a_local_report_even_when_an_output_was_stored(self):
         admin = Path(git(self.workspace.path, "rev-parse", "--absolute-git-dir"))

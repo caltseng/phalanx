@@ -32,6 +32,10 @@ class _RemovalError(WorkspaceError):
     pass
 
 
+class _OriginUnavailable(WorkspaceError):
+    pass
+
+
 def git(path, *args, stdin=None, timeout=None):
     return git_text(path, *LOCAL_GIT_FLAGS, *args, stdin=stdin, timeout=timeout, error=WorkspaceError)
 
@@ -458,7 +462,11 @@ def _reclaim_one(api, row, manager, common, mapping, history, records, *, apply)
         raise WorkspaceError("Worktree has tracked changes or non-ignored untracked data")
     row["tracked_cleanliness"] = "clean"
     size = _storage_bytes(path, monotonic() + SIZE_SECONDS, removing=True)
-    _check_preserved(manager, common, admin, row, history, mapping, _remote_heads(manager))
+    try:
+        heads = _remote_heads(manager)
+    except WorkspaceError as exc:
+        raise _OriginUnavailable("Current origin heads could not be reverified") from exc
+    _check_preserved(manager, common, admin, row, history, mapping, heads)
     _check_current(api, row, history)
     if apply:
         try:
@@ -509,12 +517,17 @@ def reclaim(api, config, charter, repositories, *, limit=DEFAULT_RECLAIM_LIMIT, 
                 remaining.extend(rows)
                 continue
             removed = False
-            for row in rows:
+            for index, row in enumerate(rows):
                 try:
                     if attempts >= limit:
                         raise WorkspaceError("Deferred by batch limit")
                     size = _reclaim_one(api, row, manager, common, mapping, executions[row["item"]],
                                         records, apply=apply)
+                except _OriginUnavailable as exc:
+                    for pending in rows[index:]:
+                        pending["reclamation_blockers"].append(str(exc))
+                        remaining.append(pending)
+                    break
                 except (OSError, WorkspaceError) as exc:
                     attempts += isinstance(exc, _RemovalError)
                     reason = str(exc) if isinstance(exc, WorkspaceError) else (
