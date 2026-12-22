@@ -265,6 +265,9 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
                 f"Example:\n{scope}\n{snapshot}\n\nRefs example/repo#42\n{scope}\n{snapshot}\n\n{author}", True),
             "body example before Refs and coauthor": (
                 f"Example:\n{scope}\n{snapshot}\n\nRefs example/repo#42\n{author}", False),
+            "body example before coauthor without Refs": (f"Example:\n{scope}\n{snapshot}\n\n{author}", False),
+            "body example before valid split footer without Refs": (
+                f"Example:\n{scope}\n{snapshot}\n\n{scope}\n\n{snapshot}\n\n{author}", True),
             "Git whitespace and key casing": (
                 f"phalanx-full-delivery:\tEXAMPLE/REPO#42  \r\n{snapshot}\r\n", True),
             "body prose preceding mentions": (f"This is only an example:\nThis is prose.\n{scope}\n{snapshot}", False),

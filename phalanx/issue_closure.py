@@ -9,11 +9,16 @@ from .github import GITHUB_TIMEOUT_SECONDS
 from .issue_snapshot import read_issue_snapshot
 
 
+DELIVERY_KEY = "phalanx-full-delivery"
+SNAPSHOT_KEY = "phalanx-issue-snapshot"
+SPLIT_FOOTER_KEYS = {DELIVERY_KEY, SNAPSHOT_KEY, "co-authored-by"}
+
+
 def delivered_issue_snapshot(message, repository, number, *, error=ReconcilerError):
     paragraphs = re.split(r"\n(?:[ \t]*\n)+", message.replace("\r\n", "\n").rstrip("\n \t"))
     footer = []
-    # Git parses only the final block. Rejoin adjacent trailer-only footer paragraphs,
-    # allowing the writer's non-trailer Refs line at the start of that footer.
+    # Git parses only the final block. Join earlier paragraphs only for known split
+    # footers, so a body heading such as "Example:" cannot turn into delivery evidence.
     for paragraph in reversed(paragraphs[1:]):
         lines = paragraph.split("\n")
         refs = re.fullmatch(r"Refs [\w.-]+/[\w.-]+#[0-9]+[ \t]*", lines[0], re.IGNORECASE)
@@ -23,6 +28,10 @@ def delivered_issue_snapshot(message, repository, number, *, error=ReconcilerErr
             break
         if any(not re.fullmatch(r"(?:[A-Za-z0-9-]+[ \t]*:|[ \t]).*", line) for line in lines[1:]):
             break
+        if footer and not refs and any(
+                line.partition(":")[0].rstrip().lower() not in SPLIT_FOOTER_KEYS
+                for line in lines if not line.startswith((" ", "\t"))):
+            break
         footer.append("\n".join(lines))
         if refs:
             break
@@ -31,12 +40,12 @@ def delivered_issue_snapshot(message, repository, number, *, error=ReconcilerErr
     normalized = "\n\n".join([*paragraphs[:-len(footer)], "\n".join(reversed(footer))])
     parsed = git_text(None, "-c", "trailer.separators=:", "interpret-trailers", "--parse", "--no-divider",
                       stdin=normalized + "\n", error=error)
-    fields = {"phalanx-full-delivery": [], "phalanx-issue-snapshot": []}
+    fields = {DELIVERY_KEY: [], SNAPSHOT_KEY: []}
     for line in parsed.split("\n"):
         key, _, value = line.partition(": ")
         if key.casefold() in fields:
             fields[key.casefold()].append(value)
-    scope, snapshots = fields["phalanx-full-delivery"], fields["phalanx-issue-snapshot"]
+    scope, snapshots = fields[DELIVERY_KEY], fields[SNAPSHOT_KEY]
     if ([value.casefold() for value in scope] == [f"{repository.casefold()}#{number}"]
             and len(snapshots) == 1 and re.fullmatch(r"[0-9a-fA-F]{64}", snapshots[0])):
         return snapshots[0].lower()
