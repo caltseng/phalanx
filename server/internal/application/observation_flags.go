@@ -99,22 +99,26 @@ func observedFlags(row storage.ObservationProjection, state State, observation p
 		result = append(result, serverFlag("draft_required", pull.URL+" is ready, but this item requires draft-only publication",
 			"The writer disables auto-merge and converts the PR to draft; never promote or merge it", row.ObservedAt, subject, true))
 	}
-	expected, label := state.Candidate, "recorded candidate"
+	currentHead := state.Candidate
+	if present(row.HandoffHead) {
+		currentHead = row.HandoffHead
+	}
+	current := !present(currentHead) || pull.HeadSHA == *currentHead
+	driftHead, label := currentHead, "recorded candidate"
 	recovery := "Informational: the writer records the new head with its next result"
 	switch {
 	case present(row.HandoffHead):
-		expected, label = row.HandoffHead, "publication handoff"
+		label = "publication handoff"
 		recovery = "Publish the reviewed handoff; if superseded, reacquire Building and review the current head, " +
 			"or stop and withdraw the writer to clear the handoff"
 	case present(state.ExternalHoldHead):
-		expected, label = state.ExternalHoldHead, "held candidate"
+		driftHead, label = state.ExternalHoldHead, "held candidate"
 		recovery = "If the external prerequisite still applies, use work wait to record it for the current candidate"
 	case state.PublicationMode == DraftMode:
 		recovery = "Informational: delivery returns the writer to self-review at the new head"
 	}
-	current := !present(expected) || pull.HeadSHA == *expected
-	if !current {
-		result = append(result, serverFlag("head_drift", pull.URL+" head "+pull.HeadSHA+" differs from the "+label+" "+*expected,
+	if present(driftHead) && pull.HeadSHA != *driftHead {
+		result = append(result, serverFlag("head_drift", pull.URL+" head "+pull.HeadSHA+" differs from the "+label+" "+*driftHead,
 			recovery, row.ObservedAt, subject, false))
 	}
 	if pull.State == "closed" && !pull.Merged {

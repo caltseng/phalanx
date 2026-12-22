@@ -79,8 +79,9 @@ Use the bound writer, `stage: "delivery"` and exact `expected_version`.
   `state.external_hold_head` to the publication handoff, or the recorded candidate
   when there is no handoff. Omit both `attempt_id` and `wait` to clear the hold during
   `waiting_for_external`. The hold survives separate questions and rework. While
-  waiting on it, `no_progress` and `active_overdue` do not apply. It prevents open-PR
-  readiness from completing delivery but never hides a verified merge.
+  parked on it without Building capacity, `no_progress` and `active_overdue` do not
+  apply. The hold pins drift reporting without hiding failures on the current PR head.
+  It prevents open-PR readiness from completing delivery but never hides a verified merge.
 - `question_obsolete` during `waiting_for_input` is attempt-free and requires the
   question's `decision_head` and `wait` with evidence and resume trigger. It queues
   the same writer without recording a reply. Unbound questions still need a

@@ -60,7 +60,8 @@ func (tx *Tx) ClearFlag(kind, itemID, executionID, captainID string) (bool, erro
 
 func (tx *Tx) waitingOnHold() string {
 	return `e.status=` + tx.text("waiting_for_external") + ` AND ` + tx.json("e.state_json", "external_hold") + ` IS NOT NULL
-		AND ` + tx.json("e.state_json", "stopping") + ` IS NULL`
+		AND ` + tx.json("e.state_json", "stopping") + ` IS NULL
+		AND (e.stage!=` + tx.text("delivery") + ` OR COALESCE(w.building,0)=0)`
 }
 
 func (tx *Tx) FlagWriters(executionID string) ([]storage.FlagWriter, error) {

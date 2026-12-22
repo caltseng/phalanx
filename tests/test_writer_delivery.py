@@ -211,9 +211,16 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
         self.assertEqual(held["state"]["external_hold"], {"reason": "Adopter: New receipt",
                                                           "trigger": "Receipt for new head"})
         self.assertFalse({"active_overdue", "no_progress", "head_drift"} & flags().keys())
-        drifted = self.observe(held, head_sha=HEAD)
+        drifted = self.observe(held, head_sha=HEAD, checks="failed", mergeable=False)
         self.assertEqual(drifted["state"]["candidate"], HEAD)
         self.assertIn("held candidate " + OTHER, flags()["head_drift"])
+        with self.subTest("failure flags describe the current PR head"):
+            self.assertLessEqual({"checks_failed", "merge_conflict"}, flags().keys())
+        self.assertTrue(self.capacity(token, "building")["writer"]["building"])
+        with self.subTest("a stalled writer building on held delivery still raises flags"):
+            self.assertLessEqual({"active_overdue", "no_progress"}, flags().keys())
+        self.capacity(token, "delivering", HEAD)
+        self.assertFalse({"active_overdue", "no_progress", "head_drift"} & flags().keys())
         self.work(token, "wait", "--version", str(drifted["version"]), "--clear")
         self.assertLessEqual({"active_overdue", "no_progress"}, flags().keys())
         self.assertNotIn("head_drift", flags())
