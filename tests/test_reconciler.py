@@ -17,6 +17,7 @@ from phalanx.api_client import APIClient, APIError
 from phalanx.local_checks import run_check
 from phalanx.github import DEPLOYMENT_WINDOW, CommitChecks, GitHubClient, GitHubError, HTTPResponse
 from phalanx.github_checks import CheckCollection
+from phalanx.issue_closure import delivered_issue_snapshot
 from phalanx.reconciler import Reconciler, ReconcilerError
 from phalanx.validation import GateResult, GateState
 from phalanx.file_lock import try_file_lock
@@ -246,6 +247,46 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
         super().setUp()
         self.root = Path(self.enterContext(TemporaryDirectory()))
 
+    def test_delivery_trailers_accept_observed_footer_shapes_only(self):
+        scope = "Phalanx-Full-Delivery: example/repo#42"
+        fingerprint = "aB" * 32
+        snapshot = f"Phalanx-Issue-Snapshot: {fingerprint}"
+        author = "Co-authored-by: Agent <agent@example.com>"
+        cases = {
+            "standard": (f"{scope}\n{snapshot}", True),
+            "blank line between trailers": (f"{scope}\n\n{snapshot}", True),
+            "appended coauthor paragraph": (f"{scope}\n{snapshot}\n\n{author}", True),
+            "Git sign-off before appended coauthor": (
+                f"{scope}\n{snapshot}\nSigned-off-by: Writer <writer@example.com>\n\n{author}", True),
+            "separate Refs, delivery, snapshot, and coauthor paragraphs": (
+                f"Refs example/repo#42\n\n{scope}\n\n{snapshot}\n\n{author}", True),
+            "coauthor in snapshot paragraph": (f"{scope}\n\n{snapshot}\n{author}", True),
+            "Refs line precedes trailers in the same paragraph": (f"Refs example/repo#42\n{scope}\n{snapshot}\n{author}", True),
+            "body example before standalone Refs": (f"Example:\n{scope}\n{snapshot}\n\nRefs example/repo#42\n\n{author}", False),
+            "body example before Refs and trailers": (
+                f"Example:\n{scope}\n{snapshot}\n\nRefs example/repo#42\n{scope}\n{snapshot}\n\n{author}", True),
+            "body example before Refs and coauthor": (
+                f"Example:\n{scope}\n{snapshot}\n\nRefs example/repo#42\n{author}", False),
+            "body example before coauthor without Refs": (f"Example:\n{scope}\n{snapshot}\n\n{author}", False),
+            "body example before valid split footer without Refs": (
+                f"Example:\n{scope}\n{snapshot}\n\n{scope}\n\n{snapshot}\n\n{author}", True),
+            "Git whitespace and key casing": (
+                f"phalanx-full-delivery:\tEXAMPLE/REPO#42  \r\n{snapshot}\r\n", True),
+            "body prose preceding mentions": (f"This is only an example:\nThis is prose.\n{scope}\n{snapshot}", False),
+            "body mentions before unrelated footer": (f"{scope}\n{snapshot}\n\nMore explanation.\n\n{author}", False),
+            "wrong repository": (f"{scope.replace('example/repo', 'other/repo')}\n{snapshot}", False),
+            "wrong issue": (f"{scope.replace('#42', '#43')}\n{snapshot}", False),
+            "duplicate scope across paragraphs": (f"{scope}\n\n{scope}\n{snapshot}", False),
+            "empty duplicate scope": (f"{scope}\nPhalanx-Full-Delivery:\n{snapshot}", False),
+            "duplicate snapshot across paragraphs": (f"{scope}\n{snapshot}\n\n{snapshot}", False),
+            "invalid snapshot": (f"{scope}\n{snapshot[:-1]}g", False),
+            "missing snapshot": (f"{scope}\n{author}", False),
+        }
+        for case, (footer, valid) in cases.items():
+            with self.subTest(case=case):
+                self.assertEqual(delivered_issue_snapshot(f"Deliver change\n\n{footer}", "example/repo", 42),
+                                 fingerprint.lower() if valid else None)
+
     def test_verified_check_in_reconciles_only_full_unreopened_source_issues(self):
         api = APIClient(self.url, RUNNER)
         self.assertEqual(self.request("/v1/repositories", OWNER, {
@@ -326,9 +367,10 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
                     if route == f"/repos/example/repo/git/commits/{HEAD}":
                         message = "Deliver change"
                         if full:
-                            message += "\n\nPhalanx-Full-Delivery: example/repo#42\nCo-authored-by: reviewer <r@example.com>"
+                            message += "\n\nRefs example/repo#42\nPhalanx-Full-Delivery: example/repo#42"
                             if name != "legacy trailer":
-                                message += f"\nPhalanx-Issue-Snapshot: {fingerprint}"
+                                message += f"\n\nPhalanx-Issue-Snapshot: {fingerprint}"
+                            message += "\n\nCo-authored-by: reviewer <r@example.com>"
                         return HTTPResponse(200, {}, json.dumps({"sha": HEAD, "message": message}).encode())
                     self.assertIn("/repos/example/repo/issues/42", route)
                     if request.method != "GET":

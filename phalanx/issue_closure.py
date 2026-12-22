@@ -4,21 +4,51 @@ from datetime import UTC, datetime, timedelta
 import re
 
 from .cli_errors import GitHubError, ReconcilerError
+from .git import git_text
 from .github import GITHUB_TIMEOUT_SECONDS
 from .issue_snapshot import read_issue_snapshot
 
 
-def delivered_issue_snapshot(message, repository, number):
-    _, separator, tail = "\n".join(message.splitlines()).rstrip("\n").rpartition("\n\n")
-    lines = tail.splitlines()
-    if not separator or not all(re.fullmatch(r"[A-Za-z0-9-]+: \S.*", line) for line in lines):
+DELIVERY_KEY = "phalanx-full-delivery"
+SNAPSHOT_KEY = "phalanx-issue-snapshot"
+SPLIT_FOOTER_KEYS = {DELIVERY_KEY, SNAPSHOT_KEY, "co-authored-by", "signed-off-by"}
+
+
+def delivered_issue_snapshot(message, repository, number, *, error=ReconcilerError):
+    paragraphs = re.split(r"\n(?:[ \t]*\n)+", message.replace("\r\n", "\n").rstrip("\n \t"))
+    footer = []
+    # Git parses only the final block. Join earlier paragraphs only for known split
+    # footers, so a body heading such as "Example:" cannot turn into delivery evidence.
+    for paragraph in reversed(paragraphs[1:]):
+        lines = paragraph.split("\n")
+        refs = re.fullmatch(r"Refs [\w.-]+/[\w.-]+#[0-9]+[ \t]*", lines[0], re.IGNORECASE)
+        if refs:
+            lines = lines[1:]
+        if not lines or not re.fullmatch(r"[A-Za-z0-9-]+[ \t]*:.*", lines[0]):
+            break
+        if any(not re.fullmatch(r"(?:[A-Za-z0-9-]+[ \t]*:|[ \t]).*", line) for line in lines[1:]):
+            break
+        if footer and not refs and any(
+                line.partition(":")[0].rstrip().lower() not in SPLIT_FOOTER_KEYS
+                for line in lines if not line.startswith((" ", "\t"))):
+            break
+        footer.append("\n".join(lines))
+        if refs:
+            break
+    if not footer:
         return None
-    scope = [line.casefold() for line in lines if line.casefold().startswith("phalanx-full-delivery:")]
-    snapshots = [line for line in lines if line.casefold().startswith("phalanx-issue-snapshot:")]
-    if scope == [f"phalanx-full-delivery: {repository.casefold()}#{number}"] and len(snapshots) == 1:
-        match = re.fullmatch(r"Phalanx-Issue-Snapshot: ([0-9a-f]{64})", snapshots[0], re.IGNORECASE)
-        if match:
-            return match[1].lower()
+    normalized = "\n\n".join([*paragraphs[:-len(footer)], "\n".join(reversed(footer))])
+    parsed = git_text(None, "-c", "trailer.separators=:", "interpret-trailers", "--parse", "--no-divider",
+                      stdin=normalized + "\n", error=error)
+    fields = {DELIVERY_KEY: [], SNAPSHOT_KEY: []}
+    for line in parsed.split("\n"):
+        key, _, value = line.partition(": ")
+        if key.casefold() in fields:
+            fields[key.casefold()].append(value)
+    scope, snapshots = fields[DELIVERY_KEY], fields[SNAPSHOT_KEY]
+    if ([value.casefold() for value in scope] == [f"{repository.casefold()}#{number}"]
+            and len(snapshots) == 1 and re.fullmatch(r"[0-9a-fA-F]{64}", snapshots[0])):
+        return snapshots[0].lower()
     return None
 
 

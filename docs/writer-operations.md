@@ -161,6 +161,9 @@ be verified before GitHub's merge timestamp. This flags missing evidence, not th
 later review cannot retroactively satisfy the gate. If a verdict that changes approval falls
 within GitHub's reported merge second, it raises `independent_review_order_uncertain` instead.
 The pre-merge command does not control external GitHub clients.
+For source-issue items, `phx work pre-merge` also checks the exact local commit for a
+parseable full-delivery declaration and issue fingerprint using the reconciler's parser.
+The writer must still recheck the live snapshot before merging.
 
 #### Review API
 

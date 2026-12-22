@@ -15,6 +15,7 @@ import time
 from .api_client import APIClient, APIError, quote_segment
 from .flaky import classify, flag_kind, signal_text
 from .git import git_text
+from .issue_closure import delivered_issue_snapshot
 from .json_utils import print_json
 from .workspaces import owner_ref
 
@@ -254,7 +255,7 @@ def configure_work_parser(work):
     capacity = actions.add_parser("capacity", help="acquire Building before rework, or return to delivery")
     capacity.add_argument("phase", choices=("building", "delivering"))
     review = actions.add_parser("review", help="record an independent verdict on the exact primary PR head")
-    pre_merge = actions.add_parser("pre-merge", help="check the primary PR's exact-head independent review gate")
+    pre_merge = actions.add_parser("pre-merge", help="check the primary PR's exact-head review and source-issue gates")
     for action in (review, pre_merge):
         action.add_argument("--pr", required=True, help="registered primary PR URL")
         action.add_argument("--head", required=True, help="full head SHA verified on GitHub")
@@ -362,6 +363,21 @@ def run_work(args):
         else:
             payload.update(require_review=args.require_review, auto=args.auto)
         result = api(f"/v1/writer/{args.work_command}", body=payload)
+        if args.work_command == "pre-merge" and (issue := current.get("source_issue")) is not None:
+            if args.auto:
+                raise ValueError("Source-issue delivery requires a direct merge pinned to its head, not auto-merge")
+            repository, number = issue["repository"], issue["number"]
+            try:
+                message = git_text(None, "--no-replace-objects", "show", "-s", "--format=%B", "--no-notes",
+                                   args.head, "--", error=ValueError)
+                snapshot = delivered_issue_snapshot(message, repository, number, error=ValueError)
+            except ValueError as error:
+                raise ValueError(f"Cannot verify source-issue trailers on {args.head}; "
+                                 "ensure the exact PR head is available locally and Git can parse its message") from error
+            if not snapshot:
+                raise ValueError(f"PR head {args.head} must contain exactly one Phalanx-Full-Delivery: "
+                                 f"{repository}#{number} and one Phalanx-Issue-Snapshot: <64-hex fingerprint>. "
+                                 "Refresh the issue snapshot, fix the head commit trailers, and repeat exact-head checks.")
     elif args.work_command == "progress":
         result = api("/v1/writer/progress", body={"note": args.note})
     elif args.work_command == "usage":
