@@ -24,6 +24,8 @@ def delivered_issue_snapshot(message, repository, number, *, error=ReconcilerErr
         if any(not re.fullmatch(r"(?:[A-Za-z0-9-]+[ \t]*:|[ \t]).*", line) for line in lines[1:]):
             break
         footer.append("\n".join(lines))
+        if refs:
+            break
     if not footer:
         return None
     normalized = "\n\n".join([*paragraphs[:-len(footer)], "\n".join(reversed(footer))])

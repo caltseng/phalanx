@@ -260,6 +260,11 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
                 f"Refs example/repo#42\n\n{scope}\n\n{snapshot}\n\n{author}", True),
             "coauthor in snapshot paragraph": (f"{scope}\n\n{snapshot}\n{author}", True),
             "Refs line precedes trailers in the same paragraph": (f"Refs example/repo#42\n{scope}\n{snapshot}\n{author}", True),
+            "body example before standalone Refs": (f"Example:\n{scope}\n{snapshot}\n\nRefs example/repo#42\n\n{author}", False),
+            "body example before Refs and trailers": (
+                f"Example:\n{scope}\n{snapshot}\n\nRefs example/repo#42\n{scope}\n{snapshot}\n\n{author}", True),
+            "body example before Refs and coauthor": (
+                f"Example:\n{scope}\n{snapshot}\n\nRefs example/repo#42\n{author}", False),
             "Git whitespace and key casing": (
                 f"phalanx-full-delivery:\tEXAMPLE/REPO#42  \r\n{snapshot}\r\n", True),
             "body prose preceding mentions": (f"This is only an example:\nThis is prose.\n{scope}\n{snapshot}", False),
