@@ -46,10 +46,13 @@ try {
         -Value 'c8dab65764c548f7a3bced7ce710478ddbc8bd9c72639aad438da3d9728b417c'
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'checks.ps1') -Destination (Join-Path $web 'prepared-checks.ps1')
     Set-Content -LiteralPath (Join-Path $web 'checks.ps1') -Encoding Ascii -Value @'
+$ErrorActionPreference = 'Stop'
 $originalPath = $env:Path
 try {
-    $env:Path = "$PSScriptRoot\runtime;$([Environment]::SystemDirectory)"
-    & "$PSScriptRoot\prepared-checks.ps1" -EnvironmentRoot $PSScriptRoot @args
+    $runtime = Join-Path $PSScriptRoot 'runtime'
+    $env:Path = "$runtime;$([Environment]::SystemDirectory)"
+    & "$PSScriptRoot\prepared-checks.ps1" -EnvironmentRoot $PSScriptRoot `
+        "$runtime\node.exe" "$runtime\node_modules\npm\bin\npm-cli.js" @args
     exit $global:LASTEXITCODE
 } finally {
     $env:Path = $originalPath

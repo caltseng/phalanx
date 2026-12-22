@@ -210,8 +210,9 @@ Captain's writable checks root, outside all checkouts and worktrees:
 The script pins the [CPython 3.12.10 NuGet package](https://www.nuget.org/packages/python/3.12.10)
 to its NuGet catalog SHA-512 and the [Node.js 22.24.0 Windows x64 ZIP](https://nodejs.org/dist/v22.24.0/SHASUMS256.txt)
 to its upstream SHA-256. It copies the checks wrapper so the installed commands do not
-depend on the provisioning checkout. The web shim uses the provisioned Node and its
-bundled npm, not the user's `PATH`. The reviewed web lockfile has no dependencies;
+depend on the provisioning checkout. The web shim invokes the provisioned Node and
+its bundled npm CLI directly, not the user's `PATH` or a global npm installation.
+The reviewed web lockfile has no dependencies;
 its prepared dependency tree starts empty, so local checks need no package install.
 
 Copy the two printed `checks_environment` values into the corresponding existing
@@ -224,12 +225,13 @@ corresponding pilot worktree, append:
 | Pilot | Check arguments |
 | --- | --- |
 | `phalanx-pilot-py` | `-m unittest discover -s tests -v` |
-| `phalanx-pilot-web` | `npm.cmd test` |
+| `phalanx-pilot-web` | `test` (the shim invokes `npm`) |
 
 This does not replace the required GitHub checks; web CI still runs `npm ci` before `npm test`.
-If the web lock changes, use the [prepared npm refresh](npm-provisioning.md#prepared-checks-refresh)
-with the provisioned Node on the Captain's refresh PATH. Do not copy the old stamp or
-install dependencies in a writer worktree. To refresh a runtime or the copied wrapper,
+If the web lock changes, use the usual [prepared npm refresh](npm-provisioning.md#prepared-checks-refresh)
+without changing the Captain's shared runtime selection. Use CI if refresh needs a different
+runtime or the prepared tree does not match. Do not copy the old stamp or install
+dependencies in a writer worktree. To refresh a runtime or the copied wrapper,
 review the pins in the provisioning script, provision into a new directory, verify both
 commands, then update only the two config values. Keep the old paths while any active
 writer's kickoff still references them.
