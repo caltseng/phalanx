@@ -256,6 +256,8 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
             "standard": (f"{scope}\n{snapshot}", True),
             "blank line between trailers": (f"{scope}\n\n{snapshot}", True),
             "appended coauthor paragraph": (f"{scope}\n{snapshot}\n\n{author}", True),
+            "Git sign-off before appended coauthor": (
+                f"{scope}\n{snapshot}\nSigned-off-by: Writer <writer@example.com>\n\n{author}", True),
             "separate Refs, delivery, snapshot, and coauthor paragraphs": (
                 f"Refs example/repo#42\n\n{scope}\n\n{snapshot}\n\n{author}", True),
             "coauthor in snapshot paragraph": (f"{scope}\n\n{snapshot}\n{author}", True),

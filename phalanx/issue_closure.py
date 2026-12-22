@@ -11,7 +11,7 @@ from .issue_snapshot import read_issue_snapshot
 
 DELIVERY_KEY = "phalanx-full-delivery"
 SNAPSHOT_KEY = "phalanx-issue-snapshot"
-SPLIT_FOOTER_KEYS = {DELIVERY_KEY, SNAPSHOT_KEY, "co-authored-by"}
+SPLIT_FOOTER_KEYS = {DELIVERY_KEY, SNAPSHOT_KEY, "co-authored-by", "signed-off-by"}
 
 
 def delivered_issue_snapshot(message, repository, number, *, error=ReconcilerError):
