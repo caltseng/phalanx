@@ -198,6 +198,8 @@ The [Captain wake automatically refreshes managed npm environments](npm-provisio
 including [Heartbeat's reviewed prebuilds](npm-provisioning.md#heartbeat-on-windows-x64) and an optional
 [reviewed branch lockfile](npm-provisioning.md#a-reviewed-branch-lockfile). Writers use CI while their local environment is stale.
 
+For the pilot repositories, see [pinned checks setup on Windows x64](install.md#pilot-checks-on-windows-x64).
+
 ### Captain and delegated intake
 
 [`shift prompt intake`](../phalanx/prompts/intake.md) is the canonical policy for
