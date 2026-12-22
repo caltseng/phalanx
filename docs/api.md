@@ -127,7 +127,7 @@ Prerequisites name an upstream item and a milestone. A successful claim returns 
 returned on claim replay even if the upstream is later rerun. Large fan-outs refresh in
 batches, so later dependents can become eligible after the upstream commits.
 
-See [attempt-free delivery results](writer-operations.md#attempt-free-delivery-results).
+See [delivery results](writer-operations.md#delivery-results).
 
 ## Direct writers and dispatch
 

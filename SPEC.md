@@ -176,7 +176,9 @@ The reconciler uses its own minimal `reconciler.json`, not an execution-runner c
   ([flags.go](server/internal/application/flags.go)); overdue development appears as investigation
   work on Captain wakes until the stage advances. It adds no gate, deadline or cancellation.
   An owner-directed [work hold](docs/writer-operations.md#work-holds-before-delivery) before
-  delivery is excluded, along with pickup, until it is cleared.
+  delivery is excluded, along with pickup, until it is cleared. A delivery execution waiting
+  on a [recorded external hold](docs/writer-operations.md#delivery-blockers) without Building
+  capacity is likewise excluded from overdue accounting and `no_progress`.
 - Results require the current writer binding, attempt, stage and expected version. A
   writer token has no timed expiry. Ended/replaced writers and stale attempts cannot submit.
   Retryable mutations are idempotent; reconcile uncertain remote effects first.

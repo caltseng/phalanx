@@ -58,9 +58,16 @@ func (tx *Tx) ClearFlag(kind, itemID, executionID, captainID string) (bool, erro
 	return count > 0, err
 }
 
+func (tx *Tx) waitingOnHold() string {
+	return `e.status=` + tx.text("waiting_for_external") + ` AND ` + tx.json("e.state_json", "external_hold") + ` IS NOT NULL
+		AND ` + tx.json("e.state_json", "stopping") + ` IS NULL
+		AND (e.stage!=` + tx.text("delivery") + ` OR COALESCE(w.building,0)=0)`
+}
+
 func (tx *Tx) FlagWriters(executionID string) ([]storage.FlagWriter, error) {
 	query := `SELECT w.id,w.execution_id,w.item_id,w.captain_id,w.runtime,w.nonce,w.state,w.session_id,w.created_at,
-		w.confirmed_at,w.state_reported_at,w.last_progress_at,w.progress_note,w.building,w.building_requested_at,p.last_advanced_at
+		w.confirmed_at,w.state_reported_at,w.last_progress_at,w.progress_note,w.building,w.building_requested_at,p.last_advanced_at,
+		(e.stage=` + tx.text("delivery") + ` AND ` + tx.waitingOnHold() + `)
 		FROM writers w JOIN executions e ON e.id=w.execution_id JOIN operator_progress p ON p.execution_id=w.execution_id
 		WHERE w.ended_at IS NULL AND e.status NOT IN ` + tx.terminalStatuses()
 	parameters := []any{}
@@ -78,7 +85,7 @@ func (tx *Tx) FlagWriters(executionID string) ([]storage.FlagWriter, error) {
 		var row storage.FlagWriter
 		if err := rows.Scan(&row.ID, &row.ExecutionID, &row.ItemID, &row.CaptainID, &row.Runtime, &row.Nonce,
 			&row.State, &row.SessionID, &row.CreatedAt, &row.ConfirmedAt, &row.StateReportedAt, &row.LastProgressAt,
-			&row.ProgressNote, &row.Building, &row.BuildingRequestedAt, &row.LastAdvancedAt); err != nil {
+			&row.ProgressNote, &row.Building, &row.BuildingRequestedAt, &row.LastAdvancedAt, &row.DeliveryHeld); err != nil {
 			return nil, err
 		}
 		result = append(result, row)
@@ -199,8 +206,7 @@ func (tx *Tx) ActiveOverdue(cutoff, executionID string, limit int) ([]storage.Ac
 		LEFT JOIN captain_actions a ON a.` + tx.ordinal() + `=(SELECT latest.` + tx.ordinal() + ` FROM captain_actions latest
 			WHERE latest.execution_id=e.id ORDER BY latest.created_at DESC,latest.` + tx.ordinal() + ` DESC LIMIT 1)
 		WHERE e.status NOT IN ` + tx.terminalStatuses() + ` AND (SELECT ` + tx.aggregateText("min", "a.started_at") + ` FROM attempts a WHERE a.execution_id=e.id)<?
-		AND NOT (e.stage!=` + tx.text("delivery") + ` AND e.status=` + tx.text("waiting_for_external") + `
-			AND ` + tx.json("e.state_json", "external_hold") + ` IS NOT NULL AND ` + tx.json("e.state_json", "stopping") + ` IS NULL)`
+		AND NOT (` + tx.waitingOnHold() + `)`
 	parameters := []any{cutoff}
 	if executionID != "" {
 		query += " AND e.id=?"

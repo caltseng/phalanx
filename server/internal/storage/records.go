@@ -113,6 +113,7 @@ type FlagRecord struct {
 type FlagWriter struct {
 	WriterRecord
 	LastAdvancedAt string
+	DeliveryHeld   bool
 }
 
 type QueueProjection struct {

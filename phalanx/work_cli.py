@@ -126,7 +126,7 @@ def post_result(api, attempt, payload, key=None, *, version=None):
 
     The attempt is pinned by the caller, so a resend after a lost reply can never land on the
     next stage: once the attempt has ended, the post is refused instead. Attempt-free delivery
-    controls require the matching wait. An unknown
+    controls require the matching state. An unknown
     outcome (no response or HTTP 5xx) is resent a bounded number of times with the identical body
     and idempotency key, so an accepted first send replays its receipt; a 409 is never resent.
     """
@@ -138,12 +138,18 @@ def post_result(api, attempt, payload, key=None, *, version=None):
         state = binding["state"]
         expected_status = {"question_obsolete": "waiting_for_input", "needs_input": "waiting_for_external",
                            "external_wait": "waiting_for_external"}.get(outcome)
-        held = (outcome == "external_wait" and state["stage"] != "delivery"
-                and state["status"] in {"queued", "waiting_for_external"})
-        if not held and (state["stage"] != "delivery" or state["status"] != expected_status):
-            raise ValueError("An attempt ID is required except for a delivery control during its matching wait "
+        work_hold = (outcome == "external_wait" and state["stage"] != "delivery"
+                     and state["status"] in {"queued", "waiting_for_external"})
+        delivery_control = state["stage"] == "delivery" and (
+            state["status"] == expected_status
+            or (state["status"] == "running" and outcome == "external_wait" and payload.get("wait") is not None)
+        )
+        if not (work_hold or delivery_control):
+            raise ValueError("An attempt ID is required except for a delivery control in its matching state "
                              "or a work hold on queued or held work before delivery")
     if binding["writer"]["attempt_id"] != attempt:
+        if attempt is None:
+            raise ValueError("An attempt is open; pass its ID from `phx work status` with --attempt")
         raise ValueError(f"Attempt {attempt} is not open; its result may already be accepted. "
                          "Check `phx work status` before posting again")
     if binding["state"]["stage"] == "development" and payload.get("outcome") == "succeeded":
