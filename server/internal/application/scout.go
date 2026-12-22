@@ -25,6 +25,9 @@ func scoutSettings(tx storage.Tx) (storage.ScoutConfiguration, []string, error) 
 	if err != nil {
 		return row, nil, err
 	}
+	if row.RepositoriesJSON == "null" {
+		return row, nil, nil
+	}
 	var repositories []string
 	if err := json.Unmarshal([]byte(row.RepositoriesJSON), &repositories); err != nil {
 		return row, nil, err
@@ -32,8 +35,75 @@ func scoutSettings(tx storage.Tx) (storage.ScoutConfiguration, []string, error) 
 	if repositories == nil {
 		return row, nil, errors.New("Stored scout repositories are not a list")
 	}
+	if len(repositories) == 0 {
+		// Saved overrides are never empty, so the unconfigured seed selects the registry default.
+		return row, nil, nil
+	}
 	return row, repositories, nil
 }
+
+// scoutScope resolves the repositories a pass scans. An explicit override is used as saved.
+// The registry default snapshots eligible repositories registered by the pass start (or
+// now, before a pass exists), oldest first: the registry is append-only, so later
+// registrations sort after the cursor and join the next pass instead of shifting it.
+func scoutScope(tx storage.Tx, explicit []string, at string) ([]string, error) {
+	if explicit != nil {
+		return explicit, nil
+	}
+	rows, err := tx.Repositories()
+	if err != nil {
+		return nil, err
+	}
+	eligible := []storage.Repository{}
+	for _, row := range rows {
+		if row.CreatedAt <= at && githubRepository(row.Remote) != nil {
+			eligible = append(eligible, row)
+		}
+	}
+	sort.Slice(eligible, func(i, j int) bool {
+		if eligible[i].CreatedAt != eligible[j].CreatedAt {
+			return eligible[i].CreatedAt < eligible[j].CreatedAt
+		}
+		return eligible[i].ID < eligible[j].ID
+	})
+	scope := make([]string, len(eligible))
+	for i, row := range eligible {
+		scope[i] = row.ID
+	}
+	return scope, nil
+}
+
+// scoutCoverage returns live active Captains' scopes, which own scouting their repositories.
+func scoutCoverage(tx storage.Tx, now time.Time) ([]map[string]*string, error) {
+	_, live, err := liveSnapshot(tx, now)
+	if err != nil {
+		return nil, err
+	}
+	scopes := []map[string]*string{}
+	for _, row := range live {
+		if row.State != "active" {
+			continue
+		}
+		scope, err := captainScope(row)
+		if err != nil {
+			return nil, err
+		}
+		scopes = append(scopes, scope)
+	}
+	return scopes, nil
+}
+
+func scoutCovered(scopes []map[string]*string, id string) bool {
+	for _, scope := range scopes {
+		if _, ok := scope[id]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+const scoutUncoveredTrigger = "Owner maps a local checkout for each uncovered repository on a live Captain host " +
+	"and includes it in that charter's repositories, if listed; the next pass scouts it"
 
 func scoutCadenceDuration(minutes int64) (time.Duration, error) {
 	if minutes > math.MaxInt64/int64(time.Minute) || minutes < math.MinInt64/int64(time.Minute) {
@@ -43,7 +113,7 @@ func scoutCadenceDuration(minutes int64) (time.Duration, error) {
 }
 
 func scoutStatus(tx storage.Tx, now time.Time) (map[string]any, error) {
-	settings, repositories, err := scoutSettings(tx)
+	settings, explicit, err := scoutSettings(tx)
 	if err != nil {
 		return nil, err
 	}
@@ -51,12 +121,40 @@ func scoutStatus(tx storage.Tx, now time.Time) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	stamp := timestamp(now)
+	// While a pass runs, report its snapshot so last_pass.repository_index indexes this list.
+	at := stamp
+	if latest != nil && latest.CompletedAt == nil {
+		at = latest.StartedAt
+	}
+	scope, err := scoutScope(tx, explicit, at)
+	if err != nil {
+		return nil, err
+	}
+	scopeJSON, err := contract.Canonical(scope)
+	if err != nil {
+		return nil, err
+	}
+	mode, uncovered := "explicit", []string{}
+	if explicit == nil {
+		mode = "registry"
+		if settings.Enabled {
+			coverage, err := scoutCoverage(tx, now)
+			if err != nil {
+				return nil, err
+			}
+			for _, id := range scope {
+				if !scoutCovered(coverage, id) {
+					uncovered = append(uncovered, id)
+				}
+			}
+		}
+	}
 	lastCompletedAt, err := tx.LastCompletedScoutAt()
 	if err != nil {
 		return nil, err
 	}
 	state := "disabled"
-	stamp := timestamp(now)
 	overdue := false
 	recovery := "Next Captain wake advances the durable pass when due"
 	if settings.Enabled {
@@ -93,7 +191,7 @@ func scoutStatus(tx storage.Tx, now time.Time) (map[string]any, error) {
 			}
 		}
 	}
-	counts, err := tx.ScoutSourceCounts(settings.RepositoriesJSON)
+	counts, err := tx.ScoutSourceCounts(scopeJSON)
 	if err != nil {
 		return nil, err
 	}
@@ -111,11 +209,16 @@ func scoutStatus(tx storage.Tx, now time.Time) (map[string]any, error) {
 			recovery = "Next Captain wake reclaims the expired page and reconciles atomic intake; no replacement Captain"
 		}
 	}
+	coverage := map[string]any{"uncovered": uncovered}
+	if len(uncovered) > 0 {
+		coverage["resume_trigger"] = scoutUncoveredTrigger
+	}
 	return map[string]any{"settings": map[string]any{
 		"id": settings.ID, "revision": settings.Revision, "enabled": settings.Enabled,
 		"cadence_minutes": settings.CadenceMinutes, "author_login": settings.AuthorLogin, "author_id": settings.AuthorID,
-		"repositories": repositories, "due_at": settings.DueAt, "changed_by": settings.ChangedBy, "updated_at": settings.UpdatedAt,
-	}, "state": state, "last_pass": latest, "last_completed_at": lastCompletedAt, "overdue": overdue,
+		"repositories": explicit, "due_at": settings.DueAt, "changed_by": settings.ChangedBy, "updated_at": settings.UpdatedAt,
+	}, "scope": map[string]any{"mode": mode, "repositories": scope}, "coverage": coverage,
+		"state": state, "last_pass": latest, "last_completed_at": lastCompletedAt, "overdue": overdue,
 		"counts": counts, "resume_trigger": recovery}, nil
 }
 
@@ -155,14 +258,21 @@ func (a *App) ConfigureScout(ctx context.Context, request contract.ScoutSettings
 		if err != nil {
 			return err
 		}
-		repositories := append([]string{}, request.Repositories...)
-		sort.Strings(repositories)
-		text, err := contract.Canonical(repositories)
-		if err != nil {
-			return err
+		text := "null"
+		if request.Repositories != nil {
+			repositories := append([]string{}, request.Repositories...)
+			sort.Strings(repositories)
+			text, err = contract.Canonical(repositories)
+			if err != nil {
+				return err
+			}
+		}
+		stored := current.RepositoriesJSON
+		if stored == "[]" {
+			stored = "null"
 		}
 		preservePass := current.Enabled == request.Enabled && sameText(current.AuthorLogin, &request.AuthorLogin) &&
-			current.AuthorID != nil && *current.AuthorID == authorID && current.RepositoriesJSON == text
+			current.AuthorID != nil && *current.AuthorID == authorID && stored == text
 		changedBy := request.Actor
 		if changedBy == "" {
 			changedBy = "owner"
@@ -211,10 +321,57 @@ func checkScoutPass(tx storage.Tx, passID, claimID, now string) (*storage.ScoutP
 	return row, nil
 }
 
+func scoutCounts(row *storage.ScoutPass) (map[string]int64, error) {
+	var counts map[string]int64
+	if err := json.Unmarshal([]byte(row.CountsJSON), &counts); err != nil {
+		return nil, err
+	}
+	if counts == nil {
+		return nil, errors.New("Stored scout counts are not an object")
+	}
+	return counts, nil
+}
+
+// advanceScout moves the durable cursor and completes the pass after its last repository.
+func (a *App) advanceScout(tx storage.Tx, row *storage.ScoutPass, index, page int64, counts map[string]int64,
+	total int, cadenceMinutes int64) error {
+	now := a.Clock().UTC()
+	completed := index == int64(total)
+	state := "running"
+	var completedAt *string
+	if completed {
+		stamp := timestamp(now)
+		state, completedAt = "completed", &stamp
+	}
+	countJSON, err := contract.Canonical(counts)
+	if err != nil {
+		return err
+	}
+	if err := tx.CompleteScoutPage(row.ID, index, page, countJSON, state, completedAt); err != nil {
+		return err
+	}
+	if !completed {
+		return nil
+	}
+	approved, err := tx.ScoutApprovalDuringPass(row.StartedAt)
+	if err != nil {
+		return err
+	}
+	due := timestamp(now)
+	if !approved {
+		cadence, err := scoutCadenceDuration(cadenceMinutes)
+		if err != nil {
+			return err
+		}
+		due = timestamp(now.Add(cadence))
+	}
+	return tx.ScoutDueAt(due)
+}
+
 func (a *App) ClaimScout(ctx context.Context, request contract.ScoutClaim) (any, error) {
 	var result any
 	err := a.Store.Write(ctx, func(tx storage.Tx) (err error) {
-		configuration, repositories, err := scoutSettings(tx)
+		configuration, explicit, err := scoutSettings(tx)
 		if err != nil {
 			return err
 		}
@@ -227,13 +384,13 @@ func (a *App) ClaimScout(ctx context.Context, request contract.ScoutClaim) (any,
 		if err != nil {
 			return err
 		}
-		scope, err := captainScope(captain)
+		own, err := captainScope(captain)
 		if err != nil {
 			return err
 		}
 		covered := true
-		for _, id := range repositories {
-			_, exists := scope[id]
+		for _, id := range explicit {
+			_, exists := own[id]
 			covered = covered && exists
 		}
 		var claim any
@@ -279,7 +436,6 @@ func (a *App) ClaimScout(ctx context.Context, request contract.ScoutClaim) (any,
 				}
 			}
 		}
-		passID := ""
 		if row == nil {
 			if configuration.DueAt == nil {
 				return errors.New("Enabled scout configuration has no due time")
@@ -287,32 +443,73 @@ func (a *App) ClaimScout(ctx context.Context, request contract.ScoutClaim) (any,
 			if *configuration.DueAt > stamp {
 				return nil
 			}
-			passID, err = a.ID()
+			passID, err := a.ID()
 			if err != nil {
 				return err
 			}
 			if err := tx.InsertScoutPass(passID, configuration.Revision, stamp); err != nil {
 				return err
 			}
-		} else {
-			if present(row.RetryAt) && *row.RetryAt > stamp {
-				return nil
+			if row, err = tx.ScoutPass(passID); err != nil {
+				return err
 			}
-			passID = row.ID
-			if present(row.ClaimID) && *row.LeaseUntil <= stamp {
-				if err := tx.ExpiredScoutPage(row.ID); err != nil {
+		} else if present(row.RetryAt) && *row.RetryAt > stamp {
+			return nil
+		}
+		repositories, err := scoutScope(tx, explicit, row.StartedAt)
+		if err != nil {
+			return err
+		}
+		if row.RepositoryIndex < 0 || row.RepositoryIndex > int64(len(repositories)) ||
+			explicit != nil && row.RepositoryIndex == int64(len(repositories)) {
+			return errors.New("Scout cursor is outside configured repositories")
+		}
+		if explicit == nil {
+			// Registry scope: each repository belongs to the live Captains covering it. Yield
+			// to one of them; skip and report repositories no live Captain covers so they
+			// cannot stall the rest of the pass.
+			coverage, err := scoutCoverage(tx, now)
+			if err != nil {
+				return err
+			}
+			counts, err := scoutCounts(row)
+			if err != nil {
+				return err
+			}
+			index, page := row.RepositoryIndex, row.Page
+			for ; index < int64(len(repositories)); index, page = index+1, 1 {
+				id := repositories[index]
+				if _, ok := own[id]; ok {
+					break
+				}
+				if scoutCovered(coverage, id) {
+					blockedReason = "Repository " + id + " is scouted by a live Captain covering it"
+					break
+				}
+				counts["uncovered"]++
+			}
+			if index != row.RepositoryIndex || index == int64(len(repositories)) {
+				if err := a.advanceScout(tx, row, index, page, counts, len(repositories), configuration.CadenceMinutes); err != nil {
 					return err
 				}
+			}
+			if blockedReason != "" || index == int64(len(repositories)) {
+				return nil
+			}
+		}
+		if present(row.ClaimID) && *row.LeaseUntil <= stamp {
+			if err := tx.ExpiredScoutPage(row.ID); err != nil {
+				return err
 			}
 		}
 		claimID, err := a.ID()
 		if err != nil {
 			return err
 		}
-		if err := tx.ClaimScoutPage(passID, claimID, request.CaptainID, timestamp(now.Add(scoutClaimLease))); err != nil {
+		if err := tx.ClaimScoutPage(row.ID, claimID, request.CaptainID, timestamp(now.Add(scoutClaimLease))); err != nil {
 			return err
 		}
-		row, err = tx.ScoutPass(passID)
+		row, err = tx.ScoutPass(row.ID)
 		if err != nil {
 			return err
 		}
@@ -506,7 +703,11 @@ func (a *App) ScoutPage(ctx context.Context, passID string, request contract.Sco
 			if err != nil {
 				return nil, err
 			}
-			configuration, repositories, err := scoutSettings(tx)
+			configuration, explicit, err := scoutSettings(tx)
+			if err != nil {
+				return nil, err
+			}
+			repositories, err := scoutScope(tx, explicit, row.StartedAt)
 			if err != nil {
 				return nil, err
 			}
@@ -520,12 +721,9 @@ func (a *App) ScoutPage(ctx context.Context, passID string, request contract.Sco
 				configuration.AuthorLogin == nil || !strings.EqualFold(request.VerifiedLogin, *configuration.AuthorLogin) {
 				return nil, &Conflict{"Local GitHub credential does not verify the configured author identity"}
 			}
-			var counts map[string]int64
-			if err := json.Unmarshal([]byte(row.CountsJSON), &counts); err != nil {
+			counts, err := scoutCounts(row)
+			if err != nil {
 				return nil, err
-			}
-			if counts == nil {
-				return nil, errors.New("Stored scout counts are not an object")
 			}
 			repository, err := tx.Repository(request.RepositoryID)
 			if err != nil {
@@ -542,7 +740,6 @@ func (a *App) ScoutPage(ctx context.Context, passID string, request contract.Sco
 				}
 				counts[state]++
 			}
-			now = a.Clock().UTC()
 			index, page := row.RepositoryIndex, int64(1)
 			if request.HasMore {
 				if row.Page == math.MaxInt64 {
@@ -552,36 +749,8 @@ func (a *App) ScoutPage(ctx context.Context, passID string, request contract.Sco
 			} else {
 				index++
 			}
-			completed := index == int64(len(repositories))
-			state := "running"
-			var completedAt *string
-			if completed {
-				stamp := timestamp(now)
-				state, completedAt = "completed", &stamp
-			}
-			countJSON, err := contract.Canonical(counts)
-			if err != nil {
+			if err := a.advanceScout(tx, row, index, page, counts, len(repositories), configuration.CadenceMinutes); err != nil {
 				return nil, err
-			}
-			if err := tx.CompleteScoutPage(passID, index, page, countJSON, state, completedAt); err != nil {
-				return nil, err
-			}
-			if completed {
-				approved, err := tx.ScoutApprovalDuringPass(row.StartedAt)
-				if err != nil {
-					return nil, err
-				}
-				due := timestamp(now)
-				if !approved {
-					cadence, err := scoutCadenceDuration(configuration.CadenceMinutes)
-					if err != nil {
-						return nil, err
-					}
-					due = timestamp(now.Add(cadence))
-				}
-				if err := tx.ScoutDueAt(due); err != nil {
-					return nil, err
-				}
 			}
 			view, err := scoutStatus(tx, a.Clock().UTC())
 			if err != nil {

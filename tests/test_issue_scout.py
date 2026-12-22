@@ -467,6 +467,82 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual(self.items(), [])
         self.assertEqual(self.source()["state"], "approved")
 
+    def register(self, repository, remote=None):
+        self.request("/v1/repositories", OWNER, {
+            "id": repository, "remote": remote or f"https://github.com/example/{repository}.git"})
+
+    def test_registry_default_snapshots_eligible_repositories_per_durable_pass(self):
+        self.register("second")
+        self.register("local", "https://example.com/local.git")
+        wide = self.register_captain("wide", ("example", "second", "third", "local"))
+        current = self.configure(repositories=None)
+        self.assertIsNone(current["settings"]["repositories"])
+        self.assertEqual(current["scope"], {"mode": "registry", "repositories": ["example", "second"]})
+        first = self.claim(wide)
+        self.assertEqual(first["repository_id"], "example")
+        self.submit(first, [self.issue()])
+        self.register("third")
+        # A cadence-only save round-trips the default and keeps the running pass.
+        saved = self.configure(repositories=None, cadence_minutes=30)
+        self.assertEqual(saved["last_pass"]["id"], first["id"])
+        self.assertEqual(saved["scope"]["repositories"], ["example", "second"])
+        second = self.claim(wide)
+        self.assertEqual((second["id"], second["repository_id"]), (first["id"], "second"))
+        done = self.submit(second, [self.issue(2)])
+        self.assertEqual(done["last_pass"]["state"], "completed")
+        self.assertEqual(done["scope"]["repositories"], ["example", "second", "third"])
+        self.due()
+        seen = []
+        while (claim := self.claim(wide)) is not None:
+            seen.append(claim["repository_id"])
+            self.submit(claim, [self.issue()])
+        self.assertEqual(seen, ["example", "second", "third"])
+        self.assertEqual(len(self.items()), 4)
+
+    def test_registry_default_yields_to_covering_captain_and_reports_uncovered(self):
+        self.register("second")
+        self.register("third")
+        status = self.configure(repositories=None)
+        self.assertEqual(status["coverage"]["uncovered"], ["second", "third"])
+        self.assertIn("charter", status["coverage"]["resume_trigger"])
+        other = self.register_captain("other", ("third",))
+        self.assertEqual(self.get("/v1/issue-scout", RUNNER)[1]["coverage"], {"uncovered": ["second"],
+                         "resume_trigger": status["coverage"]["resume_trigger"]})
+        self.submit(self.claim(), [self.issue()])
+        blocked = self.api("/v1/issue-scout/claim", body={"captain_id": self.captain})
+        self.assertIsNone(blocked["claim"])
+        self.assertEqual(blocked["blocked_reason"], "Repository third is scouted by a live Captain covering it")
+        self.assertEqual(json.loads(blocked["last_pass"]["counts_json"]), {"imported": 1, "uncovered": 1})
+        third = self.claim(other)
+        self.assertEqual((third["repository_id"], third["page"]), ("third", 1))
+        done = self.submit(third, [self.issue(2)])
+        self.assertEqual(done["last_pass"]["state"], "completed")
+        self.assertEqual(len(self.items()), 2)
+
+    def test_explicit_override_stays_scoped_and_can_move_to_registry_default(self):
+        with write_transaction(self.path) as db:
+            db.execute("UPDATE issue_scout_settings SET repositories_json='[]'")
+        self.assertEqual(self.get("/v1/issue-scout", RUNNER)[1]["scope"]["mode"], "registry")
+        self.configure()
+        self.register("second")
+        explicit = self.get("/v1/issue-scout", RUNNER)[1]
+        self.assertEqual(explicit["settings"]["repositories"], ["example"])
+        self.assertEqual(explicit["scope"], {"mode": "explicit", "repositories": ["example"]})
+        self.assertEqual(explicit["coverage"], {"uncovered": []})
+        self.submit(self.claim(), [self.issue()])
+        self.assertEqual(self.get("/v1/issue-scout", RUNNER)[1]["last_pass"]["state"], "completed")
+        self.assertEqual(self.configure(repositories=["example", "second"])["scope"]["mode"], "explicit")
+        self.assertEqual(self.api("/v1/issue-scout/claim", body={"captain_id": self.captain})["blocked_reason"],
+                         "Scout requires a live active Captain covering all configured repositories")
+        moved = self.configure(repositories=None)
+        self.assertEqual(moved["scope"], {"mode": "registry", "repositories": ["example", "second"]})
+        self.assertEqual(moved["coverage"]["uncovered"], ["second"])
+        self.assertEqual(self.claim()["repository_id"], "example")
+        code, _ = self.request("/v1/issue-scout/settings", OWNER, {
+            "expected_revision": moved["settings"]["revision"], "author_login": "configured-owner",
+            "author_id": 42, "repositories": []}, method="PUT")
+        self.assertEqual(code, 422)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -74,7 +74,9 @@ Operational detail lives in its canonical home:
   source issue against the exact head's snapshot and records closure, already closed, or a skip.
 - Owner-configured periodic GitHub scouting persists its configuration, verified login and
   numeric user ID, cursor, claims and decisions in the server store and runs inside the
-  existing Captain wake. Only open issues from that identity enter intake automatically;
+  existing Captain wake. By default it scouts every registered github.com repository, using
+  a per-pass snapshot; an explicit owner list narrows it. Only open issues from that
+  identity enter intake automatically;
   other authors need Scribe **Needs you** approval bound to the content fingerprint. Issue
   content never grants authority. See [safe scouting activation](docs/direct-path.md#periodic-github-issue-scouting).
 - Optional `post_merge_check` observes deployment on the delivered merge commit for up to

@@ -47,7 +47,9 @@ Scouting starts disabled. To enable it, set the
 - [ ] `author_login` and `author_id`: the exact login and numeric ID of the GitHub account
   that `PHALANX_GITHUB_TOKEN` authenticates as. Only that author's issues are queued
   automatically; others wait for your decision in **Needs you**.
-- [ ] `repositories`: your registered repository IDs, and a `cadence_minutes`.
+- [ ] `cadence_minutes`. Omit `repositories` to scout every registered github.com repository
+  ([scope](direct-path.md#scope-registry-default-and-explicit-overrides)); list repository IDs
+  only to limit scouting deliberately.
 
 ## Google sign-in for Scribe (optional)
 

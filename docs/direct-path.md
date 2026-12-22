@@ -58,15 +58,13 @@ verifies GitHub `/user`). Inspect `GET /v1/issue-scout`, then owner-authenticate
   "enabled": true,
   "cadence_minutes": 60,
   "author_login": "your-explicit-github-login",
-  "author_id": 12345,
-  "repositories": ["your-registered-repository-id"]
+  "author_id": 12345
 }
 ```
 
-Use the actual authenticated login and numeric ID, and explicitly select registered
-github.com repositories. Afterwards, Scribe's **Settings > GitHub issue scout frequency**
-changes only the cadence. Scheduled Captain wakes run the passes; there is no separate
-scout session or **Run now**.
+Use the actual authenticated login and numeric ID. Afterwards, Scribe's **Settings > GitHub
+issue scout frequency** changes only the cadence. Scheduled Captain wakes run the passes;
+there is no separate scout session or **Run now**.
 
 Each wake advances as many pages as fit in a 90-second budget, finishing its current page
 before yielding. The next wake resumes the durable cursor without waiting for the next
@@ -76,6 +74,44 @@ completion time visible while a newer pass runs or retries.
 
 To avoid duplicates, add issue URLs to historical goal/context links before the first
 sighting. Other-author issues appear in Scribe **Needs you** for approval or decline.
+
+### Scope: registry default and explicit overrides
+
+Omitting `repositories` (or sending `null`) selects the **registry default**: every
+registered github.com repository, with no second list to maintain. Each pass snapshots
+the repositories registered when it starts and keeps that snapshot for its whole durable
+cursor. Repositories registered mid-pass join the next pass, so registry changes never
+shift the cursor or duplicate intake. A never-configured installation reads as the
+default. `GET /v1/issue-scout` reports the resolved `scope.mode` (`registry` or
+`explicit`) and `scope.repositories`. While a pass runs, these are that pass's snapshot.
+
+To limit scouting deliberately, send a non-empty `repositories` list of registered
+github.com repository IDs. An explicit override is kept exactly: new registrations don't
+widen it, and its claim still requires one live Captain covering every listed repository.
+
+In registry mode, each repository is scouted by a live active Captain whose scope covers
+it: its checkout mapping, narrowed by the charter's `repositories` when listed. A Captain
+scouts the repositories it covers. When the cursor reaches a repository that another live
+Captain covers, it yields with `blocked_reason`. A repository no live Captain covers is
+skipped for that pass and counted as `uncovered` in `last_pass.counts_json`. It's also
+listed under `coverage.uncovered` with a `resume_trigger`. Cover it by mapping a checkout
+on a live Captain host and adding it to that charter's `repositories`, if listed. The
+next pass scouts it, and uncovered repositories never stall the rest of the pass.
+
+**Moving an explicit installation to the default.** Changing scope supersedes a running
+pass, and the next wake restarts the scan. Intake stays idempotent, but to avoid redundant
+GitHub reads, wait until `GET /v1/issue-scout` shows no running pass:
+`last_pass.completed_at` is set. Then `PUT` the current settings with
+`"repositories": null` and the returned `settings.revision`. Verify that:
+
+- `scope.mode` is `registry`;
+- `scope.repositories` includes every repository from the old list (a superset, never
+  narrower);
+- `coverage.uncovered` is empty, or lists only repositories you intend to cover next.
+
+After the next pass completes, confirm `last_pass.state` is `completed` and that its
+`counts_json` has no unexpected `uncovered` count.
+
 ## Run a Captain on the direct path
 
 A Captain is an agent chat in any runtime that can start visible sessions. It launches one native worker session per item, registers it as the item's writer and coordinates it. It never does item work. The worker posts its own stage results with `phx work`, and the reconciler observes GitHub.
