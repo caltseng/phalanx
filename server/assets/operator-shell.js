@@ -414,10 +414,11 @@
         }
         cadence.value = String(scout.cadence_minutes);
         const configured = typeof scout.author_login === "string" &&
-          Number.isSafeInteger(scout.author_id) && scout.author_id > 0 && scout.repositories?.length > 0;
+          Number.isSafeInteger(scout.author_id) && scout.author_id > 0 &&
+          (scout.repositories === null || scout.repositories?.length > 0);
         scoutStatus.textContent = configured
           ? window.PhalanxOperatorHelpers.scoutTiming(value)
-          : "Configure the scout author identity and repository scope through the owner API before saving frequency.";
+          : "Configure the scout author identity through the owner API before saving frequency.";
         return configured;
       }
     })];
