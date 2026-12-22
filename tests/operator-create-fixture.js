@@ -386,6 +386,14 @@
     assert(JSON.stringify(scoutRequest) === JSON.stringify({ expected_revision: 4, enabled: false, cadence_minutes: 180,
       author_login: "configured-owner", author_id: 42, repositories: ["second-repo", "example"] }),
     "Frequency save preserves refreshed enablement, identity and scope");
+    scoutSettings = { ...scoutSettings, revision: 5, repositories: null };
+    doc.querySelector("#operator-scout-refresh").click();
+    await until(() => !scoutCadence.disabled && scoutStatus.textContent.startsWith("Scouting is disabled"));
+    scoutCadence.value = "60";
+    scoutForm.requestSubmit();
+    await until(() => scoutStatus.textContent.startsWith("Scout frequency saved."));
+    assert(JSON.parse(scoutWrites.at(-1).body).repositories === null,
+      "Frequency save keeps the registry-default scope");
     assert(scoutWrites.every(write => ownerMode ? write.headers.Authorization === "Bearer " + "o".repeat(32)
       : !("Authorization" in write.headers)), "Scout settings share owner/local transport");
     scoutSettings = { ...scoutSettings, author_login: null, author_id: null, repositories: [] };

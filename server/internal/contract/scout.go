@@ -15,7 +15,8 @@ type ScoutSettings struct {
 	CadenceMinutes   int64       `json:"cadence_minutes"`
 	AuthorLogin      string      `json:"author_login"`
 	AuthorID         json.Number `json:"author_id"`
-	Repositories     []string    `json:"repositories"`
+	// Repositories is an explicit owner override; nil selects every eligible registered repository.
+	Repositories []string `json:"repositories"`
 	// Actor is the authenticated principal set by the HTTP layer, never the request body.
 	Actor string `json:"-"`
 }
@@ -90,7 +91,7 @@ func ValidateScoutSettings(value any, keys []string) (ScoutSettings, []Issue) {
 	if !ok {
 		return ScoutSettings{}, modelIssue(at)
 	}
-	v, result := validator{}, ScoutSettings{CadenceMinutes: 60, Repositories: []string{}}
+	v, result := validator{}, ScoutSettings{CadenceMinutes: 60}
 	if value, exists := v.required(body, "expected_revision", at); exists {
 		result.ExpectedRevision = v.strictInteger(value, location(at, "expected_revision"), 0)
 	}
@@ -106,8 +107,9 @@ func ValidateScoutSettings(value any, keys []string) (ScoutSettings, []Issue) {
 	if value, exists := v.required(body, "author_id", at); exists {
 		result.AuthorID = v.positive(value, location(at, "author_id"))
 	}
-	if value, exists := v.required(body, "repositories", at); exists {
+	if value, exists := body["repositories"]; exists && value != nil {
 		where := location(at, "repositories")
+		result.Repositories = []string{}
 		if v.list(value, where, 100, func(entry any, at []any) {
 			result.Repositories = append(result.Repositories, v.text(entry, at, false, 0, 0, identifier))
 		}) && len(result.Repositories) == 0 {

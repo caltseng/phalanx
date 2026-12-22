@@ -328,11 +328,19 @@ func (a *App) OperatorOverview(ctx context.Context, condition ConditionalRead) (
 		if err != nil {
 			return err
 		}
-		configuration, _, err := scoutSettings(tx)
+		_, explicit, err := scoutSettings(tx)
 		if err != nil {
 			return err
 		}
-		needs, err := tx.ScoutNeedsOwner(configuration.RepositoriesJSON, 100)
+		scope, err := scoutScope(tx, explicit, timestamp(now))
+		if err != nil {
+			return err
+		}
+		scopeJSON, err := contract.Canonical(scope)
+		if err != nil {
+			return err
+		}
+		needs, err := tx.ScoutNeedsOwner(scopeJSON, 100)
 		if err != nil {
 			return err
 		}
