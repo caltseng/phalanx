@@ -150,6 +150,74 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
         self.assertEqual(cleared["writer"]["id"], held["writer"]["id"])
         self.assertEqual(self.observe(cleared)["state"]["status"], "completed")
 
+    def test_running_delivery_hold_replacement_ends_its_open_attempt(self):
+        publication, token = self.publish("checked_in")
+        delivery = self.submit(token, publication, pr_url=PR_URL,
+                               wait={"reason": "Adopter: Old receipt", "trigger": "Receipt for old head"})
+        asked = self.work(token, "question", "Owner: clarify scope", "--handoff", "Keep the receipt hold")
+        route = f"/v1/items/{delivery['item_id']}/executions/{delivery['id']}"
+        self.ok(route + "/reply", OWNER, {"expected_version": asked["version"], "answer": "Continue"},
+                key="scope-reply")
+        running = self.ok("/v1/writer/attempt", token, method="POST")
+        attempt = running["writer"]["attempt_id"]
+        self.assertEqual(running["state"]["status"], "running")
+        self.capacity(token, "building")
+        self.capacity(token, "delivering", OTHER)
+        self.observe(running, head_sha=OTHER)
+        hold = {"reason": "Adopter: New receipt", "trigger": "Receipt for new head"}
+        body = {"stage": "delivery", "outcome": "external_wait", "expected_version": running["version"],
+                "wait": hold}
+        self.ok(route + "/result", token, body, 409)
+        self.ok(route + "/result", token, {**body, "attempt_id": publication["writer"]["attempt_id"]}, 409)
+        self.ok(route + "/result", token, {**body, "attempt_id": attempt,
+                "expected_version": asked["version"]}, 409)
+        held = self.work(token, "wait", "--version", str(running["version"]), "--attempt", attempt,
+                         "--actor", "Adopter", "--reason", "New receipt", "--trigger", "Receipt for new head")
+        self.assertEqual(held["state"]["status"], "waiting_for_external")
+        self.assertEqual(held["state"]["external_hold"], hold)
+        self.assertEqual(held["state"]["external_hold_head"], OTHER)
+        self.assertEqual(held["writer"]["id"], running["writer"]["id"])
+        self.assertIsNone(held["writer"]["attempt_id"])
+        self.assertIsNone(held["state"]["ready_revision"])
+        body["expected_version"] = held["version"]
+        self.ok(route + "/result", token, {**body, "attempt_id": attempt}, 409)
+        malformed = self.ok(route + "/result", token, {**body, "attempt_id": attempt, "wait": None}, 422)
+        self.assertIn("omit attempt_id", malformed["detail"][0]["msg"])
+
+    def test_running_delivery_hold_replacement_without_attempt_updates_wake_flags(self):
+        publication, token = self.publish("checked_in")
+        delivery = self.submit(token, publication, pr_url=PR_URL,
+                               wait={"reason": "Adopter: Old receipt", "trigger": "Receipt for old head"})
+        route = f"/v1/items/{delivery['item_id']}/executions/{delivery['id']}"
+        self.ok(route + "/writer", RUNNER, {"captain_id": self.captain["id"],
+                "writer_id": delivery["writer"]["id"], "session_id": "busy-delivery", "state": "busy"},
+                method="PATCH")
+        observed = self.observe(delivery, head_sha=OTHER)
+        # Model a retained running delivery with no open attempt.
+        with write_transaction(self.path) as db:
+            db.execute("UPDATE executions SET state_json=json_set(state_json, '$.status', 'running', '$.wait', NULL)"
+                       " WHERE id=?", (delivery["id"],))
+            started = (datetime.now(UTC) - timedelta(hours=3)).isoformat(timespec="microseconds")
+            db.execute("UPDATE attempts SET started_at=? WHERE execution_id=?", (started, delivery["id"]))
+            db.execute("UPDATE operator_progress SET last_advanced_at=? WHERE execution_id=?", (started, delivery["id"]))
+            db.execute("UPDATE writers SET confirmed_at=? WHERE id=?", (started, delivery["writer"]["id"]))
+        flags = lambda: {flag["kind"]: flag["reason"] for flag in
+                         shift.status(lambda path: self.ok(path, RUNNER), {"repositories": ["repo"]})["flags"]
+                         if flag["execution_id"] == delivery["id"]}
+        self.assertLessEqual({"active_overdue", "no_progress"}, flags().keys())
+        held = self.work(token, "wait", "--version", str(observed["version"]), "--actor", "Adopter",
+                         "--reason", "New receipt", "--trigger", "Receipt for new head")
+        self.assertEqual(held["state"]["status"], "waiting_for_external")
+        self.assertEqual(held["state"]["external_hold"], {"reason": "Adopter: New receipt",
+                                                          "trigger": "Receipt for new head"})
+        self.assertFalse({"active_overdue", "no_progress", "head_drift"} & flags().keys())
+        drifted = self.observe(held, head_sha=HEAD)
+        self.assertEqual(drifted["state"]["candidate"], HEAD)
+        self.assertIn("held candidate " + OTHER, flags()["head_drift"])
+        self.work(token, "wait", "--version", str(drifted["version"]), "--clear")
+        self.assertLessEqual({"active_overdue", "no_progress"}, flags().keys())
+        self.assertNotIn("head_drift", flags())
+
     def test_work_hold_parks_open_attempt_and_queued_development_until_cleared(self):
         item_id, execution_id = self.pr_item("checked_in")
         binding, token, _ = self.register(item_id, execution_id)

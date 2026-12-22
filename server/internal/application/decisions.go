@@ -135,6 +135,7 @@ type State struct {
 	ReportDraft          *string         `json:"report_draft"`
 	Wait                 *Wait           `json:"wait"`
 	ExternalHold         *Wait           `json:"external_hold,omitempty"`
+	ExternalHoldHead     *string         `json:"external_hold_head,omitempty"`
 	RepairRetired        bool            `json:"repair_retired,omitempty"`
 	Stopping             *Status         `json:"stopping"`
 	PendingOutput        *Status         `json:"pending_output"`
@@ -172,6 +173,7 @@ type DecisionOptions struct {
 	Outcome      Outcome  `json:"outcome"`
 	Evidence     Evidence `json:"evidence"`
 	Wait         *Wait    `json:"wait"`
+	HoldHead     *string  `json:"hold_head,omitempty"`
 	RetryAllowed bool     `json:"retry_allowed"`
 }
 
@@ -210,7 +212,7 @@ func closeState(state State, status Status, output FinalOutput) (State, error) {
 	}
 	state.Status, state.FinalOutput = status, &output
 	state.Wait, state.Stopping, state.PendingOutput = nil, nil, nil
-	state.ExternalHold = nil
+	state.ExternalHold, state.ExternalHoldHead = nil, nil
 	return state, nil
 }
 
@@ -319,7 +321,8 @@ func prObserved(state State, evidence Evidence) (State, error) {
 	return state, nil
 }
 
-func successful(state State, evidence Evidence, wait *Wait) (State, error) {
+func successful(state State, options DecisionOptions) (State, error) {
+	evidence, wait := options.Evidence, options.Wait
 	switch state.Stage {
 	case Development:
 		if !present(evidence.Candidate) {
@@ -336,7 +339,7 @@ func successful(state State, evidence Evidence, wait *Wait) (State, error) {
 			if state.PublicationMode != ReadyMode {
 				return State{}, &Conflict{"An initial release hold requires ready publication"}
 			}
-			state.ExternalHold = wait
+			state.ExternalHold, state.ExternalHoldHead = wait, options.HoldHead
 		}
 		return waiting(state, WaitingForExternal, deliveryWait(state))
 	case Delivery:
@@ -470,9 +473,15 @@ func Decide(state State, event Event, options DecisionOptions) (State, error) {
 		if state.Status == WaitingForExternal && options.Outcome == NeedsInput {
 			return waiting(state, WaitingForInput, options.Wait)
 		}
-		if state.Status == WaitingForExternal && options.Outcome == ExternalWait {
+		if options.Outcome == ExternalWait {
+			if state.PublicationMode != ReadyMode {
+				return State{}, &Conflict{"External holds require ready delivery"}
+			}
+			if state.Status != WaitingForExternal && !(state.Status == Running && options.Wait != nil) {
+				return State{}, &Conflict{"Record a delivery hold while running or waiting for GitHub; clear it while waiting for GitHub. Read work status before retrying"}
+			}
 			state.ReadyRevision = nil
-			state.ExternalHold = options.Wait
+			state.ExternalHold, state.ExternalHoldHead = options.Wait, options.HoldHead
 			return waiting(state, WaitingForExternal, deliveryWait(state))
 		}
 		if state.Status == WaitingForInput && options.Outcome == QuestionObsolete {
@@ -482,7 +491,7 @@ func Decide(state State, event Event, options DecisionOptions) (State, error) {
 	}
 	if event == Hold || event == Result && options.Outcome == ExternalWait {
 		if state.Stage == Delivery {
-			return State{}, &Conflict{"Delivery holds use the writer's attempt-free delivery wait"}
+			return State{}, &Conflict{"Delivery holds use the bound writer's work wait command"}
 		}
 		return holdWork(state, options.Wait)
 	}
@@ -491,7 +500,7 @@ func Decide(state State, event Event, options DecisionOptions) (State, error) {
 	}
 	switch options.Outcome {
 	case Succeeded:
-		return successful(state, evidence, options.Wait)
+		return successful(state, options)
 	case ChangesRequired:
 		return changes(state, evidence)
 	case FailureOutcome:

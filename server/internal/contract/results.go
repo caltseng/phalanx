@@ -222,8 +222,11 @@ func ValidateWriterResult(value any, keys []string) (WriterResult, []Issue) {
 		}
 		switch result.Outcome {
 		case "external_wait":
-			if result.Question != nil || result.AttemptID != nil && (result.Stage == "delivery" || result.Wait == nil) {
-				v.issue("A wait result takes no question; delivery waits and clearing a hold are attempt-free, and an attempt's hold needs a reason and trigger", prefix)
+			if result.Question != nil {
+				v.issue("Omit question to record or clear an external hold; use needs_input to ask a question", location(prefix, "question"))
+			}
+			if result.AttemptID != nil && result.Wait == nil {
+				v.issue("To record a hold with an open attempt, supply wait.reason and wait.trigger. To clear a hold, omit attempt_id after the attempt ends", location(prefix, "wait"))
 			}
 		case "question_obsolete":
 			if !deliveryControl || result.Question != nil || result.DecisionHead == nil || result.Wait == nil {

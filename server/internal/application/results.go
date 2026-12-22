@@ -112,19 +112,18 @@ func (a *App) result(tx storage.Tx, itemID, executionID, writerID string, reques
 		if err != nil {
 			return storage.Execution{}, err
 		}
-		external := state.Status == WaitingForExternal &&
-			(outcome == NeedsInput && request.Question != nil || outcome == ExternalWait)
+		question := state.Status == WaitingForExternal && outcome == NeedsInput && request.Question != nil
 		obsolete := state.Status == WaitingForInput && outcome == QuestionObsolete && request.Wait != nil
-		delivery := state.Stage == Delivery && (external || obsolete)
+		delivery := state.Stage == Delivery && (outcome == ExternalWait || question || obsolete)
 		held := state.Stage != Delivery && outcome == ExternalWait &&
 			(state.Status == Queued && request.Wait != nil || WorkHeld(state))
 		if writer.EndedAt != nil || writer.AttemptID != nil || active != nil || !(delivery || held) ||
 			request.Stage != string(state.Stage) || state.Stopping != nil || state.PendingOutput != nil {
 			return storage.Execution{}, &Conflict{"An attempt-free result requires the bound writer without an open attempt, " +
-				"and either the matching delivery wait or queued or held work before delivery"}
+				"and either a delivery control in its matching state or queued or held work before delivery"}
 		}
-		if delivery && state.PublicationMode != ReadyMode && (outcome == ExternalWait || request.DecisionHead != nil) {
-			return storage.Execution{}, &Conflict{"Release waits and exact-head decisions require ready delivery"}
+		if delivery && state.PublicationMode != ReadyMode && request.DecisionHead != nil {
+			return storage.Execution{}, &Conflict{"Exact-head decisions require ready delivery"}
 		}
 		if delivery {
 			if err := checkDeliveryDecision(tx, row, state, outcome, request.DecisionHead); err != nil {
@@ -183,6 +182,16 @@ func (a *App) result(tx storage.Tx, itemID, executionID, writerID string, reques
 	publishing := state.Stage == Publication && outcome == Succeeded
 	if (request.PRURL != nil) != publishing {
 		return storage.Execution{}, &Conflict{"A successful publication result reports the PR URL, and only it does"}
+	}
+	var holdHead *string
+	if wait != nil && (publishing || state.Stage == Delivery && outcome == ExternalWait) {
+		holdHead, err = tx.Handoff(row.ID)
+		if err != nil {
+			return storage.Execution{}, err
+		}
+		if !present(holdHead) {
+			holdHead = state.Candidate
+		}
 	}
 	var published *string
 	if publishing {
@@ -277,7 +286,7 @@ func (a *App) result(tx storage.Tx, itemID, executionID, writerID string, reques
 		findings = request.ReviewNotes
 	}
 	view, err := a.apply(tx, itemID, row, state, Result, details, DecisionOptions{
-		Outcome: outcome, Wait: wait, RetryAllowed: retryAt != nil,
+		Outcome: outcome, Wait: wait, HoldHead: holdHead, RetryAllowed: retryAt != nil,
 		Evidence: Evidence{Candidate: request.Candidate, ReviewedCandidate: request.ReviewedCandidate,
 			ReportDraft: draft, ReviewedReport: draft, ReportReviewNotes: request.ReportReviewNotes,
 			Findings: findings, PublishedPR: published},

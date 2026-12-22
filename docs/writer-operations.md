@@ -18,9 +18,11 @@ alongside `pr_url`. This records the hold before reconciliation can complete del
 Holds on work before delivery use [Work holds before delivery](#work-holds-before-delivery).
 The retained writer then uses the control that matches the blocker:
 
-- **External prerequisite:** During attempt-free ready delivery, use `phx work wait
-  --version <version> --actor "<role>" --reason "<blocker>" --trigger "<event>"`.
-  After verifying the event, run `phx work wait --version <version> --clear`.
+- **External prerequisite:** During ready delivery, use `phx work wait --version
+  <version> --actor "<role>" --reason "<blocker>" --trigger "<event>"` to record or
+  replace the hold, including after a head change. Add `--attempt <ID>` if an attempt
+  is open; recording the hold ends that attempt and retains the writer. After verifying
+  the event, run `phx work wait --version <version> --clear` without an attempt.
 - **Missing release or deployment authority:** Use `work question` after registering the
   PR. Add `--decision-head <full PR head>` only if the decision becomes obsolete when
   that head needs rework. Otherwise wait for a versioned reply.
@@ -65,19 +67,24 @@ same-head diagnostic rerun is allowed; rerunning until a pass is not. The hold n
 merge with a red required check. [Flaky tests](flaky-tests.md) covers detection, deduplication
 and the quarantine convention.
 
-### Attempt-free delivery results
+### Delivery results
 
-Use the bound writer, `stage: "delivery"` and exact `expected_version`; omit `attempt_id`.
+Use the bound writer, `stage: "delivery"` and exact `expected_version`.
 
-- `needs_input` opens a question during `waiting_for_external`. A head-bound release
-  decision requires ready mode and the current candidate SHA in `decision_head`.
+- `needs_input` opens a question during `waiting_for_external` without an attempt. A
+  head-bound release decision requires ready mode and the current candidate SHA in `decision_head`.
 - `external_wait` records `wait.reason` (including responsible role) and `wait.trigger`
-  in `state.external_hold` during ready `waiting_for_external`; omit `wait` to clear it.
-  The hold survives separate questions and rework. It prevents open-PR readiness from
-  completing delivery but never hides a verified merge.
-- `question_obsolete` during `waiting_for_input` requires the question's `decision_head`
-  and `wait` with evidence and resume trigger. It queues the same writer without recording
-  a reply. Unbound questions still need a [normal reply](work-items.md#answer-a-waiting-item).
+  in `state.external_hold` during ready `running` or `waiting_for_external`. Supply
+  the writer's current `attempt_id` only if an attempt is open. The server pins
+  `state.external_hold_head` to the publication handoff, or the recorded candidate
+  when there is no handoff. Omit both `attempt_id` and `wait` to clear the hold during
+  `waiting_for_external`. The hold survives separate questions and rework. While
+  waiting on it, `no_progress` and `active_overdue` do not apply. It prevents open-PR
+  readiness from completing delivery but never hides a verified merge.
+- `question_obsolete` during `waiting_for_input` is attempt-free and requires the
+  question's `decision_head` and `wait` with evidence and resume trigger. It queues
+  the same writer without recording a reply. Unbound questions still need a
+  [normal reply](work-items.md#answer-a-waiting-item).
 
 ## Writers
 
