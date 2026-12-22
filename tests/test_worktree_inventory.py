@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 from fixtures import git
 from phalanx.git import run_git
 from phalanx.api_client import APIError
-from phalanx.worktree_inventory import inventory, reclaim
+from phalanx.worktree_inventory import _storage_bytes, inventory, reclaim
 from phalanx.workspaces import WorkspaceManager, _git_lock
 
 
@@ -140,7 +140,7 @@ class WorktreeInventoryTests(unittest.TestCase):
         git(path, "push", "origin", "HEAD:refs/heads/main")
         git(path, "fetch", "origin", "main")
         admin = Path(git(path, "rev-parse", "--absolute-git-dir"))
-        for name in ("phalanx-writer.json", "phalanx-writer-retired.json", "phalanx-writer.lock"):
+        for name in ("phalanx-writer.json", "phalanx-writer-retired.json", "phalanx-writer.lock", "phalanx-kickoff.md"):
             (admin / name).write_bytes(b"synthetic metadata")
         ignored = path / "ignored"
         ignored.mkdir()
@@ -173,7 +173,7 @@ class WorktreeInventoryTests(unittest.TestCase):
         self.assertEqual(applied["selected"], preview["selected"])
         self.assertFalse(Path(applied["selected"][0]["path"]).exists())
         self.assertTrue(Path(applied["remaining_worktrees"][0]["path"]).is_dir())
-        self.assertEqual(applied["prune"], {"repo": "Prune completed"})
+        self.assertEqual(applied["prune"], {"repo": "Prune preview found no stale Git registrations"})
         self.assertEqual(git(self.checkout, "show-ref"), before)
 
     def test_reclaim_protects_active_dirty_untracked_and_unpushed_work(self):
@@ -240,6 +240,38 @@ class WorktreeInventoryTests(unittest.TestCase):
                          {"Worktree contains a nested checkout, mount, or unsupported file": 1})
         self.assertTrue((nested / "HEAD").is_file())
 
+    def test_reclaim_preserves_unpublished_content_in_an_ignored_bare_repository(self):
+        nested = self.workspace.path / "ignored" / "mirror.git"
+        nested.mkdir(parents=True)
+        git(nested, "init", "--bare", "--initial-branch=main")
+        git(self.checkout, "push", str(nested), "main")
+        oid = git(nested, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                  "-c", "commit.gpgSign=false", "commit-tree", "HEAD^{tree}", "-m", "Unpublished bare commit")
+        git(nested, "update-ref", "refs/heads/main", oid)
+        result = self.reclaim(self.api(self.execution("item")), apply=True)
+        self.assertEqual(result["reclaimed_count"], 0)
+        self.assertEqual(result["remaining_blockers"], {"Worktree contains a nested Git repository": 1})
+        self.assertEqual(git(nested, "rev-parse", "HEAD"), oid)
+
+    def test_apply_rechecks_origin_after_scanning_candidate_storage(self):
+        path = self.workspace.path
+        branch = f"refs/heads/{self.workspace.branch}"
+        git(path, "commit", "--allow-empty", "-m", "Temporarily published commit")
+        git(path, "push", "origin", f"HEAD:{branch}")
+        git(path, "reset", "--keep", self.workspace.head)
+
+        def after_snapshot(path, deadline, *, removing=False):
+            if removing:
+                git(self.origin, "update-ref", "-d", branch)
+            return _storage_bytes(path, deadline, removing=removing)
+
+        with patch("phalanx.worktree_inventory._storage_bytes", after_snapshot):
+            result = self.reclaim(self.api(self.execution("item")), apply=True)
+        self.assertEqual(result["reclaimed_count"], 0)
+        self.assertEqual(result["remaining_blockers"],
+                         {"Worktree HEAD or reflog contains commits not verified on current origin": 1})
+        self.assertTrue(path.is_dir())
+
     def test_reclaim_retains_a_local_report_even_when_an_output_was_stored(self):
         admin = Path(git(self.workspace.path, "rev-parse", "--absolute-git-dir"))
         draft = admin / "phalanx-report.md"
@@ -254,13 +286,19 @@ class WorktreeInventoryTests(unittest.TestCase):
     def test_reclaim_does_not_prune_unrelated_metadata_or_run_external_filters(self):
         other = self.prepared("other")
         other_admin = Path(git(other, "rev-parse", "--absolute-git-dir"))
-        (other_admin / "gitdir").unlink()
         common = self.manager.verify_checkout()
         (common / "info" / "attributes").write_bytes(b"source filter=tripwire\n")
         git(self.checkout, "config", "filter.tripwire.required", "true")
         git(self.checkout, "config", "filter.tripwire.clean", "nonexistent-phalanx-test-filter")
-        result = self.reclaim(self.api(self.execution("item")), apply=True)
+
+        def after_preview(path, *args, **kwargs):
+            result = run_git(path, *args, **kwargs)
+            if "prune" in args and "--dry-run" in args:
+                (other_admin / "gitdir").unlink()
+            return result
+
+        with patch("phalanx.worktree_inventory.run_git", after_preview):
+            result = self.reclaim(self.api(self.execution("item")), apply=True)
         self.assertEqual(result["reclaimed_count"], 1)
-        self.assertEqual(result["prune"], {"repo": "Skipped prune because it would remove other Git registrations"})
-        self.assertTrue(other.is_dir())
-        self.assertTrue(other_admin.is_dir())
+        self.assertEqual(result["prune"], {"repo": "Prune preview found no stale Git registrations"})
+        self.assertTrue(other.is_dir() and (other_admin / "HEAD").is_file())

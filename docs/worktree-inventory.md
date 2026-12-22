@@ -33,18 +33,20 @@ does not guarantee exclusive access.
 Apply refreshes Git registrations once per repository under the local workspace lock.
 The command rechecks the target's checkout identity, reservation, current execution and
 ended writer, local index and worktree, and commits in HEAD and the worktree's HEAD
-history. Current origin evidence uses a fresh snapshot of the worktree's published branch or the
-item's target branch; it does not fetch, interpret squash-merged trees as ancestry,
-or use stale tracking refs. Unknown metadata (including local report drafts), in-progress
-Git operations, unpreserved commits, tracked changes and non-ignored untracked files
-block removal. Ignored output such as `node_modules`, build products and test artifacts
-is disposable. Status checks
-disable external filters; filtered content that appears modified without its driver
-is retained.
+history. Each candidate uses fresh origin heads for its published or target branch;
+the command does not fetch, interpret squash-merged trees as ancestry, or use stale
+tracking refs. Unknown metadata (including local report drafts), in-progress Git
+operations, unpreserved commits, tracked changes, non-ignored untracked files and
+nested Git repositories (including ignored bare repositories) block removal. Other
+ignored output such as `node_modules`, build products and test artifacts is disposable.
+Status checks disable external filters; filtered content that appears modified without
+its driver is retained.
 
-Removal uses `git worktree remove` without force and leaves branch and reservation refs
-intact. The post-removal prune runs only if its preview would not touch any other
-registration. Output separates planned and reclaimed counts and logical bytes and
-groups the remaining blockers, including candidates deferred by the limit. If Git
+Removal uses `git worktree remove` without force to remove the selected checkout and
+its registration, leaving branch and reservation refs intact. A post-removal
+`git worktree prune --dry-run` reports other stale registrations without modifying
+them. Git has no per-worktree prune flag, and a quiet preview cannot make a later
+global prune safe. Output separates planned and reclaimed counts and logical bytes
+and groups remaining blockers, including candidates deferred by the limit. If Git
 reports an incomplete removal, inspect both the worktree and its registration before
 retrying; do not force-remove or globally prune to clear the error.

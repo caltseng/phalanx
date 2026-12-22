@@ -59,16 +59,23 @@ def _registrations(manager):
         yield index, Path(location[9:]), fields
 
 
-def _entries(root):
+def _entries(root, *, reject_nested_git=False):
     """Walk physical entries, without opening files or traversing redirects."""
     pending = [root]
     device = root.lstat().st_dev if os.name != "nt" else None
     while pending:
         parent = pending.pop()
+        git_entries = set() if reject_nested_git else None
         with os.scandir(parent) as entries:
             for entry in entries:
                 info = entry.stat(follow_symlinks=False)
                 path = Path(entry.path)
+                if git_entries is not None:
+                    name = entry.name.casefold()
+                    if name in {"head", "objects", "refs", "reftable", "commondir"}:
+                        git_entries.add(name)
+                        if "head" in git_entries and len(git_entries) > 1:
+                            raise WorkspaceError("Worktree contains a nested Git repository")
                 redirected = _redirected(info) or (device is not None and info.st_dev != device)
                 yield path, info, redirected
                 if not redirected and stat.S_ISDIR(info.st_mode):
@@ -112,7 +119,7 @@ def _ancestor(path, commit, tip):
 def _storage_bytes(path, deadline, *, removing=False):
     total = 0
     device = path.lstat().st_dev
-    for entry, info, redirect in _entries(path):
+    for entry, info, redirect in _entries(path, reject_nested_git=removing):
         if monotonic() >= deadline:
             raise WorkspaceError("Storage scan time budget exhausted")
         if removing and (entry.name.casefold() == ".git" and entry.parent != path
@@ -337,7 +344,7 @@ def _check_admin(admin, common):
     files = {Path(name) for name in (
         "HEAD", "commondir", "gitdir", "index", "logs/HEAD", "ORIG_HEAD",
         "COMMIT_EDITMSG", "FETCH_HEAD", "REBASE_HEAD", "AUTO_MERGE",
-        "phalanx-writer.json", "phalanx-writer-retired.json", "phalanx-writer.lock",
+        "phalanx-writer.json", "phalanx-writer-retired.json", "phalanx-writer.lock", "phalanx-kickoff.md",
     )}
     for entry, info, redirected in _entries(admin):
         relative = entry.relative_to(admin)
@@ -417,7 +424,7 @@ def _safe_status_flags(path):
     return flags
 
 
-def _reclaim_one(api, row, manager, common, mapping, history, heads, records, *, apply):
+def _reclaim_one(api, row, manager, common, mapping, history, records, *, apply):
     path, branch, reservation = manager.reserved_location(common, row["item"])
     if path != Path(row["path"]) or row["branch"] != f"refs/heads/{branch}":
         raise WorkspaceError("Worktree reservation changed")
@@ -451,7 +458,7 @@ def _reclaim_one(api, row, manager, common, mapping, history, heads, records, *,
         raise WorkspaceError("Worktree has tracked changes or non-ignored untracked data")
     row["tracked_cleanliness"] = "clean"
     size = _storage_bytes(path, monotonic() + SIZE_SECONDS, removing=True)
-    _check_preserved(manager, common, admin, row, history, mapping, heads)
+    _check_preserved(manager, common, admin, row, history, mapping, _remote_heads(manager))
     _check_current(api, row, history)
     if apply:
         try:
@@ -463,14 +470,13 @@ def _reclaim_one(api, row, manager, common, mapping, history, heads, records, *,
     return size
 
 
-def _prune(manager):
-    # Git prune has no path filter. Refuse to prune any unrelated registration.
+def _prune_preview(manager):
+    # Git prune has no path filter; removal already unregisters the selected worktree.
     preview = run_git(manager.checkout, *LOCAL_GIT_FLAGS, "worktree", "prune", "--dry-run",
                       "--verbose", "--expire=now", error=WorkspaceError, timeout=REGISTRATION_SECONDS)
     if preview.stdout or preview.stderr:
-        return "Skipped prune because it would remove other Git registrations"
-    git(manager.checkout, "worktree", "prune", "--expire=never", timeout=REGISTRATION_SECONDS)
-    return "Prune completed"
+        return "Prune preview found other stale Git registrations; left unchanged"
+    return "Prune preview found no stale Git registrations"
 
 
 def reclaim(api, config, charter, repositories, *, limit=DEFAULT_RECLAIM_LIMIT, apply=False):
@@ -497,10 +503,6 @@ def reclaim(api, config, charter, repositories, *, limit=DEFAULT_RECLAIM_LIMIT, 
                     raise WorkspaceError("Mapped Git directory changed")
                 if apply:
                     records = list(_registrations(manager))
-                try:
-                    heads = _remote_heads(manager)
-                except WorkspaceError as exc:
-                    raise WorkspaceError("Current origin heads could not be reverified") from exc
             except (OSError, WorkspaceError) as exc:
                 for row in rows:
                     row["reclamation_blockers"].append(str(exc))
@@ -512,7 +514,7 @@ def reclaim(api, config, charter, repositories, *, limit=DEFAULT_RECLAIM_LIMIT, 
                     if attempts >= limit:
                         raise WorkspaceError("Deferred by batch limit")
                     size = _reclaim_one(api, row, manager, common, mapping, executions[row["item"]],
-                                        heads, records, apply=apply)
+                                        records, apply=apply)
                 except (OSError, WorkspaceError) as exc:
                     attempts += isinstance(exc, _RemovalError)
                     reason = str(exc) if isinstance(exc, WorkspaceError) else (
@@ -526,9 +528,9 @@ def reclaim(api, config, charter, repositories, *, limit=DEFAULT_RECLAIM_LIMIT, 
                     removed = apply
             if removed:
                 try:
-                    prune[repository] = _prune(manager)
+                    prune[repository] = _prune_preview(manager)
                 except WorkspaceError:
-                    prune[repository] = "Git worktree prune failed; inspect Git registrations"
+                    prune[repository] = "Git worktree prune preview failed; inspect Git registrations"
     blockers = Counter(reason for row in remaining for reason in row["reclamation_blockers"])
     if report["unmapped_entries"]:
         blockers["Unmapped worktree root entries"] = len(report["unmapped_entries"])
