@@ -14,10 +14,11 @@ contains local paths and session identifiers; keep it with the operator.
 Only the latest writer for each execution is projected. Older session identities and
 tracked-file cleanliness are unknown; the inventory does not run checkout filters or
 enumerate ignored files through Git. Logical sizes use a separate 60-second scan budget;
-a worktree with an incomplete measurement has `logical_bytes: null`. After 120 seconds,
-no further per-worktree inspection starts. Uninspected registrations are still listed
-and blocked from reclamation. Repository-level Git and API calls and inspections already
-in progress retain their own deadlines.
+a worktree with an incomplete measurement has `logical_bytes: null`. After 120 seconds
+spent on per-worktree inspection, no further inspection starts. Uninspected registrations
+are still listed and blocked from reclamation. Bulk Git registration reads have a separate
+180-second timeout; other repository-level calls and in-flight inspections retain their
+own deadlines.
 
 ## Reclaim finished worktrees
 
@@ -29,7 +30,8 @@ these checkouts. Do not apply over filesystem aliases/mounts or where data is ke
 outside regular entries (such as NTFS alternate streams). An archive receipt by itself
 does not guarantee exclusive access.
 
-The command rechecks the exact Git registration, reservation, current execution and
+Apply refreshes Git registrations once per repository under the local workspace lock.
+The command rechecks the target's checkout identity, reservation, current execution and
 ended writer, local index and worktree, and commits in HEAD and the worktree's HEAD
 history. Current origin evidence uses a fresh snapshot of the worktree's published branch or the
 item's target branch; it does not fetch, interpret squash-merged trees as ancestry,

@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from pathlib import Path
 import tempfile
 import unittest
@@ -8,7 +9,7 @@ from fixtures import git
 from phalanx.git import run_git
 from phalanx.api_client import APIError
 from phalanx.worktree_inventory import inventory, reclaim
-from phalanx.workspaces import WorkspaceManager
+from phalanx.workspaces import WorkspaceManager, _git_lock
 
 
 class WorktreeInventoryTests(unittest.TestCase):
@@ -212,6 +213,22 @@ class WorktreeInventoryTests(unittest.TestCase):
                 self.assertEqual(result["remaining_blockers"],
                                  {"Current terminal execution and ended writer could not be reverified": 1})
                 self.assertTrue(self.workspace.path.is_dir())
+
+    def test_apply_refreshes_registrations_after_acquiring_the_workspace_lock(self):
+        path = self.workspace.path
+
+        @contextmanager
+        def after_inventory(common):
+            git(self.checkout, "worktree", "lock", str(path))
+            with _git_lock(common):
+                yield
+
+        with patch("phalanx.worktree_inventory._git_lock", after_inventory):
+            result = self.reclaim(self.api(self.execution("item")), apply=True)
+        self.assertEqual(result["reclaimed_count"], 0)
+        self.assertEqual(result["remaining_blockers"],
+                         {"Worktree registration, reservation or HEAD changed": 1})
+        self.assertTrue(path.is_dir())
 
     def test_reclaim_protects_nested_git_metadata_even_when_ignored(self):
         nested = self.workspace.path / "ignored" / "nested" / ".GIT"

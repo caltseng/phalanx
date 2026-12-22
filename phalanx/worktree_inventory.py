@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import ExitStack
 import os
 from pathlib import Path
 import re
@@ -11,8 +11,8 @@ from time import monotonic
 
 from .api_client import APIError, iter_executions, quote_segment
 from .file_lock import lock
-from .git import run_git
-from .workspaces import WorkspaceError, WorkspaceManager, _git_lock, git as workspace_git
+from .git import git_text, run_git
+from .workspaces import WorkspaceError, WorkspaceManager, _git_lock
 
 
 OID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
@@ -22,6 +22,7 @@ DEFAULT_RECLAIM_LIMIT = 20
 MAX_RECLAIM_LIMIT = 50
 SIZE_SECONDS = 60
 INSPECTION_SECONDS = 120
+REGISTRATION_SECONDS = 180
 LIFECYCLE_BLOCKER = "Execution is open or writer/session evidence is incomplete"
 METADATA_BLOCKER = "Unclassified or inaccessible worktree Git metadata"
 PRESERVATION_BLOCKER = "HEAD preservation could not be proven without updating refs"
@@ -31,8 +32,8 @@ class _RemovalError(WorkspaceError):
     pass
 
 
-def git(path, *args):
-    return workspace_git(path, *LOCAL_GIT_FLAGS, *args)
+def git(path, *args, stdin=None, timeout=None):
+    return git_text(path, *LOCAL_GIT_FLAGS, *args, stdin=stdin, timeout=timeout, error=WorkspaceError)
 
 
 def _redirected(info):
@@ -50,7 +51,7 @@ def _path_info(path):
 
 
 def _registrations(manager):
-    records = git(manager.checkout, "worktree", "list", "--porcelain", "-z")
+    records = git(manager.checkout, "worktree", "list", "--porcelain", "-z", timeout=REGISTRATION_SECONDS)
     for index, record in enumerate(filter(None, records.split("\0\0"))):
         location, *fields = record.rstrip("\0").split("\0")
         if not location.startswith("worktree "):
@@ -179,9 +180,8 @@ def _registered_admin(path, common, branch):
 def _scan(api, config, charter, repositories, *, measure):
     root = Path(config["worktrees"]).resolve()
     rows, contexts, errors, registered = [], {}, {}, set()
-    started = monotonic()
-    size_deadline = started + SIZE_SECONDS
-    inspection_deadline = started + INSPECTION_SECONDS
+    inspection_budget = INSPECTION_SECONDS
+    size_budget = SIZE_SECONDS
     for repository in sorted(charter["repositories"]):
         if repository not in config["repositories"]:
             errors[repository] = "Repository has no local checkout mapping"
@@ -193,9 +193,13 @@ def _scan(api, config, charter, repositories, *, measure):
         try:
             manager = WorkspaceManager(mapping["checkout"], repositories[repository], root)
             common = manager.verify_checkout()
-            records = list(_registrations(manager))
         except (WorkspaceError, OSError, ValueError):
-            errors[repository] = "Local repository or Git registrations could not be verified (requires Git --no-lazy-fetch)"
+            errors[repository] = "Local repository mapping could not be verified"
+            continue
+        try:
+            records = list(_registrations(manager))
+        except WorkspaceError as exc:
+            errors[repository] = f"Git worktree registrations could not be read: {exc}"
             continue
         direct = [(index, path, fields) for index, path, fields in records if path.parent == root]
         if not direct:
@@ -222,8 +226,11 @@ def _scan(api, config, charter, repositories, *, measure):
             heads, grafts = {}, False
         bases = {ref for history in executions.values() for ref in _branches(history, mapping)}
         base_heads = _base_ancestors(manager, heads, bases) if not grafts else {}
-        contexts[repository] = manager, common, mapping, executions
+        contexts[repository] = manager, common, mapping, executions, records
         registered.update(path for _, path, _ in direct)
+        started = monotonic()
+        size_deadline = started + size_budget
+        inspection_deadline = started + inspection_budget
 
         def inspect(record):
             index, path, fields = record
@@ -304,6 +311,9 @@ def _scan(api, config, charter, repositories, *, measure):
 
         with ThreadPoolExecutor(max_workers=8) as pool:
             rows.extend(pool.map(inspect, direct))
+        elapsed = monotonic() - started
+        inspection_budget -= elapsed
+        size_budget -= elapsed
     try:
         unmapped = sorted(str(path) for path in root.iterdir() if path not in registered)
     except OSError:
@@ -391,8 +401,7 @@ def _check_preserved(manager, common, admin, row, history, mapping, heads):
         check=False, error=WorkspaceError).returncode == 0}
     commits = _reflog_commits(admin, row["head"])
     revs = "\n".join(sorted(commits) + [f"^{tip}" for tip in sorted(tips)]) + "\n"
-    if not tips or workspace_git(manager.checkout, *LOCAL_GIT_FLAGS, "rev-list", "--max-count=1",
-                                 "--stdin", stdin=revs):
+    if not tips or git(manager.checkout, "rev-list", "--max-count=1", "--stdin", stdin=revs):
         raise WorkspaceError("Worktree HEAD or reflog contains commits not verified on current origin")
 
 
@@ -408,11 +417,10 @@ def _safe_status_flags(path):
     return flags
 
 
-def _reclaim_one(api, row, manager, common, mapping, history, heads, *, apply):
+def _reclaim_one(api, row, manager, common, mapping, history, heads, records, *, apply):
     path, branch, reservation = manager.reserved_location(common, row["item"])
     if path != Path(row["path"]) or row["branch"] != f"refs/heads/{branch}":
         raise WorkspaceError("Worktree reservation changed")
-    records = list(_registrations(manager))
     matches = [(index, location, fields) for index, location, fields in records
                if location == path or f"branch {row['branch']}" in fields]
     if (len(matches) != 1 or matches[0][0] == 0 or matches[0][1] != path
@@ -421,6 +429,7 @@ def _reclaim_one(api, row, manager, common, mapping, history, heads, *, apply):
             or reservation not in git(manager.checkout, "for-each-ref", "--format=%(refname)", reservation).splitlines()):
         raise WorkspaceError("Worktree registration, reservation or HEAD changed")
     _root_check(path)
+    _registered_admin(path, common, row["branch"])
     admin, head = manager.worktree_identity(path, branch, common, git_flags=LOCAL_GIT_FLAGS)
     if head != row["head"]:
         raise WorkspaceError("Worktree HEAD changed")
@@ -446,7 +455,7 @@ def _reclaim_one(api, row, manager, common, mapping, history, heads, *, apply):
     _check_current(api, row, history)
     if apply:
         try:
-            git(manager.checkout, *flags, "worktree", "remove", "--", str(path))
+            git(manager.checkout, *flags, "worktree", "remove", "--", str(path), timeout=REGISTRATION_SECONDS)
             if _path_info(path) is not None or _path_info(admin) is not None:
                 raise WorkspaceError("Removal left a path or registration behind")
         except (OSError, WorkspaceError) as exc:
@@ -457,10 +466,10 @@ def _reclaim_one(api, row, manager, common, mapping, history, heads, *, apply):
 def _prune(manager):
     # Git prune has no path filter. Refuse to prune any unrelated registration.
     preview = run_git(manager.checkout, *LOCAL_GIT_FLAGS, "worktree", "prune", "--dry-run",
-                      "--verbose", "--expire=now", error=WorkspaceError)
+                      "--verbose", "--expire=now", error=WorkspaceError, timeout=REGISTRATION_SECONDS)
     if preview.stdout or preview.stderr:
         return "Skipped prune because it would remove other Git registrations"
-    git(manager.checkout, "worktree", "prune", "--expire=never")
+    git(manager.checkout, "worktree", "prune", "--expire=never", timeout=REGISTRATION_SECONDS)
     return "Prune completed"
 
 
@@ -477,48 +486,49 @@ def reclaim(api, config, charter, repositories, *, limit=DEFAULT_RECLAIM_LIMIT, 
             candidates[row["repository"]].append(row)
     attempts = 0
     for repository, rows in candidates.items():
-        manager, common, mapping, executions = contexts[repository]
-        heads, origin_error, removed = None, False, False
-        for row in rows:
-            reason = None
-            if attempts >= limit:
-                reason = "Deferred by batch limit"
-            elif origin_error:
-                reason = "Current origin heads could not be reverified"
-            else:
+        manager, common, mapping, executions, records = contexts[repository]
+        with ExitStack() as batch:
+            try:
+                if attempts >= limit:
+                    raise WorkspaceError("Deferred by batch limit")
+                if apply:
+                    batch.enter_context(_git_lock(common))
+                if manager.verify_checkout() != common:
+                    raise WorkspaceError("Mapped Git directory changed")
+                if apply:
+                    records = list(_registrations(manager))
                 try:
-                    with _git_lock(common) if apply else nullcontext():
-                        if manager.verify_checkout() != common:
-                            raise WorkspaceError("Mapped Git directory changed")
-                        if heads is None:
-                            try:
-                                heads = _remote_heads(manager)
-                            except WorkspaceError:
-                                origin_error = True
-                                raise WorkspaceError("Current origin heads could not be reverified") from None
-                        size = _reclaim_one(api, row, manager, common, mapping, executions[row["item"]],
-                                            heads, apply=apply)
+                    heads = _remote_heads(manager)
                 except WorkspaceError as exc:
-                    reason = str(exc)
+                    raise WorkspaceError("Current origin heads could not be reverified") from exc
+            except (OSError, WorkspaceError) as exc:
+                for row in rows:
+                    row["reclamation_blockers"].append(str(exc))
+                remaining.extend(rows)
+                continue
+            removed = False
+            for row in rows:
+                try:
+                    if attempts >= limit:
+                        raise WorkspaceError("Deferred by batch limit")
+                    size = _reclaim_one(api, row, manager, common, mapping, executions[row["item"]],
+                                        heads, records, apply=apply)
+                except (OSError, WorkspaceError) as exc:
                     attempts += isinstance(exc, _RemovalError)
-                except OSError:
-                    reason = "Worktree storage or metadata could not be verified"
+                    reason = str(exc) if isinstance(exc, WorkspaceError) else (
+                        "Worktree storage or metadata could not be verified")
+                    row["reclamation_blockers"].append(reason)
+                    remaining.append(row)
                 else:
                     attempts += 1
                     selected.append({"repository": repository, "item": row["item"], "path": row["path"],
                                      "head": row["head"], "logical_bytes": size})
                     removed = apply
-            if reason:
-                row["reclamation_blockers"].append(reason)
-                remaining.append(row)
-        if removed:
-            try:
-                with _git_lock(common):
-                    if manager.verify_checkout() != common:
-                        raise WorkspaceError("Mapped Git directory changed")
+            if removed:
+                try:
                     prune[repository] = _prune(manager)
-            except WorkspaceError:
-                prune[repository] = "Git worktree prune failed; inspect Git registrations"
+                except WorkspaceError:
+                    prune[repository] = "Git worktree prune failed; inspect Git registrations"
     blockers = Counter(reason for row in remaining for reason in row["reclamation_blockers"])
     if report["unmapped_entries"]:
         blockers["Unmapped worktree root entries"] = len(report["unmapped_entries"])
