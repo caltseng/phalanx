@@ -1,6 +1,7 @@
-"""One bounded scouting page per existing Captain wake; no scheduler or local journal."""
+"""Advance durable scouting pages within the existing Captain wake."""
 
 import os
+from time import monotonic
 
 from .api_client import APIError
 from .github import GitHubClient, GitHubError, github_repository
@@ -8,10 +9,11 @@ from .issue_snapshot import comment_context
 
 
 SCOUT_GOAL_LIMIT = 16_000
+SCOUT_WAKE_BUDGET_SECONDS = 90
 
 
 def scout(api, captain_id):
-    """Return the scout view after running at most one page."""
+    """Return the scout view after advancing a bounded batch of pages."""
     try:
         return _scout(api, captain_id)
     except APIError:
@@ -26,13 +28,21 @@ def scout(api, captain_id):
 
 
 def _scout(api, captain_id):
+    deadline = monotonic() + SCOUT_WAKE_BUDGET_SECONDS
     current = api("/v1/issue-scout")
     if not current["settings"]["enabled"]:
         return current
-    result = api("/v1/issue-scout/claim", body={"captain_id": captain_id})
-    claim = result["claim"]
-    if claim is None:
-        return result
+    while True:
+        result = api("/v1/issue-scout/claim", body={"captain_id": captain_id})
+        claim = result["claim"]
+        if claim is None:
+            return result
+        result = _scout_page(api, claim, result["settings"])
+        if result["state"] != "running" or monotonic() >= deadline:
+            return result
+
+
+def _scout_page(api, claim, configuration):
     route = f"/v1/issue-scout/passes/{claim['id']}"
     token = os.environ.get("PHALANX_GITHUB_TOKEN")
     failure = None
@@ -45,7 +55,6 @@ def _scout(api, captain_id):
         client = GitHubClient(owner, name, token=token)
         try:
             identity = client.authenticated_user()
-            configuration = result["settings"]
             if (identity["id"] != configuration["author_id"]
                     or identity["login"].casefold() != configuration["author_login"].casefold()):
                 failure = "identity"

@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 import json
 import os
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.request import Request, urlopen
 
 from phalanx.api_client import APIClient, APIError
@@ -20,10 +20,10 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
         self.captain = self.register_captain("captain")
         self.configure()
 
-    def register_captain(self, session):
+    def register_captain(self, session, repositories=("example",)):
         code, result = self.request("/v1/captains", RUNNER, {
             "session_ref": session, "charter_revision": "test",
-            "pickup": {"repositories": {"example": None}}})
+            "pickup": {"repositories": dict.fromkeys(repositories)}})
         self.assertEqual(code, 201, result)
         return result["id"]
 
@@ -243,6 +243,59 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
             self.submit(second, [self.issue(2)])
         self.submit(resumed, [self.issue(2)])
         self.assertEqual(len(self.items()), 2)
+
+    def test_wakes_drain_five_multi_page_repositories_within_cadence(self):
+        repositories = [f"project-{index}" for index in range(5)]
+        for name in repositories:
+            code, result = self.request("/v1/repositories", OWNER, {
+                "id": name, "remote": f"https://github.com/example/{name}.git"})
+            self.assertEqual(code, 200, result)
+        captain = self.register_captain("multi-repo-captain", repositories)
+        cadence = self.configure(repositories=repositories)["settings"]["cadence_minutes"] * 60
+        pages = []
+        elapsed = 0
+
+        def client(owner, name, *, token):
+            def read_page(page):
+                nonlocal elapsed
+                elapsed += 10
+                pages.append((name, page))
+                # The same issue can appear on adjacent pages when GitHub's listing shifts.
+                return [self.issue(min(page, 9))], page < 10
+
+            git = Mock()
+            git.authenticated_user.return_value = {"id": 42, "login": "configured-owner"}
+            git.scout_issues_page.side_effect = read_page
+            git.issue_comments.return_value = []
+            return git
+
+        wake_interval = 5 * 60
+        pass_id = None
+        with (patch.dict(os.environ, PHALANX_GITHUB_TOKEN="not-a-real-secret"),
+              patch("phalanx.issue_scout_client.GitHubClient", side_effect=client),
+              patch("phalanx.issue_scout_client.monotonic", side_effect=lambda: elapsed)):
+            for wake_start in range(0, cadence, wake_interval):
+                elapsed = wake_start
+                result = scout(self.api, captain)
+                latest = result["last_pass"]
+                if pass_id is None:
+                    pass_id = latest["id"]
+                self.assertEqual(latest["id"], pass_id)
+                if latest["state"] == "completed":
+                    break
+                self.assertIsNone(latest["claim_id"])
+                self.assertLess(elapsed, wake_start + wake_interval)
+            else:
+                self.fail(f"Only {len(pages)} of 50 pages visited before the cadence elapsed")
+
+        self.assertGreater(wake_start, 0)
+        self.assertLess(elapsed, cadence)
+        self.assertEqual(pages, [(name, page) for name in repositories for page in range(1, 11)])
+        self.assertEqual(result["counts"], {"imported": 45})
+        items = self.items()
+        self.assertEqual(len(items), 45)
+        self.assertEqual({(item["source_issue"]["repository"], item["source_issue"]["number"]) for item in items},
+                         {(f"example/{name}", number) for name in repositories for number in range(1, 10)})
 
     def test_failure_retains_page_retries_and_redacts_provider_details(self):
         first = self.claim()

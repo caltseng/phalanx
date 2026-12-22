@@ -26,7 +26,7 @@ flowchart LR
     Keeper["Runtime-scheduled keeper"] -->|Native session tools| Captain
     Charter["Operator charter and shift config"] --> Captain
     Captain["Native Captain chat: shift"] -->|Runner or owner bearer: bindings, actions, heartbeat| API
-    Captain -->|One fenced issue-scout page per existing wake; local GitHub credential| GH
+    Captain -->|Time-bounded batch of fenced issue-scout pages; local GitHub credential| GH
     Captain -->|Native launch, confirm, coordinate| Writer
     Writer["Native writer session: work"] -->|Scoped bearer: attempts, progress, results, questions| API
     Writer -->|Work in isolated item worktree| Git["Local Git and GitHub credentials"]

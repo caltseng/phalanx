@@ -68,6 +68,12 @@ github.com repositories. Afterwards, Scribe's **Settings > GitHub issue scout fr
 changes only the cadence. Scheduled Captain wakes run the passes; there is no separate
 scout session or **Run now**.
 
+Each wake advances as many pages as fit in a 90-second budget, finishing its current page
+before yielding. The next wake resumes the durable cursor without waiting for the next
+pass to become due. Wake output marks an unfinished pass `overdue` once it reaches the
+configured cadence since starting, and `last_completed_at` keeps the last successful
+completion time visible while a newer pass runs or retries.
+
 To avoid duplicates, add issue URLs to historical goal/context links before the first
 sighting. Other-author issues appear in Scribe **Needs you** for approval or decline.
 ## Run a Captain on the direct path
