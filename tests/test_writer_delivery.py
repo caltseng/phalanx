@@ -21,8 +21,8 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
             work_cli.run_work(parser.parse_args(arguments))
         return json.loads(output.call_args.args[0])
 
-    def checked_in_delivery(self, *, required):
-        item, execution = self.pr_item("checked_in")
+    def checked_in_delivery(self, *, required, **fields):
+        item, execution = self.pr_item("checked_in", **fields)
         binding, token, _ = self.register(item, execution, **(
             {"independent_review_charter_revision": "e" * 64} if required else {}))
         binding = self.submit(token, binding, candidate=HEAD)
@@ -87,6 +87,23 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
         self.assertTrue(self.ok("/v1/writer", token)["independent_final_head_review"])
         with self.assertRaisesRegex(APIError, "No recorded independent APPROVE"):
             self.work(token, *command)
+
+    def test_pre_merge_checks_source_issue_trailers_on_the_exact_head(self):
+        _, token = self.checked_in_delivery(required=False, source_issue={"repository": "e/r", "number": 42})
+        command = ("pre-merge", "--pr", PR_URL, "--head", HEAD)
+        with patch.object(work_cli, "git_text", return_value="Deliver change\n") as read_message:
+            with self.assertRaisesRegex(ValueError, "Phalanx-Full-Delivery: e/r#42"):
+                self.work(token, *command)
+            read_message.assert_called_once_with(None, "--no-replace-objects", "show", "-s", "--format=%B", "--no-notes",
+                                                 HEAD, "--", error=ValueError)
+            read_message.return_value = ("Deliver change\n\nPhalanx-Full-Delivery: e/r#42\n\n"
+                                         f"Phalanx-Issue-Snapshot: {'a' * 64}\n\nCo-authored-by: Agent <a@example.com>")
+            self.assertTrue(self.work(token, *command)["passed"])
+            with self.assertRaisesRegex(ValueError, "not auto-merge"):
+                self.work(token, *command, "--auto")
+            read_message.side_effect = ValueError("commit not found")
+            with self.assertRaisesRegex(ValueError, "ensure the exact PR head is available locally"):
+                self.work(token, *command)
 
     def test_reconciler_flags_missing_stale_and_late_verdicts_without_losing_merge(self):
         for case in ("missing", "stale", "late", "approved", "same_second"):
