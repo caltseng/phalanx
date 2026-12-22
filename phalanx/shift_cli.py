@@ -15,7 +15,7 @@ from .json_utils import print_json
 from .muster import direct_config
 from .session_links import captain_lookup_route, session_reference
 from .shift_archive import archive_check, archive_result, archive_status, retirement_batch
-from .worktree_inventory import inventory
+from .worktree_inventory import DEFAULT_RECLAIM_LIMIT, MAX_RECLAIM_LIMIT, inventory, reclaim
 
 
 PROMPTS = ("captain", "keeper", "worker", "report-probe", "issue-delivery",
@@ -141,6 +141,15 @@ def configure_shift_parser(shift):
     location.add_argument("--no-worktree", action="store_true")
     actions.add_parser("worktree-inventory", parents=[shared],
                        help="report direct worktree storage and lifecycle evidence without removing anything")
+    reclaim_worktrees = actions.add_parser("worktree-reclaim", parents=[shared],
+                                           help="preview or reclaim verified finished direct worktrees")
+    mode = reclaim_worktrees.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true", help="preview only (default)")
+    mode.add_argument("--apply", action="store_true",
+                      help="remove worktrees; requires exclusive checkout access and no native session restores")
+    reclaim_worktrees.add_argument("--limit", type=int, default=DEFAULT_RECLAIM_LIMIT,
+                                   choices=range(1, MAX_RECLAIM_LIMIT + 1), metavar="N",
+                                   help=f"maximum removals (default {DEFAULT_RECLAIM_LIMIT}, max {MAX_RECLAIM_LIMIT})")
     archived = actions.add_parser("archive-result", parents=[shared],
                                   help="record a runtime archive result, without invoking the runtime")
     archived.add_argument("--session", required=True)
@@ -459,6 +468,8 @@ def run_shift(args):
                 item_id=args.item, worktree=args.worktree, no_worktree=args.no_worktree),
             "archive-result": lambda: archive_result(api, args.session, args.outcome, args.reason, args.by),
             "worktree-inventory": lambda: inventory(api, config, charter, repository_remotes(api)),
+            "worktree-reclaim": lambda: reclaim(api, config, charter, repository_remotes(api),
+                                                limit=args.limit, apply=args.apply),
             "launch": lambda: shift.launch_fill(api, config, charter, args.captain,
                 independent_final_head_review=args.independent_final_head_review, charter_revision=args.charter_revision)
                 if args.fill else shift.launch(api, config, charter, args.captain, args.item, replaces=args.replaces,
