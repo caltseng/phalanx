@@ -10,7 +10,9 @@ GIT_TIMEOUT_SECONDS = 60
 
 
 def run_git(path, *args, check=True, stdin=None, error=RuntimeError,
-            allowed_returncodes=None):
+            allowed_returncodes=None, timeout=None):
+    if timeout is None:
+        timeout = GIT_TIMEOUT_SECONDS
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
     command = ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", *args]
     try:
@@ -26,7 +28,7 @@ def run_git(path, *args, check=True, stdin=None, error=RuntimeError,
                 start_new_session=os.name != "nt",
             )
             try:
-                process.wait(timeout=GIT_TIMEOUT_SECONDS)
+                process.wait(timeout=timeout)
             except BaseException as exc:
                 try:
                     kill_tree(process)
@@ -34,7 +36,7 @@ def run_git(path, *args, check=True, stdin=None, error=RuntimeError,
                     raise error(f"Git {args[0]} cleanup failed in {path} after "
                                 f"{type(exc).__name__}: {cleanup}") from cleanup
                 if isinstance(exc, subprocess.TimeoutExpired):
-                    raise error(f"Git {args[0]} timed out after {GIT_TIMEOUT_SECONDS} seconds in {path}") from exc
+                    raise error(f"Git {args[0]} timed out after {timeout} seconds in {path}") from exc
                 raise
             output.seek(0)
             stderr.seek(0)
@@ -54,5 +56,6 @@ def run_git(path, *args, check=True, stdin=None, error=RuntimeError,
     return result
 
 
-def git_text(path, *args, stdin=None, error=RuntimeError):
-    return run_git(path, *args, stdin=stdin, error=error).stdout.decode("utf-8", errors="surrogateescape")
+def git_text(path, *args, stdin=None, error=RuntimeError, timeout=None):
+    return run_git(path, *args, stdin=stdin, error=error, timeout=timeout).stdout.decode(
+        "utf-8", errors="surrogateescape")
