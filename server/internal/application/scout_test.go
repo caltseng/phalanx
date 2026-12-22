@@ -251,3 +251,66 @@ func TestScoutCadenceOnlyChangesPreserveActivePassAndScheduleSavedCadence(t *tes
 		t.Fatal("scheduler did not use saved cadence", nextDue)
 	}
 }
+
+func TestScoutStatusKeepsLastCompletionAndMarksAnUnfinishedPassOverdue(t *testing.T) {
+	app, db := scoutStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond).Add(time.Minute)
+	app.Clock = func() time.Time { return now }
+	checkStatus := func(wantCompletedAt *string, wantOverdue bool) {
+		t.Helper()
+		raw, err := app.ScoutStatus(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			LastCompletedAt *string `json:"last_completed_at"`
+			Overdue         *bool   `json:"overdue"`
+		}
+		if err := json.Unmarshal(responseJSON(t, raw), &got); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got.LastCompletedAt, wantCompletedAt) || got.Overdue == nil || *got.Overdue != wantOverdue {
+			t.Fatalf("unexpected scout status: %s", responseJSON(t, raw))
+		}
+	}
+	claim := func() *storage.ScoutPass {
+		t.Helper()
+		raw, err := app.ClaimScout(ctx, contract.ScoutClaim{CaptainID: "captain"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := decodeScoutClaim(t, raw)
+		if row == nil {
+			t.Fatal("no scout claim")
+		}
+		return row
+	}
+
+	checkStatus(nil, false)
+	first := claim()
+	if _, err := app.ScoutPage(ctx, first.ID, nativeScoutPage(first)); err != nil {
+		t.Fatal(err)
+	}
+	lastCompletedAt := timestamp(now)
+	now = now.Add(time.Hour)
+	if _, err := db.Exec("UPDATE captains SET heartbeat_at=? WHERE id='captain'", timestamp(now)); err != nil {
+		t.Fatal(err)
+	}
+	second := claim()
+	page := nativeScoutPage(second)
+	page.HasMore = true
+	if _, err := app.ScoutPage(ctx, second.ID, page); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Hour - time.Microsecond)
+	checkStatus(&lastCompletedAt, false)
+	now = now.Add(time.Microsecond)
+	checkStatus(&lastCompletedAt, true)
+
+	if _, err := app.ConfigureScout(ctx, contract.ScoutSettings{ExpectedRevision: "1", Enabled: false,
+		CadenceMinutes: 60, AuthorLogin: "synthetic-author", AuthorID: "9001", Repositories: []string{"fixture"}}); err != nil {
+		t.Fatal(err)
+	}
+	checkStatus(&lastCompletedAt, false)
+}

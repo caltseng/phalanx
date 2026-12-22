@@ -151,6 +151,7 @@ type Tx interface {
 	ReworkCounts(executionID, findings string) (int64, int64, error)
 	ScoutConfiguration() (ScoutConfiguration, error)
 	LatestScoutPass() (*ScoutPass, error)
+	LastCompletedScoutAt() (*string, error)
 	OpenScoutPass() (*ScoutPass, error)
 	ScoutPass(id string) (*ScoutPass, error)
 	ConfigureScout(enabled bool, cadence int64, author string, authorID int64, repositories, changedBy, now string, preservePass bool) error

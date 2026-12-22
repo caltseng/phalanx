@@ -502,7 +502,7 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         routes = []
         scout_view = self.api("/v1/issue-scout")
         scout_view = {**scout_view, "settings": {**scout_view["settings"], "enabled": True},
-                      "state": "configured"}
+                      "state": "running", "overdue": True, "last_completed_at": "2026-03-01T00:00:00Z"}
 
         def api(path, **options):
             routes.append(path)
@@ -529,6 +529,8 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(len(wake["status"]["items"]), 1)
         self.assertEqual(wake["status"]["issue_scout"], scout_view)
         self.assertEqual(wake["issue_scout"]["blocked_reason"], "test reason")
+        self.assertTrue(wake["issue_scout"]["overdue"])
+        self.assertEqual(wake["issue_scout"]["last_completed_at"], scout_view["last_completed_at"])
 
     def test_wake_refreshes_after_scope_or_scout_changes_without_replaying_heartbeat(self):
         listing = "/v1/operator/executions?kind=open&limit=100"

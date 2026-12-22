@@ -32,6 +32,16 @@ func (tx *Tx) LatestScoutPass() (*storage.ScoutPass, error) {
 		"SELECT "+scoutPassColumns+" FROM issue_scout_passes ORDER BY "+tx.ordinal()+" DESC LIMIT 1"))
 }
 
+func (tx *Tx) LastCompletedScoutAt() (*string, error) {
+	var completedAt *string
+	err := tx.conn.QueryRowContext(tx.ctx, "SELECT completed_at FROM issue_scout_passes WHERE state="+
+		tx.text("completed")+" ORDER BY "+tx.ordinal()+" DESC LIMIT 1").Scan(&completedAt)
+	if err == storage.ErrNotFound {
+		return nil, nil
+	}
+	return completedAt, err
+}
+
 func (tx *Tx) OpenScoutPass() (*storage.ScoutPass, error) {
 	return scanScoutPass(tx.conn.QueryRowContext(tx.ctx,
 		"SELECT "+scoutPassColumns+" FROM issue_scout_passes WHERE completed_at IS NULL"))

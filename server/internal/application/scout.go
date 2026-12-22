@@ -35,6 +35,13 @@ func scoutSettings(tx storage.Tx) (storage.ScoutConfiguration, []string, error) 
 	return row, repositories, nil
 }
 
+func scoutCadenceDuration(minutes int64) (time.Duration, error) {
+	if minutes > math.MaxInt64/int64(time.Minute) || minutes < math.MinInt64/int64(time.Minute) {
+		return 0, errors.New("Stored scout cadence exceeds duration range")
+	}
+	return time.Duration(minutes) * time.Minute, nil
+}
+
 func scoutStatus(tx storage.Tx, now time.Time) (map[string]any, error) {
 	settings, repositories, err := scoutSettings(tx)
 	if err != nil {
@@ -44,8 +51,14 @@ func scoutStatus(tx storage.Tx, now time.Time) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	lastCompletedAt, err := tx.LastCompletedScoutAt()
+	if err != nil {
+		return nil, err
+	}
 	state := "disabled"
 	stamp := timestamp(now)
+	overdue := false
+	recovery := "Next Captain wake advances the durable pass when due"
 	if settings.Enabled {
 		if settings.DueAt == nil {
 			return nil, errors.New("Enabled scout configuration has no due time")
@@ -56,6 +69,16 @@ func scoutStatus(tx storage.Tx, now time.Time) (map[string]any, error) {
 		}
 	}
 	if latest != nil && latest.CompletedAt == nil {
+		started, err := time.Parse(time.RFC3339Nano, latest.StartedAt)
+		if err != nil {
+			return nil, fmt.Errorf("Invalid scout start time: %w", err)
+		}
+		cadence, err := scoutCadenceDuration(settings.CadenceMinutes)
+		if err != nil {
+			return nil, err
+		}
+		overdue = !now.Before(started.Add(cadence))
+		recovery = "Next Captain wake resumes the durable cursor"
 		state = "failed"
 		if latest.State == "running" {
 			state = "running"
@@ -74,7 +97,6 @@ func scoutStatus(tx storage.Tx, now time.Time) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	recovery := "Next Captain wake advances the durable pass when due"
 	if latest != nil && latest.FailureKind != nil {
 		switch *latest.FailureKind {
 		case "credential":
@@ -93,7 +115,8 @@ func scoutStatus(tx storage.Tx, now time.Time) (map[string]any, error) {
 		"id": settings.ID, "revision": settings.Revision, "enabled": settings.Enabled,
 		"cadence_minutes": settings.CadenceMinutes, "author_login": settings.AuthorLogin, "author_id": settings.AuthorID,
 		"repositories": repositories, "due_at": settings.DueAt, "changed_by": settings.ChangedBy, "updated_at": settings.UpdatedAt,
-	}, "state": state, "last_pass": latest, "counts": counts, "resume_trigger": recovery}, nil
+	}, "state": state, "last_pass": latest, "last_completed_at": lastCompletedAt, "overdue": overdue,
+		"counts": counts, "resume_trigger": recovery}, nil
 }
 
 func (a *App) ScoutStatus(ctx context.Context) (any, error) {
@@ -550,11 +573,11 @@ func (a *App) ScoutPage(ctx context.Context, passID string, request contract.Sco
 				}
 				due := timestamp(now)
 				if !approved {
-					if configuration.CadenceMinutes > math.MaxInt64/int64(time.Minute) ||
-						configuration.CadenceMinutes < math.MinInt64/int64(time.Minute) {
-						return nil, errors.New("Stored scout cadence exceeds duration range")
+					cadence, err := scoutCadenceDuration(configuration.CadenceMinutes)
+					if err != nil {
+						return nil, err
 					}
-					due = timestamp(now.Add(time.Duration(configuration.CadenceMinutes) * time.Minute))
+					due = timestamp(now.Add(cadence))
 				}
 				if err := tx.ScoutDueAt(due); err != nil {
 					return nil, err
