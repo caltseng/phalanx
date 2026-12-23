@@ -310,28 +310,51 @@ func scoutCaptain(tx storage.Tx, id *string) (storage.Captain, error) {
 	return captainRow(tx, *id)
 }
 
-func checkScoutPass(tx storage.Tx, passID, claimID, now string) (*storage.ScoutPass, error) {
+func scoutEligible(row storage.Captain, explicit []string, repository string, now time.Time) (bool, error) {
+	if row.State != "active" {
+		return false, nil
+	}
+	gone, err := captainGone(row)
+	if err != nil || !now.Before(gone) {
+		return false, err
+	}
+	mapped, err := scoutMapped(row, explicit)
+	return mapped[repository], err
+}
+
+func checkScoutPass(tx storage.Tx, passID, claimID string, explicit []string, now time.Time) (*storage.ScoutPass, []string, error) {
 	row, err := tx.ScoutPass(passID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if row == nil || present(row.CompletedAt) || !sameText(row.ClaimID, &claimID) {
-		return nil, &Conflict{"Scout claim ended or expired; resume through the next Captain wake"}
+		return nil, nil, &Conflict{"Scout claim ended or expired; resume through the next Captain wake"}
 	}
 	if row.LeaseUntil == nil {
-		return nil, errors.New("Scout claim has no lease")
+		return nil, nil, errors.New("Scout claim has no lease")
 	}
-	if *row.LeaseUntil <= now {
-		return nil, &Conflict{"Scout claim ended or expired; resume through the next Captain wake"}
+	if *row.LeaseUntil <= timestamp(now) {
+		return nil, nil, &Conflict{"Scout claim ended or expired; resume through the next Captain wake"}
 	}
 	captain, err := scoutCaptain(tx, row.CaptainID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if captain.State != "active" {
-		return nil, &Conflict{"The claiming Captain is ending; its successor resumes the durable cursor"}
+	repositories, err := scoutScope(tx, explicit, row.StartedAt)
+	if err != nil {
+		return nil, nil, err
 	}
-	return row, nil
+	if row.RepositoryIndex < 0 || row.RepositoryIndex >= int64(len(repositories)) {
+		return nil, nil, errors.New("Scout cursor is outside configured repositories")
+	}
+	eligible, err := scoutEligible(captain, explicit, repositories[row.RepositoryIndex], now)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !eligible {
+		return nil, nil, &Conflict{"The claiming Captain is no longer eligible; a live Captain with a verified checkout mapping resumes the durable cursor"}
+	}
+	return row, repositories, nil
 }
 
 func scoutCounts(row *storage.ScoutPass) (map[string]int64, error) {
@@ -470,7 +493,11 @@ func (a *App) ClaimScout(ctx context.Context, request contract.ScoutClaim) (any,
 					if err != nil {
 						return err
 					}
-					if owner.State == "active" {
+					eligible, err := scoutEligible(owner, explicit, repositories[index], now)
+					if err != nil {
+						return err
+					}
+					if eligible {
 						return nil
 					}
 				}
@@ -706,41 +733,16 @@ func (a *App) ScoutPage(ctx context.Context, passID string, request contract.Sco
 		var err error
 		result, err = replay(tx, "issue-scout:"+passID, &key, request, func() (any, error) {
 			now := a.Clock().UTC()
-			row, err := checkScoutPass(tx, passID, request.ClaimID, timestamp(now))
-			if err != nil {
-				return nil, err
-			}
 			configuration, explicit, err := scoutSettings(tx)
 			if err != nil {
 				return nil, err
 			}
-			repositories, err := scoutScope(tx, explicit, row.StartedAt)
+			row, repositories, err := checkScoutPass(tx, passID, request.ClaimID, explicit, now)
 			if err != nil {
 				return nil, err
-			}
-			if row.RepositoryIndex < 0 || row.RepositoryIndex >= int64(len(repositories)) {
-				return nil, errors.New("Scout cursor is outside configured repositories")
 			}
 			if repositories[row.RepositoryIndex] != request.RepositoryID || strconv.FormatInt(row.Page, 10) != string(request.Page) {
 				return nil, &Conflict{"Scout cursor changed; reload the durable pass"}
-			}
-			captain, err := scoutCaptain(tx, row.CaptainID)
-			if err != nil {
-				return nil, err
-			}
-			gone, err := captainGone(captain)
-			if err != nil {
-				return nil, err
-			}
-			if !now.Before(gone) {
-				return nil, &Conflict{"Scout requires a live active Captain; refresh the Captain heartbeat"}
-			}
-			mapped, err := scoutMapped(captain, explicit)
-			if err != nil {
-				return nil, err
-			}
-			if !mapped[request.RepositoryID] {
-				return nil, &Conflict{"Scout checkout mapping is no longer verified; refresh Captain pickup coverage"}
 			}
 			if configuration.AuthorID == nil || string(request.VerifiedID) != strconv.FormatInt(*configuration.AuthorID, 10) ||
 				configuration.AuthorLogin == nil || !strings.EqualFold(request.VerifiedLogin, *configuration.AuthorLogin) {
@@ -794,7 +796,11 @@ func (a *App) ScoutFailure(ctx context.Context, passID string, request contract.
 		var err error
 		result, err = replay(tx, "issue-scout-failure:"+passID, &request.ClaimID, request, func() (any, error) {
 			now := a.Clock().UTC()
-			if _, err := checkScoutPass(tx, passID, request.ClaimID, timestamp(now)); err != nil {
+			_, explicit, err := scoutSettings(tx)
+			if err != nil {
+				return nil, err
+			}
+			if _, _, err := checkScoutPass(tx, passID, request.ClaimID, explicit, now); err != nil {
 				return nil, err
 			}
 			delay, err := request.RetryAfterSeconds.Int64()

@@ -586,7 +586,7 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
         self.block_example_mapping()
         with self.assertRaises(APIError) as failure:
             self.submit(first, [self.issue()])
-        self.assertIn("mapping is no longer verified", str(failure.exception))
+        self.assertIn("no longer eligible", str(failure.exception))
         self.assertEqual(self.items(), [])
         second = self.claim(other)
         self.assertEqual((second["id"], second["repository_id"], second["page"]), (first["id"], "second", 1))
@@ -596,6 +596,26 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual(status["coverage"]["uncovered"], ["example"])
         self.assertEqual(json.loads(status["last_pass"]["counts_json"]), {"uncovered": 1, "imported": 1})
         self.assertEqual(len(self.items()), 1)
+
+    def test_scout_reassigns_claim_when_another_captain_still_covers_the_repository(self):
+        other = self.register_captain("other")
+        first = self.claim()
+        self.submit(first, [self.issue()], has_more=True)
+        outstanding = self.claim()
+        self.block_example_mapping()
+        with self.assertRaises(APIError) as failure:
+            self.api(f"/v1/issue-scout/passes/{first['id']}/failure", body={
+                "claim_id": outstanding["claim_id"], "kind": "github", "retry_after_seconds": 604800})
+        self.assertIn("no longer eligible", str(failure.exception))
+        successor = self.claim(other)
+        self.assertEqual((successor["id"], successor["repository_id"], successor["page"]),
+                         (first["id"], "example", 2))
+        self.assertNotEqual(successor["claim_id"], outstanding["claim_id"])
+        with self.assertRaises(APIError):
+            self.submit(outstanding, [self.issue(2)])
+        done = self.submit(successor, [self.issue(), self.issue(2)])
+        self.assertEqual(done["last_pass"]["state"], "completed")
+        self.assertEqual(len(self.items()), 2)
 
     def test_scout_does_not_carry_uncovered_repository_backoff_into_next_repository(self):
         self.register("second")
