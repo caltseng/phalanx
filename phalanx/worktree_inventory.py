@@ -500,6 +500,10 @@ def _admin_digests(admin):
     return digests
 
 
+def _ancestors(names):
+    return {name.rsplit("/", depth)[0] for name in names for depth in range(1, name.count("/") + 1)}
+
+
 def _verify_fenced(api, tree, row, manager, common, mapping, history, admin, quarantine):
     """Independently verify the held checkout; nothing else can open or change its entries."""
     files = {entry.name: entry for entry in tree.entries if not entry.directory}
@@ -522,6 +526,8 @@ def _verify_fenced(api, tree, row, manager, common, mapping, history, admin, qua
             raise WorkspaceError("Git index has submodules, unresolved entries or flags that can hide local changes")
         expected[match[2]] = match[1]
     if set(files) != set(expected):
+        raise WorkspaceError("Fenced worktree has files outside the Git index or is missing indexed files")
+    if {entry.name for entry in tree.entries if entry.directory and entry.name} != _ancestors(expected):
         raise WorkspaceError("Fenced worktree has files outside the Git index or is missing indexed files")
     tree.verify_plain()
     for name, entry in files.items():

@@ -424,11 +424,18 @@ class WorktreeInventoryTests(unittest.TestCase):
             (root / "ignored").mkdir()
             (root / "ignored" / "late.txt").write_bytes(b"written during reclamation\n")
 
-        with self.fence_hook(late):
-            result = self.reclaim(self.api(self.execution("item")), apply=True)
-        self.assert_preserved_in_place(
-            result, "Fenced worktree has files outside the Git index or is missing indexed files")
-        self.assertEqual((self.workspace.path / "ignored" / "late.txt").read_bytes(), b"written during reclamation\n")
+        def empty(root, stack):
+            (root / "empty").mkdir()
+
+        for hook, kept in ((late, Path("ignored", "late.txt")), (empty, Path("empty"))):
+            with self.subTest(kept=kept), self.fence_hook(hook):
+                result = self.reclaim(self.api(self.execution("item")), apply=True)
+                self.assert_preserved_in_place(
+                    result, "Fenced worktree has files outside the Git index or is missing indexed files")
+                self.assertTrue((self.workspace.path / kept).exists())
+                if kept.suffix:
+                    (self.workspace.path / kept).unlink()
+                (self.workspace.path / kept.parts[0]).rmdir()
 
     @fenced
     def test_entries_created_after_the_hold_are_preserved(self):
