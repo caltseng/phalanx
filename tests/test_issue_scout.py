@@ -571,22 +571,50 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual(json.loads(done["last_pass"]["counts_json"]), {"imported": 2, "uncovered": 2})
         self.assertEqual(len(self.items()), 2)
 
-    def test_scout_page_rejects_mapping_that_became_blocked(self):
-        first = self.claim()
+    def block_example_mapping(self):
         code, result = self.request(f"/v1/captains/{self.captain}", RUNNER, {
             "charter_revision": "test", "wake_count": 1, "state": "active",
             "pickup": {"repositories": {"example": "checkout missing"}},
         }, method="PUT")
         self.assertEqual(code, 200, result)
+
+    def test_scout_fences_outstanding_claim_when_mapping_is_lost(self):
+        self.register("second")
+        other = self.register_captain("other", ("second",))
+        self.configure(repositories=["example", "second"])
+        first = self.claim()
+        self.block_example_mapping()
         with self.assertRaises(APIError) as failure:
             self.submit(first, [self.issue()])
         self.assertIn("mapping is no longer verified", str(failure.exception))
         self.assertEqual(self.items(), [])
-        self.due()
-        status = self.api("/v1/issue-scout/claim", body={"captain_id": self.captain})
-        self.assertIsNone(status["claim"])
+        second = self.claim(other)
+        self.assertEqual((second["id"], second["repository_id"], second["page"]), (first["id"], "second", 1))
+        with self.assertRaises(APIError):
+            self.submit(first, [self.issue()])
+        status = self.submit(second, [self.issue()])
         self.assertEqual(status["coverage"]["uncovered"], ["example"])
-        self.assertEqual(json.loads(status["last_pass"]["counts_json"]), {"uncovered": 1})
+        self.assertEqual(json.loads(status["last_pass"]["counts_json"]), {"uncovered": 1, "imported": 1})
+        self.assertEqual(len(self.items()), 1)
+
+    def test_scout_does_not_carry_uncovered_repository_backoff_into_next_repository(self):
+        self.register("second")
+        other = self.register_captain("other", ("second",))
+        self.configure(repositories=["example", "second"])
+        first = self.claim()
+        failed = self.api(f"/v1/issue-scout/passes/{first['id']}/failure", body={
+            "claim_id": first["claim_id"], "kind": "github", "retry_after_seconds": 604800})
+        self.assertIsNotNone(failed["last_pass"]["retry_at"])
+        self.assertIsNone(self.claim())
+        self.block_example_mapping()
+        yielded = self.api("/v1/issue-scout/claim", body={"captain_id": self.captain})
+        self.assertIsNone(yielded["claim"])
+        self.assertIsNone(yielded["last_pass"]["retry_at"])
+        second = self.claim(other)
+        self.assertEqual((second["id"], second["repository_id"], second["page"]), (first["id"], "second", 1))
+        done = self.submit(second, [])
+        self.assertEqual(done["last_pass"]["state"], "completed")
+        self.assertEqual(json.loads(done["last_pass"]["counts_json"]), {"uncovered": 1})
 
 
 if __name__ == "__main__":

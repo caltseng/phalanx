@@ -430,20 +430,6 @@ func (a *App) ClaimScout(ctx context.Context, request contract.ScoutClaim) (any,
 			return err
 		}
 		stamp := timestamp(now)
-		if row != nil && present(row.ClaimID) {
-			if row.LeaseUntil == nil {
-				return errors.New("Scout claim has no lease")
-			}
-			if *row.LeaseUntil > stamp {
-				owner, err := scoutCaptain(tx, row.CaptainID)
-				if err != nil {
-					return err
-				}
-				if owner.State == "active" {
-					return nil
-				}
-			}
-		}
 		if row == nil {
 			if configuration.DueAt == nil {
 				return errors.New("Enabled scout configuration has no due time")
@@ -461,8 +447,6 @@ func (a *App) ClaimScout(ctx context.Context, request contract.ScoutClaim) (any,
 			if row, err = tx.ScoutPass(passID); err != nil {
 				return err
 			}
-		} else if present(row.RetryAt) && *row.RetryAt > stamp {
-			return nil
 		}
 		repositories, err := scoutScope(tx, explicit, row.StartedAt)
 		if err != nil {
@@ -472,12 +456,31 @@ func (a *App) ClaimScout(ctx context.Context, request contract.ScoutClaim) (any,
 			return errors.New("Scout cursor is outside configured repositories")
 		}
 		index, page := row.RepositoryIndex, row.Page
+		coverage, err := scoutCoverage(tx, now, explicit)
+		if err != nil {
+			return err
+		}
+		if index < int64(len(repositories)) && coverage[repositories[index]] {
+			if present(row.ClaimID) {
+				if row.LeaseUntil == nil {
+					return errors.New("Scout claim has no lease")
+				}
+				if *row.LeaseUntil > stamp {
+					owner, err := scoutCaptain(tx, row.CaptainID)
+					if err != nil {
+						return err
+					}
+					if owner.State == "active" {
+						return nil
+					}
+				}
+			}
+			if present(row.RetryAt) && *row.RetryAt > stamp {
+				return nil
+			}
+		}
 		if index == int64(len(repositories)) || !own[repositories[index]] {
 			counts, err := scoutCounts(row)
-			if err != nil {
-				return err
-			}
-			coverage, err := scoutCoverage(tx, now, explicit)
 			if err != nil {
 				return err
 			}
@@ -501,7 +504,7 @@ func (a *App) ClaimScout(ctx context.Context, request contract.ScoutClaim) (any,
 				return nil
 			}
 		}
-		if present(row.ClaimID) && *row.LeaseUntil <= stamp {
+		if index == row.RepositoryIndex && present(row.ClaimID) && *row.LeaseUntil <= stamp {
 			if err := tx.ExpiredScoutPage(row.ID); err != nil {
 				return err
 			}
@@ -724,6 +727,13 @@ func (a *App) ScoutPage(ctx context.Context, passID string, request contract.Sco
 			captain, err := scoutCaptain(tx, row.CaptainID)
 			if err != nil {
 				return nil, err
+			}
+			gone, err := captainGone(captain)
+			if err != nil {
+				return nil, err
+			}
+			if !now.Before(gone) {
+				return nil, &Conflict{"Scout requires a live active Captain; refresh the Captain heartbeat"}
 			}
 			mapped, err := scoutMapped(captain, explicit)
 			if err != nil {
