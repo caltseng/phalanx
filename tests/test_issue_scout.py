@@ -20,10 +20,10 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
         self.captain = self.register_captain("captain")
         self.configure()
 
-    def register_captain(self, session, repositories=("example",)):
+    def register_captain(self, session, repositories=("example",), **pickup):
         code, result = self.request("/v1/captains", RUNNER, {
             "session_ref": session, "charter_revision": "test",
-            "pickup": {"repositories": dict.fromkeys(repositories)}})
+            "pickup": {"repositories": dict.fromkeys(repositories), **pickup}})
         self.assertEqual(code, 201, result)
         return result["id"]
 
@@ -531,9 +531,7 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual(explicit["coverage"], {"uncovered": []})
         self.submit(self.claim(), [self.issue()])
         self.assertEqual(self.get("/v1/issue-scout", RUNNER)[1]["last_pass"]["state"], "completed")
-        self.assertEqual(self.configure(repositories=["example", "second"])["scope"]["mode"], "explicit")
-        self.assertEqual(self.api("/v1/issue-scout/claim", body={"captain_id": self.captain})["blocked_reason"],
-                         "Scout requires a live active Captain covering all configured repositories")
+        self.assertEqual(self.configure(repositories=["example", "second"])["coverage"]["uncovered"], ["second"])
         moved = self.configure(repositories=None)
         self.assertEqual(moved["scope"], {"mode": "registry", "repositories": ["example", "second"]})
         self.assertEqual(moved["coverage"]["uncovered"], ["second"])
@@ -542,6 +540,53 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
             "expected_revision": moved["settings"]["revision"], "author_login": "configured-owner",
             "author_id": 42, "repositories": []}, method="PUT")
         self.assertEqual(code, 422)
+
+    def test_explicit_scope_skips_uncovered_and_yields_to_mapped_captain_outside_charter(self):
+        for repository in ("absent", "mapping-blocked", "new", "not-selected"):
+            self.register(repository)
+        other = self.register_captain("other", (), charter_repositories=["absent"])
+        code, result = self.request(f"/v1/captains/{other}", RUNNER, {
+            "charter_revision": "test", "wake_count": 1, "state": "active",
+            "pickup": {"repositories": {"mapping-blocked": "checkout missing", "new": None, "not-selected": None},
+                       "charter_repositories": ["absent"]},
+        }, method="PUT")
+        self.assertEqual(code, 200, result)
+        registry = self.configure(repositories=None)
+        self.assertEqual(registry["coverage"]["uncovered"], ["absent", "mapping-blocked", "new", "not-selected"])
+        explicit = self.configure(repositories=["absent", "example", "mapping-blocked", "new"])
+        self.assertEqual(explicit["coverage"]["uncovered"], ["absent", "mapping-blocked"])
+        self.assertIn("heartbeat", explicit["coverage"]["resume_trigger"])
+        first = self.claim()
+        self.assertEqual((first["repository_id"], first["repository_index"], first["page"]), ("example", 1, 1))
+        self.submit(first, [self.issue()])
+        blocked = self.api("/v1/issue-scout/claim", body={"captain_id": self.captain})
+        self.assertIsNone(blocked["claim"])
+        self.assertEqual(blocked["blocked_reason"], "Repository new is scouted by a live Captain covering it")
+        new = self.claim(other)
+        self.assertEqual((new["id"], new["repository_id"], new["repository_index"], new["page"]),
+                         (first["id"], "new", 3, 1))
+        done = self.submit(new, [self.issue()])
+        self.assertEqual(self.submit(new, [self.issue()]), done)
+        self.assertEqual(done["last_pass"]["state"], "completed")
+        self.assertEqual(json.loads(done["last_pass"]["counts_json"]), {"imported": 2, "uncovered": 2})
+        self.assertEqual(len(self.items()), 2)
+
+    def test_scout_page_rejects_mapping_that_became_blocked(self):
+        first = self.claim()
+        code, result = self.request(f"/v1/captains/{self.captain}", RUNNER, {
+            "charter_revision": "test", "wake_count": 1, "state": "active",
+            "pickup": {"repositories": {"example": "checkout missing"}},
+        }, method="PUT")
+        self.assertEqual(code, 200, result)
+        with self.assertRaises(APIError) as failure:
+            self.submit(first, [self.issue()])
+        self.assertIn("mapping is no longer verified", str(failure.exception))
+        self.assertEqual(self.items(), [])
+        self.due()
+        status = self.api("/v1/issue-scout/claim", body={"captain_id": self.captain})
+        self.assertIsNone(status["claim"])
+        self.assertEqual(status["coverage"]["uncovered"], ["example"])
+        self.assertEqual(json.loads(status["last_pass"]["counts_json"]), {"uncovered": 1})
 
 
 if __name__ == "__main__":
