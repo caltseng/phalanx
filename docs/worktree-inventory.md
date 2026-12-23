@@ -1,4 +1,47 @@
-# Direct worktree inventory and retention
+# Direct cleanup and maintenance
+
+Archive eligible native sessions promptly through the [creator cleanup procedure](../phalanx/prompts/cleanup.md).
+Archival and Git storage reclamation are separate. No native session archive is a license to
+remove its checkout, and no reclaimed checkout is proof a session was archived.
+
+## Daily maintenance and handoff
+
+`phx shift wake` reports whether maintenance is due. After reconciliation, the Captain runs
+`phx shift maintenance` in the background on the existing scheduled wake. At rotation, the successor can run the
+same overdue batch after registration and capacity fill; handoff never waits on or creates a
+second cleanup schedule. The batch takes a non-waiting OS lock and claims one pass per rolling
+24 hours per resolved local worktree root. Separate Captains using that root share the receipt
+and lock even after process restart. A missed day does not cause a backlog of batches.
+
+The default batch previews up to five candidates, rotating through the inventory across
+days even when candidates fail detailed verification. It also samples current process CPU,
+working set, and available memory when supported. Both Windows and POSIX samples compare CPU time
+across snapshots for the same PID and process start identity. Counter
+failure is reported as unavailable. Rankings don't prove ownership, disposal or idleness.
+Phalanx never kills processes; only an exact native preview close, when supported with
+fresh ownership and no live consumer, is eligible. Unavailable native controls mean skip
+and record the reason, not a process-control fallback.
+The preview shares a 90-second cooperative budget across inventory, API and Git calls.
+In-flight I/O and owned Git command cleanup can extend the return time. A runtime without
+nonblocking command support leaves the batch for the operator rather than holding the wake.
+
+The receipt, `.<worktree-root-name>.phalanx-maintenance.json` next to the worktree root,
+contains the latest claim, counter sample, exact targets, outcomes and skips. Use an
+operator-controlled directory and do not share receipt contents with other users. An expired
+or interrupted preview can run again at the next due interval. An interrupted or uncertain
+apply holds further removals, but does not stop future previews or delivery. Inspect every
+listed target's path and registration with fresh native and Git evidence, then run
+`phx shift maintenance-reconcile --started-at TIMESTAMP --evidence "verified outcomes"`.
+This records verification under the same lock without deleting anything or resetting the clock.
+
+Session handoff follows the durable Captain parent chain, writer bindings and archive receipts
+via `phx shift cleanup-handoff`. It doesn't transfer runtime permissions. The retiring creator
+uses its own cleanup-only wake for actionable work; the successor follows unresolved bindings
+without impersonating the creator. If neither the creator nor a verified native controller can
+act, keep the exact session blocked pending a supported native archive delegation or creator
+transfer. See [runtime capabilities](runtime-capabilities.md).
+
+## Inventory
 
 Run `phx shift worktree-inventory` with the Captain's usual configuration and runner
 authentication. It lists Git registrations directly under the configured root for mapped
@@ -22,32 +65,29 @@ own deadlines.
 
 ## Reclaim finished worktrees
 
-Preview with `phx shift worktree-reclaim --dry-run --limit 20`. Use `--apply` instead
-to remove the verified batch. Dry run is the default; the limit defaults to 20 and
-cannot exceed 50. Only apply during exclusive maintenance: make sure native sessions
-cannot resume against these paths and that no external process is editing or moving
-these checkouts. Do not apply over filesystem aliases/mounts or where data is kept
-outside regular entries (such as NTFS alternate streams). An archive receipt by itself
-does not guarantee exclusive access.
+Preview at any time with `phx shift worktree-reclaim --dry-run --limit 20`. The manual limit
+defaults to 20 and cannot exceed 50. Both CLI commands reject `--apply`: no supported runtime
+fence can exclude native restores and external clients for each exact checkout through
+removal, and Git cleanliness does not verify preservation of filesystem metadata such as
+NTFS alternate streams. An archive receipt, free-text attestation or local Phalanx lock does
+not meet those prerequisites.
 
-Apply refreshes Git registrations once per repository under the local workspace lock.
-The command rechecks the target's checkout identity, reservation, current execution and
+Candidate inspection rechecks the target's checkout identity, reservation, current execution and
 ended writer, local index and worktree, and commits in HEAD and the worktree's HEAD
 history. Each candidate uses fresh origin heads for its published or target branch;
 if origin cannot be read, the remaining candidates in that repository are left alone
 for this batch. The command does not fetch, interpret squash-merged trees as ancestry,
 or use stale tracking refs. Unknown metadata (including local report drafts), in-progress Git
-operations, unpreserved commits, tracked changes, non-ignored untracked files and
-nested Git repositories (including ignored bare repositories) block removal. Other
-ignored output such as `node_modules`, build products and test artifacts is disposable.
+operations, unpreserved commits, tracked changes, all untracked files (including ignored
+files), and nested Git repositories block removal. A failed or cancelled execution is not
+a completed execution and is left alone. Ignore rules aren't proof that data is disposable.
 Status checks disable external filters; filtered content that appears modified without
 its driver is retained.
 
-Removal uses `git worktree remove` without force to remove the selected checkout and
+The internal removal routine uses `git worktree remove` without force to remove the selected checkout and
 its registration, leaving branch and reservation refs intact. A post-removal
 `git worktree prune --dry-run` reports other stale registrations without modifying
 them. Git has no per-worktree prune flag, and a quiet preview cannot make a later
 global prune safe. Output separates planned and reclaimed counts and logical bytes
-and groups remaining blockers, including candidates deferred by the limit. If Git
-reports an incomplete removal, inspect both the worktree and its registration before
-retrying; do not force-remove or globally prune to clear the error.
+and groups remaining blockers, including candidates deferred by the limit. If Git reports
+an incomplete removal, reconcile it as above; do not force-remove or globally prune.

@@ -16,6 +16,22 @@ from fixtures import OWNER, SharedServerFixture, git, write_transaction
 from shift_fixtures import ShiftRepositoryFixture
 
 
+class CleanupHandoffTest(unittest.TestCase):
+    def test_following_lineage_anchor_does_not_skip_a_predecessor(self):
+        def api(route):
+            number = int(route.rsplit("/", 1)[-1])
+            return {"id": str(number), "parent_id": str(number + 1) if number < 12 else None,
+                    "cleanup_pending": 1, "state": "ended", "session_ref": f"chat-{number}",
+                    "ended_writers": []}
+
+        first = shift_archive.cleanup_handoff(api, "0")
+        second = shift_archive.cleanup_handoff(api, first["next_lineage_anchor"])
+        self.assertEqual([row["captain_id"] for row in first["predecessor_cleanup"] +
+                          second["predecessor_cleanup"]], [str(i) for i in range(1, 13)])
+        self.assertEqual(second["predecessor_cleanup"][0]["state"], "native_authority_required")
+        self.assertIsNone(second["next_lineage_anchor"])
+
+
 class ArchiveRegistrationTest(unittest.TestCase):
     def test_archive_refreshes_new_registrations_and_reports_missing_ones(self):
         registered = [{"id": "repo", "remote": "https://example.test/repo"}]

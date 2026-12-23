@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 
 from .local_checks import kill_tree
+from .preview_budget import remaining
 
 GIT_TIMEOUT_SECONDS = 60
 
@@ -13,6 +14,7 @@ def run_git(path, *args, check=True, stdin=None, error=RuntimeError,
             allowed_returncodes=None, timeout=None):
     if timeout is None:
         timeout = GIT_TIMEOUT_SECONDS
+    timeout = remaining(timeout)
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
     command = ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", *args]
     try:
@@ -28,6 +30,7 @@ def run_git(path, *args, check=True, stdin=None, error=RuntimeError,
                 start_new_session=os.name != "nt",
             )
             try:
+                timeout = remaining(timeout)
                 process.wait(timeout=timeout)
             except BaseException as exc:
                 try:
@@ -36,6 +39,7 @@ def run_git(path, *args, check=True, stdin=None, error=RuntimeError,
                     raise error(f"Git {args[0]} cleanup failed in {path} after "
                                 f"{type(exc).__name__}: {cleanup}") from cleanup
                 if isinstance(exc, subprocess.TimeoutExpired):
+                    remaining(timeout)
                     raise error(f"Git {args[0]} timed out after {timeout} seconds in {path}") from exc
                 raise
             output.seek(0)

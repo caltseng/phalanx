@@ -12,9 +12,12 @@ from .api_client import repository_remotes
 from .charter import ShiftError, delegated_intake, load_charter, load_config
 from .client_check import client_check, client_mismatch
 from .json_utils import print_json
+from .maintenance import (
+    APPLY_BLOCKER, DAILY_LIMIT, maintenance, maintenance_status, reconcile_maintenance,
+)
 from .muster import direct_config
 from .session_links import captain_lookup_route, session_reference
-from .shift_archive import archive_check, archive_result, archive_status, retirement_batch
+from .shift_archive import archive_check, archive_result, archive_status, cleanup_handoff, retirement_batch
 from .worktree_inventory import DEFAULT_RECLAIM_LIMIT, MAX_RECLAIM_LIMIT, inventory, reclaim
 
 
@@ -38,6 +41,12 @@ def _hold_command(api, args):
     return api(f"/v1/items/{_q(args.item)}/executions/{_q(args.execution)}/hold",
                body={"captain_id": args.captain, "expected_version": args.version, "wait": wait},
                key=f"{args.execution}-hold-{args.version}")
+
+
+def _maintenance_options(parser):
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true", help="preview only (default)")
+    mode.add_argument("--apply", action="store_true", help="unavailable without runtime exclusion and preservation support")
 
 
 def configure_shift_parser(shift):
@@ -131,6 +140,9 @@ def configure_shift_parser(shift):
     batch.add_argument("--captain", required=True)
     batch.add_argument("--by", required=True, help="the retiring Captain's native session ID")
     batch.add_argument("--inventory", required=True, type=Path, help="verified native writer inventory JSON")
+    inherited = actions.add_parser("cleanup-handoff", parents=[shared],
+                                   help="read predecessor cleanup and native-authority blockers without transferring control")
+    inherited.add_argument("--captain", required=True)
     check = actions.add_parser("archive-check", parents=[shared],
                                help="check local work before using runtime session tools to archive")
     check.add_argument("--session", required=True)
@@ -143,13 +155,17 @@ def configure_shift_parser(shift):
                        help="report direct worktree storage and lifecycle evidence without removing anything")
     reclaim_worktrees = actions.add_parser("worktree-reclaim", parents=[shared],
                                            help="preview or reclaim verified finished direct worktrees")
-    mode = reclaim_worktrees.add_mutually_exclusive_group()
-    mode.add_argument("--dry-run", action="store_true", help="preview only (default)")
-    mode.add_argument("--apply", action="store_true",
-                      help="remove worktrees; requires exclusive checkout access and no native session restores")
+    _maintenance_options(reclaim_worktrees)
     reclaim_worktrees.add_argument("--limit", type=int, default=DEFAULT_RECLAIM_LIMIT,
                                    choices=range(1, MAX_RECLAIM_LIMIT + 1), metavar="N",
                                    help=f"maximum removals (default {DEFAULT_RECLAIM_LIMIT}, max {MAX_RECLAIM_LIMIT})")
+    daily = actions.add_parser("maintenance", parents=[shared],
+                               help="run one due local worktree and resource maintenance batch")
+    _maintenance_options(daily)
+    reconcile = actions.add_parser("maintenance-reconcile", parents=[shared],
+                                   help="record operator verification of an interrupted apply; never remove paths")
+    reconcile.add_argument("--started-at", required=True, help="exact timestamp of the interrupted batch")
+    reconcile.add_argument("--evidence", required=True, help="sanitized verification of every exact target and registration")
     archived = actions.add_parser("archive-result", parents=[shared],
                                   help="record a runtime archive result, without invoking the runtime")
     archived.add_argument("--session", required=True)
@@ -394,6 +410,8 @@ def _codex_rename_command(config, args):
 
 
 def run_shift(args):
+    if args.shift_command in {"maintenance", "worktree-reclaim"} and args.apply:
+        raise ShiftError(APPLY_BLOCKER)
     if args.shift_command == "launch" and args.fill and args.replaces:
         raise ShiftError("--fill cannot replace writers; recover each existing writer explicitly")
     if args.shift_command == "prompt":
@@ -437,7 +455,7 @@ def run_shift(args):
         # Explicit heartbeat workflows retain their existing timing and wake semantics.
         if args.shift_command == "status":
             captain_id = args.as_captain
-        elif args.shift_command in {"heartbeat", "wake", "handoff", "retirement-batch"}:
+        elif args.shift_command in {"heartbeat", "wake", "handoff", "retirement-batch", "cleanup-handoff"}:
             captain_id = None
         else:
             captain_id = getattr(args, "captain", None)
@@ -445,7 +463,8 @@ def run_shift(args):
                            if args.shift_command in {"archive-status", "archive-check", "archive-result"} else None)
         api = APIClient(config["base_url"], token, captain_id=captain_id, captain_session=captain_session).call
         handlers = {
-            "wake": lambda: shift.wake(api, charter, args.captain, config=config),
+            "wake": lambda: {**shift.wake(api, charter, args.captain, config=config),
+                             "maintenance": maintenance_status(config)},
             "ack-reinforcement": lambda: api(f"/v1/captains/{_q(args.captain)}/reinforcement",
                                             method="PUT", body={"interval": args.interval}),
             "start": lambda: shift.start(api, charter, args.session_ref, args.parent,
@@ -457,8 +476,9 @@ def run_shift(args):
             "action": lambda: api(f"/v1/items/{_q(args.item)}/captain-actions", body={
                 "captain_id": args.captain, "action": args.action, "reason": args.reason}),
             "hold": lambda: _hold_command(api, args),
-            "handoff": lambda: shift.handoff(api, charter, args.captain, args.note,
-                _shift_command(config, args.config, home)),
+            "handoff": lambda: {**shift.handoff(api, charter, args.captain, args.note,
+                _shift_command(config, args.config, home)), "maintenance": maintenance_status(config)},
+            "cleanup-handoff": lambda: cleanup_handoff(api, args.captain),
             "retire-reconciler": lambda: api(f"/v1/reconcilers/{_q(args.runner_id)}", method="DELETE"),
             "archive-status": lambda: archive_status(api, args.session),
             "retirement-batch": lambda: retirement_batch(
@@ -468,8 +488,10 @@ def run_shift(args):
                 item_id=args.item, worktree=args.worktree, no_worktree=args.no_worktree),
             "archive-result": lambda: archive_result(api, args.session, args.outcome, args.reason, args.by),
             "worktree-inventory": lambda: inventory(api, config, charter, repository_remotes(api)),
-            "worktree-reclaim": lambda: reclaim(api, config, charter, repository_remotes(api),
-                                                limit=args.limit, apply=args.apply),
+            "worktree-reclaim": lambda: reclaim(api, config, charter, repository_remotes(api), limit=args.limit),
+            "maintenance": lambda: maintenance(config, lambda offset: reclaim(
+                api, config, charter, repository_remotes(api), limit=DAILY_LIMIT, preview_offset=offset)),
+            "maintenance-reconcile": lambda: reconcile_maintenance(config, args.started_at, args.evidence),
             "launch": lambda: shift.launch_fill(api, config, charter, args.captain,
                 independent_final_head_review=args.independent_final_head_review, charter_revision=args.charter_revision)
                 if args.fill else shift.launch(api, config, charter, args.captain, args.item, replaces=args.replaces,

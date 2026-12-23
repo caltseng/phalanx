@@ -28,6 +28,7 @@ flowchart LR
     Captain["Native Captain chat: shift"] -->|Runner or owner bearer: bindings, actions, heartbeat| API
     Captain -->|Time-bounded batch of fenced issue-scout pages; local GitHub credential| GH
     Captain -->|Native launch, confirm, coordinate| Writer
+    Captain -->|Due batches under the local worktree-root lock| Maintenance["Direct maintenance receipt"]
     Writer["Native writer session: work"] -->|Scoped bearer: attempts, progress, results, questions| API
     Writer -->|Work in isolated item worktree| Git["Local Git and GitHub credentials"]
     Git -->|Push and publish; authorized auto-merge only| GH["GitHub PR, checks, reviews and merge"]
@@ -54,6 +55,7 @@ reconciler does not launch sessions or merge PRs. Its only GitHub writes are
 | Scribe browser | Board rendering, Markdown, authenticated fetches and forms; session targets are resolved by the server | [static assets](../server/assets), [session targets](../phalanx/session_links.py) |
 | Writer runtime | Implement, run repository checks, self-review, commit, publish, and fix its primary PR through delivery | [native writer binding](../server/internal/application/writers.go), [work CLI](../phalanx/work_cli.py), [worker prompt](../phalanx/prompts/worker.md) |
 | Execution host | Mapped checkouts, isolated item worktrees, Git credentials, prepared checks environments, scoped credential files and artifacts | [workspaces](../phalanx/workspaces.py), [configuration](configuration.md) |
+| Direct maintenance and handoff | Local cadence and exact worktree receipts; durable Captain lineage carries native cleanup obligations without granting native authority | [batch client](../phalanx/maintenance.py), [archive checks](../phalanx/shift_archive.py), [operator guide](worktree-inventory.md) |
 | Reconciler | Post independent provider observations, reconcile source issues after check-in, run trusted local checks serially, keep [flaky-test](flaky-tests.md) suspicion flags and notify on owner-needed flags | [reconciler](../phalanx/reconciler.py), [issue closure client](../phalanx/issue_closure.py), [server claims and outcomes](../server/internal/application/issue_closure.go), [validation policy](validation-policy.md) |
 | Observed usage | Optional allowlisted native writer measurements, separate from lifecycle state | [contract](usage.md), [native projection](../server/internal/application/usage.go) |
 | Provider quota | Captain-reported quota from verified provider sources per runtime/account, with an optional owner threshold that applies scoped pauses | [contract](work-items.md#provider-quota-monitoring), [collectors](../phalanx/quota.py), [native projection](../server/internal/application/quota.go) |

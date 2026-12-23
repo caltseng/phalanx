@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 from fixtures import git
 from phalanx.git import run_git
 from phalanx.api_client import APIError
-from phalanx.worktree_inventory import _storage_bytes, inventory, reclaim
+from phalanx.worktree_inventory import _RemovalError, _storage_bytes, inventory, reclaim
 from phalanx.workspaces import WorkspaceError, WorkspaceManager, _git_lock
 
 
@@ -35,6 +35,7 @@ class WorktreeInventoryTests(unittest.TestCase):
         git(self.checkout, "push", "origin", "main")
         self.manager = WorkspaceManager(self.checkout, str(self.origin), folder / "direct")
         self.workspace = self.manager.prepare_from_origin("item", branch="main")
+        self.paths = {"item": self.workspace.path}
         self.config = {"worktrees": self.manager.root, "repositories": {
             "repo": {"checkout": self.checkout, "base_branch": "main"}}}
         self.charter = {"repositories": {"repo"}}
@@ -46,7 +47,9 @@ class WorktreeInventoryTests(unittest.TestCase):
                            "ended_at": "ended" if ended else None, "session_id": f"session-{item}"}}
 
     def prepared(self, item):
-        return self.manager.prepare_from_origin(item, branch="main").path
+        path = self.manager.prepare_from_origin(item, branch="main").path
+        self.paths[item] = path
+        return path
 
     def api(self, *executions, current=None):
         def call(route):
@@ -61,6 +64,8 @@ class WorktreeInventoryTests(unittest.TestCase):
         return call
 
     def reclaim(self, api, **args):
+        if args.get("apply") and "exclusive" not in args:
+            args["exclusive"] = {item: git(path, "rev-parse", "HEAD") for item, path in self.paths.items()}
         return reclaim(api, self.config, self.charter, self.remotes, **args)
 
     def test_inventory_correlates_paged_writer_evidence_and_keeps_unmapped_paths(self):
@@ -157,25 +162,39 @@ class WorktreeInventoryTests(unittest.TestCase):
 
     def test_reclaim_preview_and_apply_honor_the_batch_limit_and_keep_shared_refs(self):
         second = self.prepared("second")
-        for path in (self.workspace.path, second):
-            (path / "ignored").mkdir()
-            (path / "ignored" / "cache").write_bytes(b"x" * 2048)
-        api = self.api(self.execution("item"), self.execution("second", status="cancelled"))
+        api = self.api(self.execution("item"), self.execution("second"))
         with patch("phalanx.worktree_inventory._git_lock", side_effect=AssertionError("dry run writes a lock")):
             preview = self.reclaim(api, limit=1)
         self.assertEqual((preview["planned_count"], preview["reclaimed_count"]), (1, 0))
         self.assertEqual(preview["remaining_blockers"], {"Deferred by batch limit": 1})
         self.assertTrue(self.workspace.path.is_dir() and second.is_dir())
         before = git(self.checkout, "show-ref")
-        applied = self.reclaim(api, limit=1, apply=True)
+        planned, = preview["selected"]
+        applied = self.reclaim(api, limit=1, apply=True, exclusive={planned["item"]: planned["head"]})
         self.assertEqual((applied["planned_count"], applied["reclaimed_count"]), (0, 1))
         self.assertEqual(applied["reclaimed_bytes"], preview["planned_bytes"])
-        self.assertGreaterEqual(applied["reclaimed_bytes"], 2048)
+        self.assertGreater(applied["reclaimed_bytes"], 0)
         self.assertEqual(applied["selected"], preview["selected"])
         self.assertFalse(Path(applied["selected"][0]["path"]).exists())
         self.assertTrue(Path(applied["remaining_worktrees"][0]["path"]).is_dir())
         self.assertEqual(applied["prune"], {"repo": "Prune preview found no stale Git registrations"})
         self.assertEqual(git(self.checkout, "show-ref"), before)
+
+    def test_apply_requires_exact_head_and_keeps_unclassified_ignored_data(self):
+        path = self.workspace.path
+        api = self.api(self.execution("item"))
+        with self.assertRaisesRegex(WorkspaceError, "exact item and HEAD"):
+            self.reclaim(api, apply=True, exclusive=None)
+        wrong = self.reclaim(api, apply=True, exclusive={"item": "1" * 40})
+        self.assertEqual(wrong["reclaimed_count"], 0)
+        self.assertIn("No exclusive maintenance authorization", next(iter(wrong["remaining_blockers"])))
+        (path / "ignored").mkdir()
+        local = path / "ignored" / "draft.txt"
+        local.write_bytes(b"unsaved work\n")
+        blocked = self.reclaim(api, apply=True)
+        self.assertEqual(blocked["remaining_blockers"],
+                         {"Worktree contains unclassified local files, including ignored files": 1})
+        self.assertEqual(local.read_bytes(), b"unsaved work\n")
 
     def test_reclaim_protects_active_dirty_untracked_and_unpushed_work(self):
         active = self.prepared("active")
@@ -190,7 +209,7 @@ class WorktreeInventoryTests(unittest.TestCase):
         result = self.reclaim(api, apply=True)
         self.assertEqual(result["reclaimed_count"], 0)
         self.assertEqual(result["remaining_blockers"], {
-            "Execution is open or writer/session evidence is incomplete": 1,
+            "Execution is not completed or writer/session evidence is incomplete": 1,
             "Worktree has tracked changes or non-ignored untracked data": 1,
             "Git reports non-ignored untracked data": 1,
             "HEAD preservation could not be proven without updating refs": 1,
@@ -212,7 +231,7 @@ class WorktreeInventoryTests(unittest.TestCase):
                 result = self.reclaim(self.api(self.execution("item"), current=current), apply=True)
                 self.assertEqual(result["reclaimed_count"], 0)
                 self.assertEqual(result["remaining_blockers"],
-                                 {"Current terminal execution and ended writer could not be reverified": 1})
+                                 {"Current completed execution and ended writer could not be reverified": 1})
                 self.assertTrue(self.workspace.path.is_dir())
 
     def test_apply_refreshes_registrations_after_acquiring_the_workspace_lock(self):
@@ -283,6 +302,18 @@ class WorktreeInventoryTests(unittest.TestCase):
         self.assertEqual(result["remaining_blockers"], {"Current origin heads could not be reverified": 2})
         self.assertTrue(self.workspace.path.is_dir() and other.is_dir())
 
+    def test_apply_stops_after_uncertain_removal(self):
+        other = self.prepared("other")
+        api = self.api(self.execution("item"), self.execution("other"))
+        with patch("phalanx.worktree_inventory._reclaim_one",
+                   side_effect=_RemovalError("Removal could not be verified")) as remove:
+            result = self.reclaim(api, apply=True)
+        remove.assert_called_once()
+        attempted = remove.call_args.args[1]
+        self.assertEqual(result["uncertain_removals"], {attempted["item"]: attempted["head"]})
+        self.assertEqual(result["reclaimed_count"], 0)
+        self.assertTrue(self.workspace.path.is_dir() and other.is_dir())
+
     def test_reclaim_retains_a_local_report_even_when_an_output_was_stored(self):
         admin = Path(git(self.workspace.path, "rev-parse", "--absolute-git-dir"))
         draft = admin / "phalanx-report.md"
@@ -309,7 +340,8 @@ class WorktreeInventoryTests(unittest.TestCase):
             return result
 
         with patch("phalanx.worktree_inventory.run_git", after_preview):
-            result = self.reclaim(self.api(self.execution("item")), apply=True)
+            result = self.reclaim(self.api(self.execution("item")), apply=True,
+                                  exclusive={"item": self.workspace.head})
         self.assertEqual(result["reclaimed_count"], 1)
         self.assertEqual(result["prune"], {"repo": "Prune preview found no stale Git registrations"})
         self.assertTrue(other.is_dir() and (other_admin / "HEAD").is_file())

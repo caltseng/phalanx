@@ -365,10 +365,11 @@ stay `refused`, are escalated once and keep the durable `orphan_session` flag un
 archival; neither records nor flags change execution state. The
 [cleanup policy](../phalanx/prompts/cleanup.md#creator-owned-cleanup) owns the procedure,
 including cleanup-only wakes for ending Captains. A creator, including a keeper run, archives
-its Captain only after a clean handoff; staleness alone is insufficient. The current Captain may
-also archive verified-finished sessions of ended predecessors.
+its Captain only after a clean handoff; staleness alone is insufficient. The current Captain
+inherits follow-through on unresolved predecessor cleanup, not native archive authority.
+Use [the predecessor cleanup procedure](../phalanx/prompts/cleanup.md#predecessor-cleanup).
 
-For local storage accounting, see [direct worktree inventory and retention](worktree-inventory.md).
+See [daily local maintenance](worktree-inventory.md) for resource sampling and receipts.
 
 ### Runtime capabilities
 

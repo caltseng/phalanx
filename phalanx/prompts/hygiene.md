@@ -1,20 +1,20 @@
-# Captain resource hygiene
+# Direct worktree and resource maintenance
 
-Skip if the last recorded sample is under five minutes old; never replay missed intervals.
-This grants no new process-control, service, trust or credential authority.
+On scheduled wakes with `maintenance.due`, run `phx shift maintenance` through a
+supported nonblocking command and read its receipt later. If unsupported, defer to an
+operator and record why. Successors catch up after registration and capacity fill.
+One batch per root per 24 hours; skip if busy; no replay or separate schedule.
 
-**Sample.** Take one bounded, read-only host sample: CPU, available memory and the top processes
-by current (not lifetime) CPU and working set. Label unavailable counters unknown; do not install
-tools, elevate access or read other users' private data. High CPU is evidence, never permission
-to stop anything or change writer capacity.
+Use the default dry run. Apply is unavailable without exact-path exclusion and
+filesystem preservation. See the [operator guide](../../docs/worktree-inventory.md).
 
-**Preview cleanup.** Close a browser preview only when native runtime evidence binds it to a
-session you created that is confirmed ended, and the preview has no live consumer. Use only the
-runtime's exact-preview close action. Never kill by process name, wildcard, tree or PID, and never
-stop a session to make cleanup eligible. Unknown ownership, activity or binding means skip and report.
+Review current resource counters in the receipt. Unknown counters mean skip resource
+cleanup. Never install tools, elevate access, read others' private data, or use high CPU
+to justify stopping processes or changing capacity.
 
-**Report.** In existing handoff evidence, without raw command lines, record the sample time,
-candidates, skip reasons, actions, verified results and errors with next action; carry
-skips forward. For a preview bound to a known item also use
-`phx shift action --captain <id> --item <item> --action <action> --reason "<evidence; next action>"`.
-Unverified cleanup is unknown, never success.
+Close only an exact browser preview natively verified as bound to an ended session
+you created, with no live consumer. Use the runtime's exact-preview close action only.
+Never stop sessions to qualify previews. If evidence or capability is missing, skip.
+
+Record target, verified result or skip reason in handoff evidence without raw command
+lines. For known items also use `phx shift action --captain <id> --item <item> --action <action> --reason "<evidence; next action>"`.

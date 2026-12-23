@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+from contextvars import copy_context
 import os
 from pathlib import Path
 import re
@@ -12,18 +13,18 @@ from time import monotonic
 from .api_client import APIError, iter_executions, quote_segment
 from .file_lock import lock
 from .git import git_text, run_git
+from .preview_budget import remaining as remaining_preview_time
 from .workspaces import WorkspaceError, WorkspaceManager, _git_lock
 
 
 OID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
-TERMINAL = {"completed", "failed", "cancelled"}
 LOCAL_GIT_FLAGS = ("--no-lazy-fetch", "--no-replace-objects")
 DEFAULT_RECLAIM_LIMIT = 20
 MAX_RECLAIM_LIMIT = 50
 SIZE_SECONDS = 60
 INSPECTION_SECONDS = 120
 REGISTRATION_SECONDS = 180
-LIFECYCLE_BLOCKER = "Execution is open or writer/session evidence is incomplete"
+LIFECYCLE_BLOCKER = "Execution is not completed or writer/session evidence is incomplete"
 METADATA_BLOCKER = "Unclassified or inaccessible worktree Git metadata"
 PRESERVATION_BLOCKER = "HEAD preservation could not be proven without updating refs"
 
@@ -72,6 +73,7 @@ def _entries(root, *, reject_nested_git=False):
         git_entries = set() if reject_nested_git else None
         with os.scandir(parent) as entries:
             for entry in entries:
+                remaining_preview_time(0)
                 info = entry.stat(follow_symlinks=False)
                 path = Path(entry.path)
                 if git_entries is not None:
@@ -136,9 +138,9 @@ def _storage_bytes(path, deadline, *, removing=False):
     return total
 
 
-def _terminal(execution):
+def _completed(execution):
     writer = execution.get("writer") or {}
-    return (execution.get("status") in TERMINAL and writer.get("state") == "ended"
+    return (execution.get("status") == "completed" and writer.get("state") == "ended"
             and all(isinstance(writer.get(key), str) and writer[key]
                     for key in ("id", "ended_at", "session_id")))
 
@@ -194,6 +196,7 @@ def _scan(api, config, charter, repositories, *, measure):
     inspection_budget = INSPECTION_SECONDS
     size_budget = SIZE_SECONDS
     for repository in sorted(charter["repositories"]):
+        remaining_preview_time(0)
         if repository not in config["repositories"]:
             errors[repository] = "Repository has no local checkout mapping"
             continue
@@ -244,6 +247,7 @@ def _scan(api, config, charter, repositories, *, measure):
         inspection_deadline = started + inspection_budget
 
         def inspect(record):
+            remaining_preview_time(0)
             index, path, fields = record
             branch = next((f[7:] for f in fields if f.startswith("branch ")), None)
             head = next((f[5:] for f in fields if f.startswith("HEAD ")), None)
@@ -295,7 +299,7 @@ def _scan(api, config, charter, repositories, *, measure):
                     "session": writer.get("session_id"), "runtime": writer.get("runtime"),
                     "session_availability": writer.get("session_availability"),
                 })
-            if not all(map(_terminal, history)):
+            if not all(map(_completed, history)):
                 blockers.append(LIFECYCLE_BLOCKER)
             try:
                 if git(path, "ls-files", "--others", "--exclude-standard", "--directory", "--no-empty-directory", "-z"):
@@ -321,11 +325,13 @@ def _scan(api, config, charter, repositories, *, measure):
             return row
 
         with ThreadPoolExecutor(max_workers=8) as pool:
-            rows.extend(pool.map(inspect, direct))
+            tasks = [(copy_context(), record) for record in direct]
+            rows.extend(pool.map(lambda task: task[0].run(inspect, task[1]), tasks))
         elapsed = monotonic() - started
         inspection_budget -= elapsed
         size_budget -= elapsed
     try:
+        remaining_preview_time(0)
         unmapped = sorted(str(path) for path in root.iterdir() if path not in registered)
     except OSError:
         errors["worktree_root"] = "Worktree root could not be listed"
@@ -368,11 +374,11 @@ def _check_current(api, row, history):
             and all(execution["writer"][key] == writer.get(key) for key in ("id", "session_id", "ended_at"))
             for execution in history)
         if (current["item_id"] == row["item"] and current["repository_id"] == row["repository"]
-                and _terminal(current) and same_execution):
+                and _completed(current) and same_execution):
             return
     except (APIError, AttributeError, KeyError, TypeError):
         pass
-    raise WorkspaceError("Current terminal execution and ended writer could not be reverified")
+    raise WorkspaceError("Current completed execution and ended writer could not be reverified")
 
 
 def _reflog_commits(admin, head):
@@ -469,6 +475,13 @@ def _reclaim_one(api, row, manager, common, mapping, history, records, *, apply)
         raise _OriginUnavailable("Current origin heads could not be reverified") from exc
     _check_preserved(manager, common, admin, row, history, mapping, heads)
     _check_current(api, row, history)
+    if git(path, "ls-files", "--others", "-z"):
+        raise WorkspaceError("Worktree contains unclassified local files, including ignored files")
+    if (_registered_admin(path, common, row["branch"]) != admin
+            or git(path, "rev-parse", "--verify", "HEAD").strip() != head
+            or git(path, *flags, "status", "--porcelain=v1", "-z", "--untracked-files=all",
+                   "--ignore-submodules=none")):
+        raise WorkspaceError("Worktree identity or cleanliness changed during verification")
     if apply:
         try:
             git(manager.checkout, *flags, "worktree", "remove", "--", str(path), timeout=REGISTRATION_SECONDS)
@@ -488,22 +501,44 @@ def _prune_preview(manager):
     return "Prune preview found no stale Git registrations"
 
 
-def reclaim(api, config, charter, repositories, *, limit=DEFAULT_RECLAIM_LIMIT, apply=False):
+def reclaim(api, config, charter, repositories, *, limit=DEFAULT_RECLAIM_LIMIT, apply=False,
+            exclusive=None, preview_offset=None):
     if not 1 <= limit <= MAX_RECLAIM_LIMIT:
         raise WorkspaceError(f"Reclamation batch limit must be between 1 and {MAX_RECLAIM_LIMIT}")
+    if apply and (not exclusive or len(exclusive) > limit or any(
+            not item or not OID.fullmatch(head) for item, head in exclusive.items())):
+        raise WorkspaceError("Apply requires a bounded set of exact item and HEAD pairs under exclusive access")
     report, contexts = _scan(api, config, charter, repositories, measure=False)
-    selected, remaining, prune = [], [], {}
+    selected, remaining, prune, uncertain = [], [], {}, {}
     candidates = defaultdict(list)
     for row in report["worktrees"]:
+        if apply and (not row["item"] or exclusive.get(row["item"]) != row["head"]):
+            row["reclamation_blockers"].append("No exclusive maintenance authorization for this item and HEAD")
         if row["reclamation_blockers"]:
             remaining.append(row)
         else:
             candidates[row["repository"]].append(row)
     attempts = 0
+    pagination = {}
+    if not apply and preview_offset is not None:
+        ordered = [row for repository in sorted(candidates)
+                   for row in sorted(candidates[repository], key=lambda row: row["path"])]
+        start = preview_offset % len(ordered) if ordered else 0
+        candidates.clear()
+        for row in ordered[:start]:
+            row["reclamation_blockers"].append("Deferred by preview rotation")
+            remaining.append(row)
+        for row in ordered[start:]:
+            candidates[row["repository"]].append(row)
+        pagination["next_preview_offset"] = start + limit if start + limit < len(ordered) else 0
+    hold = "Deferred after uncertain worktree removal; inspect the maintenance receipt"
     for repository, rows in candidates.items():
+        remaining_preview_time(0)
         manager, common, mapping, executions, records = contexts[repository]
         with ExitStack() as batch:
             try:
+                if uncertain:
+                    raise WorkspaceError(hold)
                 if attempts >= limit:
                     raise WorkspaceError("Deferred by batch limit")
                 if apply:
@@ -522,6 +557,7 @@ def reclaim(api, config, charter, repositories, *, limit=DEFAULT_RECLAIM_LIMIT, 
                 try:
                     if attempts >= limit:
                         raise WorkspaceError("Deferred by batch limit")
+                    attempts += 1
                     size = _reclaim_one(api, row, manager, common, mapping, executions[row["item"]],
                                         records, apply=apply)
                 except _OriginUnavailable as exc:
@@ -529,14 +565,20 @@ def reclaim(api, config, charter, repositories, *, limit=DEFAULT_RECLAIM_LIMIT, 
                         pending["reclamation_blockers"].append(str(exc))
                         remaining.append(pending)
                     break
+                except _RemovalError as exc:
+                    uncertain[row["item"]] = row["head"]
+                    row["reclamation_blockers"].append(str(exc))
+                    remaining.append(row)
+                    for pending in rows[index + 1:]:
+                        pending["reclamation_blockers"].append(hold)
+                        remaining.append(pending)
+                    break
                 except (OSError, WorkspaceError) as exc:
-                    attempts += isinstance(exc, _RemovalError)
                     reason = str(exc) if isinstance(exc, WorkspaceError) else (
                         "Worktree storage or metadata could not be verified")
                     row["reclamation_blockers"].append(reason)
                     remaining.append(row)
                 else:
-                    attempts += 1
                     selected.append({"repository": repository, "item": row["item"], "path": row["path"],
                                      "head": row["head"], "logical_bytes": size})
                     removed = apply
@@ -550,8 +592,10 @@ def reclaim(api, config, charter, repositories, *, limit=DEFAULT_RECLAIM_LIMIT, 
         blockers["Unmapped worktree root entries"] = len(report["unmapped_entries"])
     total = sum(row["logical_bytes"] for row in selected)
     return {"worktree_root": report["worktree_root"], "dry_run": not apply, "limit": limit,
+            "unmatched_targets": sorted(set(exclusive or {}) - {row["item"] for row in report["worktrees"]}),
             "reclaimed_count": len(selected) if apply else 0, "reclaimed_bytes": total if apply else 0,
             "planned_count": len(selected) if not apply else 0, "planned_bytes": total if not apply else 0,
             "selected": selected, "remaining_blockers": dict(sorted(blockers.items())),
+            "uncertain_removals": uncertain,
             "remaining_worktrees": remaining, "unmapped_entries": report["unmapped_entries"],
-            "prune": prune, "errors": report["errors"]}
+            "prune": prune, "errors": report["errors"], **pagination}

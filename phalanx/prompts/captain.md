@@ -101,6 +101,7 @@ native Captain is lost or degraded warrants safety recovery.
    it. Give inherited writers your native session ID and report messaging failures.
 3. Open or focus status's `dashboard_url` in the runtime's browser or preview if it has one,
    reusing an open one; otherwise give the owner the link. Never put credentials in the URL.
+4. After capacity fill, successors follow *Predecessor cleanup* (`phx shift prompt cleanup`).
 
 ## Every wake
 
@@ -132,6 +133,7 @@ in `phx shift prompt cleanup`, never `shift wake`.
    repository trust before activity or errors, and report changes with
    `phx shift writer --captain <id> --item <item> --execution <execution> --writer <writer> --state busy|idle|stopped|error`.
    Child notifications are hints, not state; load `phx shift prompt cleanup` before acting on them.
+   Reconcile ended writers promptly; archival is independent of daily maintenance.
 4. **Act.** Work oldest first within each priority, with waiting PR fixes ahead of new builds.
    Re-read capacity after handoffs; server admission is authoritative. Relay changed
    worker-policy sections verbatim to retained writers.
@@ -205,17 +207,12 @@ in `phx shift prompt cleanup`, never `shift wake`.
    `--session-availability <ID> present|missing|deleted`; keep known absence until superseded.
    Partial inventory, writer ending or archival is not deletion. Add `--session-alias <ID> <other ID>`
    only for IDs its runtime session lookup resolves to it.
-7. **Resource hygiene.** Apply *Resource hygiene and stale previews* once per scheduled wake
-   after reconciliation, not on each message, batch or non-wake heartbeat.
+7. **Maintenance.** After reconciliation on scheduled wakes, follow `phx shift prompt hygiene`
+   when `wake.maintenance.due` is true. Continue normal work if blocked or not due.
 
 Wakes may also run `phx shift quota`. Opportunistically process `usage_backfill` on your or an ended
 predecessor's Captain record, including archived writers. Follow the exact query and commands
 in `phx shift prompt cleanup`. Usage backfill does not delay archival or delivery, or hold capacity.
-
-## Resource hygiene and stale previews
-
-Load `phx shift prompt hygiene` before sampling or cleanup. It alone defines cadence,
-ownership and activity proof, safe targeting, effect verification and error reporting.
 
 ## Creator-owned cleanup
 
