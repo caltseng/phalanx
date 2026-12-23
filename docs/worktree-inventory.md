@@ -13,11 +13,11 @@ second cleanup schedule. The batch takes a non-waiting OS lock and claims one pa
 24 hours per resolved local worktree root. Separate Captains using that root share the receipt
 and lock even after process restart. A missed day does not cause a backlog of batches.
 
-The default batch previews up to five candidates, rotating through the inventory across
-days even when candidates fail detailed verification. On a host with the
-[removal fence](#reclaim-finished-worktrees), the same batch then removes exactly the item and
-HEAD pairs its preview verified, rechecking each one under the fence; `--dry-run` previews only.
-Other hosts record the missing capability as `apply_blocker` and keep previewing. It also samples
+The batch only previews: up to five candidates, rotating through the inventory across
+days even when candidates fail detailed verification. It never removes anything, and its
+`apply_blocker` says so; `--dry-run` is accepted and changes nothing. A preview, its `selected`
+list or its receipt never authorizes removal. Removal is a separate, operator-initiated
+[exact-target operation](#remove-exact-targets). It also samples
 current process CPU, working set, and available memory when supported. Both Windows and POSIX
 samples compare CPU time across snapshots for the same PID and process start identity. Counter
 failure is reported as unavailable. Rankings don't prove ownership, disposal or idleness.
@@ -25,21 +25,15 @@ Phalanx never kills processes; only an exact native preview close, when supporte
 fresh ownership and no live consumer, is eligible. Unavailable native controls mean skip
 and record the reason, not a process-control fallback.
 The preview shares a 90-second cooperative budget across inventory, API and Git calls.
-In-flight I/O and owned Git command cleanup can extend the return time. Removal has no shared
-budget: it is bounded by the five verified pairs and per-command Git timeouts, and is never
-interrupted between its first deletion and its last. A runtime without
+In-flight I/O and owned Git command cleanup can extend the return time. A runtime without
 nonblocking command support leaves the batch for the operator rather than holding the wake.
 
 The receipt, `.<worktree-root-name>.phalanx-maintenance.json` next to the worktree root,
-contains the latest claim, counter sample, exact targets (`exclusive`, written before any
-removal), outcomes and skips. Use an
-operator-controlled directory and do not share receipt contents with other users. An expired
-or interrupted preview can run again at the next due interval. An interrupted or uncertain
-apply holds further removals, but does not stop future previews or delivery. Inspect every
-listed target's path, its `.<name>.reclaiming` quarantine and registration with fresh native and
-Git evidence, then run
-`phx shift maintenance-reconcile --started-at TIMESTAMP --evidence "verified outcomes"`.
-This records verification under the same lock without deleting anything or resetting the clock.
+contains the latest claim, counter sample, preview outcomes and skips, and any unreconciled
+removal hold: `uncertain` for removals recorded by receipts from before scheduling became
+preview-only, `exact_apply_uncertain` for the [exact-target receipt](#remove-exact-targets).
+Use an operator-controlled directory and do not share receipt contents with other users. An
+expired or interrupted preview can run again at the next due interval.
 
 Session handoff follows the durable Captain parent chain, writer bindings and archive receipts
 via `phx shift cleanup-handoff`. It doesn't transfer runtime permissions. The retiring creator
@@ -74,9 +68,47 @@ own deadlines.
 ## Reclaim finished worktrees
 
 Preview at any time with `phx shift worktree-reclaim --dry-run --limit 20`. The manual limit
-defaults to 20 and cannot exceed 50. `worktree-reclaim --apply` is refused: removal runs only
-through `phx shift maintenance`, so every attempt is recorded under its receipt and lock and an
-uncertain outcome holds later removals.
+defaults to 20 and cannot exceed 50. Previews never remove anything and never authorize removal.
+
+### Remove exact targets
+
+Removal happens only when an operator names each checkout for that one invocation:
+
+```
+phx shift worktree-reclaim --apply --authorization "who approved, and why" \
+  --target C:\path\to\worktrees\<name> <full HEAD commit> [--target PATH HEAD ...]
+```
+
+Authorization requirements, checked before anything is claimed or removed:
+
+- One to 10 `--target PATH HEAD` pairs and a non-empty `--authorization` note, recorded in the
+  receipt. The pairs are the only authority: no preview, `selected` list or receipt is read to
+  choose or approve targets. Copying a preview row still requires an operator's decision.
+- Each `PATH` is a literal absolute path that is a direct child of the configured worktree root
+  and is already exactly its resolved form: no wildcards (`*`, `?`, `[`, `]`), `~`, `.` or `..`
+  segments, trailing separators or padding; not the root, a filesystem root, a parent, a nested
+  path or a dot-named entry such as a `.<name>.reclaiming` quarantine; an existing directory that
+  is not a symlink, junction, other reparse point or mount. Duplicates are refused.
+- Each `HEAD` is the full commit ID. Every path must be a registered direct worktree of a mapped
+  repository; otherwise the whole operation is refused before any inspection for removal.
+- A registered path whose verified item or HEAD differs from the named pair is left alone and
+  reported as not authorized.
+
+The operation takes the same non-waiting lock as scheduled maintenance and refuses to start
+while either receipt holds an unreconciled uncertain removal. Its receipt,
+`.<worktree-root-name>.phalanx-reclaim.json`, records the authorization and the exact pairs
+(`exclusive`) before any removal; a refused scope is recorded as `rejected` without a hold.
+Each target is then revalidated as an exact unredirected path immediately before the candidate
+checks below, and removed only through the [removal fence](#removal-fence-and-independent-verification).
+Removal has no shared time budget: it is bounded by the named pairs and per-command Git
+timeouts, and is never interrupted between its first deletion and its last.
+
+Recovery: an interrupted or uncertain removal holds every later removal, but not previews or
+delivery. Inspect each listed path, its `.<name>.reclaiming` quarantine and Git registration
+with fresh native and Git evidence, restore or preserve the checkout by hand if needed, then run
+`phx shift maintenance-reconcile --started-at TIMESTAMP --evidence "verified outcomes"` with
+the held receipt's timestamp. This records verification under the same lock without deleting
+anything or resetting the maintenance clock. Never force-remove or globally prune.
 
 Candidate inspection rechecks the target's checkout identity, reservation, current execution and
 ended writer, local index and worktree, and commits in HEAD and the worktree's HEAD
