@@ -46,7 +46,8 @@ transfer. See [runtime capabilities](runtime-capabilities.md).
 Run `phx shift worktree-inventory` with the Captain's usual configuration and runner
 authentication. It lists Git registrations directly under the configured root for mapped
 charter repositories, correlates reserved worktrees with execution and writer/session
-records, and lists remaining root entries as unmapped. It reports logical regular-file
+records, and lists remaining root entries as unmapped, except Phalanx's own `.phalanx-*`
+state files there. It reports logical regular-file
 bytes, not allocated disk space, skips redirects, and excludes the shared Git directory
 and its worktree administration data. It requires Git with `--no-lazy-fetch` and reads
 current origin heads without fetching. Ancestry can only be proved with objects already

@@ -71,6 +71,8 @@ class WorktreeInventoryTests(unittest.TestCase):
     def test_inventory_correlates_paged_writer_evidence_and_keeps_unmapped_paths(self):
         unknown = self.manager.root / "unknown"
         unknown.mkdir()
+        (self.manager.root / ".phalanx-launch-observation.json").write_text("{}", encoding="utf-8")
+        (self.manager.root / ".phalanx-stray").mkdir()
         execution = {
             "id": "execution", "item_id": "item", "repository_id": "repo", "status": "completed",
             "writer": {"id": "writer", "state": "ended", "ended_at": "ended", "session_id": "session"},
@@ -95,7 +97,7 @@ class WorktreeInventoryTests(unittest.TestCase):
         (self.workspace.path / "source").write_bytes(b"changed synthetic data\n")
         report = inventory(api, config, {"repositories": {"repo"}}, {"repo": str(self.origin)})
         self.assertEqual(report["errors"], {})
-        self.assertEqual(report["unmapped_entries"], [str(unknown)])
+        self.assertEqual(report["unmapped_entries"], [str(self.manager.root / ".phalanx-stray"), str(unknown)])
         row, = report["worktrees"]
         self.assertEqual((row["item"], row["head"]), ("item", self.workspace.head))
         self.assertEqual(row["executions"][0]["session"], "session")

@@ -27,6 +27,8 @@ REGISTRATION_SECONDS = 180
 LIFECYCLE_BLOCKER = "Execution is not completed or writer/session evidence is incomplete"
 METADATA_BLOCKER = "Unclassified or inaccessible worktree Git metadata"
 PRESERVATION_BLOCKER = "HEAD preservation could not be proven without updating refs"
+# Phalanx's own root state files (prepared-checks cursor, launch observation, their locks and temporaries).
+STATE_FILE_PREFIX = ".phalanx-"
 
 
 class _RemovalError(WorkspaceError):
@@ -332,7 +334,8 @@ def _scan(api, config, charter, repositories, *, measure):
         size_budget -= elapsed
     try:
         remaining_preview_time(0)
-        unmapped = sorted(str(path) for path in root.iterdir() if path not in registered)
+        unmapped = sorted(str(path) for path in root.iterdir() if path not in registered
+                          and not (path.name.startswith(STATE_FILE_PREFIX) and path.is_file()))
     except OSError:
         errors["worktree_root"] = "Worktree root could not be listed"
         unmapped = None
