@@ -636,6 +636,31 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual(done["last_pass"]["state"], "completed")
         self.assertEqual(json.loads(done["last_pass"]["counts_json"]), {"uncovered": 1})
 
+    def test_scout_reclaims_unexpired_page_after_captain_removal(self):
+        session = "11111111-2222-3333-4444-555555555555"
+        reference = f"ghapp://sessions/{session}"
+        captain = self.register_captain(reference)
+        first = self.claim(captain)
+        self.submit(first, [self.issue()], has_more=True)
+        outstanding = self.claim(captain)
+        route = f"/v1/captains/{captain}"
+        ended = self.api(route, method="PUT", body={
+            "charter_revision": "test", "wake_count": 1, "state": "ended"})
+        code, result = self.request(route + "/remove", OWNER, {
+            "session_ref": reference, "runtime": "copilot-app", "session_id": session,
+            "expected_heartbeat_at": ended["heartbeat_at"], "observed_at": datetime.now(UTC).isoformat(),
+            "outcome": "archived", "evidence": "Synthetic test fixture confirms the session is archived",
+        })
+        self.assertEqual(code, 200, result)
+        successor = self.claim()
+        self.assertEqual((successor["id"], successor["repository_id"], successor["page"]),
+                         (first["id"], "example", 2))
+        self.assertNotEqual(successor["claim_id"], outstanding["claim_id"])
+        with self.assertRaises(APIError):
+            self.submit(outstanding, [self.issue(2)])
+        self.submit(successor, [self.issue(), self.issue(2)])
+        self.assertEqual(len(self.items()), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

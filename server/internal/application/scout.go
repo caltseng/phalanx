@@ -490,15 +490,18 @@ func (a *App) ClaimScout(ctx context.Context, request contract.ScoutClaim) (any,
 				}
 				if *row.LeaseUntil > stamp {
 					owner, err := scoutCaptain(tx, row.CaptainID)
-					if err != nil {
+					var missing *Missing
+					if err != nil && !errors.As(err, &missing) {
 						return err
 					}
-					eligible, err := scoutEligible(owner, explicit, repositories[index], now)
-					if err != nil {
-						return err
-					}
-					if eligible {
-						return nil
+					if err == nil {
+						eligible, err := scoutEligible(owner, explicit, repositories[index], now)
+						if err != nil {
+							return err
+						}
+						if eligible {
+							return nil
+						}
 					}
 				}
 			}
