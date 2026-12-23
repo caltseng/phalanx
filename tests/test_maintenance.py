@@ -89,10 +89,46 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual([row["item"] for row in worktrees["selected"]], ["5"])
         self.assertEqual(worktrees["next_preview_offset"], 0)
 
-    def test_apply_fails_before_loading_config(self):
-        for command in ("maintenance", "worktree-reclaim"):
-            with self.subTest(command=command), self.assertRaisesRegex(shift_cli.ShiftError, "apply is disabled"):
-                shift_cli.run_shift(SimpleNamespace(shift_command=command, apply=True))
+    def test_worktree_reclaim_apply_fails_before_loading_config(self):
+        with self.assertRaisesRegex(shift_cli.ShiftError, "only through phx shift maintenance"):
+            shift_cli.run_shift(SimpleNamespace(shift_command="worktree-reclaim", apply=True))
+
+    def test_due_batch_applies_only_the_exact_pairs_it_previewed(self):
+        self.reclaim.return_value = {"selected": [{"item": "done", "head": "a" * 40}], "next_preview_offset": 0}
+        apply = Mock(return_value={"uncertain_removals": {}})
+        with patch("phalanx.maintenance.fence.SUPPORTED", True):
+            result = maintenance(self.config, self.reclaim, apply)
+        apply.assert_called_once_with({"done": "a" * 40})
+        self.assertEqual((result["state"], result["exclusive"], result["apply_blocker"]),
+                         ("finished", {"done": "a" * 40}, None))
+
+    def test_apply_is_skipped_without_the_fence_on_dry_run_and_after_uncertain_removal(self):
+        self.reclaim.return_value = {"selected": [{"item": "done", "head": "a" * 40}], "next_preview_offset": 0}
+        apply = Mock(return_value={"uncertain_removals": {"done": "a" * 40}})
+        with patch("phalanx.maintenance.fence.SUPPORTED", False):
+            self.assertIn("mandatory exclusive", maintenance(self.config, self.reclaim, apply)["apply_blocker"])
+        with patch("phalanx.maintenance.fence.SUPPORTED", True):
+            self.clock.now.return_value += timedelta(days=1)
+            self.assertEqual(maintenance(self.config, self.reclaim, apply, dry_run=True)["apply_blocker"],
+                             "Dry run requested")
+            apply.assert_not_called()
+            self.clock.now.return_value += timedelta(days=1)
+            uncertain = maintenance(self.config, self.reclaim, apply)
+            self.assertEqual(uncertain["uncertain"]["targets"], {"done": "a" * 40})
+            self.clock.now.return_value += timedelta(days=1)
+            held = maintenance(self.config, self.reclaim, apply)
+        self.assertEqual(held["apply_blocker"], "An uncertain removal awaits maintenance-reconcile")
+        apply.assert_called_once()
+
+    def test_interrupted_apply_holds_later_applies(self):
+        self.reclaim.return_value = {"selected": [{"item": "done", "head": "a" * 40}], "next_preview_offset": 0}
+        with patch("phalanx.maintenance.fence.SUPPORTED", True):
+            failed = maintenance(self.config, self.reclaim, Mock(side_effect=OSError("interrupted")))
+            self.assertEqual((failed["state"], failed["exclusive"]), ("failed", {"done": "a" * 40}))
+            self.clock.now.return_value += timedelta(days=1)
+            held = maintenance(self.config, self.reclaim, Mock())
+        self.assertEqual(held["uncertain"]["targets"], {"done": "a" * 40})
+        self.assertIsNotNone(held["apply_blocker"])
 
     def test_preview_timeout_is_persisted_without_retry(self):
         self.reclaim.side_effect = lambda _: run_git(Path.cwd(), "--version")
