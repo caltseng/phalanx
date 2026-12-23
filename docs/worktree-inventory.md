@@ -115,7 +115,10 @@ Under the repository's workspace lock, after the checks above pass at the exact 
    current completed execution and ended writer, then confirms no entry appeared.
 4. Holds the worktree's Git metadata the same way and requires it unchanged since verification.
 5. Deletes through the held handles (files, then directories), then the Git metadata, leaving
-   branch and reservation refs intact.
+   branch and reservation refs intact. Each entry is first marked delete-pending, which refuses
+   every new open; deletion proceeds only if no other process still holds it open (handles with
+   only attribute, extended-attribute or synchronize access bypass share modes) and it still has
+   no alternate stream or extended attribute.
 
 Any failure before the first deletion closes the handles and moves the checkout back to its
 exact path. If it cannot move back (for example, a restore recreated the path), the checkout
@@ -126,8 +129,6 @@ removals until reconciled.
 
 Limits: timestamps, ACLs, owners and NTFS object IDs are not preserved; they are not content.
 Files are verified up to 256 MiB each and 200,000 entries per checkout; larger ones are kept.
-Handles with only attribute or synchronize access do not take part in share-mode checks and are
-not excluded; they cannot read or change content.
 
 After a removal, `git worktree prune --dry-run` reports other stale registrations without modifying
 them. Git has no per-worktree prune flag, and a quiet preview cannot make a later

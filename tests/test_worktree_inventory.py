@@ -2,6 +2,8 @@ from contextlib import ExitStack, contextmanager
 import hashlib
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -392,6 +394,29 @@ class WorktreeInventoryTests(unittest.TestCase):
         with self.fence_hook(client):
             result = self.reclaim(self.api(self.execution("item")), apply=True)
         self.assert_preserved_in_place(result, "Fenced worktree is in use by another process")
+
+    @fenced
+    def test_metadata_only_external_handle_stops_deletion_of_that_entry(self):
+        source = self.workspace.path / "source"
+        content = source.read_bytes()
+        quarantine = self.workspace.path.with_name(f".{self.workspace.path.name}.reclaiming")
+        script = ("import ctypes,sys,time;k=ctypes.WinDLL('kernel32');k.CreateFileW.restype=ctypes.c_void_p;"
+                  "h=k.CreateFileW(sys.argv[1],0x100010,7,None,3,0,None);print(h not in (None,2**64-1),flush=True);"
+                  "time.sleep(600)")
+
+        def client(root, stack):
+            # FILE_WRITE_EA and SYNCHRONIZE bypass share modes, so the exclusive hold still succeeds.
+            process = subprocess.Popen([sys.executable, "-c", script, "\\\\?\\" + str(root / "source")],
+                                       stdout=subprocess.PIPE, text=True)
+            stack.callback(process.stdout.close)
+            stack.callback(process.wait)
+            stack.callback(process.kill)
+            self.assertEqual(process.stdout.readline().strip(), "True")
+
+        with self.fence_hook(client):
+            result = self.reclaim(self.api(self.execution("item")), apply=True)
+        self.assertEqual(list(result["uncertain_removals"]), ["item"], result)
+        self.assertEqual((quarantine / "source").read_bytes(), content)
 
     @fenced
     def test_fenced_verification_rechecks_files_added_after_the_prechecks(self):

@@ -213,6 +213,21 @@ class HeldTree:
             chunks.append(buffer.raw[:count.value])
         return b"".join(chunks)
 
+    def _final(self, entry):
+        """With delete pending (new opens fail), prove no other process holds the entry open and it
+        gained no stream or extended attribute; metadata-only opens bypass share modes."""
+        status, buffer = _IoStatus(), ctypes.create_string_buffer(4096)
+        if _ntdll.NtQueryInformationFile(entry.handle, ctypes.byref(status), buffer, len(buffer), 47):
+            return False  # FileProcessIdsUsingFileInformation
+        count, width = int.from_bytes(buffer.raw[:4], "little"), ctypes.sizeof(ctypes.c_void_p)
+        start = 8 if width == 8 else 4
+        others = {int.from_bytes(buffer.raw[start + index * width:start + (index + 1) * width], "little")
+                  for index in range(count)} - {os.getpid()}
+        ea = wintypes.ULONG()
+        return (not others and self._streams(entry) == ([] if entry.directory else ["::$DATA"])
+                and not _ntdll.NtQueryInformationFile(entry.handle, ctypes.byref(status), ctypes.byref(ea),
+                                                      ctypes.sizeof(ea), 7) and not ea.value)
+
     def delete(self):
         """Delete through the held handles: files, then directories deepest first."""
         def depth(entry):
@@ -221,10 +236,20 @@ class HeldTree:
         order = ([entry for entry in self.entries if not entry.directory]
                  + sorted((entry for entry in self.entries if entry.directory), key=depth, reverse=True))
         for entry in order:
+            label = entry.name or "the fence root"
             flag = ctypes.c_ubyte(1)
             if not _kernel32.SetFileInformationByHandle(entry.handle, 4, ctypes.byref(flag), 1):
-                raise DeleteIncomplete(f"Fenced deletion stopped at {entry.name or 'the fence root'} "
+                raise DeleteIncomplete(f"Fenced deletion stopped at {label} "
                                        f"(Windows error {ctypes.get_last_error()})")
+            try:
+                final = self._final(entry)
+            except FenceError:
+                final = False
+            if not final:
+                flag = ctypes.c_ubyte(0)
+                _kernel32.SetFileInformationByHandle(entry.handle, 4, ctypes.byref(flag), 1)
+                raise DeleteIncomplete(f"Fenced deletion stopped at {label}: another process holds it "
+                                       "open or it gained data Git cannot restore")
             _kernel32.CloseHandle(entry.handle)
             entry.handle = None
 
