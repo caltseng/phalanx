@@ -64,6 +64,34 @@ class ArchiveRegistrationTest(unittest.TestCase):
             self.assertEqual(recovered["reason"], "live inspection reached")
             manager.return_value.inspect.assert_called_once_with("item")
 
+    def test_admitted_registered_repository_needs_runner_mapping_not_charter_listing(self):
+        registered = [{"id": "admitted", "remote": "https://example.test/admitted"}]
+        config = {"worktrees": "worktrees", "repositories": {}}
+
+        def api(route, body=None, **options):
+            if route == "/v1/repositories":
+                return list(registered)
+            if route.startswith("/v1/session-archives?"):
+                return {"record": None, "active": False, "writers": []}
+            if route == "/v1/items/item":
+                return {"repository_id": "admitted", "execution": {"state": {"status": "queued"}}}
+            if route == "/v1/session-archives":
+                return body
+            self.fail(f"Unexpected route {route}")
+
+        with mock.patch.object(shift_archive, "WorkspaceManager") as manager:
+            manager.return_value.inspect.side_effect = workspaces.WorkspaceError("live inspection reached")
+            unmapped = shift_archive.archive_check(api, config, {"repositories": []}, "session", "creator",
+                                                   item_id="item")
+            self.assertFalse(unmapped["can_archive"])
+            self.assertEqual(unmapped["reason"], "Repository admitted has no checkout mapping on this runner")
+            manager.assert_not_called()
+            config["repositories"]["admitted"] = {"checkout": "checkout", "base_branch": "main"}
+            mapped = shift_archive.archive_check(api, config, {"repositories": []}, "session", "creator",
+                                                 item_id="item")
+            self.assertEqual(mapped["reason"], "live inspection reached")
+            manager.assert_called_once_with("checkout", "https://example.test/admitted", "worktrees")
+
 
 class ShiftArchiveTest(ShiftRepositoryFixture, SharedServerFixture, unittest.TestCase):
     @classmethod
@@ -126,7 +154,8 @@ class ShiftArchiveTest(ShiftRepositoryFixture, SharedServerFixture, unittest.Tes
                              for call in api.call_args_list))
         return checked
 
-    def completed_nondefault_writer(self, *, squash=False, later_integration=False, retain_pr=False):
+    def completed_nondefault_writer(self, *, squash=False, later_integration=False, retain_pr=False,
+                                    chartered=True):
         checkout = Path(self.config["repositories"]["repo"]["checkout"])
         remote = "https://github.com/example/archive.git"
         local = git(checkout, "remote", "get-url", "origin")
@@ -134,7 +163,8 @@ class ShiftArchiveTest(ShiftRepositoryFixture, SharedServerFixture, unittest.Tes
         git(checkout, "remote", "set-url", "origin", remote)
         self.assertEqual(self.request("/v1/repositories", OWNER, {"id": "github", "remote": remote})[0], 200)
         self.config["repositories"]["github"] = self.config["repositories"]["repo"]
-        self.charter["repositories"].append("github")
+        if chartered:
+            self.charter["repositories"].append("github")
         captain = shift.start(self.api, self.charter, "creator", config=self.config)["captain"]["id"]
         item = self.item(repository="github", target="checked_in", target_branch="main")
         launched = shift.launch(self.api, self.config, self.charter, captain, item["id"])
@@ -238,6 +268,40 @@ class ShiftArchiveTest(ShiftRepositoryFixture, SharedServerFixture, unittest.Tes
             blocked = self.check_archive(item)
         self.assertFalse(blocked["can_archive"], blocked)
         self.assertIn("changed before archive preservation", blocked["reason"])
+        self.assertTrue(self.check_archive(item)["can_archive"])
+
+    def test_admitted_registered_repository_outside_charter_keeps_preservation_guards(self):
+        item, worktree, _ = self.completed_nondefault_writer(chartered=False)
+        self.assertNotIn("github", self.charter["repositories"])
+        self.assert_completed_archive_checks_once(item)
+        (worktree / "unsaved.txt").write_text("Unsaved work\n", encoding="utf-8")
+        dirty = self.check_archive(item)
+        self.assertFalse(dirty["can_archive"], dirty)
+        self.assertIn("local changes", dirty["reason"])
+        git(worktree, "add", "unsaved.txt")
+        git(worktree, "commit", "-qm", "Unpushed work")
+        unpushed = self.check_archive(item)
+        self.assertFalse(unpushed["can_archive"], unpushed)
+        self.assertNotIn("charter", unpushed["reason"])
+        self.assertEqual(self.api("/v1/session-archives?session_id=worker")["record"]["outcome"], "blocked")
+
+    def test_outside_charter_cleanup_keeps_creator_and_retirement_guards(self):
+        captain, item, _ = self.ended_writer()
+        self.charter["repositories"] = [repository for repository in self.charter["repositories"]
+                                        if repository != "repo"]
+        writer = shift_archive.archive_status(self.api, "worker")["writers"][0]
+        row = {"session_id": "worker", "creator": "creator", "writer_id": writer["id"],
+               "execution_id": writer["execution_id"], "item_id": item}
+        with self.assertRaisesRegex(workspaces.WorkspaceError, "exact ended Captain"):
+            shift_archive.retirement_batch(self.api, captain, "creator", [row])
+        self.retire_captain(captain)
+        with self.assertRaisesRegex(workspaces.WorkspaceError, "exact ended Captain"):
+            shift_archive.retirement_batch(self.api, captain, "foreign-creator", [row])
+        foreign = shift_archive.retirement_batch(self.api, captain, "creator", [{**row, "creator": "successor"}])
+        self.assertEqual(foreign["actions"], [])
+        owned = shift_archive.retirement_batch(self.api, captain, "creator", [row])
+        self.assertEqual(owned["actions"], [{key: row[key] for key in row if key != "creator"}
+                                            | {"blocked_reason": None}])
         self.assertTrue(self.check_archive(item)["can_archive"])
 
     def test_completed_registered_nondefault_archive_uses_delivered_identity(self):
