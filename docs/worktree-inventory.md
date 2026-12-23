@@ -33,7 +33,9 @@ Git calls. Resource sampling gets at most 10 seconds, and individual registratio
 detailed checks are time-limited. Timed-out checks are blocked, not counted as planned
 reclamation; the receipt retains other completed checks. Repository-wide evidence that
 cannot be gathered within budget leaves the page unverified. If the overall preview budget
-expires, the batch skips removal even if some checks completed. In-flight filesystem I/O and
+expires, the batch skips removal even if some checks completed. The next batch resumes at the
+first unstarted detailed check, advancing at least one registration so a stalled page cannot
+pin the cursor. In-flight filesystem I/O and
 owned Git command cleanup can extend the return time. Removal has no shared budget: it is
 bounded by the five verified pairs and per-command Git timeouts, and is never interrupted
 between its first deletion and its last. A runtime without

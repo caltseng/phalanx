@@ -115,6 +115,37 @@ class WorktreeInventoryTests(unittest.TestCase):
         self.assertEqual(report["reclaimed_count"], 0)
         self.assertTrue(all(path.is_dir() for path in self.paths.values()))
 
+    def test_scheduled_preview_resumes_at_first_detailed_check_deferred_by_batch_deadline(self):
+        self.prepared("other")
+        self.prepared("later")
+        ordered = sorted(self.paths, key=self.paths.get)
+        api = self.api(*(self.execution(item) for item in ordered))
+        checkpoints, inspected = [], []
+        now = 0
+
+        def inspect(*args, **kwargs):
+            nonlocal now
+            inspected.append(args[1]["item"])
+            if inspected[-1] == ordered[0]:
+                now += 90
+            return 1
+
+        def preview(cursor):
+            with time_slice(90):
+                return scheduled_preview(api, self.config, self.charter, self.remotes, limit=2,
+                                         cursor=cursor, checkpoint=lambda *parts: checkpoints.append(parts))
+
+        with patch("phalanx.preview_budget.monotonic", side_effect=lambda: now), \
+                patch("phalanx.worktree_inventory._reclaim_one", side_effect=inspect):
+            first = preview(None)
+            self.assertEqual(inspected, ordered[:1])
+            self.assertEqual(first["planned_count"], 0)
+            self.assertEqual(checkpoints[-1], ("repo", str(self.paths[ordered[0]])))
+            second = preview(checkpoints[-1])
+
+        self.assertEqual(inspected, ordered)
+        self.assertEqual([row["item"] for row in second["selected"]], ordered[1:])
+
     def test_inventory_correlates_paged_writer_evidence_and_keeps_unmapped_paths(self):
         unknown = self.manager.root / "unknown"
         unknown.mkdir()

@@ -653,7 +653,7 @@ def _prune_preview(manager):
 
 
 def reclaim(api, config, charter, repositories, *, limit=DEFAULT_RECLAIM_LIMIT, apply=False,
-            exclusive=None, preview_page=None):
+            exclusive=None, preview_page=None, defer_preview=None):
     if not 1 <= limit <= MAX_RECLAIM_LIMIT:
         raise WorkspaceError(f"Reclamation batch limit must be between 1 and {MAX_RECLAIM_LIMIT}")
     if apply and (not exclusive or len(exclusive) > limit or any(
@@ -688,12 +688,15 @@ def reclaim(api, config, charter, repositories, *, limit=DEFAULT_RECLAIM_LIMIT, 
                 if apply:
                     records = list(_registrations(manager))
             except (OSError, WorkspaceError, PreviewBudgetExceeded) as exc:
+                if isinstance(exc, PreviewBudgetExceeded) and defer_preview is not None:
+                    defer_preview(rows[0]["path"])
                 for row in rows:
                     row["reclamation_blockers"].append(str(exc))
                 remaining.extend(rows)
                 continue
             removed = False
             for index, row in enumerate(rows):
+                started = False
                 try:
                     if attempts >= limit:
                         raise WorkspaceError("Deferred by batch limit")
@@ -703,9 +706,16 @@ def reclaim(api, config, charter, repositories, *, limit=DEFAULT_RECLAIM_LIMIT, 
                         size = _reclaim_one(*args, apply=apply)
                     else:
                         with time_slice(12):
+                            started = True
                             size = _reclaim_one(*args, apply=False)
                             remaining_preview_time(0)
-                except PreviewBudgetExceeded:
+                except PreviewBudgetExceeded as exc:
+                    if not started and defer_preview is not None:
+                        defer_preview(row["path"])
+                        for pending in rows[index:]:
+                            pending["reclamation_blockers"].append(str(exc))
+                        remaining.extend(rows[index:])
+                        break
                     row["reclamation_blockers"].append("Scheduled detailed inspection timed out")
                     remaining.append(row)
                 except _OriginUnavailable as exc:
@@ -760,21 +770,27 @@ def scheduled_preview(api, config, charter, repositories, *, limit, cursor, chec
         remaining_preview_time(0)
         next_repository = ordered[(index + 1) % len(ordered)]
         checkpoint(next_repository, "")
-        claimed = False
+        claimed = []
 
         def page(records):
             nonlocal claimed
             lower_bound = after if repository == repository_cursor else ""
             ordered_records = sorted((record for record in records if str(record[1]) > lower_bound),
                                      key=lambda record: str(record[1]))
-            selected = ordered_records[:limit]
-            claimed = bool(selected)
+            claimed = ordered_records[:limit]
             if len(ordered_records) > limit:
-                checkpoint(repository, str(selected[-1][1]))
-            return selected
+                checkpoint(repository, str(claimed[-1][1]))
+            return claimed
+
+        def defer(path):
+            paths = [str(record[1]) for record in claimed]
+            index = paths.index(path)
+            # Resume at the first unstarted check, but advance at least one registration.
+            if index or len(paths) > 1:
+                checkpoint(repository, paths[max(0, index - 1)])
 
         report = reclaim(api, config, {"repositories": [repository]}, repositories,
-                         limit=limit, preview_page=page)
+                         limit=limit, preview_page=page, defer_preview=defer)
         errors.update(report["errors"])
         if claimed:
             return {**report, "repository": repository, "errors": errors}
