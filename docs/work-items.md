@@ -28,6 +28,38 @@ Use direct sessions and add `--publication-mode draft` to `intake` or `ingest-is
 and **draft published** on completion; it does not count as ready for dependent work.
 See the [publication contract](direct-sessions.md#pr-publication-and-delivery).
 
+## Edit queued work
+
+Use the owner CLI to update a queued item without changing its ID, queue age, or the
+items that depend on it. Changing priority still changes which priority group it ranks in.
+
+```powershell
+phx edit ITEM_ID --add-context "Use the existing test fixture" --add-accept "Cover an empty queue" --after UPSTREAM_ID:report
+phx edit ITEM_ID --goal "Address the remaining gaps" --priority urgent --label coverage --target ready_for_check_in
+phx edit ITEM_ID --replace-accept "Cover an empty queue" --replace-accept "Keep the existing fixture"
+```
+
+`--add-context`, `--add-accept` and `--after` preserve existing entries. To replace a
+list, repeat `--replace-context`, `--replace-accept` or `--replace-after` for every
+entry in the new list. Use `--remove-context` or `--remove-accept` with exact text,
+`--remove-after` with the upstream item ID, or `--clear-context`, `--clear-accept`,
+`--clear-after` and `--clear-label` to clear fields. To change a prerequisite's milestone,
+replace the prerequisite list with the desired milestones.
+
+The command prints before and after values for fields it changed. If another edit or
+pickup wins the race, it does not overwrite that change. Run `phx inspect ITEM_ID`
+and review the current state before trying again. To use the version you inspected,
+pass both `--execution` and `--version`. After a lost response the CLI retries the
+same request once. If still uncertain, inspect the item and use the original execution,
+version and key reported by the command; don't start a fresh edit against a newer version.
+Use a new `--key` only for an intentional new edit.
+
+Use this command for queued scope changes, not for active or finished work. If the
+repository or output type must change (report versus PR), file a replacement and
+cancel the old item if it is still open; check downstream prerequisites first. For
+active work, coordinate with the writer before deciding whether to cancel and replace.
+The [API steering rules](api.md#work-items-and-executions) are unchanged.
+
 ## Import a GitHub issue
 
 Register the expected repository remote first, then import an issue by its number and the **Phalanx repository ID** (not `owner/repo`):

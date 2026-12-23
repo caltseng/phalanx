@@ -51,6 +51,53 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
         return {"expected_version": updated["version"], "attempt_id": claim["attempt_id"],
                 "stage": updated["state"]["stage"], "outcome": "succeeded"}
 
+    def test_edit_cli_preserves_queue_identity_and_changes_only_requested_fields(self):
+        item, _, base, _ = self.create("checked_in", label="old")
+
+        def file(goal, **fields):
+            status, result = self.submit("/v1/items", {"repository_id": "example", "goal": goal, **fields})
+            self.assertEqual(status, 201, result)
+            return result
+
+        first = file("First prerequisite", target="report")["id"]
+        second = file("Second prerequisite", target="report")["id"]
+        dependent = file("Dependent", dependencies=[{"upstream_id": item["id"]}])
+
+        def edit(*options):
+            cli = run_cli(["--api-url", self.url, "edit", item["id"], *options],
+                          env={"PHALANX_OWNER_TOKEN": OWNER})
+            self.assertEqual(cli.returncode, 0, cli.stderr)
+            return json.loads(cli.stdout)
+
+        edit("--add-context", "context one", "--add-accept", "criterion one", "--after", f"{first}:report")
+        options = ("--add-context", "context two", "--add-accept", "criterion two", "--after", f"{second}:report")
+        added = edit(*options)
+        self.assertEqual(added["changes"]["context_links"],
+                         {"before": ["context one"], "after": ["context one", "context two"]})
+        self.assertEqual(added["changes"]["acceptance_criteria"]["after"], ["criterion one", "criterion two"])
+        self.assertEqual({link["upstream_id"] for link in added["changes"]["dependencies"]["after"]},
+                         {first, second})
+        retry = edit(*options)
+        self.assertEqual(retry["changes"], {})
+        self.assertEqual(retry["execution"]["version"], added["execution"]["version"])
+
+        replaced = edit("--goal", "Updated goal", "--replace-accept", "replacement", "--clear-label",
+                        "--remove-context", "context one", "--remove-after", first, "--priority", "urgent",
+                        "--target", "ready_for_check_in")
+        self.assertEqual(replaced["id"], item["id"])
+        self.assertEqual(replaced["execution"]["id"], item["execution"]["id"])
+        self.assertEqual(replaced["execution"]["created_at"], item["execution"]["created_at"])
+        self.assertEqual(replaced["changes"]["acceptance_criteria"]["after"], ["replacement"])
+        saved = self.get(base, OWNER)[1]
+        self.assertEqual(saved["goal"], "Updated goal")
+        self.assertEqual(saved["priority"], "urgent")
+        self.assertIsNone(saved["label"])
+        self.assertEqual(saved["context_links"], ["context two"])
+        self.assertEqual(saved["dependencies"], [{"upstream_id": second, "milestone": "report"}])
+        self.assertEqual(saved["execution"]["state"]["target"], "ready_for_check_in")
+        self.assertEqual(self.get(f"/v1/items/{dependent['id']}", OWNER)[1]["dependencies"],
+                         dependent["dependencies"])
+
     def test_title_metadata_is_owner_only_fenced_and_does_not_change_active_or_closed_work(self):
         item, _, base, execution = self.create()
         self.claim(item, execution)

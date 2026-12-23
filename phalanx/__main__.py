@@ -6,6 +6,7 @@ from urllib.parse import urlencode
 
 from .api_client import APIClient, quote_segment
 from .cli_errors import GitHubError, ReconcilerError, WorkspaceError
+from .edit_cli import configure_edit_parser, edit_item
 from .json_utils import print_json
 
 
@@ -79,6 +80,7 @@ def build_parser():
     issue.add_argument("--key", help="override the stable issue key for an intentional new import")
     inspect = commands.add_parser("inspect", help="show a work item and its current execution")
     inspect.add_argument("item_id")
+    configure_edit_parser(commands.add_parser("edit", help="edit a queued work item"), prerequisite)
     inbox = commands.add_parser("inbox", help="show work awaiting owner input")
     inbox.add_argument("--limit", type=int, default=50)
     inbox.add_argument("--after-time", default="")
@@ -143,7 +145,7 @@ def _run_onboard(args):
     return {**result, "registries": check_registries()}
 
 
-OWNER_COMMANDS = ("register", "intake", "ingest-issue", "inbox", "reply", "cancel", "inspect", "dispatch")
+OWNER_COMMANDS = ("register", "intake", "ingest-issue", "inbox", "reply", "cancel", "inspect", "edit", "dispatch")
 
 
 def _dispatch(api, args):
@@ -195,6 +197,8 @@ def _run_owner(args):
     if args.command == "dispatch":
         return _dispatch(api, args)
     item = quote_segment(args.item_id)
+    if args.command == "edit":
+        return edit_item(api, item, args)
     if args.command == "reply":
         return api(f"/v1/items/{item}/executions/{quote_segment(args.execution_id)}/reply", key=args.key,
                    body={"expected_version": args.version, "answer": args.answer, "answered_by": args.answered_by})

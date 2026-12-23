@@ -35,7 +35,9 @@ Operational detail lives in its canonical home:
 - An item has ID, registered repository, goal, output type (`report` or `pull_request`),
   timestamps, and one current execution. Optional fields include context, acceptance
   criteria, target branch, grouping label, priority and dependencies.
-- Owners can set a short item display title independently of its immutable work scope.
+- Owners can edit queued work in place using the current execution version; stale edits
+  do not apply. This keeps the item ID, queue age and downstream dependencies.
+- Owners can set a short item display title independently of its work scope.
   An append-only, revision-fenced title audit applies to running and completed work without
   changing execution versions, attempts, writers or outputs; clearing it restores the
   goal-derived title.
