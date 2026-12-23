@@ -13,7 +13,7 @@ second cleanup schedule. The batch takes a non-waiting OS lock and claims one pa
 24 hours per resolved local worktree root. Separate Captains using that root share the receipt
 and lock even after process restart. A missed day does not cause a backlog of batches.
 
-The default batch previews up to five candidates and samples current process CPU, working
+The default batch previews up to five candidates with a 90-second preview deadline and samples current process CPU, working
 set, and available memory when supported. Both Windows and POSIX samples compare CPU time
 across snapshots for the same PID and process start identity. Counter
 failure is reported as unavailable. Rankings don't prove ownership, disposal or idleness.
@@ -62,18 +62,13 @@ own deadlines.
 ## Reclaim finished worktrees
 
 Preview at any time with `phx shift worktree-reclaim --dry-run --limit 20`. The manual limit
-defaults to 20 and cannot exceed 50. To apply a due batch, pass `--apply` and repeat
-`--exclusive-item ITEM HEAD` for each exact candidate, with
-`--exclusive-evidence "verified exclusion mechanism"`. Manual apply uses the same lock,
-cadence and receipt as scheduled maintenance. Provide evidence only during an independently
-enforced exclusive window: native sessions (including historical ones) cannot restore these
-paths and external clients cannot access or move them until the batch finishes. On a shared
-host where this cannot be established, leave the batch read-only. Filesystem aliases, mounts
-and data outside regular entries (such as NTFS alternate streams) are not eligible. The CLI
-cannot fence external clients, and an archive receipt or local Phalanx lock is not that fence.
+defaults to 20 and cannot exceed 50. Both CLI commands reject `--apply`: no supported runtime
+fence can exclude native restores and external clients for each exact checkout through
+removal, and Git cleanliness does not verify preservation of filesystem metadata such as
+NTFS alternate streams. An archive receipt, free-text attestation or local Phalanx lock does
+not meet those prerequisites.
 
-Apply refreshes Git registrations once per repository under the local workspace lock.
-The command rechecks the target's checkout identity, reservation, current execution and
+Candidate inspection rechecks the target's checkout identity, reservation, current execution and
 ended writer, local index and worktree, and commits in HEAD and the worktree's HEAD
 history. Each candidate uses fresh origin heads for its published or target branch;
 if origin cannot be read, the remaining candidates in that repository are left alone
@@ -85,7 +80,7 @@ a completed execution and is left alone. Ignore rules aren't proof that data is 
 Status checks disable external filters; filtered content that appears modified without
 its driver is retained.
 
-Removal uses `git worktree remove` without force to remove the selected checkout and
+The internal removal routine uses `git worktree remove` without force to remove the selected checkout and
 its registration, leaving branch and reservation refs intact. A post-removal
 `git worktree prune --dry-run` reports other stale registrations without modifying
 them. Git has no per-worktree prune flag, and a quiet preview cannot make a later

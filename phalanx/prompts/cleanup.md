@@ -100,7 +100,11 @@ live writers and blockers, not a reason to spin. Never resume dispatch or coordi
 On the successor's first wake, after capacity fill, run `phx shift cleanup-handoff --captain <your ID>`.
 This reads the persisted lineage, exact creator sessions and pending writer/receipt records.
 Follow `next_lineage_anchor` on later bounded passes until caught up; do not re-send unchanged blockers.
-The rolling writer window is not proof of complete native inventory. After handoff and when new
+The rolling writer window is not proof of complete native inventory. When pending work exceeds
+the window, page through fresh native inventory for that exact creator, verify each candidate
+against its exact Phalanx execution and writer binding, and look up its exact archive receipt.
+If the runtime cannot expose those sessions, record the missing inventory capability; do not
+treat the lineage page as drained. After handoff and when new
 completion, authority or receipt evidence arrives, refresh the exact predecessor and archive status.
 
 The successor owns follow-through, not archive authority. Use the creator's cleanup-only wake or

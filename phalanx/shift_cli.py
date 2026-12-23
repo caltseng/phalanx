@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 import json
 import os
 from pathlib import Path
+import sys
 
 from . import claude_code, codex_threads, quota as quota_source, shift
 from .api_client import APIClient, quote_segment as _q
@@ -12,7 +13,9 @@ from .api_client import repository_remotes
 from .charter import ShiftError, delegated_intake, load_charter, load_config
 from .client_check import client_check, client_mismatch
 from .json_utils import print_json
-from .maintenance import maintenance, maintenance_status, reconcile_maintenance
+from .maintenance import (
+    APPLY_BLOCKER, DAILY_LIMIT, maintenance, maintenance_status, preview_worktrees, reconcile_maintenance,
+)
 from .muster import direct_config
 from .session_links import captain_lookup_route, session_reference
 from .shift_archive import archive_check, archive_result, archive_status, cleanup_handoff, retirement_batch
@@ -41,32 +44,10 @@ def _hold_command(api, args):
                key=f"{args.execution}-hold-{args.version}")
 
 
-def _exclusive_targets(args):
-    pairs = args.exclusive_item or []
-    targets = dict(pairs)
-    if not args.apply:
-        if pairs or args.exclusive_evidence:
-            raise ShiftError("Exclusive-access declarations require --apply")
-        return None
-    if not pairs or len(pairs) != len(targets) or not args.exclusive_evidence:
-        raise ShiftError("Use --apply only with unique --exclusive-item ITEM HEAD and --exclusive-evidence")
-    return targets
-
-
 def _maintenance_options(parser):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="preview only (default)")
-    mode.add_argument("--apply", action="store_true", help="remove only explicitly fenced targets")
-    parser.add_argument("--exclusive-item", action="append", nargs=2, metavar=("ITEM", "HEAD"))
-    parser.add_argument("--exclusive-evidence", help="sanitized evidence of an independently enforced exclusive window")
-
-
-def _worktree_reclaim(api, config, charter, args):
-    targets = _exclusive_targets(args)
-    if targets:
-        return maintenance(api, config, charter, limit=args.limit, exclusive=targets,
-                           evidence=args.exclusive_evidence)
-    return reclaim(api, config, charter, repository_remotes(api), limit=args.limit)
+    mode.add_argument("--apply", action="store_true", help="unavailable without runtime exclusion and preservation support")
 
 
 def configure_shift_parser(shift):
@@ -430,6 +411,8 @@ def _codex_rename_command(config, args):
 
 
 def run_shift(args):
+    if args.shift_command in {"maintenance", "worktree-reclaim"} and args.apply:
+        raise ShiftError(APPLY_BLOCKER)
     if args.shift_command == "launch" and args.fill and args.replaces:
         raise ShiftError("--fill cannot replace writers; recover each existing writer explicitly")
     if args.shift_command == "prompt":
@@ -506,9 +489,12 @@ def run_shift(args):
                 item_id=args.item, worktree=args.worktree, no_worktree=args.no_worktree),
             "archive-result": lambda: archive_result(api, args.session, args.outcome, args.reason, args.by),
             "worktree-inventory": lambda: inventory(api, config, charter, repository_remotes(api)),
-            "worktree-reclaim": lambda: _worktree_reclaim(api, config, charter, args),
-            "maintenance": lambda: maintenance(api, config, charter, exclusive=_exclusive_targets(args),
-                                               evidence=args.exclusive_evidence),
+            "worktree-reclaim": lambda: reclaim(api, config, charter, repository_remotes(api), limit=args.limit),
+            "maintenance": lambda: maintenance(config, lambda: preview_worktrees([
+                sys.executable, "-m", "phalanx", "shift",
+                *(["--home", str(home)] if home is not None else ["--config", str(Path(args.config).resolve())]),
+                "worktree-reclaim", "--dry-run", "--limit", str(DAILY_LIMIT),
+            ])),
             "maintenance-reconcile": lambda: reconcile_maintenance(config, args.started_at, args.evidence),
             "launch": lambda: shift.launch_fill(api, config, charter, args.captain,
                 independent_final_head_review=args.independent_final_head_review, charter_revision=args.charter_revision)

@@ -7,15 +7,15 @@ from pathlib import Path
 import subprocess
 from time import monotonic, sleep
 
-from .api_client import APIError, repository_remotes
 from .file_lock import try_file_lock
 from .json_utils import write_json
 from .workspaces import WorkspaceError
-from .worktree_inventory import OID, reclaim
 
 
 INTERVAL = timedelta(days=1)
 DAILY_LIMIT = 5
+PREVIEW_TIMEOUT = 90
+APPLY_BLOCKER = "No supported exact-path exclusion fence and filesystem preservation verifier; apply is disabled"
 
 
 def _receipt_path(config):
@@ -136,11 +136,18 @@ try {
             "action": "no process action; native exact-target ownership and no live consumer are not verified"}
 
 
-def maintenance(api, config, charter, *, limit=DAILY_LIMIT, exclusive=None, evidence=None):
-    if exclusive is not None and (not evidence or not evidence.strip() or not exclusive
-                                  or len(exclusive) > limit or any(
-                                      not item or not OID.fullmatch(head) for item, head in exclusive.items())):
-        raise WorkspaceError("Apply requires exact item/HEAD pairs and independently verified exclusive-access evidence")
+def preview_worktrees(argv):
+    try:
+        result = subprocess.run(argv, cwd=Path(__file__).resolve().parents[1], capture_output=True,
+                                check=True, text=True, timeout=PREVIEW_TIMEOUT)
+    except subprocess.TimeoutExpired as error:
+        raise WorkspaceError("Scheduled preview exceeded its time budget; use manual dry-run to inspect") from error
+    except subprocess.CalledProcessError as error:
+        raise WorkspaceError(f"Scheduled preview exited with status {error.returncode}") from error
+    return json.loads(result.stdout)
+
+
+def maintenance(config, preview):
     path = _receipt_path(config)
     lock_path = path.with_suffix(".lock")
     with try_file_lock(lock_path) as acquired:
@@ -152,22 +159,15 @@ def maintenance(api, config, charter, *, limit=DAILY_LIMIT, exclusive=None, evid
             return {"state": "skipped", "reason": "Already claimed within the daily cadence",
                     "last_batch": last}
         uncertain = _uncertain(last)
-        batch = {"state": "running", "started_at": started.isoformat(), "exclusive": exclusive,
-                 "exclusive_access_evidence": evidence, "uncertain": uncertain or None}
+        batch = {"state": "running", "started_at": started.isoformat(), "uncertain": uncertain,
+                 "apply_blocker": APPLY_BLOCKER}
         write_json(path, batch)
         try:
             batch["resources"] = resource_sample()
             batch["resources"]["sampled_at"] = datetime.now(UTC).isoformat()
-            batch["worktrees"] = reclaim(api, config, charter, repository_remotes(api),
-                                         limit=limit, apply=bool(exclusive and not uncertain),
-                                         exclusive=exclusive)
-            if uncertain:
-                batch["apply_blocker"] = "An interrupted apply must be reconciled before further removals"
-            elif batch["worktrees"].get("uncertain_removals"):
-                batch["uncertain"] = {"started_at": batch["started_at"],
-                                      "targets": batch["worktrees"]["uncertain_removals"]}
+            batch["worktrees"] = preview()
             batch["state"] = "finished"
-        except (APIError, OSError, WorkspaceError) as error:
+        except (OSError, ValueError, WorkspaceError) as error:
             batch.update(state="failed", reason=str(error))
         batch["finished_at"] = datetime.now(UTC).isoformat()
         write_json(path, batch)

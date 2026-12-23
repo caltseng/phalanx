@@ -3,11 +3,13 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from phalanx.file_lock import try_file_lock
 from phalanx.json_utils import write_json
-from phalanx.maintenance import maintenance, maintenance_status, reconcile_maintenance, resource_sample
+from phalanx.maintenance import maintenance, maintenance_status, preview_worktrees, reconcile_maintenance, resource_sample
+from phalanx import shift_cli
+from types import SimpleNamespace
 from phalanx.shift_archive import cleanup_handoff
 from phalanx.workspaces import WorkspaceError
 
@@ -23,11 +25,10 @@ class MaintenanceTests(unittest.TestCase):
         self.clock.now.return_value = self.now
         self.sample = self.enterContext(patch("phalanx.maintenance.resource_sample",
                                             side_effect=lambda: {"state": "unavailable"}))
-        self.enterContext(patch("phalanx.maintenance.repository_remotes", return_value={}))
-        self.reclaim = self.enterContext(patch("phalanx.maintenance.reclaim", return_value={"selected": []}))
+        self.reclaim = Mock(return_value={"selected": []})
 
-    def run_batch(self, **args):
-        return maintenance(None, self.config, {}, **args)
+    def run_batch(self):
+        return maintenance(self.config, self.reclaim)
 
     def test_wakes_and_successor_share_one_claim_and_skip_when_busy(self):
         self.assertTrue(maintenance_status(self.config)["due"])
@@ -37,7 +38,6 @@ class MaintenanceTests(unittest.TestCase):
         self.reclaim.assert_not_called()
         result = self.run_batch()
         self.assertEqual(result["resources"]["state"], "unavailable")
-        self.assertFalse(self.reclaim.call_args.kwargs["apply"])
         self.assertFalse(maintenance_status(dict(self.config))["due"])
         self.clock.now.return_value += timedelta(hours=23)
         self.assertEqual(self.run_batch()["state"], "skipped")
@@ -52,16 +52,26 @@ class MaintenanceTests(unittest.TestCase):
         write_json(self.receipt, {"state": "running", "started_at": interrupted, "exclusive": targets})
         self.assertEqual(self.run_batch()["state"], "skipped")
         self.clock.now.return_value += timedelta(days=2)
-        self.assertIn("interrupted apply", self.run_batch(exclusive=targets, evidence="fenced")["apply_blocker"])
-        self.assertFalse(self.reclaim.call_args.kwargs["apply"])
+        self.assertEqual(self.run_batch()["uncertain"]["targets"], targets)
         with self.assertRaisesRegex(WorkspaceError, "exact interrupted batch"):
             reconcile_maintenance(self.config, self.clock.now.return_value.isoformat(), "verified")
         reconciled = reconcile_maintenance(self.config, interrupted, "checked exact path and registration")
         self.assertEqual(reconcile_maintenance(self.config, interrupted, "retry"), reconciled)
         self.assertEqual(self.run_batch()["state"], "skipped")
         self.clock.now.return_value += timedelta(days=1)
-        self.assertEqual(self.run_batch(exclusive=targets, evidence="new fenced window")["state"], "finished")
-        self.assertTrue(self.reclaim.call_args.kwargs["apply"])
+        self.assertIsNone(self.run_batch()["uncertain"])
+
+    def test_apply_fails_before_loading_config(self):
+        for command in ("maintenance", "worktree-reclaim"):
+            with self.subTest(command=command), self.assertRaisesRegex(shift_cli.ShiftError, "apply is disabled"):
+                shift_cli.run_shift(SimpleNamespace(shift_command=command, apply=True))
+
+    def test_preview_timeout_is_persisted_without_retry(self):
+        self.reclaim.side_effect = lambda: preview_worktrees(["child"])
+        with patch("phalanx.maintenance.subprocess.run", side_effect=subprocess.TimeoutExpired("child", 90)):
+            self.assertIn("exceeded its time budget", self.run_batch()["reason"])
+        self.assertEqual(self.run_batch()["state"], "skipped")
+        self.reclaim.assert_called_once()
 
     def test_counter_failure_skips_resource_actions(self):
         self.sample.side_effect = resource_sample

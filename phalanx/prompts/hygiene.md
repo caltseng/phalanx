@@ -6,13 +6,11 @@ catch-up if it would block rotation or delivery and use a later scheduled wake. 
 command and cadence, not a second automation. It claims at most one batch per 24 hours per
 local worktree root and does not replay missed intervals. If busy, skip rather than wait.
 
-**Worktrees.** Use the default dry run unless the operator has independently verified and
-enforced exclusive access to each exact target for the entire batch. Then pass `--apply`,
-`--exclusive-item ITEM HEAD` for each verified target (at most five), and
-`--exclusive-evidence "<sanitized evidence>"`. Freshly verify native sessions cannot restore
-or use the paths, external clients cannot access them, and the checkout filesystem is safe.
-An archive receipt, idle session, or Phalanx lock alone cannot prove this. Never take resources
-offline or change permissions to manufacture exclusivity. See the [operator guide](../../docs/worktree-inventory.md).
+**Worktrees.** Use the default dry run. Apply is unavailable until a runtime can enforce
+exclusion for each exact path through removal and verify filesystem preservation, including
+non-Git metadata. An archive receipt, idle session, or Phalanx lock cannot prove this. Never
+take resources offline or change permissions to manufacture exclusivity. See the
+[operator guide](../../docs/worktree-inventory.md).
 
 **Sample.** The batch reads bounded current CPU and working-set counters plus available
 memory where supported. Inspect the receipt. Unknown or unavailable counters mean skip
