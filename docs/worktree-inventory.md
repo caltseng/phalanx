@@ -107,7 +107,8 @@ Under the repository's workspace lock, after the checks above pass at the exact 
    handle exists and keeps later opens out until deletion.
 3. Through those handles, independently of Git status: requires exactly the index's files plus
    the `.git` pointer and only their parent directories (so any ignored, untracked or missing
-   file or empty directory blocks), and that every file is
+   file or empty directory blocks), that the index equals the HEAD tree (so changes staged
+   after the earlier status check block), and that every file is
    byte-identical to its index blob or exactly that blob's CRLF checkout form. It rejects NTFS
    alternate data streams on files and directories, extended attributes, extra hard links, and
    attributes other than hidden, archive, normal, compressed and not-content-indexed (read-only,

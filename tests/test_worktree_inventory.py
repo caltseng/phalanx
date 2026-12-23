@@ -438,6 +438,25 @@ class WorktreeInventoryTests(unittest.TestCase):
                 (self.workspace.path / kept.parts[0]).rmdir()
 
     @fenced
+    def test_changes_staged_by_an_external_client_block_removal(self):
+        def modified(root, stack):
+            (root / "source").write_bytes(b"staged edit\n")
+            git(root, "add", "source")
+
+        def added(root, stack):
+            (root / "staged.txt").write_bytes(b"staged file\n")
+            git(root, "add", "staged.txt")
+
+        for hook, name, content in ((modified, "source", b"staged edit\n"), (added, "staged.txt", b"staged file\n")):
+            with self.subTest(name=name), self.fence_hook(hook):
+                result = self.reclaim(self.api(self.execution("item")), apply=True)
+                self.assert_preserved_in_place(result, "Fenced worktree index differs from HEAD")
+                self.assertEqual((self.workspace.path / name).read_bytes(), content)
+                self.assertIn(name, git(self.workspace.path, "diff", "--cached", "--name-only"))
+                git(self.workspace.path, "reset", "-q", "--hard")
+                (self.workspace.path / "staged.txt").unlink(missing_ok=True)
+
+    @fenced
     def test_entries_created_after_the_hold_are_preserved(self):
         real = _check_current
 

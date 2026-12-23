@@ -519,12 +519,23 @@ def _verify_fenced(api, tree, row, manager, common, mapping, history, admin, qua
     algorithm = git(admin, "--git-dir", str(admin), "rev-parse", "--show-object-format").strip()
     if algorithm not in {"sha1", "sha256"}:
         raise WorkspaceError("Unsupported Git object format")
-    expected = {}
+    expected, staged = {}, {}
     for record in filter(None, git(admin, "--git-dir", str(admin), "ls-files", "-v", "--stage", "-z").split("\0")):
-        match = re.fullmatch(r"H (?:100644|100755|120000) ([0-9a-f]+) 0\t(.+)", record, re.S)
+        match = re.fullmatch(r"H (100644|100755|120000) ([0-9a-f]+) 0\t(.+)", record, re.S)
         if not match:
             raise WorkspaceError("Git index has submodules, unresolved entries or flags that can hide local changes")
-        expected[match[2]] = match[1]
+        expected[match[3]] = match[2]
+        staged[match[3]] = (match[1], match[2])
+    committed = {}
+    for record in filter(None, git(admin, "--git-dir", str(admin), "ls-tree", "-r", "--full-tree", "-z",
+                                   "HEAD").split("\0")):
+        match = re.fullmatch(r"(\d+) \w+ ([0-9a-f]+)\t(.+)", record, re.S)
+        if not match:
+            raise WorkspaceError("Fenced worktree HEAD tree could not be read")
+        committed[match[3]] = (match[1], match[2])
+    if staged != committed:
+        # Moving a worktree skips Git's dirty-worktree refusal, so staged changes must block here.
+        raise WorkspaceError("Fenced worktree index differs from HEAD")
     if set(files) != set(expected):
         raise WorkspaceError("Fenced worktree has files outside the Git index or is missing indexed files")
     if {entry.name for entry in tree.entries if entry.directory and entry.name} != _ancestors(expected):
