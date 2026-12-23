@@ -455,7 +455,7 @@ def run_shift(args):
         # Explicit heartbeat workflows retain their existing timing and wake semantics.
         if args.shift_command == "status":
             captain_id = args.as_captain
-        elif args.shift_command in {"heartbeat", "wake", "handoff", "retirement-batch"}:
+        elif args.shift_command in {"heartbeat", "wake", "handoff", "retirement-batch", "cleanup-handoff"}:
             captain_id = None
         else:
             captain_id = getattr(args, "captain", None)
@@ -489,8 +489,8 @@ def run_shift(args):
             "archive-result": lambda: archive_result(api, args.session, args.outcome, args.reason, args.by),
             "worktree-inventory": lambda: inventory(api, config, charter, repository_remotes(api)),
             "worktree-reclaim": lambda: reclaim(api, config, charter, repository_remotes(api), limit=args.limit),
-            "maintenance": lambda: maintenance(config, lambda: reclaim(
-                api, config, charter, repository_remotes(api), limit=DAILY_LIMIT)),
+            "maintenance": lambda: maintenance(config, lambda offset: reclaim(
+                api, config, charter, repository_remotes(api), limit=DAILY_LIMIT, preview_offset=offset)),
             "maintenance-reconcile": lambda: reconcile_maintenance(config, args.started_at, args.evidence),
             "launch": lambda: shift.launch_fill(api, config, charter, args.captain,
                 independent_final_head_review=args.independent_final_head_review, charter_revision=args.charter_revision)

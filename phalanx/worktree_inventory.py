@@ -501,7 +501,8 @@ def _prune_preview(manager):
     return "Prune preview found no stale Git registrations"
 
 
-def reclaim(api, config, charter, repositories, *, limit=DEFAULT_RECLAIM_LIMIT, apply=False, exclusive=None):
+def reclaim(api, config, charter, repositories, *, limit=DEFAULT_RECLAIM_LIMIT, apply=False,
+            exclusive=None, preview_offset=None):
     if not 1 <= limit <= MAX_RECLAIM_LIMIT:
         raise WorkspaceError(f"Reclamation batch limit must be between 1 and {MAX_RECLAIM_LIMIT}")
     if apply and (not exclusive or len(exclusive) > limit or any(
@@ -518,6 +519,18 @@ def reclaim(api, config, charter, repositories, *, limit=DEFAULT_RECLAIM_LIMIT, 
         else:
             candidates[row["repository"]].append(row)
     attempts = 0
+    pagination = {}
+    if not apply and preview_offset is not None:
+        ordered = [row for repository in sorted(candidates)
+                   for row in sorted(candidates[repository], key=lambda row: row["path"])]
+        start = preview_offset % len(ordered) if ordered else 0
+        candidates.clear()
+        for row in ordered[:start]:
+            row["reclamation_blockers"].append("Deferred by preview rotation")
+            remaining.append(row)
+        for row in ordered[start:]:
+            candidates[row["repository"]].append(row)
+        pagination["next_preview_offset"] = start + limit if start + limit < len(ordered) else 0
     hold = "Deferred after uncertain worktree removal; inspect the maintenance receipt"
     for repository, rows in candidates.items():
         remaining_preview_time(0)
@@ -585,4 +598,4 @@ def reclaim(api, config, charter, repositories, *, limit=DEFAULT_RECLAIM_LIMIT, 
             "selected": selected, "remaining_blockers": dict(sorted(blockers.items())),
             "uncertain_removals": uncertain,
             "remaining_worktrees": remaining, "unmapped_entries": report["unmapped_entries"],
-            "prune": prune, "errors": report["errors"]}
+            "prune": prune, "errors": report["errors"], **pagination}

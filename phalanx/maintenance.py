@@ -34,6 +34,9 @@ def _receipt(path):
         raise ValueError("Maintenance receipt has no time zone")
     if data["state"] not in {"running", "finished", "failed"}:
         raise ValueError("Unrecognized maintenance receipt state")
+    offset = data.get("next_preview_offset", 0)
+    if type(offset) is not int or offset < 0:
+        raise ValueError("Invalid maintenance preview offset")
     return data
 
 
@@ -160,13 +163,16 @@ def maintenance(config, preview):
             return {"state": "skipped", "reason": "Already claimed within the daily cadence",
                     "last_batch": last}
         uncertain = _uncertain(last)
+        offset = last.get("next_preview_offset", 0) if last else 0
+        # If interrupted, don't restart the next batch on the same candidate.
         batch = {"state": "running", "started_at": started.isoformat(), "uncertain": uncertain,
-                 "apply_blocker": APPLY_BLOCKER}
+                 "apply_blocker": APPLY_BLOCKER, "next_preview_offset": offset + 1}
         write_json(path, batch)
         try:
             batch["resources"] = resource_sample()
             batch["resources"]["sampled_at"] = datetime.now(UTC).isoformat()
-            batch["worktrees"] = preview_worktrees(preview)
+            batch["worktrees"] = preview_worktrees(lambda: preview(offset))
+            batch["next_preview_offset"] = batch["worktrees"]["next_preview_offset"]
             batch["state"] = "finished"
         except (APIError, OSError, PreviewBudgetExceeded, WorkspaceError) as error:
             batch.update(state="failed", reason=str(error))
