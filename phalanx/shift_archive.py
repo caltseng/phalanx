@@ -196,7 +196,11 @@ def _archive_preservation(path, fallback_branch, *, completed=None, workspace=No
 
 def archive_check(api, config, charter, session_id, reported_by, *, item_id=None, worktree=None,
                   no_worktree=False):
-    """Check preservation only; the creator uses its runtime's tools to actually archive."""
+    """Check preservation only; the creator uses its runtime's tools to actually archive.
+
+    Like launch, an item's eligibility comes from the server registry and this runner's checkout
+    mapping; charter repository lists order work and never decide archival eligibility.
+    """
     current = archive_status(api, session_id)
     record = current["record"]
     if record and record["outcome"] in ("archived", "refused"):
@@ -212,12 +216,12 @@ def archive_check(api, config, charter, session_id, reported_by, *, item_id=None
         if item_id:
             item = api(f"/v1/items/{_q(item_id)}")
             repository = item["repository_id"]
-            if repository not in charter["repositories"]:
-                raise WorkspaceError(f"Repository {repository} is outside the charter")
-            mapping = config["repositories"][repository]
             remote = repository_remotes(api).get(repository)
             if remote is None:
                 raise WorkspaceError(f"Repository {repository} is not registered")
+            mapping = config["repositories"].get(repository)
+            if not mapping or not mapping.get("checkout") or not mapping.get("base_branch"):
+                raise WorkspaceError(f"Repository {repository} has no checkout mapping on this runner")
             manager = WorkspaceManager(mapping["checkout"], remote, config["worktrees"])
             state = item["execution"]["state"]
             if state["status"] == "completed" and state["stage"] == "delivery" and state["target"] == "checked_in":
