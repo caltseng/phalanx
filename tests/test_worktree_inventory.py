@@ -140,7 +140,8 @@ class WorktreeInventoryTests(unittest.TestCase):
         git(path, "push", "origin", "HEAD:refs/heads/main")
         git(path, "fetch", "origin", "main")
         admin = Path(git(path, "rev-parse", "--absolute-git-dir"))
-        for name in ("phalanx-writer.json", "phalanx-writer-retired.json", "phalanx-writer.lock", "phalanx-kickoff.md"):
+        for name in ("phalanx-writer.json", "phalanx-writer-retired.json", "phalanx-writer.lock", "phalanx-kickoff.md",
+                     "phalanx-writer-kickoff.md"):
             (admin / name).write_bytes(b"synthetic metadata")
         ignored = path / "ignored"
         ignored.mkdir()

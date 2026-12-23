@@ -73,7 +73,6 @@ PR fixes outrank new builds; if full, retain session and slot and retry every ~3
 Never preempt, replace yourself to evade limits or infer Building from spare Total.
 After fixes and checks, commit; pin HEAD with `$work capacity delivering` before pushing or observing GitHub.
 Review superseding heads or request stop.
-Check status after uncertain responses or restarts.
 
 On a known stop or cancel, `state.stopping`, an ended binding or HTTP 401: start no new work,
 reconcile in-flight effects, ask the Captain to stop this exact session and withdraw with
@@ -97,7 +96,8 @@ The reconciler records actual merges; ended writers stay ended.
 
 ## Merge decision (publication and delivery)
 
-Publish before gates pass; retain this writer. Merge only for `checked_in`/ready. Preserve
+Publish before gates pass; retain this writer. Merge only for `checked_in`/ready. Targets are
+standing authority; never seek re-approval. Preserve
 owner-merge, report and draft ceilings during outages.
 
 If status has `independent_final_head_review: true`, or repo rules, charter or owner/Captain require review:

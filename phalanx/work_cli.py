@@ -10,6 +10,7 @@ import json
 from os.path import normpath
 from pathlib import Path
 import re
+import sys
 import time
 
 from .api_client import APIClient, APIError, quote_segment
@@ -21,6 +22,8 @@ from .workspaces import owner_ref
 
 CREDENTIAL = "phalanx-writer.json"
 RETIRED = "phalanx-writer-retired.json"
+# The canonical kickoff `shift launch` stages beside the credential; `work kickoff` prints it.
+KICKOFF = "phalanx-writer-kickoff.md"
 TERMINAL = {"completed", "failed", "cancelled"}
 # Pauses between resends of the identical result request after an unknown outcome.
 RESULT_RESEND_DELAYS = (1, 3)
@@ -101,6 +104,28 @@ def credential(cwd=None):
         raise ValueError(f"{path} must hold a token and base_url")
     check_retired(git_path(cwd, RETIRED), data["token"])
     return data["base_url"], data["token"]
+
+
+def staged_kickoff(expected_sha256, cwd=None):
+    """Return the launch's staged kickoff after verifying its digest and this worktree's writer nonce."""
+    path = git_path(cwd, KICKOFF)
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError as error:
+        raise ValueError(f"No staged kickoff at {path}; ask the Captain to replay its launch") from error
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != expected_sha256.strip().lower():
+        raise ValueError(f"Staged kickoff digest {digest} does not match {expected_sha256}; stop and ask the "
+                         "Captain to replay its launch. Do not work from another kickoff.")
+    try:
+        nonce = json.loads(git_path(cwd, CREDENTIAL).read_text(encoding="utf-8")).get("nonce")
+    except (OSError, ValueError, AttributeError):
+        nonce = None
+    text = data.decode("utf-8")
+    if not isinstance(nonce, str) or not nonce or f"- Writer nonce: {nonce}\n" not in text:
+        raise ValueError("The staged kickoff does not carry this worktree's writer nonce; stop and ask the "
+                         "Captain to reconcile the launch")
+    return text
 
 
 def refuse_base_candidate(candidate, cwd=None):
@@ -248,6 +273,8 @@ def check_failure(api, args, cwd=None):
 def configure_work_parser(work):
     actions = work.add_subparsers(dest="work_command", required=True)
     actions.add_parser("status", help="show this writer, its execution and open attempt")
+    kickoff = actions.add_parser("kickoff", help="print the launch's canonical kickoff after verifying it")
+    kickoff.add_argument("--sha256", required=True, help="the kickoff digest named in the launch prompt")
     snapshot = actions.add_parser("issue-snapshot", help="read a source issue and its complete comment snapshot")
     snapshot.add_argument("repository", help="canonical source issue owner/repo")
     snapshot.add_argument("number", type=int)
@@ -338,6 +365,13 @@ def run_work(args):
         from .issue_snapshot import writer_issue_snapshot
 
         print_json(writer_issue_snapshot(args.repository, args.number))
+        return
+    if args.work_command == "kickoff":
+        text = staged_kickoff(args.sha256)
+        # Print the exact UTF-8 kickoff, whatever the console's code page.
+        sys.stdout.flush()
+        sys.stdout.buffer.write(text.encode("utf-8"))
+        sys.stdout.buffer.flush()
         return
     base_url, token = credential()
     api = guarded(APIClient(base_url, token).call, token)

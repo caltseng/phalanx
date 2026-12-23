@@ -1208,6 +1208,43 @@ class ShiftPickupTest(ShiftFixture, unittest.TestCase):
         self.assertFalse(any(flag["kind"] == "idle_capacity_with_queued_work"
                              for flag in self.api("/v1/flags")["flags"]))
 
+    def test_wake_names_launch_stalls_across_two_wakes_and_clears_them(self):
+        captain = shift.start(self.api, self.charter, "stall-captain", config=self.config)["captain"]["id"]
+        self.request("/v1/dispatch/settings", OWNER, {"max_building_writers": 3, "max_writers": 3}, method="PUT")
+        first, withdrawn = self.item(), self.item()
+        self.assertEqual(shift.wake(self.api, self.charter, captain, config=self.config)["launch_stalls"], [])
+
+        stalls = shift.wake(self.api, self.charter, captain, config=self.config)["launch_stalls"]
+        self.assertEqual([stall["item_id"] for stall in stalls], [first["id"], withdrawn["id"]])
+        for stall in stalls:
+            self.assertTrue(stall["reason"].startswith("Launch stall: eligible for"), stall)
+            self.assertIn(f"--item {stall['item_id']}", stall["required_action"])
+            self.assertGreaterEqual(stall["age_seconds"], 0)
+        self.request("/v1/dispatch/settings", OWNER, {"max_building_writers": 1, "max_writers": 1}, method="PUT")
+        stalls = shift.wake(self.api, self.charter, captain, config=self.config)["launch_stalls"]
+        self.assertEqual([stall["item_id"] for stall in stalls], [first["id"]])
+        self.request("/v1/dispatch/settings", OWNER, {"max_building_writers": 3, "max_writers": 3}, method="PUT")
+
+        launched = shift.launch(self.api, self.config, self.charter, captain, withdrawn["id"])
+        route = f"/v1/items/{withdrawn['id']}/executions/{launched['execution_id']}/writer"
+        self.api(route + "/withdraw", body={"captain_id": captain, "writer_id": launched["writer"]["id"],
+                                            "reason": "never launched"})
+        status = shift.status(self.api, self.charter, captain)
+        self.assertIn(withdrawn["id"], status["pickup_candidates"])
+        ended_at = self.api(f"/v1/operator/items/{withdrawn['id']}")["item"]["writer"]["ended_at"]
+        entry = next(row for row in status["items"] if row["item_id"] == withdrawn["id"])
+        self.assertEqual(entry["eligible_since"], ended_at)
+        stalls = shift.wake(self.api, self.charter, captain, config=self.config)["launch_stalls"]
+        self.assertEqual([stall["item_id"] for stall in stalls], [first["id"]])
+
+        self.api(f"/v1/items/{first['id']}/captain-actions",
+                 body={"captain_id": captain, "action": "held", "reason": "Explicit sequence prerequisite"})
+        stalls = shift.wake(self.api, self.charter, captain, config=self.config)["launch_stalls"]
+        self.assertEqual([(stall["item_id"], stall["eligible_since"]) for stall in stalls],
+                         [(withdrawn["id"], ended_at)])
+        shift.launch(self.api, self.config, self.charter, captain, withdrawn["id"])
+        self.assertEqual(shift.wake(self.api, self.charter, captain, config=self.config)["launch_stalls"], [])
+
     def test_fill_honors_total_cap_and_paused_or_held_pickup(self):
         captain = shift.start(self.api, self.charter, "total-fill-captain", config=self.config)["captain"]["id"]
         self.request("/v1/dispatch/settings", OWNER,
