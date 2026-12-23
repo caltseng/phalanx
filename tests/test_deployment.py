@@ -621,14 +621,18 @@ class ChecksWrapperTest(unittest.TestCase):
             environment, tree = root / "checks", root / "worktree"
             environment.mkdir()
             managed = environment.with_name(environment.name + ".phalanx-npm")
-            project = tree / "trainyobrain" / "make-10"
+            project, keys = tree / "trainyobrain" / "make-10", tree / "keys"
             prepared_project = managed / "projects" / "trainyobrain!make-10"
             project.mkdir(parents=True)
-            (environment / "nested-npm-projects.txt").write_text("trainyobrain/make-10\n")
+            keys.mkdir()
+            (environment / "nested-npm-projects.txt").write_text("trainyobrain/make-10\nkeys\n")
             for directory in (environment, managed):
                 directory.mkdir(exist_ok=True)
                 (directory / ".phalanx-npm-owner").write_text('"' + "a" * 32 + '"')
-            for workspace, prepared, name in ((tree, managed, "root"), (project, prepared_project, "nested")):
+            for workspace, prepared, name in (
+                (tree, managed, "root"), (project, prepared_project, "nested"),
+                (keys, managed / "projects" / "keys", "keys"),
+            ):
                 lock = f'{{"name":"{name}","lockfileVersion":3}}\n'
                 (workspace / "package-lock.json").write_bytes(lock.replace("\n", "\r\n").encode("utf-8-sig"))
                 modules = prepared / "node_modules" / "fixture"
@@ -645,10 +649,12 @@ class ChecksWrapperTest(unittest.TestCase):
             metadata = {"runtime": abi, "review": None, "playwright": None}
             (managed / "managed-checks.json").write_text(json.dumps(metadata))
             (tree / "package.json").write_text(json.dumps({"scripts": {
-                "ci": "npm run build -- --with-trainyobrain && npm --prefix trainyobrain/make-10 test",
+                "ci": "npm run build -- --with-trainyobrain && npm --prefix trainyobrain/make-10 test "
+                      "&& npm --prefix keys test",
                 "build": "node probe.cjs",
             }}))
             (project / "package.json").write_text('{"scripts":{"test":"node probe.cjs test:make-10"}}')
+            (keys / "package.json").write_text('{"scripts":{"test":"node probe.cjs project-keys"}}')
             script = Path(__file__).resolve().parents[1] / "scripts" / "checks.ps1"
             command = ["powershell", "-NoProfile", "-File", str(script),
                        "-EnvironmentRoot", str(environment), "npm.cmd", "run", "ci"]
@@ -667,8 +673,10 @@ class ChecksWrapperTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("root --with-trainyobrain", result.stdout)
             self.assertIn("nested test:make-10", result.stdout)
+            self.assertIn("keys project-keys", result.stdout)
             self.assertFalse((tree / "node_modules").exists())
             self.assertFalse((project / "node_modules").exists())
+            self.assertFalse((keys / "node_modules").exists())
 
             git(tree, "init", "-b", "reviewed")
             git(tree, "add", ".")
@@ -709,6 +717,29 @@ class ChecksWrapperTest(unittest.TestCase):
             self.assertIn("refusing to replace", result.stderr)
             self.assertEqual(local.read_text(), "local")
             self.assertFalse((tree / "node_modules").exists())
+            self.assertEqual(list(tree.rglob(".phalanx-checks-*")), [])
+            local.unlink()
+            local.parent.rmdir()
+
+            driver = root / "lock-root.ps1"
+            driver.write_text(
+                "$ErrorActionPreference = 'Stop'\n"
+                "function Lock-RootModules {\n"
+                "    $script:held = [IO.File]::Open("
+                "(Join-Path $PWD.Path 'node_modules\\fixture\\index.js'), 'Open', 'Read', 'Read')\n"
+                "}\n"
+                "try { & $env:CHECKS_WRAPPER -EnvironmentRoot $env:CHECKS_ENV Lock-RootModules }\n"
+                "finally { if ($script:held) { $script:held.Dispose() } }\n",
+                encoding="utf-8")
+            result = subprocess.run(
+                ["powershell", "-NoProfile", "-File", str(driver)], cwd=tree,
+                env={**env, "CHECKS_WRAPPER": str(script), "CHECKS_ENV": str(environment)},
+                capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Could not clean up prepared npm copies", result.stderr)
+            self.assertTrue((tree / "node_modules" / "fixture" / "index.js").exists())
+            self.assertFalse((project / "node_modules").exists())
+            self.assertFalse((keys / "node_modules").exists())
             self.assertEqual(list(tree.rglob(".phalanx-checks-*")), [])
 
     def test_candidate_requires_a_current_approval_and_refuses_linked_modules(self):

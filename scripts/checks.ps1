@@ -182,7 +182,7 @@ try {
         }
     }
     foreach ($directory in $directories) {
-        if (($projects.Count -or $configuredNode) -and $directory -eq $envRoot) { continue }
+        if (($projects.get_Count() -or $configuredNode) -and $directory -eq $envRoot) { continue }
         $stampPath = Join-Path $directory 'lock.sha256'
         if (-not (Test-Path -LiteralPath $stampPath -PathType Leaf)) { continue }
         if ((Get-Item -LiteralPath $stampPath -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
@@ -203,7 +203,7 @@ try {
                     $approved = $approval.branch -is [string] -and $approval.branch -and
                         $approval.head -cmatch '^([a-f0-9]{40}|[a-f0-9]{64})$' -and
                         $approval.branch -ceq $metadata.review.branch -and $approval.head -ceq $metadata.review.head
-                    if ($approved -and $projects.Count) {
+                    if ($approved -and $projects.get_Count()) {
                         $branch = & git symbolic-ref --quiet --short HEAD
                         $approved = $global:LASTEXITCODE -eq 0 -and $branch -ceq $approval.branch -and
                             (& git rev-parse --verify HEAD) -ceq $approval.head
@@ -215,14 +215,15 @@ try {
             }
             $nestedTargets = @{}
             if ($approved) {
-                foreach ($name in $projects.Keys) {
+                foreach ($entry in $projects.GetEnumerator()) {
+                    $name = $entry.Key
                     $project = Get-ProjectDirectory $directory ('projects/' + $name.Replace('/', '!'))
                     $nestedStamp = if ($project) {
                         Get-Item -LiteralPath (Join-Path $project 'lock.sha256') -Force -ErrorAction SilentlyContinue
                     }
                     if (-not $nestedStamp -or $nestedStamp.PSIsContainer -or
                         ($nestedStamp.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-                        [IO.File]::ReadAllText($nestedStamp.FullName).Trim() -ne $projects[$name].Digest) {
+                        [IO.File]::ReadAllText($nestedStamp.FullName).Trim() -ne $entry.Value.Digest) {
                         $approved = $false
                         break
                     }
@@ -274,8 +275,8 @@ try {
     }
     $preparedTargets = @($directories | ForEach-Object { [IO.Path]::GetFullPath((Join-Path $_ 'node_modules')) })
     Copy-PreparedModules $target $worktree $preparedTargets
-    foreach ($name in $projects.Keys) {
-        Copy-PreparedModules $nestedTargets[$name] $projects[$name].Directory @()
+    foreach ($entry in $projects.GetEnumerator()) {
+        Copy-PreparedModules $nestedTargets[$entry.Key] $entry.Value.Directory @()
     }
     $env:PLAYWRIGHT_BROWSERS_PATH = $browserCache
     if ($boundNode) { $env:Path = (Split-Path -Parent $boundNode) + ';' + $originalPath }
@@ -290,10 +291,13 @@ try {
 } finally {
     if ($boundNode -or $configuredNode) { $env:Path = $originalPath }
     if ($stamp) { $stamp.Dispose() }
-    foreach ($modules in $ownedModules) {
-        if ([IO.Directory]::Exists($modules)) { [IO.Directory]::Delete($modules, $true) }
+    $cleanupErrors = [Collections.Generic.List[string]]::new()
+    foreach ($path in ($ownedModules.ToArray() + $scratchDirectories.ToArray())) {
+        try {
+            if ([IO.Directory]::Exists($path)) { [IO.Directory]::Delete($path, $true) }
+        } catch [IO.IOException], [UnauthorizedAccessException] {
+            $cleanupErrors.Add("${path}: $($_.Exception.Message)")
+        }
     }
-    foreach ($scratch in $scratchDirectories) {
-        if ([IO.Directory]::Exists($scratch)) { [IO.Directory]::Delete($scratch, $true) }
-    }
+    if ($cleanupErrors.Count) { throw ('Could not clean up prepared npm copies: ' + ($cleanupErrors -join '; ')) }
 }
