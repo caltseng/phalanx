@@ -5,9 +5,8 @@ supported nonblocking command and read its receipt later. If unsupported, defer 
 operator and record why. Successors catch up after registration and capacity fill.
 One batch per root per 24 hours; skip if busy; no replay or separate schedule.
 
-The default batch removes only checkouts its own preview verified, where the
-[removal fence](../../docs/worktree-inventory.md#removal-fence-and-independent-verification) exists;
-elsewhere it previews. Use `--dry-run` only to inspect. Reconcile any uncertain removal per the
+The default batch is preview-only on every host; `--apply` is refused. A preview or receipt
+does not authorize removal. Reconcile any uncertain removal per the
 [operator guide](../../docs/worktree-inventory.md); never force-remove.
 
 Review current resource counters in the receipt. Unknown counters mean skip resource

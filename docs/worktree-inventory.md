@@ -14,10 +14,11 @@ second cleanup schedule. The batch takes a non-waiting OS lock and claims one pa
 and lock even after process restart. A missed day does not cause a backlog of batches.
 
 The default batch previews up to five candidates, rotating through the inventory across
-days even when candidates fail detailed verification. On a host with the
-[removal fence](#reclaim-finished-worktrees), the same batch then removes exactly the item and
-HEAD pairs its preview verified, rechecking each one under the fence; `--dry-run` previews only.
-Other hosts record the missing capability as `apply_blocker` and keep previewing. It also samples
+days even when candidates fail detailed verification. It never removes worktrees, on any host;
+`--dry-run` is equivalent and `--apply` is refused. A preview or receipt does not authorize removal.
+No operator-facing apply is currently supported. Any future apply must explicitly resolve and
+authorize each exact in-scope target, verify current preservation, and hold the lifecycle fence
+through removal; unknown, stale, changed or ambiguous evidence must block it. It also samples
 current process CPU, working set, and available memory when supported. Both Windows and POSIX
 samples compare CPU time across snapshots for the same PID and process start identity. Counter
 failure is reported as unavailable. Rankings don't prove ownership, disposal or idleness.
@@ -25,14 +26,12 @@ Phalanx never kills processes; only an exact native preview close, when supporte
 fresh ownership and no live consumer, is eligible. Unavailable native controls mean skip
 and record the reason, not a process-control fallback.
 The preview shares a 90-second cooperative budget across inventory, API and Git calls.
-In-flight I/O and owned Git command cleanup can extend the return time. Removal has no shared
-budget: it is bounded by the five verified pairs and per-command Git timeouts, and is never
-interrupted between its first deletion and its last. A runtime without
+In-flight I/O and owned Git command cleanup can extend the return time. A runtime without
 nonblocking command support leaves the batch for the operator rather than holding the wake.
 
 The receipt, `.<worktree-root-name>.phalanx-maintenance.json` next to the worktree root,
-contains the latest claim, counter sample, exact targets (`exclusive`, written before any
-removal), outcomes and skips. Use an
+contains the latest claim, counter sample, preview outcomes and skips; older receipts may
+also contain exact targets (`exclusive`) from an attempted removal. Use an
 operator-controlled directory and do not share receipt contents with other users. An expired
 or interrupted preview can run again at the next due interval. An interrupted or uncertain
 apply holds further removals, but does not stop future previews or delivery. Inspect every
@@ -74,9 +73,9 @@ own deadlines.
 ## Reclaim finished worktrees
 
 Preview at any time with `phx shift worktree-reclaim --dry-run --limit 20`. The manual limit
-defaults to 20 and cannot exceed 50. `worktree-reclaim --apply` is refused: removal runs only
-through `phx shift maintenance`, so every attempt is recorded under its receipt and lock and an
-uncertain outcome holds later removals.
+defaults to 20 and cannot exceed 50. Both `worktree-reclaim --apply` and
+`maintenance --apply` are refused. Previously interrupted removals must still be reconciled;
+the receipt is not authorization for a new removal.
 
 Candidate inspection rechecks the target's checkout identity, reservation, current execution and
 ended writer, local index and worktree, and commits in HEAD and the worktree's HEAD
@@ -92,7 +91,8 @@ its driver is retained.
 
 ### Removal fence and independent verification
 
-Removal needs mandatory exclusive file opens, which only Windows share modes provide. On other
+The retained internal removal mechanism is not an operator authorization or a supported apply
+path. It needs mandatory exclusive file opens, which only Windows share modes provide. On other
 hosts removal fails closed with `Host lacks mandatory exclusive file opens`: POSIX advisory
 locks cannot exclude native restores or external clients, so those checkouts stay in place.
 An archive receipt, free-text attestation or local Phalanx lock is not a substitute.
