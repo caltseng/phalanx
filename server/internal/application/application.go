@@ -185,6 +185,12 @@ func (a *App) Intake(ctx context.Context, request contract.Intake, key *string) 
 }
 
 func (a *App) intake(tx storage.Tx, request contract.Intake, key *string) (any, error) {
+	// Resolve before fingerprinting so an ID and its GitHub name share one receipt.
+	repositoryID, err := resolveRepository(tx, request.RepositoryID)
+	if err != nil {
+		return nil, err
+	}
+	request.RepositoryID = repositoryID
 	material := request.Material()
 	current, err := contract.Canonical(material)
 	if err != nil {

@@ -55,7 +55,7 @@ def build_parser():
     register.add_argument("repository")
     register.add_argument("remote")
     intake = commands.add_parser("intake", help="file a work item")
-    intake.add_argument("repository")
+    intake.add_argument("repository", help="registered repository ID or its GitHub owner/name")
     intake.add_argument("goal")
     intake.add_argument("--target", choices=TARGETS, default="checked_in",
                         help=TARGET_HELP)
@@ -72,7 +72,7 @@ def build_parser():
     intake.add_argument("--accept", action="append", default=[],
                         help="acceptance criterion; repeatable")
     issue = commands.add_parser("ingest-issue", help="file a registered repository's GitHub issue")
-    issue.add_argument("repository", help="registered Phalanx repository ID")
+    issue.add_argument("repository", help="registered repository ID or its GitHub owner/name")
     issue.add_argument("number", type=int, help="GitHub issue number in that repository")
     issue.add_argument("--target", choices=TARGETS, default="checked_in",
                        help=TARGET_HELP)

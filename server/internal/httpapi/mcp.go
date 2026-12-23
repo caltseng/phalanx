@@ -37,7 +37,7 @@ type mcpTool struct {
 // mcpTools names stable tools: saved plugin configurations call them by name.
 var mcpTools = []mcpTool{
 	{"listRepositories", "GET", "/v1/repositories", "repositories",
-		"List repositories registered with Phalanx. Use a repository's id as repository_id when creating an item.", true},
+		"List repositories registered with Phalanx. Use a repository's id, or its GitHub owner/name, as repository_id when creating an item.", true},
 	{"createItem", "POST", "/v1/items", "intake",
 		"File a new Phalanx work item for a registered repository. goal states the work; target defaults to checked_in (merged). " +
 			"Pass a new idempotency_key for each new item and reuse it when retrying, so a retry cannot file a duplicate. " +

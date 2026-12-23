@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/caltseng/phalanx/server/internal/contract"
 	"github.com/caltseng/phalanx/server/internal/testdb"
 )
 
@@ -80,6 +81,56 @@ func TestNativeValidationDetailsAndIntakeReplay(t *testing.T) {
 	var executions []json.RawMessage
 	if err := json.Unmarshal(history.Body.Bytes(), &executions); err != nil || history.Code != 200 || len(executions) != 1 {
 		t.Fatal("refusal or replay created extra execution history", history.Body.String(), err)
+	}
+}
+
+func TestIntakeResolvesGitHubRepositoryNames(t *testing.T) {
+	app, path := fixtureAppDatabase(t)
+	h := &Handler{App: app, Owner: "owner", Runner: "runner"}
+	items := func() int {
+		t.Helper()
+		var count int
+		if err := testdb.Open(t, path).QueryRow("SELECT count(*) FROM work_items").Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	post := func(repository, key string, status int) map[string]any {
+		t.Helper()
+		w := nativeRequest(h, "POST", "/v1/items", "owner",
+			`{"repository_id":"`+repository+`","goal":"Resolve names"}`, key)
+		var body map[string]any
+		if w.Code != status || json.Unmarshal(w.Body.Bytes(), &body) != nil {
+			t.Fatalf("%s: %d %s", repository, w.Code, w.Body.String())
+		}
+		return body
+	}
+	byID := post("fixture", "same-key", 201)
+	for _, name := range []string{"example/fixture", "Example/FIXTURE"} {
+		if replay := post(name, "same-key", 201); replay["id"] != byID["id"] || replay["repository_id"] != "fixture" {
+			t.Fatalf("%s retry with the ID's key = %v, want item %v", name, replay, byID["id"])
+		}
+	}
+	byName := post("EXAMPLE/fixture", "", 201)
+	if byName["repository_id"] != "fixture" || byName["id"] == byID["id"] {
+		t.Fatalf("owner/name intake stored %v", byName)
+	}
+	before := items()
+	if detail := post("example/unknown", "", 404)["detail"]; !strings.Contains(detail.(string), "example/unknown") {
+		t.Fatalf("unregistered detail = %v", detail)
+	}
+	if _, err := app.Register(t.Context(), contract.Registration{ID: "mirror", Remote: "git@github.com:Example/Fixture"}); err != nil {
+		t.Fatal(err)
+	}
+	if detail := post("example/fixture", "", 409)["detail"].(string); !strings.Contains(detail, "fixture, mirror") {
+		t.Fatalf("ambiguous detail = %v", detail)
+	}
+	if post("fixture", "", 201)["repository_id"] != "fixture" || items() != before+1 {
+		t.Fatal("exact ID must still resolve, and refused names must not create items")
+	}
+	var registrations int
+	if err := testdb.Open(t, path).QueryRow("SELECT count(*) FROM repositories").Scan(&registrations); err != nil || registrations != 2 {
+		t.Fatalf("resolution registered repositories: %d (%v)", registrations, err)
 	}
 }
 
