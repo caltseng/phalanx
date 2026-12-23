@@ -384,11 +384,10 @@ This is one worked example of the shared workflow.
 3. To launch a worker, the Captain runs `shift launch`, then creates one session with `create_session`:
    - `project_id` set to the returned `session_workspace`: the shift config's folder project for its `worktrees` folder. One project covers every item worktree, so the owner trusts it once. Registering each worktree as its own project would hold every launch on a trust prompt, and autopilot denies tools until it is answered;
    - `name` set to `session_name`, the server's redacted `writer_session_name` from the item response. Upgrade the server before using a client that expects this field;
-   - kickoff `prompt` set to `launch_prompt`, with mode `autopilot`. This short prompt names the item
-     worktree, full nonce and `kickoff_sha256`; the writer runs `work kickoff --sha256 <digest>` to
-     print the exact canonical `kickoff` staged in the worktree's Git directory, and stops if the
-     digest or nonce doesn't match. Never retype the kickoff. Create the session from the Captain
-     chat itself; a delegated agent without `create_session` cannot launch writers.
+   - kickoff `prompt` set to `launch_prompt`, with mode `autopilot`. It names the item worktree,
+     full nonce and `kickoff_sha256`; the writer runs `work kickoff --sha256 <digest>` to print the
+     exact `kickoff` staged in the worktree's Git directory, stopping on a digest or nonce mismatch.
+     Create it from the Captain chat itself, never through an agent lacking `create_session`.
 
    It confirms the session with `shift writer --session-id <session ID>` and, when the
    runtime returns a link, `--session-url <that exact link>`; never construct a URL from an ID.

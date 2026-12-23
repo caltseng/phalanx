@@ -73,7 +73,6 @@ PR fixes outrank new builds; if full, retain session and slot and retry every ~3
 Never preempt, replace yourself to evade limits or infer Building from spare Total.
 After fixes and checks, commit; pin HEAD with `$work capacity delivering` before pushing or observing GitHub.
 Review superseding heads or request stop.
-Check status after uncertain responses or restarts.
 
 On a known stop or cancel, `state.stopping`, an ended binding or HTTP 401: start no new work,
 reconcile in-flight effects, ask the Captain to stop this exact session and withdraw with
@@ -164,7 +163,7 @@ leading tags (case-insensitive) and whitespace. Retry failed edits next pass.
   `{"outcome": "succeeded", "reviewed_candidate": "<SHA>", "review_notes": "<evidence>"}`, or
   `{"outcome": "changes_required", "candidate": "<SHA>", "review_notes": "<findings>"}`.
 - `publication`: push to `origin` and $publication
-  Use the `gh` CLI from the worktree, never app-native
+  Use the `gh` CLI from the worktree (`gh pr create`, `gh pr ready`, `gh pr edit`), never app-native
   PR tools. If `gh auth status` confirms the host's owner account and `repo` scope, ignore app
   relink errors. If `gh` is unauthenticated, record a `gh auth` blocker, not an app relink.
   Reconcile current-execution PRs in all states. Create only if a bounded search finds no match.
