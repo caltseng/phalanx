@@ -122,17 +122,24 @@ def _archive_local_revision(path, *, allow_detached=False):
             "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD",
             "rebase-merge", "rebase-apply", "sequencer", "BISECT_START")):
         raise WorkspaceError(f"Worktree has an in-progress Git operation: {path}")
-    branch = symbolic_head(path, "--short", allow_detached=allow_detached)
-    if branch is not None:
-        git(path, "check-ref-format", f"refs/heads/{branch}")
+    ref = symbolic_head(path, "--no-recurse", allow_detached=allow_detached)
+    branch = None
+    if ref is not None:
+        if not ref.startswith("refs/heads/"):
+            raise WorkspaceError(f"Worktree HEAD does not point to a branch: {path}")
+        git(path, "check-ref-format", ref)
+        branch = ref.removeprefix("refs/heads/")
     head = git(path, "--no-replace-objects", "rev-parse", "--verify", "HEAD^{commit}").strip()
     return branch, head
 
 
-def _archive_preservation(path, fallback_branch, *, completed=None):
-    # Only a completed delivery names the branch a detached checkout must be preserved on.
+def _archive_preservation(path, fallback_branch, *, completed=None, workspace=None):
     revision = _archive_local_revision(path, allow_detached=completed is not None)
-    branch = revision[0] or completed[0]
+    if completed is not None:
+        expected = (None if workspace.detached else workspace.branch, workspace.head)
+        if revision != expected:
+            raise WorkspaceError("Worktree changed before archive preservation checks")
+    branch = completed[0] if completed is not None else revision[0]
     branch_exists = git(path, "ls-remote", "--heads", "origin", f"refs/heads/{branch}").strip()
     # A squash merge preserves the exact delivery without preserving its head ancestry.
     deleted_delivered_head = (not branch_exists and completed is not None
@@ -168,6 +175,7 @@ def archive_check(api, config, charter, session_id, reported_by, *, item_id=None
     if current["active"]:
         return {"can_archive": False, "reason": "The writer, Captain handoff or creator cleanup has not ended"}
     completed = None
+    workspace = None
     try:
         if current["writers"] and (not item_id or any(
                 writer["item_id"] != item_id for writer in current["writers"])):
@@ -196,7 +204,7 @@ def archive_check(api, config, charter, session_id, reported_by, *, item_id=None
         if worktree:
             path = Path(worktree)
             fallback = (item.get("target_branch") or mapping["base_branch"]) if item_id else None
-            _archive_preservation(path, fallback, completed=completed)
+            _archive_preservation(path, fallback, completed=completed, workspace=workspace)
     except WorkspaceError as error:
         record = archive_result(api, session_id, "blocked", str(error), reported_by)
         return {"can_archive": False, **record}

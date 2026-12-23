@@ -20,6 +20,7 @@ class Workspace:
     branch: str
     head: str
     dirty: bool
+    detached: bool = False
 
 
 git = partial(git_text, error=WorkspaceError)
@@ -180,17 +181,17 @@ class WorkspaceManager:
             raise WorkspaceError(f"Workspace path is occupied without a Git registration: {path}")
         return found
 
-    def worktree_identity(self, path: Path, branch: str, common: Path,
-                          *, git_flags: tuple[str, ...] = (),
-                          allow_detached: bool = False) -> tuple[Path, str]:
+    def worktree_identity(self, path: Path, branch: str | None, common: Path,
+                          *, git_flags: tuple[str, ...] = ()) -> tuple[Path, str]:
         """Verify the checkout and return its Git directory and HEAD without a status scan."""
         top, actual_common, git_dir, head = _rev_parse(
             path, "--show-toplevel", "--path-format=absolute", "--git-common-dir",
             "--absolute-git-dir", "--verify", "HEAD^{commit}", count=4, git_flags=git_flags,
         )
-        actual_branch = symbolic_head(path, "--no-recurse", allow_detached=allow_detached)
+        expected_branch = f"refs/heads/{branch}" if branch is not None else None
+        actual_branch = symbolic_head(path, "--no-recurse", allow_detached=branch is None)
         if (Path(top).resolve() != path or Path(actual_common).resolve() != common
-                or actual_branch not in (f"refs/heads/{branch}", *((None,) if allow_detached else ()))):
+                or actual_branch != expected_branch):
             raise WorkspaceError(f"Workspace checkout identity changed: {path}")
         # Verify the backlink as well as the shared repository and symbolic branch.
         # A copied .git pointer can otherwise impersonate the registered checkout.
@@ -205,11 +206,11 @@ class WorkspaceManager:
             raise WorkspaceError(f"Workspace Git metadata points to a different checkout: {path}")
         return git_dir, head
 
-    def _snapshot(self, path: Path, branch: str, common: Path, *, allow_detached: bool = False) -> Workspace:
-        _, head = self.worktree_identity(path, branch, common, allow_detached=allow_detached)
+    def _snapshot(self, path: Path, branch: str, common: Path, *, detached: bool = False) -> Workspace:
+        _, head = self.worktree_identity(path, None if detached else branch, common)
         # Ignored build output cannot change the candidate, so it is not dirty.
         dirty = bool(status(path))
-        return Workspace(path, branch, head, dirty)
+        return Workspace(path, branch, head, dirty, detached)
 
     def inspect(self, item_id: str) -> Workspace:
         """Verify an existing workspace without creating or repairing it."""
@@ -225,15 +226,20 @@ class WorkspaceManager:
         common = self.verify_checkout()
         with _git_lock(common):
             path, branch, owner_ref = self.reserved_location(common, item_id)
+            detached = False
             if completed is not None:
-                branch = completed[0]
-            detached = completed is not None
+                actual = symbolic_head(path, "--no-recurse", allow_detached=True) if path.is_dir() else None
+                detached = actual is None
+                if actual != f"refs/heads/{branch}":
+                    branch = completed[0]
+                    if not detached and actual != f"refs/heads/{branch}":
+                        raise WorkspaceError(f"Git worktree registration conflicts with {path} ({branch})")
             if not self._registered(path, branch, allow_detached=detached):
                 raise WorkspaceError("The item worktree is absent")
             owners = git(self.checkout, "for-each-ref", "--format=%(refname)", owner_ref)
             if owner_ref not in owners.splitlines():
                 raise WorkspaceError("Cannot verify workspace ownership")
-            snapshot = self._snapshot(path, branch, common, allow_detached=detached)
+            snapshot = self._snapshot(path, branch, common, detached=detached)
             if completed is not None and snapshot.head != completed[1]:
                 merge = completed[2]
                 if not merge or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", merge):

@@ -348,7 +348,10 @@ Immediately before archiving, the creator runs `shift archive-check` with the wr
 `--item` (`--worktree` for a helper or Captain with a Git worktree; `--no-worktree` only after
 runtime inspection confirms no Git worktree or persistent work). It fails closed unless the
 session's work is preserved on origin and its worktree is clean; it changes only
-remote-tracking refs. `can_archive: true` is preservation evidence, not authority: the
+remote-tracking refs. For a completed writer that retained an existing PR, the owned item worktree
+can still be on its exact reserved branch. Preservation uses the recorded PR branch on origin,
+not the local branch name, and does not touch any other worktree or local branch.
+`can_archive: true` is preservation evidence, not authority: the
 creator also verifies ownership, runtime authority and fresh native/Phalanx eligibility under
 the cleanup policy. A passing check alone cannot authorize an archive.
 

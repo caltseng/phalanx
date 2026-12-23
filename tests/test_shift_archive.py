@@ -110,7 +110,7 @@ class ShiftArchiveTest(ShiftRepositoryFixture, SharedServerFixture, unittest.Tes
                              for call in api.call_args_list))
         return checked
 
-    def completed_nondefault_writer(self, *, squash=False, later_integration=False):
+    def completed_nondefault_writer(self, *, squash=False, later_integration=False, retain_pr=False):
         checkout = Path(self.config["repositories"]["repo"]["checkout"])
         remote = "https://github.com/example/archive.git"
         local = git(checkout, "remote", "get-url", "origin")
@@ -127,12 +127,16 @@ class ShiftArchiveTest(ShiftRepositoryFixture, SharedServerFixture, unittest.Tes
             "captain_id": captain, "writer_id": launched["writer"]["id"], "session_id": "worker"})
         worktree = Path(launched["worktree"])
         branch = "topic/registered-delivery"
-        git(worktree, "branch", "-m", branch)
+        topic_ref = f"refs/heads/{branch}"
+        if not retain_pr:
+            git(worktree, "branch", "-m", branch)
         (worktree / "delivered.txt").write_text("Delivered change\n", encoding="utf-8")
         git(worktree, "add", "delivered.txt")
         git(worktree, "commit", "-qm", "Delivered change")
         head = git(worktree, "rev-parse", "HEAD")
-        git(worktree, "push", "-q", "origin", "HEAD")
+        git(worktree, "push", "-q", "origin", f"HEAD:{topic_ref}")
+        if retain_pr:
+            git(checkout, "update-ref", topic_ref, head)
         base_url, token = credential(worktree)
         writer_api = APIClient(base_url, token).call
         binding = writer_api("/v1/writer")
@@ -155,7 +159,7 @@ class ShiftArchiveTest(ShiftRepositoryFixture, SharedServerFixture, unittest.Tes
         git(checkout, "push", "-q", "origin", "main")
         if later_integration:
             git(worktree, "merge", "--no-ff", "main", "-m", "Later writer integration")
-            git(worktree, "push", "-q", "origin", "HEAD")
+            git(worktree, "push", "-q", "origin", f"HEAD:{topic_ref}")
         self.api(route + "/github-observation", body={
             "observed_at": datetime.now(UTC).isoformat(), "target_base": "main",
             "pr": {"number": 7, "state": "closed", "merged": True, "draft": False,
@@ -164,6 +168,61 @@ class ShiftArchiveTest(ShiftRepositoryFixture, SharedServerFixture, unittest.Tes
         closed = self.api(f"/v1/items/{item['id']}")
         self.assertEqual(closed["execution"]["state"]["status"], "completed")
         return item["id"], worktree, head
+
+    def test_completed_retained_pr_archive_leaves_other_worktree_and_branch_alone(self):
+        item, worktree, head = self.completed_nondefault_writer(retain_pr=True, squash=True)
+        checkout = Path(self.config["repositories"]["github"]["checkout"])
+        branch = "topic/registered-delivery"
+        reserved = git(worktree, "branch", "--show-current")
+        other = checkout.parent / "other-worktree"
+        git(checkout, "update-ref", f"refs/heads/{branch}", f"{head}~1")
+        git(checkout, "worktree", "add", "-q", str(other), branch)
+        (other / "keep.txt").write_text("Unrelated local work\n", encoding="utf-8")
+        refs = git(checkout, "for-each-ref", "refs/heads", "refs/phalanx")
+        registrations = git(checkout, "worktree", "list", "--porcelain")
+
+        self.assert_completed_archive_checks_once(item)
+        git(worktree, "push", "-q", "origin", "--delete", branch)
+        self.assertTrue(self.check_archive(item)["can_archive"])
+        git(worktree, "push", "-q", "origin", f"{head}~1:refs/heads/{branch}")
+        blocked = self.check_archive(item)
+        self.assertFalse(blocked["can_archive"], blocked)
+        self.assertIn(f"not pushed to origin/{branch}", blocked["reason"])
+
+        self.assertEqual(git(checkout, "for-each-ref", "refs/heads", "refs/phalanx"), refs)
+        self.assertEqual(git(checkout, "worktree", "list", "--porcelain"), registrations)
+        self.assertEqual(git(worktree, "branch", "--show-current"), reserved)
+        self.assertEqual((other / "keep.txt").read_text(encoding="utf-8"), "Unrelated local work\n")
+
+    def test_completed_retained_pr_archive_rejects_branch_changed_after_inspection(self):
+        item, worktree, _ = self.completed_nondefault_writer(retain_pr=True)
+        original = workspaces.WorkspaceManager.inspect_completed
+
+        def inspect_then_switch(manager, *args, **kwargs):
+            snapshot = original(manager, *args, **kwargs)
+            git(worktree, "switch", "-q", "-c", "topic/unrelated")
+            return snapshot
+
+        with mock.patch.object(workspaces.WorkspaceManager, "inspect_completed", inspect_then_switch):
+            blocked = self.check_archive(item)
+        self.assertFalse(blocked["can_archive"], blocked)
+        self.assertIn("changed before archive preservation", blocked["reason"])
+        self.assertIn("registration conflicts", self.check_archive(item)["reason"])
+
+    def test_completed_archive_rejects_detach_at_same_head_after_inspection(self):
+        item, worktree, _ = self.completed_nondefault_writer()
+        original = workspaces.WorkspaceManager.inspect_completed
+
+        def inspect_then_detach(manager, *args, **kwargs):
+            snapshot = original(manager, *args, **kwargs)
+            git(worktree, "switch", "-q", "--detach")
+            return snapshot
+
+        with mock.patch.object(workspaces.WorkspaceManager, "inspect_completed", inspect_then_detach):
+            blocked = self.check_archive(item)
+        self.assertFalse(blocked["can_archive"], blocked)
+        self.assertIn("changed before archive preservation", blocked["reason"])
+        self.assertTrue(self.check_archive(item)["can_archive"])
 
     def test_completed_registered_nondefault_archive_uses_delivered_identity(self):
         item, worktree, head = self.completed_nondefault_writer()
@@ -271,13 +330,14 @@ class ShiftArchiveTest(ShiftRepositoryFixture, SharedServerFixture, unittest.Tes
         self.assertTrue(self.check_archive(item)["can_archive"])
 
     def test_completed_merge_tree_still_requires_pushed_history_and_exact_target_merge(self):
-        item, worktree, _ = self.completed_nondefault_writer(later_integration=True)
+        item, worktree, _ = self.completed_nondefault_writer(later_integration=True, retain_pr=True)
         checkout = Path(self.config["repositories"]["github"]["checkout"])
+        topic_ref = "refs/heads/topic/registered-delivery"
         git(worktree, "commit", "--allow-empty", "-qm", "Unpushed identical tree")
         checked = self.check_archive(item)
         self.assertFalse(checked["can_archive"], checked)
         self.assertIn("not pushed", checked["reason"])
-        git(worktree, "push", "-q", "origin", "HEAD")
+        git(worktree, "push", "-q", "origin", f"HEAD:{topic_ref}")
         self.assertTrue(self.check_archive(item)["can_archive"])
         merge = self.api(f"/v1/items/{item}")["execution"]["state"]["final_output"]["merge_commit"]
         git(checkout, "push", "-q", "--force", "origin", f"{merge}~1:main")
@@ -291,7 +351,7 @@ class ShiftArchiveTest(ShiftRepositoryFixture, SharedServerFixture, unittest.Tes
         git(checkout, "commit", "-qm", "Unrelated main change")
         git(checkout, "push", "-q", "origin", "main")
         git(worktree, "merge", "--no-ff", "main", "-m", "Unrelated integration")
-        git(worktree, "push", "-q", "origin", "HEAD")
+        git(worktree, "push", "-q", "origin", f"HEAD:{topic_ref}")
         checked = self.check_archive(item)
         self.assertFalse(checked["can_archive"], checked)
         self.assertIn("exact merge tree", checked["reason"])
@@ -319,7 +379,7 @@ class ShiftArchiveTest(ShiftRepositoryFixture, SharedServerFixture, unittest.Tes
         self.assertTrue(self.check_archive(item)["can_archive"])
 
     def test_completed_archive_blocks_dirty_unpushed_and_different_pushed_heads(self):
-        item, worktree, _ = self.completed_nondefault_writer()
+        item, worktree, _ = self.completed_nondefault_writer(retain_pr=True)
         (worktree / "notes.txt").write_text("Keep local notes\n", encoding="utf-8")
         checked = self.check_archive(item)
         self.assertFalse(checked["can_archive"], checked)
@@ -327,15 +387,20 @@ class ShiftArchiveTest(ShiftRepositoryFixture, SharedServerFixture, unittest.Tes
         git(worktree, "add", "notes.txt")
         git(worktree, "commit", "-qm", "Unpublished follow-up")
         self.assertFalse(self.check_archive(item)["can_archive"])
-        git(worktree, "push", "-q", "origin", "HEAD")
+        git(worktree, "push", "-q", "origin", "HEAD:refs/heads/topic/registered-delivery")
         checked = self.check_archive(item)
         self.assertFalse(checked["can_archive"], checked)
         self.assertIn("delivered head", checked["reason"])
         self.assertEqual((worktree / "notes.txt").read_text(encoding="utf-8"), "Keep local notes\n")
 
     def test_completed_archive_retains_remote_registration_and_backlink_guards(self):
-        item, worktree, _ = self.completed_nondefault_writer()
+        item, worktree, _ = self.completed_nondefault_writer(retain_pr=True)
         checkout = Path(self.config["repositories"]["github"]["checkout"])
+        owner = workspaces.owner_ref(worktree)
+        reservation = git(checkout, "rev-parse", owner)
+        git(checkout, "update-ref", "-d", owner)
+        self.assertIn("ownership", self.check_archive(item)["reason"])
+        git(checkout, "update-ref", owner, reservation)
         git_dir = Path(git(worktree, "rev-parse", "--absolute-git-dir"))
         backlink = git_dir / "gitdir"
         original = backlink.read_bytes()
