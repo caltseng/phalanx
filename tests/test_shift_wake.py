@@ -125,8 +125,9 @@ class PreparedChecksTest(unittest.TestCase):
             packages["node_modules/better-sqlite3"]["integrity"] = (
                 "sha512-wqUv4Gm3toFpHDQmaKD4QhZm3g1DjUBI0yzS4UBl6lElUmXFYdTQmmEDpAFa5o8FiFiymURypEnfVHzILKaxqQ=="
             )
-        packages["node_modules/esbuild"]["integrity"] = prepared_native.ESBUILD_INTEGRITY
-        packages["node_modules/@esbuild/win32-x64"]["integrity"] = prepared_native.ESBUILD_WIN_INTEGRITY
+        esbuild, binary_pin = prepared_native.ESBUILD_PINS["0.25.12"]
+        packages["node_modules/esbuild"]["integrity"] = esbuild
+        packages["node_modules/@esbuild/win32-x64"]["integrity"] = binary_pin
         vendor_path = "vendor/graphiti-fixture.tgz"
         vendor_bytes = b"vendored archive"
         vendor_integrity = base64.b64encode(hashlib.sha512(vendor_bytes).digest()).decode("ascii")
@@ -155,7 +156,7 @@ class PreparedChecksTest(unittest.TestCase):
                                       archive_sha256=hashlib.sha256(original).hexdigest(),
                                       binary_sha256=hashlib.sha256(binary).hexdigest())
 
-            def install(staging, *, timeout):
+            def install(staging, *, timeout, node_directory):
                 self.assertEqual((staging / "package-lock.json").read_bytes(), lock)
                 self.assertFalse(staging.is_relative_to(root / "worktrees"))
                 self.assertEqual((staging / vendor_path).read_bytes(), vendor_bytes)
@@ -222,7 +223,7 @@ class PreparedChecksTest(unittest.TestCase):
                 if os.name == "nt":
                     (shims / "tool.cmd").touch()
 
-            def install(staging, *, timeout):
+            def install(staging, *, timeout, node_directory):
                 self.assertEqual((staging / "package-lock.json").read_bytes(), lock)
                 populate(staging)
 
@@ -331,7 +332,7 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         git(origin, "-c", "core.autocrlf=false", "add", "package-lock.json", vendor)
         git(origin, "commit", "-m", "Change base lockfile")
 
-        def install(staging, *, timeout):
+        def install(staging, *, timeout, node_directory):
             self.assertEqual((staging / "package.json").read_text(encoding="utf-8"), '{"name":"web"}\n')
             self.assertEqual((staging / "package-lock.json").read_bytes(), lockfile)
             self.assertEqual((staging / vendor).read_bytes(), vendored_bytes)
@@ -364,6 +365,81 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         self.assertNotEqual((environment / "lock.sha256").read_text(encoding="ascii").strip(), digest)
         self.assertEqual((checkout / "package-lock.json").read_text(encoding="utf-8"), "dirty")
 
+    def test_wake_publishes_root_and_nested_origin_projects_as_one_tree(self):
+        origin, checkout, environment = self._prepared_web()
+        name = "trainyobrain/make-10"
+        node = environment.parent / "node-24"
+        node.mkdir()
+        (environment / "node-runtime.txt").write_text(str(node), encoding="utf-8")
+        (environment / "nested-npm-projects.txt").write_text(name + "\n", encoding="utf-8")
+        nested = origin / name
+        vendor = "vendor/fixture.tgz"
+        archive = b"nested tracked tarball"
+        (nested / vendor).parent.mkdir(parents=True)
+        (nested / vendor).write_bytes(archive)
+        (nested / "package.json").write_text('{"name":"make-10"}', encoding="utf-8")
+        integrity = base64.b64encode(hashlib.sha512(archive).digest()).decode("ascii")
+        lock_data = {"lockfileVersion": 3, "packages": {
+            "node_modules/fixture": {"resolved": f"file:{vendor}", "integrity": f"sha512-{integrity}"},
+            "node_modules/esbuild": {
+                "version": "0.28.2", "hasInstallScript": True,
+                "resolved": "https://registry.npmjs.org/esbuild/-/esbuild-0.28.2.tgz",
+                "integrity": "sha512-HKVLS8dvII+xoKW9kmqxbRKrnWEXfJJr/FZhhJmiqIB0e053QNYFqOBouTMO/k5sID4MvCiUCvv8b9M4h32wIA==",
+            },
+            "node_modules/@esbuild/win32-x64": {
+                "version": "0.28.2", "optional": True,
+                "resolved": "https://registry.npmjs.org/@esbuild/win32-x64/-/win32-x64-0.28.2.tgz",
+                "integrity": "sha512-5ebpxr3nWMzrL/rnUI755Jkuee0bHL/Gq0WTF9lvcpv73wAp5eu8MfBUgWK9bhWvZjj7yX8etf/8tI8Ney695g==",
+            },
+        }}
+        lock = json.dumps(lock_data).encode()
+        (nested / "package-lock.json").write_bytes(lock)
+        git(origin, "-c", "core.autocrlf=false", "add", name)
+        git(origin, "commit", "-m", "Add nested npm project")
+        (checkout / name).mkdir(parents=True)
+        (checkout / name / "package-lock.json").write_bytes(b"dirty lockfile")
+        captain = shift.start(self.api, self.charter, "nested-checks", config=self.config)["captain"]["id"]
+        managed = environment.with_name(environment.name + ".phalanx-npm")
+        published = managed / "projects" / "trainyobrain!make-10"
+
+        def install(staging, *, timeout, node_directory):
+            self.assertEqual(node_directory, node)
+            manifest = json.loads((staging / "package.json").read_bytes())
+            if manifest["name"] == "web":
+                self.assertFalse(managed.exists())
+                return
+            self.assertEqual(manifest, {"name": "make-10"})
+            self.assertEqual((staging / "package-lock.json").read_bytes(), lock)
+            self.assertEqual((staging / vendor).read_bytes(), archive)
+            self.assertFalse((staging.parent / "node_modules").exists())
+            for package in lock_data["packages"]:
+                directory = staging / package
+                directory.mkdir(parents=True)
+                (directory / "package.json").write_text("{}")
+            (staging / "node_modules" / "@esbuild" / "win32-x64" / "esbuild.exe").write_bytes(b"binary")
+
+        with mock.patch.object(prepared_checks, "_node_runtime", return_value="win32-x64-137") as runtime, \
+             mock.patch.object(prepared_checks, "install_npm", side_effect=install) as npm:
+            for _ in range(2):
+                result = shift.wake(self.api, self.charter, captain, config=self.config)
+                self.assertFalse(any(flag["kind"].startswith("checks_refresh_failed_")
+                                     for flag in result["status"]["flags"]))
+            self.assertEqual(npm.call_count, 2)
+            self.assertTrue((managed / "node_modules").is_dir())
+            self.assertEqual((published / "lock.sha256").read_text().strip(), hashlib.sha256(lock).hexdigest())
+            runtime.assert_called_with(node)
+            self.assertEqual(json.loads((managed / "managed-checks.json").read_bytes())["runtime"], "win32-x64-137")
+
+            lock_data["packages"]["node_modules/fixture"]["integrity"] = "sha512-" + "A" * 86 + "=="
+            (nested / "package-lock.json").write_text(json.dumps(lock_data), encoding="utf-8")
+            git(origin, "commit", "-am", "Change only the nested lockfile")
+            npm.side_effect = None
+            result = shift.wake(self.api, self.charter, captain, config=self.config)
+            self.assertTrue(any(f"{name}: A vendored npm tarball does not match" in flag["reason"]
+                                for flag in result["status"]["flags"]))
+            self.assertEqual(npm.call_count, 3)  # Root can stage, but the nested installer cannot run.
+            self.assertEqual((published / "package-lock.json").read_bytes(), lock)
+
     def test_reviewed_origin_candidate_uses_a_separate_tree_and_rejects_moved_head(self):
         origin, checkout, environment = self._prepared_web()
         lock = b'{"lockfileVersion":3,"name":"candidate","packages":{}}\n'
@@ -377,7 +453,7 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         (checkout / "package-lock.json").write_text("dirty", encoding="utf-8")
         base_stamp = (environment / "lock.sha256").read_bytes()
 
-        def install(staging, *, timeout):
+        def install(staging, *, timeout, node_directory):
             self.assertEqual((staging / "package-lock.json").read_bytes(), lock)
 
         mapping = self.config["repositories"]["web"]

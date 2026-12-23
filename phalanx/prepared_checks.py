@@ -1,6 +1,7 @@
 """Refresh managed npm checks from verified origin commits, never local worktree files."""
 
 import base64
+from dataclasses import dataclass
 from functools import partial
 import hashlib
 import json
@@ -24,6 +25,8 @@ from .workspaces import WorkspaceError, WorkspaceManager, git
 MANIFEST = "package.json"
 LOCKFILE = "package-lock.json"
 STAMP = "lock.sha256"
+NESTED_PROJECTS = "nested-npm-projects.txt"
+NODE_RUNTIME = "node-runtime.txt"
 MANAGED_SUFFIX = ".phalanx-npm"
 MANAGED_OWNER = ".phalanx-npm-owner"
 REVIEWED_CANDIDATE = "reviewed-candidate.json"
@@ -35,6 +38,7 @@ REFRESH_INSTALL_SECONDS = 180
 INSTALL_HOOKS = {"preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare"}
 SHIM = re.compile(r"""&\s+(?:"([^"]+)"|'([^']+)')""")
 VENDOR_TARBALL = re.compile(r"vendor/(?!(?:aux|con|nul|prn|com[0-9]|lpt[0-9])\.)[a-z0-9][a-z0-9._-]*\.tgz")
+PROJECT_COMPONENT = re.compile(r"(?!(?:node_modules|aux|con|nul|prn|com[0-9]|lpt[0-9])$)[a-z0-9][a-z0-9_-]*")
 WINDOWS_BROWSER_EXECUTABLES = {
     "chromium": ("chrome-win64/chrome.exe", "chrome-win/chrome.exe"),
     "chromium-headless-shell": ("chrome-headless-shell-win64/chrome-headless-shell.exe",
@@ -46,18 +50,32 @@ WINDOWS_BROWSER_EXECUTABLES = {
 }
 
 
-def _npm_command() -> list[str]:
-    npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
-    node = shutil.which("node")
+def _node_tool(name, directory):
+    return shutil.which(str(directory / name) if directory is not None else name)
+
+
+def _npm_command(directory=None) -> list[str]:
+    npm = _node_tool("npm.cmd" if os.name == "nt" else "npm", directory)
+    node = _node_tool("node.exe" if os.name == "nt" else "node", directory)
     if not npm or not node:
-        raise ShiftError("Node.js and npm are required on the Captain's PATH")
+        raise ShiftError(f"Node.js and npm are required on the Captain's PATH or in {NODE_RUNTIME}")
     cli = Path(npm).resolve()
     if os.name == "nt":
         cli = cli.parent / "node_modules" / "npm" / "bin" / "npm-cli.js"
     if not cli.is_file():
         raise ShiftError("Cannot locate npm's JavaScript CLI; check the Captain's npm installation")
     # Older npm can run Git dependency scripts even with --ignore-scripts.
-    return [node, "--experimental-permission", "--allow-fs-read=*", "--allow-fs-write=*", str(cli)]
+    try:
+        flag = subprocess.check_output(
+            [node, "-p", "['--permission','--experimental-permission'].find("
+             "flag => process.allowedNodeEnvironmentFlags.has(flag)) || ''"],
+            env=_installer_environment(), timeout=10, stderr=subprocess.DEVNULL,
+        ).strip()
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ShiftError("Cannot determine the Captain's Node.js permission support") from exc
+    if flag not in (b"--permission", b"--experimental-permission"):
+        raise ShiftError("Node.js 20+ with permission support is required")
+    return [node, flag.decode("ascii"), "--allow-fs-read=*", "--allow-fs-write=*", str(cli)]
 
 
 def _installer_environment():
@@ -65,10 +83,10 @@ def _installer_environment():
             if not key.upper().startswith("PHALANX_") and key.upper() != "NODE_OPTIONS"}
 
 
-def install_npm(directory: Path, *, timeout=300) -> None:
-    command = _npm_command() + ["ci", "--ignore-scripts", "--include=dev", "--no-audit",
-                                "--no-fund", "--prefix=.", "--global=false",
-                                "--dry-run=false", "--package-lock-only=false"]
+def install_npm(directory: Path, *, timeout=300, node_directory=None) -> None:
+    command = _npm_command(node_directory) + ["ci", "--ignore-scripts", "--include=dev", "--no-audit",
+                                              "--no-fund", "--prefix=.", "--global=false",
+                                              "--dry-run=false", "--package-lock-only=false"]
     try:
         result = subprocess.run(command, cwd=directory, env=_installer_environment(),
                                 capture_output=True, stdin=subprocess.DEVNULL, timeout=timeout)
@@ -79,10 +97,7 @@ def install_npm(directory: Path, *, timeout=300) -> None:
     if result.returncode:
         # npm output can include private registry or package details.
         code = re.search(rb"(?m)^npm (?:ERR!|error) code ([A-Z][A-Z0-9_]+)\r?$", result.stderr)
-        if b"bad option: --experimental-permission" in result.stderr:
-            detail = ", Node.js 20+ with permission support is required"
-        else:
-            detail = f", {code[1].decode('ascii')}" if code else ""
+        detail = f", {code[1].decode('ascii')}" if code else ""
         raise ShiftError(f"npm ci --ignore-scripts failed (exit {result.returncode}{detail})")
 
 
@@ -101,8 +116,8 @@ def _require_no_root_hooks(manifest):
         raise ShiftError("The base manifest has npm install hooks; provision dependencies with approved tooling")
 
 
-def _node_runtime():
-    node = shutil.which("node")
+def _node_runtime(directory=None):
+    node = _node_tool("node.exe" if os.name == "nt" else "node", directory)
     if not node:
         raise ShiftError("Node.js is required to select a reviewed npm prebuild")
     try:
@@ -135,10 +150,10 @@ def _prepared_browsers(root):
     return descriptor
 
 
-def _require_prepared_browsers(root, staging):
+def _require_prepared_browsers(root, *projects):
     # Never execute newly installed Playwright code under the Captain account.
     # Reuse the operator-provisioned browser cache only for an identical browser set.
-    copies = [path for path in (staging / "node_modules").rglob("playwright-core")
+    copies = [path for project in projects for path in (project / "node_modules").rglob("playwright-core")
               if path.parent.name == "node_modules" and path.is_dir()]
     if not copies:
         return None
@@ -234,6 +249,27 @@ def _environment_root(mapping):
     return None
 
 
+def _nested_projects(root):
+    config = prepared_native.unlinked(root, NESTED_PROJECTS)
+    if not config.exists():
+        return []
+    names = [name for line in config.read_text(encoding="utf-8-sig").split("\n") if (name := line.strip(" \t"))]
+    if (len(set(names)) != len(names)
+            or any(not all(PROJECT_COMPONENT.fullmatch(part) for part in name.split("/")) for name in names)):
+        raise ShiftError(f"{NESTED_PROJECTS} requires unique, lowercase repository-relative npm directories")
+    return names
+
+
+def _node_directory(root):
+    config = prepared_native.unlinked(root, NODE_RUNTIME)
+    if not config.exists():
+        return None
+    directory = Path(config.read_text(encoding="utf-8-sig").strip())
+    if not directory.is_absolute() or not directory.is_dir():
+        raise ShiftError(f"{NODE_RUNTIME} must name an absolute Node.js installation directory")
+    return directory
+
+
 def _tracked_blobs(checkout, head, paths):
     listing = git(checkout, "--no-replace-objects", "ls-tree", "-r", head, "--", *paths)
     entries = {path: metadata.split() for metadata, path in
@@ -264,7 +300,7 @@ def _base_inputs(manager, branch, *, reviewed_head=None):
                          "check origin access and the branch mapping") from exc
 
 
-def _stage_vendored_tarballs(staging, packages, read_blobs):
+def _stage_vendored_tarballs(staging, packages, read_blobs, *, prefix=""):
     expected = {}
     for entry in packages.values():
         source = entry.get("resolved")
@@ -282,11 +318,11 @@ def _stage_vendored_tarballs(staging, packages, read_blobs):
     if not expected:
         return
     try:
-        blobs = read_blobs(tuple(expected))
+        blobs = read_blobs(tuple(prefix + path for path in expected))
     except WorkspaceError as exc:
         raise ShiftError("Cannot read vendored npm tarballs from the verified origin commit") from exc
     for path, integrity in expected.items():
-        data = blobs.get(path)
+        data = blobs.get(prefix + path)
         if data is None:
             raise ShiftError("A vendored npm tarball is not a tracked, regular file in the verified origin commit")
         actual = "sha512-" + base64.b64encode(hashlib.sha512(data).digest()).decode("ascii")
@@ -359,76 +395,112 @@ def _publish(root, target, staging, digest):
         raise ShiftError("Cannot publish prepared files; check environment permissions and running local checks") from exc
 
 
-def _refresh_tree(root, target, inputs, *, review=None):
-    manifest, lock, read_blobs = inputs
-    lock_text = lock.decode("utf-8-sig").replace("\r\n", "\n")
-    digest = hashlib.sha256(lock_text.encode()).hexdigest()
-    lock_data = json.loads(lock_text)
-    if not isinstance(lock_data, dict):
-        raise ShiftError("Automatic refresh requires a valid npm lockfile")
-    legacy = lock_data.get("lockfileVersion") == 1 and "packages" not in lock_data
-    if legacy:
-        dependencies = lock_data.get("dependencies", {})
-        if not isinstance(dependencies, dict) or not all(isinstance(entry, dict) for entry in dependencies.values()):
-            raise ShiftError("Invalid dependencies in the base npm v1 lockfile")
-        packages = {f"node_modules/{name}": entry for name, entry in dependencies.items()}
-    else:
-        packages = _lock_packages(lock_data)
-    _check_managed_owner(root, target)
-    runtime = None
-    plan = {}
-    needs_prebuild = any(entry.get("hasInstallScript") for entry in packages.values())
-    for directory in ((target,) if review else (target, root)):
-        stamp = directory / STAMP
-        try:
-            if stamp.is_symlink() or stamp.read_text(encoding="utf-8-sig").strip().lower() != digest:
-                continue
-            if not _complete_modules(directory, packages):
-                break
-            if directory == target:
-                metadata_file = prepared_native.unlinked(directory, CHECKS_METADATA)
-                metadata = json.loads(metadata_file.read_text(encoding="utf-8"))
-                if needs_prebuild:
-                    runtime = _node_runtime()
-                    plan = prepared_native.recipes(packages, runtime)
-                browsers = _require_prepared_browsers(root, directory)
-                if (not _matching_metadata(metadata, runtime, review, browsers)
-                        or not prepared_native.complete(directory, plan)):
-                    break
-            return
-        except FileNotFoundError:
-            # A matching managed stamp takes precedence over legacy even if its metadata is missing.
-            if stamp.is_file():
-                break
-    if legacy:
-        raise ShiftError("Automatic refresh requires an npm lockfile with package install metadata")
-    _require_no_root_hooks(manifest)
-    if needs_prebuild and runtime is None:
-        runtime = _node_runtime()
-        plan = prepared_native.recipes(packages, runtime)
+@dataclass(frozen=True)
+class _Project:
+    manifest: bytes
+    lock: bytes
+    digest: str
+    packages: dict
+    legacy: bool
+
+    @classmethod
+    def parse(cls, manifest, lock):
+        lock_text = lock.decode("utf-8-sig").replace("\r\n", "\n")
+        lock_data = json.loads(lock_text)
+        if not isinstance(lock_data, dict):
+            raise ShiftError("Automatic refresh requires a valid npm lockfile")
+        legacy = lock_data.get("lockfileVersion") == 1 and "packages" not in lock_data
+        if legacy:
+            dependencies = lock_data.get("dependencies", {})
+            if not isinstance(dependencies, dict) or not all(isinstance(entry, dict) for entry in dependencies.values()):
+                raise ShiftError("Invalid dependencies in the base npm v1 lockfile")
+            packages = {f"node_modules/{name}": entry for name, entry in dependencies.items()}
+        else:
+            packages = _lock_packages(lock_data)
+        return cls(manifest, lock, hashlib.sha256(lock_text.encode()).hexdigest(), packages, legacy)
+
+    def matches(self, directory):
+        stamp = prepared_native.unlinked(directory, STAMP)
+        return (stamp.is_file() and stamp.read_text(encoding="utf-8-sig").strip().lower() == self.digest
+                and _complete_modules(directory, self.packages))
+
+
+def _install_project(root, staging, project, plan, read_blobs, *, node_directory, prefix=""):
     sqlite_version = plan.get("sqlite")
     binary = prepared_native.sqlite_prebuild(root, sqlite_version) if sqlite_version is not None else None
+    staging.mkdir()
+    (staging / MANIFEST).write_bytes(project.manifest)
+    (staging / LOCKFILE).write_bytes(project.lock)
+    _stage_vendored_tarballs(staging, project.packages, read_blobs, prefix=prefix)
+    install_npm(staging, timeout=REFRESH_INSTALL_SECONDS, node_directory=node_directory)
+    (staging / "node_modules").mkdir(exist_ok=True)
+    if not _complete_modules(staging, project.packages):
+        raise ShiftError("npm completed but required packages or executables are missing")
+    if binary is not None:
+        destination = prepared_native.unlinked(
+            staging, f"node_modules/better-sqlite3/{prepared_native.SQLITE_MEMBER}")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with destination.open("xb") as native:
+            native.write(binary)
+    if not prepared_native.complete(staging, plan):
+        raise ShiftError("npm completed but its reviewed native dependency set is incomplete")
+
+
+def _refresh_tree(root, target, inputs, *, nested=(), node_directory=None, review=None):
+    manifest, lock, read_blobs = inputs
+    project = _Project.parse(manifest, lock)
+    projects = {"": project}
+    for name in nested:
+        files = read_blobs((f"{name}/{MANIFEST}", f"{name}/{LOCKFILE}"))
+        if len(files) != 2:
+            raise ShiftError(f"{name} needs tracked, regular package.json and package-lock.json files")
+        projects[name] = _Project.parse(files[f"{name}/{MANIFEST}"], files[f"{name}/{LOCKFILE}"])
+    _check_managed_owner(root, target)
+    destinations = {name: prepared_native.unlinked(target, f"projects/{name.replace('/', '!')}") for name in nested}
+    destinations[""] = target
+    stamp = target / STAMP
+    matching_managed = (stamp.is_file() and not stamp.is_symlink()
+                        and stamp.read_text(encoding="utf-8-sig").strip().lower() == project.digest)
+    if not matching_managed and not nested and node_directory is None and review is None and project.matches(root):
+        return
+    needs_prebuild = any(entry.get("hasInstallScript") for item in projects.values() for entry in item.packages.values())
+    runtime = _node_runtime(node_directory) if needs_prebuild or node_directory is not None else None
+    plans = {name: prepared_native.recipes(item.packages, runtime) if runtime else {}
+             for name, item in projects.items()}
+    if matching_managed and all(item.matches(destinations[name]) for name, item in projects.items()):
+        try:
+            metadata = json.loads(prepared_native.unlinked(target, CHECKS_METADATA).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            metadata = None
+        if metadata is not None:
+            browsers = _require_prepared_browsers(root, *destinations.values())
+            if (_matching_metadata(metadata, runtime, review, browsers)
+                    and all(prepared_native.complete(destinations[name], plan) for name, plan in plans.items())):
+                return
+    for item in projects.values():
+        if item.legacy:
+            raise ShiftError("Automatic refresh requires an npm lockfile with package install metadata")
+        _require_no_root_hooks(item.manifest)
     with TemporaryDirectory(prefix="phalanx-refresh-", dir=root.parent) as temporary:
         staging = Path(temporary) / "next"
-        staging.mkdir()
-        (staging / MANIFEST).write_bytes(manifest)
-        (staging / LOCKFILE).write_bytes(lock)
-        _stage_vendored_tarballs(staging, packages, read_blobs)
-        install_npm(staging, timeout=REFRESH_INSTALL_SECONDS)
-        (staging / "node_modules").mkdir(exist_ok=True)
-        if not _complete_modules(staging, packages):
-            raise ShiftError("npm completed but required packages or executables are missing")
-        if binary is not None:
-            destination = prepared_native.unlinked(
-                staging, f"node_modules/better-sqlite3/{prepared_native.SQLITE_MEMBER}")
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            with destination.open("xb") as native:
-                native.write(binary)
-        if not prepared_native.complete(staging, plan):
-            raise ShiftError("npm completed but its reviewed native dependency set is incomplete")
-        browsers = _require_prepared_browsers(root, staging)
+        _install_project(root, staging, project, plans[""], read_blobs, node_directory=node_directory)
+        staged = [staging]
+        for name in nested:
+            item = projects[name]
+            scratch = Path(temporary) / "project"
+            try:
+                _install_project(root, scratch, item, plans[name], read_blobs,
+                                 node_directory=node_directory, prefix=f"{name}/")
+            except ShiftError as exc:
+                raise ShiftError(f"{name}: {exc}") from exc
+            (scratch / STAMP).write_text(item.digest + "\n", encoding="ascii")
+            destination = staging / destinations[name].relative_to(target)
+            destination.parent.mkdir(exist_ok=True)
+            scratch.rename(destination)
+            staged.append(destination)
+        browsers = _require_prepared_browsers(root, *staged)
         write_json(staging / CHECKS_METADATA, {"runtime": runtime, "review": review, "playwright": browsers})
-        _publish(root, target, staging, digest)
+        _publish(root, target, staging, project.digest)
 
 
 def _matching_metadata(metadata, runtime, review, browsers):
@@ -462,14 +534,18 @@ def _refresh(root, remote, mapping, worktrees):
             return False
         if (root / "ms-playwright").is_dir():
             _prepared_browsers(root)
+        nested = _nested_projects(root)
+        node_directory = _node_directory(root)
         inputs = _base_inputs(manager, mapping["base_branch"])
         if inputs is not None:
-            _refresh_tree(root, target, inputs)
+            _refresh_tree(root, target, inputs, nested=nested, node_directory=node_directory)
+        elif nested:
+            raise ShiftError(f"{NESTED_PROJECTS} requires a root package-lock.json")
         if review := _reviewed_commit(root):
             inputs = _base_inputs(manager, review["branch"], reviewed_head=review["head"])
             if inputs is None:
                 raise ShiftError("The reviewed origin candidate has no tracked package-lock.json")
-            _refresh_tree(root, candidate, inputs, review=review)
+            _refresh_tree(root, candidate, inputs, nested=nested, node_directory=node_directory, review=review)
     return True
 
 

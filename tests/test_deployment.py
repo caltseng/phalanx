@@ -24,7 +24,7 @@ from phalanx.charter import load_charter
 from phalanx.__main__ import main
 from phalanx.muster import MusterError
 from phalanx.file_lock import try_file_lock
-from fixtures import WAIT_SECONDS
+from fixtures import WAIT_SECONDS, git
 
 
 POSTGRES_DSN = "postgres://phalanx:never-print-dsn@127.0.0.1:5432/phalanx"
@@ -599,21 +599,156 @@ class ChecksWrapperTest(unittest.TestCase):
             (tree / "package-lock.json").write_text(lock)
             (environment / "checks.ps1").write_text(shim, encoding="utf-8")
             probe = root / "probe.py"
-            probe.write_text("import sys\nprint(sys.argv[1:])\nsys.exit(int(sys.argv[-1]))\n")
+            probe.write_text(
+                "import sys\nprint(sys.argv[1:])\nprint('probe warning', file=sys.stderr)\n"
+                "sys.exit(int(sys.argv[-1]))\n")
             # The writer's own scope assigns LASTEXITCODE; the wrapper must still report the command's code.
             driver = root / "driver.ps1"
             driver.write_text(
                 "$LASTEXITCODE = 0\n"
                 f"& {quote(environment / 'checks.ps1')} {quote(sys.executable)} {quote(probe)} "
-                "-e 'a b' -EnvironmentRoot -Env 7\n"
+                "-e 'a b' -EnvironmentRoot -Env $env:CHECKS_EXIT *> $env:CHECKS_LOG\n"
                 "\"exit=$global:LASTEXITCODE\"\nexit $global:LASTEXITCODE\n", encoding="utf-8")
-            result = subprocess.run(["powershell", "-NoProfile", "-File", str(driver)],
-                                    cwd=tree, capture_output=True, text=True)
-            self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
-            self.assertIn("['-e', 'a b', '-EnvironmentRoot', '-Env', '7']", result.stdout)
-            self.assertIn("exit=7", result.stdout)
+            log = root / "checks.log"
+            for code in (0, 7):
+                result = subprocess.run(
+                    ["powershell", "-NoProfile", "-File", str(driver)], cwd=tree,
+                    env={**os.environ, "CHECKS_EXIT": str(code), "CHECKS_LOG": str(log)},
+                    capture_output=True, text=True)
+                output = log.read_text(encoding="utf-16")
+                self.assertEqual(result.returncode, code, output + result.stdout + result.stderr)
+                self.assertIn(f"['-e', 'a b', '-EnvironmentRoot', '-Env', '{code}']", output)
+                self.assertIn("probe warning", output)
+                self.assertIn(f"exit={code}", result.stdout)
+                self.assertFalse((tree / "node_modules").exists())
+                self.assertEqual(list(tree.glob(".phalanx-checks-*")), [])
+
+    def test_npm_ci_uses_root_and_matching_nested_modules_and_cleans_up(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            environment, tree = root / "checks", root / "worktree"
+            environment.mkdir()
+            managed = environment.with_name(environment.name + ".phalanx-npm")
+            project, keys = tree / "trainyobrain" / "make-10", tree / "keys"
+            prepared_project = managed / "projects" / "trainyobrain!make-10"
+            project.mkdir(parents=True)
+            keys.mkdir()
+            (environment / "nested-npm-projects.txt").write_text("trainyobrain/make-10\nkeys\n")
+            for directory in (environment, managed):
+                directory.mkdir(exist_ok=True)
+                (directory / ".phalanx-npm-owner").write_text('"' + "a" * 32 + '"')
+            for workspace, prepared, name in (
+                (tree, managed, "root"), (project, prepared_project, "nested"),
+                (keys, managed / "projects" / "keys", "keys"),
+            ):
+                lock = f'{{"name":"{name}","lockfileVersion":3}}\n'
+                (workspace / "package-lock.json").write_bytes(lock.replace("\n", "\r\n").encode("utf-8-sig"))
+                modules = prepared / "node_modules" / "fixture"
+                modules.mkdir(parents=True)
+                (modules / "index.js").write_text(f"module.exports = '{name}'")
+                (prepared / "lock.sha256").write_text(hashlib.sha256(lock.encode()).hexdigest())
+                (workspace / "probe.cjs").write_text(
+                    "console.log(require('fixture'), process.argv.slice(2).join(' '));")
+            node = Path(shutil.which("node.exe")).parent
+            (environment / "node-runtime.txt").write_text(str(node), encoding="utf-8")
+            abi = subprocess.check_output(
+                [str(node / "node.exe"), "-p", "[process.platform,process.arch,process.versions.modules].join('-')"],
+                text=True).strip()
+            metadata = {"runtime": abi, "review": None, "playwright": None}
+            (managed / "managed-checks.json").write_text(json.dumps(metadata))
+            (tree / "package.json").write_text(json.dumps({"scripts": {
+                "ci": "npm run build -- --with-trainyobrain && npm --prefix trainyobrain/make-10 test "
+                      "&& npm --prefix keys test",
+                "build": "node probe.cjs",
+            }}))
+            (project / "package.json").write_text('{"scripts":{"test":"node probe.cjs test:make-10"}}')
+            (keys / "package.json").write_text('{"scripts":{"test":"node probe.cjs project-keys"}}')
+            script = Path(__file__).resolve().parents[1] / "scripts" / "checks.ps1"
+            command = ["powershell", "-NoProfile", "-File", str(script),
+                       "-EnvironmentRoot", str(environment), "npm.cmd", "run", "ci"]
+            env = dict(os.environ)
+            fallback = root / "other-node"
+            fallback.mkdir()
+            (fallback / "npm.cmd").write_text("@exit /b 99\n")
+            (fallback / "node.exe").touch()
+            env["PATH"] = os.pathsep.join([str(fallback)] + [
+                part for part in env["PATH"].split(os.pathsep) if Path(part.strip('"')) != node])
+
+            def run():
+                return subprocess.run(command, cwd=tree, env=env, capture_output=True, text=True)
+
+            result = run()
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("root --with-trainyobrain", result.stdout)
+            self.assertIn("nested test:make-10", result.stdout)
+            self.assertIn("keys project-keys", result.stdout)
             self.assertFalse((tree / "node_modules").exists())
-            self.assertEqual(list(tree.glob(".phalanx-checks-*")), [])
+            self.assertFalse((project / "node_modules").exists())
+            self.assertFalse((keys / "node_modules").exists())
+
+            git(tree, "init", "-b", "reviewed")
+            git(tree, "add", ".")
+            git(tree, "commit", "-m", "Approved npm project")
+            review = {"branch": "reviewed", "head": git(tree, "rev-parse", "HEAD")}
+            candidate = managed.with_name(managed.name + "-candidate")
+            shutil.copytree(managed, candidate)
+            (candidate / "projects" / "trainyobrain!make-10" / "node_modules" / "fixture" /
+             "index.js").write_text("module.exports = 'candidate'")
+            (candidate / "managed-checks.json").write_text(json.dumps({**metadata, "review": review}))
+            (environment / "reviewed-candidate.json").write_text(json.dumps(review))
+            base_stamp = prepared_project / "lock.sha256"
+            base_digest = base_stamp.read_bytes()
+            base_stamp.write_text("0" * 64)
+            result = run()
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("candidate test:make-10", result.stdout)
+            git(tree, "commit", "--allow-empty", "-m", "Advance without changing locks")
+            result = run()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("checks env stale", result.stderr)
+            base_stamp.write_bytes(base_digest)
+
+            nested_lock = project / "package-lock.json"
+            original = nested_lock.read_bytes()
+            nested_lock.write_text("changed")
+            result = run()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("configured nested package-lock.json differs", result.stderr)
+            self.assertNotIn("--with-trainyobrain", result.stdout)
+
+            nested_lock.write_bytes(original)
+            local = project / "node_modules" / "keep"
+            local.parent.mkdir()
+            local.write_text("local")
+            result = run()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("refusing to replace", result.stderr)
+            self.assertEqual(local.read_text(), "local")
+            self.assertFalse((tree / "node_modules").exists())
+            self.assertEqual(list(tree.rglob(".phalanx-checks-*")), [])
+            local.unlink()
+            local.parent.rmdir()
+
+            driver = root / "lock-root.ps1"
+            driver.write_text(
+                "$ErrorActionPreference = 'Stop'\n"
+                "function Lock-RootModules {\n"
+                "    $script:held = [IO.File]::Open("
+                "(Join-Path $PWD.Path 'node_modules\\fixture\\index.js'), 'Open', 'Read', 'Read')\n"
+                "}\n"
+                "try { & $env:CHECKS_WRAPPER -EnvironmentRoot $env:CHECKS_ENV Lock-RootModules }\n"
+                "finally { if ($script:held) { $script:held.Dispose() } }\n",
+                encoding="utf-8")
+            result = subprocess.run(
+                ["powershell", "-NoProfile", "-File", str(driver)], cwd=tree,
+                env={**env, "CHECKS_WRAPPER": str(script), "CHECKS_ENV": str(environment)},
+                capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Could not clean up prepared npm copies", result.stderr)
+            self.assertTrue((tree / "node_modules" / "fixture" / "index.js").exists())
+            self.assertFalse((project / "node_modules").exists())
+            self.assertFalse((keys / "node_modules").exists())
+            self.assertEqual(list(tree.rglob(".phalanx-checks-*")), [])
 
     def test_candidate_requires_a_current_approval_and_refuses_linked_modules(self):
         with TemporaryDirectory() as temporary:
