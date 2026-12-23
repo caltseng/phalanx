@@ -1,31 +1,20 @@
 # Direct worktree and resource maintenance
 
-On scheduled wakes, run `phx shift maintenance` when `maintenance.due` is true. On handoff
-the successor can catch up on its first wake after registration and capacity fill. Use a
-runtime-supported background command and inspect its receipt on a later wake; do not wait
-for it before continuing rotation or delivery. If the runtime cannot run it without holding
-the wake, defer to an operator-run batch and record the reason. Use this same command and
-cadence, not a second automation. It claims at most one batch per 24 hours per local
-worktree root and does not replay missed intervals. If busy, skip rather than wait.
+On scheduled wakes with `maintenance.due`, run `phx shift maintenance` through a
+supported nonblocking command and read its receipt later. If unsupported, defer to an
+operator and record why. Successors catch up after registration and capacity fill.
+One batch per root per 24 hours; skip if busy; no replay or separate schedule.
 
-**Worktrees.** Use the default dry run. Apply is unavailable until a runtime can enforce
-exclusion for each exact path through removal and verify filesystem preservation, including
-non-Git metadata. An archive receipt, idle session, or Phalanx lock cannot prove this. Never
-take resources offline or change permissions to manufacture exclusivity. See the
-[operator guide](../../docs/worktree-inventory.md).
+Use the default dry run. Apply is unavailable without exact-path exclusion and
+filesystem preservation. See the [operator guide](../../docs/worktree-inventory.md).
 
-**Sample.** The batch reads bounded current CPU and working-set counters plus available
-memory where supported. Inspect the receipt. Unknown or unavailable counters mean skip
-resource cleanup and report. Do not install tools, elevate access or read other users'
-private data. High CPU is never authority to stop anything or change writer capacity.
+Review current resource counters in the receipt. Unknown counters mean skip resource
+cleanup. Never install tools, elevate access, read others' private data, or use high CPU
+to justify stopping processes or changing capacity.
 
-**Preview cleanup.** Close a browser preview only when native runtime evidence binds it to a
-session you created that is confirmed ended, and the preview has no live consumer. Use only the
-runtime's exact-preview close action. Never kill by process name, wildcard, tree or PID, and never
-stop a session to make cleanup eligible. Unknown ownership, activity or binding means skip and report.
+Close only an exact browser preview natively verified as bound to an ended session
+you created, with no live consumer. Use the runtime's exact-preview close action only.
+Never stop sessions to qualify previews. If evidence or capability is missing, skip.
 
-**Report.** The local receipt records the sample, worktree candidates, outcomes and skips.
-Record any native preview action, exact target, verified result, or unavailable native close
-capability in handoff evidence without raw command lines. For a preview bound to a known item also use
-`phx shift action --captain <id> --item <item> --action <action> --reason "<evidence; next action>"`.
-Unverified cleanup is unknown, never success.
+Record target, verified result or skip reason in handoff evidence without raw command
+lines. For known items also use `phx shift action --captain <id> --item <item> --action <action> --reason "<evidence; next action>"`.

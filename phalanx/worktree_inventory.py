@@ -13,7 +13,7 @@ from time import monotonic
 from .api_client import APIError, iter_executions, quote_segment
 from .file_lock import lock
 from .git import git_text, run_git
-from .preview_budget import remaining
+from .preview_budget import remaining as remaining_preview_time
 from .workspaces import WorkspaceError, WorkspaceManager, _git_lock
 
 
@@ -73,7 +73,7 @@ def _entries(root, *, reject_nested_git=False):
         git_entries = set() if reject_nested_git else None
         with os.scandir(parent) as entries:
             for entry in entries:
-                remaining(0)
+                remaining_preview_time(0)
                 info = entry.stat(follow_symlinks=False)
                 path = Path(entry.path)
                 if git_entries is not None:
@@ -196,7 +196,7 @@ def _scan(api, config, charter, repositories, *, measure):
     inspection_budget = INSPECTION_SECONDS
     size_budget = SIZE_SECONDS
     for repository in sorted(charter["repositories"]):
-        remaining(0)
+        remaining_preview_time(0)
         if repository not in config["repositories"]:
             errors[repository] = "Repository has no local checkout mapping"
             continue
@@ -247,7 +247,7 @@ def _scan(api, config, charter, repositories, *, measure):
         inspection_deadline = started + inspection_budget
 
         def inspect(record):
-            remaining(0)
+            remaining_preview_time(0)
             index, path, fields = record
             branch = next((f[7:] for f in fields if f.startswith("branch ")), None)
             head = next((f[5:] for f in fields if f.startswith("HEAD ")), None)
@@ -331,7 +331,7 @@ def _scan(api, config, charter, repositories, *, measure):
         inspection_budget -= elapsed
         size_budget -= elapsed
     try:
-        remaining(0)
+        remaining_preview_time(0)
         unmapped = sorted(str(path) for path in root.iterdir() if path not in registered)
     except OSError:
         errors["worktree_root"] = "Worktree root could not be listed"
@@ -520,7 +520,7 @@ def reclaim(api, config, charter, repositories, *, limit=DEFAULT_RECLAIM_LIMIT, 
     attempts = 0
     hold = "Deferred after uncertain worktree removal; inspect the maintenance receipt"
     for repository, rows in candidates.items():
-        remaining(0)
+        remaining_preview_time(0)
         manager, common, mapping, executions, records = contexts[repository]
         with ExitStack() as batch:
             try:

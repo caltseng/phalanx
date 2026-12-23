@@ -369,7 +369,7 @@ its Captain only after a clean handoff; staleness alone is insufficient. The cur
 inherits follow-through on unresolved predecessor cleanup, not native archive authority.
 Use [the predecessor cleanup procedure](../phalanx/prompts/cleanup.md#predecessor-cleanup).
 
-For the daily batch, resource sampling and local receipts, see [direct cleanup and maintenance](worktree-inventory.md).
+See [daily local maintenance](worktree-inventory.md) for resource sampling and receipts.
 
 ### Runtime capabilities
 

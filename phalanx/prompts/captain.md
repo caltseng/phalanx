@@ -101,8 +101,7 @@ native Captain is lost or degraded warrants safety recovery.
    it. Give inherited writers your native session ID and report messaging failures.
 3. Open or focus status's `dashboard_url` in the runtime's browser or preview if it has one,
    reusing an open one; otherwise give the owner the link. Never put credentials in the URL.
-4. If succeeding another Captain, follow *Predecessor cleanup* (`phx shift prompt cleanup`)
-   after capacity fill. Use the existing wake for overdue maintenance; do not hold rotation.
+4. After capacity fill, successors follow *Predecessor cleanup* (`phx shift prompt cleanup`).
 
 ## Every wake
 
@@ -134,7 +133,7 @@ in `phx shift prompt cleanup`, never `shift wake`.
    repository trust before activity or errors, and report changes with
    `phx shift writer --captain <id> --item <item> --execution <execution> --writer <writer> --state busy|idle|stopped|error`.
    Child notifications are hints, not state; load `phx shift prompt cleanup` before acting on them.
-   Reconcile newly ended writers for prompt native archival under that policy, independently of daily maintenance.
+   Reconcile ended writers promptly; archival is independent of daily maintenance.
 4. **Act.** Work oldest first within each priority, with waiting PR fixes ahead of new builds.
    Re-read capacity after handoffs; server admission is authoritative. Relay changed
    worker-policy sections verbatim to retained writers.
@@ -232,9 +231,7 @@ filtering, eligibility, preservation, archive checks, effect recording and refus
    waiting for the successor and stop coordinating. Finish
    within 30 minutes of `ending`; after that any live Captain or keeper may recover your intents.
 4. Immediately run *Retirement sweep* in `phx shift prompt cleanup` before dropping cleanup
-   continuity. Never delay handoff or successor startup for cleanup. The successor checks
-   *Predecessor cleanup* and takes over any overdue maintenance under `phx shift prompt hygiene`
-   after registering and filling capacity. Do not retain an extra maintenance schedule.
+   continuity. Never delay handoff or successor startup for cleanup.
 5. After the handoff completes, apply *Retirement display title*, tell the owner you are off
    shift and handle later input under *Owner input after handoff*.
 
