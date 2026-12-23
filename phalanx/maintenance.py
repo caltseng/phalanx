@@ -7,8 +7,10 @@ from pathlib import Path
 import subprocess
 from time import monotonic, sleep
 
+from .api_client import APIError
 from .file_lock import try_file_lock
 from .json_utils import write_json
+from .preview_budget import PreviewBudgetExceeded, deadline, remaining
 from .workspaces import WorkspaceError
 
 
@@ -136,15 +138,14 @@ try {
             "action": "no process action; native exact-target ownership and no live consumer are not verified"}
 
 
-def preview_worktrees(argv):
+def preview_worktrees(preview):
+    token = deadline.set(monotonic() + PREVIEW_TIMEOUT)
     try:
-        result = subprocess.run(argv, cwd=Path(__file__).resolve().parents[1], capture_output=True,
-                                check=True, text=True, timeout=PREVIEW_TIMEOUT)
-    except subprocess.TimeoutExpired as error:
-        raise WorkspaceError("Scheduled preview exceeded its time budget; use manual dry-run to inspect") from error
-    except subprocess.CalledProcessError as error:
-        raise WorkspaceError(f"Scheduled preview exited with status {error.returncode}") from error
-    return json.loads(result.stdout)
+        result = preview()
+        remaining(0)
+        return result
+    finally:
+        deadline.reset(token)
 
 
 def maintenance(config, preview):
@@ -165,9 +166,9 @@ def maintenance(config, preview):
         try:
             batch["resources"] = resource_sample()
             batch["resources"]["sampled_at"] = datetime.now(UTC).isoformat()
-            batch["worktrees"] = preview()
+            batch["worktrees"] = preview_worktrees(preview)
             batch["state"] = "finished"
-        except (OSError, ValueError, WorkspaceError) as error:
+        except (APIError, OSError, PreviewBudgetExceeded, WorkspaceError) as error:
             batch.update(state="failed", reason=str(error))
         batch["finished_at"] = datetime.now(UTC).isoformat()
         write_json(path, batch)

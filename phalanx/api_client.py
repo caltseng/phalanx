@@ -8,6 +8,7 @@ from urllib.error import HTTPError
 from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from .preview_budget import remaining as remaining_preview_time
 
 class APIError(ValueError):
     """An API failure; `status` is the HTTP status, or None when no response arrived."""
@@ -111,12 +112,14 @@ class APIClient:
         for attempt in range(2):
             call = Request(self.base_url + route, headers=headers, method=method, data=data)
             try:
-                with self.opener.open(call, timeout=self.timeout) as response:
+                with self.opener.open(call, timeout=remaining_preview_time(self.timeout)) as response:
                     if ((self.captain_id or self.captain_session)
                             and response.headers.get("X-Phalanx-Liveness") == "unconfirmed"):
                         logging.getLogger(__name__).warning(
                             "Captain liveness refresh was not confirmed; the API operation succeeded.")
-                    return json.load(response)
+                    result = json.load(response)
+                    remaining_preview_time(self.timeout)
+                    return result
             except HTTPError as exc:
                 with exc:
                     detail = exc.read().decode("utf-8", errors="replace")
@@ -126,6 +129,7 @@ class APIClient:
                 raise APIError(f"Phalanx API returned HTTP {exc.code}: {detail} (for {route})",
                                exc.code, detail) from exc
             except (OSError, HTTPException, ValueError) as exc:
+                remaining_preview_time(self.timeout)
                 raise APIError(
                     f"Phalanx API unavailable for {route}: {exc}. "
                     "Any mutation's acceptance is unknown; reconcile status before retrying. "

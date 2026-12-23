@@ -13,13 +13,15 @@ second cleanup schedule. The batch takes a non-waiting OS lock and claims one pa
 24 hours per resolved local worktree root. Separate Captains using that root share the receipt
 and lock even after process restart. A missed day does not cause a backlog of batches.
 
-The default batch previews up to five candidates with a 90-second preview deadline and samples current process CPU, working
+The default batch previews up to five candidates and samples current process CPU, working
 set, and available memory when supported. Both Windows and POSIX samples compare CPU time
 across snapshots for the same PID and process start identity. Counter
 failure is reported as unavailable. Rankings don't prove ownership, disposal or idleness.
 Phalanx never kills processes; only an exact native preview close, when supported with
 fresh ownership and no live consumer, is eligible. Unavailable native controls mean skip
 and record the reason, not a process-control fallback.
+The preview shares a 90-second cooperative budget across inventory, API and Git calls.
+In-flight I/O and owned Git command cleanup can extend the return time.
 
 The receipt, `.<worktree-root-name>.phalanx-maintenance.json` next to the worktree root,
 contains the latest claim, counter sample, exact targets, outcomes and skips. Use an

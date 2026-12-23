@@ -5,7 +5,6 @@ from datetime import UTC, datetime
 import json
 import os
 from pathlib import Path
-import sys
 
 from . import claude_code, codex_threads, quota as quota_source, shift
 from .api_client import APIClient, quote_segment as _q
@@ -14,7 +13,7 @@ from .charter import ShiftError, delegated_intake, load_charter, load_config
 from .client_check import client_check, client_mismatch
 from .json_utils import print_json
 from .maintenance import (
-    APPLY_BLOCKER, DAILY_LIMIT, maintenance, maintenance_status, preview_worktrees, reconcile_maintenance,
+    APPLY_BLOCKER, DAILY_LIMIT, maintenance, maintenance_status, reconcile_maintenance,
 )
 from .muster import direct_config
 from .session_links import captain_lookup_route, session_reference
@@ -490,11 +489,8 @@ def run_shift(args):
             "archive-result": lambda: archive_result(api, args.session, args.outcome, args.reason, args.by),
             "worktree-inventory": lambda: inventory(api, config, charter, repository_remotes(api)),
             "worktree-reclaim": lambda: reclaim(api, config, charter, repository_remotes(api), limit=args.limit),
-            "maintenance": lambda: maintenance(config, lambda: preview_worktrees([
-                sys.executable, "-m", "phalanx", "shift",
-                *(["--home", str(home)] if home is not None else ["--config", str(Path(args.config).resolve())]),
-                "worktree-reclaim", "--dry-run", "--limit", str(DAILY_LIMIT),
-            ])),
+            "maintenance": lambda: maintenance(config, lambda: reclaim(
+                api, config, charter, repository_remotes(api), limit=DAILY_LIMIT)),
             "maintenance-reconcile": lambda: reconcile_maintenance(config, args.started_at, args.evidence),
             "launch": lambda: shift.launch_fill(api, config, charter, args.captain,
                 independent_final_head_review=args.independent_final_head_review, charter_revision=args.charter_revision)

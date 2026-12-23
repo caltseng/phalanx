@@ -7,7 +7,9 @@ from unittest.mock import Mock, patch
 
 from phalanx.file_lock import try_file_lock
 from phalanx.json_utils import write_json
-from phalanx.maintenance import maintenance, maintenance_status, preview_worktrees, reconcile_maintenance, resource_sample
+from phalanx.maintenance import maintenance, maintenance_status, reconcile_maintenance, resource_sample
+from phalanx.git import run_git
+from phalanx.preview_budget import deadline
 from phalanx import shift_cli
 from types import SimpleNamespace
 from phalanx.shift_archive import cleanup_handoff
@@ -67,9 +69,12 @@ class MaintenanceTests(unittest.TestCase):
                 shift_cli.run_shift(SimpleNamespace(shift_command=command, apply=True))
 
     def test_preview_timeout_is_persisted_without_retry(self):
-        self.reclaim.side_effect = lambda: preview_worktrees(["child"])
-        with patch("phalanx.maintenance.subprocess.run", side_effect=subprocess.TimeoutExpired("child", 90)):
+        self.reclaim.side_effect = lambda: run_git(Path.cwd(), "--version")
+        with patch("phalanx.preview_budget.monotonic", return_value=float("inf")), \
+                patch("phalanx.git.subprocess.Popen") as popen:
             self.assertIn("exceeded its time budget", self.run_batch()["reason"])
+        popen.assert_not_called()
+        self.assertIsNone(deadline.get())
         self.assertEqual(self.run_batch()["state"], "skipped")
         self.reclaim.assert_called_once()
 
