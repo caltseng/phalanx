@@ -225,9 +225,14 @@ class WorkspaceManager:
         common = self.verify_checkout()
         with _git_lock(common):
             path, branch, owner_ref = self.reserved_location(common, item_id)
-            if completed is not None:
-                branch = completed[0]
             detached = completed is not None
+            if completed is not None and completed[0] != branch:
+                # A retained PR can have a different branch from the owned item worktree.
+                if (path.is_dir() and
+                        symbolic_head(path, "--no-recurse", allow_detached=True) == f"refs/heads/{branch}"):
+                    detached = False
+                else:
+                    branch = completed[0]
             if not self._registered(path, branch, allow_detached=detached):
                 raise WorkspaceError("The item worktree is absent")
             owners = git(self.checkout, "for-each-ref", "--format=%(refname)", owner_ref)

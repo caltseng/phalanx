@@ -129,10 +129,13 @@ def _archive_local_revision(path, *, allow_detached=False):
     return branch, head
 
 
-def _archive_preservation(path, fallback_branch, *, completed=None):
-    # Only a completed delivery names the branch a detached checkout must be preserved on.
+def _archive_preservation(path, fallback_branch, *, completed=None, workspace=None):
     revision = _archive_local_revision(path, allow_detached=completed is not None)
-    branch = revision[0] or completed[0]
+    if completed is not None:
+        allowed = (workspace.branch, None) if workspace.branch == completed[0] else (workspace.branch,)
+        if revision[0] not in allowed or revision[1] != workspace.head:
+            raise WorkspaceError("Worktree changed before archive preservation checks")
+    branch = completed[0] if completed is not None else revision[0]
     branch_exists = git(path, "ls-remote", "--heads", "origin", f"refs/heads/{branch}").strip()
     # A squash merge preserves the exact delivery without preserving its head ancestry.
     deleted_delivered_head = (not branch_exists and completed is not None
@@ -168,6 +171,7 @@ def archive_check(api, config, charter, session_id, reported_by, *, item_id=None
     if current["active"]:
         return {"can_archive": False, "reason": "The writer, Captain handoff or creator cleanup has not ended"}
     completed = None
+    workspace = None
     try:
         if current["writers"] and (not item_id or any(
                 writer["item_id"] != item_id for writer in current["writers"])):
@@ -196,7 +200,7 @@ def archive_check(api, config, charter, session_id, reported_by, *, item_id=None
         if worktree:
             path = Path(worktree)
             fallback = (item.get("target_branch") or mapping["base_branch"]) if item_id else None
-            _archive_preservation(path, fallback, completed=completed)
+            _archive_preservation(path, fallback, completed=completed, workspace=workspace)
     except WorkspaceError as error:
         record = archive_result(api, session_id, "blocked", str(error), reported_by)
         return {"can_archive": False, **record}
