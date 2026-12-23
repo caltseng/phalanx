@@ -1,8 +1,11 @@
 from contextlib import closing
 import hashlib
 import json
+import os
 from pathlib import Path
 import sqlite3
+import subprocess
+import sys
 import threading
 import unittest
 from unittest import mock
@@ -10,7 +13,7 @@ from unittest import mock
 from phalanx import shift, workspaces
 from phalanx.api_client import APIClient, APIError
 from phalanx.charter import load_charter
-from phalanx.work_cli import credential
+from phalanx.work_cli import credential, staged_kickoff
 
 from fixtures import OWNER, git
 from shift_fixtures import CHARTER, ShiftFixture
@@ -81,6 +84,43 @@ class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(beat["shift"]["handoff_due"], [])
         ended = shift.heartbeat(self.api, self.charter, captain, state="ended")["captain"]
         self.assertEqual((ended["state"], ended["handoff_note"], ended["wake_count"]), ("ended", "Pilot running", 2))
+
+    def test_launch_prompt_hands_off_the_exact_staged_kickoff_by_digest_and_nonce(self):
+        captain = shift.start(self.api, self.charter, "chat-1", config=self.config)["captain"]["id"]
+        item = self.item(goal="Résumé the report ✓")
+        launched = shift.launch(self.api, self.config, self.charter, captain, item["id"])
+        worktree, nonce = Path(launched["worktree"]), launched["session_identity"]["writer_nonce"]
+        digest = hashlib.sha256(launched["kickoff"].encode("utf-8")).hexdigest()
+        self.assertEqual(launched["kickoff_sha256"], digest)
+        prompt = launched["launch_prompt"]
+        for text in (nonce, item["id"], str(worktree), f"python -m phalanx work kickoff --sha256 {digest}"):
+            self.assertIn(text, prompt)
+        self.assertLess(len(prompt) * 10, len(launched["kickoff"]))
+        printed = subprocess.run([sys.executable, "-m", "phalanx", "work", "kickoff", "--sha256", digest],
+                                 cwd=worktree, capture_output=True, check=True,
+                                 env={**os.environ, "PYTHONPATH": str(Path(shift.__file__).parents[1])})
+        self.assertEqual(printed.stdout, launched["kickoff"].encode("utf-8"))
+
+        replay = shift.launch(self.api, self.config, self.charter, captain, item["id"])
+        self.assertEqual((replay["kickoff_sha256"], replay["launch_prompt"]), (digest, prompt))
+
+        staged = Path(git(worktree, "rev-parse", "--absolute-git-dir")) / "phalanx-writer-kickoff.md"
+        staged.write_bytes(launched["kickoff"].replace(nonce, "other-nonce").encode("utf-8"))
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            staged_kickoff(digest, worktree)
+        forged = hashlib.sha256(staged.read_bytes()).hexdigest()
+        with self.assertRaisesRegex(ValueError, "writer nonce"):
+            staged_kickoff(forged, worktree)
+
+        route = f"/v1/items/{item['id']}/executions/{launched['execution_id']}/writer"
+        self.api(route + "/withdraw", body={"captain_id": captain, "writer_id": launched["writer"]["id"],
+                                            "reason": "never launched"})
+        fresh = shift.launch(self.api, self.config, self.charter, captain, item["id"])
+        self.assertNotEqual(fresh["session_identity"]["writer_nonce"], nonce)
+        self.assertIn(fresh["session_identity"]["writer_nonce"], fresh["launch_prompt"])
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            staged_kickoff(digest, worktree)
+        self.assertEqual(staged_kickoff(fresh["kickoff_sha256"], worktree), fresh["kickoff"])
 
     def test_launch_projects_current_review_requirement_without_captain_notes_or_permissions(self):
         path = Path(self.config["charter"])

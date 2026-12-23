@@ -313,6 +313,11 @@ func operatorSummary(row storage.OperatorRow, now time.Time, current operatorCon
 	if outcome != "" {
 		outcomeValue = &outcome
 	}
+	var readySince *string
+	if row.Status == "queued" && row.ReadySince != nil {
+		value := timestamp(time.UnixMilli(*row.ReadySince).UTC())
+		readySince = &value
+	}
 	return OperatorSummary{
 		ID: row.ID, ItemID: row.ItemID, Version: row.Version, Title: title, Goal: row.Goal,
 		Priority: []string{"low", "normal", "urgent"}[priority], Label: row.Label, Target: state.Target,
@@ -323,7 +328,7 @@ func operatorSummary(row storage.OperatorRow, now time.Time, current operatorCon
 		LastAdvancedAt: row.LastAdvancedAt, LastProgressAt: row.UpdatedAt, WaitReason: waitReason, Pickup: decision,
 		BlockedPrerequisiteCount: row.BlockedCount, BlockedBy: blockedBy, Dependencies: dependencies,
 		ResumeTrigger: trigger, NextAction: next,
-		RetryAtMS: row.RetryAt, StageOwner: row.StageOwner, WaitSince: waitSince, WaitAgeSeconds: waitAge,
+		RetryAtMS: row.RetryAt, ReadySince: readySince, StageOwner: row.StageOwner, WaitSince: waitSince, WaitAgeSeconds: waitAge,
 		PrimaryPRURL: state.PrimaryPR, PR: operatorPull(row), DuplicateCount: row.DuplicateCount, ClosedAt: closed,
 		Outcome: outcomeValue, Cancellation: cancelled, Output: output, OutputRevision: revision,
 		Delivery: delivery, Deployment: deployment, Writer: writer,

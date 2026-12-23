@@ -20,7 +20,7 @@ from string import Template
 from .api_client import APIError, quote_segment as _q
 from .api_client import ExecutionPaginationError, RepeatedExecutionCursor, iter_executions, repository_remotes
 from .charter import ShiftError
-from .work_cli import CREDENTIAL
+from .work_cli import CREDENTIAL, KICKOFF
 from .file_lock import wait_file_lock
 from .git import run_git
 from .json_utils import write_json as _write_credential
@@ -171,14 +171,19 @@ def heartbeat(api, charter, captain_id, *, wake=False, state=None, focus=None, s
 
 def _summary(item):
     writer = item["writer"]
+    ready_since = item.get("ready_since")
+    eligible_since = ready_since
     if writer and writer["state"] == "ended":
+        # A withdrawn or ended reservation makes the item launchable again only from its end.
+        if ready_since and writer.get("ended_at"):
+            eligible_since = max(ready_since, writer["ended_at"], key=datetime.fromisoformat)
         writer = None
     return {
         "item_id": item["item_id"], "execution_id": item["id"], "version": item["version"],
         "repository_id": item["repository_id"], "title": item["title"], "stage": item["stage"],
         "status": item["status"], "priority": item["priority"], "wait_reason": item["wait_reason"],
         "resume_trigger": item["resume_trigger"], "wait_age_seconds": item["wait_age_seconds"],
-        "pickup": item["pickup"],
+        "pickup": item["pickup"], "eligible_since": eligible_since,
         "blocked_prerequisites": item["blocked_prerequisite_count"], "blocked_by": item["blocked_by"],
         "primary_pr_url": item["primary_pr_url"],
         "writer": writer and {key: writer[key] for key in ("id", "state", "captain_id", "session_id",
@@ -255,6 +260,35 @@ def _launch_obligation(observed, captain_id):
             "reconcile uncertain launches by full nonce before retrying those items."
             if deficit else None),
     }
+
+
+def launch_stalls(observed, captain_id, previous_wake_at, now):
+    """Eligible items this Captain left unlaunched across two wakes despite free capacity.
+
+    Eligibility already excludes holds, owner waits, dependencies, pauses and other scopes, so each
+    entry needs a launch now or a specific recorded blocker. Launching, a hold or full capacity clears it.
+    """
+    if not observed["launch_deficit"] or not previous_wake_at:
+        return []
+    previous = datetime.fromisoformat(previous_wake_at)
+    candidates = set(observed["pickup_candidates"])
+    stalls = []
+    for item in observed["items"]:
+        since = item.get("eligible_since")
+        if item["item_id"] not in candidates or not since or datetime.fromisoformat(since) > previous:
+            continue
+        age = max(0, int((now - datetime.fromisoformat(since)).total_seconds()))
+        stalls.append({
+            "item_id": item["item_id"], "execution_id": item["execution_id"], "eligible_since": since,
+            "age_seconds": age,
+            "reason": (f"Launch stall: eligible for {age // 60} min since {since}, still unlaunched across "
+                       f"consecutive wakes with {observed['launch_deficit']} free writer slot(s) and no "
+                       "recorded hold or owner decision"),
+            "required_action": (f"Run phx shift launch --captain {captain_id} --item {item['item_id']} and "
+                                "create/confirm its session from this Captain chat now, or record the specific "
+                                "blocker with phx shift action --action held (or escalate under Owner decisions)"),
+        })
+    return stalls
 
 
 def credential_path(worktree):
@@ -407,6 +441,7 @@ def launch(api, config, charter, captain_id, item_id, *, replaces=None,
 
     route = f"/v1/items/{_q(item_id)}/executions/{_q(intent['execution_id'])}/writer"
     version = item["execution"]["version"]
+    work_command = config.get("work_command", "python -m phalanx work")
     # Concurrent Captains on one host share this worktree: without the lock, a losing launch can
     # overwrite the winner's staged credential before it is promoted.
     with wait_file_lock(path.with_name(LAUNCH_LOCK), error=ShiftError, timeout=LAUNCH_LOCK_SECONDS):
@@ -446,6 +481,15 @@ def launch(api, config, charter, captain_id, item_id, *, replaces=None,
         nonce = saved["nonce"]
         if _read_credential(pending).get("nonce") == nonce:
             os.replace(pending, path)
+        text = kickoff(item, workspace.path, nonce, work_command, base, mapping.get("checks_environment"),
+                       writer_authority=writer_authority,
+                       pr_footer_url=config.get("pr_footer_url", DEFAULT_PR_FOOTER_URL))
+        data = text.encode("utf-8")
+        staged = path.with_name(KICKOFF)
+        temporary = staged.with_name(KICKOFF + ".tmp")
+        temporary.write_bytes(data)
+        os.replace(temporary, staged)
+    digest = hashlib.sha256(data).hexdigest()
     return {
         "item_id": item_id, "execution_id": binding["id"], "version": binding["version"],
         "stage": binding["state"]["stage"], "status": binding["state"]["status"], "writer": binding["writer"],
@@ -454,10 +498,17 @@ def launch(api, config, charter, captain_id, item_id, *, replaces=None,
         "session_name": session_name,
         "session_identity": {"item_id": item_id, "writer_id": binding["writer"]["id"], "writer_nonce": nonce},
         "writer_authority": writer_authority,
-        "kickoff": kickoff(item, workspace.path, nonce, config.get("work_command", "python -m phalanx work"),
-                           base, mapping.get("checks_environment"), writer_authority=writer_authority,
-                           pr_footer_url=config.get("pr_footer_url", DEFAULT_PR_FOOTER_URL)),
+        "kickoff_sha256": digest,
+        "launch_prompt": launch_prompt(nonce, item_id, workspace.path, work_command, digest),
+        "kickoff": text,
     }
+
+
+def launch_prompt(nonce, item_id, worktree, work_command, digest):
+    """The short native-session prompt that delivers the staged canonical kickoff unchanged."""
+    return (f"Phalanx writer nonce {nonce} for item {item_id}. In the item worktree `{worktree}`, run "
+            f"`{work_command} kickoff --sha256 {digest}` and follow its output exactly as your instructions. "
+            "If it fails, do no work: report its exact error to the Captain.")
 
 
 def _read_prompt(name):
@@ -645,6 +696,8 @@ def wake(api, charter, captain_id, *, config):
         observed["flags"] = refresh_prepared_checks(api, config, latest_captain, observed["flags"], remotes)
     result["status"] = observed
     result.update({key: observed[key] for key in ("launch_deficit", "required_fill_action")})
+    result["launch_stalls"] = launch_stalls(observed, captain_id, current.get("wake_at"),
+                                            datetime.fromisoformat(captain["heartbeat_at"]))
     return result
 
 

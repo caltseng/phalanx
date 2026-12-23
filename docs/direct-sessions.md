@@ -26,7 +26,10 @@ are hints to verify against current API, GitHub and native state, never another 
    A per-worktree file lock serializes staging, registration and credential promotion, so a
    concurrent Captain's refused launch cannot overwrite the accepted writer's credential.
 2. `shift launch` returns a task-first name (at most 40 characters, suffix `[phx]`), item/writer
-   IDs, full nonce and kickoff. Names redact recognized credentials/URLs and normalize
+   IDs, full nonce, kickoff and a short `launch_prompt`. Launch stages the exact kickoff in the
+   worktree's Git directory; the prompt carries the full nonce and `kickoff_sha256`, and
+   `work kickoff --sha256` prints the kickoff only when its digest and the worktree's writer nonce
+   match. Names redact recognized credentials/URLs and normalize
    whitespace; identical goals may share names. Identity is the registered session ID/full
    nonce, never title text. The kickoff distinguishes the Phalanx control command from the
    repository's prepared checks prefix. When the checks environment is missing or stale,
@@ -134,7 +137,7 @@ clears. Owner-needed flags notify; informational flags do not block work.
 | Flag | Condition / recovery |
 | --- | --- |
 | `captain_stale`, `no_live_captain` | Captain liveness/recovery follows the [continuity rules](direct-path.md#captain-shifts-and-handoff). |
-| `captain_idle_with_work` | Runnable unassigned work for 60 minutes with admission available, dispatch on and no deliberate hold; launch or refresh a justified hold. |
+| `captain_idle_with_work` | Runnable unassigned work for 60 minutes with admission available, dispatch on and no deliberate hold; launch or refresh a justified hold. Before then, `shift wake` lists `launch_stalls`: items eligible at the Captain's previous wake and still unlaunched with free capacity, aged from readiness or the end of a withdrawn reservation. |
 | `queue_backlogged` | Unassigned work waiting 30 minutes on Building/Total, PR-fix preference or pause; informational, including with a hold. |
 | `pickup_blocked` | Unassigned work waiting 30 minutes on scope/authority or checkout/trust; notify with the shared pickup reason/recovery, not a Captain-failure signal. |
 | `launch_unconfirmed` | Unconfirmed for ten minutes; recover the same reservation by full nonce as above. |

@@ -349,6 +349,7 @@ def _check_admin(admin, common):
         "HEAD", "commondir", "gitdir", "index", "logs/HEAD", "ORIG_HEAD",
         "COMMIT_EDITMSG", "FETCH_HEAD", "REBASE_HEAD", "AUTO_MERGE",
         "phalanx-writer.json", "phalanx-writer-retired.json", "phalanx-writer.lock", "phalanx-kickoff.md",
+        "phalanx-writer-kickoff.md",
     )}
     for entry, info, redirected in _entries(admin):
         relative = entry.relative_to(admin)

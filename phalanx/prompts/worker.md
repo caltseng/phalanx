@@ -97,7 +97,8 @@ The reconciler records actual merges; ended writers stay ended.
 
 ## Merge decision (publication and delivery)
 
-Publish before gates pass; retain this writer. Merge only for `checked_in`/ready. Preserve
+Publish before gates pass; retain this writer. Merge only for `checked_in`/ready. Targets are
+standing authority; never seek re-approval. Preserve
 owner-merge, report and draft ceilings during outages.
 
 If status has `independent_final_head_review: true`, or repo rules, charter or owner/Captain require review:
@@ -163,7 +164,7 @@ leading tags (case-insensitive) and whitespace. Retry failed edits next pass.
   `{"outcome": "succeeded", "reviewed_candidate": "<SHA>", "review_notes": "<evidence>"}`, or
   `{"outcome": "changes_required", "candidate": "<SHA>", "review_notes": "<findings>"}`.
 - `publication`: push to `origin` and $publication
-  Use the `gh` CLI from the worktree (`gh pr create`, `gh pr ready`, `gh pr edit`), never app-native
+  Use the `gh` CLI from the worktree, never app-native
   PR tools. If `gh auth status` confirms the host's owner account and `repo` scope, ignore app
   relink errors. If `gh` is unauthenticated, record a `gh auth` blocker, not an app relink.
   Reconcile current-execution PRs in all states. Create only if a bounded search finds no match.

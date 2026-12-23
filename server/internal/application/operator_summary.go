@@ -37,6 +37,7 @@ type OperatorSummary struct {
 	ResumeTrigger            *string              `json:"resume_trigger"`
 	NextAction               *string              `json:"next_action"`
 	RetryAtMS                *int64               `json:"retry_at_ms"`
+	ReadySince               *string              `json:"ready_since"`
 	StageOwner               *string              `json:"stage_owner"`
 	WaitSince                *string              `json:"wait_since"`
 	WaitAgeSeconds           *int64               `json:"wait_age_seconds"`
