@@ -101,10 +101,7 @@ The server enforces one open writer per execution. See the
 
 ## Work items and executions
 
-Intake requires `repository_id` and `goal`. `repository_id` may be a registered ID or its
-GitHub `owner/name` (case-insensitive); the item stores the resolved ID, an idempotency key
-replays the same item either way, and an unregistered (404) or ambiguous (409) name creates
-nothing. `target` defaults to `checked_in`; explicit
+Intake requires `repository_id` and `goal`. `target` defaults to `checked_in`; explicit
 `ready_for_check_in` and `report` targets are preserved. A rerun creates a linked
 execution from a closed one and keeps the item's output type. When live Captains exist
 but none charters the repository, intake returns `warnings` and parks the execution in
