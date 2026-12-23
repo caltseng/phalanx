@@ -1,10 +1,12 @@
 # Direct worktree and resource maintenance
 
 On scheduled wakes, run `phx shift maintenance` when `maintenance.due` is true. On handoff
-the successor can catch up on its first wake after registration and capacity fill; skip
-catch-up if it would block rotation or delivery and use a later scheduled wake. Use this same
-command and cadence, not a second automation. It claims at most one batch per 24 hours per
-local worktree root and does not replay missed intervals. If busy, skip rather than wait.
+the successor can catch up on its first wake after registration and capacity fill. Use a
+runtime-supported background command and inspect its receipt on a later wake; do not wait
+for it before continuing rotation or delivery. If the runtime cannot run it without holding
+the wake, defer to an operator-run batch and record the reason. Use this same command and
+cadence, not a second automation. It claims at most one batch per 24 hours per local
+worktree root and does not replay missed intervals. If busy, skip rather than wait.
 
 **Worktrees.** Use the default dry run. Apply is unavailable until a runtime can enforce
 exclusion for each exact path through removal and verify filesystem preservation, including

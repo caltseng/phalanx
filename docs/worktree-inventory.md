@@ -7,7 +7,7 @@ remove its checkout, and no reclaimed checkout is proof a session was archived.
 ## Daily maintenance and handoff
 
 `phx shift wake` reports whether maintenance is due. After reconciliation, the Captain runs
-`phx shift maintenance` on the existing scheduled wake. At rotation, the successor can run the
+`phx shift maintenance` in the background on the existing scheduled wake. At rotation, the successor can run the
 same overdue batch after registration and capacity fill; handoff never waits on or creates a
 second cleanup schedule. The batch takes a non-waiting OS lock and claims one pass per rolling
 24 hours per resolved local worktree root. Separate Captains using that root share the receipt
@@ -21,7 +21,8 @@ Phalanx never kills processes; only an exact native preview close, when supporte
 fresh ownership and no live consumer, is eligible. Unavailable native controls mean skip
 and record the reason, not a process-control fallback.
 The preview shares a 90-second cooperative budget across inventory, API and Git calls.
-In-flight I/O and owned Git command cleanup can extend the return time.
+In-flight I/O and owned Git command cleanup can extend the return time. A runtime without
+nonblocking command support leaves the batch for the operator rather than holding the wake.
 
 The receipt, `.<worktree-root-name>.phalanx-maintenance.json` next to the worktree root,
 contains the latest claim, counter sample, exact targets, outcomes and skips. Use an

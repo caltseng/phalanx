@@ -8,7 +8,19 @@ from urllib.error import HTTPError
 from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from .preview_budget import remaining as remaining_preview_time
+from .preview_budget import deadline as preview_deadline, remaining as remaining_preview_time
+
+
+def _read_body(response):
+    if preview_deadline.get() is None:
+        return response.read()
+    body = bytearray()
+    while True:
+        remaining_preview_time(0)
+        chunk = response.read1(65536)
+        if not chunk:
+            return body
+        body.extend(chunk)
 
 class APIError(ValueError):
     """An API failure; `status` is the HTTP status, or None when no response arrived."""
@@ -117,12 +129,12 @@ class APIClient:
                             and response.headers.get("X-Phalanx-Liveness") == "unconfirmed"):
                         logging.getLogger(__name__).warning(
                             "Captain liveness refresh was not confirmed; the API operation succeeded.")
-                    result = json.load(response)
+                    result = json.loads(_read_body(response))
                     remaining_preview_time(self.timeout)
                     return result
             except HTTPError as exc:
                 with exc:
-                    detail = exc.read().decode("utf-8", errors="replace")
+                    detail = _read_body(exc).decode("utf-8", errors="replace")
                 if attempt == 0 and _store_busy_retry(exc, detail):
                     time.sleep(1)
                     continue

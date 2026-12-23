@@ -9,6 +9,7 @@ from phalanx.file_lock import try_file_lock
 from phalanx.json_utils import write_json
 from phalanx.maintenance import maintenance, maintenance_status, reconcile_maintenance, resource_sample
 from phalanx.git import run_git
+from phalanx.api_client import APIClient
 from phalanx.preview_budget import deadline
 from phalanx import shift_cli
 from types import SimpleNamespace
@@ -82,6 +83,19 @@ class MaintenanceTests(unittest.TestCase):
         self.sample.side_effect = resource_sample
         with patch("phalanx.maintenance._command", side_effect=subprocess.TimeoutExpired("counters", 10)):
             self.assertEqual(self.run_batch()["resources"]["action"], "skip resource cleanup")
+
+    def test_api_preview_stops_reading_when_stream_exhausts_budget(self):
+        api = APIClient("http://127.0.0.1:8000", "test-token")
+        response = Mock()
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=False)
+        api.opener = Mock()
+        api.opener.open.return_value = response
+        response.read1.side_effect = lambda _: (deadline.set(float("-inf")), b'{"partial":')[1]
+        self.reclaim.side_effect = lambda: api.call("/v1/repositories")
+        self.assertIn("exceeded its time budget", self.run_batch()["reason"])
+        response.read1.assert_called_once()
+        response.__exit__.assert_called_once()
 
 
 class CleanupHandoffTests(unittest.TestCase):
