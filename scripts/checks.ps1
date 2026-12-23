@@ -280,14 +280,16 @@ try {
     }
     $env:PLAYWRIGHT_BROWSERS_PATH = $browserCache
     if ($boundNode) { $env:Path = (Split-Path -Parent $boundNode) + ';' + $originalPath }
-    $global:LASTEXITCODE = 0
-    # Windows PowerShell must not turn native stderr into a terminating error.
+    $resolved = Get-Command $exe -ErrorAction Stop | Select-Object -First 1
+    $global:LASTEXITCODE = $null
+    # Windows PowerShell can report $? as false for redirected native stderr even on success.
     $ErrorActionPreference = 'Continue'
-    & $exe @rest
+    & $resolved @rest
     $succeeded = $?
     $code = $global:LASTEXITCODE
-    if (-not $succeeded -and -not $code) { $code = 1 }
-    exit $code
+    if ($code -or ($null -ne $code -and $resolved.CommandType -eq 'Application')) { exit $code }
+    if (-not $succeeded) { exit 1 }
+    exit 0
 } finally {
     if ($boundNode -or $configuredNode) { $env:Path = $originalPath }
     if ($stamp) { $stamp.Dispose() }

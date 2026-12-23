@@ -599,21 +599,29 @@ class ChecksWrapperTest(unittest.TestCase):
             (tree / "package-lock.json").write_text(lock)
             (environment / "checks.ps1").write_text(shim, encoding="utf-8")
             probe = root / "probe.py"
-            probe.write_text("import sys\nprint(sys.argv[1:])\nsys.exit(int(sys.argv[-1]))\n")
+            probe.write_text(
+                "import sys\nprint(sys.argv[1:])\nprint('probe warning', file=sys.stderr)\n"
+                "sys.exit(int(sys.argv[-1]))\n")
             # The writer's own scope assigns LASTEXITCODE; the wrapper must still report the command's code.
             driver = root / "driver.ps1"
             driver.write_text(
                 "$LASTEXITCODE = 0\n"
                 f"& {quote(environment / 'checks.ps1')} {quote(sys.executable)} {quote(probe)} "
-                "-e 'a b' -EnvironmentRoot -Env 7\n"
+                "-e 'a b' -EnvironmentRoot -Env $env:CHECKS_EXIT *> $env:CHECKS_LOG\n"
                 "\"exit=$global:LASTEXITCODE\"\nexit $global:LASTEXITCODE\n", encoding="utf-8")
-            result = subprocess.run(["powershell", "-NoProfile", "-File", str(driver)],
-                                    cwd=tree, capture_output=True, text=True)
-            self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
-            self.assertIn("['-e', 'a b', '-EnvironmentRoot', '-Env', '7']", result.stdout)
-            self.assertIn("exit=7", result.stdout)
-            self.assertFalse((tree / "node_modules").exists())
-            self.assertEqual(list(tree.glob(".phalanx-checks-*")), [])
+            log = root / "checks.log"
+            for code in (0, 7):
+                result = subprocess.run(
+                    ["powershell", "-NoProfile", "-File", str(driver)], cwd=tree,
+                    env={**os.environ, "CHECKS_EXIT": str(code), "CHECKS_LOG": str(log)},
+                    capture_output=True, text=True)
+                output = log.read_text(encoding="utf-16")
+                self.assertEqual(result.returncode, code, output + result.stdout + result.stderr)
+                self.assertIn(f"['-e', 'a b', '-EnvironmentRoot', '-Env', '{code}']", output)
+                self.assertIn("probe warning", output)
+                self.assertIn(f"exit={code}", result.stdout)
+                self.assertFalse((tree / "node_modules").exists())
+                self.assertEqual(list(tree.glob(".phalanx-checks-*")), [])
 
     def test_npm_ci_uses_root_and_matching_nested_modules_and_cleans_up(self):
         with TemporaryDirectory() as temporary:
