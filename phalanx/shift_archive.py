@@ -122,9 +122,13 @@ def _archive_local_revision(path, *, allow_detached=False):
             "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD",
             "rebase-merge", "rebase-apply", "sequencer", "BISECT_START")):
         raise WorkspaceError(f"Worktree has an in-progress Git operation: {path}")
-    branch = symbolic_head(path, "--short", allow_detached=allow_detached)
-    if branch is not None:
-        git(path, "check-ref-format", f"refs/heads/{branch}")
+    ref = symbolic_head(path, "--no-recurse", allow_detached=allow_detached)
+    branch = None
+    if ref is not None:
+        if not ref.startswith("refs/heads/"):
+            raise WorkspaceError(f"Worktree HEAD does not point to a branch: {path}")
+        git(path, "check-ref-format", ref)
+        branch = ref.removeprefix("refs/heads/")
     head = git(path, "--no-replace-objects", "rev-parse", "--verify", "HEAD^{commit}").strip()
     return branch, head
 
@@ -132,8 +136,8 @@ def _archive_local_revision(path, *, allow_detached=False):
 def _archive_preservation(path, fallback_branch, *, completed=None, workspace=None):
     revision = _archive_local_revision(path, allow_detached=completed is not None)
     if completed is not None:
-        allowed = (workspace.branch, None) if workspace.branch == completed[0] else (workspace.branch,)
-        if revision[0] not in allowed or revision[1] != workspace.head:
+        expected = (None if workspace.detached else workspace.branch, workspace.head)
+        if revision != expected:
             raise WorkspaceError("Worktree changed before archive preservation checks")
     branch = completed[0] if completed is not None else revision[0]
     branch_exists = git(path, "ls-remote", "--heads", "origin", f"refs/heads/{branch}").strip()

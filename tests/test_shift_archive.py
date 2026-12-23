@@ -209,6 +209,21 @@ class ShiftArchiveTest(ShiftRepositoryFixture, SharedServerFixture, unittest.Tes
         self.assertIn("changed before archive preservation", blocked["reason"])
         self.assertIn("registration conflicts", self.check_archive(item)["reason"])
 
+    def test_completed_archive_rejects_detach_at_same_head_after_inspection(self):
+        item, worktree, _ = self.completed_nondefault_writer()
+        original = workspaces.WorkspaceManager.inspect_completed
+
+        def inspect_then_detach(manager, *args, **kwargs):
+            snapshot = original(manager, *args, **kwargs)
+            git(worktree, "switch", "-q", "--detach")
+            return snapshot
+
+        with mock.patch.object(workspaces.WorkspaceManager, "inspect_completed", inspect_then_detach):
+            blocked = self.check_archive(item)
+        self.assertFalse(blocked["can_archive"], blocked)
+        self.assertIn("changed before archive preservation", blocked["reason"])
+        self.assertTrue(self.check_archive(item)["can_archive"])
+
     def test_completed_registered_nondefault_archive_uses_delivered_identity(self):
         item, worktree, head = self.completed_nondefault_writer()
         mapping = self.config["repositories"]["github"]
