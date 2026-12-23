@@ -80,3 +80,20 @@ class EditCLITest(unittest.TestCase):
                 "acceptance_criteria": {"before": ["old"], "after": ["old", "new"]},
             },
         })
+
+    def test_uncertain_edit_reports_the_original_fence_and_refuses_a_replacement_execution(self):
+        self.api.side_effect = [self.item, APIError("connection lost"), APIError("connection lost")]
+        stderr = self.enterContext(patch("sys.stderr"))
+        with self.assertRaises(SystemExit):
+            main()
+        self.assertIn("Edit outcome is unknown for execution execution at version 3", stderr.write.call_args.args[0])
+        self.assertIn("Do not rerun", stderr.write.call_args.args[0])
+        self.api.reset_mock()
+        self.api.side_effect = None
+        self.api.return_value = {**self.item, "execution": {**self.item["execution"], "id": "rerun"}}
+        with patch.object(sys, "argv", [*sys.argv, "--execution", "execution", "--version", "3"]):
+            with self.assertRaises(SystemExit):
+                main()
+        self.api.assert_called_once_with("/v1/items/item")
+        self.assertIn("execution or version changed", stderr.write.call_args.args[0])
+        self.output.assert_not_called()

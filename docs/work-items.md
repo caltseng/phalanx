@@ -50,9 +50,10 @@ The command prints before and after values for fields it changed. If another edi
 pickup wins the race, it does not overwrite that change. Run `phx inspect ITEM_ID`
 and review the current state before trying again. To use the version you inspected,
 pass both `--execution` and `--version`. After a lost response the CLI retries the
-same request once. If still uncertain, inspect the item and use the original execution,
-version and key reported by the command; don't start a fresh edit against a newer version.
-Use a new `--key` only for an intentional new edit.
+same fenced request once. If both responses are lost, inspect the item before editing
+again. The command reports the original execution and version for comparison. An edit
+pinned to that version won't apply if the item has already changed; it doesn't retrieve
+the earlier receipt. Don't retry unpinned against a newer execution or version.
 
 Use this command for queued scope changes, not for active or finished work. If the
 repository or output type must change (report versus PR), file a replacement and

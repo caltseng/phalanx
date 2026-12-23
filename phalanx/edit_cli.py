@@ -35,16 +35,14 @@ def configure_edit_parser(parser, prerequisite):
                            help="remove every entry")
     parser.add_argument("--execution", help="pin the edit to an inspected execution; requires --version")
     parser.add_argument("--version", type=int, help="pin the edit to an inspected execution version")
-    parser.add_argument("--key", help="override the default edit key for a new intent; reuse on retry")
 
 
-def _edit_key(scalars, lists):
+def _edit_key(body):
     from hashlib import sha256
     import json
 
-    # Keep the key stable even if a successful PATCH changed the next GET's version or lists.
-    intent = json.dumps([scalars, lists], sort_keys=True, separators=(",", ":"))
-    return "cli-edit-" + sha256(intent.encode("utf-8")).hexdigest()
+    request = json.dumps(body, sort_keys=True, separators=(",", ":"))
+    return "cli-edit-" + sha256(request.encode("utf-8")).hexdigest()
 
 
 def edit_item(api, item, args):
@@ -101,8 +99,8 @@ def edit_item(api, item, args):
         return {"id": current["id"], "execution": execution, "changes": {}}
 
     route = f"{item_route}/executions/{quote_segment(execution_id)}"
-    key = args.key or _edit_key(scalars, lists)
     body = {"expected_version": version, **edits}
+    key = _edit_key(body)
     for attempt in range(2):
         try:
             result = api(route, method="PATCH", key=key, body=body)
@@ -112,9 +110,10 @@ def edit_item(api, item, args):
             if uncertain and attempt == 0:
                 continue
             if uncertain or (attempt and error.status != 409):
-                raise ValueError(f"{error}\nEdit outcome is unknown. {inspect_hint} "
-                                 f"To retry the original operation, use the same options with "
-                                 f"--execution {execution_id} --version {version} --key {key}.") from error
+                raise ValueError(f"{error}\nEdit outcome is unknown for execution {execution_id} "
+                                 f"at version {version}. {inspect_hint} "
+                                 "Do not rerun the edit against a newer execution or version "
+                                 "until you have confirmed whether the original edit applied.") from error
             if error.status == 409:
                 raise ValueError(f"{error}\nNo edit was applied by this request. {inspect_hint}") from error
             raise

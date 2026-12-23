@@ -81,9 +81,10 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual(retry["changes"], {})
         self.assertEqual(retry["execution"]["version"], added["execution"]["version"])
 
-        replaced = edit("--goal", "Updated goal", "--replace-accept", "replacement", "--clear-label",
-                        "--remove-context", "context one", "--remove-after", first, "--priority", "urgent",
-                        "--target", "ready_for_check_in")
+        replacement = ("--goal", "Updated goal", "--replace-accept", "replacement", "--clear-label",
+                       "--remove-context", "context one", "--remove-after", first, "--priority", "urgent",
+                       "--target", "ready_for_check_in")
+        replaced = edit(*replacement)
         self.assertEqual(replaced["id"], item["id"])
         self.assertEqual(replaced["execution"]["id"], item["execution"]["id"])
         self.assertEqual(replaced["execution"]["created_at"], item["execution"]["created_at"])
@@ -97,6 +98,9 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual(saved["execution"]["state"]["target"], "ready_for_check_in")
         self.assertEqual(self.get(f"/v1/items/{dependent['id']}", OWNER)[1]["dependencies"],
                          dependent["dependencies"])
+        edit("--priority", "normal")
+        repeated = edit(*replacement)
+        self.assertEqual(repeated["changes"], {"priority": {"before": "normal", "after": "urgent"}})
 
     def test_title_metadata_is_owner_only_fenced_and_does_not_change_active_or_closed_work(self):
         item, _, base, execution = self.create()
