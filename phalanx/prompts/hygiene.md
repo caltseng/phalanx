@@ -5,8 +5,10 @@ supported nonblocking command and read its receipt later. If unsupported, defer 
 operator and record why. Successors catch up after registration and capacity fill.
 One batch per root per 24 hours; skip if busy; no replay or separate schedule.
 
-Use the default dry run. Apply is unavailable without exact-path exclusion and
-filesystem preservation. See the [operator guide](../../docs/worktree-inventory.md).
+The default batch removes only checkouts its own preview verified, where the
+[removal fence](../../docs/worktree-inventory.md#removal-fence-and-independent-verification) exists;
+elsewhere it previews. Use `--dry-run` only to inspect. Reconcile any uncertain removal per the
+[operator guide](../../docs/worktree-inventory.md); never force-remove.
 
 Review current resource counters in the receipt. Unknown counters mean skip resource
 cleanup. Never install tools, elevate access, read others' private data, or use high CPU

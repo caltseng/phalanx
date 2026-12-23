@@ -43,10 +43,14 @@ def _hold_command(api, args):
                key=f"{args.execution}-hold-{args.version}")
 
 
-def _maintenance_options(parser):
+def _maintenance_options(parser, *, apply_help=None):
     mode = parser.add_mutually_exclusive_group()
+    if apply_help is None:
+        mode.add_argument("--dry-run", action="store_true",
+                          help="preview only; by default verified candidates are removed where the host supports the fence")
+        return
     mode.add_argument("--dry-run", action="store_true", help="preview only (default)")
-    mode.add_argument("--apply", action="store_true", help="unavailable without runtime exclusion and preservation support")
+    mode.add_argument("--apply", action="store_true", help=apply_help)
 
 
 def configure_shift_parser(shift):
@@ -154,11 +158,11 @@ def configure_shift_parser(shift):
     actions.add_parser("worktree-inventory", parents=[shared],
                        help="report direct worktree storage and lifecycle evidence without removing anything")
     reclaim_worktrees = actions.add_parser("worktree-reclaim", parents=[shared],
-                                           help="preview or reclaim verified finished direct worktrees")
-    _maintenance_options(reclaim_worktrees)
+                                           help="preview verified finished direct worktrees")
+    _maintenance_options(reclaim_worktrees, apply_help="refused; removal runs through `shift maintenance`")
     reclaim_worktrees.add_argument("--limit", type=int, default=DEFAULT_RECLAIM_LIMIT,
                                    choices=range(1, MAX_RECLAIM_LIMIT + 1), metavar="N",
-                                   help=f"maximum removals (default {DEFAULT_RECLAIM_LIMIT}, max {MAX_RECLAIM_LIMIT})")
+                                   help=f"maximum candidates (default {DEFAULT_RECLAIM_LIMIT}, max {MAX_RECLAIM_LIMIT})")
     daily = actions.add_parser("maintenance", parents=[shared],
                                help="run one due local worktree and resource maintenance batch")
     _maintenance_options(daily)
@@ -410,7 +414,7 @@ def _codex_rename_command(config, args):
 
 
 def run_shift(args):
-    if args.shift_command in {"maintenance", "worktree-reclaim"} and args.apply:
+    if args.shift_command == "worktree-reclaim" and args.apply:
         raise ShiftError(APPLY_BLOCKER)
     if args.shift_command == "launch" and args.fill and args.replaces:
         raise ShiftError("--fill cannot replace writers; recover each existing writer explicitly")
@@ -491,7 +495,9 @@ def run_shift(args):
             "worktree-reclaim": lambda: reclaim(api, config, charter, repository_remotes(api), limit=args.limit),
             "maintenance": lambda: maintenance(config, lambda cursor, checkpoint: scheduled_preview(
                 api, config, charter, repository_remotes(api), limit=DAILY_LIMIT,
-                cursor=cursor, checkpoint=checkpoint)),
+                cursor=cursor, checkpoint=checkpoint),
+                lambda targets: reclaim(api, config, charter, repository_remotes(api), limit=len(targets),
+                                        apply=True, exclusive=targets), dry_run=args.dry_run),
             "maintenance-reconcile": lambda: reconcile_maintenance(config, args.started_at, args.evidence),
             "launch": lambda: shift.launch_fill(api, config, charter, args.captain,
                 independent_final_head_review=args.independent_final_head_review, charter_revision=args.charter_revision)

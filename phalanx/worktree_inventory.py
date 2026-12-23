@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from contextvars import copy_context
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -14,6 +15,7 @@ from .api_client import APIError, iter_executions, quote_segment
 from .file_lock import lock
 from .git import git_text, run_git
 from .preview_budget import PreviewBudgetExceeded, remaining as remaining_preview_time, time_slice
+from . import reclaim_fence as fence
 from .transitions import item_branch
 from .workspaces import WorkspaceError, WorkspaceManager, _git_lock
 
@@ -178,9 +180,10 @@ def _metadata_text(path):
     return os.fsdecode(path.read_bytes()).rstrip("\r\n")
 
 
-def _registered_admin(path, common, branch):
+def _registered_admin(path, common, branch, gitfile=None):
     # Git's bulk registration listing supplies HEAD and branch; verify the local pointer and backlink.
-    gitfile = _metadata_text(path / ".git")
+    if gitfile is None:
+        gitfile = _metadata_text(path / ".git")
     if not gitfile.startswith("gitdir: "):
         raise WorkspaceError("Worktree has no linked Git directory")
     admin = Path(os.path.abspath(path / gitfile.removeprefix("gitdir: ")))
@@ -507,13 +510,137 @@ def _reclaim_one(api, row, manager, common, mapping, history, records, *, apply)
                    "--ignore-submodules=none")):
         raise WorkspaceError("Worktree identity or cleanliness changed during verification")
     if apply:
-        try:
-            git(manager.checkout, *flags, "worktree", "remove", "--", str(path), timeout=REGISTRATION_SECONDS)
-            if _path_info(path) is not None or _path_info(admin) is not None:
-                raise WorkspaceError("Removal left a path or registration behind")
-        except (OSError, WorkspaceError) as exc:
-            raise _RemovalError("Git worktree removal failed or is incomplete; inspect before retrying") from exc
+        _fenced_remove(api, row, manager, common, mapping, history, admin, flags)
     return size
+
+
+def _admin_digests(admin):
+    digests = {}
+    for entry, info, redirected in _entries(admin):
+        if redirected:
+            raise WorkspaceError("Worktree has unclassified Git metadata")
+        if stat.S_ISREG(info.st_mode):
+            digests[entry.relative_to(admin).as_posix()] = hashlib.sha256(entry.read_bytes()).digest()
+    return digests
+
+
+def _ancestors(names):
+    return {name.rsplit("/", depth)[0] for name in names for depth in range(1, name.count("/") + 1)}
+
+
+def _verify_fenced(api, tree, row, manager, common, mapping, history, admin, quarantine):
+    """Independently verify the held checkout; nothing else can open or change its entries."""
+    files = {entry.name: entry for entry in tree.entries if not entry.directory}
+    gitfile = files.pop(".git", None)
+    if gitfile is None or any(name.rsplit("/", 1)[-1].casefold() == ".git" for name in files) or any(
+            entry.directory and entry.name.rsplit("/", 1)[-1].casefold() == ".git" for entry in tree.entries):
+        raise WorkspaceError("Fenced worktree Git pointer is missing or nested Git data is present")
+    text = os.fsdecode(tree.read(gitfile)).rstrip("\r\n")
+    if (_registered_admin(quarantine, common, row["branch"], text) != admin
+            or git(admin, "--git-dir", str(admin), "rev-parse", "--verify", "HEAD^{commit}").strip() != row["head"]):
+        raise WorkspaceError("Fenced worktree identity or HEAD changed")
+    _check_admin(admin, common)
+    algorithm = git(admin, "--git-dir", str(admin), "rev-parse", "--show-object-format").strip()
+    if algorithm not in {"sha1", "sha256"}:
+        raise WorkspaceError("Unsupported Git object format")
+    expected, staged = {}, {}
+    for record in filter(None, git(admin, "--git-dir", str(admin), "ls-files", "-v", "--stage", "-z").split("\0")):
+        match = re.fullmatch(r"H (100644|100755|120000) ([0-9a-f]+) 0\t(.+)", record, re.S)
+        if not match:
+            raise WorkspaceError("Git index has submodules, unresolved entries or flags that can hide local changes")
+        expected[match[3]] = match[2]
+        staged[match[3]] = (match[1], match[2])
+    committed = {}
+    for record in filter(None, git(admin, "--git-dir", str(admin), "ls-tree", "-r", "--full-tree", "-z",
+                                   "HEAD").split("\0")):
+        match = re.fullmatch(r"(\d+) \w+ ([0-9a-f]+)\t(.+)", record, re.S)
+        if not match:
+            raise WorkspaceError("Fenced worktree HEAD tree could not be read")
+        committed[match[3]] = (match[1], match[2])
+    if staged != committed:
+        # Moving a worktree skips Git's dirty-worktree refusal, so staged changes must block here.
+        raise WorkspaceError("Fenced worktree index differs from HEAD")
+    if set(files) != set(expected):
+        raise WorkspaceError("Fenced worktree has files outside the Git index or is missing indexed files")
+    if {entry.name for entry in tree.entries if entry.directory and entry.name} != _ancestors(expected):
+        raise WorkspaceError("Fenced worktree has files outside the Git index or is missing indexed files")
+    tree.verify_plain()
+    for name, entry in files.items():
+        if not fence.blob_matches(tree.read(entry), expected[name], algorithm):
+            raise WorkspaceError("Fenced worktree content differs from the Git index")
+    try:
+        heads = _remote_heads(manager)
+    except WorkspaceError as exc:
+        raise WorkspaceError("Current origin heads could not be reverified") from exc
+    _check_preserved(manager, common, admin, row, history, mapping, heads)
+    _check_current(api, row, history)
+    tree.recheck()
+
+
+def _nested(source, target):
+    # Git moves a worktree *into* a target that is an existing directory, so a target created
+    # concurrently would receive the checkout beneath it instead of failing.
+    return _path_info(target / source.name) is not None
+
+
+def _unfence(manager, quarantine, path, flags):
+    message = "Fenced worktree could not be returned to its exact path; it remains preserved in quarantine"
+    if _path_info(path) is not None:
+        raise _RemovalError(message)
+    try:
+        git(manager.checkout, *flags, "worktree", "move", str(quarantine), str(path), timeout=REGISTRATION_SECONDS)
+    except WorkspaceError as exc:
+        raise _RemovalError(message) from exc
+    if _nested(quarantine, path):
+        raise _RemovalError("Fenced worktree was moved beneath a path recreated during the fence; inspect it")
+
+
+def _fenced_remove(api, row, manager, common, mapping, history, admin, flags):
+    """Move the checkout off its exact path, hold every entry exclusively, reverify, then delete.
+
+    The atomic move fails while any process has a handle or working directory inside the tree and
+    vacates the exact path, so a restore there creates a new object this routine never touches.
+    Holding the moved entries without sharing excludes every other client through deletion.
+    """
+    if not fence.SUPPORTED:
+        raise WorkspaceError(fence.MISSING_CAPABILITY)
+    path = Path(row["path"])
+    quarantine = path.with_name(f".{path.name}.reclaiming")
+    if _path_info(quarantine) is not None:
+        raise WorkspaceError("A reclamation quarantine already exists; inspect and reconcile it first")
+    try:
+        git(manager.checkout, *flags, "worktree", "move", str(path), str(quarantine), timeout=REGISTRATION_SECONDS)
+    except WorkspaceError as exc:
+        if _path_info(quarantine) is None and _path_info(path) is not None:
+            raise WorkspaceError("Worktree is in use or could not be fenced; left in place") from exc
+        raise _RemovalError("Worktree fence move is incomplete; inspect before retrying") from exc
+    if _nested(path, quarantine):
+        raise _RemovalError("Worktree was moved beneath a quarantine created concurrently; inspect it")
+    try:
+        with fence.hold(quarantine) as tree:
+            digests = _admin_digests(admin)
+            _verify_fenced(api, tree, row, manager, common, mapping, history, admin, quarantine)
+            with fence.hold(admin) as meta:
+                held = {entry.name: hashlib.sha256(meta.read(entry)).digest()
+                        for entry in meta.entries if not entry.directory}
+                if held != digests:
+                    raise WorkspaceError("Worktree Git metadata changed during fenced verification")
+                meta.recheck()
+                try:
+                    tree.delete()
+                    meta.delete()
+                except fence.DeleteIncomplete as exc:
+                    raise _RemovalError("Fenced removal is incomplete; inspect the quarantine before retrying") from exc
+    except _RemovalError:
+        raise
+    except (OSError, WorkspaceError) as exc:
+        _unfence(manager, quarantine, path, flags)
+        if isinstance(exc, WorkspaceError):
+            raise
+        raise WorkspaceError(str(exc) if isinstance(exc, fence.FenceError)
+                             else "Fenced worktree could not be verified") from exc
+    if _path_info(quarantine) is not None or _path_info(admin) is not None:
+        raise _RemovalError("Fenced removal left a path or registration behind")
 
 
 def _prune_preview(manager):
