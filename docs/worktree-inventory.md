@@ -13,16 +13,24 @@ second cleanup schedule. The batch takes a non-waiting OS lock and claims one pa
 24 hours per resolved local worktree root. Separate Captains using that root share the receipt
 and lock even after process restart. A missed day does not cause a backlog of batches.
 
-The default batch previews up to five candidates, rotating through the inventory across
-days even when candidates fail detailed verification. It also samples current process CPU,
+The batch inspects up to five Git registrations in one repository, in path order, before
+rotating to the next repository. It skips repositories without a page to inspect. The
+receipt checkpoints the next page before inspecting the current one, so a stalled or
+interrupted page does not block the rest of the sweep; deferred registrations can be
+revisited on the next sweep. This is a sample, not the full inventory or an accounting of
+unmapped paths. The batch also samples current process CPU,
 working set, and available memory when supported. Both Windows and POSIX samples compare CPU time
 across snapshots for the same PID and process start identity. Counter
 failure is reported as unavailable. Rankings don't prove ownership, disposal or idleness.
 Phalanx never kills processes; only an exact native preview close, when supported with
 fresh ownership and no live consumer, is eligible. Unavailable native controls mean skip
 and record the reason, not a process-control fallback.
-The preview shares a 90-second cooperative budget across inventory, API and Git calls.
-In-flight I/O and owned Git command cleanup can extend the return time. A runtime without
+The batch shares a 90-second cooperative budget across resource sampling, inventory, API and
+Git calls. Resource sampling gets at most 10 seconds, and individual registration and
+detailed checks are time-limited. Timed-out checks are blocked, not counted as planned
+reclamation; the receipt retains other completed checks. Repository-wide evidence that
+cannot be gathered within budget leaves the page unverified. In-flight filesystem I/O and
+owned Git command cleanup can extend the return time. A runtime without
 nonblocking command support leaves the batch for the operator rather than holding the wake.
 
 The receipt, `.<worktree-root-name>.phalanx-maintenance.json` next to the worktree root,

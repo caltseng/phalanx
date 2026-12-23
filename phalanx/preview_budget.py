@@ -1,5 +1,6 @@
-"""Cooperative deadline for scheduled read-only inventory."""
+"""Cooperative deadlines for scheduled read-only maintenance."""
 
+from contextlib import contextmanager
 from contextvars import ContextVar
 from time import monotonic
 
@@ -20,3 +21,12 @@ def remaining(timeout):
     if left <= 0:
         raise PreviewBudgetExceeded()
     return min(timeout, left)
+
+
+@contextmanager
+def time_slice(seconds):
+    token = deadline.set(monotonic() + remaining(seconds))
+    try:
+        yield
+    finally:
+        deadline.reset(token)

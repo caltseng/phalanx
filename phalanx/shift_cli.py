@@ -18,7 +18,7 @@ from .maintenance import (
 from .muster import direct_config
 from .session_links import captain_lookup_route, session_reference
 from .shift_archive import archive_check, archive_result, archive_status, cleanup_handoff, retirement_batch
-from .worktree_inventory import DEFAULT_RECLAIM_LIMIT, MAX_RECLAIM_LIMIT, inventory, reclaim
+from .worktree_inventory import DEFAULT_RECLAIM_LIMIT, MAX_RECLAIM_LIMIT, inventory, reclaim, scheduled_preview
 
 
 PROMPTS = ("captain", "keeper", "worker", "report-probe", "issue-delivery",
@@ -489,8 +489,9 @@ def run_shift(args):
             "archive-result": lambda: archive_result(api, args.session, args.outcome, args.reason, args.by),
             "worktree-inventory": lambda: inventory(api, config, charter, repository_remotes(api)),
             "worktree-reclaim": lambda: reclaim(api, config, charter, repository_remotes(api), limit=args.limit),
-            "maintenance": lambda: maintenance(config, lambda offset: reclaim(
-                api, config, charter, repository_remotes(api), limit=DAILY_LIMIT, preview_offset=offset)),
+            "maintenance": lambda: maintenance(config, lambda cursor, checkpoint: scheduled_preview(
+                api, config, charter, repository_remotes(api), limit=DAILY_LIMIT,
+                cursor=cursor, checkpoint=checkpoint)),
             "maintenance-reconcile": lambda: reconcile_maintenance(config, args.started_at, args.evidence),
             "launch": lambda: shift.launch_fill(api, config, charter, args.captain,
                 independent_final_head_review=args.independent_final_head_review, charter_revision=args.charter_revision)

@@ -8,7 +8,10 @@ from urllib.parse import parse_qs, urlsplit
 from fixtures import git
 from phalanx.git import run_git
 from phalanx.api_client import APIError
-from phalanx.worktree_inventory import _RemovalError, _storage_bytes, inventory, reclaim
+from phalanx.preview_budget import deadline, remaining, time_slice
+from phalanx.worktree_inventory import (
+    _RemovalError, _reclaim_one, _root_check, _storage_bytes, inventory, reclaim, scheduled_preview,
+)
 from phalanx.workspaces import WorkspaceError, WorkspaceManager, _git_lock
 
 
@@ -67,6 +70,43 @@ class WorktreeInventoryTests(unittest.TestCase):
         if args.get("apply") and "exclusive" not in args:
             args["exclusive"] = {item: git(path, "rev-parse", "HEAD") for item, path in self.paths.items()}
         return reclaim(api, self.config, self.charter, self.remotes, **args)
+
+    def test_scheduled_preview_bounds_inspection_and_advances_past_slow_registration(self):
+        self.prepared("other")
+        self.prepared("later")
+        ordered = sorted(self.paths, key=self.paths.get)
+        slow, fast, later = ordered
+        api = self.api(*(self.execution(item) for item in ordered))
+        checkpoints = []
+
+        def inspect(*args, **kwargs):
+            if args[1]["item"] == slow:
+                # Exhaust just this candidate's slice, not the enclosing maintenance budget.
+                deadline.set(float("-inf"))
+                remaining(0)
+            return _reclaim_one(*args, **kwargs)
+
+        def preview(cursor):
+            with time_slice(90), patch("phalanx.worktree_inventory._reclaim_one", side_effect=inspect) as detail, \
+                    patch("phalanx.worktree_inventory._root_check", wraps=_root_check) as root_check:
+                report = scheduled_preview(api, self.config, self.charter, self.remotes, limit=2,
+                                           cursor=cursor, checkpoint=lambda *parts: checkpoints.append(parts))
+            return (report, [call.args[1]["item"] for call in detail.call_args_list],
+                    {call.args[0] for call in root_check.call_args_list})
+
+        report, inspected, inspected_paths = preview(None)
+        self.assertEqual(inspected, [slow, fast])
+        self.assertEqual(inspected_paths, {self.paths[slow], self.paths[fast]})
+        self.assertEqual(report["remaining_blockers"], {"Scheduled detailed inspection timed out": 1})
+        self.assertEqual([row["item"] for row in report["selected"]], [fast])
+        self.assertEqual(checkpoints[-1], ("repo", str(self.paths[fast])))
+        self.assertIsNone(report["unmapped_entries"])
+        report, inspected, inspected_paths = preview(checkpoints[-1])
+        self.assertEqual(inspected, [later])
+        self.assertEqual(inspected_paths, {self.paths[later]})
+        self.assertEqual([row["item"] for row in report["selected"]], [later])
+        self.assertEqual(report["reclaimed_count"], 0)
+        self.assertTrue(all(path.is_dir() for path in self.paths.values()))
 
     def test_inventory_correlates_paged_writer_evidence_and_keeps_unmapped_paths(self):
         unknown = self.manager.root / "unknown"

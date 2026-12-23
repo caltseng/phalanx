@@ -14,7 +14,6 @@ from phalanx.preview_budget import deadline
 from phalanx import shift_cli
 from types import SimpleNamespace
 from phalanx.shift_archive import cleanup_handoff
-from phalanx.worktree_inventory import reclaim
 from phalanx.workspaces import WorkspaceError
 
 
@@ -29,7 +28,11 @@ class MaintenanceTests(unittest.TestCase):
         self.clock.now.return_value = self.now
         self.sample = self.enterContext(patch("phalanx.maintenance.resource_sample",
                                             side_effect=lambda: {"state": "unavailable"}))
-        self.reclaim = Mock(return_value={"selected": [], "next_preview_offset": 5})
+        def preview(_, checkpoint):
+            checkpoint("repo", "next-path")
+            return {"selected": []}
+
+        self.reclaim = Mock(side_effect=preview)
 
     def run_batch(self):
         return maintenance(self.config, self.reclaim)
@@ -48,7 +51,7 @@ class MaintenanceTests(unittest.TestCase):
         self.clock.now.return_value += timedelta(hours=1)
         self.assertEqual(self.run_batch()["state"], "finished")
         self.assertEqual(self.reclaim.call_count, 2)
-        self.assertEqual([call.args for call in self.reclaim.call_args_list], [(0,), (5,)])
+        self.assertEqual([call.args[0] for call in self.reclaim.call_args_list], [None, ["repo", "next-path"]])
         self.assertEqual(self.sample.call_count, 2)
 
     def test_restart_after_apply_claim_requires_exact_reconciliation(self):
@@ -66,28 +69,21 @@ class MaintenanceTests(unittest.TestCase):
         self.clock.now.return_value += timedelta(days=1)
         self.assertIsNone(self.run_batch()["uncertain"])
 
-    def test_daily_preview_rotates_past_detailed_blockers(self):
-        manager = Mock()
-        common = manager.verify_checkout.return_value
-        rows = [{"repository": "repo", "item": str(i), "head": "a" * 40,
-                 "path": str(i), "reclamation_blockers": []} for i in reversed(range(6))]
-        executions = {row["item"]: {} for row in rows}
+    def test_interrupted_preview_keeps_checkpoint_without_an_overlapping_retry(self):
+        def interrupted(_, checkpoint):
+            checkpoint("repo", "last-claimed-path")
+            self.assertEqual(self.run_batch()["state"], "skipped")
+            raise KeyboardInterrupt
 
-        def scan(*args, **kwargs):
-            report = {"worktrees": [{**row, "reclamation_blockers": []} for row in rows],
-                      "worktree_root": self.config["worktrees"], "unmapped_entries": [], "errors": []}
-            return report, {"repo": (manager, common, {}, executions, [])}
-
-        with patch("phalanx.worktree_inventory._scan", side_effect=scan), \
-                patch("phalanx.worktree_inventory._reclaim_one",
-                      side_effect=[WorkspaceError("Ignored files")] * 5 + [42]) as inspect:
-            preview = lambda offset: reclaim(None, self.config, {}, {}, limit=5, preview_offset=offset)
-            self.assertEqual(maintenance(self.config, preview)["worktrees"]["selected"], [])
-            self.clock.now.return_value += timedelta(days=1)
-            worktrees = maintenance(self.config, preview)["worktrees"]
-        self.assertEqual(inspect.call_count, 6)
-        self.assertEqual([row["item"] for row in worktrees["selected"]], ["5"])
-        self.assertEqual(worktrees["next_preview_offset"], 0)
+        self.reclaim.side_effect = interrupted
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_batch()
+        self.assertEqual(self.run_batch()["state"], "skipped")
+        self.clock.now.return_value += timedelta(days=1)
+        self.reclaim.side_effect = None
+        self.reclaim.return_value = {"selected": []}
+        self.assertEqual(self.run_batch()["state"], "finished")
+        self.assertEqual(self.reclaim.call_args.args[0], ["repo", "last-claimed-path"])
 
     def test_apply_fails_before_loading_config(self):
         for command in ("maintenance", "worktree-reclaim"):
@@ -95,10 +91,16 @@ class MaintenanceTests(unittest.TestCase):
                 shift_cli.run_shift(SimpleNamespace(shift_command=command, apply=True))
 
     def test_preview_timeout_is_persisted_without_retry(self):
-        self.reclaim.side_effect = lambda _: run_git(Path.cwd(), "--version")
-        with patch("phalanx.preview_budget.monotonic", return_value=float("inf")), \
-                patch("phalanx.git.subprocess.Popen") as popen:
-            self.assertIn("exceeded its time budget", self.run_batch()["reason"])
+        def expired(_, checkpoint):
+            checkpoint("repo", "next-path")
+            deadline.set(float("-inf"))
+            return run_git(Path.cwd(), "--version")
+
+        self.reclaim.side_effect = expired
+        with patch("phalanx.git.subprocess.Popen") as popen:
+            batch = self.run_batch()
+        self.assertIn("exceeded its time budget", batch["reason"])
+        self.assertEqual(batch["preview_cursor"], ["repo", "next-path"])
         popen.assert_not_called()
         self.assertIsNone(deadline.get())
         self.assertEqual(self.run_batch()["state"], "skipped")
@@ -107,7 +109,10 @@ class MaintenanceTests(unittest.TestCase):
     def test_counter_failure_skips_resource_actions(self):
         self.sample.side_effect = resource_sample
         with patch("phalanx.maintenance._command", side_effect=subprocess.TimeoutExpired("counters", 10)):
-            self.assertEqual(self.run_batch()["resources"]["action"], "skip resource cleanup")
+            batch = self.run_batch()
+        self.assertEqual(batch["resources"]["reason"], "TimeoutExpired")
+        self.assertEqual(batch["resources"]["action"], "skip resource cleanup")
+        self.assertEqual(batch["state"], "finished")
 
     def test_api_preview_stops_reading_when_stream_exhausts_budget(self):
         api = APIClient("http://127.0.0.1:8000", "test-token")
@@ -117,7 +122,7 @@ class MaintenanceTests(unittest.TestCase):
         api.opener = Mock()
         api.opener.open.return_value = response
         response.read1.side_effect = lambda _: (deadline.set(float("-inf")), b'{"partial":')[1]
-        self.reclaim.side_effect = lambda _: api.call("/v1/repositories")
+        self.reclaim.side_effect = lambda *_: api.call("/v1/repositories")
         self.assertIn("exceeded its time budget", self.run_batch()["reason"])
         response.read1.assert_called_once()
         response.__exit__.assert_called_once()
