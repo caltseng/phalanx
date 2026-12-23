@@ -82,53 +82,37 @@ sighting. Other-author issues appear in Scribe **Needs you** for approval or dec
 
 ### Scope: registry default and explicit overrides
 
-Omitting `repositories` (or sending `null`) selects the **registry default**: every
-registered github.com repository, with no second list to maintain. Each pass snapshots
-the repositories registered when it starts and keeps that snapshot for its whole durable
-cursor. Repositories registered mid-pass join the next pass, so registry changes never
-shift the cursor or duplicate intake. A never-configured installation reads as the
-default. `GET /v1/issue-scout` reports the resolved `scope.mode` (`registry` or
-`explicit`) and `scope.repositories`. While a pass runs, these are that pass's snapshot.
+Omitted or `null` `repositories` selects **registry** mode (also the unconfigured
+default): all registered github.com repositories. A non-empty list of registered IDs
+selects **explicit** mode; new registrations never widen it. `GET /v1/issue-scout`
+reports `scope.mode` and `scope.repositories`, reflecting the running pass's snapshot.
+New registry entries join the next pass without shifting its predecessor's cursor.
 
-To limit scouting deliberately, send a non-empty `repositories` list of registered
-github.com repository IDs. An explicit override is kept exactly: new registrations don't
-widen it. The owner's explicit list authorizes Scout intake for those repositories on
-live active Captains with verified local checkout mappings, even if a repository was
-onboarded after the Captain's charter snapshot. This does not extend charter, pickup,
-dispatch, or credential authority.
+Both modes require a live active Captain with a verified checkout mapping. Registry
+mode additionally honors the charter's `repositories` restriction when set. The owner's
+explicit list authorizes Scout intake outside the charter snapshot, not wider charter,
+pickup, dispatch, or credential authority.
 
-Registry mode also requires charter coverage when `repositories` is listed. In both
-modes, when the cursor reaches a repository that another eligible live
-Captain covers, it yields with `blocked_reason`. A repository no live Captain covers is
-skipped for that pass and counted as `uncovered` in `last_pass.counts_json`. It's also
-listed under `coverage.uncovered` with a `resume_trigger`. Verify the mapping and refresh
-the live Captain's pickup heartbeat; the next pass scouts it.
+Scout yields with `blocked_reason` to another eligible Captain or skips uncovered
+repositories without stalling. See `coverage.uncovered` and its `resume_trigger`, and
+`uncovered` in `last_pass.counts_json`. Verify the mapping and refresh the pickup
+heartbeat for coverage on the next pass.
 
-**Restoring explicit coverage after a rollout.** Keep the current list until the
-authorized service operator has adopted the reviewed build using the
-[deployment guide](deployment.md#standing-authority-for-compatible-upgrades). Verify the
-Captain's latest pickup heartbeat shows a ready mapping for the registered repository.
-After the current Scout pass closes, read `GET /v1/issue-scout` and use the owner settings
-API with the current `settings.revision` to append only the authorized repository,
-preserving the existing list, cadence, enabled state, and verified login/ID. Let the
-existing Captain schedule run the next pass; don't launch a second Scout. Verify that
-the scope includes both old and new repositories, the new repository is not uncovered,
-and the pass completes. To remove the new scope, use the same revision-checked API to
-restore the prior explicit list.
+**Changing scope.** Wait until `GET /v1/issue-scout` shows no running pass
+(`last_pass.completed_at` is set) to avoid restarting the scan. Use the owner
+settings `PUT` with the current `settings.revision`; preserve cadence, enabled state,
+and verified login/ID. Let the existing schedule run; don't launch a second Scout.
+Verify the expected `scope.mode`, that `scope.repositories` retains prior coverage,
+and that the next `last_pass.state` is `completed` with no unexpected `uncovered` count.
 
-**Moving an explicit installation to the default.** Changing scope supersedes a running
-pass, and the next wake restarts the scan. Intake stays idempotent, but to avoid redundant
-GitHub reads, wait until `GET /v1/issue-scout` shows no running pass:
-`last_pass.completed_at` is set. Then `PUT` the current settings with
-`"repositories": null` and the returned `settings.revision`. Verify that:
+**Restoring explicit coverage after a rollout.** Keep the list unchanged until the
+authorized operator [adopts the reviewed build](deployment.md#standing-authority-for-compatible-upgrades).
+Confirm a ready mapping in the latest live pickup heartbeat, then append only the
+authorized repository. Verify it is absent from `coverage.uncovered`. To roll back,
+restore the prior explicit list with a fresh settings revision.
 
-- `scope.mode` is `registry`;
-- `scope.repositories` includes every repository from the old list (a superset, never
-  narrower);
-- `coverage.uncovered` is empty, or lists only repositories you intend to cover next.
-
-After the next pass completes, confirm `last_pass.state` is `completed` and that its
-`counts_json` has no unexpected `uncovered` count.
+**Moving to registry mode.** Set `"repositories": null`. Confirm `coverage.uncovered`
+is empty or lists only repositories you intend to cover next.
 
 ## Run a Captain on the direct path
 
