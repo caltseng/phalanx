@@ -12,18 +12,27 @@ from .file_lock import try_file_lock
 from .json_utils import write_json
 from .preview_budget import PreviewBudgetExceeded, deadline, remaining
 from . import reclaim_fence as fence
+from .worktree_inventory import ScopeRejected, exact_targets
 from .workspaces import WorkspaceError
 
 
 INTERVAL = timedelta(days=1)
 DAILY_LIMIT = 5
 PREVIEW_TIMEOUT = 90
-APPLY_BLOCKER = "Removal runs only through phx shift maintenance, under its receipt and lock"
+PREVIEW_ONLY = ("Scheduled maintenance only previews; a preview or its receipt never authorizes removal. "
+                "Remove operator-selected checkouts with "
+                "`phx shift worktree-reclaim --apply --target PATH HEAD --authorization TEXT`")
+UNCERTAIN_HOLD = "An uncertain removal awaits maintenance-reconcile"
 
 
 def _receipt_path(config):
     root = Path(config["worktrees"]).resolve()
     return root.with_name(f".{root.name}.phalanx-maintenance.json")
+
+
+def _apply_receipt_path(config):
+    root = Path(config["worktrees"]).resolve()
+    return root.with_name(f".{root.name}.phalanx-reclaim.json")
 
 
 def _receipt(path):
@@ -33,7 +42,7 @@ def _receipt(path):
         return None
     if datetime.fromisoformat(data["started_at"]).utcoffset() is None:
         raise ValueError("Maintenance receipt has no time zone")
-    if data["state"] not in {"running", "finished", "failed"}:
+    if data["state"] not in {"running", "finished", "failed", "rejected"}:
         raise ValueError("Unrecognized maintenance receipt state")
     offset = data.get("next_preview_offset", 0)
     if type(offset) is not int or offset < 0:
@@ -152,11 +161,14 @@ def preview_worktrees(preview):
         deadline.reset(token)
 
 
-def maintenance(config, preview, apply=None, *, dry_run=False):
-    """Run one due batch; apply removes only exact pairs the same batch's preview verified."""
+def _lock_path(config):
+    return _receipt_path(config).with_suffix(".lock")
+
+
+def maintenance(config, preview, *, dry_run=False):
+    """Run one due preview-only batch; ``dry_run`` is accepted for compatibility and changes nothing."""
     path = _receipt_path(config)
-    lock_path = path.with_suffix(".lock")
-    with try_file_lock(lock_path) as acquired:
+    with try_file_lock(_lock_path(config)) as acquired:
         if not acquired:
             return {"state": "skipped", "reason": "Another local maintenance batch owns the lock"}
         last = _receipt(path)
@@ -164,29 +176,17 @@ def maintenance(config, preview, apply=None, *, dry_run=False):
         if not _due(last, started):
             return {"state": "skipped", "reason": "Already claimed within the daily cadence",
                     "last_batch": last}
-        uncertain = _uncertain(last)
         offset = last.get("next_preview_offset", 0) if last else 0
-        blocker = (fence.MISSING_CAPABILITY if not fence.SUPPORTED
-                   else "Dry run requested" if dry_run or apply is None
-                   else "An uncertain removal awaits maintenance-reconcile" if uncertain else None)
         # If interrupted, don't restart the next batch on the same candidate.
-        batch = {"state": "running", "started_at": started.isoformat(), "uncertain": uncertain,
-                 "apply_blocker": blocker, "next_preview_offset": offset + 1}
+        batch = {"state": "running", "started_at": started.isoformat(), "uncertain": _uncertain(last),
+                 "exact_apply_uncertain": _uncertain(_receipt(_apply_receipt_path(config))),
+                 "apply_blocker": PREVIEW_ONLY, "next_preview_offset": offset + 1}
         write_json(path, batch)
         try:
             batch["resources"] = resource_sample()
             batch["resources"]["sampled_at"] = datetime.now(UTC).isoformat()
             batch["worktrees"] = preview_worktrees(lambda: preview(offset))
             batch["next_preview_offset"] = batch["worktrees"]["next_preview_offset"]
-            targets = {row["item"]: row["head"] for row in batch["worktrees"]["selected"]}
-            if targets and blocker is None:
-                # Recorded before any removal so an interruption holds later applies.
-                batch["exclusive"] = targets
-                write_json(path, batch)
-                batch["applied"] = apply(targets)
-                if batch["applied"]["uncertain_removals"]:
-                    batch["uncertain"] = {"started_at": batch["started_at"],
-                                          "targets": batch["applied"]["uncertain_removals"]}
             batch["state"] = "finished"
         except (APIError, OSError, PreviewBudgetExceeded, WorkspaceError) as error:
             batch.update(state="failed", reason=str(error))
@@ -195,18 +195,56 @@ def maintenance(config, preview, apply=None, *, dry_run=False):
         return batch
 
 
+def exact_reclaim(config, pairs, authorization, apply):
+    """Remove only operator-selected exact ``(path, HEAD)`` targets under the maintenance lock.
+
+    Targets come solely from this invocation; previews and receipts are never consulted as
+    authority. Scope is validated before the receipt claims the targets, and the claim is written
+    before any removal so an interruption holds later removals until reconciled.
+    """
+    if not isinstance(authorization, str) or not authorization.strip():
+        raise WorkspaceError("Exact reclamation requires an operator authorization note for this operation")
+    if not fence.SUPPORTED:
+        raise WorkspaceError(fence.MISSING_CAPABILITY)
+    path = _apply_receipt_path(config)
+    with try_file_lock(_lock_path(config)) as acquired:
+        if not acquired:
+            raise WorkspaceError("Maintenance or another removal owns the lock; nothing was removed")
+        last = _receipt(path)
+        if _uncertain(_receipt(_receipt_path(config))) or _uncertain(last):
+            raise WorkspaceError(f"{UNCERTAIN_HOLD}; nothing was removed")
+        targets = exact_targets(config, pairs)
+        record = {"state": "running", "started_at": datetime.now(UTC).isoformat(),
+                  "authorization": authorization.strip(),
+                  "exclusive": {str(target): head for target, head in targets.items()}}
+        write_json(path, record)
+        try:
+            record["applied"] = apply(targets)
+            if record["applied"]["uncertain_removals"]:
+                record["uncertain"] = {"started_at": record["started_at"], "targets": record["exclusive"]}
+            record["state"] = "finished"
+        except ScopeRejected as error:
+            # Refused while matching scope, before any target was inspected for removal.
+            record.update(state="rejected", reason=str(error))
+        except (APIError, OSError, WorkspaceError) as error:
+            record.update(state="failed", reason=str(error))
+        record["finished_at"] = datetime.now(UTC).isoformat()
+        write_json(path, record)
+        return record
+
+
 def reconcile_maintenance(config, started_at, evidence):
-    """Clear an interrupted-apply hold after the operator inspects every exact target."""
-    path = _receipt_path(config)
-    with try_file_lock(path.with_suffix(".lock")) as acquired:
+    """Clear an interrupted-removal hold after the operator inspects every exact target."""
+    with try_file_lock(_lock_path(config)) as acquired:
         if not acquired:
             raise WorkspaceError("Maintenance is active; reconcile only after the lock is free")
-        last = _receipt(path)
-        if last and last.get("reconciled", {}).get("started_at") == started_at:
-            return last
-        uncertain = _uncertain(last)
-        if not evidence.strip() or not uncertain or uncertain["started_at"] != started_at:
-            raise WorkspaceError("Reconciliation requires the exact interrupted batch timestamp and inspection evidence")
-        last["reconciled"] = {**uncertain, "evidence": evidence}
-        write_json(path, last)
-        return last
+        for path in (_receipt_path(config), _apply_receipt_path(config)):
+            last = _receipt(path)
+            if last and last.get("reconciled", {}).get("started_at") == started_at:
+                return last
+            uncertain = _uncertain(last)
+            if evidence.strip() and uncertain and uncertain["started_at"] == started_at:
+                last["reconciled"] = {**uncertain, "evidence": evidence}
+                write_json(path, last)
+                return last
+        raise WorkspaceError("Reconciliation requires the exact interrupted batch timestamp and inspection evidence")
