@@ -1,15 +1,22 @@
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
+import hashlib
+import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 from fixtures import git
+from phalanx import reclaim_fence
 from phalanx.git import run_git
 from phalanx.api_client import APIError
-from phalanx.worktree_inventory import _RemovalError, _storage_bytes, inventory, reclaim
+from phalanx.worktree_inventory import _RemovalError, _check_current, _storage_bytes, inventory, reclaim
 from phalanx.workspaces import WorkspaceError, WorkspaceManager, _git_lock
+
+fenced = unittest.skipUnless(reclaim_fence.SUPPORTED, reclaim_fence.MISSING_CAPABILITY)
 
 
 class WorktreeInventoryTests(unittest.TestCase):
@@ -162,6 +169,7 @@ class WorktreeInventoryTests(unittest.TestCase):
         blocked, = inventory(api, self.config, self.charter, self.remotes)["worktrees"]
         self.assertIn("Unclassified or inaccessible worktree Git metadata", blocked["reclamation_blockers"])
 
+    @fenced
     def test_reclaim_preview_and_apply_honor_the_batch_limit_and_keep_shared_refs(self):
         second = self.prepared("second")
         api = self.api(self.execution("item"), self.execution("second"))
@@ -178,6 +186,7 @@ class WorktreeInventoryTests(unittest.TestCase):
         self.assertGreater(applied["reclaimed_bytes"], 0)
         self.assertEqual(applied["selected"], preview["selected"])
         self.assertFalse(Path(applied["selected"][0]["path"]).exists())
+        self.assertEqual([path.name for path in self.manager.root.iterdir() if path.name.startswith(".")], [])
         self.assertTrue(Path(applied["remaining_worktrees"][0]["path"]).is_dir())
         self.assertEqual(applied["prune"], {"repo": "Prune preview found no stale Git registrations"})
         self.assertEqual(git(self.checkout, "show-ref"), before)
@@ -327,6 +336,7 @@ class WorktreeInventoryTests(unittest.TestCase):
                          {"Unclassified or inaccessible worktree Git metadata": 1})
         self.assertEqual(draft.read_bytes(), b"Local report changes\n")
 
+    @fenced
     def test_reclaim_does_not_prune_unrelated_metadata_or_run_external_filters(self):
         other = self.prepared("other")
         other_admin = Path(git(other, "rev-parse", "--absolute-git-dir"))
@@ -347,3 +357,164 @@ class WorktreeInventoryTests(unittest.TestCase):
         self.assertEqual(result["reclaimed_count"], 1)
         self.assertEqual(result["prune"], {"repo": "Prune preview found no stale Git registrations"})
         self.assertTrue(other.is_dir() and (other_admin / "HEAD").is_file())
+
+    def assert_preserved_in_place(self, result, reason):
+        self.assertEqual(result["reclaimed_count"], 0)
+        self.assertEqual(result["remaining_blockers"], {reason: 1})
+        self.assertEqual(result["uncertain_removals"], {})
+        self.assertEqual(git(self.workspace.path, "rev-parse", "HEAD"), self.workspace.head)
+        self.assertEqual([path.name for path in self.manager.root.iterdir() if path.name.startswith(".")], [])
+
+    def fence_hook(self, before):
+        real = reclaim_fence.hold
+
+        @contextmanager
+        def hold(root):
+            with ExitStack() as stack:
+                if Path(root).name.endswith(".reclaiming"):
+                    before(Path(root), stack)
+                with real(root) as tree:
+                    yield tree
+        return patch("phalanx.worktree_inventory.fence.hold", hold)
+
+    def test_apply_fails_closed_without_a_mandatory_exclusion_fence(self):
+        with patch("phalanx.worktree_inventory.fence.SUPPORTED", False):
+            result = self.reclaim(self.api(self.execution("item")), apply=True)
+        self.assert_preserved_in_place(result, reclaim_fence.MISSING_CAPABILITY)
+
+    @fenced
+    def test_apply_leaves_a_checkout_in_use_at_its_exact_path(self):
+        with (self.workspace.path / "source").open("rb"):
+            result = self.reclaim(self.api(self.execution("item")), apply=True)
+        self.assert_preserved_in_place(result, "Worktree is in use or could not be fenced; left in place")
+
+    @fenced
+    def test_client_opening_the_quarantine_before_it_is_held_restores_the_exact_path(self):
+        def client(root, stack):
+            stack.enter_context((root / "source").open("rb"))
+
+        with self.fence_hook(client):
+            result = self.reclaim(self.api(self.execution("item")), apply=True)
+        self.assert_preserved_in_place(result, "Fenced worktree is in use by another process")
+
+    @fenced
+    def test_metadata_only_external_handle_stops_deletion_of_that_entry(self):
+        source = self.workspace.path / "source"
+        content = source.read_bytes()
+        quarantine = self.workspace.path.with_name(f".{self.workspace.path.name}.reclaiming")
+        script = ("import ctypes,sys,time;k=ctypes.WinDLL('kernel32');k.CreateFileW.restype=ctypes.c_void_p;"
+                  "h=k.CreateFileW(sys.argv[1],0x100010,7,None,3,0,None);print(h not in (None,2**64-1),flush=True);"
+                  "time.sleep(600)")
+
+        def client(root, stack):
+            # FILE_WRITE_EA and SYNCHRONIZE bypass share modes, so the exclusive hold still succeeds.
+            process = subprocess.Popen([sys.executable, "-c", script, "\\\\?\\" + str(root / "source")],
+                                       stdout=subprocess.PIPE, text=True)
+            stack.callback(process.stdout.close)
+            stack.callback(process.wait)
+            stack.callback(process.kill)
+            self.assertEqual(process.stdout.readline().strip(), "True")
+
+        with self.fence_hook(client):
+            result = self.reclaim(self.api(self.execution("item")), apply=True)
+        self.assertEqual(list(result["uncertain_removals"]), ["item"], result)
+        self.assertEqual((quarantine / "source").read_bytes(), content)
+
+    @fenced
+    def test_fenced_verification_rechecks_files_added_after_the_prechecks(self):
+        def late(root, stack):
+            (root / "ignored").mkdir()
+            (root / "ignored" / "late.txt").write_bytes(b"written during reclamation\n")
+
+        def empty(root, stack):
+            (root / "empty").mkdir()
+
+        for hook, kept in ((late, Path("ignored", "late.txt")), (empty, Path("empty"))):
+            with self.subTest(kept=kept), self.fence_hook(hook):
+                result = self.reclaim(self.api(self.execution("item")), apply=True)
+                self.assert_preserved_in_place(
+                    result, "Fenced worktree has files outside the Git index or is missing indexed files")
+                self.assertTrue((self.workspace.path / kept).exists())
+                if kept.suffix:
+                    (self.workspace.path / kept).unlink()
+                (self.workspace.path / kept.parts[0]).rmdir()
+
+    @fenced
+    def test_changes_staged_by_an_external_client_block_removal(self):
+        def modified(root, stack):
+            (root / "source").write_bytes(b"staged edit\n")
+            git(root, "add", "source")
+
+        def added(root, stack):
+            (root / "staged.txt").write_bytes(b"staged file\n")
+            git(root, "add", "staged.txt")
+
+        for hook, name, content in ((modified, "source", b"staged edit\n"), (added, "staged.txt", b"staged file\n")):
+            with self.subTest(name=name), self.fence_hook(hook):
+                result = self.reclaim(self.api(self.execution("item")), apply=True)
+                self.assert_preserved_in_place(result, "Fenced worktree index differs from HEAD")
+                self.assertEqual((self.workspace.path / name).read_bytes(), content)
+                self.assertIn(name, git(self.workspace.path, "diff", "--cached", "--name-only"))
+                git(self.workspace.path, "reset", "-q", "--hard")
+                (self.workspace.path / "staged.txt").unlink(missing_ok=True)
+
+    @fenced
+    def test_entries_created_after_the_hold_are_preserved(self):
+        real = _check_current
+
+        def create(api, row, history):
+            real(api, row, history)
+            quarantine = self.workspace.path.with_name(f".{self.workspace.path.name}.reclaiming")
+            if quarantine.exists():
+                (quarantine / "new.txt").write_bytes(b"created while held\n")
+
+        with patch("phalanx.worktree_inventory._check_current", create):
+            result = self.reclaim(self.api(self.execution("item")), apply=True)
+        self.assert_preserved_in_place(result, "An entry appeared in the fenced worktree after it was held")
+        self.assertEqual((self.workspace.path / "new.txt").read_bytes(), b"created while held\n")
+
+    @fenced
+    def test_alternate_streams_block_removal_and_survive(self):
+        for target in ("source", ""):
+            with self.subTest(target=target or "root directory"):
+                stream = f"{self.workspace.path / target if target else self.workspace.path}:note"
+                with open(stream, "wb") as handle:
+                    handle.write(b"stream data\n")
+                result = self.reclaim(self.api(self.execution("item")), apply=True)
+                self.assert_preserved_in_place(result, "Fenced entry has NTFS alternate data streams")
+                with open(stream, "rb") as handle:
+                    self.assertEqual(handle.read(), b"stream data\n")
+                os.remove(stream)
+
+    @fenced
+    def test_restore_during_quarantine_keeps_both_copies_and_holds_further_removals(self):
+        other = self.prepared("other")
+        real = _check_current
+        calls = []
+
+        def restored(api, row, history):
+            calls.append(row["item"])
+            if len(calls) == 2:
+                Path(row["path"]).mkdir()
+                (Path(row["path"]) / "restored.txt").write_bytes(b"new client data\n")
+                raise WorkspaceError("Current completed execution and ended writer could not be reverified")
+            real(api, row, history)
+
+        with patch("phalanx.worktree_inventory._check_current", restored):
+            result = self.reclaim(self.api(self.execution("item"), self.execution("other")), apply=True)
+        item = calls[0]
+        path = self.paths[item]
+        self.assertEqual(result["uncertain_removals"], {item: git(path.with_name(f".{path.name}.reclaiming"),
+                                                                 "rev-parse", "HEAD")})
+        self.assertEqual(result["reclaimed_count"], 0)
+        self.assertEqual((path / "restored.txt").read_bytes(), b"new client data\n")
+        self.assertTrue(other.is_dir() and self.workspace.path.is_dir())
+
+
+class FenceTests(unittest.TestCase):
+    def test_blob_match_accepts_only_the_exact_blob_or_its_crlf_checkout(self):
+        oid = hashlib.sha1(b"blob 4\0a\nb\n").hexdigest()
+        self.assertTrue(reclaim_fence.blob_matches(b"a\nb\n", oid, "sha1"))
+        self.assertTrue(reclaim_fence.blob_matches(b"a\r\nb\r\n", oid, "sha1"))
+        for changed in (b"a\r\nb\n", b"a\r\r\nb\r\n", b"a\nb\nc\n"):
+            self.assertFalse(reclaim_fence.blob_matches(changed, oid, "sha1"))

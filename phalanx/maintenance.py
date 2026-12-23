@@ -11,13 +11,14 @@ from .api_client import APIError
 from .file_lock import try_file_lock
 from .json_utils import write_json
 from .preview_budget import PreviewBudgetExceeded, deadline, remaining
+from . import reclaim_fence as fence
 from .workspaces import WorkspaceError
 
 
 INTERVAL = timedelta(days=1)
 DAILY_LIMIT = 5
 PREVIEW_TIMEOUT = 90
-APPLY_BLOCKER = "No supported exact-path exclusion fence and filesystem preservation verifier; apply is disabled"
+APPLY_BLOCKER = "Removal runs only through phx shift maintenance, under its receipt and lock"
 
 
 def _receipt_path(config):
@@ -151,7 +152,8 @@ def preview_worktrees(preview):
         deadline.reset(token)
 
 
-def maintenance(config, preview):
+def maintenance(config, preview, apply=None, *, dry_run=False):
+    """Run one due batch; apply removes only exact pairs the same batch's preview verified."""
     path = _receipt_path(config)
     lock_path = path.with_suffix(".lock")
     with try_file_lock(lock_path) as acquired:
@@ -164,15 +166,27 @@ def maintenance(config, preview):
                     "last_batch": last}
         uncertain = _uncertain(last)
         offset = last.get("next_preview_offset", 0) if last else 0
+        blocker = (fence.MISSING_CAPABILITY if not fence.SUPPORTED
+                   else "Dry run requested" if dry_run or apply is None
+                   else "An uncertain removal awaits maintenance-reconcile" if uncertain else None)
         # If interrupted, don't restart the next batch on the same candidate.
         batch = {"state": "running", "started_at": started.isoformat(), "uncertain": uncertain,
-                 "apply_blocker": APPLY_BLOCKER, "next_preview_offset": offset + 1}
+                 "apply_blocker": blocker, "next_preview_offset": offset + 1}
         write_json(path, batch)
         try:
             batch["resources"] = resource_sample()
             batch["resources"]["sampled_at"] = datetime.now(UTC).isoformat()
             batch["worktrees"] = preview_worktrees(lambda: preview(offset))
             batch["next_preview_offset"] = batch["worktrees"]["next_preview_offset"]
+            targets = {row["item"]: row["head"] for row in batch["worktrees"]["selected"]}
+            if targets and blocker is None:
+                # Recorded before any removal so an interruption holds later applies.
+                batch["exclusive"] = targets
+                write_json(path, batch)
+                batch["applied"] = apply(targets)
+                if batch["applied"]["uncertain_removals"]:
+                    batch["uncertain"] = {"started_at": batch["started_at"],
+                                          "targets": batch["applied"]["uncertain_removals"]}
             batch["state"] = "finished"
         except (APIError, OSError, PreviewBudgetExceeded, WorkspaceError) as error:
             batch.update(state="failed", reason=str(error))
