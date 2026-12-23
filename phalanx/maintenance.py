@@ -10,7 +10,7 @@ from time import monotonic, sleep
 from .api_client import APIError
 from .file_lock import try_file_lock
 from .json_utils import write_json
-from .preview_budget import PreviewBudgetExceeded, deadline, remaining
+from .preview_budget import PreviewBudgetExceeded, remaining, time_slice
 from . import reclaim_fence as fence
 from .worktree_inventory import ScopeRejected, exact_targets
 from .workspaces import WorkspaceError
@@ -44,9 +44,10 @@ def _receipt(path):
         raise ValueError("Maintenance receipt has no time zone")
     if data["state"] not in {"running", "finished", "failed", "rejected"}:
         raise ValueError("Unrecognized maintenance receipt state")
-    offset = data.get("next_preview_offset", 0)
-    if type(offset) is not int or offset < 0:
-        raise ValueError("Invalid maintenance preview offset")
+    cursor = data.get("preview_cursor")
+    if cursor is not None and (not isinstance(cursor, list) or len(cursor) != 2
+                               or not all(isinstance(part, str) for part in cursor)):
+        raise ValueError("Invalid maintenance preview cursor")
     return data
 
 
@@ -75,7 +76,7 @@ def maintenance_status(config):
 
 
 def _command(argv):
-    return subprocess.run(argv, capture_output=True, check=True, text=True, timeout=10).stdout
+    return subprocess.run(argv, capture_output=True, check=True, text=True, timeout=remaining(10)).stdout
 
 
 def _posix_processes():
@@ -130,7 +131,7 @@ try {
         else:
             first = _posix_processes()
             started = monotonic()
-            sleep(1)
+            sleep(remaining(1))
             second = _posix_processes()
             elapsed = monotonic() - started
             rows = [{"pid": key[0], "cpu_percent": round(100 * (cpu - first[key][0]) / elapsed, 1),
@@ -142,23 +143,13 @@ try {
                     host_available = available * os.sysconf("SC_PAGE_SIZE")
         if not rows:
             raise ValueError("No current process counters")
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, PreviewBudgetExceeded) as error:
         return {"state": "unavailable", "reason": type(error).__name__, "action": "skip resource cleanup"}
     return {"state": "observed", "available_memory_bytes": host_available,
             "memory_reason": "Available-memory counter unknown" if host_available is None else None,
             "top_cpu": sorted(rows, key=lambda row: -row["cpu_percent"])[:5],
             "top_memory": sorted(rows, key=lambda row: -row["rss_bytes"])[:5],
             "action": "no process action; native exact-target ownership and no live consumer are not verified"}
-
-
-def preview_worktrees(preview):
-    token = deadline.set(monotonic() + PREVIEW_TIMEOUT)
-    try:
-        result = preview()
-        remaining(0)
-        return result
-    finally:
-        deadline.reset(token)
 
 
 def _lock_path(config):
@@ -176,17 +167,24 @@ def maintenance(config, preview, *, dry_run=False):
         if not _due(last, started):
             return {"state": "skipped", "reason": "Already claimed within the daily cadence",
                     "last_batch": last}
-        offset = last.get("next_preview_offset", 0) if last else 0
-        # If interrupted, don't restart the next batch on the same candidate.
+        cursor = last.get("preview_cursor") if last else None
         batch = {"state": "running", "started_at": started.isoformat(), "uncertain": _uncertain(last),
                  "exact_apply_uncertain": _uncertain(_receipt(_apply_receipt_path(config))),
-                 "apply_blocker": PREVIEW_ONLY, "next_preview_offset": offset + 1}
+                 "apply_blocker": PREVIEW_ONLY, "preview_cursor": cursor}
         write_json(path, batch)
+
+        def checkpoint(repository, after):
+            batch["preview_cursor"] = [repository, after]
+            write_json(path, batch)
+
         try:
-            batch["resources"] = resource_sample()
-            batch["resources"]["sampled_at"] = datetime.now(UTC).isoformat()
-            batch["worktrees"] = preview_worktrees(lambda: preview(offset))
-            batch["next_preview_offset"] = batch["worktrees"]["next_preview_offset"]
+            with time_slice(PREVIEW_TIMEOUT):
+                with time_slice(10):
+                    batch["resources"] = resource_sample()
+                batch["resources"]["sampled_at"] = datetime.now(UTC).isoformat()
+                write_json(path, batch)
+                batch["worktrees"] = preview(cursor, checkpoint)
+                remaining(0)
             batch["state"] = "finished"
         except (APIError, OSError, PreviewBudgetExceeded, WorkspaceError) as error:
             batch.update(state="failed", reason=str(error))

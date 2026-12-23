@@ -14,8 +14,9 @@ from time import monotonic
 from .api_client import APIError, iter_executions, quote_segment
 from .file_lock import lock
 from .git import git_text, run_git
-from .preview_budget import remaining as remaining_preview_time
+from .preview_budget import PreviewBudgetExceeded, remaining as remaining_preview_time, time_slice
 from . import reclaim_fence as fence
+from .transitions import item_branch
 from .workspaces import WorkspaceError, WorkspaceManager, _git_lock
 
 
@@ -241,7 +242,7 @@ def _registered_admin(path, common, branch, gitfile=None):
     return admin
 
 
-def _scan(api, config, charter, repositories, *, measure):
+def _scan(api, config, charter, repositories, *, measure, preview_page=None):
     root = Path(config["worktrees"]).resolve()
     rows, contexts, errors, registered = [], {}, {}, set()
     inspection_budget = INSPECTION_SECONDS
@@ -267,6 +268,8 @@ def _scan(api, config, charter, repositories, *, measure):
             errors[repository] = f"Git worktree registrations could not be read: {exc}"
             continue
         direct = [(index, path, fields) for index, path, fields in records if path.parent == root]
+        if preview_page is not None:
+            direct = preview_page(direct)
         if not direct:
             continue
         try:
@@ -277,12 +280,18 @@ def _scan(api, config, charter, repositories, *, measure):
             errors[repository] = "Execution inventory unavailable or invalid"
             executions, reservations = {}, set()
         locations = {}
+        suffixes = {path.name.rpartition("-")[2] for _, path, _ in direct} if preview_page else None
         for item, history in executions.items():
+            remaining_preview_time(0)
+            if suffixes is not None and item_branch(item).split("/")[1] not in suffixes:
+                continue
             try:
                 location, default_branch, reservation = manager.reserved_location(common, item)
             except (WorkspaceError, OSError):
                 continue
             locations[location] = item, history, default_branch, reservation
+        if preview_page is not None:
+            executions = {item: history for item, history, _, _ in locations.values()}
         try:
             heads = _remote_heads(manager)
             grafts = _path_info(common / "info" / "grafts") is not None
@@ -375,19 +384,31 @@ def _scan(api, config, charter, repositories, *, measure):
                 blockers.append("HEAD preservation check failed")
             return row
 
+        def inspect_scheduled(record):
+            try:
+                with time_slice(10):
+                    row = inspect(record)
+                    remaining_preview_time(0)
+                    return row
+            except PreviewBudgetExceeded:
+                return {"repository": repository, "path": str(record[1]), "item": None,
+                        "reclamation_blockers": ["Scheduled registration inspection timed out"]}
+
         with ThreadPoolExecutor(max_workers=8) as pool:
             tasks = [(copy_context(), record) for record in direct]
-            rows.extend(pool.map(lambda task: task[0].run(inspect, task[1]), tasks))
+            check = inspect if preview_page is None else inspect_scheduled
+            rows.extend(pool.map(lambda task: task[0].run(check, task[1]), tasks))
         elapsed = monotonic() - started
         inspection_budget -= elapsed
         size_budget -= elapsed
-    try:
-        remaining_preview_time(0)
-        unmapped = sorted(str(path) for path in root.iterdir() if path not in registered
-                          and not (path.name.startswith(STATE_FILE_PREFIX) and path.is_file()))
-    except OSError:
-        errors["worktree_root"] = "Worktree root could not be listed"
-        unmapped = None
+    unmapped = None
+    if preview_page is None:
+        try:
+            remaining_preview_time(0)
+            unmapped = sorted(str(path) for path in root.iterdir() if path not in registered
+                              and not (path.name.startswith(STATE_FILE_PREFIX) and path.is_file()))
+        except OSError:
+            errors["worktree_root"] = "Worktree root could not be listed"
     return ({"worktree_root": str(root), "worktrees": rows, "unmapped_entries": unmapped, "errors": errors},
             contexts)
 
@@ -678,7 +699,7 @@ def _prune_preview(manager):
 
 
 def reclaim(api, config, charter, repositories, *, limit=DEFAULT_RECLAIM_LIMIT, apply=False,
-            targets=None, preview_offset=None):
+            targets=None, preview_page=None, defer_preview=None):
     """Preview candidates, or remove only operator-selected exact ``{path: HEAD}`` targets.
 
     A preview never authorizes removal: apply acts solely on ``targets`` named for this operation.
@@ -686,12 +707,14 @@ def reclaim(api, config, charter, repositories, *, limit=DEFAULT_RECLAIM_LIMIT, 
     if not 1 <= limit <= MAX_RECLAIM_LIMIT:
         raise WorkspaceError(f"Reclamation batch limit must be between 1 and {MAX_RECLAIM_LIMIT}")
     if apply:
+        if preview_page is not None:
+            raise ScopeRejected("Scheduled preview cannot apply")
         if not targets or len(targets) > limit:
             raise ScopeRejected("Apply requires a bounded set of exact worktree path and HEAD pairs")
         targets = exact_targets(config, [(str(path), head) for path, head in targets.items()])
     elif targets:
         raise ScopeRejected("Exact targets are only accepted for an explicit apply")
-    report, contexts = _scan(api, config, charter, repositories, measure=False)
+    report, contexts = _scan(api, config, charter, repositories, measure=False, preview_page=preview_page)
     if apply:
         registered = {Path(row["path"]) for row in report["worktrees"]}
         unregistered = sorted(str(path) for path in targets if path not in registered)
@@ -710,21 +733,8 @@ def reclaim(api, config, charter, repositories, *, limit=DEFAULT_RECLAIM_LIMIT, 
         else:
             candidates[row["repository"]].append(row)
     attempts = 0
-    pagination = {}
-    if not apply and preview_offset is not None:
-        ordered = [row for repository in sorted(candidates)
-                   for row in sorted(candidates[repository], key=lambda row: row["path"])]
-        start = preview_offset % len(ordered) if ordered else 0
-        candidates.clear()
-        for row in ordered[:start]:
-            row["reclamation_blockers"].append("Deferred by preview rotation")
-            remaining.append(row)
-        for row in ordered[start:]:
-            candidates[row["repository"]].append(row)
-        pagination["next_preview_offset"] = start + limit if start + limit < len(ordered) else 0
     hold = "Deferred after uncertain worktree removal; inspect the maintenance receipt"
     for repository, rows in candidates.items():
-        remaining_preview_time(0)
         manager, common, mapping, executions, records = contexts[repository]
         with ExitStack() as batch:
             try:
@@ -738,21 +748,39 @@ def reclaim(api, config, charter, repositories, *, limit=DEFAULT_RECLAIM_LIMIT, 
                     raise WorkspaceError("Mapped Git directory changed")
                 if apply:
                     records = list(_registrations(manager))
-            except (OSError, WorkspaceError) as exc:
+            except (OSError, WorkspaceError, PreviewBudgetExceeded) as exc:
+                if isinstance(exc, PreviewBudgetExceeded) and defer_preview is not None:
+                    defer_preview(rows[0]["path"])
                 for row in rows:
                     row["reclamation_blockers"].append(str(exc))
                 remaining.extend(rows)
                 continue
             removed = False
             for index, row in enumerate(rows):
+                started = False
                 try:
                     if attempts >= limit:
                         raise WorkspaceError("Deferred by batch limit")
                     attempts += 1
+                    args = api, row, manager, common, mapping, executions[row["item"]], records
                     if apply:
                         _exact_path(root, row["path"])
-                    size = _reclaim_one(api, row, manager, common, mapping, executions[row["item"]],
-                                        records, apply=apply)
+                    if preview_page is None:
+                        size = _reclaim_one(*args, apply=apply)
+                    else:
+                        with time_slice(12):
+                            started = True
+                            size = _reclaim_one(*args, apply=False)
+                            remaining_preview_time(0)
+                except PreviewBudgetExceeded as exc:
+                    if not started and defer_preview is not None:
+                        defer_preview(row["path"])
+                        for pending in rows[index:]:
+                            pending["reclamation_blockers"].append(str(exc))
+                        remaining.extend(rows[index:])
+                        break
+                    row["reclamation_blockers"].append("Scheduled detailed inspection timed out")
+                    remaining.append(row)
                 except _OriginUnavailable as exc:
                     for pending in rows[index:]:
                         pending["reclamation_blockers"].append(str(exc))
@@ -791,4 +819,43 @@ def reclaim(api, config, charter, repositories, *, limit=DEFAULT_RECLAIM_LIMIT, 
             "selected": selected, "remaining_blockers": dict(sorted(blockers.items())),
             "uncertain_removals": uncertain,
             "remaining_worktrees": remaining, "unmapped_entries": report["unmapped_entries"],
-            "prune": prune, "errors": report["errors"], **pagination}
+            "prune": prune, "errors": report["errors"]}
+
+
+def scheduled_preview(api, config, charter, repositories, *, limit, cursor, checkpoint):
+    """Claim a page before expensive reads; do not restart it after an interrupted wake."""
+    names = sorted(charter["repositories"])
+    repository_cursor, after = cursor or ("", "")
+    ordered = [name for name in names if name >= repository_cursor]
+    ordered += [name for name in names if name < repository_cursor]
+    errors = {}
+    for index, repository in enumerate(ordered):
+        remaining_preview_time(0)
+        next_repository = ordered[(index + 1) % len(ordered)]
+        checkpoint(next_repository, "")
+        claimed = []
+
+        def page(records):
+            nonlocal claimed
+            lower_bound = after if repository == repository_cursor else ""
+            ordered_records = sorted((record for record in records if str(record[1]) > lower_bound),
+                                     key=lambda record: str(record[1]))
+            claimed = ordered_records[:limit]
+            if len(ordered_records) > limit:
+                checkpoint(repository, str(claimed[-1][1]))
+            return claimed
+
+        def defer(path):
+            paths = [str(record[1]) for record in claimed]
+            index = paths.index(path)
+            # Resume at the first unstarted check, but advance at least one registration.
+            if index or len(paths) > 1:
+                checkpoint(repository, paths[max(0, index - 1)])
+
+        report = reclaim(api, config, {"repositories": [repository]}, repositories,
+                         limit=limit, preview_page=page, defer_preview=defer)
+        errors.update(report["errors"])
+        if claimed:
+            return {**report, "repository": repository, "errors": errors}
+    report = reclaim(api, config, {"repositories": []}, repositories, limit=limit, preview_page=lambda _: [])
+    return {**report, "errors": errors}
