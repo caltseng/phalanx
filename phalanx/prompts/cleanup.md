@@ -15,8 +15,9 @@ coordination. Never archive just to reduce context or token use.
 
 ## Creator-owned cleanup
 
-Archive finished Phalanx sessions without asking. You may archive sessions you created and,
-when the runtime allows it, finished sessions created by ended predecessor Captains. Read your
+Archive verified finished Phalanx sessions promptly on child completion and ordinary reconciliations,
+without waiting for daily worktree maintenance. Archive sessions you created and only other
+sessions for which the runtime confirms exact authority. Read your
 exact record with `phx shift status --captain <id>` (even after ending; recent lists age out)
 and each predecessor's record for its `ended_writers` and `usage_backfill`.
 
@@ -49,7 +50,9 @@ It changes no execution state, writer release, authorization, preservation or re
    origin target. Otherwise the checked branch must contain all local commits. Never reset,
    delete or discard work to pass the check. If `can_archive` is false, keep the session;
    local-work failures keep `orphan_session`.
-2. If true and still eligible, call the runtime archive-session tool once. Only on native
+2. If true and still eligible, call the runtime archive-session tool once. If the native
+   operation also removes the direct Git worktree and cannot be scoped to the session alone,
+   skip it and record that capability gap. Only on native
    confirmation record
    `phx shift archive-result --session <ID> --by <your native session ID> --outcome archived --reason "<native confirmation>"`.
    If uncertain, inspect the exact native session and backend receipt before any retry.
@@ -91,6 +94,22 @@ Stop when a fresh pass finds no actionable progress. Carry unresolved IDs, reaso
 triggers in handoff evidence. Only if a batch ends with actionable owned cleanup left, retain
 a bounded cleanup-only wake; cancel it when drained or blocked. `cleanup_pending` includes
 live writers and blockers, not a reason to spin. Never resume dispatch or coordination.
+
+### Predecessor cleanup
+
+On the successor's first wake, after capacity fill, run `phx shift cleanup-handoff --captain <your ID>`.
+This reads the persisted lineage, exact creator sessions and pending writer/receipt records.
+Follow `next_lineage_anchor` on later bounded passes until caught up; do not re-send unchanged blockers.
+The rolling writer window is not proof of complete native inventory. After handoff and when new
+completion, authority or receipt evidence arrives, refresh the exact predecessor and archive status.
+
+The successor owns follow-through, not archive authority. Use the creator's cleanup-only wake or
+send a targeted request to the exact creator using supported native messaging, if available and
+actionable. An owner-authorized native controller can act only when the runtime explicitly grants
+that operation for the exact session. Otherwise record the blocked session and exact missing
+creator/coordinator transfer or delegated archive capability with the existing archive receipt
+and report it once. Do not call archive merely to test authority. Never detach, reparent, stop,
+delete files or impersonate the creator to clear a blocker. An unchanged blocker stays pending.
 
 ### Non-blocking usage backfill
 

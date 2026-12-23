@@ -1,0 +1,92 @@
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from phalanx.file_lock import try_file_lock
+from phalanx.json_utils import write_json
+from phalanx.maintenance import maintenance, maintenance_status, reconcile_maintenance, resource_sample
+from phalanx.shift_archive import cleanup_handoff
+from phalanx.workspaces import WorkspaceError
+
+
+class MaintenanceTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.config = {"worktrees": str(Path(temp.name) / "direct")}
+        self.receipt = Path(temp.name) / ".direct.phalanx-maintenance.json"
+        self.clock = self.enterContext(patch("phalanx.maintenance.datetime", wraps=datetime))
+        self.now = datetime(2030, 1, 1, tzinfo=UTC)
+        self.clock.now.return_value = self.now
+        self.sample = self.enterContext(patch("phalanx.maintenance.resource_sample",
+                                            side_effect=lambda: {"state": "unavailable"}))
+        self.enterContext(patch("phalanx.maintenance.repository_remotes", return_value={}))
+        self.reclaim = self.enterContext(patch("phalanx.maintenance.reclaim", return_value={"selected": []}))
+
+    def run_batch(self, **args):
+        return maintenance(None, self.config, {}, **args)
+
+    def test_wakes_and_successor_share_one_claim_and_skip_when_busy(self):
+        self.assertTrue(maintenance_status(self.config)["due"])
+        with try_file_lock(self.receipt.with_suffix(".lock")) as acquired:
+            self.assertTrue(acquired)
+            self.assertEqual(self.run_batch()["state"], "skipped")
+        self.reclaim.assert_not_called()
+        result = self.run_batch()
+        self.assertEqual(result["resources"]["state"], "unavailable")
+        self.assertFalse(self.reclaim.call_args.kwargs["apply"])
+        self.assertFalse(maintenance_status(dict(self.config))["due"])
+        self.clock.now.return_value += timedelta(hours=23)
+        self.assertEqual(self.run_batch()["state"], "skipped")
+        self.clock.now.return_value += timedelta(hours=1)
+        self.assertEqual(self.run_batch()["state"], "finished")
+        self.assertEqual(self.reclaim.call_count, 2)
+        self.assertEqual(self.sample.call_count, 2)
+
+    def test_restart_after_apply_claim_requires_exact_reconciliation(self):
+        targets = {"old": "a" * 40}
+        interrupted = self.now.isoformat()
+        write_json(self.receipt, {"state": "running", "started_at": interrupted, "exclusive": targets})
+        self.assertEqual(self.run_batch()["state"], "skipped")
+        self.clock.now.return_value += timedelta(days=2)
+        self.assertIn("interrupted apply", self.run_batch(exclusive=targets, evidence="fenced")["apply_blocker"])
+        self.assertFalse(self.reclaim.call_args.kwargs["apply"])
+        with self.assertRaisesRegex(WorkspaceError, "exact interrupted batch"):
+            reconcile_maintenance(self.config, self.clock.now.return_value.isoformat(), "verified")
+        reconciled = reconcile_maintenance(self.config, interrupted, "checked exact path and registration")
+        self.assertEqual(reconcile_maintenance(self.config, interrupted, "retry"), reconciled)
+        self.assertEqual(self.run_batch()["state"], "skipped")
+        self.clock.now.return_value += timedelta(days=1)
+        self.assertEqual(self.run_batch(exclusive=targets, evidence="new fenced window")["state"], "finished")
+        self.assertTrue(self.reclaim.call_args.kwargs["apply"])
+
+    def test_counter_failure_skips_resource_actions(self):
+        self.sample.side_effect = resource_sample
+        with patch("phalanx.maintenance._command", side_effect=subprocess.TimeoutExpired("counters", 10)):
+            self.assertEqual(self.run_batch()["resources"]["action"], "skip resource cleanup")
+
+
+class CleanupHandoffTests(unittest.TestCase):
+    def test_successive_captains_can_find_unresolved_creator_without_inheriting_authority(self):
+        binding = {"session_id": "writer-native", "execution_id": "execution", "id": "writer",
+                   "item_id": "item", "archive_outcome": "blocked", "archive_reason": "no native transfer"}
+        records = {
+            "current": {"id": "current", "parent_id": "middle"},
+            "middle": {"id": "middle", "parent_id": "origin", "state": "ended", "cleanup_pending": 0},
+            "origin": {"id": "origin", "parent_id": None, "state": "ended", "cleanup_pending": 1,
+                       "session_ref": "creator", "ended_writers": [binding]},
+        }
+        def api(route):
+            return records[route.rsplit("/", 1)[1]]
+
+        first = cleanup_handoff(api, "current")
+        held, = first["predecessor_cleanup"]
+        self.assertEqual((held["creator_session"], held["ended_writers"]), ("creator", [binding]))
+        self.assertEqual(held["state"], "native_authority_required")
+        self.assertIn("delegated exact-session archive capability", held["reason"])
+        self.assertEqual(cleanup_handoff(api, "current"), first)
+        records["origin"]["cleanup_pending"] = 0
+        self.assertEqual(cleanup_handoff(api, "current")["predecessor_cleanup"], [])

@@ -20,6 +20,35 @@ def archive_result(api, session_id, outcome, reason, reported_by):
         "session_id": session_id, "outcome": outcome, "reason": reason, "reported_by": reported_by})
 
 
+def cleanup_handoff(api, captain_id):
+    """Project durable handoff obligations without claiming native authority."""
+    cursor = captain_id
+    anchor = None
+    seen = set()
+    backlog = []
+    while cursor and len(seen) < 10:
+        if cursor in seen:
+            raise WorkspaceError("Captain cleanup handoff lineage contains a cycle")
+        captain = api(f"/v1/captains/{_q(cursor)}")
+        if captain["id"] != cursor:
+            raise WorkspaceError("Captain cleanup handoff lineage did not match the requested ID")
+        seen.add(cursor)
+        anchor = cursor
+        if cursor != captain_id and (captain["cleanup_pending"] or captain["state"] != "ended"):
+            ended = captain["state"] == "ended"
+            backlog.append({
+                "captain_id": cursor, "creator_session": captain["session_ref"],
+                "pending": captain["cleanup_pending"], "ended_writers": captain["ended_writers"],
+                "state": "native_authority_required" if ended else "predecessor_not_ended",
+                "reason": ("Handoff does not transfer native archive authority. The native creator or an "
+                           "owner-authorized native controller must act; otherwise the runtime needs a supported "
+                           "creator/coordinator transfer or delegated exact-session archive capability."
+                           if ended else "Predecessor has not ended; preserve its sessions and let it finish."),
+            })
+        cursor = captain["parent_id"]
+    return {"predecessor_cleanup": backlog, "next_lineage_anchor": anchor if cursor else None}
+
+
 def retirement_batch(api, captain_id, creator, inventory, *, runtime=None):
     """Select a read-only batch from fresh, native-verified writer inventory."""
     captain = api(f"/v1/captains/{_q(captain_id)}")
