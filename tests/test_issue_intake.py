@@ -99,6 +99,24 @@ class IssueIntakeTest(SharedServerFixture, unittest.TestCase):
             with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 main()
 
+    def test_github_names_resolve_to_the_registered_repository_id(self):
+        by_id = self.file("example", "Resolve", "--key", "resolve")
+        by_name = self.file("Example/PROJECT", "Resolve", "--key", "resolve")
+        self.assertEqual(by_name, by_id)
+        self.assertEqual(self.file("example/project", "Fresh")["repository_id"], "example")
+        issue = self.ingest(repository="EXAMPLE/project")
+        self.assertEqual(issue["repository_id"], "example")
+        self.assertEqual(self.ingest(), issue)
+        self.assertEqual(self.request("/v1/repositories", OWNER, {
+            "id": "mirror", "remote": "https://github.com/example/project",
+        })[0], 200)
+        count = self.item_count()
+        with self.assertRaisesRegex(ValueError, r"several registered repositories \(example, mirror\)"):
+            self.ingest(repository="example/project")
+        with self.assertRaisesRegex(ValueError, "not registered.*example/unknown"):
+            self.ingest(repository="example/unknown")
+        self.assertEqual(self.item_count(), count)
+
     def test_cli_import_replay_restart_and_real_dispatch(self):
         output = io.StringIO()
         with patch.object(sys, "argv", ["phalanx", "--api-url", self.url, "ingest-issue",

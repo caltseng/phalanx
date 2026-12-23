@@ -9,6 +9,9 @@ import (
 )
 
 const IdentifierPattern = `^[A-Za-z0-9_-]{1,100}$`
+
+// RepositoryReferencePattern accepts a registered repository ID or a GitHub owner/name.
+const RepositoryReferencePattern = `^(?:[A-Za-z0-9_-]{1,100}|[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100})$`
 const labelPattern = `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`
 
 type textPattern struct {
@@ -18,6 +21,7 @@ type textPattern struct {
 
 var (
 	identifier  = compileTextPattern(IdentifierPattern)
+	repoRef     = compileTextPattern(RepositoryReferencePattern)
 	label       = compileTextPattern(labelPattern)
 	flagKind    = compileTextPattern(FlagKindPattern)
 	flagSubject = compileTextPattern(FlagSubjectPattern)
@@ -211,7 +215,7 @@ func ValidateIntake(value any, keys []string) (Intake, []Issue) {
 	v := validator{}
 	result := Intake{Target: "checked_in", ContextLinks: []string{}, AcceptanceCriteria: []string{}, Dependencies: []Prerequisite{}, Priority: "normal", PublicationMode: "ready"}
 	if x, ok := v.required(body, "repository_id", prefix); ok {
-		result.RepositoryID = v.text(x, location(prefix, "repository_id"), false, 0, 0, identifier)
+		result.RepositoryID = v.text(x, location(prefix, "repository_id"), false, 0, 0, repoRef)
 	}
 	if x, ok := v.required(body, "goal", prefix); ok {
 		result.Goal = v.text(x, location(prefix, "goal"), true, 1, 16000, nil)

@@ -18,7 +18,7 @@ classify (`--reason-category`), link replacements (repeat `--superseded-by`), pi
 (point new dependencies at the replacement). The server validates the reason category;
 the CLI displays the server's error if the category is invalid.
 
-Register the expected remote without credentials. [Repository onboarding](install.md#onboard-a-repository-in-one-step) verifies GitHub's automatic head-branch deletion setting. Intake targets are `report` for a stored Markdown field report, `ready_for_check_in` for a reviewed PR, and `checked_in` for a verified merge (the default). The writer merges only a current `checked_in` target after the [merge decision gates](writer-operations.md#merge-decision-before-auto-merge) pass. Reuse `--key` when retrying the same request. The [API reference](api.md#work-items-and-executions) covers the full intake body and steering.
+Register the expected remote without credentials. [Repository onboarding](install.md#onboard-a-repository-in-one-step) verifies GitHub's automatic head-branch deletion setting. `intake`, `ingest-issue` and API `repository_id` accept a registered repository ID or its GitHub `owner/name` (case-insensitive); a name resolves to the stored repository ID, and fails without creating work when no registration or several registrations match. Intake targets are `report` for a stored Markdown field report, `ready_for_check_in` for a reviewed PR, and `checked_in` for a verified merge (the default). The writer merges only a current `checked_in` target after the [merge decision gates](writer-operations.md#merge-decision-before-auto-merge) pass. Reuse `--key` when retrying the same request. The [API reference](api.md#work-items-and-executions) covers the full intake body and steering.
 
 ### Deliver a PR that stays a draft
 
@@ -63,7 +63,7 @@ The [API steering rules](api.md#work-items-and-executions) are unchanged.
 
 ## Import a GitHub issue
 
-Register the expected repository remote first, then import an issue by its number and the **Phalanx repository ID** (not `owner/repo`):
+Register the expected repository remote first, then import an issue by its number and the Phalanx repository ID or its GitHub `owner/name`:
 
 ```powershell
 python -m phalanx register example https://github.com/example/project.git
