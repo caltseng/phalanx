@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -73,37 +74,45 @@ func scoutScope(tx storage.Tx, explicit []string, at string) ([]string, error) {
 	return scope, nil
 }
 
-// scoutCoverage returns live active Captains' scopes, which own scouting their repositories.
-func scoutCoverage(tx storage.Tx, now time.Time) ([]map[string]*string, error) {
+// Explicit owner settings authorize Scout intake only, not Captain pickup or dispatch.
+func scoutMapped(row storage.Captain, explicit []string) (map[string]bool, error) {
+	pickup, err := captainPickup(row)
+	if err != nil {
+		return nil, err
+	}
+	allowed := explicit
+	if allowed == nil && pickup.CharterRepositories != nil {
+		allowed = *pickup.CharterRepositories
+	}
+	mapped := make(map[string]bool)
+	for id, reason := range pickup.Repositories {
+		if reason == nil && (explicit == nil && pickup.CharterRepositories == nil || slices.Contains(allowed, id)) {
+			mapped[id] = true
+		}
+	}
+	return mapped, nil
+}
+
+func scoutCoverage(tx storage.Tx, now time.Time, explicit []string) (map[string]bool, error) {
 	_, live, err := liveSnapshot(tx, now)
 	if err != nil {
 		return nil, err
 	}
-	scopes := []map[string]*string{}
+	covered := make(map[string]bool)
 	for _, row := range live {
 		if row.State != "active" {
 			continue
 		}
-		scope, err := captainScope(row)
+		scope, err := scoutMapped(row, explicit)
 		if err != nil {
 			return nil, err
 		}
-		scopes = append(scopes, scope)
-	}
-	return scopes, nil
-}
-
-func scoutCovered(scopes []map[string]*string, id string) bool {
-	for _, scope := range scopes {
-		if _, ok := scope[id]; ok {
-			return true
+		for id := range scope {
+			covered[id] = true
 		}
 	}
-	return false
+	return covered, nil
 }
-
-const scoutUncoveredTrigger = "Owner maps a local checkout for each uncovered repository on a live Captain host " +
-	"and includes it in that charter's repositories, if listed; the next pass scouts it"
 
 func scoutCadenceDuration(minutes int64) (time.Duration, error) {
 	if minutes > math.MaxInt64/int64(time.Minute) || minutes < math.MinInt64/int64(time.Minute) {
@@ -138,15 +147,15 @@ func scoutStatus(tx storage.Tx, now time.Time) (map[string]any, error) {
 	mode, uncovered := "explicit", []string{}
 	if explicit == nil {
 		mode = "registry"
-		if settings.Enabled {
-			coverage, err := scoutCoverage(tx, now)
-			if err != nil {
-				return nil, err
-			}
-			for _, id := range scope {
-				if !scoutCovered(coverage, id) {
-					uncovered = append(uncovered, id)
-				}
+	}
+	if settings.Enabled {
+		coverage, err := scoutCoverage(tx, now, explicit)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range scope {
+			if !coverage[id] {
+				uncovered = append(uncovered, id)
 			}
 		}
 	}
@@ -211,7 +220,11 @@ func scoutStatus(tx storage.Tx, now time.Time) (map[string]any, error) {
 	}
 	coverage := map[string]any{"uncovered": uncovered}
 	if len(uncovered) > 0 {
-		coverage["resume_trigger"] = scoutUncoveredTrigger
+		trigger := "Verify the local checkout mapping on a live Captain host and refresh its pickup heartbeat"
+		if explicit == nil {
+			trigger += "; registry mode also requires charter coverage when a charter list is set"
+		}
+		coverage["resume_trigger"] = trigger + "; the next pass scouts it"
 	}
 	return map[string]any{"settings": map[string]any{
 		"id": settings.ID, "revision": settings.Revision, "enabled": settings.Enabled,
@@ -297,28 +310,51 @@ func scoutCaptain(tx storage.Tx, id *string) (storage.Captain, error) {
 	return captainRow(tx, *id)
 }
 
-func checkScoutPass(tx storage.Tx, passID, claimID, now string) (*storage.ScoutPass, error) {
+func scoutEligible(row storage.Captain, explicit []string, repository string, now time.Time) (bool, error) {
+	if row.State != "active" {
+		return false, nil
+	}
+	gone, err := captainGone(row)
+	if err != nil || !now.Before(gone) {
+		return false, err
+	}
+	mapped, err := scoutMapped(row, explicit)
+	return mapped[repository], err
+}
+
+func checkScoutPass(tx storage.Tx, passID, claimID string, explicit []string, now time.Time) (*storage.ScoutPass, []string, error) {
 	row, err := tx.ScoutPass(passID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if row == nil || present(row.CompletedAt) || !sameText(row.ClaimID, &claimID) {
-		return nil, &Conflict{"Scout claim ended or expired; resume through the next Captain wake"}
+		return nil, nil, &Conflict{"Scout claim ended or expired; resume through the next Captain wake"}
 	}
 	if row.LeaseUntil == nil {
-		return nil, errors.New("Scout claim has no lease")
+		return nil, nil, errors.New("Scout claim has no lease")
 	}
-	if *row.LeaseUntil <= now {
-		return nil, &Conflict{"Scout claim ended or expired; resume through the next Captain wake"}
+	if *row.LeaseUntil <= timestamp(now) {
+		return nil, nil, &Conflict{"Scout claim ended or expired; resume through the next Captain wake"}
 	}
 	captain, err := scoutCaptain(tx, row.CaptainID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if captain.State != "active" {
-		return nil, &Conflict{"The claiming Captain is ending; its successor resumes the durable cursor"}
+	repositories, err := scoutScope(tx, explicit, row.StartedAt)
+	if err != nil {
+		return nil, nil, err
 	}
-	return row, nil
+	if row.RepositoryIndex < 0 || row.RepositoryIndex >= int64(len(repositories)) {
+		return nil, nil, errors.New("Scout cursor is outside configured repositories")
+	}
+	eligible, err := scoutEligible(captain, explicit, repositories[row.RepositoryIndex], now)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !eligible {
+		return nil, nil, &Conflict{"The claiming Captain is no longer eligible; a live Captain with a verified checkout mapping resumes the durable cursor"}
+	}
+	return row, repositories, nil
 }
 
 func scoutCounts(row *storage.ScoutPass) (map[string]int64, error) {
@@ -384,14 +420,9 @@ func (a *App) ClaimScout(ctx context.Context, request contract.ScoutClaim) (any,
 		if err != nil {
 			return err
 		}
-		own, err := captainScope(captain)
+		own, err := scoutMapped(captain, explicit)
 		if err != nil {
 			return err
-		}
-		covered := true
-		for _, id := range explicit {
-			_, exists := own[id]
-			covered = covered && exists
 		}
 		var claim any
 		blockedReason := ""
@@ -410,8 +441,8 @@ func (a *App) ClaimScout(ctx context.Context, request contract.ScoutClaim) (any,
 			}
 			result = view
 		}()
-		if captain.State != "active" || !now.Before(gone) || !covered {
-			blockedReason = "Scout requires a live active Captain covering all configured repositories"
+		if captain.State != "active" || !now.Before(gone) {
+			blockedReason = "Scout requires a live active Captain; refresh the Captain heartbeat"
 			return nil
 		}
 		if !configuration.Enabled {
@@ -422,20 +453,6 @@ func (a *App) ClaimScout(ctx context.Context, request contract.ScoutClaim) (any,
 			return err
 		}
 		stamp := timestamp(now)
-		if row != nil && present(row.ClaimID) {
-			if row.LeaseUntil == nil {
-				return errors.New("Scout claim has no lease")
-			}
-			if *row.LeaseUntil > stamp {
-				owner, err := scoutCaptain(tx, row.CaptainID)
-				if err != nil {
-					return err
-				}
-				if owner.State == "active" {
-					return nil
-				}
-			}
-		}
 		if row == nil {
 			if configuration.DueAt == nil {
 				return errors.New("Enabled scout configuration has no due time")
@@ -453,36 +470,56 @@ func (a *App) ClaimScout(ctx context.Context, request contract.ScoutClaim) (any,
 			if row, err = tx.ScoutPass(passID); err != nil {
 				return err
 			}
-		} else if present(row.RetryAt) && *row.RetryAt > stamp {
-			return nil
 		}
 		repositories, err := scoutScope(tx, explicit, row.StartedAt)
 		if err != nil {
 			return err
 		}
-		if row.RepositoryIndex < 0 || row.RepositoryIndex > int64(len(repositories)) ||
-			explicit != nil && row.RepositoryIndex == int64(len(repositories)) {
+		if row.RepositoryIndex < 0 || row.RepositoryIndex > int64(len(repositories)) {
 			return errors.New("Scout cursor is outside configured repositories")
 		}
-		if explicit == nil {
-			// Registry scope: each repository belongs to the live Captains covering it. Yield
-			// to one of them; skip and report repositories no live Captain covers so they
-			// cannot stall the rest of the pass.
-			coverage, err := scoutCoverage(tx, now)
-			if err != nil {
-				return err
+		index, page := row.RepositoryIndex, row.Page
+		coverage, err := scoutCoverage(tx, now, explicit)
+		if err != nil {
+			return err
+		}
+		if index < int64(len(repositories)) && coverage[repositories[index]] {
+			if present(row.ClaimID) {
+				if row.LeaseUntil == nil {
+					return errors.New("Scout claim has no lease")
+				}
+				if *row.LeaseUntil > stamp {
+					owner, err := scoutCaptain(tx, row.CaptainID)
+					var missing *Missing
+					if err != nil && !errors.As(err, &missing) {
+						return err
+					}
+					if err == nil {
+						eligible, err := scoutEligible(owner, explicit, repositories[index], now)
+						if err != nil {
+							return err
+						}
+						if eligible {
+							return nil
+						}
+					}
+				}
 			}
+			if present(row.RetryAt) && *row.RetryAt > stamp {
+				return nil
+			}
+		}
+		if index == int64(len(repositories)) || !own[repositories[index]] {
 			counts, err := scoutCounts(row)
 			if err != nil {
 				return err
 			}
-			index, page := row.RepositoryIndex, row.Page
 			for ; index < int64(len(repositories)); index, page = index+1, 1 {
 				id := repositories[index]
-				if _, ok := own[id]; ok {
+				if own[id] {
 					break
 				}
-				if scoutCovered(coverage, id) {
+				if coverage[id] {
 					blockedReason = "Repository " + id + " is scouted by a live Captain covering it"
 					break
 				}
@@ -497,7 +534,7 @@ func (a *App) ClaimScout(ctx context.Context, request contract.ScoutClaim) (any,
 				return nil
 			}
 		}
-		if present(row.ClaimID) && *row.LeaseUntil <= stamp {
+		if index == row.RepositoryIndex && present(row.ClaimID) && *row.LeaseUntil <= stamp {
 			if err := tx.ExpiredScoutPage(row.ID); err != nil {
 				return err
 			}
@@ -699,20 +736,13 @@ func (a *App) ScoutPage(ctx context.Context, passID string, request contract.Sco
 		var err error
 		result, err = replay(tx, "issue-scout:"+passID, &key, request, func() (any, error) {
 			now := a.Clock().UTC()
-			row, err := checkScoutPass(tx, passID, request.ClaimID, timestamp(now))
-			if err != nil {
-				return nil, err
-			}
 			configuration, explicit, err := scoutSettings(tx)
 			if err != nil {
 				return nil, err
 			}
-			repositories, err := scoutScope(tx, explicit, row.StartedAt)
+			row, repositories, err := checkScoutPass(tx, passID, request.ClaimID, explicit, now)
 			if err != nil {
 				return nil, err
-			}
-			if row.RepositoryIndex < 0 || row.RepositoryIndex >= int64(len(repositories)) {
-				return nil, errors.New("Scout cursor is outside configured repositories")
 			}
 			if repositories[row.RepositoryIndex] != request.RepositoryID || strconv.FormatInt(row.Page, 10) != string(request.Page) {
 				return nil, &Conflict{"Scout cursor changed; reload the durable pass"}
@@ -769,7 +799,11 @@ func (a *App) ScoutFailure(ctx context.Context, passID string, request contract.
 		var err error
 		result, err = replay(tx, "issue-scout-failure:"+passID, &request.ClaimID, request, func() (any, error) {
 			now := a.Clock().UTC()
-			if _, err := checkScoutPass(tx, passID, request.ClaimID, timestamp(now)); err != nil {
+			_, explicit, err := scoutSettings(tx)
+			if err != nil {
+				return nil, err
+			}
+			if _, _, err := checkScoutPass(tx, passID, request.ClaimID, explicit, now); err != nil {
 				return nil, err
 			}
 			delay, err := request.RetryAfterSeconds.Int64()

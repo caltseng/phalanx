@@ -167,7 +167,7 @@ func (tx *Tx) RecordScoutSource(source storage.ScoutSource) error {
 
 func (tx *Tx) CompleteScoutPage(id string, repositoryIndex, page int64, counts, state string, completedAt *string) error {
 	_, err := tx.conn.ExecContext(tx.ctx, `UPDATE issue_scout_passes SET repository_index=?,page=?,counts_json=?,
-		claim_id=NULL,lease_until=NULL,failure_kind=NULL,failure_status=NULL,state=?,completed_at=? WHERE id=?`,
+		claim_id=NULL,lease_until=NULL,retry_at=NULL,failure_kind=NULL,failure_status=NULL,state=?,completed_at=? WHERE id=?`,
 		repositoryIndex, page, counts, state, completedAt, id)
 	return err
 }
