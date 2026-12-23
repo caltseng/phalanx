@@ -11,6 +11,7 @@ from functools import partial
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -28,7 +29,7 @@ from .issue_closure import close_delivered_issue
 from .flaky import LEDGER, Ledger, check_test_id, execution_signals, quarantine_flags, run_evidence, sync_flags
 from .local_checks import CheckCommandError, run_check
 from .muster import direct_config
-from .json_utils import print_json
+from .json_utils import print_json, unique_object
 from .priority import foreground_priority
 from .transitions import item_branch
 from .validation import CheckKind, Phase, PreOutcome
@@ -40,7 +41,9 @@ HEARTBEAT_SECONDS = 60
 # GitHub may rate-limit without saying for how long.
 BACKOFF_SECONDS = 60
 MAX_REASON = 4000
+MAX_CONFIG_BYTES = 1024 * 1024
 _HIDDEN = {"PHALANX_RUNNER_TOKEN", "PHALANX_OWNER_TOKEN", "PHALANX_GITHUB_TOKEN"}
+_REPOSITORY_ID = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
 
 
 git = partial(run_git, error=ReconcilerError)
@@ -50,10 +53,56 @@ def _clip(text):
     return text[:MAX_REASON].strip() or "No detail"
 
 
+def _invalid_constant(value):
+    raise ValueError(f"Non-JSON numeric constant: {value}")
+
+
+def load_reconciler_config(path):
+    """Read and validate a bounded reconciler config without accepting partial or ambiguous JSON."""
+    path = Path(path).resolve()
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(MAX_CONFIG_BYTES + 1)
+        if len(raw) > MAX_CONFIG_BYTES:
+            raise ValueError("configuration exceeds the 1 MiB limit")
+        config = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique_object,
+                            parse_constant=_invalid_constant)
+    except (OSError, UnicodeError, ValueError, RecursionError) as error:
+        raise ReconcilerError(f"Cannot load reconciler config {path}: {_clip(str(error))}") from None
+    if (not isinstance(config, dict)
+            or any(not isinstance(config.get(key), str) or not config[key].strip()
+                   for key in ("base_url", "reconciler_id"))
+            or not isinstance(config.get("repositories"), dict)):
+        raise ReconcilerError(f"Invalid reconciler config {path}: needs base_url, reconciler_id and repositories")
+    for repo, mapping in config["repositories"].items():
+        if not isinstance(repo, str) or not _REPOSITORY_ID.fullmatch(repo):
+            raise ReconcilerError(f"Invalid reconciler config {path}: repository IDs must use letters, digits, _ or -")
+        if (not isinstance(mapping, dict)
+                or not isinstance(mapping.get("checkout"), str) or not mapping["checkout"].strip()
+                or not isinstance(mapping.get("base_branch"), str) or not mapping["base_branch"].strip()):
+            raise ReconcilerError(f"Invalid reconciler config {path}: {repo} needs checkout and base_branch")
+        check = mapping.get("post_merge_check")
+        if check is not None and (not isinstance(check, str) or not check.strip() or len(check) > 255):
+            raise ReconcilerError(
+                f"Invalid reconciler config {path}: {repo} post_merge_check must be a non-empty check-run name "
+                "(up to 255 characters)")
+    if "validation_policy" in config and (
+            not isinstance(config["validation_policy"], str)
+            or not config["validation_policy"].strip()
+            or not Path(config["validation_policy"]).is_absolute()):
+        raise ReconcilerError(f"Invalid reconciler config {path}: validation_policy must be an absolute path")
+    if "notify_command" in config and (
+            not isinstance(config["notify_command"], list) or not config["notify_command"]
+            or not all(isinstance(part, str) and part for part in config["notify_command"])):
+        raise ReconcilerError(f"Invalid reconciler config {path}: notify_command must be a non-empty argv list")
+    return config
+
+
 class Reconciler:
     def __init__(self, config, state, api, *, github_token, notify=None,
-                 clock=time.monotonic, github_client=GitHubClient):
+                 clock=time.monotonic, github_client=GitHubClient, config_path=None):
         self.config = config
+        self.config_path = None if config_path is None else Path(config_path).resolve()
         self.state = Path(state).resolve()
         self.api = api
         self.github_token = github_token
@@ -62,6 +111,8 @@ class Reconciler:
         self.github_client = github_client
         self.backoff = {}
         self.notified = set()
+        self.missing_mapping_diagnostic = frozenset()
+        self.config_diagnostic = None
         self.last_heartbeat = None
         self.ledger = Ledger(self.state / LEDGER)
         self.base_runs = {}
@@ -73,10 +124,14 @@ class Reconciler:
     def run_pass(self):
         """Observe open work and opted-in deployments, run local checks, and notify the owner."""
         errors, jobs = [], []
+        config_error = self.refresh_config()
+        if config_error:
+            errors.append(config_error)
         self.heartbeat(force=True)
         remotes = repository_remotes(self.api.call)
         fetched, policies = {}, {}
         observed = 0
+        missing_repositories = {}
         self.ledger = Ledger.load(self.state / LEDGER)
         self.ledger.prune(datetime.now(UTC))
         self.base_runs, links = {}, {}
@@ -88,7 +143,10 @@ class Reconciler:
                     links.update(dict.fromkeys(quarantine_flags(execution), execution["item_id"]))
                 if repo in self.config.get("repositories", {}):
                     self.record_signals(execution)
-                if repo not in self.config.get("repositories", {}) or self.backoff.get(repo, 0) > self.clock():
+                if repo not in self.config.get("repositories", {}):
+                    missing_repositories[repo] = missing_repositories.get(repo, 0) + 1
+                    continue
+                if self.backoff.get(repo, 0) > self.clock():
                     continue
                 posted, job = self.observe(execution, remotes.get(repo, ""), fetched, policies)
             except GitHubError as error:
@@ -107,6 +165,23 @@ class Reconciler:
             observed += posted
             if job is not None:
                 jobs.append(job)
+        missing_ids = frozenset(missing_repositories)
+        if missing_ids != self.missing_mapping_diagnostic:
+            self.missing_mapping_diagnostic = missing_ids
+            if missing_ids:
+                details = ", ".join(
+                    f"{repo} ({missing_repositories[repo]} active)"
+                    for repo in sorted(missing_ids)[:20]
+                )
+                omitted = len(missing_ids) - 20
+                if omitted > 0:
+                    details += f", and {omitted} more"
+                config_path = self.config_path or Path("<reconciler config>")
+                errors.append(_clip(
+                    f"Active executions use repositories without reconciler mappings: {details}. "
+                    f"Add each verified checkout and base_branch to repositories in {config_path}; "
+                    "the reconciler will observe them on the next pass."
+                ))
         for repo, remote in remotes.items():
             if repo in self.config.get("repositories", {}) and self.backoff.get(repo, 0) <= self.clock():
                 self.reconcile_source_issues(repo, remote, errors)
@@ -130,6 +205,33 @@ class Reconciler:
         except (APIError, ReconcilerError) as error:
             errors.append(f"flags: {error}")
         return {"observed": observed, "checked": len(jobs), "errors": errors}
+
+    def refresh_config(self):
+        """Apply complete valid mapping updates; retain the last good config on any error."""
+        if self.config_path is None:
+            return None
+        try:
+            updated = load_reconciler_config(self.config_path)
+            current_settings = {key: value for key, value in self.config.items() if key != "repositories"}
+            updated_settings = {key: value for key, value in updated.items() if key != "repositories"}
+            changed = sorted(key for key in current_settings.keys() | updated_settings.keys()
+                             if current_settings.get(key) != updated_settings.get(key))
+            if changed:
+                raise ReconcilerError(
+                    f"Changes to {', '.join(changed)} in {self.config_path} require a safe reconciler restart; "
+                    "only repository mappings reload while running, so the reconciler keeps its last valid "
+                    "configuration."
+                )
+        except ReconcilerError as error:
+            message = _clip(str(error))
+            if message == self.config_diagnostic:
+                return None
+            self.config_diagnostic = message
+            return message
+        self.config.clear()
+        self.config.update(updated)
+        self.config_diagnostic = None
+        return None
 
     def reconcile_source_issues(self, repo, remote, errors):
         repository = github_repository(remote)
@@ -501,12 +603,7 @@ def run_reconcile(args):
             args.state = home / "reconciler"
     if args.state is None:
         raise ReconcilerError("Pass --state with an explicit --config")
-    config = json.loads(args.config.read_text(encoding="utf-8-sig"))
-    if (not isinstance(config, dict)
-            or any(not isinstance(config.get(key), str) or not config[key].strip()
-                   for key in ("base_url", "reconciler_id"))
-            or not isinstance(config.get("repositories"), dict)):
-        raise ReconcilerError("Reconciler config needs base_url, reconciler_id and repositories")
+    config = load_reconciler_config(args.config)
     github_token = os.environ.get("PHALANX_GITHUB_TOKEN")
     if not github_token:
         raise ReconcilerError("Set PHALANX_GITHUB_TOKEN for the reconciler")
@@ -514,7 +611,8 @@ def run_reconcile(args):
     if not runner_token:
         raise ReconcilerError("Set PHALANX_RUNNER_TOKEN for the reconciler")
     reconciler = Reconciler(config, args.state, APIClient(config["base_url"], runner_token),
-                            github_token=github_token, notify=command_notifier(config.get("notify_command")))
+                            github_token=github_token, notify=command_notifier(config.get("notify_command")),
+                            config_path=args.config)
     try:
         result = reconciler.run(threading.Event(), args.interval_seconds, args.once)
     except KeyboardInterrupt:

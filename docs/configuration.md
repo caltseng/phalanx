@@ -59,24 +59,18 @@ python -m phalanx shift status
 python -m phalanx reconcile
 ```
 
-Without explicit configs, `shift` derives `shift.json` and the charter, and `reconcile`
-derives `reconciler.json` and its scratch directory `<muster>/reconciler` (overridable
-with `--state`). Both accept `--home`; `shift` accepts it before or after its action.
-Explicit `--config` and `PHALANX_SHIFT_CONFIG` retain their existing behavior without
-loading `private.env`; an explicit `--home` instead selects the muster layout.
-Explicit reconciler configs still need `--state`. `shift prompt` remains usable without
-any configuration.
+Without explicit paths, `shift` and `reconcile` derive configs from the selected muster;
+reconciler scratch defaults to `<muster>/reconciler` (or `--state`). Both accept `--home`
+(before or after `shift` actions). Explicit `--config` and `PHALANX_SHIFT_CONFIG` preserve
+existing layouts without loading `private.env`; reconciler `--config` requires `--state`.
+`shift prompt` needs no config.
 
-Start the intended API yourself with `PHALANX_HOME` set to this directory, alongside its
-**existing** database path and credentials. `muster status` prints the API's
-`GET /v1/muster/status` JSON and fails nonzero if the API is unavailable or reports a
-different home. Writer presence is registration state, not native-session liveness. For
-the `registries` field, see the [registry fallback](registry-fallback.md).
-
-Use the [deployment entrypoints](deployment.md#new-installation) to start services explicitly
-and runtime schedules to wake Captain/keeper sessions. Existing installs can keep explicit
-config paths and live state locations when adopting the locator. For one item's correlated
-timeline, see [operator board data](api.md#operator-board-data).
+Start the API with `PHALANX_HOME`, existing database and credentials. `muster status`
+prints `GET /v1/muster/status` and fails if the API is unavailable or reports another home.
+Writer presence means registration, not native-session liveness; see [registry fallback](registry-fallback.md).
+Use [deployment entrypoints](deployment.md#new-installation) to start services and runtime
+schedules for Captain/keeper sessions. Existing explicit paths remain valid. See
+[operator board data](api.md#operator-board-data) for a correlated item timeline.
 
 ## Environment variables
 
@@ -102,14 +96,13 @@ timeline, see [operator board data](api.md#operator-board-data).
 
 ### Local storage modes
 
-SQLite is the default: run exactly one API per file under its service lock. Production uses
-Cloud SQL via `PHALANX_STORAGE=postgres` and a private `PHALANX_POSTGRES_DSN` with
-`PHALANX_DB` unset; local PostgreSQL 17 uses the same settings. Selecting PostgreSQL never
-migrates SQLite. Initialize, import, back up and restore offline with the
-[native admin](../server/internal/postgres/README.md#explicit-native-command); container
-operation, connection budgets and drain are in [containers](../server/containers/README.md).
-Arrange HTTPS before exposing the loopback server; rotate tokens by replacing environment
-values and restarting.
+SQLite is the default; run one API per file under its service lock. Production uses Cloud
+SQL; local PostgreSQL 17 uses `PHALANX_STORAGE=postgres`, a private
+`PHALANX_POSTGRES_DSN` and unset `PHALANX_DB`. PostgreSQL never migrates SQLite. Run
+initialize/import/backup/restore offline with the
+[native admin](../server/internal/postgres/README.md#explicit-native-command); see
+[containers](../server/containers/README.md) for operation and connection limits. Require
+HTTPS before exposure; rotate tokens by replacing environment values and restarting.
 
 ## Reconciler config
 
@@ -142,6 +135,14 @@ The [shift config and charter](direct-path.md#run-a-captain-on-the-direct-path) 
 session launching. Writer concurrency is a persisted dispatch setting, not a charter or
 reconciler key; see [settings and dispatch gates](../SPEC.md#settings-and-dispatch-gates).
 The reconciler runs local checks serially and never configures publication or merging.
+
+Each pass reloads and validates the `repositories` map. Operators add a verified
+checkout and `base_branch`; mappings apply next pass without restart. Unmapped executions
+produce a bounded, deduplicated error naming the repo and config path; mapped repos continue.
+Missing, partial, ambiguous or invalid files keep the last valid map and report the config
+path for repair;
+fix and retry next pass. Other settings (API URL, identity, validation policy, notifier)
+require an operator-controlled safe restart.
 
 Writer credentials live only in the item's Git directory. Captains wake through their runtime
 scheduler, not a CLI process.

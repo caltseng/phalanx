@@ -175,7 +175,7 @@ python -m phalanx onboard registered-repo-id --config captain.json --state C:\mu
   --remote https://github.com/owner/example --checkout C:/enlistments/example
 ```
 
-It registers the remote with the server (with `PHALANX_OWNER_TOKEN`; otherwise it verifies the registration), clones the checkout when it is absent or empty and verifies its origin and base branch (default: origin's HEAD), writes the verified checkout and base into the supplied Captain config, and adds a validation policy entry whose `ready_checks` list the CI that reported on the base branch tip (with `PHALANX_GITHUB_TOKEN`). Copy the verified checkout/base mapping into the separate reconciler config before observing that repository. The new entry leaves `local_checks` unset for you to fill in or set to `[]`. The command never overwrites an existing registration or validation entry and preserves other mapping fields. It prints each step as `done`, `ok`, `missing` (with the action) or `manual`, and exits 1 until nothing is missing. Rerun it to verify. Owner trust stays manual. Set `session_workspace` once for the shared worktrees folder in the shift config if your runtime uses a workspace (such as the Copilot app). Codex and Claude Code launch from worktree paths and don't need it.
+It registers the remote with the server (with `PHALANX_OWNER_TOKEN`; otherwise it verifies the registration), clones the checkout when it is absent or empty and verifies its origin and base branch (default: origin's HEAD), writes the verified checkout and base into the supplied Captain config, and adds a validation policy entry whose `ready_checks` list the CI that reported on the base branch tip (with `PHALANX_GITHUB_TOKEN`). Copy the verified checkout/base mapping into `reconciler.json` and include the matching validation-policy entry before expecting reconciliation. A running reconciler reloads valid repository mappings at the start of each pass, so onboarding does not require restarting it; the new mapping is observed on the next pass. An execution without a mapping produces a deduplicated actionable error while mapped repositories continue. A malformed or partially written config is not applied; the reconciler retains its last valid config and reports the config path for repair. Changes to other reconciler settings require a safe operator-controlled restart. The new entry leaves `local_checks` unset for you to fill in or set to `[]`. The command never overwrites an existing registration or validation entry and preserves other mapping fields. It prints each step as `done`, `ok`, `missing` (with the action) or `manual`, and exits 1 until nothing is missing. Rerun it to verify. Owner trust stays manual. Set `session_workspace` once for the shared worktrees folder in the shift config if your runtime uses a workspace (such as the Copilot app). Codex and Claude Code launch from worktree paths and don't need it.
 
 For GitHub.com remotes, onboarding uses `PHALANX_GITHUB_TOKEN` to verify **Automatically
 delete head branches**. It does not change repository settings. GitHub only exposes
@@ -188,7 +188,8 @@ a repository admin to enable it. Rerun onboarding to verify the change. GitHub r
 head branches after merge; you can restore a deleted branch from its PR.
 
 For PR delivery, configure `reconciler.json` and trusted validation separately from
-Captain pickup, then start or restart the reconciler with that configuration.
+Captain pickup. Start the reconciler with that configuration; later repository additions
+are picked up at the next pass without restarting it.
 
 ### Grant repository trust once
 

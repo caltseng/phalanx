@@ -1,10 +1,10 @@
 # Deployment
 
-Production runs on Cloud Run with Cloud SQL PostgreSQL; [eligible `main` pushes deploy automatically](cloud-run-trigger.md).
-The deployment CLI covers local self-hosting: templates, explicit environment loading and
-foreground entrypoints, not scheduling, trust grants or live changes. Keep revisions and
-private rollout receipts in the operator's runbook.
-See [ownership](architecture.md#deployment-and-recovery-boundaries).
+[Eligible `main` pushes automatically deploy to Cloud Run with Cloud SQL PostgreSQL](cloud-run-trigger.md).
+The CLI supports local self-hosting with templates, explicit environment loading and
+foreground entrypoints, not scheduling, trust grants or live changes. Record revisions and
+receipts in the runbook. See
+[ownership](architecture.md#deployment-and-recovery-boundaries).
 
 ## Automatic Cloud Run deployment
 
@@ -14,19 +14,18 @@ the latest arrival replaces a pending deploy, and a candidate already serving or
 superseded by a serving descendant is skipped. Each deploy:
 
 1. Authenticates through Workload Identity Federation; GitHub holds no keys or tokens.
-2. Requires one revision with all traffic, then reads its commit from the image's
-   `--version`. It requires a known serving commit and complete
-   [migration manifests](../server/internal/postgres/README.md#migrations).
-   Only unchanged schemas or rollback-safe additive migrations qualify. Apply
-   migrations separately through the [upgrade procedure](#standing-authority-for-compatible-upgrades);
-   runtime startup refuses mismatches.
+2. Requires one all-traffic revision and reads its commit from the image's `--version`.
+   It requires a known serving commit and complete
+   [migration manifests](../server/internal/postgres/README.md#migrations). Only unchanged
+   or rollback-safe additive schemas qualify; apply migrations through the
+   [upgrade procedure](#standing-authority-for-compatible-upgrades). Startup refuses mismatches.
 3. Builds the `api` image from that commit, pushes it to Artifact Registry and checks the
    pinned linux/amd64 manifest digest reports that commit.
 4. Takes an on-demand Cloud SQL backup and requires `SUCCESSFUL`. These backups persist
    until an operator deletes them.
-5. Deploys a revision pinned to the digest with no traffic and a `deploy-candidate` tag,
+5. Deploys a no-traffic revision pinned to the digest with a `deploy-candidate` tag,
    applies only [declared Google sign-in](google-sign-in.md#deploy-pipeline-settings) settings
-   and refuses any other change to its settings, secrets, account or scaling.
+   and rejects other changes to settings, secrets, account or scaling.
 6. Checks `/health`, a 401 for unauthenticated owner status and, when configured, a
    non-owner Secret Manager credential that must read `/v1/flags` and get 403 for owner status.
 7. Moves all traffic to the new revision and repeats the checks; on failure it restores all
@@ -97,10 +96,9 @@ grants no capacity increase.
 
 ## Client adoption
 
-Switch the `phx` wrapper and every snapshot-bound shift-config command (like `work_command`)
-together: hold `phx shift launch`, back them up, replace all, then run
-`phx shift client-check --config <config>` through the new wrapper to verify every kickoff
-command runs this client. Restore every backup on any failure.
+Switch the `phx` wrapper and snapshot-bound shift commands together. Hold `phx shift launch`,
+back up and replace all, then run `phx shift client-check --config <config>` to verify
+kickoffs use this client. Restore backups on failure.
 
 ## Local self-host (unsupported for production)
 
@@ -123,6 +121,10 @@ needs a TLS proxy.
 
 Never put credentials in JSON configs. Git/GitHub credentials and noninteractive credential
 helpers belong to the service account, not shell injection.
+
+Valid repository mappings take effect per pass; onboarding needs no restart. Invalid edits
+keep the last valid map and report repair guidance. See
+[reconciler configuration](configuration.md#reconciler-config).
 
 ```text
 # Only for a NEW installation, with private.env's absolute PHALANX_DB in the environment:

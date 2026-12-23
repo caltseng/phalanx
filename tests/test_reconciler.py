@@ -573,6 +573,15 @@ class ReconcilerPassTest(unittest.TestCase):
                           github_client=lambda owner, name, token: self.github[name.lower()],
                           **options)
 
+    def reconciler_config_file(self, repositories):
+        path = self.root / "reconciler.json"
+        path.write_text(json.dumps({
+            "base_url": "http://localhost",
+            "reconciler_id": "local",
+            "repositories": repositories,
+        }), encoding="utf-8")
+        return path
+
     def repository(self, branches):
         """A checkout whose origin names github.com but fetches from a local bare repository."""
         bare, source, checkout = self.root / "remote.git", self.root / "source", self.root / "checkout"
@@ -596,6 +605,112 @@ class ReconcilerPassTest(unittest.TestCase):
         git(checkout, "config", f"url.{bare.as_uri()}.insteadOf", "https://github.com/example/repo.git")
         self.config["repositories"]["repo"] = {"checkout": str(checkout), "base_branch": "main"}
         return checkout, heads
+
+    def test_new_repository_mapping_is_loaded_on_the_next_pass(self):
+        initial = {"repo": {"checkout": str(self.root / "repo"), "base_branch": "main"}}
+        config_path = self.reconciler_config_file(initial)
+        api = FakeAPI([execution("one", "repo"), execution("two", "new")], {
+            "repo": "https://github.com/example/repo",
+            "new": "https://github.com/example/new",
+        })
+        reconciler = Reconciler(
+            {"base_url": "http://localhost", "reconciler_id": "local", "repositories": initial},
+            self.root / "state", api, github_token="token", clock=lambda: self.now,
+            config_path=config_path,
+        )
+        updated = {**initial, "new": {"checkout": str(self.root / "new"), "base_branch": "main"}}
+        config_path.write_text(json.dumps({
+            "base_url": "http://localhost",
+            "reconciler_id": "local",
+            "repositories": updated,
+        }), encoding="utf-8")
+        with patch.object(reconciler, "observe", return_value=(1, None)) as observe, \
+                patch.object(reconciler, "reconcile_source_issues"), \
+                patch.object(reconciler, "notify_owner"):
+            result = reconciler.run_pass()
+
+        self.assertEqual(result, {"observed": 2, "checked": 0, "errors": []})
+        self.assertEqual([call.args[0]["repository_id"] for call in observe.call_args_list], ["repo", "new"])
+        self.assertIn("new", reconciler.config["repositories"])
+        self.assertEqual(api.heartbeats[-1]["deployment_checks"], {"repo": None, "new": None})
+
+    def test_missing_mapping_diagnostic_is_deduplicated_and_clears_after_recovery(self):
+        initial = {"repo": {"checkout": str(self.root / "repo"), "base_branch": "main"}}
+        config_path = self.reconciler_config_file(initial)
+        api = FakeAPI([execution("mapped", "repo"), execution("unmapped", "new")], {
+            "repo": "https://github.com/example/repo",
+            "new": "https://github.com/example/new",
+        })
+        reconciler = Reconciler(
+            {"base_url": "http://localhost", "reconciler_id": "local", "repositories": initial},
+            self.root / "state", api, github_token="token", clock=lambda: self.now,
+            config_path=config_path,
+        )
+        with patch.object(reconciler, "observe", return_value=(1, None)) as observe, \
+                patch.object(reconciler, "reconcile_source_issues"), \
+                patch.object(reconciler, "notify_owner"):
+            first = reconciler.run_pass()
+            second = reconciler.run_pass()
+            self.assertEqual(first["observed"], 1)
+            self.assertEqual(len(first["errors"]), 1)
+            self.assertIn("new (1 active)", first["errors"][0])
+            self.assertIn("reconciler.json", first["errors"][0])
+            self.assertEqual(second["errors"], [])
+            self.assertEqual(observe.call_count, 2)
+
+            repaired = {**initial, "new": {"checkout": str(self.root / "new"), "base_branch": "main"}}
+            config_path.write_text(json.dumps({
+                "base_url": "http://localhost",
+                "reconciler_id": "local",
+                "repositories": repaired,
+            }), encoding="utf-8")
+            recovered = reconciler.run_pass()
+
+        self.assertEqual((recovered["observed"], recovered["errors"]), (2, []))
+        self.assertEqual(observe.call_count, 4)
+
+    def test_partial_config_write_keeps_last_good_mappings_and_recovers(self):
+        initial = {
+            repo: {"checkout": str(self.root / repo), "base_branch": "main"}
+            for repo in ("repo", "other")
+        }
+        config_path = self.reconciler_config_file(initial)
+        api = FakeAPI([execution("one", "repo"), execution("two", "other"), execution("three", "new")], {
+            "repo": "https://github.com/example/repo",
+            "other": "https://github.com/example/other",
+            "new": "https://github.com/example/new",
+        })
+        reconciler = Reconciler(
+            {"base_url": "http://localhost", "reconciler_id": "local", "repositories": initial},
+            self.root / "state", api, github_token="token", clock=lambda: self.now,
+            config_path=config_path,
+        )
+        config_path.write_text('{"base_url":', encoding="utf-8")
+        with patch.object(reconciler, "observe", return_value=(1, None)) as observe, \
+                patch.object(reconciler, "reconcile_source_issues"), \
+                patch.object(reconciler, "notify_owner"):
+            first = reconciler.run_pass()
+            self.assertEqual(first["observed"], 2)
+            self.assertEqual(len(first["errors"]), 2)
+            self.assertTrue(any("Cannot load reconciler config" in error for error in first["errors"]))
+            self.assertTrue(any("without reconciler mappings" in error for error in first["errors"]))
+            self.assertEqual(set(reconciler.config["repositories"]), {"repo", "other"})
+            self.assertEqual(reconciler.run_pass()["errors"], [])
+            self.assertEqual(observe.call_count, 4)
+
+            repaired = {
+                **initial,
+                "new": {"checkout": str(self.root / "new"), "base_branch": "main"},
+            }
+            config_path.write_text(json.dumps({
+                "base_url": "http://localhost",
+                "reconciler_id": "local",
+                "repositories": repaired,
+            }), encoding="utf-8")
+            recovered = reconciler.run_pass()
+
+        self.assertEqual((recovered["observed"], recovered["errors"]), (3, []))
+        self.assertEqual(observe.call_count, 7)
 
     def test_priority_errors_abort_before_observation(self):
         reconciler = self.reconciler(FakeAPI([], {}))
