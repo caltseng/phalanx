@@ -43,6 +43,29 @@ def repository_remotes(api):
     return {entry["id"]: entry["remote"] for entry in api("/v1/repositories")}
 
 
+def resolve_repository(api, reference):
+    """Return (repository ID, remote) for a registered ID or GitHub owner/name.
+
+    Mirrors the server's intake resolution: IDs cannot contain "/", so an exact ID wins;
+    a GitHub name matches case-insensitively and must identify exactly one registration.
+    """
+    from .github import github_repository
+
+    remotes = repository_remotes(api)
+    if "/" not in reference:
+        if reference not in remotes:
+            raise ValueError(f"Repository not registered: {reference}")
+        return reference, remotes[reference]
+    matches = sorted(repository_id for repository_id, remote in remotes.items()
+                     if (github_repository(remote) or "") == reference.lower())
+    if not matches:
+        raise ValueError(f"Repository not registered: no registered repository has GitHub name {reference}")
+    if len(matches) > 1:
+        raise ValueError(f"GitHub name {reference} matches several registered repositories "
+                         f"({', '.join(matches)}); pass one repository ID")
+    return matches[0], remotes[matches[0]]
+
+
 def iter_executions(api, kind, **filters):
     query = {"kind": kind, "limit": 100, **filters}
     seen = set()

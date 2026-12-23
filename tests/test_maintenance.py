@@ -7,13 +7,16 @@ from unittest.mock import Mock, patch
 
 from phalanx.file_lock import try_file_lock
 from phalanx.json_utils import write_json
-from phalanx.maintenance import maintenance, maintenance_status, reconcile_maintenance, resource_sample
+from phalanx.maintenance import (
+    PREVIEW_ONLY, exact_reclaim, maintenance, maintenance_status, reconcile_maintenance, resource_sample,
+)
 from phalanx.git import run_git
 from phalanx.api_client import APIClient
 from phalanx.preview_budget import deadline
 from phalanx import shift_cli
 from types import SimpleNamespace
 from phalanx.shift_archive import cleanup_handoff
+from phalanx.worktree_inventory import ScopeRejected, reclaim
 from phalanx.workspaces import WorkspaceError
 
 
@@ -22,7 +25,8 @@ class MaintenanceTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.config = {"worktrees": str(Path(temp.name) / "direct")}
-        self.receipt = Path(temp.name) / ".direct.phalanx-maintenance.json"
+        self.receipt = Path(temp.name).resolve() / ".direct.phalanx-maintenance.json"
+        self.apply_receipt = self.receipt.with_name(".direct.phalanx-reclaim.json")
         self.clock = self.enterContext(patch("phalanx.maintenance.datetime", wraps=datetime))
         self.now = datetime(2030, 1, 1, tzinfo=UTC)
         self.clock.now.return_value = self.now
@@ -85,64 +89,100 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(self.run_batch()["state"], "finished")
         self.assertEqual(self.reclaim.call_args.args[0], ["repo", "last-claimed-path"])
 
-    def test_worktree_reclaim_apply_fails_before_loading_config(self):
-        with self.assertRaisesRegex(shift_cli.ShiftError, "only through phx shift maintenance"):
-            shift_cli.run_shift(SimpleNamespace(shift_command="worktree-reclaim", apply=True))
+    def test_worktree_reclaim_apply_needs_exact_targets_before_loading_config(self):
+        for apply, target, authorization in ((True, None, "owner approved"), (True, [["p", "a" * 40]], " "),
+                                             (False, [["p", "a" * 40]], None), (False, None, "owner approved")):
+            with self.subTest(apply=apply, target=target), self.assertRaises(shift_cli.ShiftError):
+                shift_cli.run_shift(SimpleNamespace(shift_command="worktree-reclaim", apply=apply,
+                                                    target=target, authorization=authorization))
 
-    def test_due_batch_applies_only_the_exact_pairs_it_previewed(self):
+    def test_scheduled_batch_only_previews_and_its_receipt_authorizes_nothing(self):
         self.reclaim.side_effect = None
         self.reclaim.return_value = {"selected": [{"item": "done", "head": "a" * 40}]}
+        with patch("phalanx.maintenance.fence.SUPPORTED", True):
+            result = maintenance(self.config, self.reclaim)
+        self.assertEqual((result["state"], result["apply_blocker"]), ("finished", PREVIEW_ONLY))
+        self.assertNotIn("exclusive", result)
+        self.assertNotIn("applied", result)
+        self.assertEqual(self.reclaim.call_args.args[0], None)
+        root = self.targets()
         apply = Mock(return_value={"uncertain_removals": {}})
         with patch("phalanx.maintenance.fence.SUPPORTED", True):
-            result = maintenance(self.config, self.reclaim, apply)
-        apply.assert_called_once_with({"done": "a" * 40})
-        self.assertEqual((result["state"], result["exclusive"], result["apply_blocker"]),
-                         ("finished", {"done": "a" * 40}, None))
+            record = exact_reclaim(self.config, [[str(root), "b" * 40]], "owner approved this path", apply)
+        # Only the pair named for this operation is passed on, never the preview's selection.
+        apply.assert_called_once_with({root: "b" * 40})
+        self.assertEqual((record["state"], record["exclusive"]), ("finished", {str(root): "b" * 40}))
 
-    def test_apply_is_skipped_without_the_fence_on_dry_run_and_after_uncertain_removal(self):
-        self.reclaim.side_effect = None
-        self.reclaim.return_value = {"selected": [{"item": "done", "head": "a" * 40}]}
+    def targets(self, *names):
+        root = Path(self.config["worktrees"]).resolve()
+        root.mkdir(exist_ok=True)
+        paths = [root / name for name in (names or ("done",))]
+        for path in paths:
+            path.mkdir(exist_ok=True)
+        return paths[0] if not names else paths
+
+    def test_exact_apply_requires_the_fence_authorization_and_free_lock(self):
+        target = self.targets()
+        apply = Mock()
+        pairs = [[str(target), "a" * 40]]
+        with patch("phalanx.maintenance.fence.SUPPORTED", False), \
+                self.assertRaisesRegex(WorkspaceError, "mandatory exclusive"):
+            exact_reclaim(self.config, pairs, "approved", apply)
+        with patch("phalanx.maintenance.fence.SUPPORTED", True):
+            with self.assertRaisesRegex(WorkspaceError, "authorization"):
+                exact_reclaim(self.config, pairs, "  ", apply)
+            with try_file_lock(self.receipt.with_suffix(".lock")) as acquired:
+                self.assertTrue(acquired)
+                with self.assertRaisesRegex(WorkspaceError, "owns the lock"):
+                    exact_reclaim(self.config, pairs, "approved", apply)
+            with self.assertRaisesRegex(WorkspaceError, "wildcards"):
+                exact_reclaim(self.config, [[str(target.parent / "*"), "a" * 40]], "approved", apply)
+        apply.assert_not_called()
+        self.assertFalse(self.apply_receipt.exists())
+
+    def test_uncertain_or_interrupted_removal_holds_exact_apply_until_reconciled(self):
+        target = self.targets()
+        pairs = [[str(target), "a" * 40]]
+        legacy = self.now.isoformat()
+        write_json(self.receipt, {"state": "failed", "started_at": legacy, "exclusive": {"old": "a" * 40}})
         apply = Mock(return_value={"uncertain_removals": {"done": "a" * 40}})
-        with patch("phalanx.maintenance.fence.SUPPORTED", False):
-            self.assertIn("mandatory exclusive", maintenance(self.config, self.reclaim, apply)["apply_blocker"])
         with patch("phalanx.maintenance.fence.SUPPORTED", True):
+            with self.assertRaisesRegex(WorkspaceError, "awaits maintenance-reconcile"):
+                exact_reclaim(self.config, pairs, "approved", apply)
+            reconcile_maintenance(self.config, legacy, "inspected legacy target")
+            self.clock.now.return_value += timedelta(minutes=1)
+            uncertain = exact_reclaim(self.config, pairs, "approved", apply)
+            self.assertEqual(uncertain["uncertain"]["targets"], {str(target): "a" * 40})
+            with self.assertRaisesRegex(WorkspaceError, "awaits maintenance-reconcile"):
+                exact_reclaim(self.config, pairs, "approved", apply)
             self.clock.now.return_value += timedelta(days=1)
-            self.assertEqual(maintenance(self.config, self.reclaim, apply, dry_run=True)["apply_blocker"],
-                             "Dry run requested")
-            apply.assert_not_called()
-            self.clock.now.return_value += timedelta(days=1)
-            uncertain = maintenance(self.config, self.reclaim, apply)
-            self.assertEqual(uncertain["uncertain"]["targets"], {"done": "a" * 40})
-            self.clock.now.return_value += timedelta(days=1)
-            held = maintenance(self.config, self.reclaim, apply)
-        self.assertEqual(held["apply_blocker"], "An uncertain removal awaits maintenance-reconcile")
-        apply.assert_called_once()
+            self.assertEqual(maintenance(self.config, self.reclaim)["exact_apply_uncertain"], uncertain["uncertain"])
+            reconcile_maintenance(self.config, uncertain["started_at"], "inspected quarantine and registration")
+            self.clock.now.return_value += timedelta(minutes=1)
+            failed = exact_reclaim(self.config, pairs, "approved", Mock(side_effect=OSError("interrupted")))
+            self.assertEqual((failed["state"], failed["exclusive"]), ("failed", {str(target): "a" * 40}))
+            with self.assertRaisesRegex(WorkspaceError, "awaits maintenance-reconcile"):
+                exact_reclaim(self.config, pairs, "approved", apply)
+            reconcile_maintenance(self.config, failed["started_at"], "inspected exact path")
+            self.clock.now.return_value += timedelta(minutes=1)
+            rejected = exact_reclaim(self.config, pairs, "approved",
+                                     Mock(side_effect=ScopeRejected("not a registered worktree")))
+            self.assertEqual(rejected["state"], "rejected")
+            self.assertEqual(exact_reclaim(self.config, pairs, "approved", apply)["state"], "finished")
+        self.assertEqual(apply.call_count, 2)
 
-    def test_interrupted_apply_holds_later_applies(self):
-        self.reclaim.side_effect = None
-        self.reclaim.return_value = {"selected": [{"item": "done", "head": "a" * 40}]}
-        with patch("phalanx.maintenance.fence.SUPPORTED", True):
-            failed = maintenance(self.config, self.reclaim, Mock(side_effect=OSError("interrupted")))
-            self.assertEqual((failed["state"], failed["exclusive"]), ("failed", {"done": "a" * 40}))
-            self.clock.now.return_value += timedelta(days=1)
-            held = maintenance(self.config, self.reclaim, Mock())
-        self.assertEqual(held["uncertain"]["targets"], {"done": "a" * 40})
-        self.assertIsNotNone(held["apply_blocker"])
-
-    def test_expired_preview_retains_completed_checks_without_applying(self):
+    def test_expired_preview_retains_completed_checks(self):
         def partial(_, checkpoint):
             checkpoint("repo", "next-path")
             deadline.set(float("-inf"))
             return {"selected": [{"item": "done", "head": "a" * 40}]}
 
         self.reclaim.side_effect = partial
-        apply = Mock()
-        with patch("phalanx.maintenance.fence.SUPPORTED", True):
-            batch = maintenance(self.config, self.reclaim, apply)
-        apply.assert_not_called()
+        batch = self.run_batch()
         self.assertEqual(batch["state"], "failed")
-        self.assertIn("exceeded its time budget", batch["apply_blocker"])
+        self.assertIn("exceeded its time budget", batch["reason"])
         self.assertEqual(batch["worktrees"]["selected"][0]["item"], "done")
+        self.assertFalse(self.apply_receipt.exists())
 
     def test_preview_timeout_is_persisted_without_retry(self):
         def expired(_, checkpoint):

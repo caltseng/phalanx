@@ -24,6 +24,8 @@ OID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 LOCAL_GIT_FLAGS = ("--no-lazy-fetch", "--no-replace-objects")
 DEFAULT_RECLAIM_LIMIT = 20
 MAX_RECLAIM_LIMIT = 50
+MAX_EXACT_TARGETS = 10
+WILDCARDS = frozenset("*?[]")
 SIZE_SECONDS = 60
 INSPECTION_SECONDS = 120
 REGISTRATION_SECONDS = 180
@@ -40,6 +42,50 @@ class _RemovalError(WorkspaceError):
 
 class _OriginUnavailable(WorkspaceError):
     pass
+
+
+class ScopeRejected(WorkspaceError):
+    """Raised before any removal when an exact target's scope cannot be established."""
+
+
+def _exact_path(root, raw):
+    """Return the one resolved direct worktree path named by ``raw``, or refuse it."""
+    text = os.fspath(raw)
+    if not text or text != text.strip() or WILDCARDS & set(text) or text.startswith("~"):
+        raise ScopeRejected(f"Target must be one literal path without wildcards: {text!r}")
+    path = Path(text)
+    if not path.is_absolute():
+        raise ScopeRejected(f"Target must be an absolute worktree path: {text!r}")
+    if path == root or path.parent != root or path.name.startswith("."):
+        raise ScopeRejected(f"Target is not a direct worktree under {root}: {text!r}")
+    try:
+        info = path.lstat()
+        resolved = path.resolve(strict=True)
+    except OSError as exc:
+        raise ScopeRejected(f"Target does not exist or is inaccessible: {text!r}") from exc
+    if (not stat.S_ISDIR(info.st_mode) or _redirected(info) or resolved != path
+            or os.path.normcase(str(resolved)) != os.path.normcase(text) or path.is_mount()):
+        raise ScopeRejected(f"Target is redirected, a mount, or not exactly its resolved directory: {text!r}")
+    return path
+
+
+def exact_targets(config, pairs):
+    """Validate operator-selected ``(path, HEAD)`` pairs; any doubt refuses the whole operation."""
+    root = Path(config["worktrees"]).resolve()
+    if root.parent == root:
+        raise ScopeRejected("The worktree root may not be a filesystem root")
+    pairs = list(pairs or ())
+    if not 1 <= len(pairs) <= MAX_EXACT_TARGETS:
+        raise ScopeRejected(f"Name between 1 and {MAX_EXACT_TARGETS} exact targets")
+    targets = {}
+    for raw, head in pairs:
+        if not isinstance(head, str) or not OID.fullmatch(head):
+            raise ScopeRejected(f"Target HEAD must be a full lowercase commit ID: {raw!r}")
+        path = _exact_path(root, raw)
+        if path in targets:
+            raise ScopeRejected(f"Target named more than once: {raw!r}")
+        targets[path] = head
+    return targets
 
 
 def git(path, *args, stdin=None, timeout=None):
@@ -653,20 +699,35 @@ def _prune_preview(manager):
 
 
 def reclaim(api, config, charter, repositories, *, limit=DEFAULT_RECLAIM_LIMIT, apply=False,
-            exclusive=None, preview_page=None, defer_preview=None):
+            targets=None, preview_page=None, defer_preview=None):
+    """Preview candidates, or remove only operator-selected exact ``{path: HEAD}`` targets.
+
+    A preview never authorizes removal: apply acts solely on ``targets`` named for this operation.
+    """
     if not 1 <= limit <= MAX_RECLAIM_LIMIT:
         raise WorkspaceError(f"Reclamation batch limit must be between 1 and {MAX_RECLAIM_LIMIT}")
-    if apply and (not exclusive or len(exclusive) > limit or any(
-            not item or not OID.fullmatch(head) for item, head in exclusive.items())):
-        raise WorkspaceError("Apply requires a bounded set of exact item and HEAD pairs under exclusive access")
-    if apply and preview_page is not None:
-        raise WorkspaceError("Scheduled preview cannot apply")
+    if apply:
+        if preview_page is not None:
+            raise ScopeRejected("Scheduled preview cannot apply")
+        if not targets or len(targets) > limit:
+            raise ScopeRejected("Apply requires a bounded set of exact worktree path and HEAD pairs")
+        targets = exact_targets(config, [(str(path), head) for path, head in targets.items()])
+    elif targets:
+        raise ScopeRejected("Exact targets are only accepted for an explicit apply")
     report, contexts = _scan(api, config, charter, repositories, measure=False, preview_page=preview_page)
+    if apply:
+        registered = {Path(row["path"]) for row in report["worktrees"]}
+        unregistered = sorted(str(path) for path in targets if path not in registered)
+        if unregistered:
+            raise ScopeRejected(f"Targets are not registered direct worktrees of a mapped repository: {unregistered}")
+    root = Path(report["worktree_root"])
     selected, remaining, prune, uncertain = [], [], {}, {}
     candidates = defaultdict(list)
     for row in report["worktrees"]:
-        if apply and (not row["item"] or exclusive.get(row["item"]) != row["head"]):
-            row["reclamation_blockers"].append("No exclusive maintenance authorization for this item and HEAD")
+        if apply and (not row["item"] or targets.get(Path(row["path"])) != row["head"]):
+            row["reclamation_blockers"].append(
+                "Not an exact target authorized for this operation at its verified item and HEAD"
+                if Path(row["path"]) in targets else "Not selected for this operation")
         if row["reclamation_blockers"]:
             remaining.append(row)
         else:
@@ -702,6 +763,8 @@ def reclaim(api, config, charter, repositories, *, limit=DEFAULT_RECLAIM_LIMIT, 
                         raise WorkspaceError("Deferred by batch limit")
                     attempts += 1
                     args = api, row, manager, common, mapping, executions[row["item"]], records
+                    if apply:
+                        _exact_path(root, row["path"])
                     if preview_page is None:
                         size = _reclaim_one(*args, apply=apply)
                     else:
@@ -750,7 +813,7 @@ def reclaim(api, config, charter, repositories, *, limit=DEFAULT_RECLAIM_LIMIT, 
         blockers["Unmapped worktree root entries"] = len(report["unmapped_entries"])
     total = sum(row["logical_bytes"] for row in selected)
     return {"worktree_root": report["worktree_root"], "dry_run": not apply, "limit": limit,
-            "unmatched_targets": sorted(set(exclusive or {}) - {row["item"] for row in report["worktrees"]}),
+            "targets": {str(path): head for path, head in (targets or {}).items()},
             "reclaimed_count": len(selected) if apply else 0, "reclaimed_bytes": total if apply else 0,
             "planned_count": len(selected) if not apply else 0, "planned_bytes": total if not apply else 0,
             "selected": selected, "remaining_blockers": dict(sorted(blockers.items())),

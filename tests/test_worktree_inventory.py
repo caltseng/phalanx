@@ -10,12 +10,13 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 from fixtures import git
-from phalanx import reclaim_fence
+from phalanx import reclaim_fence, worktree_inventory
 from phalanx.git import run_git
 from phalanx.api_client import APIError
 from phalanx.preview_budget import deadline, remaining, time_slice
 from phalanx.worktree_inventory import (
-    _RemovalError, _check_current, _reclaim_one, _root_check, _storage_bytes, inventory, reclaim, scheduled_preview,
+    ScopeRejected, _RemovalError, _check_current, _reclaim_one, _root_check, _storage_bytes,
+    exact_targets, inventory, reclaim, scheduled_preview,
 )
 from phalanx.workspaces import WorkspaceError, WorkspaceManager, _git_lock
 
@@ -74,8 +75,8 @@ class WorktreeInventoryTests(unittest.TestCase):
         return call
 
     def reclaim(self, api, **args):
-        if args.get("apply") and "exclusive" not in args:
-            args["exclusive"] = {item: git(path, "rev-parse", "HEAD") for item, path in self.paths.items()}
+        if args.get("apply") and "targets" not in args:
+            args["targets"] = {path: git(path, "rev-parse", "HEAD") for path in self.paths.values() if path.is_dir()}
         return reclaim(api, self.config, self.charter, self.remotes, **args)
 
     def test_scheduled_preview_bounds_inspection_and_advances_past_slow_registration(self):
@@ -251,7 +252,7 @@ class WorktreeInventoryTests(unittest.TestCase):
         self.assertTrue(self.workspace.path.is_dir() and second.is_dir())
         before = git(self.checkout, "show-ref")
         planned, = preview["selected"]
-        applied = self.reclaim(api, limit=1, apply=True, exclusive={planned["item"]: planned["head"]})
+        applied = self.reclaim(api, limit=1, apply=True, targets={Path(planned["path"]): planned["head"]})
         self.assertEqual((applied["planned_count"], applied["reclaimed_count"]), (0, 1))
         self.assertEqual(applied["reclaimed_bytes"], preview["planned_bytes"])
         self.assertGreater(applied["reclaimed_bytes"], 0)
@@ -265,11 +266,11 @@ class WorktreeInventoryTests(unittest.TestCase):
     def test_apply_requires_exact_head_and_keeps_unclassified_ignored_data(self):
         path = self.workspace.path
         api = self.api(self.execution("item"))
-        with self.assertRaisesRegex(WorkspaceError, "exact item and HEAD"):
-            self.reclaim(api, apply=True, exclusive=None)
-        wrong = self.reclaim(api, apply=True, exclusive={"item": "1" * 40})
+        with self.assertRaisesRegex(WorkspaceError, "exact worktree path and HEAD"):
+            self.reclaim(api, apply=True, targets=None)
+        wrong = self.reclaim(api, apply=True, targets={path: "1" * 40})
         self.assertEqual(wrong["reclaimed_count"], 0)
-        self.assertIn("No exclusive maintenance authorization", next(iter(wrong["remaining_blockers"])))
+        self.assertIn("Not an exact target authorized", next(iter(wrong["remaining_blockers"])))
         (path / "ignored").mkdir()
         local = path / "ignored" / "draft.txt"
         local.write_bytes(b"unsaved work\n")
@@ -277,6 +278,78 @@ class WorktreeInventoryTests(unittest.TestCase):
         self.assertEqual(blocked["remaining_blockers"],
                          {"Worktree contains unclassified local files, including ignored files": 1})
         self.assertEqual(local.read_bytes(), b"unsaved work\n")
+
+    def test_exact_targets_refuse_broad_unresolved_or_ambiguous_paths(self):
+        root = self.manager.root.resolve()
+        path, head = self.workspace.path, self.workspace.head
+        (root / ".item.reclaiming").mkdir()
+        nested = path / "nested"
+        nested.mkdir()
+        refused = {
+            "relative": [(path.name, head)], "wildcard": [(str(root / "it*"), head)],
+            "glob class": [(str(root / "[i]tem"), head)], "root": [(str(root), head)],
+            "above root": [(str(root.parent), head)], "nested": [(str(nested), head)],
+            "quarantine": [(str(root / ".item.reclaiming"), head)], "missing": [(str(root / "gone"), head)],
+            "dot segment": [(f"{root}{os.sep}.{os.sep}{path.name}", head)],
+            "parent segment": [(str(root / "x" / ".." / path.name), head)],
+            "trailing separator": [(str(path) + os.sep, head)], "padded": [(f" {path}", head)],
+            "abbreviated head": [(str(path), head[:12])], "duplicate": [(str(path), head)] * 2,
+            "empty": [], "too many": [(str(path), head)] * 11,
+        }
+        for case, pairs in refused.items():
+            with self.subTest(case), self.assertRaises(ScopeRejected):
+                exact_targets(self.config, pairs)
+        with self.assertRaisesRegex(ScopeRejected, "filesystem root"):
+            exact_targets({"worktrees": Path(root.anchor)}, [(str(path), head)])
+        self.assertEqual(exact_targets(self.config, [(str(path), head)]), {path: head})
+        self.assertTrue(path.is_dir() and nested.is_dir())
+
+    def test_redirected_target_is_refused_without_following_it(self):
+        aside = self.manager.root.parent / "aside"
+        aside.mkdir()
+        (aside / "keep").write_bytes(b"external data\n")
+        link = self.manager.root / "link"
+        try:
+            if os.name == "nt":
+                import _winapi
+                _winapi.CreateJunction(str(aside), str(link))
+            else:
+                link.symlink_to(aside, target_is_directory=True)
+        except OSError as exc:
+            self.skipTest(f"Cannot create a directory redirect: {exc}")
+        with self.assertRaisesRegex(ScopeRejected, "redirected"):
+            exact_targets(self.config, [(str(link), self.workspace.head)])
+        self.assertEqual((aside / "keep").read_bytes(), b"external data\n")
+
+    def test_unregistered_target_rejects_the_whole_operation_before_removal(self):
+        stray = self.manager.root / "stray"
+        stray.mkdir()
+        with self.assertRaisesRegex(ScopeRejected, "not registered"):
+            self.reclaim(self.api(self.execution("item")), apply=True,
+                         targets={self.workspace.path: self.workspace.head, stray: self.workspace.head})
+        self.assertTrue(self.workspace.path.is_dir() and stray.is_dir())
+        with self.assertRaisesRegex(ScopeRejected, "only accepted for an explicit apply"):
+            self.reclaim(self.api(self.execution("item")), targets={self.workspace.path: self.workspace.head})
+
+    @fenced
+    def test_target_redirected_after_scope_check_is_left_in_place(self):
+        path = self.workspace.path
+        aside = self.manager.root.parent / "moved-away"
+        real_scan = worktree_inventory._scan
+
+        def scan_then_swap(*args, **kwargs):
+            result = real_scan(*args, **kwargs)
+            path.rename(aside)
+            import _winapi
+            _winapi.CreateJunction(str(aside), str(path))
+            return result
+
+        with patch("phalanx.worktree_inventory._scan", scan_then_swap):
+            result = self.reclaim(self.api(self.execution("item")), apply=True)
+        self.assertEqual(result["reclaimed_count"], 0)
+        self.assertIn("redirected", next(iter(result["remaining_blockers"])))
+        self.assertEqual(result["uncertain_removals"], {})
+        self.assertEqual((aside / "source").read_bytes(), b"original\n")
 
     def test_reclaim_protects_active_dirty_untracked_and_unpushed_work(self):
         active = self.prepared("active")
@@ -424,7 +497,7 @@ class WorktreeInventoryTests(unittest.TestCase):
 
         with patch("phalanx.worktree_inventory.run_git", after_preview):
             result = self.reclaim(self.api(self.execution("item")), apply=True,
-                                  exclusive={"item": self.workspace.head})
+                                  targets={self.workspace.path: self.workspace.head})
         self.assertEqual(result["reclaimed_count"], 1)
         self.assertEqual(result["prune"], {"repo": "Prune preview found no stale Git registrations"})
         self.assertTrue(other.is_dir() and (other_admin / "HEAD").is_file())

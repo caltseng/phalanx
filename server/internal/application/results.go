@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"unicode"
 
@@ -34,6 +35,33 @@ func githubRepository(remote string) *string {
 		return nil
 	}
 	return &match[1]
+}
+
+// resolveRepository maps a GitHub owner/name, case-insensitively, to its one registered
+// repository ID. Repository IDs cannot contain "/", so an exact ID always passes through.
+func resolveRepository(tx storage.Tx, reference string) (string, error) {
+	if !strings.Contains(reference, "/") {
+		return reference, nil
+	}
+	repositories, err := tx.Repositories()
+	if err != nil {
+		return "", err
+	}
+	matches := []string{}
+	for _, repository := range repositories {
+		if name := githubRepository(repository.Remote); name != nil && strings.EqualFold(*name, reference) {
+			matches = append(matches, repository.ID)
+		}
+	}
+	sort.Strings(matches)
+	switch len(matches) {
+	case 0:
+		return "", &Missing{fmt.Sprintf("Repository not registered: no registered repository has GitHub name %s", reference)}
+	case 1:
+		return matches[0], nil
+	}
+	return "", &Conflict{fmt.Sprintf("GitHub name %s matches several registered repositories (%s); pass one repository ID",
+		reference, strings.Join(matches, ", "))}
 }
 
 func checkAttempt(tx storage.Tx, writerID, executionID string, state State, attemptID, stage string) error {

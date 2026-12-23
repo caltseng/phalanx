@@ -13,12 +13,14 @@ from .charter import ShiftError, delegated_intake, load_charter, load_config
 from .client_check import client_check, client_mismatch
 from .json_utils import print_json
 from .maintenance import (
-    APPLY_BLOCKER, DAILY_LIMIT, maintenance, maintenance_status, reconcile_maintenance,
+    DAILY_LIMIT, exact_reclaim, maintenance, maintenance_status, reconcile_maintenance,
 )
 from .muster import direct_config
 from .session_links import captain_lookup_route, session_reference
 from .shift_archive import archive_check, archive_result, archive_status, cleanup_handoff, retirement_batch
-from .worktree_inventory import DEFAULT_RECLAIM_LIMIT, MAX_RECLAIM_LIMIT, inventory, reclaim, scheduled_preview
+from .worktree_inventory import (
+    DEFAULT_RECLAIM_LIMIT, MAX_EXACT_TARGETS, MAX_RECLAIM_LIMIT, inventory, reclaim, scheduled_preview,
+)
 
 
 PROMPTS = ("captain", "keeper", "worker", "report-probe", "issue-delivery",
@@ -47,7 +49,7 @@ def _maintenance_options(parser, *, apply_help=None):
     mode = parser.add_mutually_exclusive_group()
     if apply_help is None:
         mode.add_argument("--dry-run", action="store_true",
-                          help="preview only; by default verified candidates are removed where the host supports the fence")
+                          help="accepted for compatibility; scheduled maintenance only previews")
         return
     mode.add_argument("--dry-run", action="store_true", help="preview only (default)")
     mode.add_argument("--apply", action="store_true", help=apply_help)
@@ -158,13 +160,19 @@ def configure_shift_parser(shift):
     actions.add_parser("worktree-inventory", parents=[shared],
                        help="report direct worktree storage and lifecycle evidence without removing anything")
     reclaim_worktrees = actions.add_parser("worktree-reclaim", parents=[shared],
-                                           help="preview verified finished direct worktrees")
-    _maintenance_options(reclaim_worktrees, apply_help="refused; removal runs through `shift maintenance`")
+                                           help="preview finished direct worktrees, or remove exact named targets")
+    _maintenance_options(reclaim_worktrees,
+                         apply_help="remove only the --target pairs named here, behind the removal fence")
     reclaim_worktrees.add_argument("--limit", type=int, default=DEFAULT_RECLAIM_LIMIT,
                                    choices=range(1, MAX_RECLAIM_LIMIT + 1), metavar="N",
-                                   help=f"maximum candidates (default {DEFAULT_RECLAIM_LIMIT}, max {MAX_RECLAIM_LIMIT})")
+                                   help=f"maximum preview candidates (default {DEFAULT_RECLAIM_LIMIT}, max {MAX_RECLAIM_LIMIT})")
+    reclaim_worktrees.add_argument("--target", nargs=2, action="append", metavar=("PATH", "HEAD"),
+                                   help=f"exact resolved worktree path and its full HEAD commit (apply only; "
+                                        f"repeat up to {MAX_EXACT_TARGETS} times)")
+    reclaim_worktrees.add_argument("--authorization",
+                                   help="operator authorization for these exact targets, recorded in the receipt")
     daily = actions.add_parser("maintenance", parents=[shared],
-                               help="run one due local worktree and resource maintenance batch")
+                               help="run one due local worktree and resource preview batch; never removes")
     _maintenance_options(daily)
     reconcile = actions.add_parser("maintenance-reconcile", parents=[shared],
                                    help="record operator verification of an interrupted apply; never remove paths")
@@ -414,8 +422,11 @@ def _codex_rename_command(config, args):
 
 
 def run_shift(args):
-    if args.shift_command == "worktree-reclaim" and args.apply:
-        raise ShiftError(APPLY_BLOCKER)
+    if args.shift_command == "worktree-reclaim":
+        if args.apply and not (args.target and (args.authorization or "").strip()):
+            raise ShiftError("--apply requires one or more --target PATH HEAD pairs and --authorization")
+        if not args.apply and (args.target or args.authorization):
+            raise ShiftError("--target and --authorization are accepted only with --apply")
     if args.shift_command == "launch" and args.fill and args.replaces:
         raise ShiftError("--fill cannot replace writers; recover each existing writer explicitly")
     if args.shift_command == "prompt":
@@ -492,12 +503,14 @@ def run_shift(args):
                 item_id=args.item, worktree=args.worktree, no_worktree=args.no_worktree),
             "archive-result": lambda: archive_result(api, args.session, args.outcome, args.reason, args.by),
             "worktree-inventory": lambda: inventory(api, config, charter, repository_remotes(api)),
-            "worktree-reclaim": lambda: reclaim(api, config, charter, repository_remotes(api), limit=args.limit),
+            "worktree-reclaim": lambda: exact_reclaim(
+                config, args.target, args.authorization,
+                lambda targets: reclaim(api, config, charter, repository_remotes(api), limit=len(targets),
+                                        apply=True, targets=targets))
+                if args.apply else reclaim(api, config, charter, repository_remotes(api), limit=args.limit),
             "maintenance": lambda: maintenance(config, lambda cursor, checkpoint: scheduled_preview(
                 api, config, charter, repository_remotes(api), limit=DAILY_LIMIT,
-                cursor=cursor, checkpoint=checkpoint),
-                lambda targets: reclaim(api, config, charter, repository_remotes(api), limit=len(targets),
-                                        apply=True, exclusive=targets), dry_run=args.dry_run),
+                cursor=cursor, checkpoint=checkpoint), dry_run=args.dry_run),
             "maintenance-reconcile": lambda: reconcile_maintenance(config, args.started_at, args.evidence),
             "launch": lambda: shift.launch_fill(api, config, charter, args.captain,
                 independent_final_head_review=args.independent_final_head_review, charter_revision=args.charter_revision)
