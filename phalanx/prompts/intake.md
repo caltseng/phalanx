@@ -20,7 +20,9 @@ unavailable for local pickup. A lookup is not proof of native identity or author
 
 Admit the authorized work with `phx intake` (`POST /v1/items`) using the receiving
 session's configured owner credential, never writer credentials. Reconcile existing work
-first; use one stable `--key` derived from the provider-scoped original request identity and
+first. For authorized changes to a queued item, use [`phx edit`](../../docs/work-items.md#edit-queued-work)
+instead of cancelling and refiling it. For new intake, use one stable `--key` derived from
+the provider-scoped original request identity and
 keep the payload unchanged across pickup paths and retries. Record the owner's words and message
 reference with `--context`. Recheck the scoped binding and current item state before pickup.
 If you're the bound live Captain, continue normal pickup for that item; otherwise, when
