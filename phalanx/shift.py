@@ -23,6 +23,7 @@ from .charter import ShiftError
 from .work_cli import CREDENTIAL, KICKOFF
 from .file_lock import wait_file_lock
 from .git import run_git
+from .json_utils import write_json
 from .json_utils import write_json as _write_credential
 from .prepared_checks import install_npm, refresh_prepared_checks
 from .workspaces import WorkspaceError, WorkspaceManager, git
@@ -38,6 +39,9 @@ PENDING = "phalanx-writer.pending.json"
 # Serializes staging, registration and promotion of that credential across local Captains.
 LAUNCH_LOCK = "phalanx-writer.lock"
 LAUNCH_LOCK_SECONDS = 120
+# Per-Captain capacity-eligible executions at its last wake, in the worktree root; stale entries expire.
+LAUNCH_OBSERVATION = ".phalanx-launch-observation.json"
+LAUNCH_OBSERVATION_SECONDS = 7 * 24 * 60 * 60
 # The canonical project link in the worker PR-description footer; `pr_footer_url` overrides it.
 DEFAULT_PR_FOOTER_URL = "https://github.com/caltseng/phalanx"
 
@@ -262,24 +266,68 @@ def _launch_obligation(observed, captain_id):
     }
 
 
-def launch_stalls(observed, captain_id, previous_wake_at, now):
-    """Eligible items this Captain left unlaunched across two wakes despite free capacity.
+def capacity_eligible(observed):
+    """Executions eligible for free capacity now: pickup order, capped at the launch deficit.
 
-    Eligibility already excludes holds, owner waits, dependencies, pauses and other scopes, so each
-    entry needs a launch now or a specific recorded blocker. Launching, a hold or full capacity clears it.
+    Items beyond the cap wait on capacity, which needs no hold.
+    """
+    by_id = {item["item_id"]: item for item in observed["items"]}
+    return [by_id[item_id]["execution_id"] for item_id in observed["pickup_candidates"][:observed["launch_deficit"]]]
+
+
+def observe_launch_eligibility(worktrees, captain_id, previous_wake_at, wake_at, eligible, now):
+    """Record this wake's capacity-eligible executions; return those recorded at the previous wake.
+
+    Only an observation from exactly the previous wake counts, so a missed, failed or interrupted
+    observation restarts the two-wake count instead of reporting an early stall.
+    """
+    path = Path(worktrees) / LAUNCH_OBSERVATION
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with wait_file_lock(path.with_suffix(".lock"), timeout=5):
+            recorded = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+            if not isinstance(recorded, dict):
+                recorded = {}
+            entry = recorded.get(captain_id)
+            prior = set()
+            if (previous_wake_at and isinstance(entry, dict) and entry.get("wake_at") == previous_wake_at
+                    and isinstance(entry.get("eligible"), list)):
+                prior = {value for value in entry["eligible"] if isinstance(value, str)}
+            kept = {}
+            for key, value in recorded.items():
+                try:
+                    if (now - datetime.fromisoformat(value["wake_at"])).total_seconds() < LAUNCH_OBSERVATION_SECONDS:
+                        kept[key] = value
+                except (TypeError, KeyError, ValueError):
+                    continue
+            if wake_at:
+                kept[captain_id] = {"wake_at": wake_at, "eligible": sorted(eligible)}
+            else:
+                kept.pop(captain_id, None)
+            write_json(path, kept)
+            return prior
+    except (OSError, ValueError) as error:
+        logging.getLogger(__name__).warning("Launch eligibility observation unavailable: %s", error)
+        return set()
+
+
+def launch_stalls(observed, captain_id, previous_wake_at, now, previously_eligible=frozenset()):
+    """Items eligible for free capacity at this and the previous wake, still unlaunched.
+
+    Eligibility already excludes holds, owner waits, dependencies, pauses and other scopes; a pause,
+    hold, dependency, full capacity or other exclusion at either wake restarts the count. Each entry
+    needs a launch now or a specific recorded blocker.
     """
     if not observed["launch_deficit"] or not previous_wake_at:
         return []
     previous = datetime.fromisoformat(previous_wake_at)
-    by_id = {item["item_id"]: item for item in observed["items"]}
+    by_execution = {item["execution_id"]: item for item in observed["items"]}
     stalls = []
-    # Pickup order, capped at free capacity: items beyond it wait on capacity, which needs no hold.
-    for item_id in observed["pickup_candidates"]:
-        if len(stalls) >= observed["launch_deficit"]:
-            break
-        item = by_id[item_id]
+    for execution_id in capacity_eligible(observed):
+        item = by_execution[execution_id]
         since = item.get("eligible_since")
-        if not since or datetime.fromisoformat(since) > previous:
+        # Readiness or a reservation ending after the previous wake also proves an interruption.
+        if execution_id not in previously_eligible or not since or datetime.fromisoformat(since) > previous:
             continue
         age = max(0, int((now - datetime.fromisoformat(since)).total_seconds()))
         stalls.append({
@@ -700,8 +748,11 @@ def wake(api, charter, captain_id, *, config):
         observed["flags"] = refresh_prepared_checks(api, config, latest_captain, observed["flags"], remotes)
     result["status"] = observed
     result.update({key: observed[key] for key in ("launch_deficit", "required_fill_action")})
-    result["launch_stalls"] = launch_stalls(observed, captain_id, current.get("wake_at"),
-                                            datetime.fromisoformat(captain["heartbeat_at"]))
+    now = datetime.fromisoformat(captain["heartbeat_at"])
+    previously_eligible = observe_launch_eligibility(
+        config["worktrees"], captain_id, current.get("wake_at"), captain.get("wake_at"),
+        capacity_eligible(observed), now)
+    result["launch_stalls"] = launch_stalls(observed, captain_id, current.get("wake_at"), now, previously_eligible)
     return result
 
 

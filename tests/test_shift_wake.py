@@ -1245,6 +1245,38 @@ class ShiftPickupTest(ShiftFixture, unittest.TestCase):
         shift.launch(self.api, self.config, self.charter, captain, withdrawn["id"])
         self.assertEqual(shift.wake(self.api, self.charter, captain, config=self.config)["launch_stalls"], [])
 
+    def test_launch_stall_needs_two_consecutive_eligible_wakes_after_an_interruption(self):
+        captain = shift.start(self.api, self.charter, "restart-captain", config=self.config)["captain"]["id"]
+        settings = "/v1/dispatch/settings"
+        self.request(settings, OWNER, {"max_building_writers": 1, "max_writers": 1}, method="PUT")
+        queued, later = self.item(), self.item()
+
+        def stalls():
+            return [stall["item_id"] for stall in
+                    shift.wake(self.api, self.charter, captain, config=self.config)["launch_stalls"]]
+
+        self.assertEqual(stalls(), [])
+        self.assertEqual(stalls(), [queued["id"]])
+        # Unpause: the first eligible wake only starts the observation.
+        self.request(settings, OWNER, {"paused": True}, method="PUT")
+        self.assertEqual(stalls(), [])
+        self.request(settings, OWNER, {"paused": False}, method="PUT")
+        self.assertEqual(stalls(), [])
+        self.assertEqual(stalls(), [queued["id"]])
+        # Hold release.
+        self.api(f"/v1/items/{queued['id']}/captain-actions",
+                 body={"captain_id": captain, "action": "held", "reason": "Explicit sequence prerequisite"})
+        self.assertEqual(stalls(), [])
+        self.assertEqual(stalls(), [later["id"]])
+        self.api(f"/v1/items/{queued['id']}/captain-actions",
+                 body={"captain_id": captain, "action": "released", "reason": "Prerequisite landed"})
+        self.assertEqual(stalls(), [])
+        self.assertEqual(stalls(), [queued["id"]])
+        # Freed capacity: `later` waited beyond the cap, so its first eligible wake isn't a stall.
+        self.request(settings, OWNER, {"max_building_writers": 2, "max_writers": 2}, method="PUT")
+        self.assertEqual(stalls(), [queued["id"]])
+        self.assertEqual(stalls(), [queued["id"], later["id"]])
+
     def test_fill_honors_total_cap_and_paused_or_held_pickup(self):
         captain = shift.start(self.api, self.charter, "total-fill-captain", config=self.config)["captain"]["id"]
         self.request("/v1/dispatch/settings", OWNER,
