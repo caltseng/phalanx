@@ -271,11 +271,15 @@ def launch_stalls(observed, captain_id, previous_wake_at, now):
     if not observed["launch_deficit"] or not previous_wake_at:
         return []
     previous = datetime.fromisoformat(previous_wake_at)
-    candidates = set(observed["pickup_candidates"])
+    by_id = {item["item_id"]: item for item in observed["items"]}
     stalls = []
-    for item in observed["items"]:
+    # Pickup order, capped at free capacity: items beyond it wait on capacity, which needs no hold.
+    for item_id in observed["pickup_candidates"]:
+        if len(stalls) >= observed["launch_deficit"]:
+            break
+        item = by_id[item_id]
         since = item.get("eligible_since")
-        if item["item_id"] not in candidates or not since or datetime.fromisoformat(since) > previous:
+        if not since or datetime.fromisoformat(since) > previous:
             continue
         age = max(0, int((now - datetime.fromisoformat(since)).total_seconds()))
         stalls.append({

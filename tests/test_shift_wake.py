@@ -1220,6 +1220,10 @@ class ShiftPickupTest(ShiftFixture, unittest.TestCase):
             self.assertTrue(stall["reason"].startswith("Launch stall: eligible for"), stall)
             self.assertIn(f"--item {stall['item_id']}", stall["required_action"])
             self.assertGreaterEqual(stall["age_seconds"], 0)
+        self.request("/v1/dispatch/settings", OWNER, {"max_building_writers": 1, "max_writers": 1}, method="PUT")
+        stalls = shift.wake(self.api, self.charter, captain, config=self.config)["launch_stalls"]
+        self.assertEqual([stall["item_id"] for stall in stalls], [first["id"]])
+        self.request("/v1/dispatch/settings", OWNER, {"max_building_writers": 3, "max_writers": 3}, method="PUT")
 
         launched = shift.launch(self.api, self.config, self.charter, captain, withdrawn["id"])
         route = f"/v1/items/{withdrawn['id']}/executions/{launched['execution_id']}/writer"
