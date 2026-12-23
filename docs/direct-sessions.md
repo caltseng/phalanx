@@ -137,7 +137,7 @@ clears. Owner-needed flags notify; informational flags do not block work.
 | Flag | Condition / recovery |
 | --- | --- |
 | `captain_stale`, `no_live_captain` | Captain liveness/recovery follows the [continuity rules](direct-path.md#captain-shifts-and-handoff). |
-| `captain_idle_with_work` | Runnable unassigned work for 60 minutes with admission available, dispatch on and no deliberate hold; launch or refresh a justified hold. Before then, `shift wake` lists `launch_stalls`: items eligible at the Captain's previous wake and still unlaunched with free capacity, aged from readiness or the end of a withdrawn reservation. |
+| `captain_idle_with_work` | Runnable unassigned work for 60 minutes with admission available, dispatch on and no deliberate hold; launch or refresh a justified hold. Before then, `shift wake` lists `launch_stalls`: items eligible for free capacity at both the Captain's previous and current wakes and still unlaunched, aged from readiness or the end of a withdrawn reservation. A pause, hold, dependency, full capacity or other exclusion at either wake restarts the two-wake count; the worktree root's `.phalanx-launch-observation.json` records each Captain's last observation. |
 | `queue_backlogged` | Unassigned work waiting 30 minutes on Building/Total, PR-fix preference or pause; informational, including with a hold. |
 | `pickup_blocked` | Unassigned work waiting 30 minutes on scope/authority or checkout/trust; notify with the shared pickup reason/recovery, not a Captain-failure signal. |
 | `launch_unconfirmed` | Unconfirmed for ten minutes; recover the same reservation by full nonce as above. |
