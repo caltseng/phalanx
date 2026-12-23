@@ -54,6 +54,37 @@ browser revisions need approved provisioning, not a manually edited stamp.
 A failed refresh leaves one non-gating Captain flag, retries on later wakes, and clears
 the flag on recovery. Writers use repository CI when no prepared stamp matches.
 
+### Nested npm projects
+
+In the private checks environment, create `nested-npm-projects.txt` with one
+repository-relative directory per line. Use lowercase letters, digits, hyphens and
+underscores and `/` between path components. Blank lines are ignored. For ChurchTree:
+
+```text
+trainyobrain/make-10
+```
+
+Keep the existing `checks_environment` mapping and have its shim delegate to the
+updated tracked wrapper. If the repository needs a different Node.js installation
+from the Captain's default `PATH`, put the absolute directory containing Node and
+npm in `node-runtime.txt` in the same private environment. For ChurchTree, use the
+provisioned Node 24 directory. Both refresh and the Windows shim use that
+installation without changing the machine's `PATH`.
+
+The base must track regular `package.json` and
+`package-lock.json` files at the root and in every configured directory. The Captain
+installs each project separately from the same verified commit, with
+`npm ci --ignore-scripts` and the same integrity and completeness checks as the root.
+It publishes them together; a failed nested install leaves the previous tree intact.
+
+The wrapper requires matching root and nested lock hashes from one managed tree,
+then temporarily copies all of its dependency trees into their respective worktree
+directories. Run `npm run ci` through the usual shim from the worktree root. For
+ChurchTree this covers the `--with-trainyobrain` build and `test:make-10`; no writer
+install or second shim is needed. The pinned Windows x64 recipe supports ChurchTree's
+`esbuild@0.28.2` and its matching `@esbuild/win32-x64` tarball. The existing managed
+Playwright browser requirements still apply to the root and any nested project.
+
 ### Heartbeat on Windows x64
 
 1. Once the Captain runtime includes these recipes, keep the Heartbeat `checks_environment`
@@ -87,7 +118,8 @@ the flag on recovery. Writers use repository CI when no prepared stamp matches.
 
 ### A reviewed branch lockfile
 
-The Captain or operator reviews a pushed branch's root `package.json` and `package-lock.json`,
+The Captain or operator reviews a pushed branch's root and configured nested
+`package.json` and `package-lock.json`,
 including exact package versions, sources and integrity. To authorize provisioning, write
 `reviewed-candidate.json` in the *private checks environment*, not in the repository:
 
@@ -96,10 +128,11 @@ including exact package versions, sources and integrity. To authorize provisioni
 ```
 
 Maintenance fetches the named branch from the registered origin and requires that exact head.
-It builds from the two tracked Git blobs in scratch, never from a writer checkout. The result
+It builds from the tracked Git blobs in scratch, never from a writer checkout. The result
 uses the separate `<environment>.phalanx-npm-candidate` sibling and the wrapper selects it
-only when both the branch and exact head still match the approval and the worktree lock
-matches the published hash. The current base tree remains available.
+only when its branch and exact head still match the approval and the worktree locks
+match the published hashes. With nested projects configured, the worktree must also
+be on the approved branch at that exact commit. The current base tree remains available.
 There is one candidate slot per environment; changing or removing the approval makes the old
 slot unavailable to the wrapper. Review and approve a new exact head when its dependencies
 change. Running local checks does not grant PR approval or waive CI.

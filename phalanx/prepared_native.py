@@ -32,9 +32,16 @@ SQLITE_PREBUILDS = {
     ),
 }
 SQLITE_MEMBER = "build/Release/better_sqlite3.node"
-ESBUILD_VERSION = "0.25.12"
-ESBUILD_INTEGRITY = "sha512-bbPBYYrtZbkt6Os6FiTLCTFxvq4tt3JKall1vRwshA3fdVztsLAatFaZobhkBC8/BrPetoa0oksYoKXoG4ryJg=="
-ESBUILD_WIN_INTEGRITY = "sha512-alJC0uCZpTFrSL0CCDjcgleBXPnCrEAhTBILpeAp7M/OFgoqtAetfBzX0xM00MUsVVPpVjlPuMbREqnZCXaTnA=="
+ESBUILD_PINS = {
+    "0.25.12": (
+        "sha512-bbPBYYrtZbkt6Os6FiTLCTFxvq4tt3JKall1vRwshA3fdVztsLAatFaZobhkBC8/BrPetoa0oksYoKXoG4ryJg==",
+        "sha512-alJC0uCZpTFrSL0CCDjcgleBXPnCrEAhTBILpeAp7M/OFgoqtAetfBzX0xM00MUsVVPpVjlPuMbREqnZCXaTnA==",
+    ),
+    "0.28.2": (
+        "sha512-HKVLS8dvII+xoKW9kmqxbRKrnWEXfJJr/FZhhJmiqIB0e053QNYFqOBouTMO/k5sID4MvCiUCvv8b9M4h32wIA==",
+        "sha512-5ebpxr3nWMzrL/rnUI755Jkuee0bHL/Gq0WTF9lvcpv73wAp5eu8MfBUgWK9bhWvZjj7yX8etf/8tI8Ney695g==",
+    ),
+}
 
 
 def _registry_entry(entry, name, version, integrity=None):
@@ -53,14 +60,15 @@ def recipes(packages, runtime):
         if not entry.get("hasInstallScript"):
             continue
         if platform == "win32" and arch == "x64":
-            if (location == "node_modules/esbuild"
-                    and _registry_entry(entry, "esbuild", ESBUILD_VERSION, ESBUILD_INTEGRITY)
-                    and _registry_entry(packages.get("node_modules/@esbuild/win32-x64", {}),
-                                        "@esbuild/win32-x64", ESBUILD_VERSION, ESBUILD_WIN_INTEGRITY)):
-                plan["esbuild"] = None
-                continue
+            version = entry.get("version")
+            if location == "node_modules/esbuild" and isinstance(version, str) and version in ESBUILD_PINS:
+                integrity, binary = ESBUILD_PINS[version]
+                if (_registry_entry(entry, "esbuild", version, integrity)
+                        and _registry_entry(packages.get("node_modules/@esbuild/win32-x64", {}),
+                                            "@esbuild/win32-x64", version, binary)):
+                    plan["esbuild"] = None
+                    continue
             if abi == "115" and location == "node_modules/better-sqlite3":
-                version = entry.get("version")
                 prebuild = SQLITE_PREBUILDS.get(version) if isinstance(version, str) else None
                 if prebuild is not None and _registry_entry(entry, "better-sqlite3", version, prebuild.integrity):
                     plan["sqlite"] = version
