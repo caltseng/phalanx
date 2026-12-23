@@ -143,6 +143,17 @@ session launching. Writer concurrency is a persisted dispatch setting, not a cha
 reconciler key; see [settings and dispatch gates](../SPEC.md#settings-and-dispatch-gates).
 The reconciler runs local checks serially and never configures publication or merging.
 
+At the start of each pass, a running reconciler reloads the complete `repositories` map
+from its config file. Add a verified checkout and `base_branch` there to begin observing a
+newly onboarded repository; no service restart is needed, and the mapping takes effect on
+the next pass. If a running execution has no mapping, the reconciler reports one bounded,
+deduplicated error naming the repository and config path while continuing to observe mapped
+repositories. Config reads are size-limited and validated before replacement. A missing,
+partially written, ambiguous or invalid file leaves the last valid configuration in use and
+reports a repairable error; fix the file and the next pass retries it. Changes outside
+`repositories` (including API URL, reconciler identity, validation-policy path and notifier)
+are not applied live; arrange a safe operator-controlled reconciler restart for those.
+
 Writer credentials live only in the item's Git directory. Captains wake through their runtime
 scheduler, not a CLI process.
 

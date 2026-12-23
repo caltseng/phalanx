@@ -8,6 +8,11 @@ The reconciler observes mapped open items, owner merges of ready PRs and recent
 deployments, and reconciles [source issues](work-items.md#source-issue-closure).
 It posts timestamped observations through the API, not directly to storage.
 Provider failures back off without blocking unrelated work.
+It reloads a complete, validated repository map at the start of each pass. A missing
+repository mapping is reported once per active missing-map set with the config path and
+repair action; mapped repositories keep reconciling. Invalid config leaves the last valid
+map in service. Changes to other reconciler settings require a safe operator-controlled
+restart.
 
 The server derives flags from the latest observation of each open execution: `head_drift`, `pr_closed`, `merge_conflict`, `wrong_base` (the PR's base isn't the item's target branch), `checks_failed`, `review_feedback`, `unpublished_branch_merged` (item branch reachable from its base with no PR) and `pre_pr_checks_failed`. An observation older than 15 minutes keeps its flags, marked with when it was seen, and adds `observation_stale`. While the observed head differs from the execution's recorded candidate, only `head_drift` reports it: `merge_conflict`, `checks_failed` and `pre_pr_checks_failed` describe that superseded head, so they wait for an observation of the candidate. Each reconciler with no heartbeat for 15 minutes raises its own `reconciler_stale`. An incomplete GitHub read posts nothing, so earlier flags stand, and backs that repository off until a later pass.
 

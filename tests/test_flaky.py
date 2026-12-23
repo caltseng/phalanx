@@ -23,7 +23,7 @@ from fixtures import git
 from reconciler_fixtures import FakeGitHub, pull_request
 
 HEAD, TIP = "a" * 40, "d" * 40
-NOW = datetime(2026, 12, 16, 12, tzinfo=UTC)
+NOW = datetime.now(UTC)
 PR = "https://github.com/example/repo/pull/7"
 
 
@@ -206,7 +206,9 @@ class ReconcilerFlakyTest(unittest.TestCase):
             collected = CheckCollection(GateResult(GateState.FAILED, ("ci failed",)), head_runs=(run(1, "failure"),))
             with patch.object(Reconciler, "policy", return_value=policy), \
                     patch("phalanx.reconciler.collect_github_checks", return_value=collected):
-                self.assertEqual(reconciler.run_pass()["errors"], [])
+                errors = reconciler.run_pass()["errors"]
+                self.assertEqual(len(errors), 1)
+                self.assertIn("repositories without reconciler mappings: other (1 active)", errors[0])
                 self.assertEqual(reconciler.run_pass()["errors"], [])
             check, writer = flag_kind("repo", "check:ci"), flag_kind("repo", "globe::rtl")
             self.assertEqual(sorted(api.writes), sorted([("put", check), ("put", writer)]))

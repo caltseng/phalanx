@@ -124,6 +124,13 @@ needs a TLS proxy.
 Never put credentials in JSON configs. Git/GitHub credentials and noninteractive credential
 helpers belong to the service account, not shell injection.
 
+The running reconciler reloads valid repository mappings at the start of each pass, so a
+newly onboarded repository can be added without restarting or altering the live service.
+Invalid or partially written config is rejected while the last valid mapping remains active;
+the reconciler reports the config path and retries on a later pass. API URL, reconciler
+identity, validation-policy path and notifier changes require a safe operator-controlled
+restart. Do not restart the reconciler as part of routine repository onboarding.
+
 ```text
 # Only for a NEW installation, with private.env's absolute PHALANX_DB in the environment:
 D:\packages\reviewed\phalanx-server.exe initialize
