@@ -30,7 +30,7 @@ HTTPS proxy. `--version` prints credential-free build identity without starting
 the server.
 
 For supervised operation, `python -m phalanx deploy run ... server` selects Go
-and requires an absolute `server.go_binary`. Explicit saved or
+and requires an absolute `server.go_binary` or `--go-binary`. Explicit saved or
 CLI Python selections fail with migration guidance; there is no fallback.
 
 | Environment | Requirement |

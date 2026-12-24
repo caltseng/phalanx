@@ -229,9 +229,8 @@ class DeploymentTest(unittest.TestCase):
             self.assertIn("Phalanx server failed", result.stderr)
             return result.returncode
 
-        config["server"]["go_binary"] = str(self.binary)
         with patch.object(deployment.subprocess, "call", side_effect=launch):
-            self.assertNotEqual(deployment.run_service(home / "deployment.json", config, env, "server"), 0)
+            self.assertNotEqual(deployment.run_service(home / "deployment.json", config, env, "server", go_binary=self.binary), 0)
         self.assertFalse(database.exists())
 
     def test_go_child_owns_the_existing_lock(self):
@@ -243,22 +242,22 @@ class DeploymentTest(unittest.TestCase):
         binary = self.root / "versioned-package" / "phalanx-server.exe"
         binary.parent.mkdir()
         binary.write_bytes(b"synthetic executable")
-        config["server"]["go_binary"] = str(binary)
         with patch("phalanx.file_lock.lock") as lock, \
                 patch.object(deployment.subprocess, "call", return_value=7) as call:
             self.assertEqual(deployment.run_service(
-                home / "deployment.json", config, env, "server"), 7)
+                home / "deployment.json", config, env, "server", go_binary=binary), 7)
             call.assert_called_once_with([
                 str(binary), "--host", "127.0.0.1", "--port", "8000",
                 "--assets", str(binary.parent / "assets")], env=env)
             lock.assert_not_called()
             self.assertEqual(database.read_bytes(), b"existing database")
-        for server in ({"host": "127.0.0.1", "port": 8000},
-                       {"host": "127.0.0.1", "port": 8000, "go_binary": "relative.exe"}):
-            with self.subTest(server=server), patch.object(deployment.subprocess, "call") as call:
+        for options in ({}, {"go_binary": Path("relative.exe")}):
+            with self.subTest(options=options), patch.object(deployment.subprocess, "call") as call:
                 with self.assertRaises(ValueError):
-                    deployment.run_service(home / "deployment.json", {**config, "server": server}, env, "server")
+                    deployment.run_service(home / "deployment.json", config, env, "server", **options)
                 call.assert_not_called()
+        with self.assertRaisesRegex(ValueError, "only to the server"):
+            deployment.run_service(home / "deployment.json", config, env, "reconciler", go_binary=binary)
 
 
     def postgres_install(self):
@@ -278,7 +277,6 @@ class DeploymentTest(unittest.TestCase):
         home, binary = self.postgres_install()
         path = home / "deployment.json"
         config, env = deployment.configuration(path)
-        config["server"]["go_binary"] = str(binary)
         self.assertNotIn("PHALANX_DB", env)
         lock = path.resolve().with_name("deployment.json.service.lock")
 
@@ -290,7 +288,7 @@ class DeploymentTest(unittest.TestCase):
             return 7
 
         with patch.object(deployment.subprocess, "call", side_effect=launch) as call:
-            self.assertEqual(deployment.run_service(path, config, env, "server"), 7)
+            self.assertEqual(deployment.run_service(path, config, env, "server", go_binary=binary), 7)
             self.assertEqual(call.call_args.args[0], [
                 str(binary), "--host", "127.0.0.1", "--port", "8000",
                 "--assets", str(binary.parent / "assets")])
@@ -298,7 +296,7 @@ class DeploymentTest(unittest.TestCase):
         with try_file_lock(lock) as held, patch.object(deployment.subprocess, "call") as call:
             self.assertTrue(held)
             with self.assertRaisesRegex(ValueError, "already serves"):
-                deployment.run_service(path, config, env, "server")
+                deployment.run_service(path, config, env, "server", go_binary=binary)
             call.assert_not_called()
         with patch.object(deployment.subprocess, "call", return_value=0) as call:
             deployment.run_service(path, config, env, "reconciler")

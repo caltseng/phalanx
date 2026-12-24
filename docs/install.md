@@ -94,7 +94,8 @@ The server requires an existing supported database and never creates, migrates o
 convert a supported older canonical store offline with `phalanx-server upgrade` (see
 [SQLite offline administration](development.md#sqlite-offline-administration)).
 For managed setup use [deployment templates and foreground entrypoints](deployment.md#new-installation)
-with an absolute `server.go_binary`; missing packages fail visibly.
+with an absolute `server.go_binary`. An explicit `--go-binary` overrides that saved
+path without rewriting configuration; missing packages fail visibly.
 Use one authoritative server per database and local storage.
 Arrange HTTPS before exposing the API beyond loopback. See [Configuration](configuration.md)
 for settings, including local-only `PHALANX_LOCAL_BOARD`. Direct writers have no timed lease expiry.

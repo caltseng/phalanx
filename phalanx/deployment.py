@@ -173,7 +173,9 @@ def client_environment(env):
             if key == "PHALANX_STORAGE" or key not in SERVER_ONLY_SETTINGS}
 
 
-def run_service(config_path, config, env, service, *, once=False):
+def run_service(config_path, config, env, service, *, once=False, go_binary=None):
+    if go_binary is not None and service != "server":
+        raise ValueError("--go-binary applies only to the server")
     if service == "reconciler":
         command = [sys.executable, "-P", "-m", "phalanx", "reconcile",
                    "--config", config["reconciler_config"], "--state", config["reconciler_state"]]
@@ -187,7 +189,9 @@ def run_service(config_path, config, env, service, *, once=False):
         if database.is_absolute() and not database.is_file():
             raise ValueError("Recorded database is missing; refuse to create a replacement. "
                              "For a new install only, run phalanx-server initialize")
-    binary = packaged_binary(config["server"].get("go_binary"), "server.go_binary")
+    binary = packaged_binary(
+        go_binary if go_binary is not None else config["server"].get("go_binary"),
+        "--go-binary or server.go_binary")
     command = [str(binary), "--host", config["server"]["host"],
                "--port", str(config["server"]["port"]),
                "--assets", str(binary.parent / "assets")]
@@ -216,6 +220,7 @@ def configure_deploy_parser(parser):
         if name == "run":
             action.add_argument("service", choices=("server", "reconciler"))
             action.add_argument("--once", action="store_true")
+            action.add_argument("--go-binary", type=Path, help="absolute versioned Go package binary")
         elif name == "cli":
             action.add_argument("arguments", nargs=argparse.REMAINDER)
 
@@ -251,4 +256,4 @@ def run_deploy(args):
                                env=client_environment(env))
     if args.once and args.service != "reconciler":
         raise ValueError("--once applies only to the reconciler")
-    return run_service(path, config, env, args.service, once=args.once)
+    return run_service(path, config, env, args.service, once=args.once, go_binary=args.go_binary)
