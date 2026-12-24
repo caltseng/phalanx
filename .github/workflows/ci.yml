@@ -266,6 +266,15 @@ jobs:
           shellcheck --version
           go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -color
 
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Check Python unused names
+        run: |
+          python -m pip install ruff==0.15.0
+          ruff check
+
   tests:
     name: Tests
     if: always()

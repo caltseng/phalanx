@@ -45,6 +45,7 @@
   duplicate coverage from a required check on the same head or rerun a passing check on that head
   without recording a concrete reason. Never skip repository-required gates, including the local
   checks below. See the [writer work loop](phalanx/prompts/worker.md#work-loop).
+- CI runs `ruff check` for unused Python imports, local assignments and loop variables only.
 - Before you open or update a Phalanx PR, run only the tests that cover the change, one module at a time with `python -m unittest discover -s tests -p test_x.py`. The full suite runs in GitHub CI and gates the merge. Run:
   - every changed test module;
   - every test module that imports a changed `phalanx/` module;
