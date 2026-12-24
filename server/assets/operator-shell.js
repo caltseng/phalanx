@@ -744,6 +744,10 @@
     show(source);
   }
 
+  function signInErrorDetail(message) {
+    return /[.!?]$/.test(message) ? message : message + ".";
+  }
+
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (connect.disabled) return;
@@ -765,7 +769,8 @@
       connected(identity.source, identity);
       if (!saved) status.textContent = "Connected, but this browser could not remember the token.";
     } catch (error) {
-      status.textContent = "Could not verify access (" + error.message + "). Check the token and server, then try again.";
+      status.textContent = "Could not verify access: " + signInErrorDetail(error.message) +
+        " Check the token and server, then try again.";
     } finally {
       connect.disabled = false;
       input.disabled = false;
@@ -842,8 +847,8 @@
           // Not a rejection: keep the token so a later refresh can retry.
           form.hidden = false;
           remember.checked = true;
-          status.textContent = "Could not verify the remembered access token (" + error.message +
-            "). Refresh to retry, or sign in again.";
+          status.textContent = "Could not verify the remembered access token: " + signInErrorDetail(error.message) +
+            " Refresh to retry, or sign in again.";
           input.focus();
           return;
         }
