@@ -45,16 +45,6 @@ def _hold_command(api, args):
                key=f"{args.execution}-hold-{args.version}")
 
 
-def _maintenance_options(parser, *, apply_help=None):
-    mode = parser.add_mutually_exclusive_group()
-    if apply_help is None:
-        mode.add_argument("--dry-run", action="store_true",
-                          help="accepted for compatibility; scheduled maintenance only previews")
-        return
-    mode.add_argument("--dry-run", action="store_true", help="preview only (default)")
-    mode.add_argument("--apply", action="store_true", help=apply_help)
-
-
 def configure_shift_parser(shift):
     # --config is accepted before or after the action. The action's copy only overrides when given.
     shared = ArgumentParser(add_help=False)
@@ -81,7 +71,6 @@ def configure_shift_parser(shift):
     begin.add_argument("--parent", help="the Captain that launched this one")
     beat = actions.add_parser("heartbeat", parents=[shared], help="re-read the charter and heartbeat")
     beat.add_argument("--captain", required=True)
-    beat.add_argument("--wake", action="store_true", help="count this heartbeat as a wake")
     beat.add_argument("--compaction-count", type=int,
                       help="native session's cumulative successful compactions; omit if unavailable")
     beat.add_argument("--state", choices=["active", "ending", "ended"])
@@ -96,7 +85,6 @@ def configure_shift_parser(shift):
                       help="another ID the runtime's own session lookup resolved to the same session; "
                            "never a title or quoted ID; requires --session")
     beat.add_argument("--no-sessions", action="store_true", help="report that no such session is visible")
-    beat.add_argument("--handoff-note")
     beat.add_argument("--repository-blocked", nargs=2, action="append", metavar=("REPOSITORY", "REASON"),
                       help="record a native trust/readiness blocker until explicitly cleared")
     beat.add_argument("--repository-ready", action="append", metavar="REPOSITORY",
@@ -162,8 +150,9 @@ def configure_shift_parser(shift):
                        help="report direct worktree storage and lifecycle evidence without removing anything")
     reclaim_worktrees = actions.add_parser("worktree-reclaim", parents=[shared],
                                            help="preview finished direct worktrees, or remove exact named targets")
-    _maintenance_options(reclaim_worktrees,
-                         apply_help="remove only the --target pairs named here, behind the removal fence")
+    reclaim_worktrees.add_argument("--apply", action="store_true",
+                                   help="remove only the --target pairs named here, behind the removal fence "
+                                        "(default: preview only)")
     reclaim_worktrees.add_argument("--limit", type=int, default=DEFAULT_RECLAIM_LIMIT,
                                    choices=range(1, MAX_RECLAIM_LIMIT + 1), metavar="N",
                                    help=f"maximum preview candidates (default {DEFAULT_RECLAIM_LIMIT}, max {MAX_RECLAIM_LIMIT})")
@@ -172,9 +161,8 @@ def configure_shift_parser(shift):
                                         f"repeat up to {MAX_EXACT_TARGETS} times)")
     reclaim_worktrees.add_argument("--authorization",
                                    help="operator authorization for these exact targets, recorded in the receipt")
-    daily = actions.add_parser("maintenance", parents=[shared],
-                               help="run one due local worktree and resource preview batch; never removes")
-    _maintenance_options(daily)
+    actions.add_parser("maintenance", parents=[shared],
+                       help="run one due local worktree and resource preview batch; never removes")
     reconcile = actions.add_parser("maintenance-reconcile", parents=[shared],
                                    help="record operator verification of an interrupted apply; never remove paths")
     reconcile.add_argument("--started-at", required=True, help="exact timestamp of the interrupted batch")
@@ -207,7 +195,6 @@ def configure_shift_parser(shift):
                                help="open or recover a launch's Codex thread at its worktree and confirm the writer")
     codex.add_argument("--captain", required=True)
     codex.add_argument("--launch", type=Path, required=True, help="the saved `shift launch` result JSON")
-    codex.add_argument("--timeout", type=float, default=120, help="seconds to wait for the app-server")
     captain_thread = actions.add_parser("codex-captain", parents=[shared],
                                         help="open or recover a Codex Captain thread")
     captain_thread.add_argument("--cwd", type=Path, required=True, help="absolute Captain workspace path")
@@ -283,8 +270,8 @@ def _heartbeat_command(api, config, charter, args):
         if session_id not in by_id or alias == session_id:
             raise ShiftError("--session-alias requires a matching --session and a different alias")
         by_id[session_id].setdefault("aliases", []).append(alias)
-    return shift.heartbeat(api, charter, args.captain, wake=args.wake, state=args.state,
-                     focus=args.focus, sessions=sessions, handoff_note=args.handoff_note,
+    return shift.heartbeat(api, charter, args.captain, state=args.state,
+                     focus=args.focus, sessions=sessions,
                      compaction_count=args.compaction_count, config=config,
                      repository_blocks=args.repository_blocked or (),
                      repository_ready=args.repository_ready or ())
@@ -353,7 +340,7 @@ def _codex_thread_command(api, config, args):
     launch = json.loads(args.launch.read_text(encoding="utf-8-sig"))
     if not isinstance(launch, dict) or not isinstance(launch.get("writer"), dict):
         raise ShiftError("The launch file must hold one `shift launch` result")
-    thread = codex_threads.open_worker_thread(launch, command=command, timeout=args.timeout)
+    thread = codex_threads.open_worker_thread(launch, command=command)
     route = (f"/v1/items/{_q(launch['item_id'])}/executions/{_q(launch['execution_id'])}/writer")
     confirmed = api(route, method="PATCH", body={
         "captain_id": args.captain, "writer_id": launch["writer"]["id"], "session_id": thread["session_id"]})
@@ -517,7 +504,7 @@ def run_shift(args):
                 if args.apply else reclaim(api, config, charter, repository_remotes(api), limit=args.limit),
             "maintenance": lambda: maintenance(config, lambda cursor, checkpoint: scheduled_preview(
                 api, config, charter, repository_remotes(api), limit=DAILY_LIMIT,
-                cursor=cursor, checkpoint=checkpoint), dry_run=args.dry_run),
+                cursor=cursor, checkpoint=checkpoint)),
             "maintenance-reconcile": lambda: reconcile_maintenance(config, args.started_at, args.evidence),
             "launch": lambda: shift.launch_fill(api, config, charter, args.captain,
                 independent_final_head_review=args.independent_final_head_review, charter_revision=args.charter_revision)

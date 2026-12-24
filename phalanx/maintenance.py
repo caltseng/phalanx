@@ -156,8 +156,8 @@ def _lock_path(config):
     return _receipt_path(config).with_suffix(".lock")
 
 
-def maintenance(config, preview, *, dry_run=False):
-    """Run one due preview-only batch; ``dry_run`` is accepted for compatibility and changes nothing."""
+def maintenance(config, preview):
+    """Run one due preview-only batch."""
     path = _receipt_path(config)
     with try_file_lock(_lock_path(config)) as acquired:
         if not acquired:

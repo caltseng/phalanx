@@ -42,8 +42,6 @@ LAUNCH_LOCK_SECONDS = 120
 # Per-Captain capacity-eligible executions at its last wake, in the worktree root; stale entries expire.
 LAUNCH_OBSERVATION = ".phalanx-launch-observation.json"
 LAUNCH_OBSERVATION_SECONDS = 7 * 24 * 60 * 60
-# The canonical project link in the worker PR-description footer; `pr_footer_url` overrides it.
-DEFAULT_PR_FOOTER_URL = "https://github.com/caltseng/phalanx"
 READ_ONLY_WORKSPACE = ("This Captain has a read-only workspace. Dispatch requires a separately authorized "
                        "writable Captain using its own registration and native session tools.")
 
@@ -403,8 +401,7 @@ def _prepare_npm(worktree: Path, mapping: dict) -> None:
         raise ShiftError(f"{context}: {exc}") from exc
 
 
-def kickoff(item, worktree, nonce, work_command, base, checks_environment=None, *, writer_authority=None,
-            pr_footer_url=DEFAULT_PR_FOOTER_URL):
+def kickoff(item, worktree, nonce, work_command, base, checks_environment=None, *, writer_authority=None):
     criteria = item.get("acceptance_criteria") or []
     mode = item["execution"]["state"]["publication_mode"]
     if mode == "draft":
@@ -434,7 +431,6 @@ def kickoff(item, worktree, nonce, work_command, base, checks_environment=None, 
         item_id=item["id"], execution_id=item["execution"]["id"], repository=item["repository_id"],
         target=item["execution"]["state"]["target"], goal=item["goal"], worktree=worktree, nonce=nonce, work=work_command,
         base=base, branch=item_branch(item["id"]), publication=publication, publication_mode=mode,
-        pr_footer_url=pr_footer_url,
         report_probe=report_probe,
         source_issue=source_issue,
         checks_environment=(f"`{checks_environment}`" if checks_environment is not None
@@ -569,8 +565,7 @@ def launch(api, config, charter, captain_id, item_id, *, replaces=None,
         if _read_credential(pending).get("nonce") == nonce:
             os.replace(pending, path)
         text = kickoff(item, workspace.path, nonce, work_command, base, mapping.get("checks_environment"),
-                       writer_authority=writer_authority,
-                       pr_footer_url=config.get("pr_footer_url", DEFAULT_PR_FOOTER_URL))
+                       writer_authority=writer_authority)
         data = text.encode("utf-8")
         staged = path.with_name(KICKOFF)
         temporary = staged.with_name(KICKOFF + ".tmp")

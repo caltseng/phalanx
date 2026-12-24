@@ -7,7 +7,6 @@ delegations in the charter scope what a runtime-verified relay may admit on the 
 import hashlib
 import json
 from pathlib import Path
-import re
 import tomllib
 
 from .api_client import quote_segment as _q
@@ -53,10 +52,6 @@ def load_config(path, *, home=None):
             environment = mapping["checks_environment"]
             if not isinstance(environment, str) or not environment.strip():
                 raise ShiftError(f"Repository {repository} checks_environment must be non-empty text")
-    if "pr_footer_url" in config and not (
-            isinstance(config["pr_footer_url"], str)
-            and re.fullmatch(r"https?://[^\s()<>\[\]`]+", config["pr_footer_url"])):
-        raise ShiftError("Shift config pr_footer_url must be an http(s) URL without spaces or Markdown delimiters")
     for key in ("codex_app_server", "claude_code", "claude_code_terminal"):
         if key in config and not (
                 isinstance(config[key], list) and config[key]

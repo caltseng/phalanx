@@ -19,7 +19,7 @@ receipt checkpoints the next page before inspecting the current one, so a stalle
 interrupted page does not block the rest of the sweep; deferred registrations can be
 revisited on the next sweep. This is a sample, not the full inventory or an accounting of
 unmapped paths. It never removes anything, and its
-`apply_blocker` says so; `--dry-run` is accepted and changes nothing. A preview, its `selected`
+`apply_blocker` says so. A preview, its `selected`
 list or its receipt never authorizes removal. Removal is a separate, operator-initiated
 [exact-target operation](#remove-exact-targets). It also samples
 current process CPU, working set, and available memory when supported. Both Windows and POSIX
@@ -78,7 +78,7 @@ own deadlines.
 
 ## Reclaim finished worktrees
 
-Preview at any time with `phx shift worktree-reclaim --dry-run --limit 20`. The manual limit
+Preview at any time with `phx shift worktree-reclaim --limit 20`. The manual limit
 defaults to 20 and cannot exceed 50. Previews never remove anything and never authorize removal.
 
 ### Remove exact targets

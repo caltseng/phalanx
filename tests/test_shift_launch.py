@@ -504,9 +504,6 @@ class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
                               " ".join(prompt.split()))
                 self.assertIn("No `npm ci`/`npm install` in prepared-env worktrees, even via the shim.",
                               " ".join(prompt.split()))
-        self.config["pr_footer_url"] = "https://example.com/fork"
-        prompt = shift.launch(self.api, self.config, self.charter, captain, item["id"])["kickoff"]
-        self.assertIn("`Spearheaded by [Phalanx](https://example.com/fork)`", prompt)
 
     def test_refused_launch_leaves_the_live_credential_untouched(self):
         first = shift.start(self.api, self.charter, "chat-1", config=self.config)["captain"]["id"]
