@@ -401,7 +401,7 @@ func (a *App) OperatorOverview(ctx context.Context, condition ConditionalRead) (
 func (a *App) OperatorGroup(ctx context.Context, label string, request contract.OperatorQuery, condition ConditionalRead) (OperatorResponse, error) {
 	var response OperatorResponse
 	scope := "group:" + label
-	key, err := contract.DecodeCursor(request.Cursor, scope, []string{"stamp", "id"})
+	key, err := contract.DecodeCursor(request.Cursor, scope, []string{"stamp", "item_id"})
 	if err != nil {
 		return response, &BadRequest{"Invalid cursor"}
 	}

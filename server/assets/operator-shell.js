@@ -2,6 +2,7 @@
   "use strict";
 
   const ID = /^[0-9a-f]{32}$/;
+  const ITEM_ID = /^(?=.{32,74}$)[0-9a-f]{32}(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?$/;
   const CURSOR = /^[A-Za-z0-9_-]{1,512}$/;
   const EXECUTIONS = "/v1/operator/executions";
   const { h, safeUrl, readSignal, quotaRows } = window.PhalanxOperatorHelpers;
@@ -15,7 +16,9 @@
   // The Google callback outcome is not a board filter; googleSignIn() reports refusals itself.
   filters.delete("signin");
   const FILTERS = ["repository", "label", "status", "stage", "outcome", "q", "closed_after"];
-  const route = /^\/operator\/(items|executions)\/([0-9a-f]{32})$/.exec(location.pathname);
+  const candidateRoute = /^\/operator\/(items|executions)\/([^/]+)$/.exec(location.pathname);
+  const route = candidateRoute && (candidateRoute[1] === "items" ? ITEM_ID : ID).test(candidateRoute[2])
+    ? candidateRoute : null;
   const page = route ? "detail" : location.pathname === "/operator/queue" ? "queue"
     : location.pathname === "/operator/history" ? "history" : "home";
 
@@ -53,14 +56,14 @@
       return Number.isSafeInteger(value) && value > 0 ? value : null;
     }
 
-    function identifier(value) {
-      if (typeof value !== "string" || !ID.test(value)) throw new Error("Invalid execution reference.");
+    function identifier(value, pattern = ID) {
+      if (typeof value !== "string" || !pattern.test(value)) throw new Error("Invalid work reference.");
       return value;
     }
 
     function item(row) {
       const id = identifier(row.id);
-      const itemId = identifier(row.item_id);
+      const itemId = identifier(row.item_id, ITEM_ID);
       let output;
       if (row.output?.kind === "report") {
         output = { kind: "report", itemId, id };
@@ -96,7 +99,7 @@
         waitSince: row.wait_since,
         waitReason: row.wait_reason,
         waitDependencies: (Array.isArray(row.dependencies) ? row.dependencies : [])
-          .filter(dependency => typeof dependency?.item_id === "string" && ID.test(dependency.item_id))
+          .filter(dependency => typeof dependency?.item_id === "string" && ITEM_ID.test(dependency.item_id))
           .map(dependency => ({
             itemId: dependency.item_id, title: dependency.title, milestone: dependency.milestone,
             phrase: dependency.phrase, reason: dependency.reason
@@ -220,7 +223,7 @@
         }));
       },
       async currentItem(id, signal) {
-        return projected("/v1/operator/items/" + identifier(id), signal, result => item(result.item));
+        return projected("/v1/operator/items/" + identifier(id, ITEM_ID), signal, result => item(result.item));
       },
       async detail({ id, cursor, limit, signal }) {
         const params = query(limit, cursor);
@@ -237,8 +240,8 @@
             proposedDefault: page.question.proposed_default
           } : null,
           dependencies: pageRows(page.prerequisites ?? [], 100).map(dependency => ({
-            itemId: identifier(dependency.item_id),
-            title: dependency.title || identifier(dependency.item_id),
+            itemId: identifier(dependency.item_id, ITEM_ID),
+            title: dependency.title || dependency.item_id,
             milestone: dependency.milestone,
             status: "waiting",
             reason: dependency.reason
@@ -251,7 +254,7 @@
         }));
       },
       report({ itemId, id }, signal) {
-        const path = "/v1/items/" + identifier(itemId) + "/executions/" + identifier(id) + "/report";
+        const path = "/v1/items/" + identifier(itemId, ITEM_ID) + "/executions/" + identifier(id) + "/report";
         return read(path, signal, "text/plain");
       },
       async captains({ signal }) {

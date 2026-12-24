@@ -95,7 +95,7 @@ for transitions and final-output guards.
 ### PR publication and delivery
 
 Stages are `development -> self_review -> publication -> delivery`. The writer commits and
-reviews the exact candidate, pushes the prepared item branch (`phalanx/<sha256 of item ID>`)
+reviews the exact candidate, pushes the prepared item branch
 and opens/reuses one PR at the explicit target base. Publication supplies its primary URL;
 a PR merged by an earlier execution cannot be reused. Each created description ends with the
 [model line and footer](../SPEC.md#dispatch-flow).
@@ -115,6 +115,16 @@ An open ready PR under draft mode raises `draft_required`; changed heads queue s
 The reconciler reads git/GitHub and posts timestamped idempotent observations, without
 launching/stopping native sessions, making GitHub writes or opening queue storage.
 Incomplete reads post no false snapshot and back off independently by repository.
+
+With the server's `PHALANX_READABLE_ITEM_BRANCHES=1`, new PR items
+use `phalanx/<goal-slug>-<12-hex-digest>`. The server freezes
+the sanitized slug (at most 40 characters) in the item ID at intake, so goal edits
+and retries do not rename the branch. Existing IDs keep `phalanx/<full-sha256>`.
+Worktree locations still use the full item digest, independent of the branch name.
+Unset or `0` keeps the switch off, so the server and clients can be upgraded in either order.
+Enable it only after confirming all branch-name and item-ID consumers support both formats.
+Disabling it only affects new IDs; compatible consumers remain necessary for existing
+readable branches.
 
 Before publication, discovery and branch-only observations require the deterministic item
 branch. After publication, the registered repository and execution's primary URL identify

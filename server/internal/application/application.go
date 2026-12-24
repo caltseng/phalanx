@@ -34,10 +34,11 @@ type BadRequest struct{ Message string }
 func (e *BadRequest) Error() string { return e.Message }
 
 type App struct {
-	Store       storage.Store
-	Clock       func() time.Time
-	ID          func() (string, error)
-	afterIntent func() // test-only barrier after the intent commits, never wire/config input
+	Store                storage.Store
+	Clock                func() time.Time
+	ID                   func() (string, error)
+	ReadableItemBranches bool
+	afterIntent          func() // test-only barrier after the intent commits, never wire/config input
 
 	captainActivityMu sync.Mutex
 }
@@ -265,6 +266,9 @@ func (a *App) create(tx storage.Tx, request contract.Intake) (any, error) {
 	itemID, err := a.ID()
 	if err != nil {
 		return nil, err
+	}
+	if a.ReadableItemBranches && Target(request.Target) != ReportTarget {
+		itemID = branchItemID(itemID, request.Goal)
 	}
 	body := request.Material()
 	delete(body, "dependencies")

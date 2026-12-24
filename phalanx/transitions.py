@@ -2,6 +2,10 @@
 
 from dataclasses import dataclass
 import hashlib
+import re
+
+
+_BRANCH_ITEM = re.compile(r"[0-9a-f]{32}--([a-z0-9]+(?:-[a-z0-9]+)*)")
 
 
 @dataclass(frozen=True)
@@ -10,6 +14,14 @@ class Revision:
     base: str
 
 
+def item_digest(item_id: str) -> str:
+    return hashlib.sha256(item_id.encode()).hexdigest()
+
+
 def item_branch(item_id: str) -> str:
     """Deterministic PR head branch shared by direct clients and the server."""
-    return f"phalanx/{hashlib.sha256(item_id.encode()).hexdigest()}"
+    digest = item_digest(item_id)
+    match = _BRANCH_ITEM.fullmatch(item_id)
+    if match and len(match[1]) <= 40:
+        return f"phalanx/{match[1]}-{digest[:12]}"
+    return f"phalanx/{digest}"
