@@ -569,6 +569,12 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
             blocked = self.shift_cli(*arguments)
             self.assertNotEqual(blocked.returncode, 0)
             self.assertIn("authorized writable", blocked.stderr)
+        checked = self.shift_cli("archive-check", "--read-only", "--session", "child",
+                                 "--by", "read-only", "--item", item["id"])
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        result = json.loads(checked.stdout)
+        self.assertFalse(result["can_archive"])
+        self.assertIn("item worktree is absent", result["reason"])
         self.assertFalse(Path(self.config["worktrees"]).exists())
 
     def test_wake_respects_trust_block_recorded_during_scouting(self):

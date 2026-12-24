@@ -218,6 +218,8 @@ in `phx shift prompt cleanup`. Usage backfill does not delay archival or deliver
 Archive verified-obsolete Phalanx sessions without asking, and preserve live or unfinished
 work. Follow *Creator-owned cleanup* in `phx shift prompt cleanup`; it defines notification
 filtering, eligibility, preservation, archive checks, effect recording and refusals.
+For read-only worktree or Git metadata access, use `archive-check --read-only` as described there;
+native ownership still applies.
 
 ## Ending a shift
 

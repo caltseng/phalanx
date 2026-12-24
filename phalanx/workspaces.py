@@ -1,5 +1,6 @@
 """Local Git workspaces prepared by direct Captains; queue authority stays on the server."""
 
+from contextlib import nullcontext
 from dataclasses import dataclass
 from functools import partial
 import hashlib
@@ -24,6 +25,7 @@ class Workspace:
 
 
 git = partial(git_text, error=WorkspaceError)
+READ_ONLY_GIT_FLAGS = ("--no-lazy-fetch", "--no-replace-objects")
 
 # Used only when Git resolves no identity at any level, so writer commits don't fail.
 FALLBACK_IDENTITY = {"user.name": "Phalanx writer", "user.email": "phalanx-writer@localhost.invalid"}
@@ -50,9 +52,29 @@ def _rev_parse(path: Path, *args: str, count: int, git_flags: tuple[str, ...] = 
     return lines[:-1]
 
 
-def status(path: Path, *flags: str) -> str:
-    return git(path, "status", "--porcelain=v1", "-z", "--untracked-files=all",
+def status(path: Path, *flags: str, git_flags: tuple[str, ...] = ()) -> str:
+    return git(path, *git_flags, "status", "--porcelain=v1", "-z", "--untracked-files=all",
                "--ignore-submodules=none", *flags)
+
+
+def read_only_status(path: Path) -> str:
+    if git(path, "rev-parse", "--show-prefix").rstrip("\r\n"):
+        raise WorkspaceError(f"Read-only status requires the worktree root: {path}")
+    for args in (("ls-files", "--stage", "-z"), ("ls-tree", "-rz", "HEAD")):
+        entries = git(path, *READ_ONLY_GIT_FLAGS, *args)
+        if any(entry.startswith("160000 ") for entry in entries.split("\0")):
+            raise WorkspaceError(f"Read-only status cannot verify submodules: {path}")
+    filters = run_git(path, "config", "--null", "--name-only", "--get-regexp",
+                      r"^filter\..*\.(clean|process)$", check=False,
+                      allowed_returncodes=(0, 1), error=WorkspaceError)
+    drivers = {key.rsplit(".", 1)[0] for key in
+               filters.stdout.decode("utf-8", errors="surrogateescape").split("\0") if key}
+    if any("=" in driver for driver in drivers):
+        raise WorkspaceError(f"Read-only status cannot disable a Git filter whose name contains '=': {path}")
+    # Never run external converters or silently compare raw bytes in their place.
+    overrides = tuple(arg for driver in sorted(drivers) for arg in (
+        "-c", f"{driver}.clean=", "-c", f"{driver}.process=", "-c", f"{driver}.required=true"))
+    return status(path, "--ignore-submodules=all", git_flags=(*READ_ONLY_GIT_FLAGS, *overrides))
 
 
 def symbolic_head(path: Path, *flags: str, allow_detached: bool = False) -> str | None:
@@ -206,25 +228,29 @@ class WorkspaceManager:
             raise WorkspaceError(f"Workspace Git metadata points to a different checkout: {path}")
         return git_dir, head
 
-    def _snapshot(self, path: Path, branch: str, common: Path, *, detached: bool = False) -> Workspace:
-        _, head = self.worktree_identity(path, None if detached else branch, common)
+    def _snapshot(self, path: Path, branch: str, common: Path, *, detached: bool = False,
+                  read_only: bool = False) -> Workspace:
+        git_flags = READ_ONLY_GIT_FLAGS if read_only else ()
+        _, head = self.worktree_identity(path, None if detached else branch, common, git_flags=git_flags)
         # Ignored build output cannot change the candidate, so it is not dirty.
-        dirty = bool(status(path))
+        dirty = bool(read_only_status(path) if read_only else status(path))
         return Workspace(path, branch, head, dirty, detached)
 
-    def inspect(self, item_id: str) -> Workspace:
+    def inspect(self, item_id: str, *, read_only: bool = False) -> Workspace:
         """Verify an existing workspace without creating or repairing it."""
-        return self._inspect(item_id)
+        return self._inspect(item_id, read_only=read_only)
 
     def inspect_completed(self, item_id: str, *, branch: str, head: str,
-                          merge_commit: str | None = None) -> Workspace:
+                          merge_commit: str | None = None, read_only: bool = False) -> Workspace:
         """Inspect a delivered head, or the exact merge's tree when verified by the caller."""
         git(self.checkout, "check-ref-format", f"refs/heads/{branch}")
-        return self._inspect(item_id, completed=(branch, head, merge_commit))
+        return self._inspect(item_id, completed=(branch, head, merge_commit), read_only=read_only)
 
-    def _inspect(self, item_id: str, *, completed: tuple[str, str, str | None] | None = None) -> Workspace:
+    def _inspect(self, item_id: str, *, completed: tuple[str, str, str | None] | None = None,
+                 read_only: bool = False) -> Workspace:
         common = self.verify_checkout()
-        with _git_lock(common):
+        git_flags = ("--no-lazy-fetch",) if read_only else ()
+        with nullcontext() if read_only else _git_lock(common):
             path, branch, owner_ref = self.reserved_location(common, item_id)
             detached = False
             if completed is not None:
@@ -239,14 +265,14 @@ class WorkspaceManager:
             owners = git(self.checkout, "for-each-ref", "--format=%(refname)", owner_ref)
             if owner_ref not in owners.splitlines():
                 raise WorkspaceError("Cannot verify workspace ownership")
-            snapshot = self._snapshot(path, branch, common, detached=detached)
+            snapshot = self._snapshot(path, branch, common, detached=detached, read_only=read_only)
             if completed is not None and snapshot.head != completed[1]:
                 merge = completed[2]
                 if not merge or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", merge):
                     raise WorkspaceError("Workspace HEAD does not match the completed delivered head")
-                if git(path, "--no-replace-objects", "cat-file", "-t", merge).strip() != "commit":
+                if git(path, *git_flags, "--no-replace-objects", "cat-file", "-t", merge).strip() != "commit":
                     raise WorkspaceError("Completed merge object is not a commit")
-                trees = [git(path, "--no-replace-objects", "rev-parse", "--verify",
+                trees = [git(path, *git_flags, "--no-replace-objects", "rev-parse", "--verify",
                              f"{commit}^{{tree}}").strip() for commit in (snapshot.head, merge)]
                 if trees[0] != trees[1]:
                     raise WorkspaceError("Workspace HEAD does not match the completed delivered head "

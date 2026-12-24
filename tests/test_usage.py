@@ -326,7 +326,8 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
                     runner, config, {"repositories": {"repo": None}}, session, "native-captain", item_id=self.item)
                 self.assertTrue(archive_check["can_archive"])
                 preservation.assert_called_once_with(
-                    Path(directory), "main", completed=None, workspace=manager.return_value.inspect.return_value)
+                    Path(directory), "main", completed=None, workspace=manager.return_value.inspect.return_value,
+                    read_only=False)
             shift_archive.archive_result(runner, session, "archived", "Already archived natively", "native-captain")
             view = runner(captain_route)
             self.assertEqual(view["ended_writers"], [])
