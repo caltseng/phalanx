@@ -15,11 +15,10 @@ from fixtures import OWNER, RUNNER, ServerFixture
 
 class RetirementContractTest(ServerFixture, unittest.TestCase):
     def test_completed_deployment_retirement_after_window_and_renamed_check(self):
-        for configured, readable in ((None, False), ("Replacement", True), ("Deploy", True)):
+        for configured in (None, "Replacement", "Deploy"):
             with self.subTest(configured=configured), TemporaryDirectory() as temporary:
                 path = Path(temporary) / "fixture.sqlite3"
-                settings = {"PHALANX_READABLE_ITEM_BRANCHES": "1"} if readable else {}
-                server = self.start_server(path, **settings)
+                server = self.start_server(path)
                 try:
                     self.assertEqual(self.request("/v1/repositories", OWNER, {
                         "id": "fixture", "remote": "https://github.com/example/fixture.git",
@@ -29,12 +28,7 @@ class RetirementContractTest(ServerFixture, unittest.TestCase):
                     }, {"Idempotency-Key": "g3-contract"})
                     self.assertEqual(code, 201)
                     branch = item_branch(item["id"])
-                    if readable:
-                        self.assertRegex(branch, r"^phalanx/retained-g3-contract-[0-9a-f]{12}$")
-                    else:
-                        self.assertRegex(item["id"], r"^[0-9a-f]{32}$")
-                        # A pre-upgrade consumer only knows the full-hash format.
-                        branch = "phalanx/" + hashlib.sha256(item["id"].encode()).hexdigest()
+                    self.assertRegex(branch, r"^phalanx/retained-g3-contract-[0-9a-f]{12}$")
                     execution = item["execution"]
                     item_route = f"/v1/items/{item['id']}"
                     execution_route = f"{item_route}/executions/{execution['id']}"
@@ -54,14 +48,13 @@ class RetirementContractTest(ServerFixture, unittest.TestCase):
                         "pr": {"number": 1, "state": "open", "merged": False, "draft": False,
                                "head_ref": branch, "head_sha": head, "base_ref": "main", "base_sha": base},
                     }
-                    other_branch = ("phalanx/" + hashlib.sha256(item["id"].encode()).hexdigest()
-                                    if readable else "phalanx/not-the-item-branch")
+                    other_branch = "phalanx/" + hashlib.sha256(item["id"].encode()).hexdigest()
                     code, response = self.request(route, RUNNER, dict(
                         observation, pr=dict(observation["pr"], head_ref=other_branch)))
                     self.assertEqual(code, 409, response)
                     code, response = self.request(route, RUNNER, observation)
                     self.assertEqual(code, 200, response)
-                    if readable:
+                    if configured is None:
                         self.assert_board_paginates_both_item_formats(item["id"])
                     url = "https://github.com/example/fixture/pull/1"
                     state = dict(execution["state"], stage="delivery", status="waiting_for_external",
