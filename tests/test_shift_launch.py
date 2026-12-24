@@ -252,6 +252,38 @@ class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM writers").fetchone()[0], 3)
             self.assertEqual(db.execute("SELECT count(*) FROM attempts").fetchone()[0], 3)
 
+    def test_read_only_transition_recovers_lost_receipt_without_writes(self):
+        captain = shift.start(self.api, self.charter, "chat-1", config=self.config)["captain"]["id"]
+        item = self.item()
+        committed = []
+
+        def lose_reply(route, **options):
+            response = self.api(route, **options)
+            if route.endswith("/writer") and "body" in options:
+                committed.append(response["writer"])
+                raise ConnectionError("Registration committed, reply lost")
+            return response
+
+        with self.assertRaisesRegex(ConnectionError, "reply lost"):
+            shift.launch(lose_reply, self.config, self.charter, captain, item["id"])
+        shift.heartbeat(self.api, self.charter, captain, config={**self.config, "workspace_read_only": True})
+
+        def read_only(route, **options):
+            self.assertNotIn("body", options)
+            return self.api(route, **options)
+
+        with (mock.patch.object(shift.WorkspaceManager, "prepare_from_origin") as prepare,
+              mock.patch.object(shift, "wait_file_lock") as lock):
+            receipt = shift.launch(read_only, self.config, self.charter, captain, item["id"])
+        prepare.assert_not_called()
+        lock.assert_not_called()
+        for field in ("id", "nonce", "captain_id", "state"):
+            self.assertEqual(receipt["writer"][field], committed[0][field])
+        self.assertEqual(receipt["outcome"], "receipt_only")
+        self.assertNotIn("launch_prompt", receipt)
+        with self.assertRaisesRegex(ValueError, "No local intent matches"):
+            shift.launch(read_only, self.config, self.charter, captain, item["id"], replaces="not-the-intent")
+
     def test_native_creation_before_confirmation_recovers_the_same_full_nonce_at_capacity(self):
         self.request("/v1/dispatch/settings", OWNER, {"max_writers": 1, "max_building_writers": 1}, method="PUT")
         captain = shift.start(self.api, self.charter, "chat-1", config=self.config)["captain"]["id"]

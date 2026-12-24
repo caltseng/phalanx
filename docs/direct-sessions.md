@@ -17,6 +17,30 @@ Only the server writes queue storage. Clients use authenticated API requests, no
 SQLite queues/publication journals. GitHub wins over cached PR facts. Chat/handoff notes
 are hints to verify against current API, GitHub and native state, never another queue.
 
+## Read-only placement and dispatch
+
+Read-only placement is a declared restriction, not a filesystem permission check.
+Keep verified checkouts, native trust and Scout credentials; Scout does not need
+a native writer workspace. Read-only status stays with the registration.
+
+Dispatch requires a separate Captain registration with its own wake schedule,
+charter, runner credentials and native permissions to write the managed worktree
+root and Git metadata and to create and inspect writer sessions. A wake hint to a
+verified eligible peer grants no authority. Without a writable peer, work stays
+queued. Cleanup remains with the native creator or documented retirement handling;
+leave the session and worktree intact if preservation cannot be checked.
+
+After updating the API, client and prompts, verify a scheduled read-only wake
+advances due Scout work and reports `workspace_blocker` without writing launch
+observations or refreshing prepared checks. Confirm a queued item names only
+writable Captains for pickup and a writable peer can reserve and confirm it normally.
+
+If a Captain becomes read-only after losing a registration reply, re-run the
+per-item `shift launch` with the original arguments to match the staged intent
+against the server's full nonce. A `receipt_only` result is evidence of the
+existing binding, not a launch instruction; reconcile native inventory before
+any disposition. Do not retry under a different Captain identity.
+
 ## Writer registration and fencing
 
 1. The Captain prepares an isolated item worktree, creates a token/full launch nonce, saves

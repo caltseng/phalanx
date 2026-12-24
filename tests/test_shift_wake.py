@@ -546,6 +546,8 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
 
     def test_read_only_wake_scouts_and_reports_no_writable_pickup_without_worktree_writes(self):
         self.config["workspace_read_only"] = True
+        self.config.pop("session_workspace", None)
+        self.config["runtime"] = "copilot-app"
         captain = shift.start(self.api, self.charter, "read-only", config=self.config)["captain"]["id"]
         item = self.item()
         with (mock.patch("phalanx.issue_scout_client.scout", wraps=shift_scout) as scout,
@@ -553,6 +555,7 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
               mock.patch.object(shift, "observe_launch_eligibility") as observe):
             wake = shift.wake(self.api, self.charter, captain, config=self.config)
         scout.assert_called_once_with(self.api, captain)
+        self.assertIsNone(wake["status"]["captain"]["pickup"]["repositories"][item["repository_id"]])
         refresh.assert_not_called()
         observe.assert_not_called()
         self.assertIn("read-only", wake["workspace_blocker"])

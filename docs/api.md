@@ -168,11 +168,8 @@ for [local pickup and shared-queue fallback](direct-path.md#captain-and-delegate
 The server keeps the greatest reported Captain `compaction_count`; omitting it or sending
 `null` preserves it.
 
-Captain detail and list reads expose `runtime` and `machine_name` when known.
-Heartbeats report the short hostname as `pickup.machine_name`.
-`pickup.workspace_read_only: true` on registration or heartbeat permanently excludes that
-Captain registration from pickup and new writer reservations. It does not change repository
-readiness for Scout or invalidate an existing writer receipt.
+Captain reads expose `runtime` and `machine_name` (via `pickup.machine_name`).
+`pickup.workspace_read_only: true` permanently disables new reservations, not Scout or nonce replay.
 
 ### Captain workflow reinforcement
 

@@ -94,7 +94,8 @@ def _mapping_block(config, repository, mapping):
         return f"Repository {repository} mapping needs checkout and base_branch; use `python -m phalanx onboard`"
     if not Path(mapping["checkout"]).is_dir():
         return f"Repository {repository} checkout {mapping['checkout']} is missing; use `python -m phalanx onboard`"
-    if config.get("runtime") not in PATH_LAUNCHED and not has_session_workspace(config):
+    if (not config.get("workspace_read_only") and config.get("runtime") not in PATH_LAUNCHED
+            and not has_session_workspace(config)):
         return "Native session_workspace is not configured on this runner"
     return None
 
@@ -135,7 +136,10 @@ def heartbeat(api, charter, captain_id, *, wake=False, state=None, focus=None, s
     if config is not None and remotes is None:
         remotes = repository_remotes(api)
     if config is not None or current["charter_revision"] != charter["revision"]:
-        scope = pickup_scope(api, charter, config, remotes=remotes)
+        scope_config = config
+        if config is not None and current["pickup"].get("workspace_read_only"):
+            scope_config = {**config, "workspace_read_only": True}
+        scope = pickup_scope(api, charter, scope_config, remotes=remotes)
         repositories = dict(scope["repositories"])
         # Native trust observations persist until the runtime explicitly confirms readiness.
         for repository, reason in current["pickup"]["repositories"].items():
@@ -442,6 +446,29 @@ def kickoff(item, worktree, nonce, work_command, base, checks_environment=None, 
     )
 
 
+def _read_only_receipt(api, config, captain_id, item_id, replaces):
+    observed = api(f"/v1/operator/items/{_q(item_id)}")["item"]
+    execution_id, writer = observed["id"], observed["writer"]
+    if not writer or writer["captain_id"] != captain_id or not writer["nonce"]:
+        raise ShiftError(READ_ONLY_WORKSPACE)
+    repository = observed["repository_id"]
+    remote = repository_remotes(api).get(repository)
+    mapping = config["repositories"].get(repository)
+    if remote is None or not mapping or not mapping.get("checkout"):
+        raise ShiftError(f"{READ_ONLY_WORKSPACE} Cannot locate the existing intent without its verified checkout.")
+    manager = WorkspaceManager(Path(mapping["checkout"]), remote, Path(config["worktrees"]))
+    common = manager.verify_checkout()
+    worktree, branch, _ = manager.reserved_location(common, item_id)
+    git_dir, _ = manager.worktree_identity(worktree, branch, common)
+    intent = {"item_id": item_id, "execution_id": execution_id, "captain_id": captain_id,
+              "replaces": replaces, "nonce": writer["nonce"]}
+    if not any(all(saved.get(key) == value for key, value in intent.items())
+               for saved in map(_read_credential, (git_dir / PENDING, git_dir / CREDENTIAL))):
+        raise ShiftError(f"{READ_ONLY_WORKSPACE} No local intent matches the full writer nonce.")
+    return {"outcome": "receipt_only", "item_id": item_id, "execution_id": execution_id,
+            "writer": writer, "workspace_blocker": READ_ONLY_WORKSPACE}
+
+
 def launch(api, config, charter, captain_id, item_id, *, replaces=None,
            independent_final_head_review=False, charter_revision=None, _on_registration=None):
     """Prepare the item's worktree and register a writer intent, ready for its session to launch.
@@ -457,7 +484,7 @@ def launch(api, config, charter, captain_id, item_id, *, replaces=None,
         raise ShiftError("Independent final-head review projection requires --charter-revision")
     if config.get("workspace_read_only") or api(f"/v1/captains/{_q(captain_id)}")["pickup"].get(
             "workspace_read_only"):
-        raise ShiftError(READ_ONLY_WORKSPACE)
+        return _read_only_receipt(api, config, captain_id, item_id, replaces)
     item = api(f"/v1/items/{_q(item_id)}")
     repository = item["repository_id"]
     remote = repository_remotes(api).get(repository)
