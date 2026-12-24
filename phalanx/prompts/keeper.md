@@ -9,7 +9,8 @@ Every 30 minutes, recover a missing Captain; never take over live work. Load
    apply the shared-outage and forwarding rules and end this pass, not the schedule; a failed
    lookup is not empty history. Before any early exit, inspect the previous Captain **you
    created** natively and apply *Creator-owned cleanup*, keeping your cleanup-only wake until it
-   finishes. A fresh keeper run is not that Captain's creator.
+   finishes. Use `archive-check --read-only` when you can read but not write its Git worktree
+   or metadata. A fresh keeper run is not that Captain's creator.
 2. If any Captain has `"live": true` (including `ending`), say "A live Captain exists" and stop.
    Also stop when the most recent Captain is `ended` with no `successors` and a `heartbeat_at`
    under ten minutes old (its successor may be starting), or `ended` with a `handoff_note`

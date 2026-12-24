@@ -62,7 +62,7 @@ class ArchiveRegistrationTest(unittest.TestCase):
             recovered = shift_archive.archive_check(api, config, {"repositories": ["new"]}, "session", "creator", item_id="item")
             self.assertFalse(recovered["can_archive"])
             self.assertEqual(recovered["reason"], "live inspection reached")
-            manager.return_value.inspect.assert_called_once_with("item")
+            manager.return_value.inspect.assert_called_once_with("item", read_only=False)
 
     def test_admitted_registered_repository_needs_runner_mapping_not_charter_listing(self):
         registered = [{"id": "admitted", "remote": "https://example.test/admitted"}]
@@ -131,8 +131,9 @@ class ShiftArchiveTest(ShiftRepositoryFixture, SharedServerFixture, unittest.Tes
         self.assertEqual(binding["state"]["status"], "completed", binding["state"])
         return captain, item["id"], worktree
 
-    def check_archive(self, item):
-        return shift_archive.archive_check(self.api, self.config, self.charter, "worker", "creator", item_id=item)
+    def check_archive(self, item, **options):
+        return shift_archive.archive_check(self.api, self.config, self.charter, "worker", "creator",
+                                           item_id=item, **options)
 
     def assert_completed_archive_checks_once(self, item):
         manager = workspaces.WorkspaceManager(
@@ -520,6 +521,8 @@ class ShiftArchiveTest(ShiftRepositoryFixture, SharedServerFixture, unittest.Tes
         git(worktree, "update-ref", "-d", f"refs/remotes/origin/{branch}")
         self.assertIn(head, git(worktree, "rev-list", "HEAD", "--not", "origin/main"))
         self.assert_completed_archive_checks_once(item)
+        checked = self.check_archive(item, read_only=True)
+        self.assertTrue(checked["can_archive"], checked)
 
         notes = worktree / "notes.txt"
         notes.write_text("Keep local notes\n", encoding="utf-8")
@@ -842,6 +845,66 @@ class ShiftArchiveTest(ShiftRepositoryFixture, SharedServerFixture, unittest.Tes
         (worktree / "notes.txt").write_text("preserve me\n", encoding="utf-8")
         self.assertFalse(self.check_archive(item)["can_archive"])
         self.assertEqual((worktree / "notes.txt").read_text(encoding="utf-8"), "preserve me\n")
+
+    def test_read_only_archive_keeps_local_guards_and_can_use_live_tip_without_tracking_ref(self):
+        _, item, worktree = self.ended_writer()
+        branch = git(worktree, "branch", "--show-current")
+        tracking = f"refs/remotes/origin/{branch}"
+        git(worktree, "update-ref", "-d", tracking)
+        git_dir = Path(git(worktree, "rev-parse", "--absolute-git-dir"))
+        index = (git_dir / "index").read_bytes()
+        with mock.patch.object(workspaces, "_git_lock", side_effect=AssertionError("read-only Git lock")):
+            checked = self.check_archive(item, read_only=True)
+            self.assertTrue(checked["can_archive"], checked)
+            self.assertEqual(git(worktree, "for-each-ref", "--format=%(refname)", tracking), "")
+            self.assertEqual((git_dir / "index").read_bytes(), index)
+
+            git(worktree, "update-index", "--assume-unchanged", "README.md")
+            self.assertIn("Index entries can hide local changes",
+                          self.check_archive(item, read_only=True)["reason"])
+            git(worktree, "update-index", "--no-assume-unchanged", "README.md")
+            (git_dir / "CHERRY_PICK_HEAD").write_text(git(worktree, "rev-parse", "HEAD") + "\n")
+            self.assertIn("in-progress Git operation", self.check_archive(item, read_only=True)["reason"])
+            (git_dir / "CHERRY_PICK_HEAD").unlink()
+
+            (worktree / "README.md").write_text("changed\n", encoding="utf-8")
+            checked = self.check_archive(item, read_only=True)
+            self.assertFalse(checked["can_archive"], checked)
+            self.assertIn("local changes", checked["reason"])
+            git(worktree, "commit", "-qam", "Local work")
+            checked = self.check_archive(item, read_only=True)
+            self.assertFalse(checked["can_archive"], checked)
+            self.assertIn("not pushed", checked["reason"])
+            self.assertEqual(self.api("/v1/session-archives?session_id=worker")["record"]["outcome"], "blocked")
+            grafts = Path(git(worktree, "rev-parse", "--path-format=absolute", "--git-path", "info/grafts"))
+            head = git(worktree, "rev-parse", "HEAD")
+            grafts.write_text(f"{git(worktree, 'rev-parse', 'HEAD~1')} {head}\n{head}\n", encoding="ascii")
+            checked = self.check_archive(item, read_only=True)
+            self.assertFalse(checked["can_archive"], checked)
+            self.assertIn("grafts", checked["reason"])
+
+    def test_read_only_archive_blocks_when_live_origin_tip_is_missing_locally(self):
+        _, item, worktree = self.ended_writer(push=False)
+        checkout = Path(self.config["repositories"]["repo"]["checkout"])
+        # The test checkout normally sees newly pushed objects through its origin alternate.
+        git(checkout, "repack", "-a")
+        alternates = git(checkout, "rev-parse", "--path-format=absolute", "--git-path", "objects/info/alternates")
+        Path(alternates).unlink()
+        other = checkout.parent / "other"
+        git(checkout.parent, "clone", "-q", "-b", "main", git(checkout, "remote", "get-url", "origin"),
+            str(other))
+        git(other, "commit", "--allow-empty", "-qm", "Remote-only tip")
+        tip = git(other, "rev-parse", "HEAD")
+        git(other, "push", "-q", "origin", "main")
+        self.assertNotEqual(workspaces.run_git(worktree, "--no-lazy-fetch", "cat-file", "-e", tip,
+                                              check=False).returncode, 0)
+        tracking = "refs/remotes/origin/main"
+        old = git(worktree, "rev-parse", tracking)
+        checked = self.check_archive(item, read_only=True)
+        self.assertFalse(checked["can_archive"], checked)
+        self.assertIn("without fetching", checked["reason"])
+        self.assertIn(tip, checked["reason"])
+        self.assertEqual(git(worktree, "rev-parse", tracking), old)
 
     def test_report_only_clean_worktree_without_remote_branch_can_archive(self):
         _, item, worktree = self.ended_writer(push=False)

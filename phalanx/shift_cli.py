@@ -153,6 +153,7 @@ def configure_shift_parser(shift):
                                help="check local work before using runtime session tools to archive")
     check.add_argument("--session", required=True)
     check.add_argument("--by", required=True, help="reporting native session ID")
+    check.add_argument("--read-only", action="store_true", help="check with local Git objects without locking or fetching")
     location = check.add_mutually_exclusive_group(required=True)
     location.add_argument("--item")
     location.add_argument("--worktree", type=Path)
@@ -439,7 +440,7 @@ def run_shift(args):
     charter = load_charter(config)
     if config.get("workspace_read_only") and (
             args.shift_command in {"codex-thread", "claude-writer", "maintenance", "maintenance-reconcile"}
-            or args.shift_command == "archive-check" and not args.no_worktree
+            or args.shift_command == "archive-check" and not (args.no_worktree or args.read_only)
             or args.shift_command == "worktree-reclaim" and args.apply):
         raise ShiftError(f"{args.shift_command} requires an authorized writable workspace; "
                          "native session and cleanup ownership still apply")
@@ -506,7 +507,7 @@ def run_shift(args):
                 api, args.captain, args.by, json.loads(args.inventory.read_text(encoding="utf-8-sig")),
                 runtime=config["runtime"]),
             "archive-check": lambda: archive_check(api, config, charter, args.session, args.by,
-                item_id=args.item, worktree=args.worktree, no_worktree=args.no_worktree),
+                item_id=args.item, worktree=args.worktree, no_worktree=args.no_worktree, read_only=args.read_only),
             "archive-result": lambda: archive_result(api, args.session, args.outcome, args.reason, args.by),
             "worktree-inventory": lambda: inventory(api, config, charter, repository_remotes(api)),
             "worktree-reclaim": lambda: exact_reclaim(

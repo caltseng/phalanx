@@ -139,8 +139,8 @@ def _completed_archive_revision(api, item, current, base, remote):
     return pr["head_ref"], revision["head"], output["merge_commit"]
 
 
-def _archive_local_revision(path, *, allow_detached=False):
-    if workspace_status(path):
+def _archive_local_revision(path, *, allow_detached=False, git_flags=()):
+    if workspace_status(path, git_flags=(*git_flags, "--no-replace-objects") if git_flags else ()):
         raise WorkspaceError(f"Worktree has local changes or untracked files: {path}")
     entries = git(path, "ls-files", "-v", "-z")
     if any(not entry.startswith("H ") for entry in entries.split("\0") if entry):
@@ -158,44 +158,74 @@ def _archive_local_revision(path, *, allow_detached=False):
             raise WorkspaceError(f"Worktree HEAD does not point to a branch: {path}")
         git(path, "check-ref-format", ref)
         branch = ref.removeprefix("refs/heads/")
-    head = git(path, "--no-replace-objects", "rev-parse", "--verify", "HEAD^{commit}").strip()
+    head = git(path, *git_flags, "--no-replace-objects", "rev-parse", "--verify", "HEAD^{commit}").strip()
     return branch, head
 
 
-def _archive_preservation(path, fallback_branch, *, completed=None, workspace=None):
-    revision = _archive_local_revision(path, allow_detached=completed is not None)
+def _archive_preservation(path, fallback_branch, *, completed=None, workspace=None, read_only=False):
+    git_flags = ("--no-lazy-fetch",) if read_only else ()
+    local_options = {"allow_detached": completed is not None, "git_flags": git_flags}
+
+    def advertised_head(branch):
+        return git(path, "ls-remote", "--heads", "origin", f"refs/heads/{branch}").strip()
+
+    def origin_revision(branch, advertisement=None):
+        remote_ref = f"refs/heads/{branch}"
+        git(path, "check-ref-format", remote_ref)
+        if not read_only:
+            tracking_ref = f"refs/remotes/origin/{branch}"
+            git(path, "fetch", "--quiet", "origin", f"+{remote_ref}:{tracking_ref}")
+            return tracking_ref
+        if advertisement is None:
+            advertisement = advertised_head(branch)
+        if not advertisement:
+            raise WorkspaceError(f"Origin branch {branch} is absent")
+        oid, _, name = advertisement.partition("\t")
+        if name != remote_ref or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", oid):
+            raise WorkspaceError(f"Cannot verify the advertised origin/{branch} tip")
+        return f"{oid}^{{commit}}"
+
+    def unpreserved(commit, tip):
+        return git(path, *git_flags, "--no-replace-objects", "rev-list", commit, "--not", tip).strip()
+
+    revision = _archive_local_revision(path, **local_options)
+    if read_only:
+        grafts = Path(git(path, "rev-parse", "--path-format=absolute", "--git-path", "info/grafts").strip())
+        try:
+            grafts.stat()
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            raise WorkspaceError(f"Cannot check for local Git grafts: {error}") from error
+        else:
+            raise WorkspaceError("Local Git grafts make preservation evidence unreliable")
     if completed is not None:
         expected = (None if workspace.detached else workspace.branch, workspace.head)
         if revision != expected:
             raise WorkspaceError("Worktree changed before archive preservation checks")
     branch = completed[0] if completed is not None else revision[0]
-    branch_exists = git(path, "ls-remote", "--heads", "origin", f"refs/heads/{branch}").strip()
+    advertisement = advertised_head(branch)
     # A squash merge preserves the exact delivery without preserving its head ancestry.
-    deleted_delivered_head = (not branch_exists and completed is not None
+    deleted_delivered_head = (not advertisement and completed is not None
                               and (branch, revision[1]) == completed[:2])
-    if not branch_exists:
+    if not advertisement:
         if not fallback_branch:
             raise WorkspaceError(f"Origin branch {branch} is absent; use --item to identify its base")
         branch = fallback_branch
-        git(path, "check-ref-format", f"refs/heads/{branch}")
-    ref = f"refs/remotes/origin/{branch}"
-    git(path, "fetch", "--quiet", "origin", f"+refs/heads/{branch}:{ref}")
-    if not deleted_delivered_head and git(
-            path, "--no-replace-objects", "rev-list", revision[1], "--not", ref).strip():
+        advertisement = None
+    tip = origin_revision(branch, advertisement)
+    if not deleted_delivered_head and unpreserved(revision[1], tip):
         raise WorkspaceError(f"Worktree has commits not pushed to origin/{branch}: {path}")
     if completed is not None and (deleted_delivered_head or revision[1] != completed[1]):
-        git(path, "check-ref-format", f"refs/heads/{fallback_branch}")
-        target = f"refs/remotes/origin/{fallback_branch}"
-        if target != ref:
-            git(path, "fetch", "--quiet", "origin", f"+refs/heads/{fallback_branch}:{target}")
-        if git(path, "--no-replace-objects", "rev-list", completed[2], "--not", target).strip():
+        target = tip if fallback_branch == branch else origin_revision(fallback_branch)
+        if unpreserved(completed[2], target):
             raise WorkspaceError("Completed merge is not preserved on the registered origin target")
-    if _archive_local_revision(path, allow_detached=completed is not None) != revision:
+    if _archive_local_revision(path, **local_options) != revision:
         raise WorkspaceError("Worktree changed during archive preservation checks")
 
 
 def archive_check(api, config, charter, session_id, reported_by, *, item_id=None, worktree=None,
-                  no_worktree=False):
+                  no_worktree=False, read_only=False):
     """Check preservation only; the creator uses its runtime's tools to actually archive.
 
     Like launch, an item's eligibility comes from the server registry and this runner's checkout
@@ -228,18 +258,19 @@ def archive_check(api, config, charter, session_id, reported_by, *, item_id=None
                 base = item.get("target_branch") or mapping["base_branch"]
                 completed = _completed_archive_revision(api, item, current, base, remote)
                 workspace = manager.inspect_completed(
-                    item_id, branch=completed[0], head=completed[1], merge_commit=completed[2])
+                    item_id, branch=completed[0], head=completed[1], merge_commit=completed[2], read_only=read_only)
             else:
-                workspace = manager.inspect(item_id)
+                workspace = manager.inspect(item_id, read_only=read_only)
             worktree = workspace.path
         elif not worktree and not no_worktree:
             raise WorkspaceError("Identify the session's worktree, or explicitly pass --no-worktree")
         if worktree:
             path = Path(worktree)
             fallback = (item.get("target_branch") or mapping["base_branch"]) if item_id else None
-            _archive_preservation(path, fallback, completed=completed, workspace=workspace)
+            _archive_preservation(path, fallback, completed=completed, workspace=workspace, read_only=read_only)
     except WorkspaceError as error:
-        record = archive_result(api, session_id, "blocked", str(error), reported_by)
+        reason = f"Read-only preservation could not be proven without fetching: {error}" if read_only else str(error)
+        record = archive_result(api, session_id, "blocked", reason, reported_by)
         return {"can_archive": False, **record}
     return {"can_archive": True, "session_id": session_id,
             "reason": "Commits are preserved on origin and worktree is clean" if worktree else "No worktree to remove"}

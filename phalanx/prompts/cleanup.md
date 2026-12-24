@@ -45,8 +45,11 @@ It changes no execution state, writer release, authorization, preservation or re
    `phx shift archive-check --session <ID> --by <your native session ID> --item <item>`.
    For helpers and Captains use `--worktree <actual Git worktree>`, or `--no-worktree` only after
    native inspection proves there is no Git worktree or persistent work. The check fetches the
-   origin branch and requires a clean worktree. Repository eligibility follows the server
-   registry and this runner's verified checkout mapping, not charter repository lists.
+   origin branch by default. Append `--read-only` when you can read the worktree but cannot
+   write to it or its Git metadata. That mode uses current origin refs and existing local
+   Git objects, without locking or fetching; missing evidence blocks archival and is recorded
+   through the same archive receipts. Both modes require a clean worktree. Repository eligibility
+   follows the server registry and this runner's verified checkout mapping, not charter repository lists.
    If a completed writer's PR branch was deleted,
    its recorded delivered head can pass when the exact merge is still on the registered
    origin target. Otherwise the checked branch must contain all local commits. Never reset,

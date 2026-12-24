@@ -355,9 +355,11 @@ without repeating a preservation check or native action. Cleanup never removes G
 Immediately before archiving, the creator runs `shift archive-check` with the writer's
 `--item` (`--worktree` for a helper or Captain with a Git worktree; `--no-worktree` only after
 runtime inspection confirms no Git worktree or persistent work). It fails closed unless the
-session's work is preserved on origin and its worktree is clean; it changes only
-remote-tracking refs. For a completed writer that retained an existing PR, the owned item worktree
-can still be on its exact reserved branch. Preservation uses the recorded PR branch on origin,
+session's work is preserved on origin and its worktree is clean. The default fetches origin
+into remote-tracking refs; `--read-only` uses live origin refs and local Git objects
+without writing to the worktree or Git metadata. It requires Git with `--no-lazy-fetch`.
+For a completed writer that retained an existing PR, the owned item worktree can still be
+on its exact reserved branch. Preservation uses the recorded PR branch on origin,
 not the local branch name, and does not touch any other worktree or local branch.
 `can_archive: true` is preservation evidence, not authority: the
 creator also verifies ownership, runtime authority and fresh native/Phalanx eligibility under
