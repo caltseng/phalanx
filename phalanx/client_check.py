@@ -5,7 +5,7 @@ the shift config's `work_command` instead, so a partial adoption launches writer
 client, whose CLI may lack commands the current kickoff names.
 """
 
-from functools import lru_cache
+from functools import cache
 from importlib import resources
 import json
 import os
@@ -45,7 +45,7 @@ def kickoff_references():
     return {"work_commands": sorted(commands), "prompts": sorted(prompts)}
 
 
-@lru_cache(maxsize=None)
+@cache
 def _probe(work_command, cwd):
     environment = {key: value for key, value in os.environ.items() if key.upper() not in _WRAPPER_ENVIRONMENT}
     completed = subprocess.run(f"{work_command} client", shell=True, cwd=cwd, env=environment,

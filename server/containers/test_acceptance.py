@@ -3,12 +3,10 @@
 import hashlib
 import json
 import os
-from pathlib import Path
 import socket
 import subprocess
 import time
 import unittest
-from urllib.error import URLError
 
 from harness import Harness
 

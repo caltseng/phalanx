@@ -14,7 +14,6 @@ from phalanx import claude_code, shift, shift_cli, usage_collection
 from phalanx.charter import ShiftError
 from phalanx.session_links import session_reference
 
-from fixtures import OWNER, RUNNER
 from shift_fixtures import ShiftFixture
 import test_shift
 import test_writer_delivery

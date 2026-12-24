@@ -4,7 +4,6 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 from secrets import token_urlsafe
 import subprocess
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError

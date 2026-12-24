@@ -607,7 +607,7 @@ class DashboardTest(SharedServerFixture, unittest.TestCase):
 
         queued_rows = self.page(BOARD)["items"]
         selected = next(row for row in queued_rows if row["id"] != self.execution)
-        claimed = claim_stage(self, selected["item_id"], "x" * 32, "runner-a")
+        claim_stage(self, selected["item_id"], "x" * 32, "runner-a")
         rows = self.page(BOARD)["items"]
         running = next(row for row in rows if row["status"] == "running")
         self.assertIsNone(running["next_action"])

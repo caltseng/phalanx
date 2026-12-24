@@ -140,9 +140,8 @@ def heartbeat(api, charter, captain_id, *, wake=False, state=None, focus=None, s
         scope = pickup_scope(api, charter, scope_config, remotes=remotes)
         repositories = dict(scope["repositories"])
         # Native trust observations persist until the runtime explicitly confirms readiness.
-        for repository, reason in current["pickup"]["repositories"].items():
-            if reason and reason.startswith("Runtime blocked:"):
-                repositories[repository] = reason
+        repositories.update({repository: reason for repository, reason in current["pickup"]["repositories"].items()
+                             if reason and reason.startswith("Runtime blocked:")})
         for repository in repository_ready:
             if repository not in repositories:
                 raise ShiftError(f"Repository {repository} has no reported runner readiness")

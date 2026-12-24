@@ -123,15 +123,9 @@ def config_drift(before: dict, after: dict, declaration: dict | None = None) -> 
             for container in config["spec"].get("containers", []):
                 if isinstance(container.get("env"), list):
                     container["env"].sort(key=lambda entry: str(entry.get("name", "")))
-    drift = []
-    for section in ("annotations", "labels"):
-        for key in sorted(set(old[section]) | set(new[section])):
-            if old[section].get(key) != new[section].get(key):
-                drift.append(f"{section}:{key}")
-    for key in sorted(set(old["spec"]) | set(new["spec"])):
-        if old["spec"].get(key) != new["spec"].get(key):
-            drift.append(f"spec:{key}")
-    return drift
+    return [f"{section}:{key}" for section in ("annotations", "labels", "spec")
+            for key in sorted(set(old[section]) | set(new[section]))
+            if old[section].get(key) != new[section].get(key)]
 
 
 def google_declaration(environ: dict, service: dict) -> dict:

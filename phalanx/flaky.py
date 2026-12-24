@@ -28,7 +28,7 @@ _MAX_EVIDENCE = 20
 
 
 def flag_kind(repository, test_id):
-    digest = hashlib.sha256(f"{repository}\0{test_id}".encode("utf-8")).hexdigest()[:24]
+    digest = hashlib.sha256(f"{repository}\0{test_id}".encode()).hexdigest()[:24]
     return FLAG_PREFIX + digest
 
 
@@ -224,9 +224,8 @@ def validate_registry(data):
         if not isinstance(entry, dict):
             problems.append(f"{where} must be an object")
             continue
-        for field in ("test", "item", "date", "reenable"):
-            if not isinstance(entry.get(field), str) or not entry[field].strip():
-                problems.append(f"{where}.{field} must be non-empty text")
+        problems.extend(f"{where}.{field} must be non-empty text" for field in ("test", "item", "date", "reenable")
+                        if not isinstance(entry.get(field), str) or not entry[field].strip())
         try:
             datetime.strptime(entry.get("date") or "", "%Y-%m-%d")
         except (TypeError, ValueError):

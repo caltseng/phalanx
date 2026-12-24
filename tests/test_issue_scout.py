@@ -186,7 +186,7 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM executions").fetchone()[0], 1)
 
     def test_historical_manual_context_and_completed_goal_imports_are_reconciled(self):
-        for number, payload in (
+        for _number, payload in (
                 (5, {"goal": "Already delivered https://github.com/Example/Project/issues/5."}),
                 (6, {"goal": "Existing manual work", "context_links": ["https://github.com/example/project/issues/6"]})):
             self.request("/v1/items", OWNER, {"repository_id": "example", **payload})
