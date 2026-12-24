@@ -88,7 +88,7 @@ class ShiftPromptTest(unittest.TestCase):
                     deferred = {
                         "$item_id", "$worktree", "$repository", "$execution_id", "$target",
                         "$base", "$publication_mode", "$branch", "$nonce", "$writer_authority",
-                        "$goal", "$criteria", "$context", "$work", "$checks_environment",
+                        "$goal", "$criteria", "$context", "$work", "$shift_prompt", "$checks_environment",
                         "$publication", "$source_issue",
                     }
                     self.assertEqual(set(re.findall(self.PLACEHOLDER, rendered)) - deferred, set())
@@ -108,6 +108,16 @@ class ShiftPromptTest(unittest.TestCase):
             self.assertNotIn("```sql", rendered)
             self.assertNotIn("session_store_sql", rendered)
             self.assertIn("phx shift prompt copilot-usage-query", rendered)
+
+    def test_kickoff_names_the_shift_prompt_command_for_its_work_command(self):
+        item = {"id": "item", "repository_id": "repo", "goal": "Deliver",
+                "execution": {"id": "execution", "state": {
+                    "publication_mode": "ready", "target": "checked_in"}}}
+        for work, expected in (("phx work", "`phx shift prompt captain`"),
+                               ('py -P "C:\\work\\launch.py" work', '`py -P "C:\\work\\launch.py" shift prompt flaky-tests`'),
+                               ("run-phalanx-writer", "`phx shift prompt captain`")):
+            with self.subTest(work=work):
+                self.assertIn(expected, shift.kickoff(item, "worktree", "nonce", work, "main"))
 
     def test_report_probe_policy_is_rendered_only_for_report_kickoffs(self):
         state = {"publication_mode": "ready", "target": "report"}

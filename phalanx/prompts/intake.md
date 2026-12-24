@@ -71,8 +71,6 @@ As the exact current live Captain, perform delegated intake yourself with your c
 owner/runner environment, never writer credentials. Save the ordinary intake JSON outside checkouts and run
 `phx shift intake --captain <own ID> --captain-session <verified own native reference> --source-session <verified sender reference>
 --request-id <stable originating request ID> --file <payload.json>`.
-For runtimes without a supported scoped binding, omit `--captain-session`; the legacy lookup
-still requires global uniqueness.
 Keep source/request ID and payload unchanged on retry; the existing API idempotency receipt
 reuses the durable item. If the relay identifies work already admitted by another intake path,
 verify its exact item/goal/criteria/current target/mode/branch and add `--existing-item <ID>`;
