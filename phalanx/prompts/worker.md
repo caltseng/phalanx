@@ -96,9 +96,12 @@ The reconciler records actual merges; ended writers stay ended.
 
 ## Merge decision (publication and delivery)
 
-Publish before gates pass; retain this writer. Merge only for `checked_in`/ready. Targets are
-standing authority; never seek re-approval. Preserve
-owner-merge, report and draft ceilings during outages.
+Publish before gates pass; retain this writer. Writers may merge or enable auto-merge only
+when the execution target is `checked_in` and publication mode is `ready`, after satisfying
+the gates below. For `ready_for_check_in`, deliver the ready PR for the owner to merge.
+For `report`, deliver the report. Neither target permits writers to merge or enable auto-merge.
+Targets are standing authority; never seek re-approval. Preserve these limits and the draft
+ceiling during outages.
 
 If status has `independent_final_head_review: true`, or repo rules, charter or owner/Captain require review:
 - Declare it once registered: `$work pre-merge --require-review --pr <URL> --head <SHA>`.
