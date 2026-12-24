@@ -20,3 +20,6 @@ packages = ["phalanx", "phalanx._quota_sources"]
 [tool.setuptools.package-data]
 phalanx = ["prompts/*.md"]
 "phalanx._quota_sources" = ["verified.json"]
+
+[tool.ruff.lint]
+select = ["F401", "F841", "B007"]
