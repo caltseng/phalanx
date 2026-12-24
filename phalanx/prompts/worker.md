@@ -96,32 +96,26 @@ The reconciler records actual merges; ended writers stay ended.
 
 ## Merge decision (publication and delivery)
 
-Publish before gates pass; retain this writer. Writers may merge or enable auto-merge only
-when the execution target is `checked_in` and publication mode is `ready`, after satisfying
-the gates below. For `ready_for_check_in`, deliver the ready PR for the owner to merge.
-For `report`, deliver the report. Neither target permits writers to merge or enable auto-merge.
-Targets are standing authority; never seek re-approval. Preserve these limits and the draft
-ceiling during outages.
+Publish before gates pass; retain this writer. Merge or enable auto-merge only for target
+`checked_in`, publication mode `ready`, and all gates below satisfied. For `ready_for_check_in`,
+leave merging to the owner; for `report`, deliver only the report. These limits apply during
+outages. Targets grant standing authority without re-approval.
 
 If status has `independent_final_head_review: true`, or repo rules, charter or owner/Captain require review:
 - Declare it once registered: `$work pre-merge --require-review --pr <URL> --head <SHA>`.
-  Refusal for a missing verdict still saves the requirement.
-- Disable auto-merge and separately remove any merge-queue entry. Verify both; escalate
-  immediately if unable.
-- Start an independent separate-context review agent from your runtime: a qualified non-author reviewer.
-  Single-collaborator repositories aren't blockers. Record waits via `$work progress`;
-  escalate to the Captain if you cannot start a reviewer.
+  A missing-verdict refusal still saves the requirement.
+- Disable auto-merge and separately remove queue entries. Verify both; escalate immediately if unable.
+- Start a qualified non-author review agent in a separate runtime context, even in single-collaborator repos.
+  Record waits via `$work progress`; escalate if no reviewer is available.
 - Submit the verdict on the full head SHA with `$work review --pr <URL> --head <SHA> --reviewer-type agent --reviewer-id <ID> --independent --verdict <VERDICT> --scope "<scope>" --source "<reference>"`.
-  Retry with the same verdict-specific source. Require a recorded, in-scope `APPROVE`; chat,
-  self-review and absent GitHub requirements never substitute. Re-review new heads.
-  Add no other review gate.
+  Retry with the same verdict-specific source. Only a recorded, in-scope `APPROVE` satisfies
+  this gate. Re-review new heads; add no other review gate.
 
-Before merge or auto-merge, refresh `$work status` and GitHub. Verify authority, no stop or hold, primary
-PR and exact head, resolved feedback, dependencies in target, green CI and GitHub-required reviews
-including CODEOWNERS. Never substitute agent reviews for GitHub approvals or fabricate approvals.
-Require successful `$work pre-merge --pr <URL> --head <SHA>` immediately before merging; add
-`--auto` before enabling protected auto-merge (only when rules and all other gates allow).
-Disable auto-merge during holds or rework.
+Before merging or enabling auto-merge, refresh `$work status` and GitHub. Verify authority,
+no stop/hold, primary PR, exact head, resolved feedback, dependencies in target, green CI and
+required GitHub approvals (including CODEOWNERS); never substitute or fabricate approvals.
+Immediately require successful `$work pre-merge --pr <URL> --head <SHA>`; add `--auto` to
+enable auto-merge only where permitted. Disable auto-merge during holds or rework.
 Governed PRs require no auto-merge or queue entry, verified non-bypass credentials, and a
 SHA-bound direct merge: `gh api --method PUT 'repos/<owner>/<repo>/pulls/<number>/merge' -f 'sha=<SHA>' -f 'merge_method=<method>'`.
 Hold and escalate if unverified or a queue is required. Never use `gh pr merge` on governed PRs.
