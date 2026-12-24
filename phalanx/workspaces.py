@@ -25,6 +25,7 @@ class Workspace:
 
 
 git = partial(git_text, error=WorkspaceError)
+READ_ONLY_GIT_FLAGS = ("--no-lazy-fetch", "--no-replace-objects")
 
 # Used only when Git resolves no identity at any level, so writer commits don't fail.
 FALLBACK_IDENTITY = {"user.name": "Phalanx writer", "user.email": "phalanx-writer@localhost.invalid"}
@@ -54,6 +55,22 @@ def _rev_parse(path: Path, *args: str, count: int, git_flags: tuple[str, ...] = 
 def status(path: Path, *flags: str, git_flags: tuple[str, ...] = ()) -> str:
     return git(path, *git_flags, "status", "--porcelain=v1", "-z", "--untracked-files=all",
                "--ignore-submodules=none", *flags)
+
+
+def read_only_status(path: Path) -> str:
+    for args in (("ls-files", "--stage", "-z"), ("ls-tree", "-rz", "HEAD")):
+        entries = git(path, *READ_ONLY_GIT_FLAGS, *args)
+        if any(entry.startswith("160000 ") for entry in entries.split("\0")):
+            raise WorkspaceError(f"Read-only status cannot verify submodules: {path}")
+    filters = run_git(path, "config", "--null", "--name-only", "--get-regexp",
+                      r"^filter\..*\.(clean|process)$", check=False,
+                      allowed_returncodes=(0, 1), error=WorkspaceError)
+    drivers = {key.rsplit(".", 1)[0] for key in
+               filters.stdout.decode("utf-8", errors="surrogateescape").split("\0") if key}
+    # Never run external converters or silently compare raw bytes in their place.
+    overrides = tuple(arg for driver in sorted(drivers) for arg in (
+        "-c", f"{driver}.clean=", "-c", f"{driver}.process=", "-c", f"{driver}.required=true"))
+    return status(path, "--ignore-submodules=all", git_flags=(*READ_ONLY_GIT_FLAGS, *overrides))
 
 
 def symbolic_head(path: Path, *flags: str, allow_detached: bool = False) -> str | None:
@@ -208,10 +225,11 @@ class WorkspaceManager:
         return git_dir, head
 
     def _snapshot(self, path: Path, branch: str, common: Path, *, detached: bool = False,
-                  git_flags: tuple[str, ...] = ()) -> Workspace:
+                  read_only: bool = False) -> Workspace:
+        git_flags = READ_ONLY_GIT_FLAGS if read_only else ()
         _, head = self.worktree_identity(path, None if detached else branch, common, git_flags=git_flags)
         # Ignored build output cannot change the candidate, so it is not dirty.
-        dirty = bool(status(path, git_flags=git_flags))
+        dirty = bool(read_only_status(path) if read_only else status(path))
         return Workspace(path, branch, head, dirty, detached)
 
     def inspect(self, item_id: str, *, read_only: bool = False) -> Workspace:
@@ -243,7 +261,7 @@ class WorkspaceManager:
             owners = git(self.checkout, "for-each-ref", "--format=%(refname)", owner_ref)
             if owner_ref not in owners.splitlines():
                 raise WorkspaceError("Cannot verify workspace ownership")
-            snapshot = self._snapshot(path, branch, common, detached=detached, git_flags=git_flags)
+            snapshot = self._snapshot(path, branch, common, detached=detached, read_only=read_only)
             if completed is not None and snapshot.head != completed[1]:
                 merge = completed[2]
                 if not merge or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", merge):

@@ -54,6 +54,33 @@ class WorkspaceTests(unittest.TestCase):
         manager = manager or self.manager
         return manager.prepare_from_origin(item, branch="main")
 
+    def test_read_only_status_does_not_invoke_clean_filter(self):
+        workspace = self.prepare()
+        marker = (self.directory / "filter-invoked").as_posix()
+        (workspace.path / ".gitattributes").write_text("source filter=probe\n", encoding="ascii")
+        git(workspace.path, "add", ".gitattributes")
+        git(workspace.path, "commit", "-qm", "Configure tracked attributes")
+        git(workspace.path, "config", "filter.probe.clean", f'echo invoked > "{marker}"; cat')
+        source = workspace.path / "source"
+        old = source.stat()
+        source.write_text("modified\n", encoding="ascii")
+        os.utime(source, (old.st_atime, old.st_mtime + 2))
+        with self.assertRaisesRegex(WorkspaceError, "clean filter 'probe' failed"):
+            self.manager.inspect("item", read_only=True)
+        self.assertFalse(Path(marker).exists())
+        self.assertTrue(self.manager.inspect("item").dirty)
+        self.assertTrue(Path(marker).is_file())
+
+    def test_read_only_status_rejects_gitlinks_added_or_removed_in_index(self):
+        workspace = self.prepare()
+        git(workspace.path, "update-index", "--add", "--cacheinfo", f"160000,{self.base},nested")
+        with self.assertRaisesRegex(WorkspaceError, "cannot verify submodules"):
+            self.manager.inspect("item", read_only=True)
+        git(workspace.path, "commit", "-qm", "Record gitlink")
+        git(workspace.path, "update-index", "--force-remove", "nested")
+        with self.assertRaisesRegex(WorkspaceError, "cannot verify submodules"):
+            self.manager.inspect("item", read_only=True)
+
     def test_isolation_and_dirty_recovery_at_current_head(self):
         first = self.prepare("../item:α")
         second = self.prepare("item:α")

@@ -8,7 +8,7 @@ from .api_client import quote_segment as _q
 from .api_client import repository_remotes
 from .github import github_repository
 from .session_links import session_reference
-from .workspaces import WorkspaceError, WorkspaceManager, git, status as workspace_status, symbolic_head
+from .workspaces import WorkspaceError, WorkspaceManager, git, read_only_status, status as workspace_status, symbolic_head
 
 
 def archive_status(api, session_id):
@@ -139,10 +139,11 @@ def _completed_archive_revision(api, item, current, base, remote):
     return pr["head_ref"], revision["head"], output["merge_commit"]
 
 
-def _archive_local_revision(path, *, allow_detached=False, git_flags=()):
-    if workspace_status(path, git_flags=(*git_flags, "--no-replace-objects") if git_flags else ()):
+def _archive_local_revision(path, *, allow_detached=False, read_only=False):
+    if (read_only_status(path) if read_only else workspace_status(path)):
         raise WorkspaceError(f"Worktree has local changes or untracked files: {path}")
-    entries = git(path, "ls-files", "-v", "-z")
+    git_flags = ("--no-lazy-fetch",) if read_only else ()
+    entries = git(path, *git_flags, "ls-files", "-v", "-z")
     if any(not entry.startswith("H ") for entry in entries.split("\0") if entry):
         raise WorkspaceError(f"Index entries can hide local changes: {path}")
     git_dir = Path(git(path, "rev-parse", "--absolute-git-dir").strip())
@@ -164,7 +165,7 @@ def _archive_local_revision(path, *, allow_detached=False, git_flags=()):
 
 def _archive_preservation(path, fallback_branch, *, completed=None, workspace=None, read_only=False):
     git_flags = ("--no-lazy-fetch",) if read_only else ()
-    local_options = {"allow_detached": completed is not None, "git_flags": git_flags}
+    local_options = {"allow_detached": completed is not None, "read_only": read_only}
 
     def advertised_head(branch):
         return git(path, "ls-remote", "--heads", "origin", f"refs/heads/{branch}").strip()
