@@ -58,6 +58,8 @@ def status(path: Path, *flags: str, git_flags: tuple[str, ...] = ()) -> str:
 
 
 def read_only_status(path: Path) -> str:
+    if git(path, "rev-parse", "--show-prefix").rstrip("\r\n"):
+        raise WorkspaceError(f"Read-only status requires the worktree root: {path}")
     for args in (("ls-files", "--stage", "-z"), ("ls-tree", "-rz", "HEAD")):
         entries = git(path, *READ_ONLY_GIT_FLAGS, *args)
         if any(entry.startswith("160000 ") for entry in entries.split("\0")):
@@ -67,6 +69,8 @@ def read_only_status(path: Path) -> str:
                       allowed_returncodes=(0, 1), error=WorkspaceError)
     drivers = {key.rsplit(".", 1)[0] for key in
                filters.stdout.decode("utf-8", errors="surrogateescape").split("\0") if key}
+    if any("=" in driver for driver in drivers):
+        raise WorkspaceError(f"Read-only status cannot disable a Git filter whose name contains '=': {path}")
     # Never run external converters or silently compare raw bytes in their place.
     overrides = tuple(arg for driver in sorted(drivers) for arg in (
         "-c", f"{driver}.clean=", "-c", f"{driver}.process=", "-c", f"{driver}.required=true"))

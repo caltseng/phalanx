@@ -46,9 +46,9 @@ It changes no execution state, writer release, authorization, preservation or re
    For helpers and Captains use `--worktree <actual Git worktree>`, or `--no-worktree` only after
    native inspection proves there is no Git worktree or persistent work. The check fetches the
    origin branch by default. Append `--read-only` when you can read the worktree but cannot
-   write to it or its Git metadata. That mode uses current origin refs and existing local
-   Git objects, without locking or fetching. Submodules and files that need an external
-   clean filter to be verified also block this mode. Missing evidence blocks archival and is recorded
+   write to it or its Git metadata. That mode requires the worktree root and uses current
+   origin refs and local Git objects without locking or fetching. It blocks on submodules
+   or when it cannot disable or avoid an external clean filter. Missing evidence is recorded
    through the same archive receipts. Both modes require a clean worktree. Repository eligibility
    follows the server registry and this runner's verified checkout mapping, not charter repository lists.
    If a completed writer's PR branch was deleted,

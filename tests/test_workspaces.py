@@ -81,6 +81,19 @@ class WorkspaceTests(unittest.TestCase):
         with self.assertRaisesRegex(WorkspaceError, "cannot verify submodules"):
             self.manager.inspect("item", read_only=True)
 
+    def test_read_only_status_rejects_filter_name_with_config_separator(self):
+        workspace = self.prepare()
+        git(workspace.path, "config", "filter.asset=v2.clean", "cat")
+        with self.assertRaisesRegex(WorkspaceError, "cannot disable a Git filter"):
+            workspaces.read_only_status(workspace.path)
+
+    def test_read_only_status_requires_worktree_root(self):
+        workspace = self.prepare()
+        nested = workspace.path / "nested"
+        nested.mkdir()
+        with self.assertRaisesRegex(WorkspaceError, "requires the worktree root"):
+            workspaces.read_only_status(nested)
+
     def test_isolation_and_dirty_recovery_at_current_head(self):
         first = self.prepare("../item:α")
         second = self.prepare("item:α")
