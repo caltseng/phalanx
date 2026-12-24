@@ -36,7 +36,6 @@ type configuration struct {
 	home                                  *string
 	port                                  int
 	localBoard                            bool
-	readableItemBranches                  bool
 	storage, postgresDSN                  string
 	pgMaxConnections                      int
 	container                             bool
@@ -209,13 +208,6 @@ func configure(host string, port int, assets string, lookup func(string) (string
 		forwardedAllowIPs: "127.0.0.1"}
 	if err := configureStorage(&config, lookup); err != nil {
 		return config, err
-	}
-	switch getenv("PHALANX_READABLE_ITEM_BRANCHES") {
-	case "", "0":
-	case "1":
-		config.readableItemBranches = true
-	default:
-		return config, errors.New("PHALANX_READABLE_ITEM_BRANCHES must be 1 to enable readable branches, or 0 or unset")
 	}
 	if value, present := lookup("FORWARDED_ALLOW_IPS"); present {
 		config.forwardedAllowIPs = value
@@ -392,7 +384,6 @@ func serve(ctx context.Context, config configuration) (result error) {
 		}
 	}()
 	app := application.New(store)
-	app.ReadableItemBranches = config.readableItemBranches
 	if err := app.StartReconciliation(ctx); err != nil {
 		return err
 	}

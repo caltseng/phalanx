@@ -24,7 +24,7 @@ from phalanx.file_lock import try_file_lock
 from phalanx.transitions import item_branch
 
 from fixtures import (
-    OWNER, RUNNER, WAIT_SECONDS, SharedServerFixture, claim_stage, connect, git, initialize,
+    OWNER, RUNNER, WAIT_SECONDS, SharedServerFixture, claim_stage, connect, digest, git, initialize,
     write_transaction,
 )
 from reconciler_fixtures import BASE, FakeGitHub, pull_request
@@ -1091,8 +1091,11 @@ class ReconcilerPassTest(unittest.TestCase):
         self.assertEqual(sent, [{"event": "flag", **flag}])
 
     def test_an_unpublished_branch_is_checked_against_its_base(self):
-        merged, ahead, missing = "one", "two", "three"
-        self.repository({item_branch(merged): False, item_branch(ahead): True})
+        merged, ahead, missing = "a" * 32, "b" * 32 + "--check-branch", "three"
+        self.repository({
+            f"phalanx/{digest(merged)}": False,
+            f"phalanx/check-branch-{digest(ahead)[:12]}": True,
+        })
         self.github["repo"] = FakeGitHub()
         api = FakeAPI([execution(merged), execution(ahead), execution(missing)],
                       {"repo": "git@github.com:Example/Repo.git"})

@@ -93,7 +93,7 @@ class WorkspaceTests(unittest.TestCase):
             self.prepare(manager=WorkspaceManager(nested, "https://github.com/owner/other", self.root))
         self.assertFalse(self.root.exists())
 
-    def test_readable_branch_is_stable_and_keeps_full_digest_worktree_key(self):
+    def test_both_branch_formats_keep_stable_full_digest_worktree_keys(self):
         first_id = "a" * 32 + "--raised-answer"
         second_id = "b" * 32 + "--raised-answer"
         first = self.prepare(first_id)
@@ -104,6 +104,12 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(git(first.path, "check-ref-format", "--branch", first.branch), first.branch)
         self.assertNotEqual(first.branch, second.branch)
         self.assertEqual(self.prepare(first_id), first)
+        legacy_id = "c" * 32
+        legacy = self.prepare(legacy_id)
+        legacy_digest = hashlib.sha256(legacy_id.encode()).hexdigest()
+        self.assertEqual(legacy.branch, f"phalanx/{legacy_digest}")
+        self.assertTrue(legacy.path.name.endswith(f"-{legacy_digest}"))
+        self.assertEqual(self.prepare(legacy_id), legacy)
 
     def test_origin_preparation_verifies_checkout_once_and_preserves_existing_work(self):
         remote = self.directory / "origin.git"
