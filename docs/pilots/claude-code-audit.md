@@ -2,8 +2,8 @@
 
 This audit checks whether Phalanx works with Claude Code as both Captain and writer runtime.
 It covers every Captain and writer path in the direct-session contract. Evidence cites the
-audited base `be986bc8` by file and symbol or section. Fixes keep one adapter per runtime and add no runtime
-preference to core.
+audited base `be986bc8` by file and symbol or section. Fixes keep one adapter per runtime
+and add no runtime preference to core.
 
 **Result:** Claude Code can now follow the same stage and recovery contract in contract tests.
 PH-23 stays open for Claude Code until a live pilot verifies the assumptions listed under
@@ -15,7 +15,7 @@ PH-23 stays open for Claude Code until a live pilot verifies the assumptions lis
 | --- | --- | --- | --- | --- |
 | 1 | Registration (`shift start --session-ref`) and session aliases | `PREFIX` in `phalanx/session_links.py` knew only `ghapp://sessions/` and `codex://threads/`; so did `nativePrefixes` in `server/internal/application/sessions.go` | A Claude Code Captain's bare UUID was recorded as non-native | Added `claude-code://sessions/` on both sides |
 | 2 | Current Captain, delegated intake | `CurrentCaptain` in `server/internal/application/captains.go` returns no Captain for non-native references; `delegated_intake` in `phalanx/charter.py` rejects an unprefixed `captain_session` | `shift current` and charter intake failed for a Claude Code Captain | Fixed by finding 1; the end-to-end test resolves the Captain |
-| 3 | Registry removal and binding scope | `RemoveCaptain` and `captainsMatchingSession` in `server/internal/application/captains.go` require native identity | Ended Claude Code registrations could not be removed by native evidence | Fixed by finding 1 |
+| 3 | Registry removal and binding scope | `RemoveCaptain` in `server/internal/application/captains.go` requires native identity for session evidence; `captainsMatchingSession` matches opaque references for activity and checks runtime scope for native references | Ended Claude Code registrations could not be removed by native evidence | Fixed by finding 1 |
 | 4 | Scribe session links | `parseSessionReference` and `sessionTarget` in `server/internal/application/sessions.go` turn every native prefix into an app link | Claude Code has no openable session URL | Added a `linkable` flag; Claude Code sessions show "recorded session; this runtime has no openable session link" |
 | 5 | Writer launch readiness | `_mapping_block` in `phalanx/shift.py` requires `session_workspace` unless the runtime is `codex` | Captain mapping reported Claude Code runners as not configured | Path-launched runtimes (`codex`, `claude-code`) share one set (`session_links.PATH_LAUNCHED`) |
 | 6 | Writer launch and kickoff | Copilot uses `create_session`; Codex uses `open_worker_thread` in `phalanx/codex_threads.py` over app-server JSON-RPC. Neither exists in Claude Code | No way to start or recover a Claude Code writer | New adapter `phalanx/claude_code.py` and `shift claude-writer` (below) |
@@ -25,7 +25,7 @@ PH-23 stays open for Claude Code until a live pilot verifies the assumptions lis
 | 10 | Captain usage finalization | See `configure_shift_parser` and `_usage_command` in `phalanx/shift_cli.py`. `usageBackfillFilter` in `server/internal/application/usage.go` selects only `copilot-app`, and `usageBackfill` in `server/internal/sqlstore/usage.go` filters on that runtime | Provisional Claude Code usage would never be finalized | `shift usage --claude-code`; backfill now covers a runtime list |
 | 11 | Usage provider and capability text | `provider_for` in `phalanx/quota.py` maps no Claude provider; `usageProjection` in `server/internal/application/usage_projection.go` lists only two runtimes | Usage showed an unknown provider and no capability note | `anthropic` provider and a Claude Code capability note |
 | 12 | Questions, owner decisions, progress and results | All go through `work question`/`progress`/`result` over HTTP | None found: runtime-neutral | Covered by the shared contract tests |
-| 13 | Archive check | `archive_status` and `archive_result` in `phalanx/shift_archive.py` handle outcomes neutrally; “Creator-owned cleanup” in `phalanx/prompts/cleanup.md` archives Copilot writers only | No native archive in Claude Code | Documented as refused, like Codex; record the refusal |
+| 13 | Archive check | `archive_status` and `archive_result` in `phalanx/shift_archive.py` handle outcomes neutrally; “Creator-owned cleanup” in `phalanx/prompts/cleanup.md` limits archiving an idle writer without a separate stop to completed Copilot App writers | No native archive in Claude Code | Documented as refused, like Codex; record the refusal |
 | 14 | Prompt texts | “Usage at publication or delivery” in `phalanx/prompts/worker.md`, “Non-blocking Copilot App usage backfill” in `phalanx/prompts/cleanup.md`, “Own intake” in `phalanx/prompts/intake.md` and “Every wake” in `phalanx/prompts/captain.md` name only Copilot or Codex mechanisms | Claude Code sessions had no instructions | Each prompt now names the Claude Code mechanism |
 | 15 | Docs | The “Runtime capabilities” table in `docs/direct-path.md` had two runtime columns; `README.md` had no runtime mapping | No operator guidance | Added [docs/claude-code.md](../claude-code.md) with a capability mapping and steps, linked from the direct-path guide; added a usage section and a README runtime table |
 
