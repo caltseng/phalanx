@@ -12,14 +12,10 @@ from pathlib import Path
 import time
 
 from .charter import ShiftError
+from .claude_code import _same_path
 from .codex_rpc import AppServer, RequestError
 from .file_lock import wait_file_lock
 from .git import git_text
-
-
-def _same_path(left, right):
-    return bool(left and right) and os.path.normcase(os.path.normpath(left)) == os.path.normcase(
-        os.path.normpath(right))
 
 
 def _git_dirs(worktree):

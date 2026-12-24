@@ -333,24 +333,31 @@ def _codex_command(config):
     return config.get("codex_app_server")
 
 
-def _codex_thread_command(api, config, args):
-    command = _codex_command(config)
-    launch = json.loads(args.launch.read_text(encoding="utf-8-sig"))
+def _read_launch(path):
+    launch = json.loads(path.read_text(encoding="utf-8-sig"))
     if not isinstance(launch, dict) or not isinstance(launch.get("writer"), dict):
         raise ShiftError("The launch file must hold one `shift launch` result")
-    thread = codex_threads.open_worker_thread(launch, command=command)
-    route = (f"/v1/items/{_q(launch['item_id'])}/executions/{_q(launch['execution_id'])}/writer")
+    return launch
+
+
+def _confirm_writer(api, captain, launch, session_id):
+    route = f"/v1/items/{_q(launch['item_id'])}/executions/{_q(launch['execution_id'])}/writer"
     confirmed = api(route, method="PATCH", body={
-        "captain_id": args.captain, "writer_id": launch["writer"]["id"], "session_id": thread["session_id"]})
-    return {"thread": thread, "writer": confirmed.get("writer", confirmed)}
+        "captain_id": captain, "writer_id": launch["writer"]["id"], "session_id": session_id})
+    return confirmed.get("writer", confirmed)
+
+
+def _codex_thread_command(api, config, args):
+    command = _codex_command(config)
+    launch = _read_launch(args.launch)
+    thread = codex_threads.open_worker_thread(launch, command=command)
+    return {"thread": thread, "writer": _confirm_writer(api, args.captain, launch, thread["session_id"])}
 
 
 def _claude_writer_command(api, config, args):
     if config["runtime"] != claude_code.RUNTIME:
         raise ShiftError("This command needs a shift config whose runtime is claude-code")
-    launch = json.loads(args.launch.read_text(encoding="utf-8-sig"))
-    if not isinstance(launch, dict) or not isinstance(launch.get("writer"), dict):
-        raise ShiftError("The launch file must hold one `shift launch` result")
+    launch = _read_launch(args.launch)
     plan = claude_code.writer_launch(launch, command=config.get("claude_code"))
     session_id, worktree = plan["session_id"], plan["worktree"]
     if plan["session"] is None:
@@ -365,10 +372,8 @@ def _claude_writer_command(api, config, args):
                 "argv": plan["argv"],
                 "next": ("Rerun once the visible session records its first message" if started else
                          "Start argv unchanged in a new visible terminal at cwd, then rerun")}
-    route = f"/v1/items/{_q(launch['item_id'])}/executions/{_q(launch['execution_id'])}/writer"
-    confirmed = api(route, method="PATCH", body={
-        "captain_id": args.captain, "writer_id": launch["writer"]["id"], "session_id": session_id})
-    return {"status": "confirmed", "session_id": session_id, "writer": confirmed.get("writer", confirmed)}
+    return {"status": "confirmed", "session_id": session_id,
+            "writer": _confirm_writer(api, args.captain, launch, session_id)}
 
 
 def _shift_command(config, config_path, home):
