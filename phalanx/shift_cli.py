@@ -437,6 +437,12 @@ def run_shift(args):
         home, args.config = direct_config("shift", args.home)
     config = load_config(args.config, home=home)
     charter = load_charter(config)
+    if config.get("workspace_read_only") and (
+            args.shift_command in {"codex-thread", "claude-writer", "maintenance", "maintenance-reconcile"}
+            or args.shift_command == "archive-check" and not args.no_worktree
+            or args.shift_command == "worktree-reclaim" and args.apply):
+        raise ShiftError(f"{args.shift_command} requires an authorized writable workspace; "
+                         "native session and cleanup ownership still apply")
     if args.shift_command == "charter":
         result = charter
     elif args.shift_command == "client-check":

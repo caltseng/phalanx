@@ -169,6 +169,36 @@ unavailable entry in later inventories until native inspection supersedes it.
 execution's** `state.target` in the writer kickoff. Without an environment, the kickoff
 says it is not configured; the [worker prompt](../phalanx/prompts/worker.md) covers the rest.
 
+### Read-only Captain workspace
+
+Deploy the updated API before adopting the updated Captain CLI and prompts. Give a Captain
+whose runtime cannot write the configured worktrees a separate shift config with
+`"workspace_read_only": true`. Use that config in its scheduled wake and all of its shift
+commands. This is a restriction, not a way to grant or detect filesystem access. Keep the
+existing verified checkout mappings, native trust observations and Scout credentials. The
+Captain can heartbeat, run Scout with its existing scope and reconcile visible state without
+writing launch observations, refreshing prepared checks, or preparing item worktrees. Once
+advertised, read-only status stays on that registration; moving to a writable placement needs
+a new native Captain registration.
+
+Dispatch uses the shared queue. Configure a separate, natively authorized writable Captain
+with its own registration, wake schedule, applicable charter and normal runner credentials.
+It needs runtime permission to write the managed worktree root and necessary Git metadata,
+and to create and inspect native writer sessions. The read-only Captain can notify an
+eligible peer using its verified native binding; the peer rechecks its own authority and
+capacity and uses its normal launch and full-nonce reconciliation. A wake hint is not a
+reservation or a credential handoff. If no eligible writable Captain exists, the queue
+reports the blocker and retains the items. This repository cannot grant the runtime's
+workspace or native-session permissions; the operator must provision the writable placement.
+Cleanup stays with the native creator (or documented retirement handling). If an owner cannot
+run the preservation check, leave the session and worktree intact.
+
+Verify adoption with a scheduled read-only wake: confirm Scout status/cursor advances when due,
+the Captain reports `workspace_blocker`, and no local launch observation or prepared checks
+are written. Confirm a queued item names only authorized writable Captains for pickup, and
+that a writable Captain can reserve and confirm it normally. If an actual launch is
+interrupted, use the normal exact-nonce recovery; do not start a duplicate as a test.
+
 ### Prepared checks environments
 
 Keep each repository's prepared checks environment outside item worktrees and record its

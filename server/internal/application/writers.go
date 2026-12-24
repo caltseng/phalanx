@@ -370,6 +370,9 @@ func (a *App) RegisterWriter(ctx context.Context, itemID, executionID string, re
 		if err != nil {
 			return err
 		}
+		if pickup.WorkspaceReadOnly {
+			return &Conflict{readOnlyPickup}
+		}
 		pause := findPause(admission.Capacity.PausedScopes, request.Runtime, pickup.account, true)
 		if pause == nil {
 			pause = findPause(admission.Capacity.PausedScopes, pickup.runtime, pickup.account, true)

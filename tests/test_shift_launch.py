@@ -202,7 +202,18 @@ class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
     def test_fill_stops_on_lost_registration_reply_and_replays_only_that_item(self):
         self.request("/v1/dispatch/settings", OWNER, {"max_writers": 3, "max_building_writers": 3}, method="PUT")
         captain = shift.start(self.api, self.charter, "chat-1", config=self.config)["captain"]["id"]
+        coordinator = shift.start(self.api, self.charter, "read-only",
+                                  config={**self.config, "workspace_read_only": True})["captain"]["id"]
         first, item, later = self.item(priority="urgent"), self.item(), self.item(priority="low")
+        # A normal-config heartbeat cannot convert the coordinator into the writable peer.
+        beat = shift.heartbeat(self.api, self.charter, coordinator, config=self.config)
+        self.assertTrue(beat["captain"]["pickup"]["workspace_read_only"])
+        status = shift.status(self.api, self.charter, coordinator)
+        self.assertEqual(status["launch_deficit"], 0)
+        self.assertTrue(all(row["pickup"]["captain_ids"] == [captain] for row in status["items"]))
+        with self.assertRaisesRegex(ValueError, "read-only workspace"):
+            shift.launch(self.api, self.config, self.charter, coordinator, item["id"])
+        self.assertFalse(Path(self.config["worktrees"]).exists())
         committed = []
 
         def lose_reply(route, **options):
@@ -223,6 +234,7 @@ class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(shift.launch(self.api, self.config, self.charter, captain, later["id"])["status"], "running")
 
         original = committed[0]["writer"]
+        self.assertEqual(original["captain_id"], captain)
         pending = self.api(f"/v1/operator/items/{item['id']}")["item"]
         self.assertEqual(pending["writer"]["state"], "launching")
         self.assertEqual(pending["writer"]["nonce"], original["nonce"])

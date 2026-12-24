@@ -368,13 +368,14 @@ func (a *App) CaptainHeartbeat(ctx context.Context, id string, request contract.
 			if request.Pickup != nil {
 				pickup = *request.Pickup
 			}
+			previous, err := captainPickup(row)
+			if err != nil {
+				return err
+			}
 			if pickup.MachineName == nil {
-				previous, err := captainPickup(row)
-				if err != nil {
-					return err
-				}
 				pickup.MachineName = previous.MachineName
 			}
+			pickup.WorkspaceReadOnly = pickup.WorkspaceReadOnly || previous.WorkspaceReadOnly
 			text, err := contract.Canonical(pickup)
 			if err != nil {
 				return err

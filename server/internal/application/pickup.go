@@ -11,13 +11,16 @@ import (
 )
 
 type pickupCaptain struct {
-	ID           string
-	Repositories map[string]*string
-	Initialized  bool
-	RawPickup    json.RawMessage
-	Runtime      string
-	Account      string
+	ID                string
+	Repositories      map[string]*string
+	Initialized       bool
+	RawPickup         json.RawMessage
+	Runtime           string
+	Account           string
+	WorkspaceReadOnly bool
 }
+
+const readOnlyPickup = "Workspace is read-only; use a separately authorized writable Captain"
 
 type stalePickupCaptain struct {
 	ID, Runtime, State, HeartbeatAt string
@@ -61,7 +64,8 @@ func pickupSnapshot(tx storage.Tx, now time.Time) (pickupContext, error) {
 		}
 		result.Captains = append(result.Captains, pickupCaptain{ID: row.ID, Repositories: pickup.Repositories,
 			Initialized: pickup.CharterRepositories != nil,
-			RawPickup:   json.RawMessage(row.PickupJSON), Runtime: pickup.runtime, Account: pickup.account})
+			RawPickup:   json.RawMessage(row.PickupJSON), Runtime: pickup.runtime, Account: pickup.account,
+			WorkspaceReadOnly: pickup.WorkspaceReadOnly})
 	}
 	holds, err := tx.ActiveCaptainHolds()
 	if err != nil {
@@ -113,6 +117,9 @@ func staleReadyPickup(captains []storage.Captain, live map[string]storage.Captai
 		pickup, err := captainPickup(captain)
 		if err != nil {
 			return nil, err
+		}
+		if pickup.WorkspaceReadOnly {
+			continue
 		}
 		entry := stalePickupCaptain{ID: captain.ID, Runtime: pickup.runtime, State: captain.State, HeartbeatAt: captain.HeartbeatAt}
 		for repositoryID, blocker := range pickup.Repositories {
@@ -222,9 +229,13 @@ func pickupDecisionForState(row storage.QueueProjection, state State, now time.T
 			"Use `python -m phalanx onboard` on an eligible runner, then heartbeat its readiness"), nil
 	}
 	reasons, unpaused, paused := []string{}, []string{}, []string{}
+	readOnly := false
 	for _, captain := range scoped {
 		if reason := captain.Repositories[row.RepositoryID]; reason != nil {
 			reasons = append(reasons, describePickupCaptain(captain.ID, captain.Runtime)+": "+*reason)
+		} else if captain.WorkspaceReadOnly {
+			reasons = append(reasons, describePickupCaptain(captain.ID, captain.Runtime)+": "+readOnlyPickup)
+			readOnly = true
 		} else if pause := findPause(current.Capacity.PausedScopes, captain.Runtime, captain.Account, true); pause != nil {
 			paused = append(paused, describePause(*pause))
 		} else {
@@ -232,6 +243,10 @@ func pickupDecisionForState(row storage.QueueProjection, state State, now time.T
 		}
 	}
 	if len(unpaused) == 0 && len(paused) == 0 {
+		if readOnly {
+			return blockedRepositoryPickup(stale, "repository_blocked", strings.Join(reasons, "; "),
+				"Start or heartbeat an authorized writable Captain with a verified checkout and native trust"), nil
+		}
 		return blockedRepositoryPickup(stale, "repository_blocked", strings.Join(reasons, "; "),
 			"Use `python -m phalanx onboard` to repair checkout placement, or resolve native trust in the runtime; then heartbeat readiness"), nil
 	}

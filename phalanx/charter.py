@@ -46,6 +46,8 @@ def load_config(path, *, home=None):
         raise ShiftError(f"Shift config {path} needs {', '.join(missing)}")
     if not isinstance(config["repositories"], dict):
         raise ShiftError("Shift config repositories must map repository IDs to checkout settings")
+    if "workspace_read_only" in config and type(config["workspace_read_only"]) is not bool:
+        raise ShiftError("Shift config workspace_read_only must be a boolean")
     for repository, mapping in config["repositories"].items():
         if "checks_environment" in mapping:
             environment = mapping["checks_environment"]

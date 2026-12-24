@@ -10,6 +10,7 @@ import (
 type Pickup struct {
 	Repositories        map[string]*string `json:"repositories"`
 	CharterRepositories *[]string          `json:"charter_repositories,omitempty"`
+	WorkspaceReadOnly   bool               `json:"workspace_read_only,omitempty"`
 	// Runtime and Account identify the Captain's provider scope for scoped dispatch pauses.
 	Runtime *string `json:"runtime,omitempty"`
 	Account *string `json:"account,omitempty"`
@@ -168,7 +169,11 @@ func (v *validator) pickup(value any, prefix []any) Pickup {
 			result.CharterRepositories = &repositories
 		}
 	}
-	v.extras(ObjectKeys(value), []string{"repositories", "charter_repositories", "runtime", "account", "machine_name"}, prefix)
+	if value, exists := body["workspace_read_only"]; exists {
+		result.WorkspaceReadOnly = v.boolean(value, location(prefix, "workspace_read_only"), true)
+	}
+	v.extras(ObjectKeys(value), []string{"repositories", "charter_repositories", "runtime", "account",
+		"machine_name", "workspace_read_only"}, prefix)
 	return result
 }
 

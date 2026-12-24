@@ -44,6 +44,8 @@ LAUNCH_OBSERVATION = ".phalanx-launch-observation.json"
 LAUNCH_OBSERVATION_SECONDS = 7 * 24 * 60 * 60
 # The canonical project link in the worker PR-description footer; `pr_footer_url` overrides it.
 DEFAULT_PR_FOOTER_URL = "https://github.com/caltseng/phalanx"
+READ_ONLY_WORKSPACE = ("This Captain has a read-only workspace. Dispatch requires a separately authorized "
+                       "writable Captain using its own registration and native session tools.")
 
 
 def shift_bounds(captain, charter, now=None):
@@ -77,6 +79,8 @@ def pickup_scope(api, charter, config=None, *, remotes=None):
     scope = {"repositories": repositories, "charter_repositories": charter["repositories"]}
     # Provider scope for owner-set scoped dispatch pauses; account is optional operator config.
     if config is not None:
+        if config.get("workspace_read_only"):
+            scope["workspace_read_only"] = True
         for key in ("runtime", "account"):
             if config.get(key):
                 scope[key] = config[key]
@@ -166,7 +170,8 @@ def heartbeat(api, charter, captain_id, *, wake=False, state=None, focus=None, s
     if include_launch:
         observed = status(api, charter, captain_id, captain=captain)
         result.update(_launch_obligation(observed, captain_id))
-        if config is not None and focus is not None and not result["launch_deficit"]:
+        if (config is not None and not captain["pickup"].get("workspace_read_only")
+                and focus is not None and not result["launch_deficit"]):
             flags = refresh_prepared_checks(api, config, captain, observed["flags"], remotes)
             if flags is not observed["flags"]:
                 result["flags"] = flags
@@ -450,6 +455,9 @@ def launch(api, config, charter, captain_id, item_id, *, replaces=None,
         raise ShiftError("Charter revision changed; re-read current requirements before launch")
     if independent_final_head_review and charter_revision is None:
         raise ShiftError("Independent final-head review projection requires --charter-revision")
+    if config.get("workspace_read_only") or api(f"/v1/captains/{_q(captain_id)}")["pickup"].get(
+            "workspace_read_only"):
+        raise ShiftError(READ_ONLY_WORKSPACE)
     item = api(f"/v1/items/{_q(item_id)}")
     repository = item["repository_id"]
     remote = repository_remotes(api).get(repository)
@@ -682,7 +690,11 @@ def next_wake(api, charter, captain, now=None, *, items=None, flags=None):
 def launch_fill(api, config, charter, captain_id, *, independent_final_head_review=False,
                 charter_revision=None):
     """Reserve a bounded batch through the same atomic, replayable per-item admission."""
+    if config.get("workspace_read_only"):
+        raise ShiftError(READ_ONLY_WORKSPACE)
     observed = status(api, charter, captain_id)
+    if observed["captain"]["pickup"].get("workspace_read_only"):
+        raise ShiftError(READ_ONLY_WORKSPACE)
     launches, errors = [], []
 
     def mark_registration():
@@ -744,10 +756,14 @@ def wake(api, charter, captain_id, *, config):
     else:
         scout_status = {key: value for key, value in scout_status.items() if key not in ("claim", "blocked_reason")}
     observed = status(api, charter, captain_id, captain=latest_captain, issue_scout=scout_status)
-    if not observed["launch_deficit"]:
-        observed["flags"] = refresh_prepared_checks(api, config, latest_captain, observed["flags"], remotes)
     result["status"] = observed
     result.update({key: observed[key] for key in ("launch_deficit", "required_fill_action")})
+    if latest_captain["pickup"].get("workspace_read_only"):
+        result["workspace_blocker"] = READ_ONLY_WORKSPACE
+        result["launch_stalls"] = []
+        return result
+    if not observed["launch_deficit"]:
+        observed["flags"] = refresh_prepared_checks(api, config, latest_captain, observed["flags"], remotes)
     now = datetime.fromisoformat(captain["heartbeat_at"])
     previously_eligible = observe_launch_eligibility(
         config["worktrees"], captain_id, current.get("wake_at"), captain.get("wake_at"),

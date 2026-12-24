@@ -127,6 +127,13 @@ in `phx shift prompt cleanup`, never `shift wake`.
    *Keep work moving*. If a batch stops or leaves capacity unused, reserve other eligible
    items with `--item` rather than repeating an unchanged batch with unresolved errors.
    Launch each `launch_stalls` item now or record its specific blocker.
+   If `workspace_blocker` reports a read-only workspace, do not launch or do local maintenance
+   or worktree preservation checks. Use fresh item `pickup.captain_ids` and verified native
+   inventory to notify an eligible, already authorized writable Captain that queued work is
+   available; its own wake and fill make the reservation and it owns native launch and recovery.
+   Send only a wake hint, not credentials, writer kickoffs or instructions to act under your ID.
+   If no eligible Captain exists because workspace access is missing, report that prerequisite
+   and leave queued work intact. Continue Scout and non-writing reconciliation within your scope.
 3. **Reconcile.** Use the latest status for items, flags, cleanup and pickup; refresh it with
    `phx shift status --as-captain <your id>` if coordination changed state since step 2.
    Status visibility never grants authority. Inspect your open or inherited writers natively,
