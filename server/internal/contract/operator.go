@@ -83,7 +83,11 @@ func ValidateLabel(value, locationType string) []Issue {
 
 func ValidateBoardIdentifier(value, name string) []Issue {
 	v := validator{}
-	v.text(value, []any{"path", name}, false, 0, 0, cursorID)
+	pattern, max := cursorID, 0
+	if name == "item_id" {
+		pattern, max = boardItemID, 34+BranchSlugLimit
+	}
+	v.text(value, []any{"path", name}, false, 0, max, pattern)
 	return v.issues
 }
 
@@ -97,6 +101,20 @@ func EncodeCursor(scope string, key []any) (string, error) {
 
 var cursorStamp = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}\+00:00$`)
 var cursorID = compileTextPattern(`^[0-9a-f]{32}$`)
+
+const BranchSlugLimit = 40
+const boardIDPrefix = `^[0-9a-f]{32}`
+const branchSlugPattern = `--([a-z0-9]+(?:-[a-z0-9]+)*)`
+
+var boardItemID = compileTextPattern(boardIDPrefix + `(?:` + branchSlugPattern + `)?$`)
+var readableItemID = regexp.MustCompile(boardIDPrefix + branchSlugPattern + `$`)
+
+func ReadableItemSlug(id string) string {
+	if parts := readableItemID.FindStringSubmatch(id); parts != nil && len(parts[1]) <= BranchSlugLimit {
+		return parts[1]
+	}
+	return ""
+}
 
 func DecodeCursor(cursor *string, scope string, shape []string) ([]any, error) {
 	if cursor == nil {
@@ -137,6 +155,11 @@ func DecodeCursor(cursor *string, scope string, shape []string) ([]any, error) {
 		case "id":
 			text, ok := key[index].(string)
 			if !ok || !cursorID.MatchString(text) {
+				return nil, invalid
+			}
+		case "item_id":
+			text, ok := key[index].(string)
+			if !ok || len(text) > 34+BranchSlugLimit || !boardItemID.MatchString(text) {
 				return nil, invalid
 			}
 		case "rank", "version":

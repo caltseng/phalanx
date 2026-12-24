@@ -55,7 +55,7 @@
       await new Promise(resolve => setTimeout(resolve, 10));
     }
   };
-  const id = "a".repeat(32), execution = "b".repeat(32), previous = "c".repeat(32);
+  const id = "a".repeat(32) + "--searchable-report", execution = "b".repeat(32), previous = "c".repeat(32);
   const now = new Date().toISOString();
   const minutesAgo = minutes => new Date(Date.parse(now) - minutes * 60000).toISOString();
   const nativeId = "12345678-1234-1234-1234-123456789abc";
