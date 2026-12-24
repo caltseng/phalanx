@@ -30,8 +30,9 @@ non-blocking job and re-enabling. Writers run `phx work` as their kickoff's work
 5. Unrelated: don't debug it here. Stay held. Each delivery pass, look for the quarantine on
    the base (registry entry and marker) and the check's latest result. When the check passes,
    or after updating the branch to include the quarantine (a new head needs normal review),
-   run `phx work wait --clear` and continue under *Merge decision*. Re-run the command with
-   `--quarantine-item <id>` once the Captain names it.
+   get the current execution version from `phx work status`, run
+   `phx work wait --version <version> --clear` and continue under *Merge decision*.
+   Re-run `phx work check-failure` with `--quarantine-item <id>` once the Captain names it.
 
 Never merge with a red required check, bypass protections or make a check non-required.
 
