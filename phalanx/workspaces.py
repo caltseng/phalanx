@@ -12,7 +12,7 @@ from urllib.parse import unquote, urlsplit
 from .cli_errors import WorkspaceError
 from .file_lock import wait_file_lock
 from .git import git_text, run_git
-from .transitions import item_branch
+from .transitions import item_branch, item_digest
 
 @dataclass(frozen=True)
 class Workspace:
@@ -150,7 +150,7 @@ class WorkspaceManager:
     def reserved_location(self, common: Path, item_id: str) -> tuple[Path, str, str]:
         """Return the item's intended path, default branch and reservation ref."""
         branch = _item_branch(item_id)
-        item = branch.rsplit("/", 1)[1]
+        item = item_digest(item_id)
         repo = hashlib.sha256(os.fsencode(os.path.normcase(str(common)))).hexdigest()[:16]
         path = self.root / f"{repo}-{item}"
         if path.resolve() != path:

@@ -16,7 +16,7 @@ from .file_lock import lock
 from .git import git_text, run_git
 from .preview_budget import PreviewBudgetExceeded, remaining as remaining_preview_time, time_slice
 from . import reclaim_fence as fence
-from .transitions import item_branch
+from .transitions import item_digest
 from .workspaces import WorkspaceError, WorkspaceManager, _git_lock
 
 
@@ -283,7 +283,7 @@ def _scan(api, config, charter, repositories, *, measure, preview_page=None):
         suffixes = {path.name.rpartition("-")[2] for _, path, _ in direct} if preview_page else None
         for item, history in executions.items():
             remaining_preview_time(0)
-            if suffixes is not None and item_branch(item).split("/")[1] not in suffixes:
+            if suffixes is not None and item_digest(item) not in suffixes:
                 continue
             try:
                 location, default_branch, reservation = manager.reserved_location(common, item)

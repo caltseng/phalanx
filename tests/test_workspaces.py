@@ -1,4 +1,5 @@
 import concurrent.futures
+import hashlib
 import os
 from pathlib import Path
 from shutil import copytree
@@ -91,6 +92,18 @@ class WorkspaceTests(unittest.TestCase):
         with self.assertRaisesRegex(WorkspaceError, "worktree root"):
             self.prepare(manager=WorkspaceManager(nested, "https://github.com/owner/other", self.root))
         self.assertFalse(self.root.exists())
+
+    def test_readable_branch_is_stable_and_keeps_full_digest_worktree_key(self):
+        first_id = "a" * 32 + "--raised-answer"
+        second_id = "b" * 32 + "--raised-answer"
+        first = self.prepare(first_id)
+        second = self.prepare(second_id)
+        digest = hashlib.sha256(first_id.encode()).hexdigest()
+        self.assertEqual(first.branch, f"phalanx/raised-answer-{digest[:12]}")
+        self.assertTrue(first.path.name.endswith(f"-{digest}"))
+        self.assertEqual(git(first.path, "check-ref-format", "--branch", first.branch), first.branch)
+        self.assertNotEqual(first.branch, second.branch)
+        self.assertEqual(self.prepare(first_id), first)
 
     def test_origin_preparation_verifies_checkout_once_and_preserves_existing_work(self):
         remote = self.directory / "origin.git"

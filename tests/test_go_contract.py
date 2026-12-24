@@ -23,10 +23,21 @@ class RetirementContractTest(ServerFixture, unittest.TestCase):
                         "id": "fixture", "remote": "https://github.com/example/fixture.git",
                     })[0], 200)
                     code, item = self.request("/v1/items", OWNER, {
-                        "repository_id": "fixture", "goal": "Retained G3 contract",
+                        "repository_id": "fixture", "goal": "Retained / G3 .. CONTRACT!",
                     }, {"Idempotency-Key": "g3-contract"})
                     self.assertEqual(code, 201)
+                    branch = item_branch(item["id"])
+                    self.assertRegex(branch, r"^phalanx/retained-g3-contract-[0-9a-f]{12}$")
                     execution = item["execution"]
+                    item_route = f"/v1/items/{item['id']}"
+                    execution_route = f"{item_route}/executions/{execution['id']}"
+                    code, edited = self.request(execution_route, OWNER, {
+                        "expected_version": execution["version"], "goal": "Edited goal",
+                    }, method="PATCH")
+                    self.assertEqual(code, 200, edited)
+                    code, current = self.get(item_route, OWNER)
+                    self.assertEqual(code, 200, current)
+                    self.assertEqual(item_branch(current["id"]), branch)
                     old = (datetime.now(UTC) - timedelta(days=2)).isoformat()
                     head, base, merge = "a" * 40, "b" * 40, "c" * 40
                     url = "https://github.com/example/fixture/pull/1"
@@ -37,11 +48,11 @@ class RetirementContractTest(ServerFixture, unittest.TestCase):
                         db.execute("UPDATE executions SET state_json=? WHERE id=?",
                                    (json.dumps(state), execution["id"]))
                         db.commit()
-                    route = f"/v1/items/{item['id']}/executions/{execution['id']}/github-observation"
+                    route = f"{execution_route}/github-observation"
                     code, response = self.request(route, RUNNER, {
                         "observed_at": old, "target_base": "main",
                         "pr": {"number": 1, "state": "closed", "merged": True, "draft": False,
-                               "head_ref": item_branch(item["id"]), "head_sha": head,
+                               "head_ref": branch, "head_sha": head,
                                "base_ref": "main", "base_sha": base, "merge_commit": merge,
                                "merged_at": old},
                         "deployment": {"commit": merge, "check_name": "Deploy", "state": "pending"},

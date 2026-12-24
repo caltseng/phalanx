@@ -12,8 +12,6 @@ import (
 	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
-func itemBranch(itemID string) string { return "phalanx/" + contract.Digest(itemID) }
-
 type observedPullPayload struct {
 	*contract.ObservedPull
 	URL string `json:"url"`

@@ -266,6 +266,9 @@ func (a *App) create(tx storage.Tx, request contract.Intake) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if Target(request.Target) != ReportTarget {
+		itemID = branchItemID(itemID, request.Goal)
+	}
 	body := request.Material()
 	delete(body, "dependencies")
 	if request.Label == nil {
