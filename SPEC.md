@@ -250,6 +250,9 @@ when the server updates that binding or registers a replacement writer.
 - Scoped pauses cover one Captain runtime/account. An owner quota threshold may apply them from
   verified provider quota observations; see [quota monitoring](docs/work-items.md#provider-quota-monitoring).
 - Captains consider repo mappings, charter scope, dependencies and retry time.
+- A Captain registered with read-only workspace placement can Scout with its normal scope
+  but is not eligible for pickup or new writer reservations. Writable Captains dispatch
+  under their own registration; a native wake hint grants no authority.
 - Every Captain heartbeat/status/wake computes `launch_deficit` as the nonnegative minimum
   of free Building slots, free Total slots and eligible scoped pickup count, with a required
   fill action when positive. Filling it is the first operational obligation of each wake,

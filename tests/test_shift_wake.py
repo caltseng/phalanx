@@ -16,6 +16,7 @@ from unittest import mock
 from phalanx import prepared_checks, prepared_native, shift, shift_cli, workspaces
 from phalanx.api_client import APIClient, APIError
 from phalanx.charter import load_charter
+from phalanx.issue_scout_client import scout as shift_scout
 from phalanx.work_cli import credential
 
 from fixtures import OWNER, RUNNER, connect, git, run_cli, write_transaction
@@ -542,6 +543,33 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         with connect(self.database, mode="ro") as db:
             self.assertEqual(db.execute("SELECT count(*) FROM captain_briefings WHERE captain_id=?", (captain,))
                              .fetchone()[0], 0)
+
+    def test_read_only_wake_scouts_and_reports_no_writable_pickup_without_worktree_writes(self):
+        self.config["workspace_read_only"] = True
+        self.config.pop("session_workspace", None)
+        self.config["runtime"] = "copilot-app"
+        captain = shift.start(self.api, self.charter, "read-only", config=self.config)["captain"]["id"]
+        item = self.item()
+        with (mock.patch("phalanx.issue_scout_client.scout", wraps=shift_scout) as scout,
+              mock.patch.object(shift, "refresh_prepared_checks") as refresh,
+              mock.patch.object(shift, "observe_launch_eligibility") as observe):
+            wake = shift.wake(self.api, self.charter, captain, config=self.config)
+        scout.assert_called_once_with(self.api, captain)
+        self.assertIsNone(wake["status"]["captain"]["pickup"]["repositories"][item["repository_id"]])
+        refresh.assert_not_called()
+        observe.assert_not_called()
+        self.assertIn("read-only", wake["workspace_blocker"])
+        self.assertEqual(wake["launch_deficit"], 0)
+        self.assertIsNone(wake["required_fill_action"])
+        decision, = [row["pickup"] for row in wake["status"]["items"] if row["item_id"] == item["id"]]
+        self.assertFalse(decision["eligible"])
+        self.assertIn("authorized writable Captain", decision["reason"])
+        for arguments in (("launch", "--captain", captain, "--fill"),
+                          ("archive-check", "--session", "child", "--by", "read-only", "--item", item["id"])):
+            blocked = self.shift_cli(*arguments)
+            self.assertNotEqual(blocked.returncode, 0)
+            self.assertIn("authorized writable", blocked.stderr)
+        self.assertFalse(Path(self.config["worktrees"]).exists())
 
     def test_wake_respects_trust_block_recorded_during_scouting(self):
         captain = shift.start(self.api, self.charter, "concurrent-trust-block-captain")["captain"]["id"]

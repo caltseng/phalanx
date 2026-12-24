@@ -87,6 +87,19 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
         self.assertNotIn("UNTRUSTED PRIVATE BODY", json.dumps(result))
         self.assertIsNone(self.claim())
 
+    def test_read_only_captain_claims_covered_scout_page_without_writer_authority(self):
+        captain = self.register_captain("read-only", workspace_read_only=True)
+        claim = self.claim(captain)
+        self.assertEqual(claim["repository_id"], "example")
+        self.submit(claim, [self.issue()])
+        item, = self.items()
+        execution = item["execution"]
+        with self.assertRaisesRegex(APIError, "Workspace is read-only"):
+            self.api(f"/v1/items/{item['id']}/executions/{execution['id']}/writer", body={
+                "expected_version": execution["version"], "captain_id": captain, "runtime": "test",
+                "nonce": "read-only-test-nonce", "token_digest": "0" * 64})
+        self.assertEqual(self.items()[0]["execution"]["state"]["status"], "queued")
+
     def test_cadence_only_save_preserves_claim_cursor_and_schedules_with_saved_frequency(self):
         first = self.claim()
         self.submit(first, [self.issue()], has_more=True)

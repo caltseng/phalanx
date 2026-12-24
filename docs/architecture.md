@@ -27,8 +27,10 @@ flowchart LR
     Charter["Operator charter and shift config"] --> Captain
     Captain["Native Captain chat: shift"] -->|Runner or owner bearer: bindings, actions, heartbeat| API
     Captain -->|Time-bounded batch of fenced issue-scout pages; local GitHub credential| GH
-    Captain -->|Native launch, confirm, coordinate| Writer
-    Captain -->|Due batches under the local worktree-root lock| Maintenance["Direct maintenance receipt"]
+    Captain -->|Read-only placement: wake hint only| Writable["Writable Captain with its own registration"]
+    Captain -->|Writable placement: native launch and confirmation| Writer
+    Writable -->|Native launch and confirmation| Writer
+    Captain -->|Writable placement: due batches under local lock| Maintenance["Direct maintenance receipt"]
     Writer["Native writer session: work"] -->|Scoped bearer: attempts, progress, results, questions| API
     Writer -->|Work in isolated item worktree| Git["Local Git and GitHub credentials"]
     Git -->|Push and publish; authorized auto-merge only| GH["GitHub PR, checks, reviews and merge"]

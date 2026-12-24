@@ -169,6 +169,12 @@ unavailable entry in later inventories until native inspection supersedes it.
 execution's** `state.target` in the writer kickoff. Without an environment, the kickoff
 says it is not configured; the [worker prompt](../phalanx/prompts/worker.md) covers the rest.
 
+### Read-only Captain workspace
+
+Deploy the API first, then update the Captain CLI and prompts. Set `workspace_read_only: true`
+in the shift config for all commands on that placement. Follow [read-only placement
+and dispatch](direct-sessions.md#read-only-placement-and-dispatch) to verify adoption.
+
 ### Prepared checks environments
 
 Keep each repository's prepared checks environment outside item worktrees and record its
