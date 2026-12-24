@@ -248,25 +248,23 @@ class ShiftPromptTest(unittest.TestCase):
                 "execution": {"id": "execution", "state": {"target": "checked_in", "publication_mode": "ready"}}}
         prompt = shift.kickoff(item, "worktree", "nonce", "phx work", "main")
         text = " ".join(prompt.split("## Merge decision", 1)[1].split("## Bounded optimization", 1)[0].split())
-        for requirement in ("Start an independent separate-context review agent from your runtime",
-                            "a qualified non-author reviewer", "Single-collaborator repositories aren't blockers",
-                            "escalate to the Captain if you cannot start a reviewer",
+        for requirement in ("Start a qualified non-author review agent in a separate runtime context",
+                            "even in single-collaborator repos", "escalate if no reviewer is available",
                             "phx work pre-merge --require-review --pr <URL> --head <SHA>",
                             "phx work review --pr <URL> --head <SHA> --reviewer-type agent "
                             "--reviewer-id <ID> --independent --verdict <VERDICT> --scope \"<scope>\" "
                             "--source \"<reference>\"",
-                            "Require a recorded, in-scope `APPROVE`; chat, self-review and absent GitHub "
-                            "requirements never substitute",
+                            "Only a recorded, in-scope `APPROVE` satisfies this gate",
                             "Re-review new heads",
-                            "Require successful `phx work pre-merge --pr <URL> --head <SHA>`",
-                            "Disable auto-merge and separately remove any merge-queue entry",
+                            "Immediately require successful `phx work pre-merge --pr <URL> --head <SHA>`",
+                            "Disable auto-merge and separately remove queue entries",
                             "verified non-bypass credentials",
                             "gh api --method PUT 'repos/<owner>/<repo>/pulls/<number>/merge' "
                             "-f 'sha=<SHA>' -f 'merge_method=<method>'",
                             "Hold and escalate if unverified or a queue is required",
                             "Never use `gh pr merge` on governed PRs",
-                            "Never substitute agent reviews for GitHub approvals or fabricate approvals",
-                            "green CI and GitHub-required reviews including CODEOWNERS",
+                            "green CI and required GitHub approvals (including CODEOWNERS); "
+                            "never substitute or fabricate approvals",
                             "never bypass protections as admin"):
             self.assertIn(requirement, text)
 
