@@ -219,6 +219,9 @@
       await until(() => doc.querySelector("#operator-session-status").textContent.startsWith("Could not verify access"));
       assert(doc.querySelector("#operator-session-status").textContent.includes("role (local) cannot operate Scribe") &&
         doc.querySelector("#operator-connect").hidden === false, "A non-owner token role is named, not called an owner token");
+      assert(doc.querySelector("#operator-session-status").textContent ===
+        "Could not verify access: This token's role (local) cannot operate Scribe. Check the token and server, then try again.",
+      "The sign-in error presents the reason and retry guidance without wrapping the reason in parentheses");
       doc.querySelector("#operator-token").value = "o".repeat(32);
       doc.querySelector("#operator-connect").requestSubmit();
     }
