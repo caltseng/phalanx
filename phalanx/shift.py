@@ -400,6 +400,12 @@ def _prepare_npm(worktree: Path, mapping: dict) -> None:
         raise ShiftError(f"{context}: {exc}") from exc
 
 
+def shift_prompt_command(work_command):
+    """The `shift prompt` command run by the same client prefix as `work_command`."""
+    prefix, separator, last = work_command.rstrip().rpartition(" ")
+    return f"{prefix} shift prompt" if separator and last == "work" else "phx shift prompt"
+
+
 def kickoff(item, worktree, nonce, work_command, base, checks_environment=None, *, writer_authority=None):
     criteria = item.get("acceptance_criteria") or []
     mode = item["execution"]["state"]["publication_mode"]
@@ -429,7 +435,7 @@ def kickoff(item, worktree, nonce, work_command, base, checks_environment=None, 
     return template.substitute(
         item_id=item["id"], execution_id=item["execution"]["id"], repository=item["repository_id"],
         target=item["execution"]["state"]["target"], goal=item["goal"], worktree=worktree, nonce=nonce, work=work_command,
-        base=base, branch=item_branch(item["id"]), publication=publication, publication_mode=mode,
+        shift_prompt=shift_prompt_command(work_command), base=base, branch=item_branch(item["id"]), publication=publication, publication_mode=mode,
         report_probe=report_probe,
         source_issue=source_issue,
         checks_environment=(f"`{checks_environment}`" if checks_environment is not None

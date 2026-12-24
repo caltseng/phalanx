@@ -33,12 +33,12 @@ without a separate stop when fresh Phalanx status binds that exact native sessio
 to its exact `completed` execution and retired binding. Verify creator ownership (or permitted
 ended-predecessor ownership), runtime archive authority and workspace scope. Native and Phalanx
 inspection must show no active writer, open PR, queued work, attached automation, pending trust
-decision or unanswered input/plan. Immediately run the preservation check below and require
-`can_archive: true`: all work must be pushed or durably saved, with no unsaved draft or other
-persistent session work left at risk. A stored report does not waive clean/pushed Git checks.
+decision, unanswered input/plan, unsaved draft or other persistent session work at risk.
+Immediately run the preservation check below and require `can_archive: true`; a stored report
+does not waive its clean/pushed Git checks.
 Re-read native and Phalanx state before the archive call; any change or unknown means keep it.
-Idle alone is never sufficient. This exception does not cover failed, cancelled, abandoned or
-replaced writers, helpers, Captains or other runtimes; their native end/stop rules still apply.
+This exception does not cover failed, cancelled, abandoned or replaced writers, helpers, Captains
+or other runtimes; their native end/stop rules still apply.
 It changes no execution state, writer release, authorization, preservation or refusal guard.
 
 1. Verify the session's state and workspace scope, then immediately run
@@ -58,16 +58,15 @@ It changes no execution state, writer release, authorization, preservation or re
    local-work failures keep `orphan_session`.
 2. If true and still eligible, call the runtime archive-session tool once. If the native
    operation also removes the direct Git worktree and cannot be scoped to the session alone,
-   skip it and record that capability gap. Only on native
-   confirmation record
+   skip it and record that capability gap. Verify the returned session and outcome. On a missing
+   or uncertain receipt, inspect the exact native session and reconcile with
+   `phx shift archive-status --session <ID> --by <your native session ID>` before any retry;
+   repair only the missing receipt against native evidence, never repeat a native effect to get a receipt.
+   Only on native confirmation record
    `phx shift archive-result --session <ID> --by <your native session ID> --outcome archived --reason "<native confirmation>"`.
-   If uncertain, inspect the exact native session and backend receipt before any retry.
    If refused or still uncertain, leave the session, record `--outcome refused` with the
-   exact reason and notify the owner once; the `orphan_session` flag remains. Never retry a
-   refused archive in a loop. Record `archived` later only on native proof that someone archived it.
-   Verify the returned session and outcome. On missing or uncertain receipt, reconcile with
-   `phx shift archive-status --session <ID> --by <your native session ID>`; repair only the
-   missing receipt against native evidence, never repeat a native effect to get a receipt.
+   exact reason and notify the owner once; the `orphan_session` flag remains and the refusal is
+   final. Record `archived` later only on native proof that someone archived it.
 
 ### Retirement sweep
 
@@ -123,29 +122,20 @@ delete files or impersonate the creator to clear a blocker. An unchanged blocker
 
 ### Non-blocking usage backfill
 
-For each `usage_backfill` entry, verify the exact native writer and its final turn. Use
-`session_id`, `usage_series.window_start` (or `created_at` when there is no series), and
-`ended_at` as the cutoff, not the current time. Collect when convenient, before or after
-archiving; pending usage never blocks `archive-check`.
+Usage backfill never delays archival (including `archive-check`) or delivery and holds no
+capacity; collect it when convenient, before or after archiving. For each `usage_backfill`
+entry, verify the exact native writer and its final turn. Use `session_id`,
+`usage_series.window_start` (or `created_at` when there is no series), and `ended_at` as the
+cutoff, not the current time. Never broaden the window or start a different series.
 
-Collect with
-`phx shift usage --captain CAPTAIN --item ITEM --execution EXECUTION --writer WRITER --native`.
-If no native source applies, use a verified `--file` snapshot or leave usage pending.
-For Copilot App, run the query from
-`phx shift prompt copilot-usage-query` using those values.
-
-Submit the row:
+With the acting Captain's ID and the entry's item, execution and writer IDs, collect with:
 
 ```text
-phx shift usage --captain CAPTAIN --item ITEM --execution EXECUTION --writer WRITER --native ROW.json
+phx shift usage --captain CAPTAIN --item ITEM --execution EXECUTION --writer WRITER --native [ROW.json]
 ```
 
-If the query has no row, the history is inaccessible, or the existing series cannot be
-collected from this source, record the specific sanitized reason instead:
-
-```text
-phx shift usage --captain CAPTAIN --item ITEM --execution EXECUTION --writer WRITER --unavailable "REASON"
-```
-
-Use the acting Captain's ID and the entry's item, execution, and writer IDs. Never broaden
-the window or start a different series.
+For Copilot App, produce `ROW.json` with the query from `phx shift prompt copilot-usage-query`
+using those values. If no native source applies, use a verified `--file` snapshot or leave
+usage pending. If the query has no row, the history is inaccessible, or the existing series
+cannot be collected from this source, replace `--native` with `--unavailable "REASON"` and the
+specific sanitized reason.

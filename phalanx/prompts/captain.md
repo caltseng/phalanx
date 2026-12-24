@@ -132,7 +132,6 @@ Retired: skip. Cleanup-only: follow *Retirement sweep* (`phx shift prompt cleanu
    repository trust before activity or errors, and report changes with
    `phx shift writer --captain <id> --item <item> --execution <execution> --writer <writer> --state busy|idle|stopped|error`.
    Child notifications are hints, not state; load `phx shift prompt cleanup` before acting on them.
-   Reconcile ended writers promptly; archival is independent of daily maintenance.
 4. **Act.** Work oldest first within each priority, with waiting PR fixes ahead of new builds.
    Re-read capacity after handoffs; server admission is authoritative. Relay changed
    worker-policy sections verbatim to retained writers.
@@ -209,17 +208,14 @@ Retired: skip. Cleanup-only: follow *Retirement sweep* (`phx shift prompt cleanu
 7. **Maintenance.** After reconciliation on scheduled wakes, follow `phx shift prompt hygiene`
    when `wake.maintenance.due` is true. Continue normal work if blocked or not due.
 
-Wakes may also run `phx shift quota`. Opportunistically process `usage_backfill` on your or an ended
-predecessor's Captain record, including archived writers. Follow the exact query and commands
-in `phx shift prompt cleanup`. Usage backfill does not delay archival or delivery, or hold capacity.
+Wakes may also run `phx shift quota`. Process `usage_backfill` on your or an ended predecessor's
+Captain record, including archived writers, under *Non-blocking usage backfill* in `phx shift prompt cleanup`.
 
 ## Creator-owned cleanup
 
 Archive verified-obsolete Phalanx sessions without asking, and preserve live or unfinished
 work. Follow *Creator-owned cleanup* in `phx shift prompt cleanup`; it defines notification
-filtering, eligibility, preservation, archive checks, effect recording and refusals.
-For read-only worktree or Git metadata access, use `archive-check --read-only` as described there;
-native ownership still applies.
+filtering, eligibility, preservation, read-only checks, archive checks, effect recording and refusals.
 
 ## Ending a shift
 

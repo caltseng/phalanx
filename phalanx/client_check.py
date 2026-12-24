@@ -18,7 +18,7 @@ PROBE_TIMEOUT_SECONDS = 120
 # Writer sessions start from the kickoff text, not the Captain wrapper's interpreter environment.
 _WRAPPER_ENVIRONMENT = ("PYTHONPATH", "PYTHONHOME")
 _KICKOFF_WORK = re.compile(r"`\$work ([a-z][a-z-]*)")
-_SHIFT_PROMPT = re.compile(r"shift prompt ([a-z][a-z-]*)")
+_SHIFT_PROMPT = re.compile(r"(?:shift prompt|\$shift_prompt) ([a-z][a-z-]*)")
 _PHX_WORK = re.compile(r"`phx work ([a-z][a-z-]*)")
 
 
