@@ -10,7 +10,7 @@ For an install already using [tracked deployment tooling](deployment.md), resume
 `reconciler` command under the recorded single service owner. Do not move an existing `phalanx-muster` directory
 to `.phalanx_muster`; the new spelling is only the new-install default.
 Go is the only supported HTTP runtime. Preserve the verified
-`server.go_binary`/`--go-binary` package path.
+`server.go_binary` package path.
 Use the separately retained verified previous Go package when needed, not a silently
 changed task. See [package selection](configuration.md#http-package-selection).
 Missing Go packages fail visibly. Never run `phalanx-server initialize`

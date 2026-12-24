@@ -592,7 +592,6 @@ def configure_reconcile_parser(parser):
     parser.add_argument("--config", type=Path, help="reconciler configuration JSON (otherwise discover muster)")
     parser.add_argument("--state", type=Path, help="scratch directory outside every checkout")
     parser.add_argument("--home", help="existing muster directory (otherwise PHALANX_HOME or user locator)")
-    parser.add_argument("--interval-seconds", type=float, default=PASS_SECONDS)
     parser.add_argument("--once", action="store_true", help="run one pass and exit")
 
 
@@ -614,7 +613,7 @@ def run_reconcile(args):
                             github_token=github_token, notify=command_notifier(config.get("notify_command")),
                             config_path=args.config)
     try:
-        result = reconciler.run(threading.Event(), args.interval_seconds, args.once)
+        result = reconciler.run(threading.Event(), once=args.once)
     except KeyboardInterrupt:
         print("reconciler stopped", file=sys.stderr)
         return 0

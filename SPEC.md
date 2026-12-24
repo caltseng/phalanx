@@ -112,8 +112,7 @@ missing counters absent and provider credit estimates labeled; see [the usage co
 Include a `Model:` line immediately before the final
 `Spearheaded by [Phalanx](https://github.com/caltseng/phalanx)` footer in each created PR
 description. Use the model name(s) reported by the native runtime; disclose Auto or an
-unavailable resolved model without guessing. Keep the footer exactly once and last. The shift
-config's optional `pr_footer_url` replaces that default link.
+unavailable resolved model without guessing. Keep the footer exactly once and last.
 
 1. Authenticated owner intake files the item. Missing prerequisites keep it queued with
    a visible reason. Normal intake uses the server registry, not the charter repository

@@ -52,7 +52,7 @@ class ShiftConfigTest(unittest.TestCase):
         send.assert_called_once()
         self.assertIn("Captain liveness refresh was not confirmed", logs.output[0])
 
-    def test_pr_footer_url_defaults_to_the_project_and_follows_the_shift_config(self):
+    def test_kickoff_footer_links_the_project(self):
         item = {"id": "item", "repository_id": "repo", "target": "checked_in", "goal": "Footer",
                 "execution": {"id": "execution", "state": {"publication_mode": "ready", "target": "checked_in"}}}
         default = shift.kickoff(item, "worktree", "nonce", "phx work", "main")
@@ -61,18 +61,6 @@ class ShiftConfigTest(unittest.TestCase):
             "immediately after `Model:` (runtime models or Auto/undisclosed).",
             " ".join(default.split()),
         )
-        custom = shift.kickoff(item, "worktree", "nonce", "phx work", "main",
-                               pr_footer_url="https://example.com/fork/phalanx")
-        self.assertIn("`Spearheaded by [Phalanx](https://example.com/fork/phalanx)`", custom)
-        self.assertNotIn("caltseng/phalanx)`", custom)
-        path = self.root / "shift.json"
-        for value in ("", "example.com", "https://x.test/a b", "https://x.test/a)", None, 1):
-            with self.subTest(value=value):
-                path.write_text(json.dumps({**self.config, "pr_footer_url": value}), encoding="utf-8")
-                with self.assertRaisesRegex(shift.ShiftError, "pr_footer_url"):
-                    load_config(path)
-        path.write_text(json.dumps({**self.config, "pr_footer_url": "https://example.com/p"}), encoding="utf-8")
-        self.assertEqual(load_config(path)["pr_footer_url"], "https://example.com/p")
 
 
 class ShiftPromptTest(unittest.TestCase):
@@ -101,7 +89,7 @@ class ShiftPromptTest(unittest.TestCase):
                         "$item_id", "$worktree", "$repository", "$execution_id", "$target",
                         "$base", "$publication_mode", "$branch", "$nonce", "$writer_authority",
                         "$goal", "$criteria", "$context", "$work", "$checks_environment",
-                        "$publication", "$pr_footer_url", "$source_issue",
+                        "$publication", "$source_issue",
                     }
                     self.assertEqual(set(re.findall(self.PLACEHOLDER, rendered)) - deferred, set())
                 elif name == "issue-delivery":

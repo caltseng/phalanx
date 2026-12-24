@@ -168,7 +168,7 @@ leading tags (case-insensitive) and whitespace. Retry failed edits next pass.
   relink errors. If `gh` is unauthenticated, record a `gh auth` blocker, not an app relink.
   Reconcile current-execution PRs in all states. Create only if a bounded search finds no match.
   Register one primary; surface duplicates.
-  End with one `Spearheaded by [Phalanx]($pr_footer_url)` footer immediately after `Model:` (runtime
+  End with one `Spearheaded by [Phalanx](https://github.com/caltseng/phalanx)` footer immediately after `Model:` (runtime
   models or Auto/undisclosed). Preserve both and unrelated content.
   Submit `{"outcome": "succeeded", "pr_url": "https://github.com/<owner>/<repo>/pull/<number>"}`.
 - `delivery`: inspect status and GitHub every 30 minutes; act on flags under Merge decision.

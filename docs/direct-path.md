@@ -153,7 +153,6 @@ macOS/Linux use POSIX paths, like `/srv/phalanx/shift.json` and
 - `shift_command` is the concrete `phx shift` command, including its config and anything that loads the runner token, which `shift handoff` names in the successor's kickoff. Default: `python -m phalanx shift --config <this config's path>`.
 - `session_workspace` is the runtime's workspace for the `worktrees` folder, where every worker session opens. Phalanx treats it as an opaque string; `codex`/`claude-code` don't need it. See [Runtime capabilities](#runtime-capabilities) for what to use in each runtime.
 - Optional `codex_app_server` and `claude_code`/`claude_code_terminal` configure the [Codex](codex-launch.md) and [Claude Code](claude-code.md) launchers.
-- Optional `pr_footer_url` (`http(s)`) overrides the PR footer link, default `https://github.com/caltseng/phalanx`.
 
 For `copilot-app`/`codex`/`claude-code`, `shift start` records a UUID native session reference as
 `ghapp://sessions/<UUID>`, `codex://threads/<UUID>` or `claude-code://sessions/<UUID>` so Scribe can link supported apps;
