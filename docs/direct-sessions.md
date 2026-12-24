@@ -116,12 +116,15 @@ The reconciler reads git/GitHub and posts timestamped idempotent observations, w
 launching/stopping native sessions, making GitHub writes or opening queue storage.
 Incomplete reads post no false snapshot and back off independently by repository.
 
-New PR items use `phalanx/<goal-slug>-<12-hex-digest>` by default. The server freezes
+With [readable branches enabled](configuration.md#environment-variables), new PR items
+use `phalanx/<goal-slug>-<12-hex-digest>`. The server freezes
 the sanitized slug (at most 40 characters) in the item ID at intake, so goal edits
 and retries do not rename the branch. Existing IDs keep `phalanx/<full-sha256>`.
 Worktree locations still use the full item digest, independent of the branch name.
-Upgrade runners and reconcilers before enabling intake on a server that issues the
-new IDs; older clients derive the legacy name.
+The switch defaults to off, so the server and clients can be upgraded in either order.
+Enable it only after confirming all consumers of item branch names support both formats.
+Disabling it only affects new IDs; compatible consumers remain necessary for existing
+readable branches.
 
 Before publication, discovery and branch-only observations require the deterministic item
 branch. After publication, the registered repository and execution's primary URL identify

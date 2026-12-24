@@ -2,6 +2,7 @@
 
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
+import hashlib
 import json
 from pathlib import Path
 import sqlite3
@@ -14,10 +15,11 @@ from fixtures import OWNER, RUNNER, ServerFixture
 
 class RetirementContractTest(ServerFixture, unittest.TestCase):
     def test_completed_deployment_retirement_after_window_and_renamed_check(self):
-        for configured in (None, "Replacement", "Deploy"):
+        for configured, readable in ((None, False), ("Replacement", True), ("Deploy", True)):
             with self.subTest(configured=configured), TemporaryDirectory() as temporary:
                 path = Path(temporary) / "fixture.sqlite3"
-                server = self.start_server(path)
+                settings = {"PHALANX_READABLE_ITEM_BRANCHES": "1"} if readable else {}
+                server = self.start_server(path, **settings)
                 try:
                     self.assertEqual(self.request("/v1/repositories", OWNER, {
                         "id": "fixture", "remote": "https://github.com/example/fixture.git",
@@ -27,7 +29,12 @@ class RetirementContractTest(ServerFixture, unittest.TestCase):
                     }, {"Idempotency-Key": "g3-contract"})
                     self.assertEqual(code, 201)
                     branch = item_branch(item["id"])
-                    self.assertRegex(branch, r"^phalanx/retained-g3-contract-[0-9a-f]{12}$")
+                    if readable:
+                        self.assertRegex(branch, r"^phalanx/retained-g3-contract-[0-9a-f]{12}$")
+                    else:
+                        self.assertRegex(item["id"], r"^[0-9a-f]{32}$")
+                        # A pre-upgrade consumer only knows the full-hash format.
+                        branch = "phalanx/" + hashlib.sha256(item["id"].encode()).hexdigest()
                     execution = item["execution"]
                     item_route = f"/v1/items/{item['id']}"
                     execution_route = f"{item_route}/executions/{execution['id']}"
