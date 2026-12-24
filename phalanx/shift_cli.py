@@ -320,10 +320,8 @@ def _quota_command(api, config, args):
 
 def _writer_command(api, args):
     body = {"captain_id": args.captain, "writer_id": args.writer}
-    for field, value in (("session_id", args.session_id), ("session_url", args.session_url),
-                         ("state", args.state)):
-        if value is not None:
-            body[field] = value
+    values = (("session_id", args.session_id), ("session_url", args.session_url), ("state", args.state))
+    body.update({field: value for field, value in values if value is not None})
     if args.abandon:
         body["abandon"] = True
     return api(_writer_route(args), body=body, method="PATCH")

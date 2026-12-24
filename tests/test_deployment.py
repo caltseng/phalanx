@@ -15,7 +15,7 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
@@ -437,7 +437,7 @@ class DeploymentTest(unittest.TestCase):
         command = [sys.executable, "-m", "phalanx", "deploy", "run",
                    "--config", str(path), "server"]
         url = f"http://127.0.0.1:{port}"
-        for first in (True, False):
+        for _first in (True, False):
             with (home / "service-test.log").open("w+") as log:
                 process = subprocess.Popen(
                     [sys.executable, "-c", DEPLOYMENT_PROCESS, *command[3:]],

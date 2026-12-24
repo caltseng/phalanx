@@ -17,9 +17,7 @@ Random choices are seeded. Wall-clock timings vary with the host.
 """
 
 import argparse
-from bisect import bisect_left
 from collections import Counter, defaultdict
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 import http.client
@@ -829,7 +827,6 @@ class Probe:
         """Hard-kill the server during a dependent wakeup batch and measure recovery."""
         self.at(self.config.restart_at)
         client = Client(self)
-        upstream = self.ids["fanout_upstream"]
         runner, lane = "lane-fanout-source", ["fanout-source"]
         while True:
             claim, lease = self.claim(client, runner, lane, label="lane_claim")
@@ -1050,7 +1047,7 @@ class Probe:
         with read_store(self.path) as db:
             checks["quick_check"] = db.execute("PRAGMA quick_check").fetchone()[0]
             events = defaultdict(list)
-            for repository, started, ended in db.execute(
+            for _repository, started, ended in db.execute(
                     """SELECT e.queue_repository, w.created_at, w.ended_at
                        FROM writers w JOIN executions e ON e.id=w.execution_id"""):
                 group = "workspace"

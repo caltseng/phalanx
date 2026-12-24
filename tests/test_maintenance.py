@@ -16,7 +16,7 @@ from phalanx.preview_budget import deadline
 from phalanx import shift_cli
 from types import SimpleNamespace
 from phalanx.shift_archive import cleanup_handoff
-from phalanx.worktree_inventory import ScopeRejected, reclaim
+from phalanx.worktree_inventory import ScopeRejected
 from phalanx.workspaces import WorkspaceError
 
 

@@ -10,7 +10,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from fixtures import (
-    OWNER, RUNNER, SharedServerFixture, connect, digest, initialize, run_cli, write_transaction)
+    OWNER, RUNNER, SharedServerFixture, connect, digest, initialize, run_cli)
 from phalanx import quota
 from phalanx.__main__ import _dispatch, build_parser
 from phalanx.api_client import APIClient, APIError

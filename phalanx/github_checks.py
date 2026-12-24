@@ -135,16 +135,16 @@ def collect_github_checks(
         revision = Revision(pull.head_sha, pull.base_sha)
         merge_sha = None
         gather = bool(required) and (phase == Phase.DRAFT or not pull.draft)
-        if gather and any(check.use_merge_sha for check in required):
-            if pull.mergeable is True and pull.merge_commit_sha:
-                try:
-                    parents = github.get_commit_parents(pull.merge_commit_sha)
-                except GitHubError as error:
-                    if error.status != 404:
-                        raise
-                else:
-                    if parents == (revision.base, revision.head):
-                        merge_sha = pull.merge_commit_sha
+        if (gather and any(check.use_merge_sha for check in required)
+                and pull.mergeable is True and pull.merge_commit_sha):
+            try:
+                parents = github.get_commit_parents(pull.merge_commit_sha)
+            except GitHubError as error:
+                if error.status != 404:
+                    raise
+            else:
+                if parents == (revision.base, revision.head):
+                    merge_sha = pull.merge_commit_sha
         current = PublishedCandidate(pull.url, revision, pull.draft, expected.head_sha, merge_sha)
         observations, head_runs = [], ()
         if gather:
