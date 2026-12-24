@@ -42,7 +42,7 @@ observes the deployment; its behavior is in [direct-session reconciliation](dire
 ## Captain resource hygiene
 
 The existing Captain wake also drives [resource hygiene and stale-preview
-cleanup](../phalanx/prompts/captain.md#resource-hygiene-and-stale-previews), which owns
+cleanup](../phalanx/prompts/hygiene.md), which owns
 its policy. It uses native host tools; no background process killer or scheduler is
 installed. Unsupported inspection or disposal is an explicit skip, never permission for
 process-name termination.
