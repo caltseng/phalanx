@@ -652,6 +652,20 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
 
 
 class WriterDeliveryTest(WriterBase, unittest.TestCase):
+    def test_verified_primary_merge_flags_ready_only_target_without_losing_delivery(self):
+        for target in ("ready_for_check_in", "checked_in"):
+            with self.subTest(target=target):
+                binding, token = self.publish(target)
+                binding = self.submit(token, binding, pr_url=PR_URL)
+                merged = self.observe(binding, state="closed", merged=True, merge_commit=MERGE)
+                self.assertEqual(merged["state"]["final_output"]["merge_commit"], MERGE)
+                flags = [flag for flag in self.ok("/v1/flags", RUNNER)["flags"]
+                         if flag["execution_id"] == binding["id"] and flag["kind"] == "merge_outside_check_in_target"]
+                self.assertEqual(len(flags), int(target == "ready_for_check_in"))
+                if flags:
+                    self.assertIn(PR_URL, flags[0]["reason"])
+                    self.assertIn(target, flags[0]["reason"])
+
     def test_steered_check_in_waits_for_required_checks_and_records_the_merge(self):
         binding, token = self.publish("ready_for_check_in")
         binding = self.submit(token, binding, pr_url=PR_URL)

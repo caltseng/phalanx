@@ -161,6 +161,8 @@ conflict satisfies ready-only work. Checked-in work records that milestone and w
 GitHub merging. A verified merge by anyone, via merge/squash/rebase, into the target completes
 either target, including draft-mode work. Record exact final head, merge commit, time and
 verified method. An owner merge after ready-only completion releases check-in dependents.
+A verified primary PR merge raises an informational flag if the execution target is not
+`checked_in` at reconciliation. The flag does not attribute the merge or change delivery.
 A merge into another base needs an owner decision. Never replace a closed primary PR silently.
 
 **D1:** writers perform Git/GitHub writes under repository rules and credentials.

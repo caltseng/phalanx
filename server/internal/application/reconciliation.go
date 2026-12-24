@@ -148,6 +148,16 @@ func (a *App) recordObservation(tx storage.Tx, itemID, executionID string, reque
 	}
 	if request.PR != nil && request.PR.Merged && request.PR.State == "closed" &&
 		present(request.PR.MergeCommit) && sameText(state.PrimaryPR, &url) {
+		if state.Target != MergedTarget {
+			if _, err := tx.RaiseFlag(storage.FlagRecord{
+				Kind: "merge_outside_check_in_target", ItemID: itemID, ExecutionID: executionID,
+				Reason:    fmt.Sprintf("%s was observed merged at head %s; the execution target at reconciliation was %s", url, head, state.Target),
+				Recovery:  "Verify the owner authorized the merge; this observation does not establish who merged the PR",
+				FirstSeen: stamp, UpdatedAt: stamp,
+			}); err != nil {
+				return nil, err
+			}
+		}
 		if err := flagUnreviewedMerge(tx, itemID, executionID, url, request.PR, stamp); err != nil {
 			return nil, err
 		}
