@@ -103,9 +103,9 @@ The server enforces one open writer per execution. See the
 
 Intake requires `repository_id` and `goal`. `target` defaults to `checked_in`; explicit
 `ready_for_check_in` and `report` targets are preserved. A rerun creates a linked
-execution from a closed one and keeps the item's output type. When live Captains exist
-but none charters the repository, intake returns `warnings` and parks the execution in
-`waiting_for_input` so the owner can extend a charter or cancel.
+execution from a closed one and keeps the item's output type. If a registered repository
+isn't ready for pickup, the execution stays queued. See
+[intake routing and pickup blockers](direct-path.md#intake-routing-and-charter-lanes).
 
 See [issue closures](work-items.md#source-issue-closure).
 
