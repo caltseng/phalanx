@@ -794,7 +794,8 @@ class ChecksWrapperTest(unittest.TestCase):
             metadata.write_text(json.dumps({**runtime, "runtime": "win32-x64-000"}))
             self.assertIn("different Node platform or ABI", run().stderr)
             descriptor = '{"browsers":[{"name":"chromium","revision":"1234"}]}'
-            (environment / ".phalanx-playwright-browsers.json").write_text(json.dumps(descriptor))
+            baseline = environment / ".phalanx-playwright-browsers.json"
+            baseline.write_text(json.dumps(descriptor))
             relative = "chromium-1234/chrome-win64/chrome.exe"
             browser = environment / "ms-playwright" / relative
             browser.parent.mkdir(parents=True)
@@ -803,6 +804,15 @@ class ChecksWrapperTest(unittest.TestCase):
                 "descriptor_sha256": hashlib.sha256(descriptor.encode()).hexdigest(),
                 "installed": [relative],
             }}))
+            result = run()
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            baseline.write_text(json.dumps({"operator_descriptor": descriptor}))
+            legacy = environment / "node_modules" / "playwright-core" / "browsers.json"
+            legacy.parent.mkdir(parents=True)
+            legacy.write_text('{"browsers":[{"name":"chromium","revision":"1233"}]}')
+            result = run()
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            legacy.unlink()
             result = run()
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             browser.unlink()

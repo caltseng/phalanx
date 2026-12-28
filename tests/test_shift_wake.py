@@ -366,6 +366,69 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         self.assertNotEqual((environment / "lock.sha256").read_text(encoding="ascii").strip(), digest)
         self.assertEqual((checkout / "package-lock.json").read_text(encoding="utf-8"), "dirty")
 
+    def test_operator_browser_import_recovers_root_and_nested_checks_refresh(self):
+        origin, _, environment = self._prepared_web()
+        nested = origin / "trainyobrain" / "make-10"
+        nested.mkdir(parents=True)
+        (nested / "package.json").write_text('{"name":"make-10"}', encoding="utf-8")
+        (environment / "nested-npm-projects.txt").write_text("trainyobrain/make-10\n", encoding="utf-8")
+        lock = '{"lockfileVersion":3,"packages":{"node_modules/playwright-core":{}}}'
+        for project in (origin, nested):
+            (project / "package-lock.json").write_text(lock, encoding="utf-8")
+        git(origin, "add", ".")
+        git(origin, "commit", "-m", "Use Playwright in root and nested checks")
+        browsers = {
+            "chromium": "chromium-1234/chrome-win64/chrome.exe",
+            "chromium-headless-shell": "chromium_headless_shell-1234/chrome-headless-shell-win64/chrome-headless-shell.exe",
+            "firefox": "firefox-1234/firefox/firefox.exe",
+            "webkit": "webkit-1234/Playwright.exe",
+            "ffmpeg": "ffmpeg-1234/ffmpeg-win64.exe",
+            "winldd": "winldd-1234/PrintDeps.exe",
+        }
+        descriptor = environment.parent / "browsers.json"
+        contents = json.dumps({"browsers": [
+            {"name": name, "revision": "1234", "installByDefault": name != "winldd"} for name in browsers
+        ]}, indent=2).replace("\n", "\r\n").encode("utf-8")
+        descriptor.write_bytes(contents)
+        source = environment.parent / "downloaded-cache"
+        for path in browsers.values():
+            executable = source / path
+            executable.parent.mkdir(parents=True)
+            executable.write_bytes(b"browser")
+        helper = source / browsers["winldd"]
+        helper.unlink()
+        legacy_cache = environment / "ms-playwright" / "previous-browser"
+        legacy_cache.write_bytes(b"previous")
+        args = ["provision-playwright", "--environment", str(environment),
+                "--descriptor", str(descriptor), "--cache", str(source)]
+
+        def install(staging, *, timeout, node_directory):
+            core = staging / "node_modules" / "playwright-core"
+            core.mkdir(parents=True)
+            (core / "package.json").write_text("{}", encoding="utf-8")
+            (core / "browsers.json").write_bytes(contents)
+
+        captain = shift.start(self.api, self.charter, "browser-checks", config=self.config)["captain"]["id"]
+        managed = environment.with_name(environment.name + ".phalanx-npm")
+        with mock.patch.object(prepared_checks, "install_npm", side_effect=install):
+            failed = shift.wake(self.api, self.charter, captain, config=self.config)
+            flag, = [flag for flag in failed["status"]["flags"] if flag["kind"].startswith("checks_refresh_failed_")]
+            self.assertIn("phx provision-playwright", flag["recovery"])
+            self.assertFalse(managed.exists())
+            result = run_cli(args)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("missing for winldd-1234", result.stderr)
+            self.assertEqual(legacy_cache.read_bytes(), b"previous")
+            helper.write_bytes(b"browser")
+            result = run_cli(args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)["descriptor_sha256"], hashlib.sha256(contents).hexdigest())
+            recovered = shift.wake(self.api, self.charter, captain, config=self.config)
+        self.assertFalse(any(entry["kind"] == flag["kind"] for entry in recovered["status"]["flags"]))
+        metadata = json.loads((managed / "managed-checks.json").read_bytes())
+        self.assertEqual(metadata["playwright"]["installed"], sorted(browsers.values()))
+        self.assertTrue((managed / "projects" / "trainyobrain!make-10" / "lock.sha256").is_file())
+
     def test_wake_publishes_root_and_nested_origin_projects_as_one_tree(self):
         origin, checkout, environment = self._prepared_web()
         name = "trainyobrain/make-10"

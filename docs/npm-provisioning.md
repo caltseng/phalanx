@@ -38,21 +38,53 @@ the lockfile's SHA-512 integrity. It does not read them from the checkout.
 Automatic refresh never runs dependency lifecycle scripts as the Captain. Root install hooks
 and unrecognized dependency install hooks cannot be refreshed automatically. The Windows x64
 recipes below are the exceptions to rejecting a lockfile that declares install scripts, not
-exceptions to `--ignore-scripts`. For a different Playwright browser set, provision the original
-environment with approved tooling. The Captain records the prepared Playwright
-browser descriptor outside `node_modules` so later dependency loss does not erase
-the compatibility baseline. Managed refresh requires the full default Windows browser set,
-including Chromium's separate headless shell and Playwright's Windows dependency helper.
-If only a subset is provisioned, use repository CI or keep the existing operator-prepared setup.
-For initial setup, use an empty `lock.sha256` to enable refresh, or prepare the dependencies
-and Playwright browsers with approved tooling and stamp the base lockfile hash.
+exceptions to `--ignore-scripts`. For a missing or changed Playwright browser set,
+use [`phx provision-playwright`](#provision-playwright-on-windows-x64) in the original
+environment. For initial setup, use an empty `lock.sha256` to enable refresh, or
+prepare the dependencies separately and stamp the base lockfile hash.
 A managed sibling must have its `managed-checks.json` alongside the lock stamp. It records
 the Node ABI when required, candidate approval, and the Playwright descriptor and installed
 browser executables when present. Keep the metadata with its tree; older managed trees
-without it are refreshed on the next maintenance pass. Missing executables or changed
-browser revisions need approved provisioning, not a manually edited stamp.
+without it are refreshed on the next maintenance pass. Do not manually edit a stamp
+to approve different browser revisions.
 A failed refresh leaves one non-gating Captain flag, retries on later wakes, and clears
 the flag on recovery. Writers use repository CI when no prepared stamp matches.
+
+### Provision Playwright on Windows x64
+
+Run the Playwright installer **as the operator, not from a Captain or writer session**.
+Review the current origin base lockfiles and obtain `playwright-core` at the exact
+locked version from the approved registry, verifying its lockfile integrity. Use a
+separate operator-owned scratch installation and a new, empty browser cache. On
+ChurchTree, use the base root lockfile and check that any nested `playwright-core`
+entries (including in `trainyobrain/make-10`) use the same `browsers.json`. Managed
+refresh refuses differing descriptors.
+
+```powershell
+$core = '<operator scratch>\node_modules\playwright-core'
+$sourceCache = '<operator scratch>\ms-playwright'
+$env:PLAYWRIGHT_BROWSERS_PATH = $sourceCache
+& '<trusted Windows x64 Node.js>\node.exe' "$core\cli.js" install
+if ($LASTEXITCODE -ne 0) { throw 'Playwright browser installation failed' }
+```
+
+Run the import on the prepared-checks host from the trusted Phalanx installation.
+Use the per-repository private environment that contains `lock.sha256` and
+`checks.ps1`, not its `.phalanx-npm` sibling. Wait for any local checks using that
+cache to finish before replacing it.
+
+```powershell
+phx provision-playwright --environment '<prepared environment>' `
+    --descriptor "$core\browsers.json" --cache $sourceCache
+```
+
+The import runs no Playwright code. It copies the matching browser directories into
+`ms-playwright` and writes an explicit browser baseline that takes precedence over
+any older legacy install. It requires the full default Windows browser set, including
+Chromium's separate headless shell and the Windows dependency helper. An incomplete
+cache is rejected before the existing cache is replaced. The command does not edit
+lock stamps or run npm. A later Captain wake retries refresh and clears the flag on
+success. Until then, or if only a browser subset is available, use repository CI.
 
 ### Nested npm projects
 

@@ -98,20 +98,27 @@ function Read-PreparedJson($path) {
 
 function Assert-PreparedBrowsers($browsers) {
     $descriptor = Join-Path $envRoot 'node_modules\playwright-core\browsers.json'
+    $baselinePath = Join-Path $envRoot '.phalanx-playwright-browsers.json'
+    $recorded = $null
+    if (Test-Path -LiteralPath $baselinePath -PathType Leaf) {
+        # Windows PowerShell only parses object/array JSON at the top level.
+        $recorded = (ConvertFrom-Json ('{"descriptor":' + [IO.File]::ReadAllText($baselinePath) + '}')).descriptor
+    }
     $digest = $null
-    if (Test-Path -LiteralPath $descriptor -PathType Leaf) {
+    $text = $null
+    if ($recorded.operator_descriptor -is [string]) {
+        $text = $recorded.operator_descriptor
+    } elseif (Test-Path -LiteralPath $descriptor -PathType Leaf) {
         $digest = (Get-FileHash -LiteralPath $descriptor -Algorithm SHA256).Hash
-    } else {
-        $baselinePath = Join-Path $envRoot '.phalanx-playwright-browsers.json'
-        if (Test-Path -LiteralPath $baselinePath -PathType Leaf) {
-            # Windows PowerShell only parses object/array JSON at the top level.
-            $baseline = ConvertFrom-Json ('{"descriptor":' + [IO.File]::ReadAllText($baselinePath) + '}')
-            $hash = [Security.Cryptography.SHA256]::Create()
-            try {
-                $digest = -join ($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($baseline.descriptor)) |
-                    ForEach-Object { $_.ToString('x2') })
-            } finally { $hash.Dispose() }
-        }
+    } elseif ($recorded -is [string]) {
+        $text = $recorded
+    }
+    if ($null -ne $text) {
+        $hash = [Security.Cryptography.SHA256]::Create()
+        try {
+            $digest = -join ($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($text)) |
+                ForEach-Object { $_.ToString('x2') })
+        } finally { $hash.Dispose() }
     }
     if ($null -eq $browsers.installed -or $browsers.descriptor_sha256 -cnotmatch '^[a-f0-9]{64}$' -or
         $digest -ne $browsers.descriptor_sha256 -or -not (Test-Path -LiteralPath $browserCache -PathType Container)) {

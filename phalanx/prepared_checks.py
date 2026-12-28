@@ -33,6 +33,8 @@ REVIEWED_CANDIDATE = "reviewed-candidate.json"
 CHECKS_METADATA = "managed-checks.json"
 REFRESH_LOCK = ".phalanx-refresh.lock"
 BROWSER_BASELINE = ".phalanx-playwright-browsers.json"
+BROWSER_CACHE = "ms-playwright"
+BROWSER_PROVISION_COMMAND = "phx provision-playwright"
 CURSOR = ".phalanx-checks-refresh.json"
 REFRESH_INSTALL_SECONDS = 180
 INSTALL_HOOKS = {"preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare"}
@@ -132,20 +134,29 @@ def _node_runtime(directory=None):
     return runtime
 
 
+class BrowserProvisionRequired(ShiftError):
+    def __init__(self, reason):
+        super().__init__(f"{reason}; run {BROWSER_PROVISION_COMMAND}")
+
+
 def _prepared_browsers(root):
-    baseline = root / BROWSER_BASELINE
+    baseline = prepared_native.unlinked(root, BROWSER_BASELINE)
+    try:
+        recorded = json.loads(baseline.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        recorded = None
+    except (UnicodeError, json.JSONDecodeError) as exc:
+        raise BrowserProvisionRequired(f"Invalid {BROWSER_BASELINE}") from exc
+    if isinstance(recorded, dict) and isinstance(recorded.get("operator_descriptor"), str):
+        return recorded["operator_descriptor"].encode("utf-8")
+    if recorded is not None and not isinstance(recorded, str):
+        raise BrowserProvisionRequired(f"Invalid {BROWSER_BASELINE}")
     try:
         descriptor = (root / "node_modules" / "playwright-core" / "browsers.json").read_bytes()
     except FileNotFoundError:
-        try:
-            text = json.loads(baseline.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            return None
-        if not isinstance(text, str):
-            raise ShiftError(f"Invalid {BROWSER_BASELINE}; provision Playwright with approved tooling")
-        return text.encode("utf-8")
+        return recorded.encode("utf-8") if recorded is not None else None
     text = descriptor.decode("utf-8")
-    if not baseline.exists() or json.loads(baseline.read_text(encoding="utf-8")) != text:
+    if recorded != text:
         write_json(baseline, text)
     return descriptor
 
@@ -157,7 +168,7 @@ def _require_prepared_browsers(root, *projects):
               if path.parent.name == "node_modules" and path.is_dir()]
     if not copies:
         return None
-    cache = root / "ms-playwright"
+    cache = prepared_native.unlinked(root, BROWSER_CACHE)
     try:
         prepared = _prepared_browsers(root)
         matched = (prepared is not None and cache.is_dir()
@@ -165,10 +176,17 @@ def _require_prepared_browsers(root, *projects):
     except FileNotFoundError:
         matched = False
     if not matched:
-        raise ShiftError("Playwright browsers changed or are missing; provision them with approved tooling")
-    descriptor = json.loads(prepared)
+        raise BrowserProvisionRequired("Playwright browsers changed or are missing")
+    return _inspect_browser_cache(cache, prepared)
+
+
+def _inspect_browser_cache(cache, prepared):
+    try:
+        descriptor = json.loads(prepared)
+    except (UnicodeError, json.JSONDecodeError) as exc:
+        raise BrowserProvisionRequired("Invalid Playwright browser descriptor") from exc
     if not isinstance(descriptor, dict) or not isinstance(descriptor.get("browsers"), list):
-        raise ShiftError("Invalid Playwright browser descriptor; provision it with approved tooling")
+        raise BrowserProvisionRequired("Invalid Playwright browser descriptor")
     installed = []
     browser_available = False
     for browser in descriptor["browsers"]:
@@ -199,11 +217,70 @@ def _require_prepared_browsers(root, *projects):
                 browser_available |= name not in {"ffmpeg", "winldd"}
                 break
         else:
-            raise ShiftError(f"Playwright browser executable is missing for {directory}; "
-                             "provision it with approved tooling")
+            raise BrowserProvisionRequired(f"Playwright browser executable is missing for {directory}")
     if not browser_available and descriptor["browsers"]:
-        raise ShiftError("Playwright browser cache has no matching executables; provision it with approved tooling")
+        raise BrowserProvisionRequired("Playwright browser cache has no matching executables")
     return {"descriptor_sha256": hashlib.sha256(prepared).hexdigest(), "installed": sorted(installed)}
+
+
+def _reject_linked_browser_files(directory, names):
+    for name in names:
+        path = prepared_native.unlinked(Path(directory), name)
+        if not (path.is_dir() or path.is_file()):
+            raise ShiftError(f"Prepared browser cache contains a non-regular entry: {name}")
+    return ()
+
+
+def provision_playwright(root: Path, descriptor: Path, source: Path):
+    root = root.resolve()
+    if not prepared_native.unlinked(root, STAMP).is_file():
+        raise ShiftError(f"Use the private prepared environment containing {STAMP}")
+    if source.is_symlink() or source.is_junction() or not source.is_dir():
+        raise ShiftError("Use an operator-prepared, unlinked Playwright cache directory")
+    prepared = descriptor.read_bytes()
+    try:
+        text = prepared.decode("utf-8")
+    except UnicodeError as exc:
+        raise BrowserProvisionRequired("Invalid Playwright browser descriptor") from exc
+    metadata = _inspect_browser_cache(source, prepared)
+    if not metadata["installed"]:
+        raise BrowserProvisionRequired("Playwright browser descriptor contains no browsers")
+    with try_file_lock(root / REFRESH_LOCK) as locked:
+        if not locked:
+            raise ShiftError("Prepared checks refresh is busy; retry provisioning when it finishes")
+        cache = prepared_native.unlinked(root, BROWSER_CACHE)
+        baseline = prepared_native.unlinked(root, BROWSER_BASELINE)
+        previous = root / f"{BROWSER_CACHE}.phalanx-previous"
+        if os.path.lexists(previous):
+            raise ShiftError(f"Inspect the previous cache at {previous} before retrying provisioning")
+        if cache.exists() and not cache.is_dir():
+            raise ShiftError(f"{BROWSER_CACHE} must be a directory")
+        with TemporaryDirectory(prefix="phalanx-browsers-", dir=root) as temporary:
+            staging = Path(temporary)
+            staged_cache = staging / BROWSER_CACHE
+            staged_cache.mkdir()
+            directories = {exe.split("/", 1)[0] for exe in metadata["installed"]}
+            for name in sorted(directories):
+                shutil.copytree(source / name, staged_cache / name, ignore=_reject_linked_browser_files)
+            metadata = _inspect_browser_cache(staged_cache, prepared)
+            staged_baseline = staging / BROWSER_BASELINE
+            write_json(staged_baseline, {"operator_descriptor": text})
+            if cache.exists():
+                cache.rename(previous)
+            try:
+                staged_cache.rename(cache)
+                try:
+                    staged_baseline.replace(baseline)
+                except OSError:
+                    cache.rename(staged_cache)
+                    raise
+            except OSError:
+                if previous.exists():
+                    previous.rename(cache)
+                raise
+        if previous.exists():
+            shutil.rmtree(previous)
+    return metadata
 
 
 def _complete_modules(directory, packages):
@@ -516,7 +593,7 @@ def _matching_metadata(metadata, runtime, review, browsers):
     if not isinstance(installed, list) or not all(isinstance(name, str) for name in installed):
         return False
     if not set(installed).issubset(browsers["installed"]):
-        raise ShiftError("Playwright browser cache lost installed executables; provision it with approved tooling")
+        raise BrowserProvisionRequired("Playwright browser cache lost installed executables")
     return True
 
 
@@ -532,7 +609,7 @@ def _refresh(root, remote, mapping, worktrees):
     with try_file_lock(root / REFRESH_LOCK) as locked:
         if not locked:
             return False
-        if (root / "ms-playwright").is_dir():
+        if (root / BROWSER_CACHE).is_dir():
             _prepared_browsers(root)
         nested = _nested_projects(root)
         node_directory = _node_directory(root)
@@ -570,7 +647,7 @@ def _flag_key(identity):
 
 def _set_failure(api, flags, key, reason, recovery):
     flag = next((entry for entry in flags if entry["kind"] == key["kind"] and entry["source"] == "stored"), None)
-    if flag is not None and flag["reason"] == reason:
+    if flag is not None and flag["reason"] == reason and flag.get("recovery") == recovery:
         return flags
     updated = api("/v1/flags", method="PUT", body={**key, "reason": reason, "recovery": recovery})
     return [entry for entry in flags if entry != flag] + [updated]
@@ -612,6 +689,9 @@ def refresh_prepared_checks(api, config, captain, flags, remotes):
         detail = str(exc) if isinstance(exc, ShiftError) else (
             "Check the environment directory and that the base lockfile is valid npm JSON in UTF-8")
         reason = f"{repo}: prepared checks refresh failed: {detail}"
-        return _set_failure(api, flags, key, reason, "Captain: repair the base or prepared environment; "
-                            "a later wake retries automatically. Writers can rely on CI.")
+        recovery = (f"Operator: run {BROWSER_PROVISION_COMMAND} --help and follow docs/npm-provisioning.md."
+                    if isinstance(exc, BrowserProvisionRequired)
+                    else "Captain: repair the base or prepared environment.")
+        return _set_failure(api, flags, key, reason, f"{recovery} "
+                            "A later wake retries automatically. Writers can rely on CI.")
     return _clear_failure(api, flags, key) if checked else flags
