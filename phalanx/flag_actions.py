@@ -13,9 +13,12 @@ def _reference(flag):
     kind = flag["kind"]
     if kind.startswith(FLAG_PREFIX):
         return kind
-    identity = [flag.get(key) for key in ("source", "kind", "item_id", "execution_id", "captain_id", "session_id")]
-    if flag["source"] == "server" and not any(identity[2:]):
-        identity.append(flag["reason"])
+    if session := flag.get("session_id"):
+        identity = [flag["source"], kind, session]
+    else:
+        identity = [flag.get(key) for key in ("source", "kind", "item_id", "execution_id", "captain_id")]
+        if flag["source"] == "server" and not any(identity[2:]):
+            identity.append(flag["reason"])
     digest = hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:24]
     return f"flag-remedy:{digest}"
 

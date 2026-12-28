@@ -345,6 +345,9 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         actions, flags = wake()
         self.assertIn("predecessor", actions)
         self.assertFalse(any(flag.get("retained") for flag in flags))
+        self.item(goal=f"Investigate the orphan session {actions['orphan']['remedy_reference']}")
+        actions, _ = wake()
+        self.assertNotIn("orphan", actions)
 
     def _prepared_web(self):
         root = Path(self.config["worktrees"]).parent
