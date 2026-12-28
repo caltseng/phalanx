@@ -47,7 +47,10 @@ jobs:
           python-version: ${{ matrix.target.python }}
 
       - name: Run tests
-        run: python tests/shard.py ${{ matrix.shard }} ${{ matrix.target.shards }}
+        # Dump stacks and fail before the 20-minute job limit cancels the step and discards its log.
+        env:
+          PYTHONUNBUFFERED: "1"
+        run: python tests/shard.py ${{ matrix.shard }} ${{ matrix.target.shards }} --timeout 900
 
   envelope:
     name: Envelope probe
