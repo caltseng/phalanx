@@ -653,7 +653,7 @@ class PostgresHTTPTest(PostgresHTTPFixture, unittest.TestCase):
         capacity("delivering", handoff_head=changed)
         observation = {"observed_at": datetime.now(UTC).isoformat(), "target_base": "main",
                        "checks": "satisfied", "pr": {
-                           "number": 42, "state": "open", "merged": False, "draft": False,
+                           "number": 42, "state": "open", "merged": False, "draft": False, "mergeable": True,
                            "head_ref": item_branch(item["id"]), "head_sha": head,
                            "base_ref": "main", "base_sha": "b" * 40}}
         runner = APIClient(self.urls[1], RUNNER, timeout=WAIT_SECONDS)
@@ -990,7 +990,7 @@ class PostgresHTTPDeliveryTest(PostgresHTTPFixture, unittest.TestCase):
                 observation = {"observed_at": datetime.now(UTC).isoformat(),
                                "target_base": "main", "checks": "satisfied",
                                "pr": {"number": number, "state": "open", "merged": False,
-                                      "draft": mode == "draft", "head_ref": item_branch(item_id),
+                                      "draft": mode == "draft", "mergeable": True, "head_ref": item_branch(item_id),
                                       "head_sha": head, "base_ref": "main", "base_sha": base}}
                 runner.call(pr_route + "/github-observation", observation)
                 current = client.call(f"/v1/items/{item_id}")["execution"]

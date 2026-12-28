@@ -205,7 +205,7 @@ func (a *App) advanceObservation(tx storage.Tx, itemID string, row storage.Execu
 	if pull.Merged {
 		pr.MergeCommit = pull.MergeCommit
 	}
-	ready := pull.State == "open" && !pull.Draft && (pull.Mergeable == nil || *pull.Mergeable) &&
+	ready := pull.State == "open" && !pull.Draft && pull.Mergeable != nil && *pull.Mergeable &&
 		len(body.Feedback) == 0 && body.Checks != nil && (*body.Checks == "satisfied" || *body.Checks == "not_configured")
 	options := DecisionOptions{Evidence: Evidence{PR: pr, PRReady: ready, OffBase: pull.BaseRef != targetBase,
 		MergedHeadAncestor: pull.MergedHeadAncestor}}
