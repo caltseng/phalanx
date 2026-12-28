@@ -21,6 +21,7 @@ from .api_client import APIError, quote_segment as _q
 from .api_client import ExecutionPaginationError, RepeatedExecutionCursor, iter_executions, repository_remotes
 from .charter import ShiftError
 from .work_cli import CREDENTIAL, KICKOFF
+from .flag_actions import required_flag_actions
 from .file_lock import wait_file_lock
 from .git import run_git
 from .json_utils import write_json
@@ -255,6 +256,7 @@ def status(api, charter, captain_id=None, captain=None, *, issue_scout=None):
            if captain_id else {}),
     }
     result.update(_launch_obligation(result, captain_id))
+    result["required_flag_actions"] = required_flag_actions(result["flags"], items, captain_id or "<id>")
     return result
 
 
@@ -785,12 +787,18 @@ def wake(api, charter, captain_id, *, config):
     observed = status(api, charter, captain_id, captain=latest_captain, issue_scout=scout_status)
     result["status"] = observed
     result.update({key: observed[key] for key in ("launch_deficit", "required_fill_action")})
-    if latest_captain["pickup"].get("workspace_read_only"):
+    read_only = latest_captain["pickup"].get("workspace_read_only")
+    if not read_only and not observed["launch_deficit"]:
+        refreshed = refresh_prepared_checks(api, config, latest_captain, observed["flags"], remotes)
+        if refreshed != observed["flags"]:
+            observed["flags"] = refreshed
+            items, _ = _open_executions(api)
+            observed["required_flag_actions"] = required_flag_actions(refreshed, items, captain_id)
+    result["required_flag_actions"] = observed["required_flag_actions"]
+    if read_only:
         result["workspace_blocker"] = READ_ONLY_WORKSPACE
         result["launch_stalls"] = []
         return result
-    if not observed["launch_deficit"]:
-        observed["flags"] = refresh_prepared_checks(api, config, latest_captain, observed["flags"], remotes)
     now = datetime.fromisoformat(captain["heartbeat_at"])
     previously_eligible = observe_launch_eligibility(
         config["worktrees"], captain_id, current.get("wake_at"), captain.get("wake_at"),

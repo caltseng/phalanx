@@ -136,6 +136,16 @@ Retired: skip. Cleanup-only: follow *Retirement sweep* (`phx shift prompt cleanu
    `phx shift writer --captain <id> --item <item> --execution <execution> --writer <writer> --state busy|idle|stopped|error`.
    Child notifications are hints, not state; load `phx shift prompt cleanup` before acting on them.
 4. **Act.** Work oldest first within each priority, with waiting PR fixes ahead of new builds.
+   Process every `required_flag_actions` entry in this wake. By the end of the wake in which
+   you first see a flag, fix it, link it to an open remedy item, or clear it with recorded
+   evidence. No flag may remain without an owner or remedy. Use the returned instruction and
+   put the exact `remedy_reference` in the remedy item's goal when filing through intake.
+   Reuse an open item only after verifying its scope; a closed item or an unrelated PR isn't
+   a remedy. Read fresh status before filing or clearing; if authority or access blocks the
+   fix, link the authorized owner's follow-up instead of assuming permission or dismissing
+   the signal. Keep producer-managed flags until their producer verifies recovery.
+   For intentional predecessor retention, record the verified reason under *Creator-owned
+   cleanup* (`phx shift prompt cleanup`); retention stops counting when that writer ends.
    Re-read capacity after handoffs; server admission is authoritative. Relay changed
    worker-policy sections verbatim to retained writers.
 

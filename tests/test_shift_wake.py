@@ -285,6 +285,67 @@ class PreparedChecksTest(unittest.TestCase):
 
 
 class ShiftWakeTest(ShiftFixture, unittest.TestCase):
+    def test_wake_requires_quarantine_intake_until_an_open_item_names_the_flag(self):
+        captain = shift.start(self.api, self.charter, "flaky-action", config=self.config)["captain"]["id"]
+        kind = "flaky_test_suspected_" + "a" * 24
+        self.api("/v1/flags", method="PUT", body={
+            "kind": kind, "reason": "repo: test failed, then passed",
+            "recovery": "Captain: quarantine and investigate",
+        })
+
+        def actions():
+            wake = shift.wake(self.api, self.charter, captain, config=self.config)
+            return [action for action in wake["required_flag_actions"] if action["flag"]["kind"] == kind]
+
+        action, = actions()
+        self.assertEqual(action["remedy_reference"], kind)
+        self.assertIn("phx shift prompt flaky-tests", action["instruction"])
+        self.assertIn("phx shift prompt intake", action["instruction"])
+        self.item(goal=f"Quarantine and investigate {kind}")
+        self.assertEqual(actions(), [])
+
+    def test_wake_requires_orphan_cleanup_until_the_exact_live_writer_is_retained(self):
+        predecessor = shift.start(self.api, self.charter, "predecessor", config=self.config)["captain"]["id"]
+        item = self.item()
+        launched = shift.launch(self.api, self.config, self.charter, predecessor, item["id"])
+        writer = launched["writer"]["id"]
+        self.api(f"/v1/items/{item['id']}/executions/{launched['execution_id']}/writer", method="PATCH", body={
+            "captain_id": predecessor, "writer_id": writer, "session_id": "still-live",
+        })
+        shift.heartbeat(self.api, self.charter, predecessor, state="ended")
+        captain = shift.start(self.api, self.charter, "successor", config=self.config)["captain"]["id"]
+        shift.heartbeat(self.api, self.charter, captain, sessions=[{"id": "orphan", "name": "Orphan [phx]"}])
+
+        def wake():
+            result = shift.wake(self.api, self.charter, captain, config=self.config)
+            actions = {action["flag"]["session_id"]: action for action in result["required_flag_actions"]
+                       if action["flag"]["kind"] == "orphan_session"}
+            return actions, result["status"]["flags"]
+
+        reason = f"Retained for live writer {writer}: preserve native creator authority"
+        for session in ("orphan", "predecessor"):
+            self.api("/v1/session-archives", method="PUT", body={
+                "session_id": session, "reported_by": "successor", "outcome": "blocked",
+                "reason": reason if session == "orphan" else "Active child needs creator",
+            })
+        actions, _ = wake()
+        self.assertIn("phx shift archive-status", actions["orphan"]["instruction"])
+        self.assertNotEqual(actions["orphan"]["remedy_reference"], actions["predecessor"]["remedy_reference"])
+        self.api("/v1/session-archives", method="PUT", body={
+            "session_id": "predecessor", "reported_by": "successor", "outcome": "blocked", "reason": reason,
+        })
+        actions, flags = wake()
+        self.assertIn("orphan", actions)
+        self.assertNotIn("predecessor", actions)
+        retained, = [flag for flag in flags if flag.get("retained")]
+        self.assertEqual(retained["session_id"], "predecessor")
+        self.assertFalse(retained["notify_owner"])
+        with write_transaction(self.database) as db:
+            db.execute("UPDATE writers SET ended_at=? WHERE id=?", (datetime.now(UTC).isoformat(), writer))
+        actions, flags = wake()
+        self.assertIn("predecessor", actions)
+        self.assertFalse(any(flag.get("retained") for flag in flags))
+
     def _prepared_web(self):
         root = Path(self.config["worktrees"]).parent
         origin = root / "web-origin"
@@ -414,6 +475,8 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
             failed = shift.wake(self.api, self.charter, captain, config=self.config)
             flag, = [flag for flag in failed["status"]["flags"] if flag["kind"].startswith("checks_refresh_failed_")]
             self.assertIn("phx provision-playwright", flag["recovery"])
+            action, = [action for action in failed["required_flag_actions"] if action["flag"] == flag]
+            self.assertIn("phx provision-playwright --environment", action["instruction"])
             self.assertFalse(managed.exists())
             result = run_cli(args)
             self.assertEqual(result.returncode, 1)
@@ -425,6 +488,7 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
             self.assertEqual(json.loads(result.stdout)["descriptor_sha256"], hashlib.sha256(contents).hexdigest())
             recovered = shift.wake(self.api, self.charter, captain, config=self.config)
         self.assertFalse(any(entry["kind"] == flag["kind"] for entry in recovered["status"]["flags"]))
+        self.assertFalse(any(action["flag"]["kind"] == flag["kind"] for action in recovered["required_flag_actions"]))
         metadata = json.loads((managed / "managed-checks.json").read_bytes())
         self.assertEqual(metadata["playwright"]["installed"], sorted(browsers.values()))
         self.assertTrue((managed / "projects" / "trainyobrain!make-10" / "lock.sha256").is_file())

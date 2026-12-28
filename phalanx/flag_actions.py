@@ -1,0 +1,57 @@
+"""Project unresolved operator flags into Captain wake actions."""
+
+import hashlib
+import json
+import re
+
+from .flaky import FLAG_PREFIX, quarantine_flags
+
+_REMEDY = re.compile(r"\bflag-remedy:[0-9a-f]{24}\b")
+
+
+def _reference(flag):
+    kind = flag["kind"]
+    if kind.startswith(FLAG_PREFIX):
+        return kind
+    identity = [flag.get(key) for key in ("source", "kind", "item_id", "execution_id", "captain_id", "session_id")]
+    if flag["source"] == "server" and not any(identity[2:]):
+        identity.append(flag["reason"])
+    digest = hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:24]
+    return f"flag-remedy:{digest}"
+
+
+def required_flag_actions(flags, items, captain_id):
+    linked = {
+        reference
+        for item in items
+        for reference in (*quarantine_flags(item), *_REMEDY.findall(item.get("goal") or ""))
+    }
+    actions = []
+    for flag in flags:
+        reference = _reference(flag)
+        if reference in linked or flag.get("retained"):
+            continue
+        kind = flag["kind"]
+        if kind.startswith(FLAG_PREFIX):
+            instruction = "Run `phx shift prompt flaky-tests`; file or verify one open quarantine item via `phx shift prompt intake`."
+        elif kind.startswith("checks_refresh_failed_"):
+            if "phx provision-playwright --help" in flag.get("recovery", ""):
+                instruction = ("Follow `docs/npm-provisioning.md` on the affected runner. Have the authorized operator run "
+                               "`phx provision-playwright --environment <prepared environment> --descriptor <browsers.json> "
+                               "--cache <trusted source cache>` or adopt the existing fix. Verify refresh, or link "
+                               "an intake item naming the runner and owner via `phx shift prompt intake`.")
+            else:
+                instruction = ("Follow `docs/npm-provisioning.md#prepared-checks-refresh`; repair the named base, "
+                               "environment or cursor on the affected runner, or use `phx shift prompt intake` "
+                               "to assign the repair or runtime adoption to an authorized owner.")
+        elif kind in {"orphan_session", "duplicate_writer"}:
+            instruction = "Run `phx shift prompt cleanup`; verify native state and follow Creator-owned cleanup."
+            if flag.get("session_id"):
+                instruction += (" Start with `phx shift archive-status --session <flag.session_id> --by <your native session ID>`; "
+                                "record cleanup or verified predecessor retention with `phx shift archive-result`.")
+        else:
+            instruction = (f"Run `phx shift status --as-captain {captain_id}` and follow "
+                           "`phx shift prompt captain` (Every wake); verify the signal and act on its recovery, "
+                           "or use `phx shift prompt intake` to assign the remedy.")
+        actions.append({"flag": flag, "remedy_reference": reference, "instruction": instruction})
+    return actions

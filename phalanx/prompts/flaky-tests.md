@@ -46,7 +46,7 @@ The reconciler keeps one flag per repository and exact test ID. It raises it on 
 fail-then-pass on one head, a writer signal, or an attributed base failure observed for the
 same test within 7 days. Aggregate check conclusions are not test evidence.
 
-- Unlinked: without asking the owner, admit one quarantine-and-investigate item for that
+- Unlinked (`required_flag_actions`): in this wake, without asking the owner, admit one quarantine-and-investigate item for that
   repository via `phx shift prompt intake`, with the flag kind in its goal, unless an open
   item already names it. First verify the original evidence and check for an existing fix.
   If the flake is real and unresolved, quarantine per the convention (adopting it if the
