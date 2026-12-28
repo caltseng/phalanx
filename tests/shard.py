@@ -6,6 +6,7 @@ Every test runs in exactly one of the TOTAL shards.
 """
 
 import argparse
+import faulthandler
 from pathlib import Path
 import sys
 import unittest
@@ -29,9 +30,18 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("index", type=int, help="1-based shard number")
     parser.add_argument("total", type=int, help="number of shards")
+    parser.add_argument(
+        "--timeout", type=float, metavar="SECONDS",
+        help="dump every thread's stack and exit 1 if the shard is still running after SECONDS",
+    )
     args = parser.parse_args(argv)
     if not 1 <= args.index <= args.total:
         parser.error("INDEX must be between 1 and TOTAL")
+    if args.timeout is not None:
+        if args.timeout <= 0:
+            parser.error("--timeout must be positive")
+        # Fail the step before the CI job limit so a hang keeps its log and names the stuck test.
+        faulthandler.dump_traceback_later(args.timeout, exit=True)
     # Import failures become failing tests here, so they still fail some shard.
     tests = list(_flatten(unittest.defaultTestLoader.discover(str(Path(__file__).parent))))
     selected = select(tests, args.index, args.total)

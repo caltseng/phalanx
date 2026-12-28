@@ -14,7 +14,8 @@ Python client/admin dependencies. Git fixtures set their own identity and use
 
 The [CI workflow](../.github/workflows/ci.yml) defines the platform matrix, shards and
 the required `Tests` aggregate; `python tests/shard.py INDEX COUNT` reproduces one shard
-locally. When changing sharding or shared fixtures, compare shard runtimes and workflow
+locally. CI passes `--timeout 900` so a hung shard dumps every thread's stack and fails
+before the job limit cancels it and discards the log. When changing sharding or shared fixtures, compare shard runtimes and workflow
 wall time against the baseline over three consecutive runs.
 
 The blocking [Envelope probe](../tests/envelope_probe.py) drives mixed traffic against a

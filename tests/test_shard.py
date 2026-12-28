@@ -1,6 +1,23 @@
+import os
+from pathlib import Path
+import subprocess
+import sys
+import textwrap
 import unittest
 
 from shard import select
+
+_HANGING_SHARD = textwrap.dedent("""
+    import sys, threading, unittest
+    import shard
+
+    class Hang(unittest.TestCase):
+        def test_hangs_forever(self):
+            threading.Event().wait()
+
+    unittest.defaultTestLoader.discover = lambda *_: unittest.TestSuite([Hang("test_hangs_forever")])
+    sys.exit(shard.main(["1", "1", "--timeout", "1"]))
+""")
 
 
 class _Test:
@@ -32,6 +49,16 @@ class ShardTest(unittest.TestCase):
         for index, total in ((0, 3), (4, 3), (1, 0), (1, -1)):
             with self.subTest(index=index, total=total), self.assertRaises(ValueError):
                 select([], index, total)
+
+    def test_timeout_dumps_the_hanging_test_and_fails(self):
+        env = {**os.environ, "PYTHONPATH": str(Path(__file__).parent), "PYTHONUNBUFFERED": "1"}
+        result = subprocess.run(
+            [sys.executable, "-c", _HANGING_SHARD],
+            capture_output=True, text=True, env=env, timeout=60,
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Timeout", result.stderr)
+        self.assertIn("test_hangs_forever", result.stderr)
 
 
 if __name__ == "__main__":
