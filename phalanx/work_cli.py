@@ -14,7 +14,7 @@ import sys
 import time
 
 from .api_client import APIClient, APIError, quote_segment
-from .flaky import classify, flag_kind, signal_text
+from .flaky import WINDOW, classify, evidence_time, flag_kind, signal_text
 from .git import git_text
 from .issue_closure import delivered_issue_snapshot
 from .json_utils import print_json
@@ -229,6 +229,10 @@ def check_failure(api, args, cwd=None):
     """
     if not re.fullmatch(r"[0-9a-f]{40}", args.head):
         raise ValueError("--head must be the full PR head SHA")
+    now = datetime.now(UTC)
+    failed_at = evidence_time(args.failed_at)
+    if not failed_at or not now - WINDOW <= failed_at <= now or not args.failure_evidence.strip():
+        raise ValueError("Supply the actual failure time (with timezone, within seven days) and the named test's failing assertion or step")
     try:
         root = Path(git_text(cwd, "rev-parse", "--show-toplevel", error=ValueError).rstrip("\r\n"))
         changed = git_text(root, "diff", "--no-renames", "--name-only", "-z",
@@ -245,7 +249,8 @@ def check_failure(api, args, cwd=None):
     unrelated = verdict["classification"] == "unrelated"
     kind = flag_kind(args.repository, args.test_id)
     signal = {"repository": args.repository, "check": args.check, "test_id": args.test_id,
-              "run_urls": args.run_urls, "head": args.head, "flag": kind}
+              "run_urls": args.run_urls, "head": args.head, "flag": kind,
+              "failed_at": failed_at.isoformat(), "failure_evidence": args.failure_evidence.strip()}
     if args.runner:
         signal["runner"] = args.runner
     if args.quarantine_item:
@@ -332,6 +337,8 @@ def configure_work_parser(work):
     failure.add_argument("--check", required=True, help="failing required check name")
     failure.add_argument("--test", required=True, dest="test_id", help="stable failing test ID")
     failure.add_argument("--run-url", action="append", required=True, dest="run_urls", help="failing run URL")
+    failure.add_argument("--failed-at", required=True, help="actual completion time of the failed job (ISO 8601)")
+    failure.add_argument("--failure-evidence", required=True, help="exact failing assertion or step for this test, verified in the first run URL")
     failure.add_argument("--test-path", action="append", default=[], dest="test_paths",
                          help="a worktree-relative or absolute path to the test, a fixture or helper, "
                               "or code they import")

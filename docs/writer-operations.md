@@ -104,7 +104,7 @@ python -m phalanx work result --attempt ATTEMPT --file RESULT_JSON
 python -m phalanx work question "Decision needed" --attempt ATTEMPT --handoff "Resume context"
 python -m phalanx work wait --version VERSION [--attempt ATTEMPT] --actor ROLE --reason "Hold" --trigger "Event"
 python -m phalanx work wait --version VERSION --clear
-python -m phalanx work check-failure --repository REPO --base origin/main --head SHA --check NAME --test TEST --run-url URL
+python -m phalanx work check-failure --repository REPO --base origin/main --head SHA --check NAME --test TEST --run-url URL --failed-at RFC3339 --failure-evidence "Test-specific log evidence"
 ```
 
 Capacity transitions are fenced by writer identity/allocation revision, not lease expiry.

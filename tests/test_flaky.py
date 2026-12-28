@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from phalanx.flaky import (
-    FLAG_PREFIX, Ledger, check_test_id, classify, execution_signals, flag_kind, parse_signal,
+    FLAG_PREFIX, Ledger, classify, execution_signals, flag_kind, parse_signal,
     quarantine_flags, run_evidence, signal_text, sync_flags, validate_registry,
 )
 from phalanx.github import CommitChecks
@@ -31,6 +31,12 @@ def run(run_id, conclusion, sha=HEAD, name="ci", minutes=0):
     return {"id": run_id, "name": name, "head_sha": sha, "status": "completed", "conclusion": conclusion,
             "html_url": f"https://github.com/example/repo/runs/{run_id}",
             "completed_at": (NOW - timedelta(minutes=minutes)).isoformat().replace("+00:00", "Z")}
+
+
+def named_run(run_id, conclusion, test="globe::rtl", **options):
+    verdict = "passed" if conclusion == "success" else "failed"
+    return {**run(run_id, conclusion, name=f"test: {test}", **options),
+            "output": {"title": f"test {verdict}: {test}"}}
 
 
 class FakeAPI:
@@ -112,52 +118,57 @@ class DetectionTest(unittest.TestCase):
         self.path = Path(temporary.name) / "flaky-ledger.json"
 
     def test_run_evidence_finds_fail_then_pass_and_latest_failures(self):
-        rows = [run(1, "failure", minutes=5), run(2, "success"), run(3, "failure", name="lint"),
-                run(4, "success", sha=TIP, name="lint"), {**run(5, "failure", name="slow"), "status": "in_progress"}]
-        found = list(run_evidence(rows, HEAD, {"ci", "lint", "slow"}, NOW))
-        self.assertEqual([(name, kind) for name, kind, _, _ in found], [("ci", "fail_then_pass"), ("lint", "failed")])
+        rows = [named_run(1, "failure", minutes=5), named_run(2, "success"),
+                named_run(3, "failure", "other"), named_run(4, "success", "other", sha=TIP),
+                {**named_run(5, "failure", "slow"), "status": "in_progress"}]
+        found = list(run_evidence(rows, HEAD, NOW))
+        self.assertEqual([(name, kind) for name, kind, _, _ in found],
+                         [("globe::rtl", "fail_then_pass"), ("globe::rtl", "passed"), ("other", "failed")])
         self.assertEqual(found[0][2], "https://github.com/example/repo/runs/1")
         self.assertEqual(found[0][3], NOW - timedelta(minutes=5))
-        self.assertEqual(list(run_evidence([run(1, "success"), run(2, "failure")], HEAD, {"ci"}, NOW))[0][1], "failed")
 
-    def test_suspects_need_a_strong_signal_and_fold_into_writer_test_ids(self):
+    def test_cancelled_and_aggregate_runs_do_not_supply_evidence(self):
+        rows = [named_run(1, "cancelled"), named_run(2, "success"), run(3, "failure"),
+                run(4, "failure", name="test: setup-not-a-test"),
+                {**named_run(5, "failure", "different"), "output": {"title": "test failed: globe::rtl"}}]
+        self.assertEqual([(test, kind) for test, kind, _, _ in run_evidence(rows, HEAD, NOW)],
+                         [("globe::rtl", "passed")])
+
+    def test_suspects_need_a_strong_signal_and_ignore_legacy_check_evidence(self):
         ledger = Ledger(self.path)
-        test = check_test_id("ci")
+        test = "globe::rtl"
         ledger.record("repo", test, "failed", PR, "u1", NOW)
         ledger.record("repo", test, "failed", PR, "u1", NOW + timedelta(hours=1))
         self.assertEqual(len(ledger.entries), 1)
         ledger.record("repo", test, "failed", PR.replace("7", "8"), "u2", NOW)
         self.assertEqual(ledger.suspects(), {}, "red checks on two PRs may be their own regressions")
-        self.assertEqual(list(run_evidence([run(1, "cancelled"), run(2, "success")], HEAD, {"ci"}, NOW)), [])
         for kind in ("fail_then_pass", "writer_signal", "base_failure"):
             with self.subTest(kind=kind):
                 single = Ledger(self.path)
                 single.record("repo", "t", kind, PR, "u", NOW)
                 self.assertEqual(list(single.suspects()), [("repo", "t")])
-        ledger.record("repo", test, "fail_then_pass", PR, "u3", NOW)
-        ledger.record("repo", "globe::rtl", "writer_signal", PR, "u4", NOW, check="ci")
-        self.assertEqual(list(ledger.suspects()), [("repo", "globe::rtl")])
-        self.assertEqual(len(ledger.suspects()[("repo", "globe::rtl")]), 4)
-        linked = ledger.suspects({flag_kind("repo", test): "item-q"})
-        self.assertEqual(list(linked), [("repo", test)], "an item linking the check-level flag keeps it")
+        ledger.record("repo", "check:ci", "fail_then_pass", PR, "u3", NOW)
+        self.assertEqual(ledger.suspects(), {})
+        ledger.record("repo", test, "writer_signal", PR, "u4", NOW)
+        self.assertEqual(len(ledger.suspects()[("repo", test)]), 3)
         ledger.prune(NOW + timedelta(days=7, seconds=1))
         self.assertEqual(ledger.entries, [])
 
     def test_flags_are_raised_once_linked_and_cleared(self):
         api, ledger = FakeAPI(), Ledger(self.path)
         self.assertEqual(sync_flags(api.call, ledger, {}, NOW), [])
-        kind = flag_kind("repo", "check:ci")
-        ledger.record("repo", "check:ci", "fail_then_pass", PR, "https://github.com/x/runs/1", NOW)
-        ledger.record("repo", "check:ci", "failed", PR.replace("7", "8"), "https://github.com/x/runs/2", NOW)
+        kind = flag_kind("repo", "ci-test")
+        ledger.record("repo", "ci-test", "fail_then_pass", PR, "https://github.com/x/runs/1", NOW)
+        ledger.record("repo", "ci-test", "failed", PR.replace("7", "8"), "https://github.com/x/runs/2", NOW)
         self.assertEqual(sync_flags(api.call, ledger, {}, NOW), [kind])
         flag = api.flags[kind]
-        self.assertTrue(flag["reason"].startswith("repo: test check:ci suspected flaky across 2 source(s)"))
+        self.assertTrue(flag["reason"].startswith("repo: test ci-test suspected flaky across 2 source(s)"))
         self.assertIn("No quarantine item yet", flag["reason"])
         self.assertIn("https://github.com/x/runs/1", flag["reason"])
         self.assertIn("phx shift prompt flaky-tests", flag["recovery"])
         sync_flags(api.call, ledger, {}, NOW)
         self.assertEqual(api.writes, [("put", kind)])
-        sync_flags(api.call, ledger, {kind: "item-q"}, NOW)
+        sync_flags(api.call, ledger, {("repo", kind): "item-q"}, NOW)
         self.assertIn("Quarantine item: item-q", api.flags[kind]["reason"])
         self.assertTrue(api.flags[kind]["recovery"].startswith("Informational"))
         ledger.save()
@@ -181,39 +192,85 @@ class DetectionTest(unittest.TestCase):
 
 
 class ReconcilerFlakyTest(unittest.TestCase):
+    def test_linked_merge_clears_only_after_two_fresh_passes_of_the_named_test(self):
+        with TemporaryDirectory() as root:
+            test = "globe::rtl"
+            kind = flag_kind("repo", test)
+            merged = NOW - timedelta(hours=1)
+            fix = {"repository_id": "repo", "goal": f"Fix {kind}", "closed_at": merged.isoformat(),
+                   "outcome": "checked_in", "delivery": {"merged_at": merged.isoformat(), "merge_commit": HEAD}}
+            api = FakeAPI()
+            github = FakeGitHub([])
+            github.is_on_branch = lambda commit, branch: (commit, branch) == (HEAD, TIP)
+            reconciler = Reconciler({"reconciler_id": "r", "repositories": {"repo": {"base_branch": "main"}}},
+                                    root, api, github_token="t", github_client=lambda *a, **k: github)
+            reconciler.ledger.record("repo", test, "writer_signal", PR, "failing run", merged - timedelta(minutes=1))
+            with patch("phalanx.reconciler.iter_executions", return_value=[fix]):
+                for tip, rows, expected in [
+                    (HEAD, (named_run(1, "success", minutes=59),), [kind]),
+                    (HEAD, (named_run(2, "success", minutes=58),), [kind]),
+                    (TIP, (run(3, "success", sha=TIP), named_run(4, "success", "other", sha=TIP)), [kind]),
+                    (TIP, (named_run(5, "success", sha=TIP),), []),
+                ]:
+                    github.get_branch_tip = lambda branch: tip
+                    github.get_commit_checks = lambda sha, **options: CommitChecks(sha, rows, ())
+                    reconciler.base_runs.clear()
+                    resolutions = reconciler.flaky_resolutions({"repo": "https://github.com/example/repo"})
+                    self.assertEqual(sync_flags(api.call, reconciler.ledger, {}, resolutions=resolutions), expected)
+            self.assertNotIn(kind, api.flags)
+            reconciler.ledger.save()
+            self.assertEqual(sync_flags(api.call, Ledger.load(reconciler.ledger.path), {}), [])
+
+    def test_no_change_resolution_does_not_resurface_old_signals(self):
+        with TemporaryDirectory() as root:
+            closed = NOW - timedelta(minutes=2)
+            kind = flag_kind("repo", "globe::rtl")
+            api = FakeAPI()
+            reconciler = Reconciler({"reconciler_id": "r", "repositories": {"repo": {"base_branch": "main"}}},
+                                    root, api, github_token="t")
+            ledger = reconciler.ledger
+            ledger.record("repo", "globe::rtl", "writer_signal", PR, "old run", closed - timedelta(minutes=1))
+            self.assertEqual(sync_flags(api.call, ledger, {}), [kind])
+            fix = {"repository_id": "repo", "goal": f"Investigate {kind}", "closed_at": closed.isoformat(),
+                   "outcome": "report_stored", "resolved_flaky_flag": kind}
+            with patch("phalanx.reconciler.iter_executions", return_value=[fix]):
+                resolutions = reconciler.flaky_resolutions({})
+            self.assertEqual(sync_flags(api.call, ledger, {}, resolutions=resolutions), [])
+            ledger.record("repo", "globe::rtl", "writer_signal", PR, "fresh run", NOW)
+            self.assertEqual(sync_flags(api.call, ledger, {}, resolutions=resolutions), [kind])
+
     def test_a_pass_raises_deduplicated_flags_from_runs_base_and_writer_signals(self):
         with TemporaryDirectory() as root:
             signal = {"repository": "repo", "check": "browser", "test_id": "globe::rtl",
-                      "run_urls": ["https://github.com/example/repo/actions/runs/9"], "head": HEAD}
+                      "run_urls": ["https://github.com/example/repo/actions/runs/9"], "head": HEAD,
+                      "failed_at": NOW.isoformat(), "failure_evidence": "expected right alignment"}
             executions = [
                 {"id": "e1", "item_id": "one", "repository_id": "repo", "primary_pr_url": PR,
                  "target": "checked_in", "target_branch": "main", "publication_mode": "ready"},
                 {"id": "e2", "item_id": "two", "repository_id": "repo", "primary_pr_url": PR,
                  "target": "checked_in", "publication_mode": "ready", "goal": "Quarantine",
                  "wait_reason": "Captain (item): red. " + signal_text(signal)},
-                {"id": "e3", "item_id": "quarantine", "repository_id": "other", "target": "checked_in",
-                 "publication_mode": "ready", "goal": f"Quarantine {flag_kind('repo', 'globe::rtl')}"},
             ]
             api = FakeAPI(executions)
             github = FakeGitHub([pull_request(HEAD, item_branch("one"))])
             github.get_branch_tip = lambda branch: TIP
-            github.get_commit_checks = lambda sha, **options: CommitChecks(sha, (run(5, "failure", sha=TIP),), ())
+            github.get_commit_checks = lambda sha, **options: CommitChecks(
+                sha, (named_run(5, "failure", "base-test", sha=TIP), run(6, "failure", sha=TIP)), ())
             reconciler = Reconciler({"reconciler_id": "r", "validation_policy": "policy.json",
                                      "repositories": {"repo": {"base_branch": "main"}}},
                                     Path(root) / "state", api, github_token="t", github_client=lambda *a, **k: github)
             policy = SimpleNamespace(ready_checks=(SimpleNamespace(name="ci", kind=CheckKind.CHECK_RUN),),
                                      draft_checks=(), local_checks=())
-            collected = CheckCollection(GateResult(GateState.FAILED, ("ci failed",)), head_runs=(run(1, "failure"),))
+            collected = CheckCollection(GateResult(GateState.FAILED, ("ci failed",)),
+                                        head_runs=(named_run(1, "failure", "base-test"), run(2, "failure")))
             with patch.object(Reconciler, "policy", return_value=policy), \
                     patch("phalanx.reconciler.collect_github_checks", return_value=collected):
-                errors = reconciler.run_pass()["errors"]
-                self.assertEqual(len(errors), 1)
-                self.assertIn("repositories without reconciler mappings: other (1 active)", errors[0])
                 self.assertEqual(reconciler.run_pass()["errors"], [])
-            check, writer = flag_kind("repo", "check:ci"), flag_kind("repo", "globe::rtl")
+                self.assertEqual(reconciler.run_pass()["errors"], [])
+            check, writer = flag_kind("repo", "base-test"), flag_kind("repo", "globe::rtl")
             self.assertEqual(sorted(api.writes), sorted([("put", check), ("put", writer)]))
             self.assertIn("base_failure base:main", api.flags[check]["reason"])
-            self.assertIn("Quarantine item: quarantine", api.flags[writer]["reason"])
+            self.assertIn("expected right alignment", api.flags[writer]["reason"])
             self.assertTrue((Path(root) / "state" / "flaky-ledger.json").exists())
 
 
@@ -224,6 +281,7 @@ class CheckFailureCommandTest(unittest.TestCase):
         return parser.parse_args([
             "check-failure", "--repository", "repo", "--base", base, "--head", head,
             "--check", "browser", "--test", "globe::rtl", "--run-url", "https://github.com/o/r/actions/runs/9",
+            "--failed-at", NOW.isoformat(), "--failure-evidence", "globe::rtl: expected right alignment",
             "--test-path", "tests/globe.spec.ts", "--runner", "ubuntu-latest", *options,
         ])
 

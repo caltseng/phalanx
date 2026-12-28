@@ -6,7 +6,10 @@ non-blocking job and re-enabling. Writers run `phx work` as their kickoff's work
 
 ## Writer: a required check failed
 
-1. Classify before debugging. Any one is evidence the failure is unrelated to your diff:
+1. Inspect the exact job and attempt logs first. A cancelled job, a job that stopped before
+   the test ran, or another test's failure is not evidence against the named test.
+   After confirming that the named test failed, classify before debugging. Any one is
+   evidence the failure is unrelated to your diff:
    - you verified the complete set of paths for the failing test, its fixtures and helpers,
      and all code they import, and none of those paths are in the diff;
    - the same test failed on the base branch or another PR within the last 7 days;
@@ -16,7 +19,8 @@ non-blocking job and re-enabling. Writers run `phx work` as their kickoff's work
 2. You get at most one diagnostic rerun of the failed jobs on the same head
    (`gh run rerun <run-id> --failed`). Never rerun until it passes.
 3. Record it: `phx work check-failure --repository <kickoff repository> --base origin/<base>
-   --head <full SHA> --check <name> --test <test id> --run-url <url>`, adding every
+   --head <full SHA> --check <name> --test <test id> --run-url <attempt URL>
+   --failed-at <RFC3339 failure timestamp> --failure-evidence "<test-specific log evidence>"`, adding every
    `--test-path`, `--recent-failure`, `--rerun` and `--runner` you know. Add `--imports-complete`
    only after verifying that the supplied paths cover the full set described above. A partial
    list, a lone test file, or a lone check script is not evidence that the failure is unrelated.
@@ -38,18 +42,31 @@ Never merge with a red required check, bypass protections or make a check non-re
 
 ## Captain: `flaky_test_suspected_*` flags
 
-The reconciler keeps one flag per repository and test id (`check:<name>` when only check runs
-are known; check-run evidence joins writer test ids for that check). It raises it on a
-fail-then-pass on one head, a writer signal (two PRs reporting the same test share it), or the
-same failure on the base tip within 7 days. The reason lists run evidence and
-any linked quarantine item.
+The reconciler keeps one flag per repository and exact test ID. It raises it on an attributed
+fail-then-pass on one head, a writer signal, or an attributed base failure observed for the
+same test within 7 days. Aggregate check conclusions are not test evidence.
 
 - Unlinked: without asking the owner, admit one quarantine-and-investigate item for that
   repository via `phx shift prompt intake`, with the flag kind in its goal, unless an open
-  item already names it. Its criteria: quarantine per the convention (adopting it if the
-  repository hasn't), find and fix the root cause, then re-enable under its criteria. Use
-  urgent priority while writers are held on it.
+  item already names it. First verify the original evidence and check for an existing fix.
+  If the flake is real and unresolved, quarantine per the convention (adopting it if the
+  repository hasn't), fix the root cause, then re-enable under its criteria. Use urgent
+  priority while writers are held on it.
 - Linked: the reconciler links the open item whose goal names the flag. Relay its ID to held
   writers so their holds name it.
-- The flag clears itself after 7 days without evidence. Don't clear it by hand while writers
-  are held on it.
+- The flag clears after two verified passes on distinct base commits containing a linked fix
+  with no intervening attributed failure, after a verified no-change disposition, or when
+  evidence expires. Clearing the flag does not relax quarantine or merge requirements.
+
+## Quarantine writer: close without a PR
+
+If the named test did not fail in the cited attempts, use `not_flaky`. If the root cause was
+already fixed, use `already_fixed`; identify the merged fix and cite fresh base runs showing
+that the exact test passed. Inspect the actual logs, including the original job and attempt.
+If the evidence is inconclusive, keep investigating rather than filing a no-change result.
+
+From the current Development attempt, submit `phx work result --attempt <id> --file <json>` with
+`outcome: "flaky_resolved"`, `flaky_flag` set to the exact flag in the goal,
+`flaky_verdict` set to the applicable verdict, and `report_markdown` explaining the evidence
+with same-repository Actions run links. Use the current version and attempt as normal.
+The server records a report and clears the linked flag without creating a PR.

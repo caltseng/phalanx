@@ -26,13 +26,13 @@ from .git import run_git
 from .github import DEPLOYMENT_WINDOW, GitHubClient, GitHubError, github_repository, merge_method
 from .github_checks import collect_github_checks
 from .issue_closure import close_delivered_issue
-from .flaky import LEDGER, Ledger, check_test_id, execution_signals, quarantine_flags, run_evidence, sync_flags
+from .flaky import LEDGER, WINDOW, Ledger, evidence_time, execution_signals, flag_kind, quarantine_flags, run_evidence, sync_flags
 from .local_checks import CheckCommandError, run_check
 from .muster import direct_config
 from .json_utils import print_json, unique_object
 from .priority import foreground_priority
 from .transitions import item_branch
-from .validation import CheckKind, Phase, PreOutcome
+from .validation import Phase, PreOutcome
 from .validation_policy import ValidationPolicyError, load_validation_policy
 from .workspaces import WorkspaceError, WorkspaceManager
 
@@ -140,7 +140,7 @@ class Reconciler:
             try:
                 repo = execution["repository_id"]
                 if execution.get("outcome") is None:
-                    links.update(dict.fromkeys(quarantine_flags(execution), execution["item_id"]))
+                    links.update(dict.fromkeys(((repo, flag) for flag in quarantine_flags(execution)), execution["item_id"]))
                 if repo in self.config.get("repositories", {}):
                     self.record_signals(execution)
                 if repo not in self.config.get("repositories", {}):
@@ -193,8 +193,9 @@ class Reconciler:
             except (APIError, ReconcilerError, OSError, subprocess.SubprocessError) as error:
                 errors.append(f"{path}: {error}")
         try:
-            sync_flags(self.api.call, self.ledger, links)
-        except (APIError, ReconcilerError) as error:
+            resolutions = self.flaky_resolutions(remotes)
+            sync_flags(self.api.call, self.ledger, links, resolutions=resolutions)
+        except (APIError, ExecutionPaginationError, ReconcilerError) as error:
             errors.append(f"flaky tests: {error}")
         try:
             self.ledger.save()
@@ -411,14 +412,14 @@ class Reconciler:
                     body["checks"] = collected.gate.state
                     body["check_reasons"] = [_clip(reason) for reason in collected.gate.reasons[:20]]
                     if collected.head_runs:
-                        evidence = collected, {check.name for check in required if check.kind == CheckKind.CHECK_RUN}
+                        evidence = collected.head_runs
                 if policy is not None:
                     checks = policy.local_checks or ()
                 body["feedback"] = [_clip(text) for _, text in self.feedback(github, pull.number)[:50]]
         execution_path = f"/v1/items/{quote_segment(item_id)}/executions/{quote_segment(execution['id'])}"
         result = self.api.call(execution_path + "/github-observation", body)
         if evidence is not None:
-            self.record_runs(github, repo, base, pull, *evidence)
+            self.record_runs(github, repo, base, pull, evidence)
         if not checks or result["local_checks_recorded"]:
             return 1, None
         return 1, (execution_path + "/local-checks", pull.head_sha, self.checkout(repo, remote, fetched), checks)
@@ -426,35 +427,89 @@ class Reconciler:
     def record_signals(self, execution):
         """Fold writer flaky-test signals from holds and progress notes into the ledger."""
         source = execution.get("primary_pr_url") or execution["item_id"]
+        repo = execution["repository_id"]
+        now = datetime.now(UTC)
         for signal in execution_signals(execution):
             urls = [url for url in signal.get("run_urls") or () if isinstance(url, str)]
-            self.ledger.record(execution["repository_id"], signal["test_id"], "writer_signal", source,
-                               urls[0] if urls else "", datetime.now(UTC), check=signal["check"])
+            at = evidence_time(signal.get("failed_at"))
+            proof = signal.get("failure_evidence")
+            if (signal.get("repository") == repo and urls and isinstance(proof, str) and proof.strip()
+                    and at and now - WINDOW <= at <= now):
+                self.ledger.record(repo, signal["test_id"], "writer_signal", source, urls[0], at,
+                                   proof=proof.strip()[:500])
 
-    def record_runs(self, github, repo, base, pull, collected, names):
-        """Record fail-then-pass and failing check runs; check the base tip for the same failure."""
+    def record_runs(self, github, repo, base, pull, runs):
+        """Record attributed failures and check the base tip for the same test."""
         now = datetime.now(UTC)
-        for name, kind, url, at in run_evidence(collected.head_runs, pull.head_sha, names, now):
-            test = check_test_id(name)
+        for test, kind, url, at in run_evidence(runs, pull.head_sha, now):
+            if kind == "passed":
+                continue
             self.ledger.record(repo, test, kind, pull.url, url, at)
             if kind != "failed":
                 continue
-            for base_name, base_kind, base_url, base_at in self.base_evidence(github, repo, base, names, now):
-                if base_name == name:
+            _, results = self.base_evidence(github, repo, base, now)
+            for base_test, base_kind, base_url, base_at in results:
+                if base_test == test and base_kind != "passed":
                     self.ledger.record(repo, test, "base_failure" if base_kind == "failed" else base_kind,
                                        f"base:{base}", base_url, base_at)
 
-    def base_evidence(self, github, repo, base, names, now):
+    def base_evidence(self, github, repo, base, now):
         """Read the base tip's check runs once a pass; flaky evidence never blocks observation."""
-        key = repo, base, frozenset(names)
+        key = repo, base
         if key not in self.base_runs:
             try:
                 tip = github.get_branch_tip(base)
                 runs = github.get_commit_checks(tip, include_statuses=False, all_runs=True).check_runs
-                self.base_runs[key] = list(run_evidence(runs, tip, names, now))
+                self.base_runs[key] = tip, list(run_evidence(runs, tip, now))
             except GitHubError:
-                self.base_runs[key] = []
+                self.base_runs[key] = None, []
         return self.base_runs[key]
+
+    def flaky_resolutions(self, remotes):
+        now = datetime.now(UTC)
+        suspects = {(repo, flag_kind(repo, test)): test for repo, test in self.ledger.suspects()}
+        if not suspects:
+            return {}
+        resolutions = {}
+        for execution in iter_executions(self.api.call, "closed"):
+            closed = evidence_time(execution.get("closed_at"))
+            if closed and closed <= now - WINDOW:
+                break
+            repo = execution["repository_id"]
+            mapping = self.config.get("repositories", {}).get(repo)
+            if not mapping:
+                continue
+            delivery = execution.get("delivery") or {}
+            base = mapping["base_branch"]
+            verified = execution.get("resolved_flaky_flag")
+            merged = evidence_time(delivery.get("merged_at"))
+            for kind in quarantine_flags(execution):
+                key = repo, kind
+                if key not in suspects or key in resolutions:
+                    continue
+                if verified == kind and closed:
+                    resolutions[key] = closed.isoformat(), True
+                    continue
+                if (not merged or not delivery.get("merge_commit") or execution.get("outcome") != "checked_in"
+                        or (execution.get("target_branch") or base) != base):
+                    continue
+                resolutions[key] = merged.isoformat(), False
+                repository = github_repository(remotes.get(repo, ""))
+                if not repository or self.backoff.get(repo, 0) > self.clock():
+                    continue
+                github = self.github_client(*repository.split("/"), token=self.github_token)
+                tip, runs = self.base_evidence(github, repo, base, now)
+                merge_commit = delivery["merge_commit"]
+                try:
+                    if not runs or (tip != merge_commit and not github.is_on_branch(merge_commit, tip)):
+                        continue
+                except GitHubError:
+                    continue
+                for test, verdict, url, at in runs:
+                    if test == suspects[key] and at > merged:
+                        self.ledger.record(repo, test, "base_pass" if verdict == "passed" else "base_failure",
+                                           f"base:{tip}", url, at)
+        return resolutions
 
     @staticmethod
     def deployment(github, commit, name):

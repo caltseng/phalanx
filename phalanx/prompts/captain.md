@@ -25,6 +25,9 @@ rerun resets it. For each `next_wake.overdue_development_investigations` entry, 
 blocking step or test and duration from timestamped evidence. Distinguish a healthy wait
 from a stall and apply the blocker path above. Admit scoped follow-ups for recurring
 causes such as slow tests without weakening safeguards; flaky tests follow `phx shift prompt flaky-tests`.
+For a suspected flake, require exact-test evidence. If the quarantine writer verifies that the
+flag was false or already fixed, have them close it with a `flaky_resolved` evidence report,
+not an empty PR or a Captain cancellation.
 
 ## Owner decisions
 
