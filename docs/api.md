@@ -226,9 +226,3 @@ page `GET /v1/operator/executions/{execution_id}/timeline`. Board UI semantics a
 Only the trusted runner token can post GitHub observations, local-check facts and
 reconciler heartbeats. The result API rejects writer-supplied provider facts. See
 [reconciliation](direct-path.md#run-the-github-reconciler).
-
-The reconciler uses `GET /v1/operator/executions?kind=closed&pending_terminal_pr=true`
-to find failed or cancelled executions with a registered primary PR that has not
-been observed closed since the execution stopped. For these executions, only a
-closed observation of that PR is accepted. A late merge raises
-`merge_after_execution_stopped` without changing the execution outcome.

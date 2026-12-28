@@ -153,8 +153,10 @@ session and withdraw it with `stopped=true`. An external wait with no active att
 writer finalizes immediately. A verified primary-PR merge into the target observed before stop
 confirmation completes delivery instead of producing a cancellation/failure report.
 After cancellation or failure, the reconciler watches only the registered primary PR
-until it records a closed observation. A later merge raises an owner-visible flag
-without altering the execution, its final output, or its dependency milestones.
+until it records a closed observation. It discovers these executions with the
+closed execution list's `pending_terminal_pr=true` filter. A later merge raises
+`merge_after_execution_stopped` without altering the execution, its final output,
+or its dependency milestones.
 
 A required checkpoint that exists only locally pins recovery to that host until safely preserved.
 
