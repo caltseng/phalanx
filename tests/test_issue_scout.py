@@ -87,6 +87,20 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
         self.assertNotIn("UNTRUSTED PRIVATE BODY", json.dumps(result))
         self.assertIsNone(self.claim())
 
+    def test_manual_import_conflict_names_existing_scout_item(self):
+        issue = self.issue()
+        self.submit(self.claim(), [issue])
+        item, = self.items()
+        url = item["context_links"][0]
+        status, response = self.request("/v1/items", OWNER, {
+            "repository_id": "example", "goal": f"{issue['title']}\n\nGitHub issue: {url}\n\n{issue['body']}",
+            "target": "checked_in", "context_links": [url], "publication_mode": "ready",
+            "source_issue": item["source_issue"],
+        }, {"Idempotency-Key": github_issue_key("example", "example/project", 1)})
+        self.assertEqual(status, 409, response)
+        self.assertIn(item["id"], response["detail"])
+        self.assertEqual(len(self.items()), 1)
+
     def test_read_only_captain_claims_covered_scout_page_without_writer_authority(self):
         captain = self.register_captain("read-only", workspace_read_only=True)
         claim = self.claim(captain)
