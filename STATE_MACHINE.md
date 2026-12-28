@@ -152,6 +152,11 @@ and after its reply, so cancellation and forced failure wait for the Captain to 
 session and withdraw it with `stopped=true`. An external wait with no active attempt or open
 writer finalizes immediately. A verified primary-PR merge into the target observed before stop
 confirmation completes delivery instead of producing a cancellation/failure report.
+After cancellation or failure, the reconciler watches only the registered primary PR
+until it records a closed observation. It discovers these executions with the
+closed execution list's `pending_terminal_pr=true` filter. A later merge raises
+`merge_after_execution_stopped` without altering the execution, its final output,
+or its dependency milestones.
 
 A required checkpoint that exists only locally pins recovery to that host until safely preserved.
 
