@@ -145,7 +145,8 @@ do not bump versions. Missing trusted readiness policy remains a visible wait, b
 invalidate a verified merge. Failures for one execution are reported with its ID while
 the pass continues for others. See [reconciler operation](direct-path.md#run-the-github-reconciler).
 
-Completed ready PRs are paged until observed merged, independent of deployment opt-in/window.
+Completed ready PRs are paged independent of deployment opt-in/window. Reconciliation skips
+GitHub lookups when the latest recorded observation shows the primary PR closed without merging.
 Their verified `{head, base}` comes from `output_revision`, not the compact `{kind, url}`
 output reference. A different merged head needs GitHub ancestry proof matching the verified
 head. Unrelated heads, wrong-base and closed-unmerged PRs do not enrich completion.
