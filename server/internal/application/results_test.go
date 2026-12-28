@@ -35,7 +35,7 @@ func TestObservationAndDeliveryRollbackTogetherThenReplay(t *testing.T) {
 	}
 	request := contract.Observation{ObservedAt: contract.Timestamp{Time: app.Clock()},
 		PR: &contract.ObservedPull{Number: "1", State: "open", HeadRef: itemBranch("up"), HeadSHA: head,
-			BaseRef: "main", BaseSHA: base}, Checks: pointer("satisfied"), TargetBase: pointer("main"),
+			BaseRef: "main", BaseSHA: base, Mergeable: pointer(true)}, Checks: pointer("satisfied"), TargetBase: pointer("main"),
 		CheckReasons: []string{}, Feedback: []string{}}
 	if _, err := db.Exec(`CREATE TRIGGER abort_observation_history BEFORE INSERT ON transition_history
 		WHEN NEW.event='pr_observed' BEGIN SELECT RAISE(ABORT,'injected observation-history failure'); END`); err != nil {

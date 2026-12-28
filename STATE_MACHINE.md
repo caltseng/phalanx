@@ -56,8 +56,8 @@ by its writer. Steering between PR targets is allowed while open, including deli
 completed item requires a rerun.
 
 An open primary PR on the correct base, ready for review, at a head whose required checks
-are green, with no unresolved feedback or conflict reaches `ready_for_check_in`. That
-completes ready-only work, or records the milestone while checked-in work awaits merging.
+are green, with no unresolved feedback and confirmed mergeability reaches `ready_for_check_in`.
+That completes ready-only work, or records the milestone while checked-in work awaits merging.
 Required ready checks come from trusted policy. Missing policy/checks wait visibly; they
 cannot invalidate an actual verified merge.
 

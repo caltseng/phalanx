@@ -703,7 +703,7 @@ class WriterDeliveryTest(WriterBase, unittest.TestCase):
         self.observe(binding, number=8, code=409)
         # A squash merge has a fresh commit and a pushed fix moved the head: GitHub wins.
         self.observe(binding, state="open", merge_method="merge", code=422)
-        merged = self.observe(binding, state="closed", merged=True, head_sha=OTHER, merge_commit=MERGE,
+        merged = self.observe(binding, state="closed", merged=True, head_sha=OTHER, merge_commit=MERGE, mergeable=None,
                               merge_method="squash_or_rebase", merged_at="2026-11-24T06:33:57Z")
         self.assertEqual((merged["state"]["status"], merged["state"]["candidate"]), ("completed", OTHER))
         output = merged["state"]["final_output"]
@@ -979,6 +979,22 @@ class WriterDeliveryTest(WriterBase, unittest.TestCase):
         self.submit(ready_token, ready, pr_url=PR_URL)
         self.assertEqual(self.observe(ready)["state"]["status"], "completed")
         self.ok("/v1/writer", ready_token, code=401)
+
+    def test_unknown_mergeability_waits_for_ready_milestone(self):
+        for target, ready_status in (
+            ("ready_for_check_in", "completed"),
+            ("checked_in", "waiting_for_external"),
+        ):
+            with self.subTest(target=target):
+                binding, token = self.publish(target)
+                binding = self.submit(token, binding, pr_url=PR_URL)
+                waiting = self.observe(binding, mergeable=None)["state"]
+                self.assertEqual(waiting["status"], "waiting_for_external")
+                self.assertIsNone(waiting["ready_revision"])
+
+                ready = self.observe(binding, mergeable=True)["state"]
+                self.assertEqual(ready["status"], ready_status)
+                self.assertEqual(ready["ready_revision"], {"head": HEAD, "base": BASE})
 
     def test_closed_pr_asks_the_owner(self):
         binding, token = self.publish("checked_in")

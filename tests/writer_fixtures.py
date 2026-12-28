@@ -73,7 +73,7 @@ class WriterBase(WriterFixture, SharedServerFixture):
     def observe(self, binding, code=200, *, checks="satisfied", **pull):
         pull = {"number": 7, "state": "open", "merged": False, "draft": False,
                 "head_ref": item_branch(binding["item_id"]), "head_sha": HEAD, "base_ref": "main",
-                "base_sha": BASE, **pull}
+                "base_sha": BASE, "mergeable": True, **pull}
         body = {"observed_at": datetime.now(UTC).isoformat(), "pr": pull, "target_base": "main",
                 **({"checks": checks} if pull["state"] == "open" else {})}
         self.ok(f"/v1/items/{binding['item_id']}/executions/{binding['id']}/github-observation", RUNNER,
