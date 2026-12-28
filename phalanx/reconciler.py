@@ -310,7 +310,10 @@ class Reconciler:
 
         yield from scan("Open work", "open")
         for execution in scan("Closed ready-for-check-in work", "closed", outcome="ready_for_check_in"):
-            if execution.get("stage") == "delivery" and execution.get("primary_pr_url"):
+            primary = execution.get("primary_pr_url")
+            observed = execution.get("pr") or {}
+            if (execution.get("stage") == "delivery" and primary
+                    and not (observed.get("url") == primary and observed.get("state") == "closed")):
                 yield execution
         if any(mapping.get("post_merge_check") for mapping in self.config.get("repositories", {}).values()):
             cutoff = datetime.now(UTC) - DEPLOYMENT_WINDOW

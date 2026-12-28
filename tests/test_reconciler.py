@@ -470,12 +470,12 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
         self.assertNotIn("feedback", observation)
         self.assertNotIn("checks", observation)
 
-    def test_real_operator_summary_advances_a_merged_ready_execution_to_checked_in(self):
+    def test_real_operator_summary_enriches_merged_ready_prs_and_skips_observed_closed_prs(self):
         api = APIClient(self.url, RUNNER)
         self.assertEqual(self.request("/v1/repositories", OWNER, {
             "id": "repo", "remote": "https://github.com/example/repo"})[0], 200)
         config = {"reconciler_id": "local", "repositories": {"repo": {"base_branch": "main"}}}
-        for merged_head in (HEAD, OTHER):
+        for merged_head in (HEAD, OTHER, None):
             with self.subTest(merged_head=merged_head):
                 status, item = self.request("/v1/items", OWNER, {
                     "repository_id": "repo", "goal": "Ship it", "target": "ready_for_check_in",
@@ -494,14 +494,25 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
                 rows = api.call("/v1/operator/executions?kind=closed&outcome=ready_for_check_in")["items"]
                 self.assertEqual(len(rows), 1)
                 self.assertEqual(rows[0]["output"], {"kind": "pr", "url": primary})
-                merged = replace(pull_request(merged_head, "topic/registered-ready", state="closed"),
-                                 merged=True, merge_commit_sha=BASE,
-                                 merged_at="2026-11-24T06:33:57Z")
-                github = FakeGitHub([merged], parents=(BASE, merged_head))
+                pull = pull_request(HEAD, "topic/registered-ready")
+                github = FakeGitHub([pull], parents=(BASE, merged_head))
                 reconciler = Reconciler(config, self.root / "state", api, github_token="token",
                                         github_client=lambda *args, **kwargs: github)
+                self.assertEqual(reconciler.run_pass(), {"observed": 1, "checked": 0, "errors": []})
+                if merged_head is not None:
+                    github.pulls = [replace(pull, state="closed", head_sha=merged_head, merged=True,
+                                            merge_commit_sha=BASE, merged_at="2026-11-24T06:33:57Z")]
+                else:
+                    github.pulls = [replace(pull, state="closed")]
                 with patch.object(github, "is_on_branch", return_value=True) as compare:
                     self.assertEqual(reconciler.run_pass(), {"observed": 1, "checked": 0, "errors": []})
+                if merged_head is None:
+                    rows = api.call("/v1/operator/executions?kind=closed&outcome=ready_for_check_in")["items"]
+                    self.assertEqual((rows[0]["pr"]["url"], rows[0]["pr"]["state"]), (primary, "closed"))
+                    with patch.object(reconciler, "github_client") as client:
+                        self.assertEqual(reconciler.run_pass(), {"observed": 0, "checked": 0, "errors": []})
+                        client.assert_not_called()
+                    continue
                 if merged_head != HEAD:
                     compare.assert_called_once_with(HEAD, merged_head)
                 else:
