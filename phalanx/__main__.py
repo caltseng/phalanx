@@ -102,6 +102,10 @@ def build_parser():
     onboard.add_argument("--remote", help="origin URL to register and clone")
     onboard.add_argument("--checkout", help="local clone path; cloned when absent or empty")
     onboard.add_argument("--base-branch", help="default: the existing mapping, then origin/HEAD")
+    browsers = commands.add_parser("provision-playwright", help="import an operator-prepared Playwright browser cache")
+    browsers.add_argument("--environment", required=True, type=Path, help="private prepared checks environment")
+    browsers.add_argument("--descriptor", required=True, type=Path, help="reviewed playwright-core browsers.json")
+    browsers.add_argument("--cache", required=True, type=Path, help="browser cache prepared by the operator")
     cancel = commands.add_parser("cancel", help="cancel an item's current execution")
     cancel.add_argument("item_id")
     cancel.add_argument("--reason", required=True)
@@ -232,12 +236,15 @@ def main() -> None:
             result = _run_owner(args)
         elif args.command == "onboard":
             result = _run_onboard(args)
+        elif args.command == "provision-playwright":
+            from .prepared_checks import provision_playwright
+            result = provision_playwright(args.environment, args.descriptor, args.cache)
         else:
             result = args.handler(args)
         if args.command in {"deploy", "reconcile"}:
             if result:
                 parser.exit(result if args.command == "deploy" else 1)
-        elif args.command in {*OWNER_COMMANDS, "onboard"}:
+        elif args.command in {*OWNER_COMMANDS, "onboard", "provision-playwright"}:
             print_json(result)
             if args.command == "onboard" and not result["complete"]:
                 parser.exit(1)
