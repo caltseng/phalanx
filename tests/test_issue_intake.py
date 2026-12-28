@@ -188,10 +188,10 @@ class IssueIntakeTest(SharedServerFixture, unittest.TestCase):
     def test_changed_snapshot_and_target_conflict_without_duplicate(self):
         original = self.ingest()
         self.issue["body"] = "Edited context"
-        with self.assertRaisesRegex(ValueError, "HTTP 409"):
+        with self.assertRaisesRegex(ValueError, f"HTTP 409: .*{original['id']}"):
             self.ingest()
         self.issue["body"] = "Original context"
-        with self.assertRaisesRegex(ValueError, "HTTP 409"):
+        with self.assertRaisesRegex(ValueError, f"HTTP 409: .*{original['id']}"):
             self.ingest(target="checked_in")
         self.assertEqual(self.item_count(), 1)
         self.issue["body"] = "Edited context"

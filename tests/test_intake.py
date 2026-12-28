@@ -199,7 +199,8 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
         self.stop_server(self.server)
         self.server = self.start_server(self.path)
         self.assertEqual(self.submit("/v1/items", body, key="first"), (201, item))
-        self.assertEqual(self.submit("/v1/items", dict(body, goal="Changed"), key="first")[0], 409)
+        self.assertEqual(self.submit("/v1/items", dict(body, goal="Changed"), key="first"),
+                         (409, {"detail": "Idempotency key was already used with a different request"}))
         for command in (["inspect", item["id"]],
                         ["intake", "example", "Review the project", "--target", "report",
                          "--key", "first"]):

@@ -204,8 +204,19 @@ func (a *App) intake(tx storage.Tx, request contract.Intake, key *string) (any, 
 	if key != nil {
 		receipt, err := tx.Receipt("intake", *key)
 		if err == nil {
+			issue := request.SourceIssue
+			stableIssueKey := issue != nil && *key == githubIssueKey(repositoryID, issue.Repository, strconv.FormatInt(issue.Number, 10))
 			if receipt.Digest != contract.Digest(compatible) && receipt.Digest != contract.Digest(current) &&
-				!legacyIssueReceipt(request, *key, receipt.Digest) {
+				!(stableIssueKey && legacyIssueReceipt(request, receipt.Digest)) {
+				if stableIssueKey {
+					itemID, err := tx.ScoutIntakeItem(*key, repositoryID)
+					if err != nil {
+						return nil, err
+					}
+					if itemID != nil {
+						return nil, &Conflict{"GitHub issue already imported as item " + *itemID + "; inspect it before using a new key"}
+					}
+				}
 				return nil, &Conflict{"Idempotency key was already used with a different request"}
 			}
 			// Do not inspect mutable item state or rewrite the receipt.
@@ -232,11 +243,7 @@ func (a *App) intake(tx storage.Tx, request contract.Intake, key *string) (any, 
 	return result, nil
 }
 
-func legacyIssueReceipt(request contract.Intake, key, digest string) bool {
-	issue := request.SourceIssue
-	if issue == nil || key != githubIssueKey(request.RepositoryID, issue.Repository, strconv.FormatInt(issue.Number, 10)) {
-		return false
-	}
+func legacyIssueReceipt(request contract.Intake, digest string) bool {
 	request.SourceIssue = nil
 	material := request.Material()
 	current, err := contract.Canonical(material)

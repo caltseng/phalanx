@@ -76,7 +76,7 @@ Intake labels timestamped comments from the repository owner or the configured v
 identity as owner requirements. Explicit imports label all other comments as untrusted context;
 the scout does not import non-owner comments as requirements.
 
-Repeating an unchanged import returns the original item. An edited issue or changed target returns HTTP 409: inspect the existing item, or intentionally create a new import with `--key NEW-KEY`. Imports over the goal length limit fail without creating work; file a scoped summary with `intake` instead.
+Repeating an unchanged manual import returns the original item. With the default issue key, an edited issue, a changed target, or a different snapshot already imported by the scout returns HTTP 409 with the existing item ID. Inspect that item; use `--key NEW-KEY` only if you intend to create a second import. Imports over the goal length limit fail without creating work; file a scoped summary with `intake` instead.
 
 ### Source issue closure
 
