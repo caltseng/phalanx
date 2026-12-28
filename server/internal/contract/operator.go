@@ -18,6 +18,7 @@ type OperatorQuery struct {
 	Cursor                                           *string
 	Repository, Label, Status, Stage, Outcome, Query *string
 	ClosedAfter                                      *Timestamp
+	PendingTerminalPR                                bool
 }
 
 func operatorPageQuery(v *validator, values url.Values, result *OperatorQuery) {
@@ -71,6 +72,9 @@ func ValidateOperatorQuery(values url.Values) (OperatorQuery, []Issue) {
 	if value, exists := lastQuery(values, "closed_after"); exists {
 		moment := v.timestamp(value, []any{"query", "closed_after"})
 		result.ClosedAfter = &moment
+	}
+	if value, exists := lastQuery(values, "pending_terminal_pr"); exists {
+		result.PendingTerminalPR = v.choice(value, []any{"query", "pending_terminal_pr"}, []string{"true"}) == "true"
 	}
 	return result, v.issues
 }

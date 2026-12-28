@@ -219,6 +219,9 @@ class FakeAPI:
             rows = self.closed if "kind=closed" in path else self.executions
             if "outcome=ready_for_check_in" in path:
                 rows = [row for row in rows if row.get("outcome") == "ready_for_check_in"]
+            if "pending_terminal_pr=true" in path:
+                rows = [row for row in rows if row.get("outcome") in ("cancelled", "failed")
+                        and row.get("primary_pr_url")]
             return {"items": list(rows), "next_cursor": None}
         if path.endswith("/issue-closures"):
             return {"items": [], "next_cursor": None}
@@ -512,6 +515,56 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
                 output = api.call(f"/v1/items/{item['id']}")["execution"]["state"]["final_output"]
                 self.assertEqual(output["revision"]["head"], merged_head)
                 self.assertEqual(api.call("/v1/repositories/repo/issue-closures")["items"], [])
+
+    def test_stopped_primary_pr_is_flagged_only_if_merged_and_no_longer_polled(self):
+        api = APIClient(self.url, RUNNER)
+        self.assertEqual(self.request("/v1/repositories", OWNER, {
+            "id": "repo", "remote": "https://github.com/example/repo"})[0], 200)
+        config = {"reconciler_id": "local", "repositories": {"repo": {"base_branch": "main"}}}
+        primary = "https://github.com/example/repo/pull/7"
+        for stop_route, status, merged in (("cancel", "cancelled", True),
+                                           ("cancel", "cancelled", False),
+                                           ("close-failure", "failed", True)):
+            with self.subTest(status=status, merged=merged):
+                code, item = self.request("/v1/items", OWNER, {
+                    "repository_id": "repo", "goal": f"Stop work ({status}, merged={merged})", "target": "checked_in"})
+                self.assertEqual(code, 201, item)
+                item_path = f"/v1/items/{item['id']}"
+                path = f"{item_path}/executions/{item['execution']['id']}"
+                waiting = dict(item["execution"]["state"], stage="delivery", status="waiting_for_external",
+                               candidate=HEAD, primary_pr=primary,
+                               wait={"reason": "Awaiting GitHub", "trigger": "observation"})
+                with write_transaction(self.path) as db:
+                    db.execute("UPDATE executions SET state_json=? WHERE id=?",
+                               (json.dumps(waiting), item["execution"]["id"]))
+                initialize(self.path)
+                code, stopped = self.request(f"{path}/{stop_route}", OWNER, {
+                    "expected_version": item["execution"]["version"], "reason": "Stop work"})
+                self.assertEqual(code, 200, stopped)
+                before = api.call(item_path)["execution"]
+                self.assertEqual(before["state"]["status"], status)
+                opened = pull_request(OTHER, "topic/registered-primary")
+                closed = replace(opened, state="closed", merged=merged,
+                                 merge_commit_sha=BASE if merged else None,
+                                 merged_at=datetime.now(UTC).isoformat() if merged else None)
+                github = FakeGitHub([opened])
+                reconciler = Reconciler(config, self.root / "state", api, github_token="token",
+                                        github_client=lambda *args, **kwargs: github)
+                with patch.object(github, "get_pull_request", wraps=github.get_pull_request) as read:
+                    self.assertEqual(reconciler.run_pass(), {"observed": 0, "checked": 0, "errors": []})
+                    github.pulls = [closed]
+                    self.assertEqual(reconciler.run_pass(), {"observed": 1, "checked": 0, "errors": []})
+                    flags = [flag for flag in APIClient(self.url, OWNER).call("/v1/flags")["flags"]
+                             if flag["execution_id"] == before["id"]
+                             and flag["kind"] == "merge_after_execution_stopped"]
+                    self.assertEqual(len(flags), int(merged))
+                    if merged:
+                        self.assertIn(primary, flags[0]["reason"])
+                        self.assertIn(item["id"], flags[0]["reason"])
+                    self.assertEqual(reconciler.run_pass(), {"observed": 0, "checked": 0, "errors": []})
+                    self.assertEqual([call.args for call in read.call_args_list], [(7,), (7,)])
+                after = api.call(item_path)["execution"]
+                self.assertEqual((after["version"], after["state"]), (before["version"], before["state"]))
 
     def test_registered_primary_nondefault_head_replaces_historical_observation(self):
         api = APIClient(self.url, RUNNER)
@@ -971,9 +1024,7 @@ class ReconcilerPassTest(unittest.TestCase):
 
         def call(path, body=None):
             page = original_call(path, body)
-            if "kind=closed" in path:
-                if "outcome=ready_for_check_in" in path:
-                    return page
+            if path == "/v1/operator/executions?kind=closed&limit=100" or "cursor=older" in path:
                 # Reading this cursor would walk history beyond the bounded window.
                 self.assertNotIn("cursor=", path)
                 page["next_cursor"] = "older"

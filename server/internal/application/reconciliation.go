@@ -64,7 +64,11 @@ func (a *App) recordObservation(tx storage.Tx, itemID, executionID string, reque
 		state.ReadyRevision != nil && output != nil && !output.Draft && sameText(state.PrimaryPR, &output.URL) &&
 		(!present(output.MergeCommit) || request.PR != nil && request.PR.Merged &&
 			sameText(request.PR.MergeCommit, output.MergeCommit) && request.PR.HeadSHA == output.Revision.Head)
-	if state.FinalOutput != nil && (!completedReady || request.Deployment != nil) &&
+	stopped := state.Status == Failed || state.Status == Cancelled
+	if stopped && (!present(state.PrimaryPR) || request.PR == nil || request.PR.State != "closed" || request.Deployment != nil) {
+		return nil, &Conflict{"Failed or cancelled executions only accept closure observations for their primary PR"}
+	}
+	if !stopped && state.FinalOutput != nil && (!completedReady || request.Deployment != nil) &&
 		(state.Status != Completed || request.Deployment == nil || request.PR == nil || output == nil ||
 			!sameText(output.MergeCommit, &request.Deployment.Commit) || output.Revision.Head != request.PR.HeadSHA) {
 		return nil, &Conflict{"Closed executions only accept ready-PR or delivered deployment observations"}
@@ -106,7 +110,7 @@ func (a *App) recordObservation(tx storage.Tx, itemID, executionID string, reque
 		if present(state.PrimaryPR) {
 			url = *state.PrimaryPR
 		}
-		if request.PR.HeadRef != itemBranch(itemID) {
+		if !stopped && request.PR.HeadRef != itemBranch(itemID) {
 			if state.Stage != Delivery || !present(state.PrimaryPR) {
 				return nil, &Conflict{"The PR head branch must be the item branch before primary PR registration"}
 			}
@@ -148,6 +152,26 @@ func (a *App) recordObservation(tx storage.Tx, itemID, executionID string, reque
 	}
 	if request.PR != nil && request.PR.Merged && request.PR.State == "closed" &&
 		present(request.PR.MergeCommit) && sameText(state.PrimaryPR, &url) {
+		if stopped && stamp >= row.UpdatedAt {
+			closedAt, err := time.Parse(time.RFC3339Nano, row.UpdatedAt)
+			if err != nil {
+				return nil, err
+			}
+			// Second-precision timestamps alone cannot rule out a merge after a stop in the same second.
+			if request.PR.MergedAt != nil && request.PR.MergedAt.Nanosecond() == 0 {
+				closedAt = closedAt.Truncate(time.Second)
+			}
+			if request.PR.MergedAt == nil || !request.PR.MergedAt.Before(closedAt) {
+				if _, err := tx.RaiseFlag(storage.FlagRecord{
+					Kind: "merge_after_execution_stopped", ItemID: itemID, ExecutionID: executionID,
+					Reason:    fmt.Sprintf("%s was found merged after execution for %s was %s", url, itemID, state.Status),
+					Recovery:  "Review the merged PR and decide how to handle the stopped work; the execution was not changed",
+					FirstSeen: stamp, UpdatedAt: stamp,
+				}); err != nil {
+					return nil, err
+				}
+			}
+		}
 		if state.Target != MergedTarget {
 			if _, err := tx.RaiseFlag(storage.FlagRecord{
 				Kind: "merge_outside_check_in_target", ItemID: itemID, ExecutionID: executionID,
@@ -169,7 +193,7 @@ func (a *App) recordObservation(tx storage.Tx, itemID, executionID string, reque
 			return nil, err
 		}
 	}
-	if request.PR != nil && (latest == nil || stamp >= *latest || request.PR.Merged) {
+	if !stopped && request.PR != nil && (latest == nil || stamp >= *latest || request.PR.Merged) {
 		if err := a.advanceObservation(tx, itemID, row, state, url, request, *targetBase, stamp); err != nil {
 			return nil, err
 		}

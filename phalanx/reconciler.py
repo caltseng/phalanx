@@ -312,6 +312,9 @@ class Reconciler:
         for execution in scan("Closed ready-for-check-in work", "closed", outcome="ready_for_check_in"):
             if execution.get("stage") == "delivery" and execution.get("primary_pr_url"):
                 yield execution
+        for execution in scan("Stopped executions with pending PRs", "closed", pending_terminal_pr="true"):
+            if execution.get("outcome") in ("cancelled", "failed") and execution.get("primary_pr_url"):
+                yield execution
         if any(mapping.get("post_merge_check") for mapping in self.config.get("repositories", {}).values()):
             cutoff = datetime.now(UTC) - DEPLOYMENT_WINDOW
             for execution in scan("Recent deployments", "closed"):
@@ -341,9 +344,16 @@ class Reconciler:
         github = self.github_client(owner, name, token=self.github_token)
         branch = item_branch(item_id)
         primary = execution.get("primary_pr_url")
+        stopped = execution.get("outcome") in ("cancelled", "failed")
         if execution.get("outcome") == "checked_in":
             primary = primary or execution["output"]["url"]
-        pull, duplicate_count = self.find_pull(github, owner, branch, primary)
+        if stopped:
+            pull = github.get_pull_request(int(primary.rstrip("/").rsplit("/", 1)[1]))
+            if pull.state != "closed":
+                return 0, None
+            duplicate_count = None
+        else:
+            pull, duplicate_count = self.find_pull(github, owner, branch, primary)
         body = {"observed_at": datetime.now(UTC).isoformat()}
         checks = ()
         evidence = None
@@ -360,7 +370,8 @@ class Reconciler:
                 ).returncode == 0
         else:
             body["target_base"] = base
-            body["duplicate_count"] = duplicate_count
+            if duplicate_count is not None:
+                body["duplicate_count"] = duplicate_count
             body["pr"] = {
                 "number": pull.number, "state": pull.state, "merged": bool(pull.merged), "draft": pull.draft,
                 "head_ref": pull.head_ref, "head_sha": pull.head_sha, "base_ref": pull.base_ref,
@@ -369,7 +380,7 @@ class Reconciler:
             }
             if pull.merged:
                 body["pr"]["merged_at"] = pull.merged_at
-            if pull.merged and pull.merge_commit_sha and pull.base_ref == base:
+            if not stopped and pull.merged and pull.merge_commit_sha and pull.base_ref == base:
                 # The server records how and when the PR merged with the delivery.
                 if execution.get("outcome") != "checked_in":
                     body["pr"]["merge_method"] = merge_method(github, pull.merge_commit_sha, pull.head_sha, base)
