@@ -48,6 +48,7 @@ type OperatorSummary struct {
 	Outcome                  *string              `json:"outcome"`
 	Cancellation             *cancellation        `json:"cancellation,omitempty"`
 	Output                   *operatorOutput      `json:"output"`
+	ResolvedFlakyFlag        *string              `json:"resolved_flaky_flag,omitempty"`
 	OutputRevision           *Revision            `json:"output_revision"`
 	Delivery                 *operatorDelivery    `json:"delivery"`
 	Deployment               json.RawMessage      `json:"deployment"`

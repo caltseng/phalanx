@@ -16,25 +16,18 @@ from .json_utils import write_json
 
 WINDOW = timedelta(days=7)
 FLAG_PREFIX = "flaky_test_suspected_"
-_FLAG_REFERENCE = re.compile(FLAG_PREFIX + "[0-9a-f]{24}")
+_FLAG_REFERENCE = re.compile(r"\b" + FLAG_PREFIX + r"[0-9a-f]{24}\b", re.ASCII)
 SIGNAL_MARKER = "flaky_test_signal "
 LEDGER = "flaky-ledger.json"
 # Evidence that makes a test suspect. A plain red check on a PR may be that PR's own regression,
 # so it only supports a suspect; cancelled or superseded runs are not failures.
 _SUSPECT = {"fail_then_pass", "writer_signal", "base_failure"}
-_FAILED = {"failure", "startup_failure", "timed_out"}
-_CHECK_PREFIX = "check:"
 _MAX_EVIDENCE = 20
 
 
 def flag_kind(repository, test_id):
     digest = hashlib.sha256(f"{repository}\0{test_id}".encode()).hexdigest()[:24]
     return FLAG_PREFIX + digest
-
-
-def check_test_id(check):
-    """The reconciler only sees check runs, so a check name stands in for its tests."""
-    return _CHECK_PREFIX + check
 
 
 def classify(test_paths, changed_paths, *, imports_complete=False, recent_failures=(), rerun=None):
@@ -100,33 +93,48 @@ def quarantine_flags(execution):
     return sorted(set(_FLAG_REFERENCE.findall(execution.get("goal") or "")))
 
 
+def evidence_time(stamp):
+    if isinstance(stamp, str):
+        try:
+            at = datetime.fromisoformat(stamp)
+            if at.tzinfo is not None:
+                return at.astimezone(UTC)
+        except ValueError:
+            pass
+    return None
+
+
 def _when(row, now):
-    stamp = row.get("completed_at") or row.get("started_at")
-    try:
-        return datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone(UTC)
-    except (AttributeError, ValueError):
-        return now
+    at = evidence_time(row.get("completed_at"))
+    return at if at is not None and at <= now else None
 
 
-def run_evidence(check_runs, sha, names, now):
-    """Read every attempt of the named check runs on one commit.
+def run_evidence(check_runs, sha, now):
+    """Read only check runs that explicitly report execution of an exact test.
 
-    Yields (name, kind, url, at): `fail_then_pass` when a later attempt passed after a failed
-    one, otherwise `failed` when the latest completed attempt failed.
+    A check named `test: <id>` must attest to its assertion result in the output title.
+    An aggregate conclusion, a skipped test, or an infrastructure failure is not evidence.
     """
     attempts = {}
     for row in check_runs:
-        if (row.get("name") in names and row.get("head_sha") == sha and row.get("status") == "completed"
-                and type(row.get("id")) is int):
-            attempts.setdefault(row["name"], []).append(row)
-    for name, rows in sorted(attempts.items()):
-        rows.sort(key=lambda row: row["id"])
-        failed = [row for row in rows if row.get("conclusion") in _FAILED]
-        latest = rows[-1]
-        if failed and latest.get("conclusion") == "success" and failed[0]["id"] < latest["id"]:
-            yield name, "fail_then_pass", failed[-1].get("html_url") or "", _when(failed[-1], now)
-        elif latest.get("conclusion") in _FAILED:
-            yield name, "failed", latest.get("html_url") or "", _when(latest, now)
+        name = row.get("name") or ""
+        if (not name.startswith("test: ") or not name[6:] or row.get("head_sha") != sha
+                or row.get("status") != "completed" or type(row.get("id")) is not int):
+            continue
+        test = name[6:]
+        title = (row.get("output") or {}).get("title")
+        result = {"success": "passed", "failure": "failed"}.get(row.get("conclusion"))
+        at = _when(row, now)
+        if result and at and title == f"test {result}: {test}":
+            attempts.setdefault(test, []).append((result, row, at))
+    for test, results in sorted(attempts.items()):
+        rows = sorted(results, key=lambda pair: pair[1]["id"])
+        result, latest, at = rows[-1]
+        if result == "passed":
+            failed = next(((row, when) for verdict, row, when in reversed(rows[:-1]) if verdict == "failed"), None)
+            if failed:
+                yield test, "fail_then_pass", failed[0].get("html_url") or "", failed[1]
+        yield test, result, latest.get("html_url") or "", at
 
 
 class Ledger:
@@ -137,6 +145,7 @@ class Ledger:
         self.entries = []
         # Flags this reconciler raised, so it reads and clears flags only when it owns some.
         self.raised = []
+        self.cutoffs = {}
         self.saved = None
 
     @classmethod
@@ -150,67 +159,78 @@ class Ledger:
             ledger.entries = [entry for entry in data.get("entries") or () if isinstance(entry, dict) and {
                 "repository", "test_id", "kind", "source", "url", "at"} <= set(entry)]
             ledger.raised = [kind for kind in data.get("raised") or () if isinstance(kind, str)]
+            cutoffs = data.get("cutoffs")
+            if isinstance(cutoffs, dict):
+                ledger.cutoffs = {kind: at for kind, at in cutoffs.items() if evidence_time(at)}
         ledger.saved = ledger.snapshot()
         return ledger
 
     def snapshot(self):
-        return json.loads(json.dumps({"entries": self.entries, "raised": self.raised}))
+        return json.loads(json.dumps({"entries": self.entries, "raised": self.raised, "cutoffs": self.cutoffs}))
 
     def save(self):
         """Write only on change; the reconciler's state directory holds it."""
         current = self.snapshot()
-        if current == (self.saved or {"entries": [], "raised": []}):
+        if current == (self.saved or {"entries": [], "raised": [], "cutoffs": {}}):
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         write_json(self.path, current)
         self.saved = current
 
-    def record(self, repository, test_id, kind, source, url, at, check=None):
+    def record(self, repository, test_id, kind, source, url, at, *, proof=None):
         """Keep the first sighting, so an unchanged suspect keeps an unchanged flag.
 
-        Writer signals name their check, so check-level reconciler evidence can join them.
+        Sources identify the PR, or the base commit for a fresh named test pass.
         """
         key = (repository, test_id, kind, source, url)
         if not any((entry["repository"], entry["test_id"], entry["kind"], entry["source"], entry["url"]) == key
                    for entry in self.entries):
             entry = {"repository": repository, "test_id": test_id, "kind": kind,
                      "source": source, "url": url, "at": at.astimezone(UTC).isoformat()}
-            if check:
-                entry["check"] = check
+            if proof:
+                entry["proof"] = proof
             self.entries.append(entry)
 
     def prune(self, now):
         cutoff = (now - WINDOW).isoformat()
         self.entries = [entry for entry in self.entries if entry["at"] >= cutoff]
+        self.cutoffs = {kind: at for kind, at in self.cutoffs.items() if at >= cutoff}
 
-    def suspects(self, links=()):
-        """Group evidence by (repository, test id); keep only groups that are suspect.
-
-        One flaky test keeps one flag: check-level reconciler evidence joins the writer test IDs
-        signalled for that check, unless an item already links the check-level flag, in which
-        case those writer signals join it instead.
-        """
-        named = {}
-        for entry in self.entries:
-            if entry["kind"] == "writer_signal" and entry.get("check"):
-                named.setdefault((entry["repository"], entry["check"]), set()).add(entry["test_id"])
+    def suspects(self, resolutions=None):
+        """Group by exact test identity; never fan out a check result to its tests."""
+        resolutions = resolutions or {}
         groups = {}
         for entry in self.entries:
             repository, test_id = entry["repository"], entry["test_id"]
-            check_level = check_test_id(entry.get("check") or "")
-            if test_id.startswith(_CHECK_PREFIX):
-                check = test_id[len(_CHECK_PREFIX):]
-                if flag_kind(repository, test_id) not in links and named.get((repository, check)):
-                    for target in sorted(named[(repository, check)]):
-                        groups.setdefault((repository, target), []).append(entry)
-                    continue
-            elif entry.get("check") and flag_kind(repository, check_level) in links:
-                test_id = check_level
+            if test_id.startswith("check:") or entry.get("check"):
+                continue  # Legacy aggregate runs and unattested writer signals.
             groups.setdefault((repository, test_id), []).append(entry)
         result = {}
         for key, entries in sorted(groups.items()):
-            if any(entry["kind"] in _SUSPECT for entry in entries):
-                result[key] = sorted(entries, key=lambda entry: entry["at"], reverse=True)
+            flag = flag_kind(*key)
+            cutoff = self.cutoffs.get(flag, "")
+            resolution = resolutions.get((key[0], flag))
+            if resolution:
+                at, no_change = resolution
+                if no_change:
+                    cutoff = max(cutoff, at)
+                else:
+                    passes = set()
+                    for entry in sorted(entries, key=lambda row: (row["at"], row["kind"] != "base_pass")):
+                        if entry["at"] <= at:
+                            continue
+                        if entry["kind"] != "base_pass":
+                            passes.clear()
+                        else:
+                            passes.add(entry["source"])
+                            if len(passes) >= 2:
+                                cutoff = max(cutoff, entry["at"])
+                if cutoff:
+                    self.cutoffs[flag] = cutoff
+            entries = [entry for entry in entries if entry["at"] > cutoff]
+            failures = [entry for entry in entries if entry["kind"] != "base_pass"]
+            if any(entry["kind"] in _SUSPECT for entry in failures):
+                result[key] = sorted(failures, key=lambda entry: entry["at"], reverse=True)
         return result
 
 
@@ -245,7 +265,7 @@ def validate_registry(data):
 def flag_body(repository, test_id, entries, item=None):
     kind = flag_kind(repository, test_id)
     sources = sorted({entry["source"] for entry in entries})
-    lines = [f"{entry['at']} {entry['kind']} {entry['source']} {entry['url']}".strip()
+    lines = [f"{entry['at']} {entry['kind']} {entry['source']} {entry['url']} {entry.get('proof', '')}".strip()
              for entry in entries[:_MAX_EVIDENCE]]
     reason = (f"{repository}: test {test_id} suspected flaky across {len(sources)} source(s) in 7 days. "
               + (f"Quarantine item: {item}. " if item else "No quarantine item yet. ")
@@ -259,21 +279,21 @@ def flag_body(repository, test_id, entries, item=None):
     return {"kind": kind, "reason": reason[:16000], "recovery": recovery}
 
 
-def sync_flags(call, ledger, links, now=None):
+def sync_flags(call, ledger, links, now=None, *, resolutions=None):
     """Raise or refresh one stored flag per suspect; clear the ones this reconciler raised.
 
     With no suspects and nothing raised before, it makes no API call.
     """
     now = now or datetime.now(UTC)
     ledger.prune(now)
-    suspects = ledger.suspects(links)
+    suspects = ledger.suspects(resolutions)
     if not suspects and not ledger.raised:
         return []
     existing = {flag["kind"]: flag for flag in call("/v1/flags")["flags"]
                 if flag.get("source") == "stored" and flag["kind"].startswith(FLAG_PREFIX)}
     wanted = {}
     for (repository, test_id), entries in suspects.items():
-        body = flag_body(repository, test_id, entries, links.get(flag_kind(repository, test_id)))
+        body = flag_body(repository, test_id, entries, links.get((repository, flag_kind(repository, test_id))))
         wanted[body["kind"]] = body
     for kind, body in wanted.items():
         current = existing.get(kind)

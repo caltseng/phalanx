@@ -58,6 +58,7 @@ const (
 	FailureOutcome   Outcome = "failed"
 	ExternalWait     Outcome = "external_wait"
 	QuestionObsolete Outcome = "question_obsolete"
+	FlakyResolved    Outcome = "flaky_resolved"
 )
 
 func Terminal(status Status) bool {
@@ -80,8 +81,9 @@ type PullRequest struct {
 }
 
 type StoredReport struct {
-	Reference     string  `json:"reference"`
-	DraftRevision *string `json:"draft_revision"`
+	Reference         string  `json:"reference"`
+	DraftRevision     *string `json:"draft_revision"`
+	ResolvedFlakyFlag *string `json:"resolved_flaky_flag,omitempty"`
 }
 
 type FinalOutput struct {
@@ -203,7 +205,7 @@ func closeState(state State, status Status, output FinalOutput) (State, error) {
 	if !Terminal(status) {
 		return State{}, &Conflict{"Closure requires a terminal status"}
 	}
-	if status != Completed || state.Target == ReportTarget {
+	if status != Completed || state.Target == ReportTarget || output.Report != nil && output.Report.ResolvedFlakyFlag != nil {
 		if output.Report == nil || strings.TrimSpace(output.Report.Reference) == "" {
 			return State{}, &Conflict{"Closure requires a stored Markdown report"}
 		}
@@ -501,6 +503,12 @@ func Decide(state State, event Event, options DecisionOptions) (State, error) {
 	switch options.Outcome {
 	case Succeeded:
 		return successful(state, options)
+	case FlakyResolved:
+		if state.Stage != Development || state.Target == ReportTarget || state.PrimaryPR != nil ||
+			evidence.StoredReport == nil || evidence.StoredReport.ResolvedFlakyFlag == nil {
+			return State{}, &Conflict{"A flaky resolution requires unpublished quarantine development and a stored evidence report"}
+		}
+		return closeState(state, Completed, FinalOutput{Report: evidence.StoredReport})
 	case ChangesRequired:
 		return changes(state, evidence)
 	case FailureOutcome:

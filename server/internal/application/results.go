@@ -161,6 +161,9 @@ func (a *App) result(tx storage.Tx, itemID, executionID, writerID string, reques
 	} else if err := checkAttempt(tx, writerID, executionID, state, *request.AttemptID, request.Stage); err != nil {
 		return storage.Execution{}, err
 	}
+	if outcome == FlakyResolved {
+		return a.resolveFlakyTest(tx, itemID, row, state, request)
+	}
 	reviewed := request.Candidate
 	if outcome == Succeeded {
 		reviewed = request.ReviewedCandidate
@@ -323,6 +326,62 @@ func (a *App) result(tx storage.Tx, itemID, executionID, writerID string, reques
 		return view, err
 	}
 	return view, releaseHeldBuilding(tx, view, &writerID)
+}
+
+var flakyFlagReference = regexp.MustCompile(`\bflaky_test_suspected_[0-9a-f]{24}\b`)
+
+func (a *App) resolveFlakyTest(tx storage.Tx, itemID string, row storage.Execution, state State, request contract.WriterResult) (storage.Execution, error) {
+	item, err := tx.Item(itemID)
+	if err != nil {
+		return storage.Execution{}, err
+	}
+	var scope struct {
+		Goal string `json:"goal"`
+	}
+	if err := json.Unmarshal([]byte(item.Request), &scope); err != nil {
+		return storage.Execution{}, err
+	}
+	flag := *request.FlakyFlag
+	linked := false
+	for _, reference := range flakyFlagReference.FindAllString(scope.Goal, -1) {
+		linked = linked || reference == flag
+	}
+	if !linked {
+		return storage.Execution{}, &Conflict{"This quarantine item does not name the flaky-test flag"}
+	}
+	repo, err := tx.Repository(item.RepositoryID)
+	if err != nil {
+		return storage.Execution{}, err
+	}
+	name := githubRepository(repo.Remote)
+	if name == nil || !regexp.MustCompile(`(?i)https://github\.com/`+regexp.QuoteMeta(*name)+`/actions/runs/[1-9][0-9]*\b`).
+		MatchString(*request.ReportMarkdown) {
+		return storage.Execution{}, &Conflict{"A flaky resolution requires Actions run evidence in the item's repository"}
+	}
+	flags, err := tx.StoredFlags("")
+	if err != nil {
+		return storage.Execution{}, err
+	}
+	for _, current := range flags {
+		if current.Kind == flag && current.ItemID == "" && current.ExecutionID == "" && current.CaptainID == "" &&
+			!strings.HasPrefix(current.Reason, item.RepositoryID+": test ") {
+			return storage.Execution{}, &Conflict{"The flaky-test flag belongs to another repository"}
+		}
+	}
+	markdown := fmt.Sprintf("# Flaky-test resolution: %s\n\nFlag: `%s`\n\n%s", *request.FlakyVerdict, flag, *request.ReportMarkdown)
+	if err := tx.InsertReport(row.ID, markdown); err != nil {
+		return storage.Execution{}, err
+	}
+	output := &StoredReport{Reference: "/v1/items/" + itemID + "/executions/" + row.ID + "/report", ResolvedFlakyFlag: &flag}
+	view, err := a.apply(tx, itemID, row, state, Result, map[string]any{
+		"attempt_id": request.AttemptID, "stage": request.Stage, "outcome": request.Outcome,
+		"flaky_flag": flag, "flaky_verdict": request.FlakyVerdict,
+	}, DecisionOptions{Outcome: FlakyResolved, Evidence: Evidence{StoredReport: output}}, request.AttemptID, nil)
+	if err != nil {
+		return storage.Execution{}, err
+	}
+	_, err = tx.ClearFlag(flag, "", "", "")
+	return view, err
 }
 
 // releaseHeldBuilding frees Building from a held execution's writer; it keeps Total, and

@@ -22,6 +22,36 @@ STAGES = ["report_drafting", "report_review", "report_storage"]
 
 
 class WriterTest(WriterBase, unittest.TestCase):
+    def test_quarantine_writer_closes_without_pr_and_clears_only_the_linked_flag(self):
+        flag = "flaky_test_suspected_" + "a" * 24
+        other = "flaky_test_suspected_" + "b" * 24
+        for kind in (flag, other):
+            self.ok("/v1/flags", RUNNER, {"kind": kind, "reason": "repo: test name suspected flaky",
+                                         "recovery": "Verify the run"}, method="PUT")
+        item_id, execution_id = self.pr_item("checked_in", goal=f"Investigate {flag}")
+        binding, token, _ = self.register(item_id, execution_id)
+        route = f"/v1/items/{item_id}/executions/{execution_id}/result"
+        markdown = "The named test passed; a different test failed.\nhttps://github.com/e/r/actions/runs/123"
+        body = {"attempt_id": binding["writer"]["attempt_id"], "expected_version": binding["version"],
+                "stage": "development", "outcome": "flaky_resolved", "flaky_flag": flag,
+                "flaky_verdict": "not_flaky", "report_markdown": markdown}
+        self.ok(route, token, {**body, "flaky_flag": other}, 409)
+        self.ok(route, token, {**body, "report_markdown": "No evidence"}, 409)
+        closed = self.ok(route, token, body)
+        self.assertEqual(closed["state"]["status"], "completed")
+        self.assertIsNone(closed["state"]["primary_pr"])
+        self.assertIsNotNone(closed["writer"]["ended_at"])
+        output = closed["state"]["final_output"]
+        self.assertEqual(output["resolved_flaky_flag"], flag)
+        with connect(self.path) as db:
+            self.assertIn(markdown, db.execute("SELECT markdown FROM reports WHERE execution_id=?",
+                                              (execution_id,)).fetchone()[0])
+        flags = {row["kind"] for row in self.ok("/v1/flags", RUNNER)["flags"]}
+        self.assertNotIn(flag, flags)
+        self.assertIn(other, flags)
+        row = self.ok("/v1/operator/executions?kind=closed", RUNNER)["items"][0]
+        self.assertEqual((row["outcome"], row["resolved_flaky_flag"]), ("report_stored", flag))
+
     def test_report_stages_keep_building_and_reject_delivery_handoff(self):
         item_id, execution_id = self.item()
         binding, token, _ = self.register(item_id, execution_id)

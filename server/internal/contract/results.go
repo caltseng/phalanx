@@ -38,6 +38,8 @@ type WriterResult struct {
 	ReviewedCandidate *string      `json:"reviewed_candidate"`
 	ReviewNotes       *string      `json:"review_notes"`
 	PRURL             *string      `json:"pr_url"`
+	FlakyFlag         *string      `json:"flaky_flag,omitempty"`
+	FlakyVerdict      *string      `json:"flaky_verdict,omitempty"`
 }
 
 // ExhaustionSignals are the provider-emitted codes that prove quota or rate-limit
@@ -175,7 +177,7 @@ func ValidateWriterResult(value any, keys []string) (WriterResult, []Issue) {
 		result.Stage = v.choice(x, location(prefix, "stage"), stages)
 	}
 	if x, ok := v.required(body, "outcome", prefix); ok {
-		result.Outcome = v.choice(x, location(prefix, "outcome"), []string{"succeeded", "changes_required", "needs_input", "failed", "external_wait", "question_obsolete"})
+		result.Outcome = v.choice(x, location(prefix, "outcome"), []string{"succeeded", "changes_required", "needs_input", "failed", "external_wait", "question_obsolete", "flaky_resolved"})
 	}
 	if x, ok := body["retry_after_seconds"]; ok && x != nil {
 		at := location(prefix, "retry_after_seconds")
@@ -213,9 +215,26 @@ func ValidateWriterResult(value any, keys []string) (WriterResult, []Issue) {
 		text := v.text(x, location(prefix, "pr_url"), false, 0, 0, pullURL)
 		result.PRURL = &text
 	}
+	result.FlakyFlag = v.optionalText(body, "flaky_flag", prefix)
+	if x, ok := body["flaky_verdict"]; ok && x != nil {
+		text := v.choice(x, location(prefix, "flaky_verdict"), []string{"not_flaky", "already_fixed"})
+		result.FlakyVerdict = &text
+	}
 	v.extras(keys, []string{"expected_version", "attempt_id", "stage", "outcome", "retry_after_seconds", "wait", "question",
-		"decision_head", "failure_reason", "candidate", "report_markdown", "report_revision", "report_review_notes", "reviewed_candidate", "review_notes", "pr_url"}, prefix)
+		"decision_head", "failure_reason", "candidate", "report_markdown", "report_revision", "report_review_notes", "reviewed_candidate", "review_notes", "pr_url",
+		"flaky_flag", "flaky_verdict"}, prefix)
 	if len(v.issues) == 0 {
+		if result.Outcome == "flaky_resolved" {
+			if result.Stage != "development" || result.AttemptID == nil || result.FlakyFlag == nil ||
+				result.FlakyVerdict == nil || result.ReportMarkdown == nil || result.Wait != nil ||
+				result.Question != nil || result.PRURL != nil || result.Candidate != nil ||
+				result.ReviewedCandidate != nil || result.ReviewNotes != nil || result.ReportRevision != nil ||
+				result.ReportReviewNotes != nil || result.FailureReason != nil || result.RetryAfterSeconds != nil {
+				v.issue("A flaky resolution requires a development attempt, flag, verdict and evidence report, without other result evidence", prefix)
+			}
+		} else if result.FlakyFlag != nil || result.FlakyVerdict != nil {
+			v.issue("Flaky resolution fields require the flaky_resolved outcome", prefix)
+		}
 		deliveryControl := result.Stage == "delivery" && result.AttemptID == nil
 		if result.DecisionHead != nil && !(deliveryControl && (result.Outcome == "needs_input" || result.Outcome == "question_obsolete")) {
 			v.issue("An exact decision head is only accepted for an attempt-free delivery question or its retirement", prefix)

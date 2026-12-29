@@ -19,22 +19,26 @@ managed repository adopts.
   passing same-head rerun, still counts as unrelated evidence when there is no overlap.
   An unrelated failure adds a signal line,
   `flaky_test_signal {json}`, with `repository`, `check`, `test_id`, `run_urls`, `head`, `flag`,
+  `failed_at` (the actual failure timestamp), `failure_evidence` (test-specific log evidence),
   and optional `runner` and `quarantine_item`. While the check is red the same signal goes into
   the ready-delivery [external hold](writer-operations.md#delivery-blockers), so the PR stays
   held with its resume trigger until the test is quarantined on the base or the check passes.
-- **Reconciler evidence.** Each pass, the reconciler reads every attempt of the required check
-  runs on an open PR's head (reruns included). It records a fail-then-pass on one head and a
-  failing latest attempt; after a failure it also reads the base tip's runs once per pass to see
-  whether the same check fails there. It also reads writer signals from holds and progress notes.
-  Evidence lives for 7 days in `flaky-ledger.json` in the reconciler's state directory.
+- **Reconciler evidence.** A producer may publish a GitHub check run named `test: <id>`
+  with output title `test failed: <id>` for a test assertion failure or `test passed: <id>`
+  for a test that passed. It must use the corresponding `failure` or `success` conclusion.
+  The reconciler checks the head SHA and completion timestamp. Do not publish these titles
+  for skips, cancellations, or infrastructure failures. Suites without named check runs
+  can use writer evidence from the exact job attempt. Evidence lives for 7 days in
+  `flaky-ledger.json` in the reconciler's state directory.
 - **Suspicion flag.** One stored `flaky_test_suspected_<hash>` flag exists per repository and
   test id. A fail-then-pass, a writer signal or a base failure makes a test suspect; a plain red
-  check on a PR only adds evidence, since it may be that PR's own regression, and cancelled runs
-  are not failures. Check-run evidence (`check:<name>`) joins the writer test ids signalled for
-  that check, unless an open item already names the check-level flag. The reason lists the evidence and the
-  open item whose goal names the flag, if any. The reconciler refreshes it as evidence changes
-  and clears flags it raised once their evidence is older than 7 days. Flaky evidence reads never
-  delay or fail an ordinary GitHub observation.
+  test result on a PR only adds evidence, since it may be that PR's own regression.
+  Aggregate check results never count toward a named test. The reason lists the evidence and
+  the linked open item, if any. The flag clears when its evidence expires, when the writer
+  records a no-change disposition, or when the reconciler observes two fresh passes for the
+  test on distinct base commits containing a linked, verified merge, without an intervening
+  attributed failure. This does not replace the stricter quarantine re-enable criteria below.
+  Flaky evidence errors do not invalidate ordinary GitHub observations.
 
 ## Quarantine convention
 

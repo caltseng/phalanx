@@ -197,9 +197,11 @@ func operatorSummary(row storage.OperatorRow, now time.Time, current operatorCon
 	var output *operatorOutput
 	var revision *Revision
 	var delivery *operatorDelivery
+	var resolvedFlakyFlag *string
 	if state.FinalOutput != nil {
 		if state.FinalOutput.Report != nil {
 			output = &operatorOutput{"report", state.FinalOutput.Report.Reference}
+			resolvedFlakyFlag = state.FinalOutput.Report.ResolvedFlakyFlag
 			outcome = "report_stored"
 		} else {
 			pr := state.FinalOutput.PR
@@ -330,7 +332,7 @@ func operatorSummary(row storage.OperatorRow, now time.Time, current operatorCon
 		ResumeTrigger: trigger, NextAction: next,
 		RetryAtMS: row.RetryAt, ReadySince: readySince, StageOwner: row.StageOwner, WaitSince: waitSince, WaitAgeSeconds: waitAge,
 		PrimaryPRURL: state.PrimaryPR, PR: operatorPull(row), DuplicateCount: row.DuplicateCount, ClosedAt: closed,
-		Outcome: outcomeValue, Cancellation: cancelled, Output: output, OutputRevision: revision,
+		Outcome: outcomeValue, Cancellation: cancelled, Output: output, OutputRevision: revision, ResolvedFlakyFlag: resolvedFlakyFlag,
 		Delivery: delivery, Deployment: deployment, Writer: writer,
 	}, nil
 }

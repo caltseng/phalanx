@@ -18,6 +18,7 @@ flowchart TD
     Kind -->|Pull request| Dev[Development]
     Kind -->|Field report| Draft[Report drafting]
     Dev -->|Candidate commit| Self[Self review]
+    Dev -->|Linked flaky flag resolved; evidence report stored| Done
     Self -->|Changes required| Dev
     Self -->|Exact candidate reviewed; release Building| Publish[Publication]
     Publish -->|Primary PR URL recorded| Deliver[Delivery: API verifies observations]
@@ -35,6 +36,7 @@ flowchart TD
 | Stage | Required event or evidence | Next stage or disposition |
 | --- | --- | --- |
 | `development` | Scoped changes committed as a recoverable full candidate SHA. Repository checks and instructions apply. | `self_review`. Reconcile existing branches/PRs before repeating writes. |
+| `development` (linked flaky-test investigation) | Current writer submits `flaky_resolved` for the exact flag in the goal with a `not_flaky` or `already_fixed` verdict and same-repository run evidence. | Complete with a stored report, not `checked_in`; clear the linked flag in the same transaction. |
 | `self_review` | Review the exact candidate against the request, correctness and repository rules; record notes and reviewed candidate. | `publication` on success; `development` with findings for changes. |
 | `publication` | Writer pushes the prepared branch and opens or reuses one PR with the explicit target base. Honor publication mode and current target. Report its URL; it must belong to the registered repo and not be a PR merged by an earlier execution. | `delivery`, waiting for trusted reconciler observations. No `changes_required` here: fix the same PR during delivery. |
 | `delivery` | Trusted timestamped GitHub observation of the recorded primary PR and exact head. GitHub wins over cached facts. | Verified requested target completes. Failed/pending checks, feedback, conflict, changed head or wrong base remain visible waits/flags for the writer. Closed without merge asks for input; a reply queues delivery. |
