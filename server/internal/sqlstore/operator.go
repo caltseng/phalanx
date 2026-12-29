@@ -501,10 +501,7 @@ func (tx *Tx) operatorFilterSQL(filter storage.OperatorFilter) (string, []any) {
 		primary := tx.json("execution.state_json", "primary_pr")
 		where += ` AND execution.status IN (` + tx.text("cancelled") + `,` + tx.text("failed") + `)
 			AND ` + primary + ` IS NOT NULL
-			AND NOT EXISTS (SELECT 1 FROM github_observations AS terminal_observation
-				WHERE terminal_observation.execution_id=execution.id AND terminal_observation.pr_url=` + primary + `
-				AND terminal_observation.last_observed_at>=execution.updated_at
-				AND ` + tx.json("terminal_observation.observation_json", "pr", "state") + `=` + tx.text("closed") + `)`
+			AND NOT EXISTS (` + tx.closedPRObservations("execution.id", primary) + `)`
 	}
 	if filter.Query != nil {
 		query := *filter.Query

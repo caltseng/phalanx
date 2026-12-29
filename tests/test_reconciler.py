@@ -533,12 +533,17 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
             "id": "repo", "remote": "https://github.com/example/repo"})[0], 200)
         config = {"reconciler_id": "local", "repositories": {"repo": {"base_branch": "main"}}}
         primary = "https://github.com/example/repo/pull/7"
-        for stop_route, status, merged in (("cancel", "cancelled", True),
-                                           ("cancel", "cancelled", False),
-                                           ("close-failure", "failed", True)):
-            with self.subTest(status=status, merged=merged):
+        pending = "/v1/operator/executions?kind=closed&pending_terminal_pr=true"
+        owner = APIClient(self.url, OWNER)
+        for stop_route, status, merged, historical in (("cancel", "cancelled", True, False),
+                                                       ("cancel", "cancelled", False, False),
+                                                       ("close-failure", "failed", True, False),
+                                                       ("cancel", "cancelled", True, True)):
+            with self.subTest(status=status, merged=merged, historical=historical):
+                target = "ready_for_check_in" if status == "cancelled" else "checked_in"
                 code, item = self.request("/v1/items", OWNER, {
-                    "repository_id": "repo", "goal": f"Stop work ({status}, merged={merged})", "target": "checked_in"})
+                    "repository_id": "repo", "goal": f"Stop work ({status}, merged={merged}, historical={historical})",
+                    "target": target})
                 self.assertEqual(code, 201, item)
                 item_path = f"/v1/items/{item['id']}"
                 path = f"{item_path}/executions/{item['execution']['id']}"
@@ -564,16 +569,42 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
                 with patch.object(github, "get_pull_request", wraps=github.get_pull_request) as read:
                     self.assertEqual(reconciler.run_pass(), {"observed": 0, "checked": 0, "errors": []})
                     github.pulls = [closed]
-                    self.assertEqual(reconciler.run_pass(), {"observed": 1, "checked": 0, "errors": []})
-                    flags = [flag for flag in APIClient(self.url, OWNER).call("/v1/flags")["flags"]
-                             if flag["execution_id"] == before["id"]
-                             and flag["kind"] == "merge_after_execution_stopped"]
-                    self.assertEqual(len(flags), int(merged))
+                    route = f"{path}/github-observation"
+                    observation = {
+                        "target_base": "main",
+                        "pr": {"number": 7, "state": "closed", "merged": merged, "draft": False,
+                               "head_ref": closed.head_ref, "head_sha": OTHER, "base_ref": "main",
+                               "base_sha": BASE, "merge_commit": closed.merge_commit_sha,
+                               "merged_at": closed.merged_at},
+                    }
+                    if historical:
+                        # A persisted observation can predate the execution's close clock.
+                        api.call(route, dict(observation, observed_at=(datetime.now(UTC) - timedelta(days=1)).isoformat()))
+                    else:
+                        self.assertEqual(reconciler.run_pass(), {"observed": 1, "checked": 0, "errors": []})
+                    self.assertNotIn(before["id"], {row["id"] for row in api.call(pending)["items"]})
+                    merge_kinds = {"merge_after_execution_stopped", "merge_outside_check_in_target"}
+                    flags = {flag["kind"]: flag for flag in owner.call("/v1/flags")["flags"]
+                             if flag["execution_id"] == before["id"] and flag["kind"] in merge_kinds}
+                    expected = set()
+                    if merged and not historical:
+                        expected.add("merge_after_execution_stopped")
+                    if merged and target == "ready_for_check_in":
+                        expected.add("merge_outside_check_in_target")
+                    self.assertEqual(flags.keys(), expected)
+                    for kind, flag in flags.items():
+                        self.assertIn(primary, flag["reason"])
+                        cleared = owner.call("/v1/flags/clear", {
+                            "kind": kind, "item_id": item["id"], "execution_id": before["id"]})
+                        self.assertTrue(cleared["cleared"])
                     if merged:
-                        self.assertIn(primary, flags[0]["reason"])
-                        self.assertIn(item["id"], flags[0]["reason"])
+                        # An already in-flight pass may post new metadata for the same merge.
+                        observation["pr"]["additions"] = 17
+                        api.call(route, dict(observation, observed_at=datetime.now(UTC).isoformat()))
+                    self.assertFalse(any(flag["execution_id"] == before["id"] and flag["kind"] in merge_kinds
+                                         for flag in owner.call("/v1/flags")["flags"]))
                     self.assertEqual(reconciler.run_pass(), {"observed": 0, "checked": 0, "errors": []})
-                    self.assertEqual([call.args for call in read.call_args_list], [(7,), (7,)])
+                    self.assertEqual([call.args for call in read.call_args_list], [(7,)] * (1 if historical else 2))
                 after = api.call(item_path)["execution"]
                 self.assertEqual((after["version"], after["state"]), (before["version"], before["state"]))
 

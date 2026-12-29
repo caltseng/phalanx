@@ -146,12 +146,20 @@ func (a *App) recordObservation(tx storage.Tx, itemID, executionID string, reque
 	if err != nil {
 		return nil, err
 	}
+	flagMerge := request.PR != nil && request.PR.Merged && request.PR.State == "closed" &&
+		present(request.PR.MergeCommit) && sameText(state.PrimaryPR, &url)
+	if stopped && flagMerge {
+		alreadyObserved, err := tx.HasObservedPRMerge(executionID, url)
+		if err != nil {
+			return nil, err
+		}
+		flagMerge = !alreadyObserved
+	}
 	recorded, err := tx.RecordObservation(executionID, url, head, contract.Digest(text), row.Version, stamp, text)
 	if err != nil {
 		return nil, err
 	}
-	if request.PR != nil && request.PR.Merged && request.PR.State == "closed" &&
-		present(request.PR.MergeCommit) && sameText(state.PrimaryPR, &url) {
+	if flagMerge {
 		if stopped && stamp >= row.UpdatedAt {
 			closedAt, err := time.Parse(time.RFC3339Nano, row.UpdatedAt)
 			if err != nil {
