@@ -183,20 +183,19 @@ acknowledge reminders, and missed intervals coalesce on the next wake.
 
 ### Removing obsolete Captain registrations
 
-Removal hides an ended registration from lists, routing and Scribe. Its row, history,
-successors and the archive-safety evidence remain. The owner must first look up the exact
-chat in its native runtime. Only an authoritative exact-identity result of `archived`,
-`deleted` or `not_found` allows removal. Stale heartbeats, Ended state, missing inventory
-entries, authentication errors and unknown results don't prove a chat is gone. The API
-accepts the owner's attestation; it doesn't call native runtimes.
+Removal hides an ended registration from lists, routing and Scribe, retaining its row,
+history, successors and archive-safety evidence. The owner attests that an exact-identity
+native lookup returned `archived`, `deleted` or `not_found`; the API doesn't call the
+runtime. Stale heartbeats, Ended state, missing inventory, authentication errors and
+unknown results aren't proof.
 
-The registration must be ended with its heartbeat unchanged
-(`expected_heartbeat_at`), and it must own no open writers or launch intents, or the
-request returns 409. The observation must be at most five minutes old. A bare-UUID
-legacy reference needs a positive `archived` or `deleted` lookup naming that UUID and its
-runtime, and `not_found` is refused. Never guess a runtime or rewrite the registration.
-Repeating the request returns the original immutable receipt. To end stale registrations, see
-[retirement](direct-sessions.md#retiring-stale-captain-registrations).
+Removal returns 409 unless the registration is ended, `expected_heartbeat_at` still
+matches, and no open writers or launch intents remain. Evidence must be at most five
+minutes old and at most 60 seconds ahead of the server clock; stale and future-dated
+observations return distinct 409 messages. Bare-UUID references require `archived` or
+`deleted` evidence naming the UUID and runtime. Never guess the runtime or rewrite the
+registration. Replays return the original immutable receipt. See
+[retirement](direct-sessions.md#retiring-stale-captain-registrations) to end stale registrations.
 
 ### Session archival records
 
