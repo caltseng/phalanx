@@ -45,6 +45,18 @@ def _hold_command(api, args):
                key=f"{args.execution}-hold-{args.version}")
 
 
+def _record_delivery_command(api, config, args):
+    from .external_delivery import ExternalDeliveryError, record_external_delivery
+    item = api(f"/v1/items/{_q(args.item)}")
+    mapping = config.get("repositories", {}).get(item["repository_id"], {})
+    try:
+        return record_external_delivery(
+            api, args.item, args.pr, args.reason, base_branch=mapping.get("base_branch"),
+            execution_id=args.execution, version=args.version, repair=args.repair, captain_id=args.captain)
+    except ExternalDeliveryError as error:
+        raise ShiftError(str(error)) from error
+
+
 def configure_shift_parser(shift):
     # --config is accepted before or after the action. The action's copy only overrides when given.
     shared = ArgumentParser(add_help=False)
@@ -118,6 +130,17 @@ def configure_shift_parser(shift):
     hold.add_argument("--actor", help="role responsible for the next action")
     hold.add_argument("--trigger", help="observable event that resumes the work")
     hold.add_argument("--clear", action="store_true", help="requeue the held work at its stage")
+    delivered = actions.add_parser(
+        "record-delivery", parents=[shared],
+        help="record checked_in for an item whose PR was verified merged outside a Phalanx writer")
+    delivered.add_argument("--captain", required=True)
+    delivered.add_argument("--item", required=True)
+    delivered.add_argument("--pr", required=True, help="the merged PR's GitHub URL")
+    delivered.add_argument("--reason", required=True, help="who delivered it and why no writer did")
+    delivered.add_argument("--execution", help="pin to this inspected execution ID; requires --version")
+    delivered.add_argument("--version", type=int, help="pin to this inspected execution version")
+    delivered.add_argument("--repair", action="store_true",
+                           help="repair a cancelled execution whose merge is verified")
     end = actions.add_parser("handoff", parents=[shared],
                              help="start ending this shift and get the successor's name and kickoff")
     end.add_argument("--captain", required=True)
@@ -488,6 +511,7 @@ def run_shift(args):
             "action": lambda: api(f"/v1/items/{_q(args.item)}/captain-actions", body={
                 "captain_id": args.captain, "action": args.action, "reason": args.reason}),
             "hold": lambda: _hold_command(api, args),
+            "record-delivery": lambda: _record_delivery_command(api, config, args),
             "handoff": lambda: {**shift.handoff(api, charter, args.captain, args.note,
                 _shift_command(config, args.config, home)), "maintenance": maintenance_status(config)},
             "cleanup-handoff": lambda: cleanup_handoff(api, args.captain),

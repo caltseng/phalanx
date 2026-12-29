@@ -209,20 +209,9 @@ func (a *App) advanceObservation(tx storage.Tx, itemID string, row storage.Execu
 		state.PendingOutput != nil || pull.Merged && (pull.State != "closed" || !present(pull.MergeCommit)) {
 		return nil
 	}
-	var mergedAt *string
-	if pull.MergedAt != nil {
-		raw, err := pull.MergedAt.MarshalJSON()
-		if err != nil {
-			return err
-		}
-		var text string
-		if err := json.Unmarshal(raw, &text); err != nil {
-			return err
-		}
-		if strings.HasSuffix(text, "Z") {
-			text = strings.TrimSuffix(text, "Z") + "+00:00"
-		}
-		mergedAt = &text
+	mergedAt, err := observedMergedAt(pull)
+	if err != nil {
+		return err
 	}
 	pr := &PullRequest{URL: url, Revision: Revision{pull.HeadSHA, pull.BaseSHA}, Draft: pull.Draft,
 		Closed: pull.State == "closed", MergeMethod: pull.MergeMethod, MergedAt: mergedAt}

@@ -49,8 +49,10 @@ const (
 	CloseFailure  Event = "close_failure"
 	StopConfirmed Event = "stop_confirmed"
 	PRObserved    Event = "pr_observed"
-	Finalize      Event = "finalize"
-	Hold          Event = "hold"
+	// ExternalDelivery records a checked_in target met by a verified merge made outside a Phalanx writer.
+	ExternalDelivery Event = "external_delivery"
+	Finalize         Event = "finalize"
+	Hold             Event = "hold"
 
 	Succeeded        Outcome = "succeeded"
 	ChangesRequired  Outcome = "changes_required"
@@ -323,6 +325,32 @@ func prObserved(state State, evidence Evidence) (State, error) {
 	return state, nil
 }
 
+// externalDelivery completes a checked_in execution whose work was merged outside a Phalanx
+// writer. It also repairs a cancellation recorded for work whose merge is verified.
+func externalDelivery(state State, evidence Evidence) (State, error) {
+	pr := evidence.PR
+	if state.Target != MergedTarget {
+		return State{}, &Conflict{"External delivery only records a checked_in target"}
+	}
+	if pr == nil || pr.URL == "" || pr.Revision.Head == "" || pr.Revision.Base == "" || !pr.Closed || pr.Draft ||
+		!present(pr.MergeCommit) || !present(pr.MergedAt) || evidence.OffBase {
+		return State{}, &Conflict{"External delivery requires a verified merge into the item's target branch"}
+	}
+	switch {
+	case state.Status == Completed || state.Status == Failed:
+		return State{}, &Conflict{"Only open or cancelled executions can record external delivery"}
+	case state.Status == Running:
+		return State{}, &Conflict{"External delivery cannot complete work with an open attempt"}
+	case state.Status != Cancelled && (state.Stopping != nil || state.PendingOutput != nil):
+		return State{}, &Conflict{"Reconcile outstanding effects before recording external delivery"}
+	case present(state.PrimaryPR) && *state.PrimaryPR != pr.URL:
+		return State{}, &Conflict{"External delivery must describe the execution's primary PR"}
+	}
+	url := pr.URL
+	state.Stage, state.PrimaryPR, state.Candidate, state.ReadyRevision = Delivery, &url, &pr.Revision.Head, &pr.Revision
+	return closeState(state, Completed, FinalOutput{PR: pr})
+}
+
 func successful(state State, options DecisionOptions) (State, error) {
 	evidence, wait := options.Evidence, options.Wait
 	switch state.Stage {
@@ -403,6 +431,9 @@ func Decide(state State, event Event, options DecisionOptions) (State, error) {
 	evidence := options.Evidence
 	if state.Status == Completed && event == PRObserved {
 		return prObserved(state, evidence)
+	}
+	if event == ExternalDelivery {
+		return externalDelivery(state, evidence)
 	}
 	if Terminal(state.Status) {
 		return State{}, &Conflict{"A closed execution must be rerun as a new execution"}

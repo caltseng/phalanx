@@ -322,6 +322,57 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
         self.assertIn(item_id, status()["pickup_candidates"])
         self.assertEqual(calls[0], calls[1])
 
+    def external_api(self):
+        def api(route, body=None, key=None):
+            status, response = self.request(route, RUNNER, body, headers={"Idempotency-Key": key} if key else {})
+            if status != 200:
+                raise APIError(json.dumps(response), status, response)
+            return response
+        return api
+
+    def merged_pull(self, **fields):
+        from phalanx.github import PullRequest
+        values = {"number": 7, "node_id": "PR_7", "url": PR_URL, "state": "closed", "draft": False, "merged": True,
+                  "head_sha": HEAD, "head_ref": "owner-fix", "head_owner": "e", "head_repository": "e/r",
+                  "base_sha": BASE, "base_ref": "main", "base_repository": "e/r", "merge_commit_sha": MERGE,
+                  "mergeable": None, "merged_at": "2026-12-24T01:02:03Z"}
+        pull = PullRequest(**{**values, **fields})
+        return lambda owner, name: Namespace(get_pull_request=lambda number: pull)
+
+    def test_captain_records_externally_merged_work_and_repairs_a_cancelled_execution(self):
+        from phalanx.external_delivery import ExternalDeliveryError, record_external_delivery
+        item_id, execution_id = self.pr_item("checked_in")
+        dependent = self.ok("/v1/items", OWNER, {"repository_id": "repo", "goal": "After it", "target": "report",
+                                                  "dependencies": [{"upstream_id": item_id, "milestone": "checked_in"}]}, 201)
+        api, captain = self.external_api(), self.captain["id"]
+        record = lambda pr=PR_URL, **options: record_external_delivery(
+            api, item_id, pr, "Owner merged it by hand", base_branch="main", captain_id=captain,
+            **{"github_client": self.merged_pull(), **options})
+        for pr, client, message in (
+                ("https://github.com/e/other/pull/7", None, "another repository"),
+                (PR_URL, self.merged_pull(merged=False, merge_commit_sha=None, merged_at=None, state="open"),
+                 "not merged"),
+                (PR_URL, self.merged_pull(base_ref="release"), "not the item's target branch main")):
+            with self.subTest(message=message), self.assertRaisesRegex(ExternalDeliveryError, message):
+                record(pr, **({"github_client": client} if client else {}))
+        inspected = self.version(item_id)
+        self.ok(f"/v1/items/{item_id}/executions/{execution_id}/cancel", OWNER,
+                {"expected_version": inspected, "reason": "Obsolete"}, headers={"Idempotency-Key": "obsolete"})
+        with self.assertRaisesRegex(APIError, "explicit repair"):
+            record()
+        cancelled = self.version(item_id)
+        repaired = record(repair=True, execution_id=execution_id, version=cancelled)
+        self.assertEqual(repaired["state"]["status"], "completed")
+        self.assertEqual(repaired["state"]["final_output"]["merge_commit"], MERGE)
+        self.assertEqual(record(repair=True, execution_id=execution_id, version=cancelled), repaired)
+        with self.assertRaisesRegex(APIError, "only to a cancelled execution"):
+            record(repair=True)
+        self.assertEqual(self.ok(f"/v1/items/{dependent['id']}", OWNER)["execution"]["state"]["status"], "queued")
+        timeline = self.ok(f"/v1/items/{item_id}/executions/{execution_id}/timeline", OWNER)
+        details = next(event["details"] for event in timeline if event["event"] == "external_delivery")
+        self.assertEqual((details["repair"], details["previous_status"], details["captain_id"]),
+                         (True, "cancelled", captain))
+
     def test_exact_head_decision_can_be_retired_for_rework_without_owner_approval(self):
         publication, token = self.publish("checked_in")
         delivery = self.submit(token, publication, pr_url=PR_URL)

@@ -127,6 +127,10 @@ stateDiagram-v2
     waiting_for_input --> waiting_for_external: Cancellation finalization
     waiting_for_external --> failed: Failure report stored
     waiting_for_external --> cancelled: Cancellation report stored
+    queued --> completed: External delivery verified
+    waiting_for_input --> completed: External delivery verified
+    waiting_for_external --> completed: External delivery verified
+    cancelled --> completed: External delivery repair
     completed --> [*]
     failed --> [*]
     cancelled --> [*]
@@ -146,6 +150,7 @@ stateDiagram-v2
 | Interrupted writer | No timed expiry. Verify native state, exact session and preserved local work. Discover uncertain launch by nonce before launching. Replacement must name the current writer and attest it stopped; atomically transfer allocations/pending requests and revoke the old credential. |
 | Repeated lack of progress | Bound retries/repeated findings and ask for a decision with prior attempts and next action. Silence and stale-progress flags alone do not authorize replacing a writer. |
 | Cancel requested | Stop new work and reconcile in-flight effects; confirm the exact worker stopped. If a merge succeeded, record it rather than claiming cancellation. Store a disposition report when needed. |
+| External delivery | Owner or acting Captain, version-checked, with no active writer or open attempt, records a verified merge of a `checked_in` item's work made outside Phalanx. Completes as delivery would, with actor, reason and merge evidence in the timeline, and releases dependents. Repairs a `cancelled` execution only with explicit `repair`. |
 | Finalize report | Persist terminal intent, then store/reuse exact artifact and close atomically. Retry independently of pause. |
 | Rerun | New linked execution with explicit target; preserve old history and reconcile existing outputs before repeating effects. |
 

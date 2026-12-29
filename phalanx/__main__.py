@@ -116,6 +116,16 @@ def build_parser():
     cancel.add_argument("--version", type=int, help="pin cancellation to this inspected execution version")
     cancel.add_argument("--repair-retirement", action="store_true",
                         help="retire verified redundant intake only if no writer or attempt is active")
+    delivered = commands.add_parser(
+        "record-delivery", help="record checked_in for an item whose PR was verified merged outside a Phalanx writer")
+    delivered.add_argument("item_id")
+    delivered.add_argument("--pr", required=True, help="the merged PR's GitHub URL")
+    delivered.add_argument("--reason", required=True, help="who delivered it and why no writer did")
+    delivered.add_argument("--base", help="repository base branch when the item sets no target_branch")
+    delivered.add_argument("--execution", help="pin to this inspected execution ID; requires --version")
+    delivered.add_argument("--version", type=int, help="pin to this inspected execution version")
+    delivered.add_argument("--repair", action="store_true",
+                           help="repair a cancelled execution whose merge is verified")
     dispatch = commands.add_parser("dispatch", help="show or change dispatch pauses")
     dispatch_actions = dispatch.add_subparsers(dest="dispatch_action", required=True)
     dispatch_actions.add_parser("status", help="show capacity, global and scoped pauses, and provider quota")
@@ -149,7 +159,8 @@ def _run_onboard(args):
     return {**result, "registries": check_registries()}
 
 
-OWNER_COMMANDS = ("register", "intake", "ingest-issue", "inbox", "reply", "cancel", "inspect", "edit", "dispatch")
+OWNER_COMMANDS = ("register", "intake", "ingest-issue", "inbox", "reply", "cancel", "record-delivery", "inspect", "edit",
+                  "dispatch")
 
 
 def _dispatch(api, args):
@@ -201,6 +212,10 @@ def _run_owner(args):
     if args.command == "dispatch":
         return _dispatch(api, args)
     item = quote_segment(args.item_id)
+    if args.command == "record-delivery":
+        from .external_delivery import record_external_delivery
+        return record_external_delivery(api, args.item_id, args.pr, args.reason, base_branch=args.base,
+                                        execution_id=args.execution, version=args.version, repair=args.repair)
     if args.command == "edit":
         return edit_item(api, item, args)
     if args.command == "reply":
