@@ -166,6 +166,11 @@ The first observation of a merge after the stop raises `merge_after_execution_st
 without altering the execution, its final output, or its dependency milestones.
 Repeated merge observations for stopped executions do not re-raise merge flags.
 
+Completed `ready_for_check_in` executions remain in the reconciler's ready scan only
+until their primary PR is observed closed or merged. Repeated observations of a
+merge already recorded for that execution and PR do not re-raise
+`merge_outside_check_in_target`.
+
 A required checkpoint that exists only locally pins recovery to that host until safely preserved.
 
 ## Final output guard
