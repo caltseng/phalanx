@@ -135,6 +135,42 @@ func (tx *Tx) CaptainHasOpenWriters(id string) (bool, error) {
 	return exists, err
 }
 
+func (tx *Tx) OpenCaptainWriters(id string) ([]storage.OpenCaptainWriter, error) {
+	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT id,item_id,execution_id,confirmed_at IS NOT NULL,abandoned_at IS NOT NULL
+		FROM writers WHERE captain_id=? AND ended_at IS NULL ORDER BY created_at,id`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []storage.OpenCaptainWriter{}
+	for rows.Next() {
+		var row storage.OpenCaptainWriter
+		if err := rows.Scan(&row.ID, &row.ItemID, &row.ExecutionID, &row.Confirmed, &row.Abandoned); err != nil {
+			return nil, err
+		}
+		result = append(result, row)
+	}
+	return result, rows.Err()
+}
+
+func (tx *Tx) TransferCaptainWriters(from, to string) error {
+	_, err := tx.conn.ExecContext(tx.ctx, "UPDATE writers SET captain_id=? WHERE captain_id=? AND ended_at IS NULL", to, from)
+	return err
+}
+
+func (tx *Tx) AbandonCaptainIntents(id, now string) error {
+	_, err := tx.conn.ExecContext(tx.ctx, `UPDATE writers SET abandoned_at=? WHERE captain_id=?
+		AND confirmed_at IS NULL AND abandoned_at IS NULL AND ended_at IS NULL`, now, id)
+	return err
+}
+
+// EndCaptain ends a registration without moving its heartbeat, so removal evidence still binds to it.
+func (tx *Tx) EndCaptain(id, note, now string) error {
+	_, err := tx.conn.ExecContext(tx.ctx, `UPDATE captains SET state=`+tx.text("ended")+`,handoff_note=?,
+		ending_at=coalesce(ending_at,?) WHERE id=?`, note, now, id)
+	return err
+}
+
 func (tx *Tx) InsertCaptainAction(id, executionID, captainID string, version int64, action, reason, now string) error {
 	_, err := tx.conn.ExecContext(tx.ctx, `INSERT INTO captain_actions (id,execution_id,captain_id,version,action,reason,created_at) VALUES (?,?,?,?,?,?,?)`,
 		id, executionID, captainID, version, action, reason, now)

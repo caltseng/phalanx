@@ -1,4 +1,4 @@
-from contextlib import closing
+﻿from contextlib import closing
 from datetime import UTC, datetime, timedelta
 import hashlib
 import io
@@ -716,6 +716,94 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
             with closing(sqlite3.connect(self.database)) as db:
                 self.assertIsNone(db.execute("SELECT ended_at FROM writers WHERE captain_id=?",
                                             (captain,)).fetchone()[0])
+
+    def test_retire_captain_refuses_live_and_retires_abandoned_registration(self):
+        acting = self.api("/v1/captains", body={"session_ref": "ghapp://sessions/aaaaaaaa-2222-3333-4444-555555555555",
+                          "charter_revision": self.charter["revision"]})["id"]
+        reference = "codex://threads/01a27744-7eda-7911-8bc1-1c931f6718c7"
+        stale = self.api("/v1/captains", body={"session_ref": reference,
+                         "charter_revision": self.charter["revision"]})["id"]
+        route = f"/v1/captains/{stale}"
+        item = self.item()
+        self.api(f"/v1/items/{item['id']}/executions/{item['execution']['id']}/writer",
+                 body={"expected_version": item["execution"]["version"], "captain_id": stale, "runtime": "test",
+                       "nonce": "nonce-" + stale, "token_digest": hashlib.sha256(stale.encode()).hexdigest()})
+
+        def proof(**changes):
+            return {"captain_id": acting, "session_ref": reference, "runtime": "codex",
+                    "session_id": reference.rsplit("/", 1)[1],
+                    "expected_heartbeat_at": self.api(route)["heartbeat_at"],
+                    "observed_at": datetime.now(UTC).isoformat(), "outcome": "not_found",
+                    "evidence": "Exact native thread lookup reports not found", **changes}
+
+        for token in (RUNNER, OWNER):
+            status, refusal = self.request(route + "/retire", token, proof())
+            self.assertEqual(status, 409, refusal)
+            self.assertIn("is live", refusal["detail"])
+        self.assertEqual(self.request(route + "/retire", OWNER, {**proof(), "captain_id": None})[0], 409)
+        heartbeat = datetime.now(UTC) - timedelta(days=1)
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE captains SET heartbeat_at=? WHERE id=?", (heartbeat.isoformat(), stale))
+        flags = self.api("/v1/flags")["flags"]
+        self.assertIn(stale, [flag.get("captain_id") for flag in flags if flag["kind"] == "captain_stale"])
+        active = (heartbeat - timedelta(hours=1)).isoformat()
+        for changes, expected in (
+                ({"captain_id": None}, 409), ({"captain_id": stale}, 409), ({"captain_id": "missing"}, 404),
+                ({"runtime": "copilot-app"}, 409), ({"session_id": "different"}, 409),
+                ({"expected_heartbeat_at": "old"}, 409),
+                ({"observed_at": (datetime.now(UTC) - timedelta(minutes=6)).isoformat()}, 409),
+                ({"outcome": "inactive", "native_last_activity_at": datetime.now(UTC).isoformat()}, 409),
+                ({"outcome": "inactive"}, 422), ({"native_last_activity_at": active}, 422),
+                ({"outcome": "idle"}, 422), ({"evidence": " "}, 422)):
+            with self.subTest(changes=changes):
+                self.assertEqual(self.request(route + "/retire", RUNNER, proof(**changes))[0], expected)
+        self.assertIsNone(self.request(route, RUNNER)[1]["handoff_note"])
+        evidence = proof(outcome="inactive", native_last_activity_at=active,
+                         evidence="Native rollout last written 2s after creation")
+        result = self.shift_cli("retire-captain", "--captain", acting, "--stale", stale,
+                                "--session-ref", reference, "--expected-heartbeat-at", evidence["expected_heartbeat_at"],
+                                "--runtime", "codex", "--session-id", evidence["session_id"], "--outcome", "inactive",
+                                "--native-last-activity-at", active, "--evidence", evidence["evidence"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        receipt = json.loads(result.stdout)
+        self.assertEqual((receipt["retired_by"], receipt["transferred_to"]), (acting, acting))
+        self.assertEqual([writer["item_id"] for writer in receipt["open_writers"]], [item["id"]])
+        row = self.api(route)
+        self.assertEqual(row["state"], "ended")
+        self.assertEqual(row["heartbeat_at"], evidence["expected_heartbeat_at"])
+        self.assertIn("native-loss evidence (inactive)", row["handoff_note"])
+        self.assertNotIn(stale, [flag.get("captain_id") for flag in self.api("/v1/flags")["flags"]
+                                 if flag["kind"] == "captain_stale"])
+        self.assertEqual(self.request(route + "/retire", RUNNER, evidence), (200, receipt))
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute("SELECT captain_id,ended_at FROM writers WHERE nonce=?",
+                                        ("nonce-" + stale,)).fetchone(), (acting, None))
+
+        # The owner settles unconfirmed intents without a successor Captain.
+        reference = "ghapp://sessions/bbbbbbbb-2222-3333-4444-555555555555"
+        orphan = self.api("/v1/captains", body={"session_ref": reference,
+                          "charter_revision": self.charter["revision"]})["id"]
+        item = self.item()
+        self.api(f"/v1/items/{item['id']}/executions/{item['execution']['id']}/writer",
+                 body={"expected_version": item["execution"]["version"], "captain_id": orphan, "runtime": "test",
+                       "nonce": "nonce-" + orphan, "token_digest": hashlib.sha256(orphan.encode()).hexdigest()})
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE captains SET heartbeat_at=? WHERE id=?", (heartbeat.isoformat(), orphan))
+        route = f"/v1/captains/{orphan}"
+        body = {**proof(), "captain_id": None, "session_ref": reference, "runtime": "copilot-app",
+                "session_id": reference.rsplit("/", 1)[1], "expected_heartbeat_at": heartbeat.isoformat(),
+                "outcome": "archived"}
+        body["expected_heartbeat_at"] = self.api(route)["heartbeat_at"]
+        self.assertEqual(self.request(route + "/retire", RUNNER, body)[0], 409)
+        status, receipt = self.request(route + "/retire", OWNER, body)
+        self.assertEqual(status, 200, receipt)
+        self.assertEqual(receipt["retired_by"], "owner")
+        self.assertIsNone(receipt["transferred_to"])
+        self.assertEqual(len(receipt["abandoned_intents"]), 1)
+        self.assertEqual(self.api(route)["state"], "ended")
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertIsNotNone(db.execute("SELECT abandoned_at FROM writers WHERE nonce=?",
+                                            ("nonce-" + orphan,)).fetchone()[0])
 
     def test_owner_resolves_legacy_bare_identity_without_rewriting_registration(self):
         reference = "abcdef01-2222-3333-4444-555555555555"

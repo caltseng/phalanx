@@ -50,30 +50,10 @@ func (a *App) RemoveCaptain(ctx context.Context, id string, request contract.Cap
 		if row.State != "ended" {
 			return &Conflict{"End the Captain registration before removal; stale heartbeat is not native-session evidence"}
 		}
-		// Compare the exact registration snapshot before applying native-session evidence.
-		if row.HeartbeatAt != request.ExpectedHeartbeatAt || row.SessionRef != request.SessionRef {
-			return &Conflict{"Captain registration changed; inspect it and verify its native session again"}
-		}
-		// Owner attestations must name the exact ID, not a normalized lookup key.
-		identity := parseSessionReference(row.SessionRef)
-		if identity.runtime == "" && nativeID.MatchString(identity.id) &&
-			(request.Outcome == "archived" || request.Outcome == "deleted") {
-			// A positive native record lets the owner attest a legacy bare ID's runtime.
-			// Not-found evidence cannot establish which runtime owns an unbound ID.
-			for _, known := range nativePrefixes {
-				if request.Runtime == known.runtime {
-					identity.runtime = known.runtime
-					break
-				}
-			}
-		}
-		evidenceKey := sessionKey{request.Runtime, request.SessionID}
-		if !identity.native() || identity != evidenceKey {
-			return &Conflict{"Removal requires the exact native session identity and matching runtime; unresolved bindings must be retained"}
-		}
 		now := a.Clock().UTC()
-		if request.ObservedAt.Time.After(now) || now.Sub(request.ObservedAt.Time) > 5*time.Minute {
-			return &Conflict{"Native-session verification must be within the last five minutes"}
+		if err := verifyNativeEvidence(row, request.SessionRef, request.Runtime, request.SessionID,
+			request.ExpectedHeartbeatAt, request.Outcome, request.ObservedAt.Time, now); err != nil {
+			return err
 		}
 		open, err := tx.CaptainHasOpenWriters(id)
 		if err != nil {
@@ -93,6 +73,148 @@ func (a *App) RemoveCaptain(ctx context.Context, id string, request contract.Cap
 			return err
 		}
 		return tx.SaveReceipt("captain-removal", id, contract.Digest(evidence), receipt)
+	})
+	return result, err
+}
+
+// verifyNativeEvidence binds an owner or Captain native-session attestation to the exact
+// registration snapshot. The API records the attestation; it never calls native runtimes.
+func verifyNativeEvidence(row storage.Captain, sessionRef, runtime, sessionID, heartbeatAt, outcome string,
+	observed, now time.Time) error {
+	if row.HeartbeatAt != heartbeatAt || row.SessionRef != sessionRef {
+		return &Conflict{"Captain registration changed; inspect it and verify its native session again"}
+	}
+	// Attestations must name the exact ID, not a normalized lookup key.
+	identity := parseSessionReference(row.SessionRef)
+	if identity.runtime == "" && nativeID.MatchString(identity.id) && outcome != "not_found" {
+		// A positive native record lets the attester name a legacy bare ID's runtime.
+		// Not-found evidence cannot establish which runtime owns an unbound ID.
+		for _, known := range nativePrefixes {
+			if runtime == known.runtime {
+				identity.runtime = known.runtime
+				break
+			}
+		}
+	}
+	if !identity.native() || identity != (sessionKey{runtime, sessionID}) {
+		return &Conflict{"Native-session evidence requires the exact native session identity and matching runtime; " +
+			"unresolved bindings must be retained"}
+	}
+	if observed.After(now) || now.Sub(observed) > 5*time.Minute {
+		return &Conflict{"Native-session verification must be within the last five minutes"}
+	}
+	return nil
+}
+
+// RetireCaptain ends an abandoned registration that is no longer live, on recorded native-loss
+// evidence. A live acting Captain takes over its open writers and launch intents; the owner may
+// instead settle unconfirmed intents as abandoned. Live registrations are always refused.
+func (a *App) RetireCaptain(ctx context.Context, id string, request contract.CaptainRetirement, owner bool) (any, error) {
+	var result any
+	err := a.Store.Write(ctx, func(tx storage.Tx) error {
+		row, err := captainRow(tx, id)
+		if err != nil {
+			return err
+		}
+		if saved, err := tx.Receipt("captain-retirement", id); err == nil {
+			result, _, err = contract.Decode([]byte(saved.Response))
+			return err
+		} else if err != storage.ErrNotFound {
+			return err
+		}
+		if row.State == "ended" {
+			return &Conflict{"The Captain registration has already ended; nothing to retire"}
+		}
+		now := a.Clock().UTC()
+		gone, err := captainGone(row)
+		if err != nil {
+			return err
+		}
+		if now.Before(gone) {
+			return &Conflict{"Captain " + id + " is live until " + timestamp(gone) +
+				"; resume it or let it hand off. Only a stale, non-live registration can be retired"}
+		}
+		var actor *storage.Captain
+		if request.CaptainID == nil {
+			if !owner {
+				return &Conflict{"Name the acting live Captain in captain_id; only the owner retires without one"}
+			}
+		} else {
+			if *request.CaptainID == id {
+				return &Conflict{"A Captain cannot retire its own registration; hand off instead"}
+			}
+			acting, err := captainRow(tx, *request.CaptainID)
+			if err != nil {
+				return err
+			}
+			_, live, err := liveSnapshot(tx, now)
+			if err != nil {
+				return err
+			}
+			if _, ok := live[acting.ID]; !ok || acting.State != "active" {
+				return &Conflict{"The acting Captain must be a live, active registration"}
+			}
+			actor = &acting
+		}
+		if err := verifyNativeEvidence(row, request.SessionRef, request.Runtime, request.SessionID,
+			request.ExpectedHeartbeatAt, request.Outcome, request.ObservedAt.Time, now); err != nil {
+			return err
+		}
+		if request.Outcome == "inactive" {
+			heartbeat, err := time.Parse(time.RFC3339Nano, row.HeartbeatAt)
+			if err != nil {
+				return err
+			}
+			if request.NativeLastActivityAt.Time.After(heartbeat) {
+				return &Conflict{"The native session recorded activity after the registration's last heartbeat; " +
+					"it may still be coordinating, so resume it instead of retiring it"}
+			}
+		}
+		writers, err := tx.OpenCaptainWriters(id)
+		if err != nil {
+			return err
+		}
+		stamp, retiredBy := timestamp(now), "owner"
+		abandoned, retained := []string{}, []string{}
+		var transferredTo *string
+		if actor != nil {
+			retiredBy, transferredTo = actor.ID, &actor.ID
+			if err := tx.TransferCaptainWriters(id, actor.ID); err != nil {
+				return err
+			}
+		} else {
+			for _, writer := range writers {
+				if writer.Confirmed {
+					// Any live Captain may already act on confirmed writers.
+					retained = append(retained, writer.ID)
+				} else if !writer.Abandoned {
+					abandoned = append(abandoned, writer.ID)
+				}
+			}
+			if err := tx.AbandonCaptainIntents(id, stamp); err != nil {
+				return err
+			}
+		}
+		note := firstRunes("Retired by "+retiredBy+" on native-loss evidence ("+request.Outcome+"): "+request.Evidence, 16000)
+		if err := tx.EndCaptain(id, note, stamp); err != nil {
+			return err
+		}
+		if _, err := tx.ClearFlag("captain_stale", "", "", id); err != nil {
+			return err
+		}
+		result = map[string]any{"captain_id": id, "retired_at": stamp, "retired_by": retiredBy,
+			"previous_state": row.State, "heartbeat_at": row.HeartbeatAt, "open_writers": writers,
+			"transferred_to": transferredTo, "abandoned_intents": abandoned, "retained_writers": retained,
+			"verification": request}
+		receipt, err := contract.Canonical(result)
+		if err != nil {
+			return err
+		}
+		evidence, err := contract.Canonical(request)
+		if err != nil {
+			return err
+		}
+		return tx.SaveReceipt("captain-retirement", id, contract.Digest(evidence), receipt)
 	})
 	return result, err
 }

@@ -92,6 +92,16 @@ type CaptainDetails struct {
 	HasHistoricalSuccessor bool                 `json:"-"`
 }
 
+// OpenCaptainWriter is a writer row a Captain still owns: an unconfirmed launch intent or a
+// confirmed writer that has not ended.
+type OpenCaptainWriter struct {
+	ID          string `json:"id"`
+	ItemID      string `json:"item_id"`
+	ExecutionID string `json:"execution_id"`
+	Confirmed   bool   `json:"confirmed"`
+	Abandoned   bool   `json:"abandoned"`
+}
+
 type CaptainInventory struct {
 	Session, SessionsJSON string
 }

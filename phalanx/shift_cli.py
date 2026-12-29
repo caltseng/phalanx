@@ -57,6 +57,16 @@ def _record_delivery_command(api, config, args):
         raise ShiftError(str(error)) from error
 
 
+def _retire_captain_body(args):
+    body = {"captain_id": args.captain, "session_ref": args.session_ref, "runtime": args.runtime,
+            "session_id": args.session_id, "expected_heartbeat_at": args.expected_heartbeat_at,
+            "observed_at": args.observed_at or datetime.now(UTC).isoformat(),
+            "outcome": args.outcome, "evidence": args.evidence}
+    if args.native_last_activity_at is not None:
+        body["native_last_activity_at"] = args.native_last_activity_at
+    return body
+
+
 def configure_shift_parser(shift):
     # --config is accepted before or after the action. The action's copy only overrides when given.
     shared = ArgumentParser(add_help=False)
@@ -148,6 +158,21 @@ def configure_shift_parser(shift):
     retire = actions.add_parser("retire-reconciler", parents=[shared],
                                 help="forget a decommissioned reconciler's heartbeat")
     retire.add_argument("runner_id")
+    stale = actions.add_parser(
+        "retire-captain", parents=[shared],
+        help="end another stale, non-live Captain registration on native-loss evidence; take its writers and intents")
+    stale.add_argument("--captain", required=True, help="your own live, active Captain registration")
+    stale.add_argument("--stale", required=True, help="the stale Captain registration to retire")
+    stale.add_argument("--session-ref", required=True, help="its exact recorded session_ref")
+    stale.add_argument("--expected-heartbeat-at", required=True, help="its exact recorded heartbeat_at")
+    stale.add_argument("--runtime", required=True, help="native runtime of the exact session looked up")
+    stale.add_argument("--session-id", required=True, help="exact native session ID looked up")
+    stale.add_argument("--outcome", required=True, choices=["archived", "deleted", "not_found", "inactive"],
+                       help="authoritative exact native lookup result")
+    stale.add_argument("--native-last-activity-at",
+                       help="inactive only: the native session's last recorded activity (ISO 8601)")
+    stale.add_argument("--observed-at", help="when the native lookup ran (default: now); at most five minutes old")
+    stale.add_argument("--evidence", required=True, help="what the exact native lookup showed")
     lookup = actions.add_parser("archive-status", parents=[shared],
                                 help="inspect exact session bindings and receipt without retrying cleanup")
     lookup.add_argument("--session", required=True)
@@ -516,6 +541,7 @@ def run_shift(args):
                 _shift_command(config, args.config, home)), "maintenance": maintenance_status(config)},
             "cleanup-handoff": lambda: cleanup_handoff(api, args.captain),
             "retire-reconciler": lambda: api(f"/v1/reconcilers/{_q(args.runner_id)}", method="DELETE"),
+            "retire-captain": lambda: api(f"/v1/captains/{_q(args.stale)}/retire", body=_retire_captain_body(args)),
             "archive-status": lambda: archive_status(api, args.session),
             "retirement-batch": lambda: retirement_batch(
                 api, args.captain, args.by, json.loads(args.inventory.read_text(encoding="utf-8-sig")),

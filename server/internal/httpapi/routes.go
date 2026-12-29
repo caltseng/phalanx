@@ -186,6 +186,7 @@ var routes = []routeSpec{
 	{"/v1/captains/{captainID}/reinforcement", "PUT", "captainReinforce", ownerRunner, noOrigin, jsonBody, serveCaptainReinforce},
 	{"/v1/captains/{captainID}/quota", "PUT", "captainQuota", ownerRunner, noOrigin, jsonBody, (*Handler).serveCaptainQuota},
 	{"/v1/captains/{captainID}/remove", "POST", "captainRemove", ownerOnly, browserOrigin, jsonBody, serveCaptainRemove},
+	{"/v1/captains/{captainID}/retire", "POST", "captainRetire", ownerRunner, noOrigin, jsonBody, serveCaptainRetire},
 }
 
 func match(path, method string) (route, string) {

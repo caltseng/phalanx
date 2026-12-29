@@ -438,6 +438,14 @@ var serveCaptainRemove = withBody(contract.ValidateCaptainRemoval,
 		return h.App.RemoveCaptain(q.ctx, q.route.captainID, request)
 	})
 
+var serveCaptainRetire = withBody(contract.ValidateCaptainRetirement,
+	func(h *Handler, q *requestState, request contract.CaptainRetirement) (any, error) {
+		if request.CaptainID != nil {
+			q.captainActor = *request.CaptainID
+		}
+		return h.App.RetireCaptain(q.ctx, q.route.captainID, request, q.role == "owner")
+	})
+
 var serveCaptainAction = withBody(contract.ValidateCaptainAction,
 	func(h *Handler, q *requestState, request contract.CaptainAction) (any, error) {
 		q.captainActor = request.CaptainID

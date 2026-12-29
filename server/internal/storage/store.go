@@ -36,6 +36,10 @@ type Tx interface {
 	CaptainHeartbeat(id, revision, state, focus, sessions, now string, wake int64, handoff, ending *string, compaction *int64) error
 	CaptainReinforcement(id string, interval int64) error
 	CaptainHasOpenWriters(id string) (bool, error)
+	OpenCaptainWriters(id string) ([]OpenCaptainWriter, error)
+	TransferCaptainWriters(from, to string) error
+	AbandonCaptainIntents(id, now string) error
+	EndCaptain(id, note, now string) error
 	InsertCaptainAction(id, executionID, captainID string, version int64, action, reason, now string) error
 	CaptainDetailsBatch(captainIDs []string) (map[string]CaptainDetails, error)
 	CaptainInventories() ([]CaptainInventory, error)

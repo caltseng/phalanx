@@ -195,7 +195,8 @@ The registration must be ended with its heartbeat unchanged
 request returns 409. The observation must be at most five minutes old. A bare-UUID
 legacy reference needs a positive `archived` or `deleted` lookup naming that UUID and its
 runtime, and `not_found` is refused. Never guess a runtime or rewrite the registration.
-Repeating the request returns the original immutable receipt.
+Repeating the request returns the original immutable receipt. To end stale registrations, see
+[retirement](direct-sessions.md#retiring-stale-captain-registrations).
 
 ### Session archival records
 
