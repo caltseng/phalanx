@@ -34,7 +34,8 @@ A session normally must be natively ended or stopped, not merely idle, waiting, 
 trust-blocked. Writers need a `completed`, `failed` or `cancelled` execution, or an ended
 abandoned or replaced binding with a confirmed native stop. Captains need `ended`, no
 `open_intents`, zero `cleanup_pending` and a registered successor or recorded charter stop;
-staleness is not a clean handoff. Never treat a live writer or successor as a helper, and don't
+staleness is not a clean handoff. A stale Captain with verified native loss is ended only by
+`phx shift retire-captain`, never by impersonating its heartbeat. Never treat a live writer or successor as a helper, and don't
 stop a still-running writer just to archive it.
 
 **Copilot App completed writers only:** a freshly verified native idle writer may be archived

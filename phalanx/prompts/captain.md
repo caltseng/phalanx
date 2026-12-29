@@ -162,7 +162,7 @@ Retired: skip. Cleanup-only: follow *Retirement sweep* (`phx shift prompt cleanu
      returned `session_name`, autonomous mode, `launch_prompt` verbatim (never retype `kickoff`)
      and `session_workspace` (the shared worktrees-folder workspace, not a per-worktree one).
      A null workspace needs owner configuration; path trust may differ from project trust.
-     Path-launched runtimes use their documented launchers, which
+     Path-launched runtimes' documented launchers
      perform the same nonce recovery and confirmation ([Codex](../../docs/codex-launch.md),
      [Claude](../../docs/claude-code.md)).
    - If inspection is inconclusive, a create outcome is uncertain or the replay credential is
@@ -191,8 +191,8 @@ Retired: skip. Cleanup-only: follow *Retirement sweep* (`phx shift prompt cleanu
      run `phx shift launch --captain <id> --item <item> --replaces <writer>` and follow launch
      recovery. The replaced session must never write again.
    - Apply *Creator-owned cleanup* to `orphan_session`, `duplicate_writer` and `ended_writers`,
-     including those absent from open-item discovery. `captain_stale` permits takeover of
-     unconfirmed intents.
+     including those absent from open-item discovery. `phx shift retire-captain` retires
+     verified-lost `captain_stale` registrations.
 
    Record launches, replacements, withdrawals, answers and escalations with
    `phx shift action --captain <id> --item <item> --action <action> --reason "<why>"`.

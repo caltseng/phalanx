@@ -168,7 +168,7 @@ clears. Owner-needed flags notify; informational flags do not block work.
 
 | Flag | Condition / recovery |
 | --- | --- |
-| `captain_stale`, `no_live_captain` | Captain liveness/recovery follows the [continuity rules](direct-path.md#captain-shifts-and-handoff). |
+| `captain_stale`, `no_live_captain` | Captain liveness/recovery follows the [continuity rules](direct-path.md#captain-shifts-and-handoff); [retire](#retiring-stale-captain-registrations) verified-lost stale Captains. |
 | `captain_idle_with_work` | Runnable unassigned work for 60 minutes with admission available, dispatch on and no deliberate hold; launch or refresh a justified hold. Before then, `shift wake` lists `launch_stalls`: items eligible for free capacity at both the Captain's previous and current wakes and still unlaunched, aged from readiness or the end of a withdrawn reservation. A pause, hold, dependency, full capacity or other exclusion at either wake restarts the two-wake count; the worktree root's `.phalanx-launch-observation.json` records each Captain's last observation. |
 | `queue_backlogged` | Unassigned work waiting 30 minutes on Building/Total, PR-fix preference or pause; informational, including with a hold. |
 | `pickup_blocked` | Unassigned work waiting 30 minutes on scope/authority or checkout/trust; notify with the shared pickup reason/recovery, not a Captain-failure signal. |
@@ -179,6 +179,26 @@ clears. Owner-needed flags notify; informational flags do not block work.
 | `writer_stopped` | Native stopped/error without result; resume the same session or safely replace. |
 | `head_drift`, `checks_failed`, `review_feedback`, `pr_closed` | Writer addresses fresh GitHub evidence. |
 | `reconciler_stale`, `observation_stale` | Reconciler heartbeat/open-item observation older than 15 minutes; inspect pass errors and restore the exact owned service or escalate. |
+
+## Retiring stale Captain registrations
+
+`POST /v1/captains/{captain_id}/retire` ends a non-live registration that can no longer
+heartbeat, clearing its `captain_stale` flag. Use `phx shift retire-captain --captain <live
+id> --stale <id> ...`. A live, non-ended Captain passes its own `captain_id` and the open
+writers and intents of the retired registration transfer to it. The owner may omit
+`captain_id`: unconfirmed intents are then abandoned and confirmed writers remain claimable
+by any live Captain. A live registration, an ended one, or the target as its own actor
+returns 409.
+
+Evidence follows the [removal rules](api.md#removing-obsolete-captain-registrations): exact
+`session_ref`, `runtime`, `session_id`,
+unchanged `expected_heartbeat_at`, an observation at most five minutes old and `evidence`.
+`outcome` is `archived`, `deleted`, `not_found` or `inactive`. `inactive` means the exact
+native session exists but its latest native activity, `native_last_activity_at`, is no later
+than the registration's last heartbeat, so it stopped coordinating. Never retire on
+staleness, an API outage or an unknown lookup. Retirement doesn't move the heartbeat, so a
+retired registration can still be removed later once it owns no open writers. Repeating the
+request returns the original immutable receipt.
 
 ## Failure and recovery
 

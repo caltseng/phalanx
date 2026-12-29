@@ -115,6 +115,66 @@ func ValidateCaptainRemoval(value any, keys []string) (CaptainRemoval, []Issue) 
 	return result, v.issues
 }
 
+// CaptainRetirement ends a stale, non-live registration on recorded native-loss evidence.
+// Outcome `inactive` means the exact native session still exists but recorded no activity
+// after NativeLastActivityAt, which must not be later than the registration's last heartbeat.
+type CaptainRetirement struct {
+	CaptainID            *string    `json:"captain_id"`
+	SessionRef           string     `json:"session_ref"`
+	Runtime              string     `json:"runtime"`
+	SessionID            string     `json:"session_id"`
+	ExpectedHeartbeatAt  string     `json:"expected_heartbeat_at"`
+	ObservedAt           Timestamp  `json:"observed_at"`
+	Outcome              string     `json:"outcome"`
+	NativeLastActivityAt *Timestamp `json:"native_last_activity_at"`
+	Evidence             string     `json:"evidence"`
+}
+
+func ValidateCaptainRetirement(value any, keys []string) (CaptainRetirement, []Issue) {
+	body, ok := object(value)
+	prefix := []any{"body"}
+	if !ok {
+		return CaptainRetirement{}, modelIssue(prefix)
+	}
+	v := validator{}
+	result := CaptainRetirement{}
+	if value, exists := body["captain_id"]; exists && value != nil {
+		text := v.text(value, location(prefix, "captain_id"), false, 0, 0, identifier)
+		result.CaptainID = &text
+	}
+	for _, field := range []struct {
+		name string
+		dest *string
+	}{
+		{"session_ref", &result.SessionRef}, {"runtime", &result.Runtime},
+		{"session_id", &result.SessionID}, {"expected_heartbeat_at", &result.ExpectedHeartbeatAt},
+		{"evidence", &result.Evidence},
+	} {
+		if value, exists := v.required(body, field.name, prefix); exists {
+			*field.dest = v.text(value, location(prefix, field.name), true, 1, 16000, nil)
+		}
+	}
+	if value, exists := v.required(body, "observed_at", prefix); exists {
+		result.ObservedAt = v.timestamp(value, location(prefix, "observed_at"))
+	}
+	if value, exists := v.required(body, "outcome", prefix); exists {
+		result.Outcome = v.choice(value, location(prefix, "outcome"), []string{"archived", "deleted", "not_found", "inactive"})
+	}
+	if value, exists := body["native_last_activity_at"]; exists && value != nil {
+		stamp := v.timestamp(value, location(prefix, "native_last_activity_at"))
+		result.NativeLastActivityAt = &stamp
+	}
+	if result.Outcome == "inactive" && result.NativeLastActivityAt == nil {
+		v.issue("Field required for outcome inactive", location(prefix, "native_last_activity_at"))
+	}
+	if result.Outcome != "inactive" && result.NativeLastActivityAt != nil {
+		v.issue("Only outcome inactive records native_last_activity_at", location(prefix, "native_last_activity_at"))
+	}
+	v.extras(keys, []string{"captain_id", "session_ref", "runtime", "session_id", "expected_heartbeat_at", "observed_at",
+		"outcome", "native_last_activity_at", "evidence"}, prefix)
+	return result, v.issues
+}
+
 func (v *validator) pickup(value any, prefix []any) Pickup {
 	result := Pickup{Repositories: map[string]*string{}}
 	body, ok := object(value)

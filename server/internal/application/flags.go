@@ -115,7 +115,8 @@ func captainStaleFlags(current pickupContext) ([]FlagView, error) {
 		result = append(result, serverFlag("captain_stale", reason,
 			"Verify the exact native Captain and shared API availability; stale is not proof of native loss. "+
 				"Resume the same available Captain; replace only for verified native loss/degradation, never an API outage or unknown status. "+
-				"Reconcile pending successors and writer nonces before recovery. Its creator archives it only after "+
+				"Reconcile pending successors and writer nonces before recovery. After verified native loss or inactivity, "+
+				"a live Captain retires it with `phx shift retire-captain`. Its creator archives it only after "+
 				"a clean handoff and local-work preservation checks.",
 			timestamp(gone), contract.FlagKey{CaptainID: row.ID}, false))
 	}

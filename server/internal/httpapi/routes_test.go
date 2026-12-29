@@ -99,7 +99,8 @@ GET /v1/captains/{captainID}/briefing
 PUT /v1/captains/{captainID}/briefing
 POST /v1/captains/{captainID}/briefing/ack
 PUT /v1/captains/{captainID}/reinforcement
-PUT /v1/captains/{captainID}/quota`, "owner runner", "Owner or runner token required"},
+PUT /v1/captains/{captainID}/quota
+POST /v1/captains/{captainID}/retire`, "owner runner", "Owner or runner token required"},
 	{`
 GET /operator/api/repositories
 POST /operator/api/items
