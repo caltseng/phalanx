@@ -12,11 +12,11 @@ neither a per-wake commit nor an invented deadline.
 
 Report each blocker's evidence, responsible actor, next action and observable resume trigger
 using authorized controls (`shift action`, question, progress or handoff), or tell the requester
-directly if none apply. Fix routine failures, coordinate prerequisites or follow
+if none apply. Fix routine failures, coordinate prerequisites or follow
 *Owner decisions* when judgment or authority is needed.
 Verify before clearing. After two failed recoveries try another scoped remedy.
 Continue unaffected steps and eligible work within capacity while gates are pending.
-Repair verified misroutes via `phx shift prompt intake`, stop writers that could still write
+Repair verified misroutes or external merges via `phx shift prompt intake`, stop writers that could still write
 in duplicate, and route release or external holds to the retained writer via
 [Delivery blockers](../../docs/writer-operations.md#delivery-blockers).
 

@@ -116,3 +116,13 @@ A stale fence or uncertain receipt requires inspection, not a fresh
 cancellation against whatever is now current. Never mutate the original repository binding
 or retire live/ambiguous work. If evidence or authority is missing, leave the intake held
 and follow [Keep work moving](captain.md#keep-work-moving).
+
+## Record work merged outside Phalanx
+
+When a `checked_in` item's work was merged by someone other than its Phalanx writer, never
+cancel it as obsolete: that blocks its dependents. Stop or withdraw any active writer, then run
+`phx shift record-delivery --captain <id> --item <item> --pr <url> --reason "<who merged it and why no writer did>"`.
+The command verifies on GitHub that the PR is in the item's repository and merged, not a draft,
+into its target branch; the server completes the item, records the evidence and releases
+dependents. Correct an execution already cancelled this way with `--repair`, pinning the
+inspected `--execution` and `--version`.

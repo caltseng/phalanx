@@ -72,3 +72,48 @@ func ValidateCancellation(value any, keys []string) (Cancellation, []Issue) {
 	v.extras(keys, []string{"expected_version", "reason", "repair_retirement", "reason_category", "superseded_by"}, prefix)
 	return result, v.issues
 }
+
+// ExternalDelivery is GitHub evidence, verified by the caller, that work for a checked_in
+// item was merged outside a Phalanx writer.
+type ExternalDelivery struct {
+	ExpectedVersion json.Number   `json:"expected_version"`
+	Reason          string        `json:"reason"`
+	CaptainID       *string       `json:"captain_id"`
+	Repair          bool          `json:"repair"`
+	TargetBase      string        `json:"target_base"`
+	PR              *ObservedPull `json:"pr"`
+}
+
+func ValidateExternalDelivery(value any, keys []string) (ExternalDelivery, []Issue) {
+	body, ok := object(value)
+	prefix := []any{"body"}
+	if !ok {
+		return ExternalDelivery{}, modelIssue(prefix)
+	}
+	v, result := validator{}, ExternalDelivery{}
+	if x, ok := v.required(body, "expected_version", prefix); ok {
+		result.ExpectedVersion = v.strictInteger(x, location(prefix, "expected_version"), 1)
+	}
+	if x, ok := v.required(body, "reason", prefix); ok {
+		result.Reason = v.text(x, location(prefix, "reason"), true, 1, 16000, nil)
+	}
+	if x, ok := body["captain_id"]; ok && x != nil {
+		text := v.text(x, location(prefix, "captain_id"), false, 0, 0, identifier)
+		result.CaptainID = &text
+	}
+	if x, ok := body["repair"]; ok {
+		result.Repair = v.boolean(x, location(prefix, "repair"), true)
+	}
+	if x, ok := v.required(body, "target_base", prefix); ok {
+		result.TargetBase = v.text(x, location(prefix, "target_base"), false, 1, 255, nil)
+	}
+	if x, ok := v.required(body, "pr", prefix); ok {
+		result.PR = v.observedPull(x, location(prefix, "pr"))
+	}
+	v.extras(keys, []string{"expected_version", "reason", "captain_id", "repair", "target_base", "pr"}, prefix)
+	if len(v.issues) == 0 && (result.PR == nil || !result.PR.Merged || result.PR.State != "closed" ||
+		result.PR.Draft || result.PR.MergeCommit == nil || result.PR.MergedAt == nil) {
+		v.valueError(location(prefix, "pr"), "External delivery describes a merged, closed, non-draft PR with its merge commit and time")
+	}
+	return result, v.issues
+}

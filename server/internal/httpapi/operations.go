@@ -449,3 +449,13 @@ var serveWorkHold = withBody(contract.ValidateWorkHold,
 		q.captainActor = request.CaptainID
 		return h.App.WorkHold(q.ctx, q.route.itemID, q.route.executionID, request, q.key)
 	})
+
+var serveExternalDelivery = withBody(contract.ValidateExternalDelivery,
+	func(h *Handler, q *requestState, request contract.ExternalDelivery) (any, error) {
+		if request.CaptainID != nil {
+			q.captainActor = *request.CaptainID
+		} else if q.role != "owner" {
+			return nil, &application.Forbidden{Message: "A runner records external delivery as an acting Captain"}
+		}
+		return h.App.RecordExternalDelivery(q.ctx, q.route.itemID, q.route.executionID, request, q.actor, q.key)
+	})

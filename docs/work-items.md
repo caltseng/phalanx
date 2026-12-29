@@ -18,6 +18,23 @@ classify (`--reason-category`), link replacements (repeat `--superseded-by`), pi
 (point new dependencies at the replacement). The server validates the reason category;
 the CLI displays the server's error if the category is invalid.
 
+### Record work merged outside Phalanx
+
+When someone merges a `checked_in` item's work by hand, record it instead of cancelling the item;
+cancellation blocks dependents. Withdraw or stop any active writer first, then run:
+
+```powershell
+python -m phalanx record-delivery <item_id> --pr https://github.com/OWNER/REPO/pull/N --reason "Owner merged it by hand" --base main
+```
+
+The CLI verifies with your `gh` login (or `PHALANX_GITHUB_TOKEN`) that the PR belongs to the
+item's repository and is merged, not a draft, into the item's `target_branch` (otherwise
+`--base`). The server then completes the execution as `checked_in`, records the actor,
+reason and merge evidence in the timeline, flags a missing independent review, and releases
+dependents. Add `--repair` to correct an execution already cancelled as obsolete; pin with
+`--execution`/`--version` as for `cancel`. Captains use `phx shift record-delivery` with the
+same options (no `--base`; the shift mapping supplies it).
+
 Register the expected remote without credentials. [Repository onboarding](install.md#onboard-a-repository-in-one-step) verifies GitHub's automatic head-branch deletion setting. `intake`, `ingest-issue` and API `repository_id` accept a registered repository ID or its GitHub `owner/name` (case-insensitive); a name resolves to the stored repository ID, and fails without creating work when no registration or several registrations match. Intake targets are `report` for a stored Markdown field report, `ready_for_check_in` for a reviewed PR, and `checked_in` for a verified merge (the default). The writer merges only a current `checked_in` target after the [merge decision gates](writer-operations.md#merge-decision-before-auto-merge) pass. Reuse `--key` when retrying the same request. The [API reference](api.md#work-items-and-executions) covers the full intake body and steering.
 
 ### Deliver a PR that stays a draft
