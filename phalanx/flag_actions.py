@@ -7,6 +7,11 @@ import re
 from .flaky import FLAG_PREFIX, quarantine_flags
 
 _REMEDY = re.compile(r"\bflag-remedy:[0-9a-f]{24}\b")
+_POLICY = (" Resolve it in this wake from fresh status: fix it, link an open remedy item whose goal names"
+           " `remedy_reference`, or clear it with recorded evidence. Reuse an open item only after verifying"
+           " its scope; a closed item or unrelated PR isn't a remedy. If authority or access blocks the fix,"
+           " link the authorized owner's follow-up instead of assuming permission or dismissing the signal."
+           " Keep producer-managed flags until their producer verifies recovery.")
 
 
 def _reference(flag):
@@ -56,5 +61,5 @@ def required_flag_actions(flags, items, captain_id):
             instruction = (f"Run `phx shift status --as-captain {captain_id}` and follow "
                            "`phx shift prompt captain` (Every wake); verify the signal and act on its recovery, "
                            "or use `phx shift prompt intake` to assign the remedy.")
-        actions.append({"flag": flag, "remedy_reference": reference, "instruction": instruction})
+        actions.append({"flag": flag, "remedy_reference": reference, "instruction": instruction + _POLICY})
     return actions

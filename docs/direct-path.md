@@ -307,9 +307,7 @@ flag. A Captain's core loop is `shift start` once, then on each wake `shift wake
 at shift end; the [Captain prompt](../phalanx/prompts/captain.md) owns when to run the rest.
 `shift wake` reads open work and flags again after the heartbeat and scouting, so newly
 admitted work can be picked up immediately.
-Its `required_flag_actions` lists flags without an open remedy or a current retention
-receipt, with a resolution instruction and the reference to put in any new remedy item's
-goal. The list reflects prepared-check flags raised or cleared by that wake.
+Its `required_flag_actions` lists unowned flags with resolution instructions.
 `phx shift prompt context` gives the compaction checkpoint rule.
 
 ### Intake routing and charter lanes
