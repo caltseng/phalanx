@@ -100,7 +100,10 @@ func verifyNativeEvidence(row storage.Captain, sessionRef, runtime, sessionID, h
 		return &Conflict{"Native-session evidence requires the exact native session identity and matching runtime; " +
 			"unresolved bindings must be retained"}
 	}
-	if observed.After(now) || now.Sub(observed) > 5*time.Minute {
+	if observed.Sub(now) > time.Minute {
+		return &Conflict{"Native-session verification is more than 60 seconds in the future"}
+	}
+	if now.Sub(observed) > 5*time.Minute {
 		return &Conflict{"Native-session verification must be within the last five minutes"}
 	}
 	return nil

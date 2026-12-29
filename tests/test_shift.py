@@ -661,16 +661,20 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
                 ({"runtime": "codex"}, 409), ({"session_id": "different"}, 409),
                 ({"session_id": reference.replace("ghapp://sessions/", "codex://threads/")}, 409),
                 ({"session_ref": "different"}, 409), ({"expected_heartbeat_at": "old"}, 409),
-                ({"observed_at": (datetime.now(UTC) - timedelta(minutes=6)).isoformat()}, 409),
-                ({"observed_at": (datetime.now(UTC) + timedelta(minutes=1)).isoformat()}, 409),
                 ({"outcome": "missing"}, 422), ({"outcome": "present"}, 422),
                 ({"outcome": "idle"}, 422), ({"outcome": "unknown"}, 422),
                 ({"evidence": " "}, 422)):
             with self.subTest(changes=changes):
                 self.assertEqual(self.request(route + "/remove", OWNER, proof(**changes))[0], expected)
+        for offset, detail in ((-360, "within the last five minutes"), (90, "in the future")):
+            with self.subTest(offset=offset):
+                status, refusal = self.request(route + "/remove", OWNER, proof(
+                    observed_at=(datetime.now(UTC) + timedelta(seconds=offset)).isoformat()))
+                self.assertEqual(status, 409, refusal)
+                self.assertIn(detail, refusal["detail"])
         for token in (None, RUNNER):
             self.assertIn(self.request(route + "/remove", token, proof())[0], (401, 403))
-        body = proof()
+        body = proof(observed_at=(datetime.now(UTC) + timedelta(seconds=50)).isoformat())
         self.assertEqual(self.request(route + "/remove", OWNER, body,
                          headers={"Origin": "https://untrusted.example"})[0], 403)
         status, receipt = self.request(route + "/remove", OWNER, body)
@@ -751,12 +755,17 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
                 ({"captain_id": None}, 409), ({"captain_id": stale}, 409), ({"captain_id": "missing"}, 404),
                 ({"runtime": "copilot-app"}, 409), ({"session_id": "different"}, 409),
                 ({"expected_heartbeat_at": "old"}, 409),
-                ({"observed_at": (datetime.now(UTC) - timedelta(minutes=6)).isoformat()}, 409),
                 ({"outcome": "inactive", "native_last_activity_at": datetime.now(UTC).isoformat()}, 409),
                 ({"outcome": "inactive"}, 422), ({"native_last_activity_at": active}, 422),
                 ({"outcome": "idle"}, 422), ({"evidence": " "}, 422)):
             with self.subTest(changes=changes):
                 self.assertEqual(self.request(route + "/retire", RUNNER, proof(**changes))[0], expected)
+        for offset, detail in ((-360, "within the last five minutes"), (90, "in the future")):
+            with self.subTest(offset=offset):
+                status, refusal = self.request(route + "/retire", RUNNER, proof(
+                    observed_at=(datetime.now(UTC) + timedelta(seconds=offset)).isoformat()))
+                self.assertEqual(status, 409, refusal)
+                self.assertIn(detail, refusal["detail"])
         self.assertIsNone(self.request(route, RUNNER)[1]["handoff_note"])
         evidence = proof(outcome="inactive", native_last_activity_at=active,
                          evidence="Native rollout last written 2s after creation")
@@ -795,6 +804,7 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
                 "outcome": "archived"}
         body["expected_heartbeat_at"] = self.api(route)["heartbeat_at"]
         self.assertEqual(self.request(route + "/retire", RUNNER, body)[0], 409)
+        body["observed_at"] = (datetime.now(UTC) + timedelta(seconds=50)).isoformat()
         status, receipt = self.request(route + "/retire", OWNER, body)
         self.assertEqual(status, 200, receipt)
         self.assertEqual(receipt["retired_by"], "owner")
@@ -833,7 +843,7 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
                 ({"session_ref": "ghapp://sessions/" + reference}, 409),
                 ({"expected_heartbeat_at": "old"}, 409), ({"outcome": "not_found"}, 409),
                 ({"observed_at": (datetime.now(UTC) - timedelta(minutes=6)).isoformat()}, 409),
-                ({"observed_at": (datetime.now(UTC) + timedelta(minutes=1)).isoformat()}, 409),
+                ({"observed_at": (datetime.now(UTC) + timedelta(seconds=90)).isoformat()}, 409),
                 ({"outcome": "idle"}, 422), ({"outcome": "present"}, 422),
                 ({"outcome": "unknown"}, 422), ({"outcome": "unavailable"}, 422),
                 ({"evidence": " "}, 422)):

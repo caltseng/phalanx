@@ -192,7 +192,8 @@ accepts the owner's attestation; it doesn't call native runtimes.
 
 The registration must be ended with its heartbeat unchanged
 (`expected_heartbeat_at`), and it must own no open writers or launch intents, or the
-request returns 409. The observation must be at most five minutes old. A bare-UUID
+request returns 409. The observation must be no more than five minutes old or 60 seconds
+ahead of the server clock. Stale and future-dated observations return distinct 409 messages. A bare-UUID
 legacy reference needs a positive `archived` or `deleted` lookup naming that UUID and its
 runtime, and `not_found` is refused. Never guess a runtime or rewrite the registration.
 Repeating the request returns the original immutable receipt. To end stale registrations, see

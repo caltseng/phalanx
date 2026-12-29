@@ -192,7 +192,7 @@ returns 409.
 
 Evidence follows the [removal rules](api.md#removing-obsolete-captain-registrations): exact
 `session_ref`, `runtime`, `session_id`,
-unchanged `expected_heartbeat_at`, an observation at most five minutes old and `evidence`.
+unchanged `expected_heartbeat_at`, `observed_at` within the linked freshness window and `evidence`.
 `outcome` is `archived`, `deleted`, `not_found` or `inactive`. `inactive` means the exact
 native session exists but its latest native activity, `native_last_activity_at`, is no later
 than the registration's last heartbeat, so it stopped coordinating. Never retire on
