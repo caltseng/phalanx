@@ -30,6 +30,8 @@ type FlagView struct {
 	FirstSeen   string `json:"first_seen"`
 	NotifyOwner bool   `json:"notify_owner"`
 	Source      string `json:"source"`
+	SessionID   string `json:"session_id,omitempty"`
+	Retained    bool   `json:"retained,omitempty"`
 }
 
 func elapsedSeconds(now, then time.Time) float64 {
@@ -446,17 +448,21 @@ func sessionFlags(tx storage.Tx, rows []storage.FlagWriter, now time.Time, curre
 		captainID := session.CaptainID
 		label := "Session " + id + " (" + name + ")"
 		if !bound {
-			result = append(result, serverFlag("orphan_session", label+" has no registered writer or Captain",
+			flag := serverFlag("orphan_session", label+" has no registered writer or Captain",
 				"A Captain archives it if its work is done or abandoned, or stops it and reports it to the owner",
-				timestamp(stamp), contract.FlagKey{CaptainID: captainID}, false))
+				timestamp(stamp), contract.FlagKey{CaptainID: captainID}, false)
+			flag.SessionID = id
+			result = append(result, flag)
 		} else if writer.SessionID != nil {
 			reference := writer.Nonce
 			if present(writer.SessionID) {
 				reference = *writer.SessionID
 			}
-			result = append(result, serverFlag("duplicate_writer", label+" carries item "+writer.ItemID+", whose writer is "+reference,
+			flag := serverFlag("duplicate_writer", label+" carries item "+writer.ItemID+", whose writer is "+reference,
 				"A Captain stops and archives the unregistered session", timestamp(stamp),
-				contract.FlagKey{ItemID: writer.ItemID, ExecutionID: writer.ExecutionID, CaptainID: captainID}, false))
+				contract.FlagKey{ItemID: writer.ItemID, ExecutionID: writer.ExecutionID, CaptainID: captainID}, false)
+			flag.SessionID = id
+			result = append(result, flag)
 		}
 		if len(result) >= derivedLimit {
 			break
@@ -465,20 +471,47 @@ func sessionFlags(tx storage.Tx, rows []storage.FlagWriter, now time.Time, curre
 	return result, nil
 }
 
-func archiveFlags(tx storage.Tx) ([]FlagView, error) {
+const retainedWriterPrefix = "Retained for live writer "
+
+func archiveFlags(tx storage.Tx, writers []storage.FlagWriter, captains []storage.Captain) ([]FlagView, error) {
 	rows, err := tx.UnresolvedArchives(derivedLimit)
 	if err != nil {
 		return nil, err
 	}
 	result := []FlagView{}
+	ended := map[string]string{}
+	for _, captain := range captains {
+		if captain.State == "ended" {
+			ended[captain.ID] = recordedSessionKey(captain.SessionRef, "").id
+		}
+	}
+	retention := map[string]string{}
+	for _, writer := range writers {
+		if session := ended[writer.CaptainID]; session != "" && writer.ConfirmedAt != nil && present(writer.SessionID) {
+			retention[writer.ID] = session
+		}
+	}
 	for _, row := range rows {
 		stamp, err := time.Parse(time.RFC3339Nano, row.UpdatedAt)
 		if err != nil {
 			return nil, err
 		}
-		result = append(result, serverFlag("orphan_session", "Session "+row.SessionID+" archive "+row.Outcome+": "+row.Reason,
+		flag := serverFlag("orphan_session", "Session "+row.SessionID+" archive "+row.Outcome+": "+row.Reason,
 			"Preserve local work before archiving; for a runtime refusal, the owner must resolve it. Do not retry a refused archive.",
-			timestamp(stamp), contract.FlagKey{}, true))
+			timestamp(stamp), contract.FlagKey{}, true)
+		flag.SessionID = row.SessionID
+		if row.Outcome == "blocked" && strings.HasPrefix(row.Reason, retainedWriterPrefix) {
+			writerID, reason, ok := strings.Cut(strings.TrimPrefix(row.Reason, retainedWriterPrefix), ": ")
+			flag.Retained = ok && strings.TrimSpace(reason) != "" &&
+				retention[writerID] == recordedSessionKey(row.SessionID, "").id
+			if flag.Retained {
+				flag.Recovery = "Acknowledged: retain the predecessor until the named writer ends; then resume creator-owned cleanup."
+				flag.NotifyOwner = false
+			} else {
+				flag.Recovery = "Retention is no longer verified. Recheck the exact session and resume creator-owned cleanup."
+			}
+		}
+		result = append(result, flag)
 	}
 	return result, nil
 }
@@ -609,7 +642,7 @@ func executionFlags(tx storage.Tx, now time.Time, executionID string, snapshot *
 		return nil, err
 	}
 	if executionID == "" {
-		if err := appendFlags(archiveFlags(tx)); err != nil {
+		if err := appendFlags(archiveFlags(tx, writers, current.AllCaptains)); err != nil {
 			return nil, err
 		}
 	}

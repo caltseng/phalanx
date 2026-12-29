@@ -21,6 +21,15 @@ sessions for which the runtime confirms exact authority. Read your
 exact record with `phx shift status --captain <id>` (even after ending; recent lists age out)
 and each predecessor's record for its `ended_writers` and `usage_backfill`.
 
+If an ended predecessor must remain available as the native creator of a still-live writer,
+verify both exact sessions and the writer binding before recording the temporary retention:
+`phx shift archive-result --session <predecessor native ID> --by <your native session ID>
+--outcome blocked --reason "Retained for live writer <writer ID>: <why creator authority is needed>"`.
+The receipt acknowledges the flag only while the named confirmed writer is still assigned
+to that ended Captain. When it ends, the retention clears automatically and any remaining
+archive obligation returns to `required_flag_actions`. The receipt does not grant archive
+authority, permit archiving a live session, or override a refusal.
+
 A session normally must be natively ended or stopped, not merely idle, waiting, stale or
 trust-blocked. Writers need a `completed`, `failed` or `cancelled` execution, or an ended
 abandoned or replaced binding with a confirmed native stop. Captains need `ended`, no

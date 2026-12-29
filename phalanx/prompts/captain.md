@@ -136,6 +136,8 @@ Retired: skip. Cleanup-only: follow *Retirement sweep* (`phx shift prompt cleanu
    `phx shift writer --captain <id> --item <item> --execution <execution> --writer <writer> --state busy|idle|stopped|error`.
    Child notifications are hints, not state; load `phx shift prompt cleanup` before acting on them.
 4. **Act.** Work oldest first within each priority, with waiting PR fixes ahead of new builds.
+   Resolve each `required_flag_actions` entry this wake: fix it, link an open remedy item
+   (goal names `remedy_reference`), or clear it with evidence.
    Re-read capacity after handoffs; server admission is authoritative. Relay changed
    worker-policy sections verbatim to retained writers.
 
