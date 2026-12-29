@@ -314,7 +314,7 @@ class Reconciler:
             primary = execution.get("primary_pr_url")
             observed = execution.get("pr") or {}
             if (execution.get("stage") == "delivery" and primary
-                    and not (observed.get("url") == primary and observed.get("state") == "closed")):
+                    and not (observed.get("url") == primary and observed.get("state") in ("closed", "merged"))):
                 yield execution
         for execution in scan("Stopped executions with pending PRs", "closed", pending_terminal_pr="true"):
             if execution.get("outcome") in ("cancelled", "failed") and execution.get("primary_pr_url"):

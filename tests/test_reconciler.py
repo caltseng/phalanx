@@ -473,13 +473,14 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
         self.assertNotIn("feedback", observation)
         self.assertNotIn("checks", observation)
 
-    def test_real_operator_summary_enriches_merged_ready_prs_and_skips_observed_closed_prs(self):
+    def test_real_operator_summary_enriches_merged_ready_prs_and_skips_terminal_primary_prs(self):
         api = APIClient(self.url, RUNNER)
         self.assertEqual(self.request("/v1/repositories", OWNER, {
             "id": "repo", "remote": "https://github.com/example/repo"})[0], 200)
         config = {"reconciler_id": "local", "repositories": {"repo": {"base_branch": "main"}}}
-        for merged_head in (HEAD, OTHER, None):
-            with self.subTest(merged_head=merged_head):
+        owner = APIClient(self.url, OWNER)
+        for merged_head, merge_base in ((HEAD, "main"), (OTHER, "main"), (HEAD, "other"), (None, "main")):
+            with self.subTest(merged_head=merged_head, merge_base=merge_base):
                 status, item = self.request("/v1/items", OWNER, {
                     "repository_id": "repo", "goal": "Ship it", "target": "ready_for_check_in",
                     "source_issue": {"repository": "example/repo", "number": 42}})
@@ -495,26 +496,45 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
                                 item["execution"]["id"]))
                 initialize(self.path)
                 rows = api.call("/v1/operator/executions?kind=closed&outcome=ready_for_check_in")["items"]
-                self.assertEqual(len(rows), 1)
-                self.assertEqual(rows[0]["output"], {"kind": "pr", "url": primary})
+                execution_id = item["execution"]["id"]
+                row = next(row for row in rows if row["id"] == execution_id)
+                self.assertEqual(row["output"], {"kind": "pr", "url": primary})
                 pull = pull_request(HEAD, "topic/registered-ready")
                 github = FakeGitHub([pull], parents=(BASE, merged_head))
                 reconciler = Reconciler(config, self.root / "state", api, github_token="token",
                                         github_client=lambda *args, **kwargs: github)
                 self.assertEqual(reconciler.run_pass(), {"observed": 1, "checked": 0, "errors": []})
                 if merged_head is not None:
-                    github.pulls = [replace(pull, state="closed", head_sha=merged_head, merged=True,
+                    github.pulls = [replace(pull, state="closed", head_sha=merged_head, merged=True, base_ref=merge_base,
                                             merge_commit_sha=BASE, merged_at="2026-11-24T06:33:57Z")]
                 else:
                     github.pulls = [replace(pull, state="closed")]
                 with patch.object(github, "is_on_branch", return_value=True) as compare:
                     self.assertEqual(reconciler.run_pass(), {"observed": 1, "checked": 0, "errors": []})
-                if merged_head is None:
+                if merged_head is None or merge_base != "main":
                     rows = api.call("/v1/operator/executions?kind=closed&outcome=ready_for_check_in")["items"]
-                    self.assertEqual((rows[0]["pr"]["url"], rows[0]["pr"]["state"]), (primary, "closed"))
+                    row = next(row for row in rows if row["id"] == execution_id)
+                    self.assertEqual((row["pr"]["url"], row["pr"]["state"]),
+                                     (primary, "closed" if merged_head is None else "merged"))
+                    if merged_head is not None:
+                        flag = {"kind": "merge_outside_check_in_target", "item_id": item["id"],
+                                "execution_id": execution_id}
+                        self.assertTrue(owner.call("/v1/flags/clear", flag)["cleared"])
+                        # A pass that already selected the PR can still post fresh metadata.
+                        response = api.call(f"/v1/items/{item['id']}/executions/{execution_id}/github-observation", {
+                            "observed_at": datetime.now(UTC).isoformat(), "target_base": "main",
+                            "pr": {"number": 7, "state": "closed", "merged": True, "draft": False,
+                                   "head_ref": pull.head_ref, "head_sha": merged_head, "base_ref": merge_base,
+                                   "base_sha": BASE, "merge_commit": BASE, "additions": 17},
+                        })
+                        self.assertTrue(response["recorded"])
                     with patch.object(reconciler, "github_client") as client:
-                        self.assertEqual(reconciler.run_pass(), {"observed": 0, "checked": 0, "errors": []})
+                        for _ in range(2):
+                            self.assertEqual(reconciler.run_pass(), {"observed": 0, "checked": 0, "errors": []})
                         client.assert_not_called()
+                    if merged_head is not None:
+                        self.assertFalse(any(all(entry[key] == value for key, value in flag.items())
+                                             for entry in owner.call("/v1/flags")["flags"]))
                     continue
                 if merged_head != HEAD:
                     compare.assert_called_once_with(HEAD, merged_head)
