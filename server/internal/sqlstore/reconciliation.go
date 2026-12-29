@@ -11,6 +11,22 @@ func (tx *Tx) LatestObservationTime(executionID string) (*string, error) {
 	return result, err
 }
 
+func (tx *Tx) closedPRObservations(executionID, prURL string) string {
+	return `SELECT 1 FROM github_observations AS terminal_observation
+		WHERE terminal_observation.execution_id=` + executionID + ` AND terminal_observation.pr_url=` + prURL +
+		` AND ` + tx.json("terminal_observation.observation_json", "pr", "state") + `=` + tx.text("closed")
+}
+
+func (tx *Tx) HasObservedPRMerge(executionID, prURL string) (bool, error) {
+	payload := "terminal_observation.observation_json"
+	query := `SELECT EXISTS (` + tx.closedPRObservations("?", "?") +
+		` AND ` + tx.json(payload, "pr", "merged") + `=` + tx.sql("1", tx.text("true")) +
+		` AND ` + tx.json(payload, "pr", "merge_commit") + ` IS NOT NULL)`
+	var result bool
+	err := tx.conn.QueryRowContext(tx.ctx, query, executionID, prURL).Scan(&result)
+	return result, err
+}
+
 func (tx *Tx) RecordObservation(executionID, url, head, digest string, version int64, stamp, payload string) (bool, error) {
 	result, err := tx.conn.ExecContext(tx.ctx, `UPDATE github_observations SET last_observed_at=`+tx.sql("max", "greatest")+`(last_observed_at,?)
 		WHERE execution_id=? AND pr_url=? AND head_sha=? AND digest=?`, stamp, executionID, url, head, digest)
