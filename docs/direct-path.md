@@ -387,8 +387,7 @@ This is one worked example of the shared workflow.
 
 1. Start a new chat. Ask it to run `python -m phalanx shift prompt captain --config <shift config>` and follow the printed prompt. Its first wake registers it with `shift start --session-ref <its native session ID>`. Use the ID listed by the runtime's session tools, not an app project-session/workspace ID; confusing them produces an incorrect registration even if the command succeeds.
 2. Have the Captain wake every 5 minutes (D5) with a session automation on its own chat (`save_session_automation`, interval `minutes`, `every_minutes` 5). Use the prompt "Wake: run `python -m phalanx shift wake --captain <your registered Captain ID> --config <shift config>`. Follow the returned instructions, status and fresh charter." Idle notifications from workers can wake the Captain sooner.
-3. To launch a worker, the Captain uses its successful reservation from `shift launch`
-   (one result for `--item`, one element of `launches` for `--fill`) to create one session with `create_session`:
+3. For each successful `shift launch` reservation, call `create_session` with:
    - `project_id` set to the returned `session_workspace`: the shift config's folder project for its `worktrees` folder. One project covers every item worktree, so the owner trusts it once. Registering each worktree as its own project would hold every launch on a trust prompt, and autopilot denies tools until it is answered;
    - `name` set to `session_name`, the server's redacted `writer_session_name` from the item response. Upgrade the server before using a client that expects this field;
    - kickoff `prompt` set to `launch_prompt`, with mode `autopilot`. It names the item worktree,
@@ -398,9 +397,8 @@ This is one worked example of the shared workflow.
 
    It confirms the session with `shift writer --session-id <session ID>` and, when the
    runtime returns a link, `--session-url <that exact link>`; never construct a URL from an ID.
-   Recover interrupted launches for that item by exact `session_identity.writer_nonce` as the
-   [Captain workflow](../phalanx/prompts/captain.md#every-wake) describes; never create a
-   second writer when inventory is incomplete.
+   Follow the [Captain workflow](../phalanx/prompts/captain.md#every-wake) for per-item
+   recovery by full `session_identity.writer_nonce`; incomplete inventory never permits a second writer.
 
 4. Run the keeper (D8) as an app automation that starts a new session every 30 minutes (`save_workflow`, `cron_expression` `*/30 * * * *`, mode `autopilot`) with the prompt "Run `python -m phalanx shift prompt keeper` and follow it. `phx shift` means `python -m phalanx shift --config <shift config>`. Create the Captain session in project `<session_workspace>`." The [keeper prompt](../phalanx/prompts/keeper.md) decides whether to start a Captain; when it does, it uses `create_session` with that `project_id`, the name `phx captain keeper` and a 5-minute `schedule`, and retains a cleanup wake until that Captain hands off cleanly.
 5. Only a session's creator may archive it: Captains clean up their writers and helpers, keeper runs their Captains, using [creator-owned cleanup](#creator-owned-session-cleanup).
