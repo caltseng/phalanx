@@ -63,6 +63,9 @@ That completes ready-only work, or records the milestone while checked-in work a
 Requesting writer Building capacity for delivery rework revokes existing readiness. While
 rework is pending, or until the observed PR head matches the reviewed publication handoff,
 an unmerged observation cannot establish readiness or release a ready-dependent at claim time.
+If an older server left readiness recorded during rework, a matching reviewed handoff refreshes
+dependent eligibility immediately. Releasing a writer without a matching handoff does not
+restore fenced readiness; it must be established by a new observation.
 Required ready checks come from trusted policy. Missing policy/checks wait visibly; they
 cannot invalidate an actual verified merge.
 

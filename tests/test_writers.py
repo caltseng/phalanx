@@ -965,6 +965,33 @@ class WriterCapacityTest(WriterBase, unittest.TestCase):
             "revision": OTHER, "reviewed_revision": revision,
         }])
 
+    def test_legacy_ready_revision_refreshes_pickup_on_same_head_handoff(self):
+        publication, token = self.publish("checked_in")
+        delivery = self.submit(token, publication, pr_url=PR_URL)
+        ready = self.observe(delivery)
+        downstream, execution = self.pr_item("report", dependencies=[
+            {"upstream_id": delivery["item_id"], "milestone": "ready_for_check_in"},
+        ])
+
+        def pickup():
+            return self.ok(f"/v1/operator/items/{downstream}", OWNER)["item"]["pickup"]["eligible"]
+
+        self.assertTrue(pickup())
+        self.capacity(token, "building")
+        self.stop_server(type(self).server)
+        with write_transaction(self.path) as db:
+            db.execute("UPDATE executions SET state_json=? WHERE id=?",
+                       (encode(ready["state"]), delivery["id"]))
+            db.execute("UPDATE executions SET dependency_wait_json=NULL WHERE id=?", (execution,))
+        self.start_server(self.path, PHALANX_LOCAL_BOARD="0")
+        self.assertFalse(pickup())
+
+        self.capacity(token, "delivering")
+        self.assertTrue(pickup())
+        self.assertEqual(self.observe(delivery)["state"]["ready_revision"], ready["state"]["ready_revision"])
+        claimed, _, _ = self.register(downstream, execution)
+        self.assertIsNotNone(claimed["writer"]["attempt_id"])
+
     def test_merge_before_deferred_publication_result_reconciles_without_a_new_writer(self):
         publication, token = self.publish("checked_in")
         writer_id = publication["writer"]["id"]
@@ -994,6 +1021,21 @@ class WriterCapacityTest(WriterBase, unittest.TestCase):
         with connect(self.path) as db:
             self.assertIsNone(db.execute("SELECT handoff_head FROM executions WHERE id=?",
                                          (delivery["id"],)).fetchone()[0])
+
+    def test_withdrawal_does_not_restore_fenced_legacy_readiness(self):
+        publication, token = self.publish("checked_in")
+        delivery = self.submit(token, publication, pr_url=PR_URL)
+        ready = self.observe(delivery)
+        self.capacity(token, "building")
+        self.capacity(token, "delivering", head=OTHER)
+        with write_transaction(self.path) as db:
+            db.execute("UPDATE executions SET state_json=? WHERE id=?",
+                       (encode(ready["state"]), delivery["id"]))
+
+        self.withdraw_binding(delivery)
+        current = self.ok(f"/v1/items/{delivery['item_id']}", OWNER)["execution"]
+        self.assertIsNone(current["state"]["ready_revision"])
+        self.assertEqual(self.observe(delivery, head_sha=OTHER)["state"]["ready_revision"]["head"], OTHER)
 
     def test_capacity_cli_fences_the_reviewed_head_at_publication_handoff(self):
         publication, token = self.publish("ready_for_check_in")
