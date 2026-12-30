@@ -94,6 +94,8 @@
     outcome: "ready_for_check_in", prState: "merged", delivery: undefined };
   const ready = { ...observed, id: "ready", title: "Ready-only rerun", target: "ready_for_check_in", prState: "open" };
   const short = { ...ready, id: "short", title: "Ready but wanted merge", target: "checked_in" };
+  const laterReady = { ...ready, id: "later-ready", title: "Another ready handoff",
+    output: { kind: "pr", url: "https://example.com/pull/42" } };
   const cancelled = { ...failure, id: "cancelled", title: "Cancelled rollout", outcome: "cancelled", status: "cancelled",
     itemCreatedAt: success.itemCreatedAt, itemActiveStartedAt: success.itemActiveStartedAt, activeStartedAt: null,
     cancellation: { reason: "Owner withdrew the rollout", reason_category: "withdrawn" } };
@@ -185,15 +187,19 @@
     openReport(output) { openedReports.push(output); },
     openNewItem(trigger) { newItemRequests.push(trigger); },
     concurrencyControl: document.querySelector("#operator-settings"),
-    async list({ kind, cursor, limit }) {
+    async list({ kind, closedView, cursor, limit }) {
       calls.push([kind, cursor, limit]);
       if (offline) throw new Error("API offline");
       if (kind === "open") {
         if (!openReady) await firstOpen;
         return snapshot("open:" + cursor, { items: cursor ? [queued] : [waiting, running, ...layoutRows, queued, blocked, external, resumed], nextCursor: cursor ? null : "more-open" });
       }
+      if (kind === "awaiting") {
+        return snapshot("awaiting:" + cursor, { items: cursor ? [laterReady] : [ready, short],
+          nextCursor: cursor ? null : "more-handoffs" });
+      }
       return snapshot("closed:" + cursor, { items: cursor ? [] :
-        [success, observed, ready, short, failure, draft, cancelled, superseded, supersededTwo, report, separated,
+        [success, observed, ...(closedView === "recent" ? [] : [ready, short]), failure, draft, cancelled, superseded, supersededTwo, report, separated,
           historicalMerge, inconsistentMerge, futureMerge, longMerge, combinedMerge, failedWithPr, cancelledWithPr],
       nextCursor: cursor ? null : "older-closed" });
     },
@@ -1172,9 +1178,17 @@
       assert(!item(id).closest("li").querySelector(".line > .reason").textContent.includes("wanted:"), "Met target has no shortfall: " + id);
     }
     const observedRow = item("observed").closest("li");
-    assert(observedRow.querySelector(".stage").textContent === "ready for check in" &&
+    assert(observedRow.querySelector(".stage").textContent === "Merge not verified" &&
       observedRow.querySelector(".reason").textContent === "wanted: merged",
     "A PR merged on GitHub without a verified delivery keeps the server's ready outcome");
+    const awaiting = root.querySelector(".sec-awaiting");
+    const recent = root.querySelector(".sec-recently-closed");
+    assert(awaiting.querySelector("h2").textContent === "Awaiting merge2+" &&
+      recent.querySelector("h2 .count").textContent === "16+" &&
+      [ready, short].every(row => awaiting.contains(item(row.id))) &&
+      item("ready").closest("li").querySelector("a.pr")?.href === ready.output.url &&
+      !recent.contains(item("ready")) && !recent.contains(item("short")) && recent.contains(item("done")),
+    "Awaiting merge counts and links open handoffs separately from Recently closed");
     const failedPrRow = item("fail-pr").closest("li");
     const failedOutputs = failedPrRow.querySelector(".line > .pr.outputs");
     assert(failedPrRow.querySelector(".stage").textContent === "failed" &&
@@ -1297,10 +1311,14 @@
     button("Next history page").click();
     button("Next open work page").click();
     button("Next recent outcomes page").click();
+    button("Next awaiting merge page").click();
     await tick();
-    assert(["older-events", "more-open", "older-closed"].every(cursor => calls.some(call => call[1] === cursor)), "All views page with cursors");
+    assert(["older-events", "more-open", "older-closed", "more-handoffs"].every(cursor => calls.some(call => call[1] === cursor)) &&
+      item("later-ready").closest("li").querySelector("a.pr")?.href === laterReady.output.url,
+    "All views page with cursors, including exact links on later handoff pages");
     button("Previous open work page").click();
     button("Previous recent outcomes page").click();
+    button("Previous awaiting merge page").click();
     await tick();
     assert(item("wait") && item("fail"), "Previous pages restore their cursor");
     item("run").focus();

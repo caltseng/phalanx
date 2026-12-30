@@ -42,7 +42,7 @@
   const closed = () => [...items.values()].filter(item => ["completed", "failed", "cancelled"].includes(item.status))
     .sort((a, b) => Date.parse(b.closedAt) - Date.parse(a.closedAt));
   const source = {
-    async list({ kind }) { return { items: kind === "open" ? open() : closed(), nextCursor: null }; },
+    async list({ kind }) { return { items: kind === "open" ? open() : kind === "closed" ? closed() : [], nextCursor: null }; },
     async flags() { return { flags }; },
     async captains() { return { captains: [{ ...captain, focus: open().filter(i => i.writer).map(i => i.itemId) }] }; },
     async overview() {

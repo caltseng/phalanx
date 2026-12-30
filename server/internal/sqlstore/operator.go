@@ -513,6 +513,16 @@ func (tx *Tx) operatorFilterSQL(filter storage.OperatorFilter) (string, []any) {
 			AND NOT coalesce(pr.url=` + primary + ` AND (pr.state=` + tx.text("closed") +
 			` OR pr.merged=` + tx.sql("1", tx.text("true")) + `), false)`
 	}
+	if filter.ClosedView != "" {
+		openHandoff := `coalesce(execution.outcome=` + tx.text("ready_for_check_in") + `
+			AND pr.url=` + tx.json("execution.state_json", "primary_pr") + `
+			AND pr.state=` + tx.text("open") + ` AND pr.merged=` + tx.sql("0", tx.text("false")) + `, false)`
+		if filter.ClosedView == "recent" {
+			where += " AND NOT " + openHandoff
+		} else {
+			where += " AND " + openHandoff
+		}
+	}
 	if filter.Query != nil {
 		query := *filter.Query
 		number := any(nil)

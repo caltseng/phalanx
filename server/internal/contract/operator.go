@@ -18,6 +18,7 @@ type OperatorQuery struct {
 	Cursor                                           *string
 	Repository, Label, Status, Stage, Outcome, Query *string
 	ClosedAfter                                      *Timestamp
+	ClosedView                                       string
 	PendingTerminalPR, PendingReadyPR                bool
 }
 
@@ -78,6 +79,9 @@ func ValidateOperatorQuery(values url.Values) (OperatorQuery, []Issue) {
 	}
 	if value, exists := lastQuery(values, "pending_ready_pr"); exists {
 		result.PendingReadyPR = v.choice(value, []any{"query", "pending_ready_pr"}, []string{"true"}) == "true"
+	}
+	if value, exists := lastQuery(values, "closed_view"); exists {
+		result.ClosedView = v.choice(value, []any{"query", "closed_view"}, []string{"recent", "awaiting_merge"})
 	}
 	return result, v.issues
 }
