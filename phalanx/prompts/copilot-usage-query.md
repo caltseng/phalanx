@@ -1,5 +1,7 @@
 Run this exact `session_store_sql` query with `source: "local"`. Replace
-`<session-id>`, `<window-start>` and `<cutoff>` with the values specified above.
+`<session-id>`, `<window-start>` and `<cutoff>` with the verified writer values
+from the calling prompt. Keep the exact session ID and event window even when
+the session was created more than seven days ago.
 Format both timestamps in UTC with six fractional digits (for example,
 `2026-01-01T00:00:00.123456Z`); preserve the instant exactly.
 
@@ -23,7 +25,6 @@ LEFT JOIN assistant_usage_events e
              THEN rtrim(substr(e.created_at, 21), 'Z') ELSE '' END || '000000', 1, 6)
       BETWEEN substr('<window-start>', 1, 26) AND substr('<cutoff>', 1, 26)
 WHERE s.id = '<session-id>'
-  AND substr(s.created_at, 1, 10) >= date('now', '-7 days')
 GROUP BY s.id, s.created_at
 ```
 
