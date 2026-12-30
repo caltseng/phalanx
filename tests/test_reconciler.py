@@ -503,6 +503,15 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
                 row = next(row for row in rows if row["id"] == execution_id)
                 self.assertEqual(row["output"], {"kind": "pr", "url": primary})
                 pull = pull_request(HEAD, "topic/registered-ready")
+                if merged_head == HEAD and merge_base == "main":
+                    # Historical closure must not hide a later open observation of the same PR.
+                    for pr_state in ("closed", "open"):
+                        response = api.call(f"/v1/items/{item['id']}/executions/{execution_id}/github-observation", {
+                            "observed_at": datetime.now(UTC).isoformat(), "target_base": "main",
+                            "pr": {"number": 7, "state": pr_state, "merged": False, "draft": False,
+                                   "head_ref": pull.head_ref, "head_sha": HEAD, "base_ref": "main", "base_sha": BASE},
+                        })
+                        self.assertTrue(response["recorded"])
                 github = FakeGitHub([pull], parents=(BASE, merged_head))
                 reconciler = Reconciler(config, self.root / "state", api, github_token="token",
                                         github_client=lambda *args, **kwargs: github)
@@ -593,7 +602,7 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
         with patch.object(api, "call", wraps=api.call) as calls:
             self.assertEqual(reconciler.run_pass(), {"observed": 1, "checked": 0, "errors": []})
         self.assertEqual([call.args[0] for call in calls.call_args_list if "pending_ready_pr" in call.args[0]],
-                         ["/v1/operator/executions?kind=closed&limit=100&pending_ready_pr=true"])
+                         ["/v1/operator/executions?kind=closed&limit=100&outcome=ready_for_check_in&pending_ready_pr=true"])
 
         # A changed primary PR has no closed observation, so it is pending again.
         changed, state = settled[0]
@@ -1233,7 +1242,8 @@ class ReconcilerPassTest(unittest.TestCase):
         errors = []
         self.assertEqual(list(self.reconciler(api).executions(errors)), [ready])
         self.assertEqual(errors, [])
-        self.assertTrue(any("pending_ready_pr=true&cursor=next" in path for path in api.calls))
+        self.assertTrue(any("outcome=ready_for_check_in&pending_ready_pr=true&cursor=next" in path
+                            for path in api.calls))
 
     def test_a_second_reconciler_cannot_share_the_state_directory(self):
         state = self.root / "state"
