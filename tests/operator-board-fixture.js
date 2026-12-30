@@ -10,7 +10,7 @@
   const codexUrl = "codex://threads/" + nativeId;
   const sessionLink = url => ({ url, reason: "recorded session; existence unverified" });
   const waiting = {
-    id: "wait", itemId: "item-wait", title: "<img src=x> Choose deployment target",
+    id: "wait", itemId: "item-wait", version: 3, title: "<img src=x> Choose deployment target",
     goal: "<img src=x> Choose deployment target.\nTwo targets match.", repo: "example/service",
     stage: "development", status: "waiting_for_input", lastAdvancedAt: hourAgo, createdAt: hourAgo,
     waitReason: "Two targets match the work request.", primaryPrUrl: "javascript:alert(1)",
@@ -135,6 +135,8 @@
   if (checkActiveLayout) captains[2].handoffNote =
     "A long representative Captain handoff explains the next delivery action without creating a second desktop row";
   let offline = false;
+  let waitingRow = waiting;
+  let waitingDetailFails = false;
   let pending;
   let pendingSignal;
   const calls = [];
@@ -190,7 +192,7 @@
       if (offline) throw new Error("API offline");
       if (kind === "open") {
         if (!openReady) await firstOpen;
-        return snapshot("open:" + cursor, { items: cursor ? [queued] : [waiting, running, ...layoutRows, queued, blocked, external, resumed], nextCursor: cursor ? null : "more-open" });
+        return snapshot("open:" + cursor, { items: cursor ? [queued] : [waitingRow, running, ...layoutRows, queued, blocked, external, resumed], nextCursor: cursor ? null : "more-open" });
       }
       return snapshot("closed:" + cursor, { items: cursor ? [] :
         [success, observed, ready, short, failure, draft, cancelled, superseded, supersededTwo, report, separated,
@@ -209,6 +211,7 @@
       calls.push([id, cursor, limit]);
       if (offline) throw new Error("API offline");
       if (id === "wait") {
+        if (waitingDetailFails) throw new Error("Detail unavailable");
         pendingSignal = signal;
         return new Promise(resolve => { pending = resolve; });
       }
@@ -1224,6 +1227,46 @@
       !waitingDetail.textContent.includes("workstation") &&
       !waitingDetail.querySelector(".machine-marker, .captain-environment"),
     "Expanded waiting work with a known Captain does not repeat machine metadata");
+    const expandedQuestion = () => root.querySelector("#detail-wait");
+    const healthLabel = () => root.querySelector(".health strong").textContent;
+    const replyCommand = () => expandedQuestion()?.querySelector(".cmd")?.textContent;
+    const collapsedRow = item("run").closest(".line").textContent;
+    assert(replyCommand()?.includes("--version 3"), "Matching detail exposes the versioned reply");
+
+    waitingRow = { ...waiting, version: 4, waitReason: "Updated deployment constraints." };
+    waitingDetailFails = true;
+    refresh();
+    await tick();
+    assert(healthLabel() === "Partial" && expandedQuestion().querySelector(".warn")?.textContent.includes("stale") &&
+      expandedQuestion().textContent.includes("Previous question (not current)") &&
+      expandedQuestion().textContent.includes(waitingRow.waitReason) && !replyCommand(),
+    "A failed detail read marks the board partial and keeps the new list version without the old reply");
+    assert(item("run").closest(".line").textContent === collapsedRow &&
+      item("run").getAttribute("aria-expanded") === "false", "Staleness does not change collapsed rows");
+
+    waitingDetailFails = false;
+    refresh();
+    await tick();
+    pending(detailData(waiting, null));
+    await tick();
+    assert(healthLabel() === "Stale" && expandedQuestion().querySelector(".warn")?.textContent.includes("out of sync") &&
+      !replyCommand(), "A successful read at the wrong version does not restore the reply");
+    refresh();
+    await tick();
+    pending({ ...detailData(waitingRow, null), question: { prompt: "Which region?" } });
+    await tick();
+    assert(healthLabel() === "Live" && !expandedQuestion().querySelector(".warn") &&
+      expandedQuestion().textContent.includes("Which region?") && replyCommand()?.includes("--version 4"),
+    "Matching detail restores freshness and only the latest reply");
+
+    waitingDetailFails = true;
+    refresh();
+    await tick();
+    assert(healthLabel() === "Partial" && !replyCommand(), "Even matching cached detail is stale after a failed read");
+    item("wait").click();
+    assert(healthLabel() === "Live" && !expandedQuestion(), "Collapsing excludes failed detail from board freshness");
+    waitingDetailFails = false;
+    waitingRow = waiting;
     item("run").click();
     await tick();
     button("Next history page").click();

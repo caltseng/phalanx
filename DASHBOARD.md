@@ -113,8 +113,11 @@ The top bar retains rows when reads fail and shows Live/Partial/Stale/Disconnect
 age of oldest displayed read. Live requires every enabled initial read to succeed.
 
 Needs you contains questions, failures and owner-notify flags, including those without
-visible items. Question expansion shows prompt/options/default and exact reply command;
-D2 proposes forms. Other flags group by kind, reason/count and oldest first-seen age,
+visible items. Question expansion shows prompt/options/default and the exact reply command.
+If the expanded detail read fails or its version differs from the list, the freshness chip
+and panel flag the stale details, and the reply command stays hidden until a matching read
+succeeds. Collapsed rows continue to use list data. D2 proposes forms.
+Other flags group by kind, reason/count and oldest first-seen age,
 expanding to recovery/item links; rows also carry flag chips.
 
 Captain liveness comes from the server, never browser inference. Live Captains precede

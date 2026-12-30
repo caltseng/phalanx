@@ -98,15 +98,20 @@
     return box;
   }
 
-  function renderDetail(row, flags, now, { detail, expandedAt, captains, recordReport, retryControl }) {
+  function renderDetail(row, flags, now, { detail, versionMismatch, expandedAt, captains, recordReport, retryControl }) {
     const box = h("div", { class: "detail", id: "detail-" + row.id, role: "region", "aria-label": "Details: " + row.title });
     box.style.setProperty("--since", expandedAt - now + "ms");
     const data = detail?.data;
     if (!data) {
-      box.append(h("p", { class: "faint", text: detail?.failed ? "Could not load details. Refresh to retry." : "Loading details…" }));
+      box.append(h("p", { class: detail?.failed ? "warn" : "faint",
+        text: detail?.failed ? "Could not load details. Refresh to retry." : "Loading details…" }));
       return box;
     }
-    const item = { ...row, ...data.item };
+    const stale = detail.failed || versionMismatch;
+    if (stale) box.append(h("p", { class: "warn", text: detail.failed
+      ? "Detail update failed. Previous details may be stale."
+      : "Details are out of sync with the work list. Refresh to retry." }));
+    const item = versionMismatch ? row : { ...row, ...data.item };
     const writer = item.writer;
     const cancellation = item.cancellation;
     const legacyReplacement = outcomeKey(item) === "cancelled" && legacySupersedingItem(cancellation);
@@ -122,7 +127,7 @@
     box.append(h("div", { class: "goal", text: item.goal || item.title }));
     if (item.finalizationStalled) {
       box.append(h("div", { class: "block ask" }, h("h4", { text: "Report finalization needs you" }),
-        h("p", { class: "pre", text: item.waitReason }), retryControl(item)));
+        h("p", { class: "pre", text: item.waitReason }), !stale && retryControl(item)));
     }
     for (const [heading, entries, linkEntries] of [
       ["Acceptance criteria", item.acceptanceCriteria, false],
@@ -174,7 +179,7 @@
     ]));
     for (const [heading, text] of [
       ["Wait reason", !item.finalizationStalled && item.waitReason], ["Resumes on", item.resumeTrigger],
-      ["Next action", data.nextAction], ["Writer note", writer?.progressNote]
+      ["Next action", !stale && data.nextAction], ["Writer note", writer?.progressNote]
     ]) {
       if (text) box.append(h("div", { class: "block" },
         h("h4", { text: heading }), h("p", { class: "pre", text })));
@@ -188,14 +193,15 @@
       box.append(h("div", { class: "block" }, h("h4", { text: "Flags" }), list));
     }
     if (data.question) {
-      const question = h("div", { class: "block ask" }, h("h4", { text: "Question for the owner" }),
+      const question = h("div", { class: "block ask" },
+        h("h4", { text: stale ? "Previous question (not current)" : "Question for the owner" }),
         h("p", { class: "pre", text: data.question.prompt }));
       if (data.question.options?.length) {
         question.append(h("ul", { class: "options" }, data.question.options.map(option =>
           h("li", { class: option === data.question.proposedDefault ? "default" : "", text: option }))));
       }
       if (data.question.proposedDefault) question.append(h("p", { class: "faint pre", text: "Proposed default: " + data.question.proposedDefault }));
-      if (item.itemId && item.version) {
+      if (!stale && item.itemId && item.version) {
         question.append(h("p", {}, h("code", { class: "cmd", text: "python -m phalanx reply " + item.itemId + " " + item.id +
           " \"ANSWER\" --version " + item.version + " --key KEY" })));
       }

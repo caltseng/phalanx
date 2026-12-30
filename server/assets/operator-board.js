@@ -411,8 +411,16 @@
 
     const expandedCancellations = new Set();
 
+    function detailVersionMismatch(item, detail) {
+      return Boolean(detail?.data && detail.data.item.version !== item.version);
+    }
+
     function freshness() {
       const visible = ["open", "closed", "route", "flags", "captains", "overview"].filter(kind => enabled[kind]).map(kind => state[kind]);
+      const item = state.expanded && (state.open.rows.find(row => row.id === state.expanded) ||
+        state.closed.rows.find(row => row.id === state.expanded));
+      const detail = item && state.details.get(item.id);
+      if (detail?.updated || detail?.failed) visible.push(detail);
       const dated = visible.map(target => target.updated).filter(Boolean);
       const failed = visible.filter(target => target.failed).length;
       const oldest = dated.length ? Math.min(...dated) : 0;
@@ -422,6 +430,7 @@
       const note = "updated " + relativeAge(oldest - Date.now(), "compact");
       if (failed === visible.length) return { kind: "down", text: "Disconnected", note: "showing data from " + localTime(oldest), oldest };
       if (failed) return { kind: "stale", text: "Partial", note: "some reads failed · " + note, oldest };
+      if (item && detailVersionMismatch(item, detail)) return { kind: "stale", text: "Stale", note: "expanded detail is out of sync · " + note, oldest };
       if (dated.length !== visible.length) return { kind: "wait", text: "Connecting…", note: "waiting for initial reads", oldest };
       if (Date.now() - oldest >= STALE_MS) return { kind: "stale", text: "Stale", note, oldest };
       return { kind: "live", text: "Live", note, oldest };
@@ -472,7 +481,8 @@
       const index = flagIndex(state.flags.rows);
       const view = { captains: state.captains.rows, recordReport, retryControl };
       const detailBox = (item, flags, detail) =>
-        renderDetail(item, flags, now, { ...view, detail, expandedAt: state.expandedAt });
+        renderDetail(item, flags, now, { ...view, detail, expandedAt: state.expandedAt,
+          versionMismatch: detailVersionMismatch(item, detail) });
       const renderRow = (item, kind) => {
         const flags = flagsFor(index, item);
         const expanded = state.expanded === item.id;
@@ -510,9 +520,6 @@
           : h("p", { class: state.route.failed ? "warn" : "empty",
             text: state.route.failed ? "Could not load this detail. It may not exist. Refresh to retry." : "Loading details..." });
         sections.push(section("detail", data?.item.title || "Work detail", "", "", content));
-        if (data && state.route.failed) content.append(h("p", {
-          class: "warn", text: "Detail update failed. Showing the previous contents."
-        }));
       }
       if (page === "home" && enabled.open) {
         const needRows = needs.map(item => renderRow(item, "open"));
