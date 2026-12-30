@@ -63,22 +63,39 @@
       "data-focus": "writer:" + item.id }, text);
   }
 
-  function prCell(item, recordReport) {
-    const url = safeUrl(item.primaryPrUrl || (item.output?.kind === "pr" ? item.output.url : null));
+  // The stored final report, when present, opens from its own control.
+  function reportLink(item, recordReport, className) {
+    if (item.output?.kind !== "report") return null;
     const cancelled = outcomeKey(item) === "cancelled";
-    if (url && !cancelled) return h("a", { class: "pr", href: url, text: prNumber(url), "data-focus": "pr:" + item.id });
-    if (item.output?.kind === "report") {
-      const text = cancelled ? "why" : "report";
-      if (recordReport) {
-        const button = h("button", { type: "button", class: "link pr", text,
-          "aria-label": cancelled ? "Cancellation report for " + item.title : null,
-          "data-report": item.id, "data-focus": "report:" + item.id });
-        recordReport(button, item.output);
-        return button;
-      }
-      const report = safeUrl(item.output.url);
-      if (report) return h("a", { class: "pr", href: report, text,
-        "aria-label": cancelled ? "Cancellation report for " + item.title : null, "data-focus": "report:" + item.id });
+    const text = cancelled ? "why" : "report";
+    const name = cancelled ? "Cancellation report for " + item.title
+      : outcomeKey(item) === "failed" ? "Failure report for " + item.title : null;
+    if (recordReport) {
+      const button = h("button", { type: "button", class: "link" + (className ? " " + className : ""), text,
+        "aria-label": name, "data-report": item.id, "data-focus": "report:" + item.id });
+      recordReport(button, item.output);
+      return button;
+    }
+    const report = safeUrl(item.output.url);
+    return report ? h("a", { class: className || null, href: report, text, "aria-label": name,
+      "data-focus": "report:" + item.id }) : null;
+  }
+
+  function prLink(item, className) {
+    const url = safeUrl(item.primaryPrUrl || (item.output?.kind === "pr" ? item.output.url : null));
+    return url ? h("a", { class: className || null, href: url, text: prNumber(url),
+      title: item.prState ? "GitHub PR " + item.prState : null, "data-focus": "pr:" + item.id }) : null;
+  }
+
+  // A stored report and the PR are separate links: a partial PR never hides the report.
+  function prCell(item, recordReport) {
+    const report = reportLink(item, recordReport);
+    const pr = prLink(item);
+    if (report && pr) return h("span", { class: "pr outputs" }, report, " ", pr);
+    const only = report || pr;
+    if (only) {
+      only.classList.add("pr");
+      return only;
     }
     return h("span", { class: "pr faint", text: "—" });
   }
@@ -272,6 +289,6 @@
           : focus.length ? "focus: " + focus.join(", ") : "no focus" })));
   }
 
-  window.PhalanxOperatorRows = { flagIndex, flagsFor, prCell, chips, captainReference,
+  window.PhalanxOperatorRows = { flagIndex, flagsFor, reportLink, prCell, chips, captainReference,
     itemCaptain, itemRow, closedRows, pager, section, list, flagGroups, captainRow };
 })();

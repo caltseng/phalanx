@@ -4,7 +4,7 @@
   const { h, safeUrl, duration } = window.PhalanxOperatorHelpers;
   const { label, short, epoch, stamp, ago, sessionTarget, sessionNode, prNumber, outcomeKey, legacySupersedingItem } =
     window.PhalanxOperatorFormat;
-  const { prCell, chips, captainReference, itemCaptain, pager } = window.PhalanxOperatorRows;
+  const { reportLink, chips, captainReference, itemCaptain, pager } = window.PhalanxOperatorRows;
 
   const STAGES = ["development", "self_review", "publication", "delivery",
     "report_drafting", "report_review", "report_storage"];
@@ -160,9 +160,11 @@
         writer.sessionId ? h("code", { text: " " + short(writer.sessionId), title: writer.sessionId }) : "",
         h("span", {}, " · ", sessionNode(writer, { "aria-label": "Open writer session" },
           sessionTarget(writer).url ? "session" : sessionTarget(writer).reason)))],
-      ["PR", pr && h("a", { href: pr, text: prNumber(pr) + " ↗" })],
+      ["PR", pr && h("span", {}, h("a", { href: pr, text: prNumber(pr) + " ↗" }),
+        item.prState === "merged" && !item.delivery &&
+          h("span", { class: "faint", text: " · merged on GitHub; not a verified delivery" }))],
       ["Delivery", delivery(item, now)],
-      ["Output", item.output?.kind === "report" ? prCell(item, recordReport) : null],
+      ["Output", reportLink(item, recordReport)],
       ["IDs", h("code", { title: "item " + (item.itemId || "?") + " · execution " + item.id,
         text: short(item.itemId) + " / " + short(item.id) })]
     ]));
