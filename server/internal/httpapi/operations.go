@@ -313,7 +313,7 @@ var serveSetTitle = withBody(contract.ValidateDisplayTitle,
 
 var serveRetryFinalization = withBody(contract.ValidateVersioned,
 	func(h *Handler, q *requestState, request contract.Versioned) (any, error) {
-		return h.App.RetryFinalization(q.ctx, q.route.itemID, q.route.executionID, request, q.key)
+		return h.App.RetryFinalization(q.ctx, q.route.itemID, q.route.executionID, request, q.actor, q.key)
 	})
 
 func stopRequest(event application.Event) routeHandler {

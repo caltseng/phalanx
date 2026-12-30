@@ -34,12 +34,12 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
                         if key not in {"writer", "item_id"}}
         return status, response
 
-    def create(self, target="report", *, label=None):
+    def create(self, target="report", *, label=None, key="first"):
         self.assertEqual(self.submit("/v1/repositories", {"id": "example", "remote": REMOTE})[0], 200)
         body = {"repository_id": "example", "goal": "Review the project", "target": target}
         if label is not None:
             body["label"] = label
-        status, item = self.submit("/v1/items", body, key="first")
+        status, item = self.submit("/v1/items", body, key=key)
         self.assertEqual(status, 201, item)
         base = f"/v1/items/{item['id']}"
         execution = f"{base}/executions/{item['execution']['id']}"
@@ -737,6 +737,7 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM report_finalizations").fetchone()[0], 0)
 
     def test_failed_attempt_ends_and_stalled_storage_can_be_retried(self):
+        older, _, _, _ = self.create("checked_in", label="older", key="older")
         item, _, _, route = self.create("checked_in")
         claim = self.claim(item, item["execution"])
         result = dict(claim, outcome="failed", wait={"reason": "Build unavailable", "trigger": "owner reply"})
@@ -757,10 +758,13 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
             self.assertEqual(overview["sections"]["waiting_on_checks"], int(not stalled))
             status, page = self.get("/v1/operator/executions?kind=open&limit=1", OWNER)
             self.assertEqual(status, 200, page)
-            self.assertEqual(page["items"][0]["id"], pending["id"])
+            self.assertEqual(page["items"][0]["id"], pending["id"] if stalled else older["execution"]["id"])
+            status, second = self.get(f"/v1/operator/executions?kind=open&limit=1&cursor={page['next_cursor']}", OWNER)
+            self.assertEqual(status, 200, second)
+            self.assertEqual(second["items"][0]["id"], older["execution"]["id"] if stalled else pending["id"])
             status, detail = self.get(f"/v1/operator/items/{item['id']}", OWNER)
             self.assertEqual(status, 200, detail)
-            for projection in (page["items"][0], detail["item"]):
+            for projection in ((page if stalled else second)["items"][0], detail["item"]):
                 self.assertEqual(projection["status"], "waiting_for_external")
                 self.assertEqual(projection.get("finalization_stalled", False), stalled)
 
@@ -802,6 +806,9 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
         with connect(self.path, mode="ro") as db:
             self.assertEqual(db.execute("SELECT count(*) FROM reports").fetchone()[0], 1)
             self.assertEqual(db.execute("SELECT count(*) FROM report_finalizations").fetchone()[0], 0)
+            details = db.execute("SELECT details_json FROM transition_history WHERE execution_id=? AND version=?",
+                                 (pending["id"], stalled["version"] + 1)).fetchone()[0]
+            self.assertEqual(json.loads(details), {"actor": "owner", "owner_retry": True})
         report = self.get(route + "/report", OWNER)[1]
         for expected in ("# Failure report", "development (1)", "Build remains unavailable", "Next action"):
             self.assertIn(expected, report)

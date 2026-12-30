@@ -74,7 +74,8 @@
   let retryPayload;
   const finalizationRow = () => ({
     ...row, title: "Quarterly inventory report", stage: "report_storage", version: 7,
-    status: "waiting_for_external", closed_at: null, output: null, outcome: null, delivery: null, writer: null,
+    status: "waiting_for_external", closed_at: null, output: null, outcome: null, delivery: null,
+    writer: { ...row.writer, state: "busy" },
     finalization_stalled: finalizationStalled,
     wait_reason: finalizationStalled ? "Final report storage stalled after 5 failures." : "Store the final Markdown report",
     resume_trigger: finalizationStalled ? "owner retry finalization" : "scheduled finalization retry"

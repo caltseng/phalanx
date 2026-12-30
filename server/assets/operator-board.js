@@ -491,8 +491,10 @@
       const shown = new Set();
       for (const item of state.open.rows) {
         const flags = flagsFor(index, item);
+        const finalizationWait = item.status === "waiting_for_external" &&
+          (item.resumeTrigger === "retry finalization" || item.resumeTrigger === "scheduled finalization retry");
         if (item.finalizationStalled || item.status === "waiting_for_input" || item.status === "failed" || flags.some(flag => flag.notifyOwner)) needs.push(item);
-        else if (item.status === "running" || (item.writer && item.writer.state !== "ended")) active.push(item);
+        else if (!finalizationWait && (item.status === "running" || (item.writer && item.writer.state !== "ended"))) active.push(item);
         else queued.push(item);
       }
       for (const item of needs) for (const flag of flagsFor(index, item)) shown.add(flag);
