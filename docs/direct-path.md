@@ -79,6 +79,8 @@ completion time visible while a newer pass runs or retries.
 
 To avoid duplicates, add issue URLs to historical goal/context links before the first
 sighting. Other-author issues appear in Scribe **Needs you** for approval or decline.
+Scout imports default to `checked_in`; put `Phalanx target: ready_for_check_in`
+on the issue body's first line for ready-only delivery.
 
 ### Scope: registry default and explicit overrides
 
