@@ -13,10 +13,11 @@
   const { h, safeUrl, readSignal, relativeAge } = window.PhalanxOperatorHelpers;
   const { brand, label, epoch, localTime, stamp, sessionTarget, toolbarIcon, runtimeIcon, machineMarker } =
     window.PhalanxOperatorFormat;
-  const { flagIndex, flagsFor, itemRow, closedRows, pager, section, list, flagGroups, captainRow } =
+  const { flagIndex, flagsFor, itemRow, closedRows, pager, section, list, flagGroup, flagGroups, captainRow } =
     window.PhalanxOperatorRows;
   const { renderDetail } = window.PhalanxOperatorDetail;
   const pageCount = count => count + " on this page";
+  const noPickupCaptain = "No live active Captain with pickup authority";
 
   function queryForm(action, props = {}, ...children) {
     return h("form", { action, method: "get", "data-query": "", ...props }, ...children);
@@ -487,10 +488,17 @@
       const needs = [];
       const active = [];
       const queued = [];
-      const shown = new Set();
+      const captainless = state.flags.rows.filter(flag => flag.notifyOwner && flag.kind === "pickup_blocked" &&
+        (flag.reason === noPickupCaptain || flag.reason?.startsWith(noPickupCaptain + "; ")));
+      const grouped = new Set(captainless);
+      if (captainless.length) {
+        for (const flag of state.flags.rows) if (flag.kind === "no_live_captain" && flag.notifyOwner) grouped.add(flag);
+      }
+      const shown = new Set(grouped);
       for (const item of state.open.rows) {
         const flags = flagsFor(index, item);
-        if (item.status === "waiting_for_input" || item.status === "failed" || flags.some(flag => flag.notifyOwner)) needs.push(item);
+        if (item.status === "waiting_for_input" || item.status === "failed" ||
+          flags.some(flag => flag.notifyOwner && !grouped.has(flag))) needs.push(item);
         else if (item.status === "running" || (item.writer && item.writer.state !== "ended")) active.push(item);
         else queued.push(item);
       }
@@ -531,12 +539,16 @@
           row.append(message);
           needContent.append(row);
         }
+        if (captainless.length) needContent.append(h("div", { class: "rows flags" },
+          flagGroup("captainless-pickup", [...grouped], titles, now, state.flagGroups, view.captains, {
+            title: "Pickup blocked", count: captainless.length + " waiting", reason: noPickupCaptain
+          })));
         if (looseNotify.length) needContent.append(h("div", { class: "rows flags" },
           flagGroups(looseNotify, titles, now, state.flagGroups, view.captains)));
-        needContent.append(needRows.length || !looseNotify.length
+        const needCount = needs.length + looseNotify.length + scoutNeeds.length + Number(captainless.length > 0);
+        needContent.append(needRows.length || (!looseNotify.length && !captainless.length)
           ? list(needRows, state.open.updated ? "No work needing you on this page." : "Loading…", "items") : "");
-        sections.push(section("needs", "Needs you", pageCount(needs.length + looseNotify.length + scoutNeeds.length),
-          needs.length + looseNotify.length + scoutNeeds.length ? "attn" : "", needContent));
+        sections.push(section("needs", "Needs you", pageCount(needCount), needCount ? "attn" : "", needContent));
       }
       const scout = state.overview.scout;
       if (page === "home" && scout) {

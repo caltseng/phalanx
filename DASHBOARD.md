@@ -114,7 +114,12 @@ age of oldest displayed read. Live requires every enabled initial read to succee
 
 Needs you contains questions, failures and owner-notify flags, including those without
 visible items. Question expansion shows prompt/options/default and exact reply command;
-D2 proposes forms. Other flags group by kind, reason/count and oldest first-seen age,
+D2 proposes forms. Pickup flags caused by no live active Captain with pickup authority
+appear as one expandable entry with the waiting count from the flag feed and links to
+affected work, even beyond the current item page. Any no-live-Captain alert and its
+recovery guidance appear in the same disclosure. Items with other owner-notify reasons
+still have their own entries, and affected queued work remains in Queued and waiting.
+Other flags group by kind, reason/count and oldest first-seen age,
 expanding to recovery/item links; rows also carry flag chips.
 
 Captain liveness comes from the server, never browser inference. Live Captains precede

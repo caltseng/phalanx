@@ -966,6 +966,47 @@
     assert(section("needs").textContent.includes("no live captain"), "Owner-notify flag without an item needs the owner");
     assert(section("active").contains(item("run")) && section("queued").contains(item("queue")), "Active and queued split");
     assert(item("queue").closest("li").textContent.includes("draft only"), "Open draft-only policy is visible");
+    const noCaptainReason = "No live active Captain with pickup authority";
+    const pickupFlag = (executionId, itemId, reason = noCaptainReason) => ({
+      kind: "pickup_blocked", executionId, itemId, reason,
+      recovery: "Start or heartbeat an authorized Captain", firstSeen: hourAgo, notifyOwner: true
+    });
+    const noLive = flags.find(flag => flag.kind === "no_live_captain");
+    flags.splice(flags.indexOf(noLive), 1);
+    const pickupFlags = [
+      pickupFlag(queued.id, queued.itemId),
+      pickupFlag(resumed.id, resumed.itemId, noCaptainReason + "; previous Captain is stale"),
+      pickupFlag("off-page", "item-off-page"),
+      pickupFlag(waiting.id, waiting.itemId)
+    ];
+    const differentBlocker = pickupFlag(blocked.id, blocked.itemId, "Repository checkout mapping is missing");
+    flags.push(noLive, ...pickupFlags, differentBlocker);
+    const previousCaptains = captains.slice();
+    captains.splice(0, captains.length, ...previousCaptains.map(captain => ({ ...captain, live: false })));
+    refresh();
+    await tick();
+    const pickupGroup = () => section("needs").querySelector('[data-kind="captainless-pickup"]');
+    const pickupDisclosure = pickupGroup();
+    assert(pickupDisclosure && !pickupDisclosure.open && pickupDisclosure.querySelector("summary").textContent.includes("4 waiting"),
+      "One collapsed entry counts every affected execution, including off-page work");
+    assert(section("needs").querySelector("h2 .count").textContent === "3 on this page" &&
+      !section("needs").querySelector('[data-kind="no_live_captain"]') &&
+      section("needs").contains(item("wait")) && section("needs").contains(item("blocked")) &&
+      section("queued").contains(item("queue")) && section("queued").contains(item("resumed")),
+      "Captain-less pickup collapses without hiding owner questions or other blockers");
+    pickupDisclosure.querySelector("summary").click();
+    await tick();
+    assert(pickupGroup().open && pickupGroup().querySelector('a[href="/operator/executions/off-page"]') &&
+      pickupGroup().textContent.includes(noLive.recovery), "Disclosure links affected work and retains heartbeat recovery");
+    flags.splice(flags.indexOf(noLive), pickupFlags.length + 1);
+    captains.splice(0, captains.length, ...previousCaptains);
+    refresh();
+    await tick();
+    assert(!pickupGroup() && section("needs").contains(item("blocked")) && section("needs").contains(item("wait")),
+      "When a live authorized Captain returns, only the Captain-less pickup entry disappears");
+    flags.splice(flags.indexOf(differentBlocker), 1, noLive);
+    refresh();
+    await tick();
     const backlogGroup = section("flags").querySelector('[data-kind="queue_backlogged"]');
     assert(backlogGroup.classList.contains("t-info") && backlogGroup.textContent.includes("Queue backlogged") &&
       backlogGroup.textContent.includes("5 of 5"), "Full-capacity backlog is visible and informational");
