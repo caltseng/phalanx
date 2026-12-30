@@ -923,6 +923,48 @@ class WriterCapacityTest(WriterBase, unittest.TestCase):
                     self.assertIsNone(db.execute("SELECT handoff_head FROM executions WHERE id=?",
                                                  (delivery["id"],)).fetchone()[0])
 
+    def test_ready_dependency_waits_for_current_handoff_and_pins_its_revision(self):
+        publication, token = self.publish("checked_in")
+        delivery = self.submit(token, publication, pr_url=PR_URL)
+        upstream = delivery["item_id"]
+        dependencies = [{"upstream_id": upstream, "milestone": "ready_for_check_in"}]
+        downstream, execution = self.pr_item("report", dependencies=dependencies)
+
+        def downstream_execution():
+            return self.ok(f"/v1/items/{downstream}", OWNER)["execution"]
+
+        initial = self.observe(delivery)
+        self.assertEqual(initial["state"]["ready_revision"]["head"], HEAD)
+        self.assertEqual(downstream_execution()["unmet_dependencies"], [])
+        rebuilding = self.capacity(token, "building")
+        self.assertIsNone(rebuilding["state"]["ready_revision"])
+        self.assertEqual(len(downstream_execution()["unmet_dependencies"]), 1)
+        self.assertIsNone(self.observe(delivery)["state"]["ready_revision"])
+        self.capacity(token, "delivering", head=OTHER)
+        self.assertIsNone(self.observe(delivery)["state"]["ready_revision"])
+        self.assertEqual(len(downstream_execution()["unmet_dependencies"]), 1)
+
+        # Simulate evidence and cached admission left behind by a pre-fix server.
+        with write_transaction(self.path) as db:
+            db.execute("UPDATE executions SET state_json=? WHERE id=?",
+                       (encode(initial["state"]), delivery["id"]))
+            db.execute("UPDATE executions SET dependency_wait_json=NULL WHERE id=?", (execution,))
+        blocked, downstream_token, _ = self.register(downstream, execution)
+        self.assertIsNone(blocked["writer"]["attempt_id"])
+
+        current = self.observe(delivery, head_sha=OTHER)
+        revision = current["state"]["ready_revision"]
+        self.assertEqual(revision["head"], OTHER)
+        self.assertEqual(downstream_execution()["unmet_dependencies"], [])
+        claimed = self.ok("/v1/writer/attempt", downstream_token, method="POST")
+        history = self.ok(f"/v1/items/{downstream}/executions/{execution}/timeline", OWNER)
+        claim = next(event for event in history if event["event"] == "claim")
+        self.assertEqual(claim["attempt_id"], claimed["writer"]["attempt_id"])
+        self.assertEqual(claim["details"]["dependencies"], [{
+            **dependencies[0], "execution_id": delivery["id"], "reference": PR_URL,
+            "revision": OTHER, "reviewed_revision": revision,
+        }])
+
     def test_merge_before_deferred_publication_result_reconciles_without_a_new_writer(self):
         publication, token = self.publish("checked_in")
         writer_id = publication["writer"]["id"]

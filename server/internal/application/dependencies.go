@@ -80,8 +80,14 @@ func resolveDependencies(tx storage.Tx, itemID string) ([]resolved, []unmet, err
 		} else if state.Status == Completed && pr != nil && pr.Draft {
 			reason = "Prerequisite completed as a draft, not ready for check-in. Rerun or replace it."
 		} else if state.Stage == Delivery && state.ReadyRevision != nil && present(state.PrimaryPR) && state.Candidate != nil && state.ReadyRevision.Head == *state.Candidate {
-			resolved = append(resolved, resolvedDependency(link.Link, *link.ExecutionID, *state.PrimaryPR, state.ReadyRevision.Head, state.ReadyRevision))
-			continue
+			superseded, err := readinessSuperseded(tx, *link.ExecutionID, state.ReadyRevision.Head)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !superseded {
+				resolved = append(resolved, resolvedDependency(link.Link, *link.ExecutionID, *state.PrimaryPR, state.ReadyRevision.Head, state.ReadyRevision))
+				continue
+			}
 		}
 		result = append(result, unmet{link.UpstreamID, link.Milestone, link.ExecutionID, reason})
 	}

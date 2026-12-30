@@ -60,6 +60,9 @@ completed item requires a rerun.
 An open primary PR on the correct base, ready for review, at a head whose required checks
 are green, with no unresolved feedback and confirmed mergeability reaches `ready_for_check_in`.
 That completes ready-only work, or records the milestone while checked-in work awaits merging.
+Requesting writer Building capacity for delivery rework revokes existing readiness. While
+rework is pending, or until the observed PR head matches the reviewed publication handoff,
+an unmerged observation cannot establish readiness or release a ready-dependent at claim time.
 Required ready checks come from trusted policy. Missing policy/checks wait visibly; they
 cannot invalidate an actual verified merge.
 

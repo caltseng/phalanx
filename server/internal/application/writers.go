@@ -532,6 +532,9 @@ func (a *App) WriterCapacity(ctx context.Context, writerID string, request contr
 			if err != nil {
 				return err
 			}
+			if err := a.revokeReadiness(tx, writer.ItemID, execution, state); err != nil {
+				return err
+			}
 		}
 		writer, err = writerRecord(tx, writerID)
 		if err != nil {
