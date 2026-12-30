@@ -220,5 +220,5 @@ type Tx interface {
 // matching expressions and parameter binding, including literal text/PR search.
 type OperatorFilter struct {
 	Repository, Label, Status, Stage, Outcome, ClosedAfter, Query *string
-	PendingTerminalPR                                             bool
+	PendingTerminalPR, PendingReadyPR                             bool
 }
