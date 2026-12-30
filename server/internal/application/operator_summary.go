@@ -35,6 +35,7 @@ type OperatorSummary struct {
 	BlockedBy                []string             `json:"blocked_by"`
 	Dependencies             []operatorDependency `json:"dependencies"`
 	ResumeTrigger            *string              `json:"resume_trigger"`
+	FinalizationStalled      bool                 `json:"finalization_stalled,omitempty"`
 	NextAction               *string              `json:"next_action"`
 	RetryAtMS                *int64               `json:"retry_at_ms"`
 	ReadySince               *string              `json:"ready_since"`

@@ -98,7 +98,7 @@
     return box;
   }
 
-  function renderDetail(row, flags, now, { detail, expandedAt, captains, recordReport }) {
+  function renderDetail(row, flags, now, { detail, expandedAt, captains, recordReport, retryControl }) {
     const box = h("div", { class: "detail", id: "detail-" + row.id, role: "region", "aria-label": "Details: " + row.title });
     box.style.setProperty("--since", expandedAt - now + "ms");
     const data = detail?.data;
@@ -120,6 +120,10 @@
     }
     box.append(links);
     box.append(h("div", { class: "goal", text: item.goal || item.title }));
+    if (item.finalizationStalled) {
+      box.append(h("div", { class: "block ask" }, h("h4", { text: "Report finalization needs you" }),
+        h("p", { class: "pre", text: item.waitReason }), retryControl(item)));
+    }
     for (const [heading, entries, linkEntries] of [
       ["Acceptance criteria", item.acceptanceCriteria, false],
       ["Supporting context", item.contextLinks, true]
@@ -167,7 +171,7 @@
         text: short(item.itemId) + " / " + short(item.id) })]
     ]));
     for (const [heading, text] of [
-      ["Wait reason", item.waitReason], ["Resumes on", item.resumeTrigger],
+      ["Wait reason", !item.finalizationStalled && item.waitReason], ["Resumes on", item.resumeTrigger],
       ["Next action", data.nextAction], ["Writer note", writer?.progressNote]
     ]) {
       if (text) box.append(h("div", { class: "block" },

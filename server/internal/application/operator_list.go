@@ -93,7 +93,7 @@ func operatorFilters(request contract.OperatorQuery) (map[string]string, storage
 
 func openOperatorKey(row storage.OperatorRow) *storage.OperatorCursor {
 	rank := int64(1)
-	if row.Status == "waiting_for_input" {
+	if row.Status == "waiting_for_input" || row.FinalizationStalled {
 		rank = 0
 	}
 	return &storage.OperatorCursor{Rank: &rank, Stamp: row.CreatedAt, ID: row.ID}
@@ -365,6 +365,9 @@ func (a *App) OperatorOverview(ctx context.Context, condition ConditionalRead) (
 				name = "needs_you"
 			case "waiting_for_external":
 				name = "waiting_on_checks"
+				if row.FinalizationStalled {
+					name = "needs_you"
+				}
 			default:
 				return errors.New("Unsupported open execution status")
 			}

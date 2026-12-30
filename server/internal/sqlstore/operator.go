@@ -14,6 +14,9 @@ func (tx *Tx) terminalStatuses() string {
 	return "(" + tx.text("completed") + "," + tx.text("failed") + "," + tx.text("cancelled") + ")"
 }
 
+const operatorFinalizationStalled = `EXISTS (SELECT 1 FROM report_finalizations AS finalization
+	WHERE finalization.execution_id=execution.id AND finalization.due_at IS NULL)`
+
 func (tx *Tx) operatorSummary() string {
 	return `SELECT execution.id,execution.item_id,execution.version,execution.created_at,execution.updated_at,
 	execution.stage,execution.status,execution.state_json,execution.retry_at,execution.handoff_head,execution.ready_since,
@@ -38,7 +41,7 @@ func (tx *Tx) operatorSummary() string {
 	CASE WHEN execution.status=` + tx.text("cancelled") + ` THEN
 		(SELECT stop.details_json FROM transition_history stop WHERE stop.execution_id=execution.id
 		 AND stop.event=` + tx.text("cancel") + ` ORDER BY stop.version DESC LIMIT 1)
-	END
+	END, ` + operatorFinalizationStalled + `
 	FROM executions AS execution JOIN work_items AS item ON item.id=execution.item_id
 	LEFT JOIN item_titles title ON title.item_id=item.id AND title.revision=(SELECT max(revision) FROM item_titles WHERE item_id=item.id)
 	JOIN operator_progress progress ON progress.execution_id=execution.id
@@ -59,7 +62,7 @@ func scanOperatorRow(row scanner) (storage.OperatorRow, error) {
 		&r.PRCI, &r.PRCIHeadSHA, &duplicates, &r.BlockedCount, &r.WriterID, &r.WriterState, &r.WriterRuntime,
 		&r.WriterCaptainID, &r.WriterSessionID, &r.WriterSessionURL, &r.WriterProgressAt, &r.WriterProgressNote, &r.WriterEndedAt,
 		&r.WriterNonce, &r.WriterCreatedAt, &r.WriterConfirmedAt, &r.WriterAbandonedAt, &r.WriterBuilding, &r.BuildingRequestedAt,
-		&r.DeploymentJSON, &r.StageOwner, &r.CancellationJSON)
+		&r.DeploymentJSON, &r.StageOwner, &r.CancellationJSON, &r.FinalizationStalled)
 	if err != nil {
 		return r, err
 	}
@@ -117,7 +120,7 @@ func (tx *Tx) operatorRows(query string, values []any) ([]storage.OperatorRow, e
 
 func (tx *Tx) openBucket(selectSQL string, rank int64, after, through *storage.OperatorCursor, where string, parameters []any, limit int) (string, []any) {
 	query := selectSQL + " WHERE execution.status NOT IN " + tx.terminalStatuses() +
-		` AND(CASE execution.status WHEN ` + tx.text("waiting_for_input") + ` THEN 0 ELSE 1 END)=?`
+		` AND(CASE WHEN execution.status=` + tx.text("waiting_for_input") + ` OR ` + operatorFinalizationStalled + ` THEN 0 ELSE 1 END)=?`
 	values := []any{rank}
 	if after != nil && cursorRank(after, -1) == rank {
 		query += " AND(execution.created_at,execution.id)>(?,?)"
@@ -309,9 +312,8 @@ func (tx *Tx) OperatorChangeToken() (string, error) {
 }
 
 func (tx *Tx) OperatorOpenCounts() ([]storage.OperatorOpenCount, error) {
-	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT status,dependency_wait_json IS NOT NULL,count(*) FROM executions
-		WHERE status NOT IN `+tx.terminalStatuses()+` GROUP BY status,dependency_wait_json IS NOT NULL
-		ORDER BY status,dependency_wait_json IS NOT NULL`)
+	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT status,dependency_wait_json IS NOT NULL,`+operatorFinalizationStalled+`,count(*)
+		FROM executions AS execution WHERE status NOT IN `+tx.terminalStatuses()+` GROUP BY 1,2,3`)
 	if err != nil {
 		return nil, err
 	}
@@ -319,7 +321,7 @@ func (tx *Tx) OperatorOpenCounts() ([]storage.OperatorOpenCount, error) {
 	result := []storage.OperatorOpenCount{}
 	for rows.Next() {
 		var row storage.OperatorOpenCount
-		if err := rows.Scan(&row.Status, &row.Blocked, &row.Count); err != nil {
+		if err := rows.Scan(&row.Status, &row.Blocked, &row.FinalizationStalled, &row.Count); err != nil {
 			return nil, err
 		}
 		result = append(result, row)

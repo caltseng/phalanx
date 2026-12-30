@@ -749,6 +749,22 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
         status, pending = self.submit(route + "/close-failure", body)
         self.assertEqual(status, 200, pending)
         self.assertEqual(pending["state"]["pending_output"], "failed")
+
+        def assert_board(stalled):
+            status, overview = self.get("/v1/operator/overview", OWNER)
+            self.assertEqual(status, 200, overview)
+            self.assertEqual(overview["sections"]["needs_you"], int(stalled))
+            self.assertEqual(overview["sections"]["waiting_on_checks"], int(not stalled))
+            status, page = self.get("/v1/operator/executions?kind=open&limit=1", OWNER)
+            self.assertEqual(status, 200, page)
+            self.assertEqual(page["items"][0]["id"], pending["id"])
+            status, detail = self.get(f"/v1/operator/items/{item['id']}", OWNER)
+            self.assertEqual(status, 200, detail)
+            for projection in (page["items"][0], detail["item"]):
+                self.assertEqual(projection["status"], "waiting_for_external")
+                self.assertEqual(projection.get("finalization_stalled", False), stalled)
+
+        assert_board(False)
         for failures in range(2, 6):
             with write_transaction(self.path) as db:
                 db.execute("UPDATE report_finalizations SET due_at=0 WHERE execution_id=?", (pending["id"],))
@@ -766,6 +782,7 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual(stalled["state"]["wait"]["trigger"], "owner retry finalization")
         self.assertIsNone(stalled["state"]["final_output"])
         self.assertEqual(self.get(f"/v1/items/{item['id']}", OWNER)[1]["execution"], stalled)
+        assert_board(True)
 
         with write_transaction(self.path) as db:
             self.assertEqual(db.execute("SELECT markdown FROM reports").fetchone()[0], "# Conflicting report")
@@ -773,9 +790,18 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
             db.execute("DELETE FROM reports WHERE execution_id=?", (pending["id"],))
         retry = {"expected_version": stalled["version"]}
         self.assertEqual(self.submit(route + "/retry-finalization", retry, token=RUNNER)[0], 403)
-        status, closed = self.submit(route + "/retry-finalization", retry)
+        operator_retry = route.replace("/v1/", "/operator/api/", 1) + "/retry-finalization"
+        origin = {"Origin": self.url}
+        self.assertEqual(self.request(operator_retry, RUNNER, retry, origin)[0], 403)
+        self.assertEqual(self.request(operator_retry, OWNER, retry, {"Origin": "https://example.com"})[0], 403)
+        self.assertEqual(self.request(operator_retry, OWNER, {"expected_version": stalled["version"] - 1}, origin)[0], 409)
+        status, closed = self.request(operator_retry, OWNER, retry, origin)
         self.assertEqual(status, 200, closed)
         self.assertEqual(closed["state"]["status"], "failed")
+        self.assertEqual(self.request(operator_retry, OWNER, retry, origin)[0], 409)
+        with connect(self.path, mode="ro") as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM reports").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT count(*) FROM report_finalizations").fetchone()[0], 0)
         report = self.get(route + "/report", OWNER)[1]
         for expected in ("# Failure report", "development (1)", "Build remains unavailable", "Next action"):
             self.assertIn(expected, report)
