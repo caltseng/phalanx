@@ -41,12 +41,16 @@ flowchart TD
 | `publication` | Writer pushes the prepared branch and opens or reuses one PR with the explicit target base. Honor publication mode and current target. Report its URL; it must belong to the registered repo and not be a PR merged by an earlier execution. | `delivery`, waiting for trusted reconciler observations. No `changes_required` here: fix the same PR during delivery. |
 | `delivery` | Trusted timestamped GitHub observation of the recorded primary PR and exact head. GitHub wins over cached facts. | Verified requested target completes. Failed/pending checks, feedback, conflict, changed head or wrong base remain visible waits/flags for the writer. Closed without merge asks for input; a reply queues delivery. |
 | `report_drafting` | Submit recoverable Markdown; server stores a content-addressed draft. | `report_review`. |
-| `report_review` | Check exact draft against the request, evidence and links; submit its revision. | `report_storage` on success; `report_drafting` with findings otherwise. |
+| `report_review` | Check exact draft against the request, evidence and links; submit its revision. | `report_storage` on success; `report_drafting` with findings otherwise. After two revision rounds that return the same draft and findings, pause drafting for an owner reply. |
 | `report_storage` | Submit the reviewed revision; store it idempotently. | Complete atomically with the report. Retry storage without redrafting. |
 
 Report stages retain Building. An explicitly authorized isolated
 [evidence probe](phalanx/prompts/report-probe.md) is not a
 publication transition and does not change the report output or delivery ceiling.
+
+The report-review guard compares consecutive returns by content-addressed draft revision
+and exact findings. A changed revision or findings starts a new streak. An owner reply
+also resets the streak and resumes drafting with the latest findings.
 
 ### Publication and delivery targets
 

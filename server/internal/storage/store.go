@@ -154,6 +154,7 @@ type Tx interface {
 	DraftExists(executionID, revision string) (bool, error)
 	PreviousMergedPR(itemID, executionID, url string) (bool, error)
 	ReworkCounts(executionID, findings string) (int64, int64, error)
+	RepeatedReportRework(executionID, revision string, findings *string, rounds int) (bool, error)
 	ScoutConfiguration() (ScoutConfiguration, error)
 	LatestScoutPass() (*ScoutPass, error)
 	LastCompletedScoutAt() (*string, error)

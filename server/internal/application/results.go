@@ -73,32 +73,45 @@ func checkAttempt(tx storage.Tx, writerID, executionID string, state State, atte
 }
 
 func stalledRework(tx storage.Tx, executionID string, next State) (map[string]any, error) {
-	total, repeated, err := tx.ReworkCounts(executionID, *next.Findings)
-	if err != nil {
-		return nil, err
-	}
-	reason := ""
-	if repeated >= 2 {
-		reason = "The same findings returned after 2 revision rounds"
-	} else if total >= 10 {
-		reason = "The PR needed 10 revision rounds without becoming ready"
-	}
-	if reason == "" {
-		return nil, nil
-	}
+	const repeatLimit = 2
 	text := func(value *string) string {
 		if value == nil {
 			return "None"
 		}
 		return *value
 	}
-	handoff := []rune(fmt.Sprintf("%s, candidate %s\n\nLatest findings:\n%s",
-		text(next.PrimaryPR), text(next.Candidate), *next.Findings))
+	var prompt string
+	var evidence string
+	if next.Stage == ReportDrafting {
+		repeated, err := tx.RepeatedReportRework(executionID, *next.ReportDraft, next.ReportReviewFindings, repeatLimit)
+		if err != nil || !repeated {
+			return nil, err
+		}
+		prompt = fmt.Sprintf("The same report draft and findings returned after %d revision rounds. Give direction, then reply to retry drafting.", repeatLimit)
+		evidence = fmt.Sprintf("Report revision %s\n\nLatest findings:\n%s", *next.ReportDraft, text(next.ReportReviewFindings))
+	} else {
+		total, repeated, err := tx.ReworkCounts(executionID, *next.Findings)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case repeated >= repeatLimit:
+			prompt = fmt.Sprintf("The same findings returned after %d revision rounds", repeatLimit)
+		case total >= 10:
+			prompt = "The PR needed 10 revision rounds without becoming ready"
+		default:
+			return nil, nil
+		}
+		prompt += ". Resolve the PR or give direction, then reply to retry."
+		evidence = fmt.Sprintf("%s, candidate %s\n\nLatest findings:\n%s",
+			text(next.PrimaryPR), text(next.Candidate), *next.Findings)
+	}
+	handoff := []rune(evidence)
 	if len(handoff) > 16000 {
 		handoff = handoff[:16000]
 	}
 	return map[string]any{
-		"prompt":  reason + ". Resolve the PR or give direction, then reply to retry.",
+		"prompt":  prompt,
 		"handoff": string(handoff),
 	}, nil
 }

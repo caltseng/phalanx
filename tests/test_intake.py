@@ -513,6 +513,49 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual(self.get(base, OWNER)[1]["execution"], complete)
         self.assertEqual(self.get(complete["state"]["final_output"]["reference"], OWNER), (200, "# Final\n"))
 
+    def test_report_review_escalates_only_consecutive_identical_returns_since_reply(self):
+        item, _, _, route = self.create()
+        current = item["execution"]
+
+        def review(markdown, findings="Add supporting evidence"):
+            nonlocal current
+            draft = dict(self.claim(item, current), report_markdown=markdown)
+            status, reviewing = self.submit(route + "/result", draft, token=LEASE)
+            self.assertEqual(status, 200, reviewing)
+            result = dict(self.claim(item, reviewing), outcome="changes_required",
+                          report_revision=reviewing["state"]["report_draft"],
+                          report_review_notes=findings)
+            status, current = self.submit(route + "/result", result, token=LEASE)
+            self.assertEqual(status, 200, current)
+            self.assertEqual(current["state"]["stage"], "report_drafting")
+            self.assertEqual(current["state"]["report_review_findings"], findings)
+            return current["state"]["status"]
+
+        for draft, findings in [
+            ("# Draft A\n", "Add supporting evidence"),
+            ("# Draft A\n", "Add supporting evidence"),
+            ("# Draft B\n", "Add supporting evidence"),
+            ("# Draft B\n", "Fix the conclusion"),
+            ("# Draft A\n", "Add supporting evidence"),
+            ("# Draft A\n", "Add supporting evidence"),
+        ]:
+            with self.subTest(draft=draft, findings=findings):
+                self.assertEqual(review(draft, findings), "running")
+        self.assertEqual(review("# Draft A\n"), "waiting_for_input")
+        inbox = self.get("/v1/owner/inbox", OWNER)[1]
+        self.assertEqual(len(inbox), 1)
+        question = inbox[0]["question"]
+        self.assertIn(digest("# Draft A\n"), question["handoff"])
+        self.assertIn("Add supporting evidence", question["handoff"])
+
+        status, current = self.submit(route + "/reply", {
+            "expected_version": current["version"], "answer": "Use a new source",
+        }, key="report-reply")
+        self.assertEqual(status, 200, current)
+        self.assertEqual(review("# Draft A\n"), "running")
+        self.assertEqual(review("# Draft A\n"), "running")
+        self.assertEqual(review("# Draft A\n"), "waiting_for_input")
+
     def test_pr_result_rejects_fabricated_provider_evidence_and_stale_fence(self):
         item, _, base, route = self.create("ready_for_check_in")
         path = route + "/result"

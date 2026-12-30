@@ -37,3 +37,18 @@ func (tx *Tx) ReworkCounts(executionID, findings string) (int64, int64, error) {
 		findings, executionID, executionID).Scan(&total, &repeated)
 	return total, repeated, err
 }
+
+func (tx *Tx) RepeatedReportRework(executionID, revision string, findings *string, rounds int) (bool, error) {
+	var repeated int
+	err := tx.conn.QueryRowContext(tx.ctx, `SELECT count(*) FROM (
+		SELECT `+tx.json("details_json", "report_revision")+` AS revision,
+		       `+tx.json("details_json", "report_review_notes")+` AS findings
+		FROM transition_history WHERE execution_id=? AND event=`+tx.text("result")+`
+		AND `+tx.json("details_json", "stage")+`=`+tx.text("report_review")+`
+		AND `+tx.json("details_json", "outcome")+`=`+tx.text("changes_required")+`
+		AND version>coalesce((SELECT max(version) FROM transition_history WHERE execution_id=? AND event=`+tx.text("reply")+`),0)
+		ORDER BY version DESC LIMIT ?
+	) AS recent WHERE revision=? AND findings IS NOT DISTINCT FROM ?`,
+		executionID, executionID, rounds, revision, findings).Scan(&repeated)
+	return repeated == rounds, err
+}

@@ -109,7 +109,8 @@ func (a *App) apply(tx storage.Tx, itemID string, row storage.Execution, state S
 		if !ok {
 			return storage.Execution{}, errors.New("Result history details are not an object")
 		}
-		if state.Stage == SelfReview && next.Stage == Development && present(next.Findings) {
+		if (state.Stage == SelfReview && next.Stage == Development && present(next.Findings)) ||
+			(state.Stage == ReportReview && next.Stage == ReportDrafting) {
 			question, err := stalledRework(tx, row.ID, next)
 			if err != nil {
 				return storage.Execution{}, err
@@ -120,7 +121,11 @@ func (a *App) apply(tx storage.Tx, itemID string, row storage.Execution, state S
 				if !ok {
 					return storage.Execution{}, errors.New("Recovery question has no text prompt")
 				}
-				next, err = Decide(state, Result, DecisionOptions{Outcome: NeedsInput, Wait: &Wait{prompt, "owner reply"}})
+				resume := state
+				if state.Stage == ReportReview {
+					resume = next
+				}
+				next, err = waiting(resume, WaitingForInput, &Wait{prompt, "owner reply"})
 				if err != nil {
 					return storage.Execution{}, err
 				}
