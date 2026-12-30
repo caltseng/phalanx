@@ -20,8 +20,10 @@ runbook outside the repository, and never commit tokens, `private.env` or secret
 - [ ] `PHALANX_DB`: absolute path of your new SQLite database, created once with `phalanx-server initialize`. For PostgreSQL instead set `PHALANX_STORAGE=postgres` and a private `PHALANX_POSTGRES_DSN`, leaving `PHALANX_DB` unset ([storage modes](configuration.md#local-storage-modes)).
 - [ ] `PHALANX_HOME`, `PHALANX_API_URL` and `PHALANX_SHIFT_CONFIG`: your muster directory, API base URL and shift config path (prefilled by `deploy init`; check them).
 
-Generate tokens once, as in [Create credentials and start the server](install.md#create-credentials-and-start-the-server),
-and rotate them only by replacing the values, restarting the server and updating clients.
+Generate tokens once for `private.env` (for example, with
+`python -c "import secrets; print(secrets.token_urlsafe(32))"` for each bearer token).
+Do not run standalone setup for this managed home. Rotate tokens only by replacing the
+values, restarting the server and updating clients.
 
 ## Captain, charter and reconciler configuration
 

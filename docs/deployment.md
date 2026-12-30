@@ -107,11 +107,13 @@ Templates default to [SQLite](configuration.md#local-storage-modes); run a verif
 
 ### New installation
 
-After [installing Phalanx](install.md), run `python -m phalanx deploy init`, optionally with
-an absolute `--home` and `--port`. Home precedence: `--home`, `PHALANX_HOME`, then
-`~/.phalanx_muster`. Initialization refuses existing directories, even empty, and never
-updates an installation. Require HTTPS or credential-free loopback HTTP; hosted access
-needs a TLS proxy.
+After [installing the package](install.md#install-the-package), run `python -m phalanx deploy init`
+from PowerShell or a POSIX shell **before** creating the muster directory or initializing its
+database. Do not run the standalone setup first. You can pass an absolute `--home` and a
+`--port`. Home precedence: `--home`, `PHALANX_HOME`, then `~/.phalanx_muster`.
+Initialization refuses existing directories, even empty. For an existing home, see
+[Existing installations](#existing-installations); do not delete or empty it. Require HTTPS
+or credential-free loopback HTTP; hosted access needs a TLS proxy.
 
 | File | Configure before use |
 | --- | --- |
@@ -126,13 +128,15 @@ Valid repository mappings take effect per pass; onboarding needs no restart. Inv
 keep the last valid map and report repair guidance. See
 [reconciler configuration](configuration.md#reconciler-config).
 
-```text
-# Only for a NEW installation, with private.env's absolute PHALANX_DB in the environment:
-D:\packages\reviewed\phalanx-server.exe initialize
-python -m phalanx deploy run --home D:\.phalanx_muster server
-# Second shell, after health/authentication and repository setup:
-python -m phalanx deploy run --home D:\.phalanx_muster reconciler
-```
+After configuring the generated files, set the shell's `PHALANX_DB` to the absolute path
+recorded in `private.env` for SQLite (or set the [PostgreSQL storage settings](configuration.md#local-storage-modes)).
+Run `initialize` with the verified binary, for example
+`& "D:\packages\reviewed\phalanx-server.exe" initialize` in PowerShell or
+`/opt/phalanx/reviewed/phalanx-server initialize` in a POSIX shell.
+Only after it succeeds, run `python -m phalanx deploy run --home <absolute-muster-path> server`.
+After health, authentication and repository setup, run
+`python -m phalanx deploy run --home <absolute-muster-path> reconciler` in a second shell.
+Replace `<absolute-muster-path>` with the same home created by `deploy init`.
 
 `phalanx-server initialize` only creates a new store and refuses existing files; never use it for
 recovery. Configure **one** supervisor per foreground service (Windows task, systemd or
