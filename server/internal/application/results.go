@@ -105,7 +105,7 @@ func stalledRework(tx storage.Tx, executionID string, next State) (map[string]an
 
 func checkDeliveryDecision(tx storage.Tx, row storage.Execution, state State, outcome Outcome, head *string) error {
 	if outcome == QuestionObsolete {
-		raw, err := tx.HistoryDetails(row.ID, row.Version)
+		raw, err := tx.InputWaitDetails(row.ID, row.Version)
 		if err != nil {
 			return err
 		}

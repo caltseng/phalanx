@@ -187,9 +187,11 @@ The reconciler uses its own minimal `reconciler.json`, not an execution-runner c
 - Results require the current writer binding, attempt, stage and expected version. A
   writer token has no timed expiry. Ended/replaced writers and stale attempts cannot submit.
   Retryable mutations are idempotent; reconcile uncertain remote effects first.
-- Questions save prompt/options/default/handoff. A versioned reply records its author and
-  queues the same stage. Captains answer routine questions from scope/repo evidence and
-  record `answered_by: captain`; owner is the default. Blocking owner questions follow the
+- Questions save prompt/options/default/handoff. Steering and independent-review events
+  preserve the active question and any decision head while advancing the execution version.
+  Replies and head-bound retirements still require the current version and close the wait.
+  A reply records its author and queues the same stage. Captains answer routine questions
+  from scope/repo evidence and record `answered_by: captain`; owner is the default. Blocking owner questions follow the
   [Captain's child-session policy](phalanx/prompts/captain.md#owner-decisions); an item's
   input wait does not pause Captain coordination.
 - A lost launch response is recovered through the same reservation by full-nonce native

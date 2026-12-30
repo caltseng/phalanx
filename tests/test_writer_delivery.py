@@ -385,6 +385,10 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
                           "--decision-head", HEAD)
         self.assertEqual(len(self.ok("/v1/owner/inbox", OWNER)), 1)
         current = self.steer(asked, "ready_for_check_in")["execution"]
+        review = self.record_review(token)
+        self.assertGreater(review["version"], current["version"])
+        current = self.ok("/v1/writer", token)
+        self.assertEqual(current["version"], review["version"])
         board = self.ok(f"/v1/operator/executions/{asked['id']}/timeline", OWNER)
         self.assertEqual(board["question"]["prompt"], question["prompt"])
         retire = {"stage": "delivery", "outcome": "question_obsolete", "expected_version": current["version"],
@@ -399,6 +403,7 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
         self.assertIsNone(resumed["state"]["ready_revision"])
         self.assertFalse(resumed["writer"]["building"])
         self.assertEqual(self.ok("/v1/owner/inbox", OWNER), [])
+        self.assertIsNone(self.ok(f"/v1/operator/executions/{asked['id']}/timeline", OWNER)["question"])
         self.ok(route + "/reply", OWNER, {"answer": "Release", "expected_version": asked["version"]}, 409,
                 headers={"Idempotency-Key": "late-release"})
         self.assertNotEqual(self.observe(resumed)["state"]["status"], "completed")
@@ -556,6 +561,7 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
         args = parser.parse_args([
             "work", "question", "Owner: explicit 1 GiB memory contract missed at 1.2 GiB after two rounds",
             "--option", "Keep contract; optimize memory", "--option", "Approve specified revised contract",
+            "--default", "Keep contract; optimize memory",
             "--handoff", "Same workload and test manifest; baseline 1.5 GiB, rounds 1.3/1.2 GiB. "
             "Resume this writer on versioned owner reply; preserve all other hard gates."])
         with patch.object(work_cli, "credential", return_value=(self.url, token)), patch("builtins.print") as output:
@@ -569,6 +575,7 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
         self.assertEqual(len(inbox), 1)
         self.assertEqual(inbox[0]["question"]["prompt"], args.prompt)
         self.assertEqual(inbox[0]["question"]["options"], args.options)
+        self.assertEqual(inbox[0]["question"]["proposed_default"], args.proposed_default)
         self.assertEqual(inbox[0]["question"]["handoff"], args.handoff)
         payload = {"attempt_id": None, "stage": "delivery", "outcome": "needs_input",
                    "expected_version": delivery["version"], "question": inbox[0]["question"]}
@@ -594,7 +601,27 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
         self.assertEqual(self.ok("/v1/writer", token)["version"], asked["version"])
         answer = {"expected_version": asked["version"], "answer": "Keep the hard contract; optimize memory"}
         self.ok(route + "/reply", token, answer, 403, headers={"Idempotency-Key": "writer-answer"})
-        self.ok(route + "/reply", OWNER, answer, headers={"Idempotency-Key": "owner-answer"})
+        steered = self.steer(asked, "ready_for_check_in")["execution"]
+        self.assertEqual(self.ok("/v1/owner/inbox", OWNER)[0]["question"], inbox[0]["question"])
+        self.ok(route + "/reply", OWNER, answer, 409, headers={"Idempotency-Key": "stale-answer"})
+        with self.assertRaisesRegex(APIError, "Only a checked_in, ready delivery"):
+            self.work(token, "pre-merge", "--pr", PR_URL, "--head", HEAD, "--require-review")
+        audit = self.ok("/v1/owner/inbox", OWNER)[0]
+        self.assertGreater(audit["version"], steered["version"])
+        self.assertEqual(audit["question"], inbox[0]["question"])
+        review = self.record_review(token)
+        current = self.ok("/v1/owner/inbox", OWNER)[0]
+        self.assertEqual(current["version"], review["version"])
+        self.assertEqual(current["question"], inbox[0]["question"])
+        self.assertEqual(self.ok(f"/v1/operator/executions/{delivery['id']}/timeline", OWNER)["question"],
+                         current["question"])
+        replied = self.ok(route + "/reply", OWNER, {**answer, "expected_version": current["version"]},
+                          headers={"Idempotency-Key": "owner-answer"})
+        self.assertEqual(replied["state"]["status"], "queued")
+        timeline = self.ok(route + "/timeline", OWNER)
+        reply = next(event["details"] for event in timeline if event["event"] == "reply")
+        self.assertEqual((reply["question"], reply["wait_version"]), (current["question"], current["version"]))
+        self.assertIsNone(self.ok(f"/v1/operator/executions/{delivery['id']}/timeline", OWNER)["question"])
         resumed = self.ok("/v1/writer/attempt", token, method="POST")
         self.assertEqual(resumed["writer"]["id"], delivery["writer"]["id"])
         self.assertIsNotNone(resumed["writer"]["attempt_id"])
@@ -607,6 +634,12 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
         self.assertIsNone(waiting["writer"]["attempt_id"])
         self.assertEqual(self.ok(f"/v1/items/{delivery['item_id']}", OWNER)["acceptance_criteria"],
                          ["Explicit hard resource contract: peak memory <= 1 GiB"])
+        replacement = {"prompt": "Review the revised synthetic workload?", "handoff": "Read the new workload results",
+                       "options": ["Review", "Defer"], "proposed_default": "Review"}
+        self.ok(route + "/result", token, {**payload, "expected_version": waiting["version"],
+                                           "question": replacement})
+        self.record_review(token, source="Review result 2")
+        self.assertEqual(self.ok("/v1/owner/inbox", OWNER)[0]["question"], replacement)
 
     def test_missing_runner_mapping_keeps_registered_work_queued_without_an_owner_question(self):
         self.assertEqual(self.request("/v1/repositories", OWNER, {"id": "other", "remote": "https://github.com/e/o.git"})[0], 200)
