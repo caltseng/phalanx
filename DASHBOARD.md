@@ -175,8 +175,11 @@ replacements; reruns start a new clock. Before activation, **queued** age is ela
 execution age. Allocation alone is not proof of native launch.
 
 Closed outcomes are Merged, ready for check-in, draft published, report stored, failed
-or cancelled, with closed age and output on mobile too. Closed rows keep PR and report
-links; writer sessions remain in the expanded details. For verified merges, show compact
+or cancelled, with closed age and output on mobile too. The label is the server's
+outcome: a PR GitHub shows merged without a verified delivery (for example into another
+base) stays ready for check-in, and details note the unverified merge. Closed rows keep
+PR and report links; a stored failure or cancellation report stays visible beside any PR.
+Writer sessions remain in the expanded details. For verified merges, show compact
 `Worked 1h 3m (Queued 9h)` timing: work runs from the item's first persisted attempt to
 GitHub's merge timestamp, including rework, waits and reruns. Initial queue runs from
 original item enqueue to that same first attempt. Show whole hours for work of at least
