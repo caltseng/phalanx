@@ -109,6 +109,16 @@ class ShiftPromptTest(unittest.TestCase):
             self.assertNotIn("session_store_sql", rendered)
             self.assertIn("phx shift prompt copilot-usage-query", rendered)
 
+    def test_intake_and_writer_prompts_keep_fixture_restrictions_separate_from_delivery(self):
+        intake = " ".join(shift.prompt("intake").split())
+        self.assertIn("including Captain-generated follow-ups, default to `checked_in`", intake)
+        self.assertIn("Do not add an owner-review or no-automatic-merge stop to generated "
+                      "acceptance criteria unless the owner explicitly requested it.", intake)
+        self.assertIn("Keep test fixtures and evidence local; do not upload them", intake)
+        worker = " ".join(shift.prompt("worker").split())
+        self.assertIn("They do not block publishing or merging the code PR or the "
+                      "repository's normal merge-triggered deployment.", worker)
+
     def test_kickoff_names_the_shift_prompt_command_for_its_work_command(self):
         item = {"id": "item", "repository_id": "repo", "goal": "Deliver",
                 "execution": {"id": "execution", "state": {
