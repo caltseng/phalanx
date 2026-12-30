@@ -225,9 +225,9 @@
   }
 
   function flagGroup(kind, members, titles, now, expandedGroups, captains, heading = {}) {
-    const notify = members.some(flag => flag.notifyOwner);
+    const notify = heading.notifyOwner ?? members.some(flag => flag.notifyOwner);
     const informational = kind === "queue_backlogged" && !notify;
-    const oldest = Math.min(...members.map(flag => epoch(flag.firstSeen) ?? now));
+    const oldest = heading.showAge === false ? null : Math.min(...members.map(flag => epoch(flag.firstSeen) ?? now));
     const group = h("details", { class: "fgroup t-" + (notify ? "attn" : informational ? "info" : kind === "deployed" ? "ok" : "wait"), "data-kind": kind });
     if (expandedGroups.has(kind)) group.open = true;
     const reasons = [...new Set(members.map(flag => flag.reason))];
@@ -237,7 +237,7 @@
         h("span", { class: "faint", text: " " + (heading.count ?? "×" + members.length) })),
       h("span", { class: "reason", title: reasons.join("\n"),
         text: heading.reason ?? (reasons.length === 1 ? reasons[0] : reasons.length + " distinct reasons") }),
-      h("span", { class: "age" }, ago(oldest, now, { title: "Oldest first seen " + stamp(oldest) }))));
+      h("span", { class: "age" }, oldest === null ? "" : ago(oldest, now, { title: "Oldest first seen " + stamp(oldest) }))));
     group.append(h("ul", { class: "flist" }, members.map(flag => {
       const subject = titles.get(flag.executionId) || titles.get(flag.itemId) ||
         (flag.itemId ? "item " + short(flag.itemId) : flag.captainId ? "Captain " + short(flag.captainId) : "system");

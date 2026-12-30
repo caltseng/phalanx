@@ -70,6 +70,14 @@ func (h *Handler) serveOperatorOverview(w http.ResponseWriter, r *http.Request, 
 	})
 }
 
+func (h *Handler) serveOperatorPickupLinks(w http.ResponseWriter, r *http.Request, q *requestState) {
+	if request, ok := operatorQuery(w, r, q, contract.ValidateOperatorPage); ok {
+		h.serveConditional(w, r, func(c application.ConditionalRead) (application.OperatorResponse, error) {
+			return h.App.OperatorPickupLinks(q.ctx, request, c)
+		})
+	}
+}
+
 func (h *Handler) serveOperatorItem(w http.ResponseWriter, r *http.Request, q *requestState) {
 	h.serveConditional(w, r, func(c application.ConditionalRead) (application.OperatorResponse, error) {
 		return h.App.OperatorItem(q.ctx, q.route.itemID, c)

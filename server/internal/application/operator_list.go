@@ -306,32 +306,79 @@ func outcomeCounts() map[string]int64 {
 	return map[string]int64{"report_stored": 0, "draft_published": 0, "ready_for_check_in": 0, "checked_in": 0, "failed": 0, "cancelled": 0}
 }
 
-func operatorCaptainlessPickup(tx storage.Tx, now time.Time, current pickupContext) ([]FlagView, error) {
-	waiting := []FlagView{}
+const captainlessPickupCursor = "captainless-pickup"
+
+type captainlessPickupPage struct {
+	count      int
+	Flags      []FlagView `json:"flags"`
+	NextCursor *string    `json:"next_cursor"`
+}
+
+func operatorCaptainlessPickup(tx storage.Tx, now time.Time, current pickupContext,
+	limit int, after *storage.OperatorCursor) (captainlessPickupPage, error) {
+	page := captainlessPickupPage{Flags: []FlagView{}}
 	if len(current.Captains) > 0 || current.Capacity.Paused {
-		return waiting, nil
+		return page, nil
 	}
-	rows, err := tx.OverdueQueue(now.UnixMilli())
-	if err != nil {
-		return nil, err
+	var afterMS *int64
+	var afterID string
+	if after != nil {
+		stamp, err := time.Parse(time.RFC3339Nano, after.Stamp)
+		if err != nil {
+			return page, &BadRequest{"Invalid cursor"}
+		}
+		ms := stamp.UnixMilli()
+		afterMS, afterID = &ms, after.ID
 	}
-	for _, row := range rows {
+	var last []any
+	err := tx.VisitOverdueQueue(now.UnixMilli(), afterMS, afterID, func(row storage.QueueProjection) (bool, error) {
 		decision, err := pickupDecision(row, now, current)
 		if err != nil {
-			return nil, err
+			return false, err
 		}
-		if decision.Code == "no_captain" {
-			waiting = append(waiting, serverFlag("pickup_blocked", *decision.Reason, decision.Trigger,
-				timestamp(time.UnixMilli(*row.ReadySince).UTC()),
-				contract.FlagKey{ItemID: row.ItemID, ExecutionID: row.ID}, true))
+		if decision.Code != "no_captain" {
+			return true, nil
 		}
-	}
-	return waiting, nil
+		if limit == 0 {
+			page.count++
+			return true, nil
+		}
+		if len(page.Flags) == limit {
+			cursor, err := contract.EncodeCursor(captainlessPickupCursor, last)
+			if err != nil {
+				return false, err
+			}
+			page.NextCursor = &cursor
+			return false, nil
+		}
+		ready := timestamp(time.UnixMilli(*row.ReadySince).UTC())
+		page.Flags = append(page.Flags, serverFlag("pickup_blocked", *decision.Reason, decision.Trigger,
+			ready, contract.FlagKey{ItemID: row.ItemID, ExecutionID: row.ID}, true))
+		last = []any{ready, row.ID}
+		return true, nil
+	})
+	return page, err
 }
 
 func (a *App) OperatorOverview(ctx context.Context, condition ConditionalRead) (OperatorResponse, error) {
+	return a.operatorOverview(ctx, contract.OperatorQuery{}, condition)
+}
+
+func (a *App) OperatorPickupLinks(ctx context.Context, request contract.OperatorQuery, condition ConditionalRead) (OperatorResponse, error) {
+	return a.operatorOverview(ctx, request, condition)
+}
+
+func (a *App) operatorOverview(ctx context.Context, request contract.OperatorQuery, condition ConditionalRead) (OperatorResponse, error) {
 	var response OperatorResponse
-	err := a.Store.Read(ctx, func(tx storage.Tx) error {
+	key, err := contract.DecodeCursor(request.Cursor, captainlessPickupCursor, []string{"stamp", "id"})
+	if err != nil {
+		return response, &BadRequest{"Invalid cursor"}
+	}
+	after, err := operatorCursor(key)
+	if err != nil {
+		return response, &BadRequest{"Invalid cursor"}
+	}
+	err = a.Store.Read(ctx, func(tx storage.Tx) error {
 		now := a.Clock().UTC()
 		current, err := operatorSnapshot(tx, now)
 		if err != nil {
@@ -345,9 +392,13 @@ func (a *App) OperatorOverview(ctx context.Context, condition ConditionalRead) (
 		if err != nil || response.NotModified {
 			return err
 		}
-		waiting, err := operatorCaptainlessPickup(tx, now, current.Pickup)
+		waiting, err := operatorCaptainlessPickup(tx, now, current.Pickup, request.Limit, after)
 		if err != nil {
 			return err
+		}
+		if request.Limit > 0 {
+			response.Body = waiting
+			return nil
 		}
 		open, err := tx.OperatorOpenCounts()
 		if err != nil {
@@ -422,8 +473,8 @@ func (a *App) OperatorOverview(ctx context.Context, condition ConditionalRead) (
 			age = &value
 		}
 		response.Body = map[string]any{"issue_scout": scouting, "issue_scout_needs_owner": needs,
-			"captainless_pickup": waiting,
-			"generated_at": timestamp(now), "sections": sections, "closed_24h": closed,
+			"captainless_pickup": waiting.count,
+			"generated_at":       timestamp(now), "sections": sections, "closed_24h": closed,
 			"dispatch": map[string]any{"paused": current.Pickup.Capacity.Paused,
 				"paused_scopes": current.Pickup.Capacity.PausedScopes},
 			"oldest_queued_since": oldestStamp, "oldest_queued_age_seconds": age}

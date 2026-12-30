@@ -152,8 +152,17 @@
             Number.isSafeInteger(result.sections?.[name]) && result.sections[name] >= 0)) {
             throw new Error("The server returned invalid global queue counts.");
           }
-          return { ...result, captainlessPickup: (result.captainless_pickup || []).map(flag) };
+          const pickup = result.captainless_pickup;
+          if (pickup !== undefined && (!Number.isSafeInteger(pickup) || pickup < 0)) {
+            throw new Error("The server returned an invalid Captain-less pickup count.");
+          }
+          return result;
         });
+      },
+      pickupLinks({ cursor, signal }) {
+        return projected("/v1/operator/pickup-links?" + query(25, cursor), signal, result => ({
+          flags: pageRows(result.flags, 25).map(flag), next: nextCursor(result.next_cursor)
+        }));
       },
       async decideScout(issue, decision) {
         const path = "/operator/api/issue-scout/" + encodeURIComponent(issue.repository_id)

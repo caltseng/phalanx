@@ -216,6 +216,7 @@
   const firstOverview = new Promise(resolve => { releaseOverview = resolve; });
   let overviewReady = false;
   let captainlessPickup = [];
+  const pickupReads = [];
   const scoutDecisions = [];
   let scoutState = "failed";
   let scoutCompleted = false;
@@ -239,7 +240,15 @@
         last_pass: { failure_kind: "github", failure_status: 403, repository_index: 0, page: 2,
           completed_at: scoutCompleted ? hourAgo : null, retry_at: now },
         resume_trigger: "Restore GitHub access; next Captain wake resumes." },
-      issue_scout_needs_owner: scoutNeeds, captainlessPickup
+      issue_scout_needs_owner: scoutNeeds,
+      captainless_pickup: captainlessPickup.length
+    });
+  };
+  source.pickupLinks = async ({ cursor }) => {
+    pickupReads.push(cursor);
+    return snapshot("pickup", {
+      flags: cursor ? captainlessPickup.slice(2) : captainlessPickup.slice(0, 2),
+      next: !cursor && captainlessPickup.length > 2 ? "pickup-more" : null
     });
   };
   const accountControl = document.createElement("details");
@@ -989,6 +998,8 @@
     const pickupDisclosure = pickupGroup();
     assert(pickupDisclosure && !pickupDisclosure.open && pickupDisclosure.querySelector("summary").textContent.includes("3 waiting"),
       "One collapsed entry counts every affected execution, including off-page work");
+    assert(!pickupReads.length && !pickupDisclosure.querySelector("a"),
+      "Closed disclosure neither fetches nor renders pickup links");
     assert(section("needs").querySelector("h2 .count").textContent === "3 on this page" &&
       !section("needs").querySelector('[data-kind="no_live_captain"]') &&
       section("needs").contains(item("wait")) && section("needs").contains(item("blocked")) &&
@@ -996,8 +1007,14 @@
       "Captain-less pickup collapses without hiding owner questions or other blockers");
     pickupDisclosure.querySelector("summary").click();
     await tick();
+    assert(pickupReads.length === 1 && pickupGroup().open && pickupGroup().textContent.includes(noLive.recovery) &&
+      !pickupGroup().querySelector('a[href="/operator/executions/off-page"]'),
+    "The first page is bounded and the disclosure retains heartbeat recovery");
+    pickupGroup().querySelector('[data-direction="older"]').click();
+    await tick();
     assert(pickupGroup().open && pickupGroup().querySelector('a[href="/operator/executions/off-page"]') &&
-      pickupGroup().textContent.includes(noLive.recovery), "Disclosure links affected work and retains heartbeat recovery");
+      pickupGroup().querySelector("summary").textContent.includes("3 waiting"),
+    "Paging reveals the off-page link without changing the total");
     flags.splice(flags.indexOf(noLive), 1);
     captainlessPickup = [];
     captains.splice(0, captains.length, ...previousCaptains);

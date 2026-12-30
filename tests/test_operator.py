@@ -593,9 +593,15 @@ class DashboardTest(SharedServerFixture, unittest.TestCase):
 
     def test_overview_lists_captainless_pickup_beyond_current_page(self):
         overview = "/v1/operator/overview"
+        links = "/v1/operator/pickup-links"
         expected = {row["id"]: row["item_id"] for row in self.page(BOARD)["items"]}
         self.assertEqual(len(self.page(BOARD + "?limit=1")["items"]), 1)
-        waiting = self.page(overview)["captainless_pickup"]
+        self.assertEqual(self.page(overview)["captainless_pickup"], 2)
+        first = self.page(links + "?limit=1")
+        second = self.page(links + "?limit=1&cursor=" + first["next_cursor"])
+        self.assertEqual((len(first["flags"]), len(second["flags"])), (1, 1))
+        self.assertIsNone(second["next_cursor"])
+        waiting = first["flags"] + second["flags"]
         self.assertEqual({row["execution_id"]: row["item_id"] for row in waiting}, expected)
         self.assertEqual({row["reason"] for row in waiting}, {"No live active Captain with pickup authority"})
         flags = self.page("/v1/flags")["flags"]
@@ -605,14 +611,16 @@ class DashboardTest(SharedServerFixture, unittest.TestCase):
         with write_transaction(self.path) as db:
             db.execute("UPDATE executions SET retry_at=? WHERE id=?",
                        (int((datetime.now(UTC) + timedelta(hours=1)).timestamp() * 1000), self.execution))
-        self.assertEqual([row["execution_id"] for row in self.page(overview)["captainless_pickup"]],
+        self.assertEqual(self.page(overview)["captainless_pickup"], 1)
+        self.assertEqual([row["execution_id"] for row in self.page(links)["flags"]],
                          [next(execution for execution in expected if execution != self.execution)])
         status, captain = self.request("/v1/captains", RUNNER, {
             "session_ref": "captainless-pickup", "charter_revision": "one",
             "pickup": {"repositories": {"repo": None}, "runtime": "native"},
         })
         self.assertEqual(status, 201, captain)
-        self.assertEqual(self.page(overview)["captainless_pickup"], [])
+        self.assertEqual(self.page(overview)["captainless_pickup"], 0)
+        self.assertEqual(self.page(links), {"flags": [], "next_cursor": None})
         self.assertNotIn("no_live_captain", {flag["kind"] for flag in self.page("/v1/flags")["flags"]})
 
     def test_open_rows_always_say_why_without_capacity_inference(self):

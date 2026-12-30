@@ -102,6 +102,7 @@ var routes = []routeSpec{
 	{"/v1/flags/clear", "POST", "flagClear", ownerRunner, noOrigin, jsonBody, serveFlagClear},
 	{"/v1/operator/executions", "GET", "operatorList", boardReader, noOrigin, noOptions, (*Handler).serveOperatorList},
 	{"/v1/operator/overview", "GET", "operatorOverview", boardReader, noOrigin, noOptions, (*Handler).serveOperatorOverview},
+	{"/v1/operator/pickup-links", "GET", "operatorPickupLinks", boardReader, noOrigin, noOptions, (*Handler).serveOperatorPickupLinks},
 	{"/v1/muster/status", "GET", "musterStatus", ownerRunner, noOrigin, noOptions, (*Handler).serveMusterStatus},
 	{"/operator/api/repositories", "GET", "repositories", boardOwner, localOrigin, noOptions, (*Handler).serveRepositories},
 	{"/operator/api/items", "POST", "intake", boardOwner, browserAndLocalOrigin, jsonBody | keyOptional | createdStatus, serveIntake},
