@@ -39,7 +39,7 @@ func operatorValidator(tx storage.Tx, now time.Time, current operatorContext, re
 		return false
 	})
 	// Captain liveness and active scoped pauses can change without a stored write.
-	material, err := json.Marshal([]any{token, request.Path, request.Query,
+	material, err := json.Marshal([]any{"operator-v2", token, request.Path, request.Query,
 		[]any{deadlines.Retry, deadlines.Ready, deadlines.Launch, deadlines.Closed}, holds,
 		sessions, current.Pickup.Captains, current.Pickup.StaleReady, scouting, current.Pickup.Capacity.PausedScopes})
 	if err != nil {
@@ -93,7 +93,7 @@ func operatorFilters(request contract.OperatorQuery) (map[string]string, storage
 
 func openOperatorKey(row storage.OperatorRow) *storage.OperatorCursor {
 	rank := int64(1)
-	if row.Status == "waiting_for_input" {
+	if row.Status == "waiting_for_input" || row.FinalizationStalled {
 		rank = 0
 	}
 	return &storage.OperatorCursor{Rank: &rank, Stamp: row.CreatedAt, ID: row.ID}
@@ -365,6 +365,9 @@ func (a *App) OperatorOverview(ctx context.Context, condition ConditionalRead) (
 				name = "needs_you"
 			case "waiting_for_external":
 				name = "waiting_on_checks"
+				if row.FinalizationStalled {
+					name = "needs_you"
+				}
 			default:
 				return errors.New("Unsupported open execution status")
 			}

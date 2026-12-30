@@ -104,6 +104,7 @@ POST /v1/captains/{captainID}/retire`, "owner runner", "Owner or runner token re
 	{`
 GET /operator/api/repositories
 POST /operator/api/items
+POST /operator/api/items/{itemID}/executions/{executionID}/retry-finalization
 GET /operator/api/dispatch/settings
 PUT /operator/api/dispatch/settings
 PUT /operator/api/issue-scout/settings
