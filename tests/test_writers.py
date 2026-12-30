@@ -402,12 +402,35 @@ class WriterTest(WriterBase, unittest.TestCase):
                 {"expected_version": self.version(item_id), "priority": "urgent"}, method="PATCH")
         with write_transaction(self.path) as db:
             db.execute("UPDATE executions SET ready_since=0 WHERE id=?", (execution_id,))
-            db.execute("UPDATE dispatch_settings SET paused=1")
+        settings = "/v1/dispatch/settings"
+        self.ok(settings, OWNER, {"paused": True}, method="PUT")
+        waiting = self.ok("/v1/writer/attempt", token, method="POST")
+        self.assertEqual((waiting["state"]["status"], waiting["writer"]["attempt_id"]), ("queued", None))
+        self.assertTrue(waiting["writer"]["building"])
+        self.assertEqual(waiting["writer"]["id"], binding["writer"]["id"])
+
+        self.ok(settings, OWNER, {"paused": False}, method="PUT")
         attempt = self.ok("/v1/writer/attempt", token, method="POST")
         self.assertEqual(attempt["state"]["status"], "running")
         self.assertIsNotNone(attempt["writer"]["attempt_id"])
+
+        self.ok(settings, OWNER, {"paused": True}, method="PUT")
+        self.ok("/v1/writer/progress", token, {"note": "Drafting"})
+        active = self.ok("/v1/writer/attempt", token, method="POST")
+        self.assertEqual(active["writer"]["attempt_id"], attempt["writer"]["attempt_id"])
         following = self.submit(token, attempt, report_markdown="# Continue while paused\n")
-        self.assertEqual((following["state"]["stage"], following["state"]["status"]), ("report_review", "running"))
+        self.assertEqual((following["state"]["stage"], following["state"]["status"]), ("report_review", "queued"))
+        self.assertIsNotNone(following["state"]["report_draft"])
+        self.assertIsNone(following["writer"]["attempt_id"])
+
+        self.ok(settings, OWNER, {"paused": False, "pause_scope": {
+            "runtime": self.RUNTIME, "reason": "Only new writers in this scope should wait",
+        }}, method="PUT")
+        resumed = self.ok("/v1/writer/attempt", token, method="POST")
+        self.assertEqual((resumed["state"]["stage"], resumed["state"]["status"]), ("report_review", "running"))
+        self.assertEqual(resumed["writer"]["id"], binding["writer"]["id"])
+        self.assertIsNotNone(resumed["writer"]["attempt_id"])
+        self.assertNotEqual(resumed["writer"]["attempt_id"], attempt["writer"]["attempt_id"])
 
     def test_pause_replacement_ownership_and_withdrawal(self):
         item_id, execution_id = self.item()
@@ -787,6 +810,27 @@ class WriterCommandTest(WriterBase, unittest.TestCase):
 
 
 class WriterCapacityTest(WriterBase, unittest.TestCase):
+    def test_global_pause_defers_publication_without_retaining_building(self):
+        binding, token, _ = self.register(*self.pr_item("ready_for_check_in"))
+        review = self.submit(token, binding, candidate=HEAD)
+        settings = "/v1/dispatch/settings"
+        self.ok(settings, OWNER, {"paused": True}, method="PUT")
+
+        reviewed = self.submit(token, review, reviewed_candidate=HEAD)
+        self.assertEqual(reviewed["state"]["candidate"], HEAD)
+        for waiting in (reviewed, self.ok("/v1/writer/attempt", token, method="POST")):
+            self.assertEqual((waiting["state"]["stage"], waiting["state"]["status"]), ("publication", "queued"))
+            self.assertIsNone(waiting["writer"]["attempt_id"])
+            self.assertFalse(waiting["writer"]["building"])
+            self.assertEqual(waiting["writer"]["id"], binding["writer"]["id"])
+        self.assertEqual(self.ok(settings, OWNER)["active_writers"], 1)
+
+        self.ok(settings, OWNER, {"paused": False}, method="PUT")
+        publication = self.ok("/v1/writer/attempt", token, method="POST")
+        self.assertEqual((publication["state"]["stage"], publication["state"]["status"]), ("publication", "running"))
+        self.assertIsNotNone(publication["writer"]["attempt_id"])
+        self.assertFalse(publication["writer"]["building"])
+
     def test_five_building_ten_total_and_publication_handoff(self):
         delivering = []
         for _ in range(5):
