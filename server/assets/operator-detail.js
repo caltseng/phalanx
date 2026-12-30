@@ -110,7 +110,7 @@
     const stale = detail.failed || versionMismatch;
     if (stale) box.append(h("p", { class: "warn", text: detail.failed
       ? "Detail update failed. Previous details may be stale."
-      : "Details are out of sync with the work list. Refresh to retry." }));
+      : "Details are out of sync. Refresh to retry." }));
     const writer = item.writer;
     const cancellation = item.cancellation;
     const legacyReplacement = outcomeKey(item) === "cancelled" && legacySupersedingItem(cancellation);

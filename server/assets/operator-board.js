@@ -81,7 +81,7 @@
     const pickupGroup = "captainless-pickup";
     const state = {
       open: slot(), closed: slot(), flags: slot(), captains: slot(), overview: { ...slot(), data: null },
-      pickup: slot(), route: { ...slot(), data: null },
+      pickup: slot(), route: { ...slot(), data: null, currentItem: null },
       expanded: null, expandedAt: 0, endedOpen: false, scoutOpen: false, legendOpen: false,
       details: new Map(), flagGroups: new Set(), seen: new Map(), changed: new Map()
     };
@@ -364,7 +364,15 @@
     async function loadRoute() {
       const target = state.route;
       const data = await guarded(target, async signal => {
-        const id = options.itemId ? (await source.currentItem(options.itemId, signal)).id : options.executionId;
+        if (options.itemId) {
+          const currentItem = await source.currentItem(options.itemId, signal);
+          signal.throwIfAborted();
+          if (target.currentItem?.id !== currentItem.id || !(currentItem.version < target.currentItem.version)) {
+            target.currentItem = currentItem;
+          }
+          if (routeVersionMismatch()) renderRead();
+        }
+        const id = target.currentItem?.id ?? options.executionId;
         if (target.data && target.data.item.id !== id) target.cursors = [null];
         return source.detail({ id, cursor: target.cursors.at(-1), limit: DETAIL_PAGE, signal });
       });
@@ -445,6 +453,12 @@
         item.version < state.seen.get(item.id)?.newestVersion));
     }
 
+    function routeVersionMismatch() {
+      const { data, currentItem } = state.route;
+      return Boolean(data && currentItem &&
+        (data.item.id !== currentItem.id || data.item.version < currentItem.version));
+    }
+
     function expandedItem() {
       if (!state.expanded) return;
       const open = state.open.rows.find(row => row.id === state.expanded);
@@ -466,7 +480,9 @@
       const note = "updated " + relativeAge(oldest - Date.now(), "compact");
       if (failed === visible.length) return { kind: "down", text: "Disconnected", note: "showing data from " + localTime(oldest), oldest };
       if (failed) return { kind: "stale", text: "Partial", note: "some reads failed · " + note, oldest };
-      if (item && detailVersionMismatch(item, detail)) return { kind: "stale", text: "Stale", note: "expanded detail is out of sync · " + note, oldest };
+      if (routeVersionMismatch() || (item && detailVersionMismatch(item, detail))) {
+        return { kind: "stale", text: "Stale", note: "detail is out of sync · " + note, oldest };
+      }
       if (dated.length !== visible.length) return { kind: "wait", text: "Connecting…", note: "waiting for initial reads", oldest };
       if (Date.now() - oldest >= STALE_MS) return { kind: "stale", text: "Stale", note, oldest };
       return { kind: "live", text: "Live", note, oldest };
@@ -517,9 +533,9 @@
       const index = flagIndex(state.flags.rows);
       const view = { captains: state.captains.rows, recordReport, retryControl };
       const expandedWork = expandedItem();
-      const detailBox = (item, flags, detail) =>
+      const detailBox = (item, flags, detail, versionMismatch = detailVersionMismatch(item, detail)) =>
         renderDetail(item, flags, now, { ...view, detail, expandedAt: state.expandedAt,
-          versionMismatch: detailVersionMismatch(item, detail) });
+          versionMismatch });
       const renderRow = (item, kind) => {
         const flags = flagsFor(index, item);
         const expanded = expandedWork === item;
@@ -567,11 +583,15 @@
 
       const sections = [];
       if (routed) {
-        const data = state.route.data;
-        const content = data ? detailBox(data.item, flagsFor(index, data.item), state.route)
-          : h("p", { class: state.route.failed ? "warn" : "empty",
-            text: state.route.failed ? "Could not load this detail. It may not exist. Refresh to retry." : "Loading details..." });
-        sections.push(section("detail", data?.item.title || "Work detail", "", "", content));
+        const { data, currentItem, failed } = state.route;
+        const mismatch = routeVersionMismatch();
+        const sameExecution = data && (!currentItem || data.item.id === currentItem.id);
+        const item = mismatch ? currentItem : data?.item ?? currentItem;
+        const content = sameExecution ? detailBox(item, flagsFor(index, item), state.route, mismatch)
+          : h("p", { class: failed ? "warn" : "empty",
+            text: failed ? "Could not load this detail. It may not exist. Refresh to retry."
+              : mismatch ? "Loading details for the current execution..." : "Loading details..." });
+        sections.push(section("detail", item?.title || "Work detail", "", "", content));
       }
       if (page === "home" && enabled.open) {
         const needRows = needs.map(item => renderRow(item, "open"));

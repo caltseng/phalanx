@@ -119,6 +119,8 @@ a newer version already seen in either list, the freshness chip and panel flag t
 details and hide the reply command. Paging away from a newer row won't restore an old
 reply command. The expanded panel takes shared facts from the list even when the version
 hasn't changed, and retains the work brief from the detail read.
+On the current item page, a newer version or a replacement execution also invalidates
+cached actions while the timeline loads.
 Collapsed rows continue to use list data. D2 proposes forms.
 
 When no live active Captain has pickup authority, one expandable

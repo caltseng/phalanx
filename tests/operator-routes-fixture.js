@@ -121,6 +121,10 @@
   let ageOffset = 0;
   const waitingRow = () => ({ ...row, status: "waiting_for_input", outcome: null, output: null,
     stage: "development", version: 3, wait_reason: approval, resume_trigger: approval });
+  const replacement = "d".repeat(32);
+  let routedRow = null;
+  let holdRoutedTimeline = false;
+  let releaseRoutedTimeline;
   let calls = [];
   let conditionalReads = 0;
   let allNotModified = false;
@@ -213,12 +217,19 @@
         { id: "cap-stale", state: "active", live: false, stale: true, heartbeat_at: now, compaction_count: null },
         { id: "cap-ended", state: "ended", live: false, stale: false, heartbeat_at: now, compaction_count: 0 }
       ] });
-      if (path === "/v1/operator/items/" + id) return fail ? json({}, 404) : snapshot({ item: withBrief(row) });
+      if (path === "/v1/operator/items/" + id) return fail ? json({}, 404) :
+        snapshot({ item: withBrief(routedRow ?? row) });
       if (readingLayout && path.startsWith("/v1/operator/executions/")) {
         const executionId = path.split("/")[4];
         const cancellation = readingCancellations.get(executionId);
         if (cancellation) return snapshot({ item: withBrief({ ...row, ...cancelledItem(executionId, cancellation) }),
           events: [], next_cursor: null });
+      }
+      if (routedRow && path.startsWith("/v1/operator/executions/" + routedRow.id + "/timeline?")) {
+        const item = routedRow;
+        if (holdRoutedTimeline) await new Promise(resolve => { releaseRoutedTimeline = resolve; });
+        return snapshot({ item: withBrief(item), events: [], next_cursor: null,
+          question: item.status === "waiting_for_input" ? { prompt: "Ready to deploy?" } : null });
       }
       if (path.startsWith("/v1/operator/executions/" + execution + "/timeline?")) {
         if (fail) return json({}, 404);
@@ -308,6 +319,28 @@
     assert(!calls.some(path => path.includes("limit=100")), "Detail reads are bounded independently of list pages");
     app.doc.querySelector('button[aria-label="Next history page"]').click();
     await until(() => calls.some(path => path.includes("cursor=history_cursor")));
+
+    routedRow = waitingRow();
+    app = await load("/operator/items/" + id);
+    await until(() => app.doc.querySelector(".detail .cmd")?.textContent.includes("--version 3"));
+    routedRow = { ...row, version: 4 };
+    holdRoutedTimeline = true;
+    app.doc.querySelector('[data-action="refresh"]').click();
+    await until(() => releaseRoutedTimeline && app.doc.querySelector(".health strong").textContent === "Stale");
+    assert(!app.doc.querySelector(".detail .cmd") && app.doc.querySelector(".detail .ask").textContent.includes("Previous question"),
+      "A newer current execution hides the old reply before the timeline responds");
+    releaseRoutedTimeline();
+    await until(() => app.doc.querySelector(".health strong").textContent === "Live" && !app.doc.querySelector(".detail .ask"));
+    releaseRoutedTimeline = null;
+    routedRow = { ...row, id: replacement, version: 4 };
+    app.doc.querySelector('[data-action="refresh"]').click();
+    await until(() => releaseRoutedTimeline && app.doc.querySelector(".health strong").textContent === "Stale");
+    assert(!app.doc.querySelector(".work-brief, .detail-links"),
+      "A replacement execution does not display the old timeline or work brief");
+    releaseRoutedTimeline();
+    await until(() => app.doc.querySelector('.detail-links a[href="/operator/executions/' + replacement + '"]'));
+    routedRow = null;
+    holdRoutedTimeline = false;
 
     app = await load("/operator/?signin=ok");
     assert(!app.doc.querySelector(".toolbar-applied") &&
