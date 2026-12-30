@@ -7,9 +7,11 @@ description: Review a Phalanx pull request at its exact head, putting simplicity
 
 Review every PR this way, including docs and tests. [AGENTS.md](../../../AGENTS.md) is the source of the principles; [SPEC.md](../../../SPEC.md), [STATE_MACHINE.md](../../../STATE_MACHINE.md), and [IMPLEMENTATION_PLAN.md](../../../IMPLEMENTATION_PLAN.md) are the contracts. Don't restate them in findings; cite them.
 
-## Pin the exact head
+## Pin the exact comparison
 
-Record the head SHA first and review only that commit (`git fetch origin pull/<n>/head`, `git diff origin/main...<sha>`). If the head moves, restart. Findings, CI evidence, and the merge decision all bind to that one SHA, and all required CI jobs must pass on it.
+Read `.base.repo.full_name`, `.base.ref`, `.base.sha`, and `.head.sha` together from `gh api repos/<owner>/<repo>/pulls/<n>`. From the base repository's remote, fetch `refs/heads/<base-ref>` and `refs/pull/<n>/head`; verify the fetched tips match the recorded SHAs before reviewing `git diff <base-sha>...<head-sha>`. If they don't match, refresh the PR metadata and fetch again; do not fall back to `main`.
+
+Re-read the same fields before delivering findings or making a merge decision. If any changed, restart against the new comparison. Bind findings and the decision to that comparison; all required CI jobs must still pass on the exact head SHA.
 
 Reviewer eligibility and approval reuse follow the worker's
 [Merge decision](../../../phalanx/prompts/worker.md#merge-decision-publication-and-delivery).
