@@ -213,10 +213,9 @@ rows can cross a cursor; refresh from the first page for current order. Filtered
 inspect at most 2,000 candidates and may return an empty page with a cursor. Group
 rollups cover only the returned page (`scope: "page"`).
 
-On `GET /v1/operator/executions?kind=closed`, the board uses
-`closed_view=awaiting_merge` for ready handoffs with an observed open primary PR
-and `closed_view=recent` for the remaining terminal rows. Each view takes its own
-cursor. Omit `closed_view` for unpartitioned execution history.
+With `kind=closed`, `closed_view=awaiting_merge` selects ready handoffs with an
+observed open primary PR; `closed_view=recent` selects the rest. Cursors are
+view-specific. Omit `closed_view` for full history.
 
 PR fields and duplicate counts come only from the latest reconciler GitHub observation,
 never from a writer's claim. `active_started_at` is the first attempt start; queue time
