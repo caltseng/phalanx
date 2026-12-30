@@ -116,8 +116,8 @@ class ShiftPromptTest(unittest.TestCase):
                       "acceptance criteria unless the owner explicitly requested it.", intake)
         self.assertIn("Keep test fixtures and evidence local; do not upload them", intake)
         worker = " ".join(shift.prompt("worker").split())
-        self.assertIn("They do not block publishing or merging the code PR or the "
-                      "repository's normal merge-triggered deployment.", worker)
+        self.assertIn("Fixture/evidence restrictions do not block code PR publication, "
+                      "merge, or normal merge-triggered deployment.", worker)
 
     def test_kickoff_names_the_shift_prompt_command_for_its_work_command(self):
         item = {"id": "item", "repository_id": "repo", "goal": "Deliver",

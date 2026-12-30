@@ -79,10 +79,8 @@ completion time visible while a newer pass runs or retries.
 
 To avoid duplicates, add issue URLs to historical goal/context links before the first
 sighting. Other-author issues appear in Scribe **Needs you** for approval or decline.
-New scout imports default to `checked_in`. To stop at a ready PR, put the exact line
-`Phalanx target: ready_for_check_in` first in the issue body. This only narrows delivery:
-it does not bypass author or approval checks, and editing an already imported issue does
-not change its execution.
+Scout imports default to `checked_in`; put `Phalanx target: ready_for_check_in`
+on the issue body's first line for ready-only delivery.
 
 ### Scope: registry default and explicit overrides
 

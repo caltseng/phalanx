@@ -100,9 +100,7 @@ Publish before gates pass; retain this writer. Merge or enable auto-merge only f
 leave merging to the owner; for `report`, deliver only the report. These limits apply during
 outages. Targets grant standing authority without re-approval.
 
-Restrictions scoped to fixtures or evidence apply only to those artifacts. They do not
-block publishing or merging the code PR or the repository's normal merge-triggered
-deployment. They grant no authority for a separate deploy or for publishing restricted artifacts.
+Fixture/evidence restrictions do not block code PR publication, merge, or normal merge-triggered deployment.
 
 If status has `independent_final_head_review: true`, or repo rules, charter or owner/Captain require review:
 - Declare it once registered: `$work pre-merge --require-review --pr <URL> --head <SHA>`.
