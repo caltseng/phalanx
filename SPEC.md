@@ -135,7 +135,9 @@ unavailable resolved model without guessing. Keep the footer exactly once and la
    After a reply or satisfied prerequisite, `work next` resumes when eligible. Keep working until a real
    blocker or verified completion, not merely a stage boundary.
 5. The reconciler independently observes GitHub and posts timestamped facts/flags. It
-   does not launch/stop sessions, mutate GitHub, or require a worker attempt.
+   does not launch/stop sessions or require a worker attempt. Its only GitHub writes are
+   the [source issue closure](docs/work-items.md#source-issue-closure) comment and close
+   for a qualifying verified merge; changed, reopened or uncertain cases follow that contract.
 
 During an attempt-free delivery external wait the bound writer may still ask a versioned
 question; see [delivery blockers](docs/writer-operations.md#delivery-blockers).
