@@ -119,6 +119,13 @@ execution across the open and closed lists, the freshness chip and panel flag th
 details, and the reply command stays hidden until a matching read succeeds. The expanded
 panel uses that list row for shared facts even when the version hasn't changed.
 Collapsed rows continue to use list data. D2 proposes forms.
+
+When no live active Captain has pickup authority, one expandable
+entry shows the server's exact count and loads paginated links only when expanded,
+including work beyond the current item page. The server-derived no-live-Captain
+alert and its recovery guidance appear in the same disclosure. Separately stored
+alerts and items with other owner-notify reasons still have their own entries,
+and affected queued work remains in Queued and waiting.
 Other flags group by kind, reason/count and oldest first-seen age,
 expanding to recovery/item links; rows also carry flag chips.
 

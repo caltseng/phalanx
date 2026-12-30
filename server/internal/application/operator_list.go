@@ -60,6 +60,9 @@ func operatorFilters(request contract.OperatorQuery) (map[string]string, storage
 	if request.Kind != "closed" && request.PendingTerminalPR {
 		return nil, storage.OperatorFilter{}, &BadRequest{"pending_terminal_pr applies only to closed executions"}
 	}
+	if request.Kind != "closed" && request.PendingReadyPR {
+		return nil, storage.OperatorFilter{}, &BadRequest{"pending_ready_pr applies only to closed executions"}
+	}
 	if request.Kind == "open" && (request.Outcome != nil || request.ClosedAfter != nil) {
 		return nil, storage.OperatorFilter{}, &BadRequest{"outcome and closed_after apply only to closed executions"}
 	}
@@ -83,11 +86,15 @@ func operatorFilters(request contract.OperatorQuery) (map[string]string, storage
 	if request.PendingTerminalPR {
 		filters["pending_terminal_pr"] = "true"
 	}
+	if request.PendingReadyPR {
+		filters["pending_ready_pr"] = "true"
+	}
 
 	return filters, storage.OperatorFilter{
 		Repository: request.Repository, Label: request.Label, Status: request.Status,
 		Stage: request.Stage, Outcome: request.Outcome, Query: request.Query,
 		ClosedAfter: closedAfter, PendingTerminalPR: request.PendingTerminalPR,
+		PendingReadyPR: request.PendingReadyPR,
 	}, nil
 }
 
@@ -306,9 +313,75 @@ func outcomeCounts() map[string]int64 {
 	return map[string]int64{"report_stored": 0, "draft_published": 0, "ready_for_check_in": 0, "checked_in": 0, "failed": 0, "cancelled": 0}
 }
 
+const captainlessPickupCursor = "captainless-pickup"
+
+type captainlessPickupPage struct {
+	count      int
+	Flags      []FlagView `json:"flags"`
+	NextCursor *string    `json:"next_cursor"`
+}
+
+func operatorCaptainlessPickup(tx storage.Tx, now time.Time, current pickupContext,
+	limit int, after *storage.OperatorCursor) (captainlessPickupPage, error) {
+	page := captainlessPickupPage{Flags: []FlagView{}}
+	if len(current.Captains) > 0 || current.Capacity.Paused {
+		return page, nil
+	}
+	var last []any
+	visit := func(row storage.QueueProjection) (bool, error) {
+		decision, err := pickupDecision(row, now, current)
+		if err != nil {
+			return false, err
+		}
+		if decision.Code != "no_captain" {
+			return true, nil
+		}
+		if limit == 0 {
+			page.count++
+			return true, nil
+		}
+		if len(page.Flags) == limit {
+			cursor, err := contract.EncodeCursor(captainlessPickupCursor, last)
+			if err != nil {
+				return false, err
+			}
+			page.NextCursor = &cursor
+			return false, nil
+		}
+		ready := timestamp(time.UnixMilli(*row.ReadySince).UTC())
+		page.Flags = append(page.Flags, serverFlag("pickup_blocked", *decision.Reason, decision.Trigger,
+			ready, contract.FlagKey{ItemID: row.ItemID, ExecutionID: row.ID}, true))
+		last = []any{row.CreatedAt, row.ID}
+		return true, nil
+	}
+	var err error
+	if limit == 0 {
+		err = tx.VisitOverdueQueue(now.UnixMilli(), visit)
+	} else {
+		err = tx.VisitOperatorReadyQueue(now.UnixMilli(), after, visit)
+	}
+	return page, err
+}
+
 func (a *App) OperatorOverview(ctx context.Context, condition ConditionalRead) (OperatorResponse, error) {
+	return a.operatorOverview(ctx, contract.OperatorQuery{}, condition)
+}
+
+func (a *App) OperatorPickupLinks(ctx context.Context, request contract.OperatorQuery, condition ConditionalRead) (OperatorResponse, error) {
+	return a.operatorOverview(ctx, request, condition)
+}
+
+func (a *App) operatorOverview(ctx context.Context, request contract.OperatorQuery, condition ConditionalRead) (OperatorResponse, error) {
 	var response OperatorResponse
-	err := a.Store.Read(ctx, func(tx storage.Tx) error {
+	key, err := contract.DecodeCursor(request.Cursor, captainlessPickupCursor, []string{"stamp", "id"})
+	if err != nil {
+		return response, &BadRequest{"Invalid cursor"}
+	}
+	after, err := operatorCursor(key)
+	if err != nil {
+		return response, &BadRequest{"Invalid cursor"}
+	}
+	err = a.Store.Read(ctx, func(tx storage.Tx) error {
 		now := a.Clock().UTC()
 		current, err := operatorSnapshot(tx, now)
 		if err != nil {
@@ -321,6 +394,14 @@ func (a *App) OperatorOverview(ctx context.Context, condition ConditionalRead) (
 		response.ETag, response.NotModified, err = operatorValidator(tx, now, current, condition, scouting)
 		if err != nil || response.NotModified {
 			return err
+		}
+		waiting, err := operatorCaptainlessPickup(tx, now, current.Pickup, request.Limit, after)
+		if err != nil {
+			return err
+		}
+		if request.Limit > 0 {
+			response.Body = waiting
+			return nil
 		}
 		open, err := tx.OperatorOpenCounts()
 		if err != nil {
@@ -398,7 +479,8 @@ func (a *App) OperatorOverview(ctx context.Context, condition ConditionalRead) (
 			age = &value
 		}
 		response.Body = map[string]any{"issue_scout": scouting, "issue_scout_needs_owner": needs,
-			"generated_at": timestamp(now), "sections": sections, "closed_24h": closed,
+			"captainless_pickup": waiting.count,
+			"generated_at":       timestamp(now), "sections": sections, "closed_24h": closed,
 			"dispatch": map[string]any{"paused": current.Pickup.Capacity.Paused,
 				"paused_scopes": current.Pickup.Capacity.PausedScopes},
 			"oldest_queued_since": oldestStamp, "oldest_queued_age_seconds": age}

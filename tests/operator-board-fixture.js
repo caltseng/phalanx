@@ -119,7 +119,7 @@
     ...["active_overdue", "checks_failed"].map(kind => ({
       kind, executionId: "layout-delivery", reason: kind, recovery: "Reconcile", firstSeen: now, notifyOwner: false
     })).filter(() => checkActiveLayout),
-    { kind: "no_live_captain", reason: "No Captain heartbeat", recovery: "Start a Captain", firstSeen: now, notifyOwner: true },
+    { kind: "no_live_captain", reason: "No Captain heartbeat", recovery: "Start a Captain", firstSeen: now, notifyOwner: true, source: "server" },
     { kind: "captain_session", captainId: "cap-ended", reason: "Ended session", recovery: "Review handoff", firstSeen: now, notifyOwner: false }
   ];
   const captains = [
@@ -225,6 +225,8 @@
   let releaseOverview;
   const firstOverview = new Promise(resolve => { releaseOverview = resolve; });
   let overviewReady = false;
+  let captainlessPickup = [];
+  const pickupReads = [];
   const scoutDecisions = [];
   let scoutState = "failed";
   let scoutCompleted = false;
@@ -248,7 +250,15 @@
         last_pass: { failure_kind: "github", failure_status: 403, repository_index: 0, page: 2,
           completed_at: scoutCompleted ? hourAgo : null, retry_at: now },
         resume_trigger: "Restore GitHub access; next Captain wake resumes." },
-      issue_scout_needs_owner: scoutNeeds
+      issue_scout_needs_owner: scoutNeeds,
+      captainless_pickup: captainlessPickup.length
+    });
+  };
+  source.pickupLinks = async ({ cursor }) => {
+    pickupReads.push(cursor);
+    return snapshot("pickup", {
+      flags: cursor ? captainlessPickup.slice(2) : captainlessPickup.slice(0, 2),
+      next: !cursor && captainlessPickup.length > 2 ? "pickup-more" : null
     });
   };
   const accountControl = document.createElement("details");
@@ -976,6 +986,64 @@
     assert(section("needs").textContent.includes("no live captain"), "Owner-notify flag without an item needs the owner");
     assert(section("active").contains(item("run")) && section("queued").contains(item("queue")), "Active and queued split");
     assert(item("queue").closest("li").textContent.includes("draft only"), "Open draft-only policy is visible");
+    const noCaptainReason = "No live active Captain with pickup authority";
+    const pickupFlag = (executionId, itemId, reason = noCaptainReason) => ({
+      kind: "pickup_blocked", executionId, itemId, reason,
+      recovery: "Start or heartbeat an authorized Captain", firstSeen: hourAgo, notifyOwner: true, source: "server"
+    });
+    const noLive = flags.find(flag => flag.kind === "no_live_captain");
+    flags.splice(flags.indexOf(noLive), 1);
+    captainlessPickup = [
+      pickupFlag(queued.id, queued.itemId),
+      pickupFlag(resumed.id, resumed.itemId, noCaptainReason + "; previous Captain is stale"),
+      pickupFlag("off-page", "item-off-page")
+    ];
+    const differentBlocker = pickupFlag(blocked.id, blocked.itemId, "Repository checkout mapping is missing");
+    const derivedPickup = captainlessPickup[0];
+    const storedPickup = { ...pickupFlag("stored-off-page", "stored-item", noCaptainReason + "; review independently"),
+      source: "stored", recovery: "Review the stored pickup alert" };
+    const storedHeartbeat = { ...noLive, source: "stored", reason: "Separate heartbeat notice",
+      recovery: "Review the stored heartbeat alert" };
+    flags.push(noLive, differentBlocker, derivedPickup, storedPickup, storedHeartbeat);
+    const previousCaptains = captains.slice();
+    captains.splice(0, captains.length, ...previousCaptains.map(captain => ({ ...captain, live: false })));
+    refresh();
+    await tick();
+    const pickupGroup = () => section("needs").querySelector('[data-kind="captainless-pickup"]');
+    const pickupDisclosure = pickupGroup();
+    assert(pickupDisclosure && !pickupDisclosure.open && pickupDisclosure.querySelector("summary").textContent.includes("3 waiting"),
+      "One collapsed entry counts every affected execution, including off-page work");
+    assert(!pickupReads.length && !pickupDisclosure.querySelector("a"),
+      "Closed disclosure neither fetches nor renders pickup links");
+    assert(section("needs").querySelector("h2 .count").textContent === "5 on this page" &&
+      section("needs").textContent.includes(storedPickup.recovery) &&
+      section("needs").textContent.includes(storedHeartbeat.recovery) &&
+      section("needs").contains(item("wait")) && section("needs").contains(item("blocked")) &&
+      section("queued").contains(item("queue")) && section("queued").contains(item("resumed")),
+      "Captain-less pickup collapses without hiding owner questions or other blockers");
+    pickupDisclosure.querySelector("summary").click();
+    await tick();
+    assert(pickupReads.length === 1 && pickupGroup().open && pickupGroup().textContent.includes(noLive.recovery) &&
+      !pickupGroup().querySelector('a[href="/operator/executions/off-page"]'),
+    "The first page is bounded and the disclosure retains heartbeat recovery");
+    pickupGroup().querySelector('[data-direction="older"]').click();
+    await tick();
+    assert(pickupGroup().open && pickupGroup().querySelector('a[href="/operator/executions/off-page"]') &&
+      pickupGroup().querySelector("summary").textContent.includes("3 waiting"),
+    "Paging reveals the off-page link without changing the total");
+    flags.splice(flags.indexOf(noLive), 1);
+    captainlessPickup = [];
+    captains.splice(0, captains.length, ...previousCaptains);
+    refresh();
+    await tick();
+    assert(!pickupGroup() && section("needs").contains(item("blocked")) && section("needs").contains(item("wait")) &&
+      section("needs").contains(item("queue")) && section("needs").textContent.includes(storedPickup.recovery) &&
+      section("needs").textContent.includes(storedHeartbeat.recovery),
+      "Without a pickup group, no pickup or heartbeat alert is suppressed");
+    for (const flag of [derivedPickup, storedPickup, storedHeartbeat]) flags.splice(flags.indexOf(flag), 1);
+    flags.splice(flags.indexOf(differentBlocker), 1, noLive);
+    refresh();
+    await tick();
     const backlogGroup = section("flags").querySelector('[data-kind="queue_backlogged"]');
     assert(backlogGroup.classList.contains("t-info") && backlogGroup.textContent.includes("Queue backlogged") &&
       backlogGroup.textContent.includes("5 of 5"), "Full-capacity backlog is visible and informational");

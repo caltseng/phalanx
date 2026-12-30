@@ -238,33 +238,37 @@
     const ordered = [...groups.entries()].sort((a, b) =>
       Number(b[1].some(flag => flag.notifyOwner)) - Number(a[1].some(flag => flag.notifyOwner)) ||
       Number(a[0] === "queue_backlogged") - Number(b[0] === "queue_backlogged") || b[1].length - a[1].length);
-    return ordered.map(([kind, members]) => {
-      const notify = members.some(flag => flag.notifyOwner);
-      const informational = kind === "queue_backlogged" && !notify;
-      const oldest = Math.min(...members.map(flag => epoch(flag.firstSeen) ?? now));
-      const group = h("details", { class: "fgroup t-" + (notify ? "attn" : informational ? "info" : kind === "deployed" ? "ok" : "wait"), "data-kind": kind });
-      if (expandedGroups.has(kind)) group.open = true;
-      const reasons = [...new Set(members.map(flag => flag.reason))];
-      group.append(h("summary", { class: "line", "data-focus": "flag:" + kind },
-        flagGlyph(notify, informational),
-        h("span", { class: "name" }, h("strong", { text: label(kind) }), h("span", { class: "faint", text: " ×" + members.length })),
-        h("span", { class: "reason", title: reasons.join("\n"), text: reasons.length === 1 ? reasons[0] : reasons.length + " distinct reasons" }),
-        h("span", { class: "age" }, ago(oldest, now, { title: "Oldest first seen " + stamp(oldest) }))));
-      group.append(h("ul", { class: "flist" }, members.map(flag => {
-        const subject = titles.get(flag.executionId) || titles.get(flag.itemId) ||
-          (flag.itemId ? "item " + short(flag.itemId) : flag.captainId ? "Captain " + short(flag.captainId) : "system");
-        return h("li", { class: "line" }, h("span", {}),
-          h("span", { class: "name", title: subject }, flag.captainId ? captainReference(flag.captainId, captains) :
-            flag.executionId || flag.itemId ? h("a", {
-              href: "/operator/" + (flag.executionId ? "executions/" + encodeURIComponent(flag.executionId) :
-                "items/" + encodeURIComponent(flag.itemId)), text: subject
-            }) : subject),
-          h("span", { class: "reason", title: flag.reason + "\nRecovery: " + flag.recovery,
-            text: flag.reason + " → " + flag.recovery }),
-          ago(flag.firstSeen, now, { class: "age" }));
-      })));
-      return group;
-    });
+    return ordered.map(([kind, members]) => flagGroup(kind, members, titles, now, expandedGroups, captains));
+  }
+
+  function flagGroup(kind, members, titles, now, expandedGroups, captains, heading = {}) {
+    const notify = heading.notifyOwner ?? members.some(flag => flag.notifyOwner);
+    const informational = kind === "queue_backlogged" && !notify;
+    const oldest = heading.showAge === false ? null : Math.min(...members.map(flag => epoch(flag.firstSeen) ?? now));
+    const group = h("details", { class: "fgroup t-" + (notify ? "attn" : informational ? "info" : kind === "deployed" ? "ok" : "wait"), "data-kind": kind });
+    if (expandedGroups.has(kind)) group.open = true;
+    const reasons = [...new Set(members.map(flag => flag.reason))];
+    group.append(h("summary", { class: "line", "data-focus": "flag:" + kind },
+      flagGlyph(notify, informational),
+      h("span", { class: "name" }, h("strong", { text: heading.title ?? label(kind) }),
+        h("span", { class: "faint", text: " " + (heading.count ?? "×" + members.length) })),
+      h("span", { class: "reason", title: reasons.join("\n"),
+        text: heading.reason ?? (reasons.length === 1 ? reasons[0] : reasons.length + " distinct reasons") }),
+      h("span", { class: "age" }, oldest === null ? "" : ago(oldest, now, { title: "Oldest first seen " + stamp(oldest) }))));
+    group.append(h("ul", { class: "flist" }, members.map(flag => {
+      const subject = titles.get(flag.executionId) || titles.get(flag.itemId) ||
+        (flag.itemId ? "item " + short(flag.itemId) : flag.captainId ? "Captain " + short(flag.captainId) : "system");
+      return h("li", { class: "line" }, h("span", {}),
+        h("span", { class: "name", title: subject }, flag.captainId ? captainReference(flag.captainId, captains) :
+          flag.executionId || flag.itemId ? h("a", {
+            href: "/operator/" + (flag.executionId ? "executions/" + encodeURIComponent(flag.executionId) :
+              "items/" + encodeURIComponent(flag.itemId)), text: subject
+          }) : subject),
+        h("span", { class: "reason", title: flag.reason + "\nRecovery: " + flag.recovery,
+          text: flag.reason + " → " + flag.recovery }),
+        ago(flag.firstSeen, now, { class: "age" }));
+    })));
+    return group;
   }
 
   function captainRow(captain, titles, now) {
@@ -290,5 +294,5 @@
   }
 
   window.PhalanxOperatorRows = { flagIndex, flagsFor, reportLink, prCell, chips, captainReference,
-    itemCaptain, itemRow, closedRows, pager, section, list, flagGroups, captainRow };
+    itemCaptain, itemRow, closedRows, pager, section, list, flagGroup, flagGroups, captainRow };
 })();

@@ -505,6 +505,14 @@ func (tx *Tx) operatorFilterSQL(filter storage.OperatorFilter) (string, []any) {
 			AND ` + primary + ` IS NOT NULL
 			AND NOT EXISTS (` + tx.closedPRObservations("execution.id", primary) + `)`
 	}
+	if filter.PendingReadyPR {
+		primary := tx.json("execution.state_json", "primary_pr")
+		where += ` AND execution.outcome=` + tx.text("ready_for_check_in") + `
+			AND execution.stage=` + tx.text("delivery") + `
+			AND ` + primary + ` IS NOT NULL
+			AND NOT coalesce(pr.url=` + primary + ` AND (pr.state=` + tx.text("closed") +
+			` OR pr.merged=` + tx.sql("1", tx.text("true")) + `), false)`
+	}
 	if filter.Query != nil {
 		query := *filter.Query
 		number := any(nil)

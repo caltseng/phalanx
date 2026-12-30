@@ -114,6 +114,7 @@ GET /v1/issue-scout
 GET /v1/flags
 GET /v1/operator/executions
 GET /v1/operator/overview
+GET /v1/operator/pickup-links
 GET /v1/dispatch/settings
 GET /v1/captains
 GET /v1/captains/current

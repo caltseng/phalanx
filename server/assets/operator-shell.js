@@ -141,19 +141,29 @@
       return {
         kind: row.kind, itemId: row.item_id, executionId: row.execution_id, captainId: row.captain_id,
         reason: row.reason, recovery: row.recovery, firstSeen: row.first_seen,
-        notifyOwner: row.notify_owner === true
+        notifyOwner: row.notify_owner === true, source: row.source
       };
     }
 
     return {
       owner: signal => read("/v1/owner/status", signal),
       async overview({ signal }) {
-        const result = await read("/v1/operator/overview", signal);
-        if (!["needs_you", "running", "queued", "blocked", "waiting_on_checks"].every(name =>
-          Number.isSafeInteger(result.sections?.[name]) && result.sections[name] >= 0)) {
-          throw new Error("The server returned invalid global queue counts.");
-        }
-        return result;
+        return projected("/v1/operator/overview", signal, result => {
+          if (!["needs_you", "running", "queued", "blocked", "waiting_on_checks"].every(name =>
+            Number.isSafeInteger(result.sections?.[name]) && result.sections[name] >= 0)) {
+            throw new Error("The server returned invalid global queue counts.");
+          }
+          const pickup = result.captainless_pickup;
+          if (pickup !== undefined && (!Number.isSafeInteger(pickup) || pickup < 0)) {
+            throw new Error("The server returned an invalid Captain-less pickup count.");
+          }
+          return result;
+        });
+      },
+      pickupLinks({ cursor, signal }) {
+        return projected("/v1/operator/pickup-links?" + query(25, cursor), signal, result => ({
+          flags: pageRows(result.flags, 25).map(flag), next: nextCursor(result.next_cursor)
+        }));
       },
       async retryFinalization(item) {
         const path = "/operator/api/items/" + encodeURIComponent(item.itemId)

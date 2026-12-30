@@ -13,10 +13,11 @@
   const { h, safeUrl, readSignal, relativeAge } = window.PhalanxOperatorHelpers;
   const { brand, label, epoch, localTime, stamp, sessionTarget, toolbarIcon, runtimeIcon, machineMarker } =
     window.PhalanxOperatorFormat;
-  const { flagIndex, flagsFor, itemRow, closedRows, pager, section, list, flagGroups, captainRow } =
+  const { flagIndex, flagsFor, itemRow, closedRows, pager, section, list, flagGroup, flagGroups, captainRow } =
     window.PhalanxOperatorRows;
   const { renderDetail } = window.PhalanxOperatorDetail;
   const pageCount = count => count + " on this page";
+  const noPickupCaptain = "No live active Captain with pickup authority";
 
   function queryForm(action, props = {}, ...children) {
     return h("form", { action, method: "get", "data-query": "", ...props }, ...children);
@@ -77,9 +78,10 @@
     const page = options.page || "home";
     const routed = page === "detail";
     const slot = () => ({ rows: [], cursors: [null], next: null, updated: 0, failed: false, request: null });
+    const pickupGroup = "captainless-pickup";
     const state = {
       open: slot(), closed: slot(), flags: slot(), captains: slot(), overview: { ...slot(), data: null },
-      route: { ...slot(), data: null },
+      pickup: slot(), route: { ...slot(), data: null },
       expanded: null, expandedAt: 0, endedOpen: false, scoutOpen: false, legendOpen: false,
       details: new Map(), flagGroups: new Set(), seen: new Map(), changed: new Map()
     };
@@ -316,6 +318,27 @@
         state.overview.data = data.sections;
         state.overview.scout = data.issue_scout;
         state.overview.scoutNeeds = data.issue_scout_needs_owner || [];
+        state.overview.captainlessPickup = data.captainless_pickup;
+        if (!data.captainless_pickup) {
+          state.flagGroups.delete(pickupGroup);
+          resetPickup();
+        }
+      }
+    }
+
+    function resetPickup() {
+      state.pickup.request?.abort();
+      state.pickup = slot();
+    }
+
+    async function loadPickup() {
+      if (!state.flagGroups.has(pickupGroup) || !source.pickupLinks) return;
+      const target = state.pickup;
+      const data = await guarded(target, signal =>
+        source.pickupLinks({ cursor: target.cursors.at(-1), signal }));
+      if (data) {
+        target.rows = data.flags;
+        target.next = data.next;
       }
     }
 
@@ -400,6 +423,10 @@
           target.data = null;
           loadDetail(state.expanded);
         }
+      } else if (kind === "pickup") {
+        target.rows = [];
+        target.updated = 0;
+        loadPickup();
       } else {
         options.pageChanged?.(kind, target.cursors.at(-1));
         target.rows = [];
@@ -505,12 +532,27 @@
       const needs = [];
       const active = [];
       const queued = [];
-      const shown = new Set();
+      const captainlessCount = state.overview.captainlessPickup ?? 0;
+      const grouped = new Set();
+      const heartbeat = [];
+      const showPickupGroup = captainlessCount > 0 && page === "home" && enabled.open;
+      for (const flag of state.flags.rows) {
+        if (!showPickupGroup || !flag.notifyOwner || flag.source !== "server") continue;
+        if (flag.kind === "no_live_captain") {
+          heartbeat.push(flag);
+          grouped.add(flag);
+        } else if (flag.kind === "pickup_blocked" &&
+          (flag.reason === noPickupCaptain || flag.reason?.startsWith(noPickupCaptain + "; "))) {
+          grouped.add(flag);
+        }
+      }
+      const shown = new Set(grouped);
       for (const item of state.open.rows) {
         const flags = flagsFor(index, item);
         const finalizationWait = item.status === "waiting_for_external" &&
           (item.resumeTrigger === "retry finalization" || item.resumeTrigger === "scheduled finalization retry");
-        if (item.finalizationStalled || item.status === "waiting_for_input" || item.status === "failed" || flags.some(flag => flag.notifyOwner)) needs.push(item);
+        if (item.finalizationStalled || item.status === "waiting_for_input" || item.status === "failed" ||
+          flags.some(flag => flag.notifyOwner && !grouped.has(flag))) needs.push(item);
         else if (!finalizationWait && (item.status === "running" || (item.writer && item.writer.state !== "ended"))) active.push(item);
         else queued.push(item);
       }
@@ -548,12 +590,29 @@
           row.append(message);
           needContent.append(row);
         }
+        if (showPickupGroup) {
+          const expanded = state.flagGroups.has(pickupGroup);
+          const disclosure = flagGroup(pickupGroup, expanded ? [...state.pickup.rows, ...heartbeat] : [],
+            titles, now, state.flagGroups, view.captains, {
+              title: "Pickup blocked", count: captainlessCount + " waiting", reason: noPickupCaptain,
+              notifyOwner: true, showAge: false
+            });
+          if (expanded) {
+            if (state.pickup.failed || !state.pickup.updated || !state.pickup.rows.length) {
+              disclosure.append(h("p", { text: state.pickup.failed ? "Could not load pickup waits."
+                : !state.pickup.updated ? "Loading pickup waits..." : "No pickup waits on this page." }));
+            }
+            const navigation = pager("pickup", state.pickup, "pickup waits");
+            if (navigation) disclosure.append(navigation);
+          }
+          needContent.append(h("div", { class: "rows flags" }, disclosure));
+        }
         if (looseNotify.length) needContent.append(h("div", { class: "rows flags" },
           flagGroups(looseNotify, titles, now, state.flagGroups, view.captains)));
-        needContent.append(needRows.length || !looseNotify.length
+        const needCount = needs.length + looseNotify.length + scoutNeeds.length + Number(captainlessCount > 0);
+        needContent.append(needRows.length || (!looseNotify.length && !captainlessCount)
           ? list(needRows, state.open.updated ? "No work needing you on this page." : "Loading…", "items") : "");
-        sections.push(section("needs", "Needs you", pageCount(needs.length + looseNotify.length + scoutNeeds.length),
-          needs.length + looseNotify.length + scoutNeeds.length ? "attn" : "", needContent));
+        sections.push(section("needs", "Needs you", pageCount(needCount), needCount ? "attn" : "", needContent));
       }
       const scout = state.overview.scout;
       if (page === "home" && scout) {
@@ -700,6 +759,7 @@
       if (enabled.flags) loadFlags();
       if (enabled.captains) loadCaptains();
       if (enabled.overview) loadOverview();
+      loadPickup();
       if (state.expanded) loadDetail(state.expanded);
     }
 
@@ -825,8 +885,14 @@
         if (group.open) expandedCancellations.add(group.dataset.group);
         else expandedCancellations.delete(group.dataset.group);
       } else if (group.matches(".fgroup")) {
+        const wasOpen = state.flagGroups.has(group.dataset.kind);
         if (group.open) state.flagGroups.add(group.dataset.kind);
         else state.flagGroups.delete(group.dataset.kind);
+        if (group.dataset.kind === pickupGroup && group.open !== wasOpen) {
+          if (group.open) loadPickup();
+          else resetPickup();
+          renderRead();
+        }
       } else if (group.matches(".ended-captains")) state.endedOpen = group.open;
       else if (group.matches(".identity-legend")) state.legendOpen = group.open;
     }
@@ -894,7 +960,7 @@
       root.removeEventListener("focusin", showTooltip);
       root.removeEventListener("pointerover", showTooltip);
       document.removeEventListener("click", closeOutside);
-      for (const target of [state.open, state.closed, state.route, state.flags, state.captains, state.overview, ...state.details.values()]) target.request?.abort();
+      for (const target of [state.open, state.closed, state.route, state.flags, state.captains, state.overview, state.pickup, ...state.details.values()]) target.request?.abort();
       root.replaceChildren();
     };
   }
