@@ -610,6 +610,7 @@ class Reconciler:
     def notify_owner(self):
         if self.notify is None:
             return
+        failures = []
         for flag in self.api.call("/v1/flags")["flags"]:
             key = (flag["kind"], flag["item_id"], flag["execution_id"], flag["captain_id"], flag["first_seen"])
             if not flag["notify_owner"] or key in self.notified:
@@ -617,9 +618,12 @@ class Reconciler:
             try:
                 self.notify({"event": "flag", **flag})
             except (OSError, subprocess.SubprocessError) as error:
-                # Not marked notified, so the next pass retries it.
-                raise ReconcilerError(f"notify_command failed: {error}") from None
+                # Not marked notified, so the next pass retries it; later flags are still tried.
+                failures.append(str(error))
+                continue
             self.notified.add(key)
+        if failures:
+            raise ReconcilerError(f"notify_command failed: {'; '.join(failures)}")
 
     def run(self, stop, interval=PASS_SECONDS, once=False):
         """Run passes while holding the state directory, so no other reconciler removes its scratch."""
