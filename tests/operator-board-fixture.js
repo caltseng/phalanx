@@ -215,6 +215,7 @@
   let releaseOverview;
   const firstOverview = new Promise(resolve => { releaseOverview = resolve; });
   let overviewReady = false;
+  let captainlessPickup = [];
   const scoutDecisions = [];
   let scoutState = "failed";
   let scoutCompleted = false;
@@ -238,7 +239,7 @@
         last_pass: { failure_kind: "github", failure_status: 403, repository_index: 0, page: 2,
           completed_at: scoutCompleted ? hourAgo : null, retry_at: now },
         resume_trigger: "Restore GitHub access; next Captain wake resumes." },
-      issue_scout_needs_owner: scoutNeeds
+      issue_scout_needs_owner: scoutNeeds, captainlessPickup
     });
   };
   const accountControl = document.createElement("details");
@@ -973,21 +974,20 @@
     });
     const noLive = flags.find(flag => flag.kind === "no_live_captain");
     flags.splice(flags.indexOf(noLive), 1);
-    const pickupFlags = [
+    captainlessPickup = [
       pickupFlag(queued.id, queued.itemId),
       pickupFlag(resumed.id, resumed.itemId, noCaptainReason + "; previous Captain is stale"),
-      pickupFlag("off-page", "item-off-page"),
-      pickupFlag(waiting.id, waiting.itemId)
+      pickupFlag("off-page", "item-off-page")
     ];
     const differentBlocker = pickupFlag(blocked.id, blocked.itemId, "Repository checkout mapping is missing");
-    flags.push(noLive, ...pickupFlags, differentBlocker);
+    flags.push(noLive, differentBlocker);
     const previousCaptains = captains.slice();
     captains.splice(0, captains.length, ...previousCaptains.map(captain => ({ ...captain, live: false })));
     refresh();
     await tick();
     const pickupGroup = () => section("needs").querySelector('[data-kind="captainless-pickup"]');
     const pickupDisclosure = pickupGroup();
-    assert(pickupDisclosure && !pickupDisclosure.open && pickupDisclosure.querySelector("summary").textContent.includes("4 waiting"),
+    assert(pickupDisclosure && !pickupDisclosure.open && pickupDisclosure.querySelector("summary").textContent.includes("3 waiting"),
       "One collapsed entry counts every affected execution, including off-page work");
     assert(section("needs").querySelector("h2 .count").textContent === "3 on this page" &&
       !section("needs").querySelector('[data-kind="no_live_captain"]') &&
@@ -998,7 +998,8 @@
     await tick();
     assert(pickupGroup().open && pickupGroup().querySelector('a[href="/operator/executions/off-page"]') &&
       pickupGroup().textContent.includes(noLive.recovery), "Disclosure links affected work and retains heartbeat recovery");
-    flags.splice(flags.indexOf(noLive), pickupFlags.length + 1);
+    flags.splice(flags.indexOf(noLive), 1);
+    captainlessPickup = [];
     captains.splice(0, captains.length, ...previousCaptains);
     refresh();
     await tick();

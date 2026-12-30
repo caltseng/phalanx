@@ -316,6 +316,7 @@
         state.overview.data = data.sections;
         state.overview.scout = data.issue_scout;
         state.overview.scoutNeeds = data.issue_scout_needs_owner || [];
+        state.overview.captainlessPickup = data.captainlessPickup || [];
       }
     }
 
@@ -488,11 +489,18 @@
       const needs = [];
       const active = [];
       const queued = [];
-      const captainless = state.flags.rows.filter(flag => flag.notifyOwner && flag.kind === "pickup_blocked" &&
-        (flag.reason === noPickupCaptain || flag.reason?.startsWith(noPickupCaptain + "; ")));
-      const grouped = new Set(captainless);
-      if (captainless.length) {
-        for (const flag of state.flags.rows) if (flag.kind === "no_live_captain" && flag.notifyOwner) grouped.add(flag);
+      const captainless = state.overview.captainlessPickup || [];
+      const grouped = new Set();
+      const heartbeat = [];
+      for (const flag of state.flags.rows) {
+        if (!flag.notifyOwner) continue;
+        if (captainless.length && flag.kind === "no_live_captain") {
+          heartbeat.push(flag);
+          grouped.add(flag);
+        } else if (state.overview.captainlessPickup && flag.kind === "pickup_blocked" &&
+          (flag.reason === noPickupCaptain || flag.reason?.startsWith(noPickupCaptain + "; "))) {
+          grouped.add(flag);
+        }
       }
       const shown = new Set(grouped);
       for (const item of state.open.rows) {
@@ -540,7 +548,7 @@
           needContent.append(row);
         }
         if (captainless.length) needContent.append(h("div", { class: "rows flags" },
-          flagGroup("captainless-pickup", [...grouped], titles, now, state.flagGroups, view.captains, {
+          flagGroup("captainless-pickup", [...captainless, ...heartbeat], titles, now, state.flagGroups, view.captains, {
             title: "Pickup blocked", count: captainless.length + " waiting", reason: noPickupCaptain
           })));
         if (looseNotify.length) needContent.append(h("div", { class: "rows flags" },

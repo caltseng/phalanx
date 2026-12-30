@@ -147,12 +147,13 @@
     return {
       owner: signal => read("/v1/owner/status", signal),
       async overview({ signal }) {
-        const result = await read("/v1/operator/overview", signal);
-        if (!["needs_you", "running", "queued", "blocked", "waiting_on_checks"].every(name =>
-          Number.isSafeInteger(result.sections?.[name]) && result.sections[name] >= 0)) {
-          throw new Error("The server returned invalid global queue counts.");
-        }
-        return result;
+        return projected("/v1/operator/overview", signal, result => {
+          if (!["needs_you", "running", "queued", "blocked", "waiting_on_checks"].every(name =>
+            Number.isSafeInteger(result.sections?.[name]) && result.sections[name] >= 0)) {
+            throw new Error("The server returned invalid global queue counts.");
+          }
+          return { ...result, captainlessPickup: (result.captainless_pickup || []).map(flag) };
+        });
       },
       async decideScout(issue, decision) {
         const path = "/operator/api/issue-scout/" + encodeURIComponent(issue.repository_id)

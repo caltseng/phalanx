@@ -306,6 +306,29 @@ func outcomeCounts() map[string]int64 {
 	return map[string]int64{"report_stored": 0, "draft_published": 0, "ready_for_check_in": 0, "checked_in": 0, "failed": 0, "cancelled": 0}
 }
 
+func operatorCaptainlessPickup(tx storage.Tx, now time.Time, current pickupContext) ([]FlagView, error) {
+	waiting := []FlagView{}
+	if len(current.Captains) > 0 || current.Capacity.Paused {
+		return waiting, nil
+	}
+	rows, err := tx.OverdueQueue(now.UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		decision, err := pickupDecision(row, now, current)
+		if err != nil {
+			return nil, err
+		}
+		if decision.Code == "no_captain" {
+			waiting = append(waiting, serverFlag("pickup_blocked", *decision.Reason, decision.Trigger,
+				timestamp(time.UnixMilli(*row.ReadySince).UTC()),
+				contract.FlagKey{ItemID: row.ItemID, ExecutionID: row.ID}, true))
+		}
+	}
+	return waiting, nil
+}
+
 func (a *App) OperatorOverview(ctx context.Context, condition ConditionalRead) (OperatorResponse, error) {
 	var response OperatorResponse
 	err := a.Store.Read(ctx, func(tx storage.Tx) error {
@@ -320,6 +343,10 @@ func (a *App) OperatorOverview(ctx context.Context, condition ConditionalRead) (
 		}
 		response.ETag, response.NotModified, err = operatorValidator(tx, now, current, condition, scouting)
 		if err != nil || response.NotModified {
+			return err
+		}
+		waiting, err := operatorCaptainlessPickup(tx, now, current.Pickup)
+		if err != nil {
 			return err
 		}
 		open, err := tx.OperatorOpenCounts()
@@ -395,6 +422,7 @@ func (a *App) OperatorOverview(ctx context.Context, condition ConditionalRead) (
 			age = &value
 		}
 		response.Body = map[string]any{"issue_scout": scouting, "issue_scout_needs_owner": needs,
+			"captainless_pickup": waiting,
 			"generated_at": timestamp(now), "sections": sections, "closed_24h": closed,
 			"dispatch": map[string]any{"paused": current.Pickup.Capacity.Paused,
 				"paused_scopes": current.Pickup.Capacity.PausedScopes},
