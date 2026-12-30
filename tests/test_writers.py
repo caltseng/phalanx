@@ -1037,6 +1037,24 @@ class WriterCapacityTest(WriterBase, unittest.TestCase):
         self.assertIsNone(current["state"]["ready_revision"])
         self.assertEqual(self.observe(delivery, head_sha=OTHER)["state"]["ready_revision"]["head"], OTHER)
 
+    def test_fenced_legacy_readiness_does_not_block_stop_confirmation(self):
+        publication, token = self.publish("checked_in")
+        delivery = self.submit(token, publication, pr_url=PR_URL)
+        ready = self.observe(delivery)
+        self.capacity(token, "building")
+        self.capacity(token, "delivering", head=OTHER)
+        with write_transaction(self.path) as db:
+            db.execute("UPDATE executions SET state_json=? WHERE id=?",
+                       (encode(ready["state"]), delivery["id"]))
+
+        item_id = delivery["item_id"]
+        self.ok(f"/v1/items/{item_id}/executions/{delivery['id']}/cancel", OWNER,
+                {"expected_version": self.version(item_id), "reason": "Not needed"})
+        ended = self.withdraw_binding(delivery)
+        self.assertEqual(ended["writer"]["state"], "ended")
+        self.assertIsNone(ended["state"]["stopping"])
+        self.assertEqual(ended["state"]["pending_output"], "cancelled")
+
     def test_capacity_cli_fences_the_reviewed_head_at_publication_handoff(self):
         publication, token = self.publish("ready_for_check_in")
         self.submit(token, publication, pr_url=PR_URL)

@@ -296,7 +296,8 @@ func (a *App) releaseWriter(tx storage.Tx, writer storage.WriterRecord, reason s
 	if err != nil {
 		return err
 	}
-	if state.Stage == Delivery && state.ReadyRevision != nil && !Terminal(state.Status) {
+	if state.Stage == Delivery && state.ReadyRevision != nil &&
+		!Terminal(state.Status) && state.Stopping == nil && state.PendingOutput == nil {
 		superseded, err := readinessSuperseded(tx, row.ID, state.ReadyRevision.Head)
 		if err != nil {
 			return err
