@@ -128,12 +128,16 @@ Valid repository mappings take effect per pass; onboarding needs no restart. Inv
 keep the last valid map and report repair guidance. See
 [reconciler configuration](configuration.md#reconciler-config).
 
-After configuring the generated files, set the shell's `PHALANX_DB` to the absolute path
-recorded in `private.env` for SQLite (or set the [PostgreSQL storage settings](configuration.md#local-storage-modes)).
-Run `initialize` with the verified binary, for example
-`& "D:\packages\reviewed\phalanx-server.exe" initialize` in PowerShell or
-`/opt/phalanx/reviewed/phalanx-server initialize` in a POSIX shell.
-Only after it succeeds, run `python -m phalanx deploy run --home <absolute-muster-path> server`.
+After configuring the generated files, initialize the selected database:
+
+- **SQLite:** Set the shell's `PHALANX_DB` to the absolute path in `private.env`. Run
+  `& "D:\packages\reviewed\phalanx-server.exe" initialize` in PowerShell or
+  `/opt/phalanx/reviewed/phalanx-server initialize` in a POSIX shell, using your verified package path.
+- **PostgreSQL:** Use the [PostgreSQL storage settings](configuration.md#local-storage-modes)
+  and the [native `phalanx-postgres initialize` procedure](../server/internal/postgres/README.md#explicit-native-command),
+  not `phalanx-server initialize`.
+
+Only after initialization succeeds, run `python -m phalanx deploy run --home <absolute-muster-path> server`.
 After health, authentication and repository setup, run
 `python -m phalanx deploy run --home <absolute-muster-path> reconciler` in a second shell.
 Replace `<absolute-muster-path>` with the same home created by `deploy init`.
