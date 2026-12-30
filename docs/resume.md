@@ -36,13 +36,14 @@ to repair an existing installation.
 ## Reconcile native sessions
 
 A fresh Captain reads server writer registrations and the runtime's session list.
-Find an unconfirmed launch by its exact nonce before launching anything else. Confirm a
-matching native session; do not infer failure from a missing launch reply. Resume a stopped
-writer or replace it only after confirming its session stopped and preserving its local work.
-Writer credentials fence attempts without timed expiry. Workers resume with `phalanx work status`
-and `phalanx work next`; they retry uncertain result posts idempotently.
+Reconcile an unconfirmed reservation by its full nonce before retrying that item, and confirm
+any matching native session. Do not infer failure from a missing launch reply. Other eligible
+items can proceed within current capacity; see [Writer registration and fencing](direct-sessions.md#writer-registration-and-fencing).
+Resume a stopped writer or replace it only after confirming its session stopped and preserving its local work.
+Writer credentials fence attempts without timed expiry. Workers resume with `python -m phalanx work status`
+and `python -m phalanx work next`; they retry uncertain result posts idempotently.
 
-Check the operator board and `phalanx inbox` for questions, trust blocks, stale Captains,
+Check the operator board and `python -m phalanx inbox` for questions, trust blocks, stale Captains,
 stale observations and stopped writers. Only the owner approves runtime repository trust.
 Check that Captain wakes and the keeper schedule survived the reboot; runtime scheduling
 persistence is not assumed. See [recovery](recovery.md) for ambiguous cases.

@@ -3,7 +3,7 @@
 `phx shift codex-thread --captain ID --launch FILE` opens a Codex worker thread at an item's
 prepared worktree without registering a Codex project. See the Codex column in
 [runtime capabilities](runtime-capabilities.md). The launcher needs a shift config whose
-`runtime` is `codex`. `FILE` is the saved `shift launch` JSON, kept outside the worktree.
+`runtime` is `codex`. For `FILE`, see [Per-writer launch files](direct-sessions.md#per-writer-launch-files).
 
 The command talks JSON-RPC to a local Codex app-server and:
 

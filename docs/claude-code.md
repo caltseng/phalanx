@@ -35,7 +35,7 @@ See the Claude Code column in [runtime capabilities](runtime-capabilities.md).
 
 ## Launch a writer
 
-1. The Captain saves `shift launch`'s JSON outside the worktree and runs
+1. The Captain saves a [per-writer launch file](direct-sessions.md#per-writer-launch-files) and runs
    `shift claude-writer --captain <ID> --launch <file>`.
 2. The session ID is derived from the writer nonce, so reruns find the same transcript. The
    kickoff is staged as `phalanx-kickoff.md` in the item's Git directory, and the prompt tells
