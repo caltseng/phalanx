@@ -115,7 +115,7 @@
     ...["active_overdue", "checks_failed"].map(kind => ({
       kind, executionId: "layout-delivery", reason: kind, recovery: "Reconcile", firstSeen: now, notifyOwner: false
     })).filter(() => checkActiveLayout),
-    { kind: "no_live_captain", reason: "No Captain heartbeat", recovery: "Start a Captain", firstSeen: now, notifyOwner: true },
+    { kind: "no_live_captain", reason: "No Captain heartbeat", recovery: "Start a Captain", firstSeen: now, notifyOwner: true, source: "server" },
     { kind: "captain_session", captainId: "cap-ended", reason: "Ended session", recovery: "Review handoff", firstSeen: now, notifyOwner: false }
   ];
   const captains = [
@@ -979,7 +979,7 @@
     const noCaptainReason = "No live active Captain with pickup authority";
     const pickupFlag = (executionId, itemId, reason = noCaptainReason) => ({
       kind: "pickup_blocked", executionId, itemId, reason,
-      recovery: "Start or heartbeat an authorized Captain", firstSeen: hourAgo, notifyOwner: true
+      recovery: "Start or heartbeat an authorized Captain", firstSeen: hourAgo, notifyOwner: true, source: "server"
     });
     const noLive = flags.find(flag => flag.kind === "no_live_captain");
     flags.splice(flags.indexOf(noLive), 1);
@@ -989,7 +989,12 @@
       pickupFlag("off-page", "item-off-page")
     ];
     const differentBlocker = pickupFlag(blocked.id, blocked.itemId, "Repository checkout mapping is missing");
-    flags.push(noLive, differentBlocker);
+    const derivedPickup = captainlessPickup[0];
+    const storedPickup = { ...pickupFlag("stored-off-page", "stored-item", noCaptainReason + "; review independently"),
+      source: "stored", recovery: "Review the stored pickup alert" };
+    const storedHeartbeat = { ...noLive, source: "stored", reason: "Separate heartbeat notice",
+      recovery: "Review the stored heartbeat alert" };
+    flags.push(noLive, differentBlocker, derivedPickup, storedPickup, storedHeartbeat);
     const previousCaptains = captains.slice();
     captains.splice(0, captains.length, ...previousCaptains.map(captain => ({ ...captain, live: false })));
     refresh();
@@ -1000,8 +1005,9 @@
       "One collapsed entry counts every affected execution, including off-page work");
     assert(!pickupReads.length && !pickupDisclosure.querySelector("a"),
       "Closed disclosure neither fetches nor renders pickup links");
-    assert(section("needs").querySelector("h2 .count").textContent === "3 on this page" &&
-      !section("needs").querySelector('[data-kind="no_live_captain"]') &&
+    assert(section("needs").querySelector("h2 .count").textContent === "5 on this page" &&
+      section("needs").textContent.includes(storedPickup.recovery) &&
+      section("needs").textContent.includes(storedHeartbeat.recovery) &&
       section("needs").contains(item("wait")) && section("needs").contains(item("blocked")) &&
       section("queued").contains(item("queue")) && section("queued").contains(item("resumed")),
       "Captain-less pickup collapses without hiding owner questions or other blockers");
@@ -1020,8 +1026,11 @@
     captains.splice(0, captains.length, ...previousCaptains);
     refresh();
     await tick();
-    assert(!pickupGroup() && section("needs").contains(item("blocked")) && section("needs").contains(item("wait")),
-      "When a live authorized Captain returns, only the Captain-less pickup entry disappears");
+    assert(!pickupGroup() && section("needs").contains(item("blocked")) && section("needs").contains(item("wait")) &&
+      section("needs").contains(item("queue")) && section("needs").textContent.includes(storedPickup.recovery) &&
+      section("needs").textContent.includes(storedHeartbeat.recovery),
+      "Without a pickup group, no pickup or heartbeat alert is suppressed");
+    for (const flag of [derivedPickup, storedPickup, storedHeartbeat]) flags.splice(flags.indexOf(flag), 1);
     flags.splice(flags.indexOf(differentBlocker), 1, noLive);
     refresh();
     await tick();

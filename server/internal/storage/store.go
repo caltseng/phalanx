@@ -60,7 +60,8 @@ type Tx interface {
 	ClearFlag(kind, itemID, executionID, captainID string) (bool, error)
 	FlagWriters(executionID string) ([]FlagWriter, error)
 	OverdueQueue(cutoffMS int64) ([]QueueProjection, error)
-	VisitOverdueQueue(cutoffMS int64, afterMS *int64, afterID string, visit func(QueueProjection) (bool, error)) error
+	VisitOverdueQueue(cutoffMS int64, visit func(QueueProjection) (bool, error)) error
+	VisitOperatorReadyQueue(cutoffMS int64, after *OperatorCursor, visit func(QueueProjection) (bool, error)) error
 	ActiveCaptainHolds() ([]CaptainHold, error)
 	OldestOpenWork() (*string, error)
 	RegisteredSessionReferences() ([]SessionReference, error)

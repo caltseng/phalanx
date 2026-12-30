@@ -517,12 +517,13 @@
       const captainlessCount = state.overview.captainlessPickup ?? 0;
       const grouped = new Set();
       const heartbeat = [];
+      const showPickupGroup = captainlessCount > 0 && page === "home" && enabled.open;
       for (const flag of state.flags.rows) {
-        if (!flag.notifyOwner) continue;
-        if (captainlessCount && flag.kind === "no_live_captain") {
+        if (!showPickupGroup || !flag.notifyOwner || flag.source !== "server") continue;
+        if (flag.kind === "no_live_captain") {
           heartbeat.push(flag);
           grouped.add(flag);
-        } else if (state.overview.captainlessPickup !== undefined && flag.kind === "pickup_blocked" &&
+        } else if (flag.kind === "pickup_blocked" &&
           (flag.reason === noPickupCaptain || flag.reason?.startsWith(noPickupCaptain + "; "))) {
           grouped.add(flag);
         }
@@ -572,7 +573,7 @@
           row.append(message);
           needContent.append(row);
         }
-        if (captainlessCount) {
+        if (showPickupGroup) {
           const expanded = state.flagGroups.has(pickupGroup);
           const disclosure = flagGroup(pickupGroup, expanded ? [...state.pickup.rows, ...heartbeat] : [],
             titles, now, state.flagGroups, view.captains, {

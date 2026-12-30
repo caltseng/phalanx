@@ -116,9 +116,10 @@ Needs you contains questions, failures and owner-notify flags, including those w
 visible items. Question expansion shows prompt/options/default and exact reply command;
 D2 proposes forms. When no live active Captain has pickup authority, one expandable
 entry shows the server's exact count and loads paginated links only when expanded,
-including work beyond the current item page. Any no-live-Captain alert and its recovery
-guidance appear in the same disclosure. Items with other owner-notify reasons
-still have their own entries, and affected queued work remains in Queued and waiting.
+including work beyond the current item page. The server-derived no-live-Captain
+alert and its recovery guidance appear in the same disclosure. Separately stored
+alerts and items with other owner-notify reasons still have their own entries,
+and affected queued work remains in Queued and waiting.
 Other flags group by kind, reason/count and oldest first-seen age,
 expanding to recovery/item links; rows also carry flag chips.
 

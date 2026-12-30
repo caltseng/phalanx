@@ -140,7 +140,7 @@
       return {
         kind: row.kind, itemId: row.item_id, executionId: row.execution_id, captainId: row.captain_id,
         reason: row.reason, recovery: row.recovery, firstSeen: row.first_seen,
-        notifyOwner: row.notify_owner === true
+        notifyOwner: row.notify_owner === true, source: row.source
       };
     }
 

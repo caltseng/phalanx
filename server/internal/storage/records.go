@@ -127,9 +127,9 @@ type FlagWriter struct {
 }
 
 type QueueProjection struct {
-	ID, ItemID, RepositoryID, Stage, StateJSON string
-	ReadySince, RetryAt                        *int64
-	DependencyWait                             *string
+	ID, ItemID, RepositoryID, Stage, StateJSON, CreatedAt string
+	ReadySince, RetryAt                                   *int64
+	DependencyWait                                        *string
 }
 
 type CaptainHold struct{ ExecutionID, CaptainID, Reason string }

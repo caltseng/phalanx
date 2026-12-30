@@ -95,7 +95,7 @@ func (tx *Tx) FlagWriters(executionID string) ([]storage.FlagWriter, error) {
 
 func (tx *Tx) OverdueQueue(cutoffMS int64) ([]storage.QueueProjection, error) {
 	result := []storage.QueueProjection{}
-	err := tx.VisitOverdueQueue(cutoffMS, nil, "", func(row storage.QueueProjection) (bool, error) {
+	err := tx.visitReadyQueue(cutoffMS, ` ORDER BY e.ready_since,e.id`, nil, func(row storage.QueueProjection) (bool, error) {
 		result = append(result, row)
 		return true, nil
 	})
@@ -105,17 +105,28 @@ func (tx *Tx) OverdueQueue(cutoffMS int64) ([]storage.QueueProjection, error) {
 	return result, nil
 }
 
-func (tx *Tx) VisitOverdueQueue(cutoffMS int64, afterMS *int64, afterID string, visit func(storage.QueueProjection) (bool, error)) error {
+func (tx *Tx) VisitOverdueQueue(cutoffMS int64, visit func(storage.QueueProjection) (bool, error)) error {
+	return tx.visitReadyQueue(cutoffMS, "", nil, visit)
+}
+
+func (tx *Tx) VisitOperatorReadyQueue(cutoffMS int64, after *storage.OperatorCursor, visit func(storage.QueueProjection) (bool, error)) error {
+	// Match operator_open so the dashboard can seek and stream without sorting the queue.
+	ordered := " AND e.status NOT IN " + tx.terminalStatuses() +
+		" AND (CASE e.status WHEN " + tx.text("waiting_for_input") + " THEN 0 ELSE 1 END)=1"
+	var args []any
+	if after != nil {
+		ordered += ` AND (e.created_at,e.id)>(?,?)`
+		args = append(args, after.Stamp, after.ID)
+	}
+	return tx.visitReadyQueue(cutoffMS, ordered+` ORDER BY e.created_at,e.id`, args, visit)
+}
+
+func (tx *Tx) visitReadyQueue(cutoffMS int64, suffix string, parameters []any, visit func(storage.QueueProjection) (bool, error)) error {
 	query := `SELECT e.id,e.item_id,e.queue_repository,e.stage,e.state_json,
-		e.ready_since,e.retry_at,e.dependency_wait_json FROM executions e WHERE e.status=` + tx.text("queued") + `
+		e.created_at,e.ready_since,e.retry_at,e.dependency_wait_json FROM executions e WHERE e.status=` + tx.text("queued") + `
 		AND e.ready_since<=? AND e.dependency_wait_json IS NULL
 		AND NOT EXISTS(SELECT 1 FROM writers WHERE execution_id=e.id AND ended_at IS NULL)`
-	args := []any{cutoffMS}
-	if afterMS != nil {
-		query += ` AND (e.ready_since,e.id)>(?,?)`
-		args = append(args, *afterMS, afterID)
-	}
-	rows, err := tx.conn.QueryContext(tx.ctx, query+` ORDER BY e.ready_since,e.id`, args...)
+	rows, err := tx.conn.QueryContext(tx.ctx, query+suffix, append([]any{cutoffMS}, parameters...)...)
 	if err != nil {
 		return err
 	}
@@ -123,7 +134,7 @@ func (tx *Tx) VisitOverdueQueue(cutoffMS int64, afterMS *int64, afterID string, 
 	for rows.Next() {
 		var row storage.QueueProjection
 		if err := rows.Scan(&row.ID, &row.ItemID, &row.RepositoryID, &row.Stage, &row.StateJSON,
-			&row.ReadySince, &row.RetryAt, &row.DependencyWait); err != nil {
+			&row.CreatedAt, &row.ReadySince, &row.RetryAt, &row.DependencyWait); err != nil {
 			return err
 		}
 		more, err := visit(row)

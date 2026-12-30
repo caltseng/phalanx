@@ -320,18 +320,8 @@ func operatorCaptainlessPickup(tx storage.Tx, now time.Time, current pickupConte
 	if len(current.Captains) > 0 || current.Capacity.Paused {
 		return page, nil
 	}
-	var afterMS *int64
-	var afterID string
-	if after != nil {
-		stamp, err := time.Parse(time.RFC3339Nano, after.Stamp)
-		if err != nil {
-			return page, &BadRequest{"Invalid cursor"}
-		}
-		ms := stamp.UnixMilli()
-		afterMS, afterID = &ms, after.ID
-	}
 	var last []any
-	err := tx.VisitOverdueQueue(now.UnixMilli(), afterMS, afterID, func(row storage.QueueProjection) (bool, error) {
+	visit := func(row storage.QueueProjection) (bool, error) {
 		decision, err := pickupDecision(row, now, current)
 		if err != nil {
 			return false, err
@@ -354,9 +344,15 @@ func operatorCaptainlessPickup(tx storage.Tx, now time.Time, current pickupConte
 		ready := timestamp(time.UnixMilli(*row.ReadySince).UTC())
 		page.Flags = append(page.Flags, serverFlag("pickup_blocked", *decision.Reason, decision.Trigger,
 			ready, contract.FlagKey{ItemID: row.ItemID, ExecutionID: row.ID}, true))
-		last = []any{ready, row.ID}
+		last = []any{row.CreatedAt, row.ID}
 		return true, nil
-	})
+	}
+	var err error
+	if limit == 0 {
+		err = tx.VisitOverdueQueue(now.UnixMilli(), visit)
+	} else {
+		err = tx.VisitOperatorReadyQueue(now.UnixMilli(), after, visit)
+	}
 	return page, err
 }
 
