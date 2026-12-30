@@ -162,7 +162,8 @@
     }]
   };
   const detailData = (item, cursor) => ({
-    item, attempt: "att2",
+    item: item.id === "wait" ? { ...item, acceptanceCriteria: ["Confirm the deployment region."] } : item,
+    attempt: "att2",
     usage: item.id === "run" ? usageFixture : undefined,
     question: item.id === "wait" ? { prompt: "Which target?", options: ["staging", "prod"], proposedDefault: "staging" } : null,
     dependencies: item.waitDependencies || [{ title: "Build", milestone: "verified", status: "satisfied" }],
@@ -1309,7 +1310,8 @@
     await tick();
     assert(healthLabel() === "Partial" && expandedQuestion().querySelector(".warn")?.textContent.includes("stale") &&
       expandedQuestion().textContent.includes("Previous question (not current)") &&
-      expandedQuestion().textContent.includes(waitingRow.waitReason) && !replyCommand(),
+      expandedQuestion().textContent.includes(waitingRow.waitReason) &&
+      expandedQuestion().textContent.includes("Confirm the deployment region.") && !replyCommand(),
     "A failed detail read marks the board partial and keeps the new list version without the old reply");
     assert(item("run").closest(".line").textContent === collapsedRow &&
       item("run").getAttribute("aria-expanded") === "false", "Staleness does not change collapsed rows");
@@ -1321,25 +1323,16 @@
     await tick();
     assert(healthLabel() === "Stale" && expandedQuestion().querySelector(".warn")?.textContent.includes("out of sync") &&
       !replyCommand(), "A successful read at the wrong version does not restore the reply");
+    waitingRow = { ...waitingRow, nextAction: "Await the owner's region decision." };
     refresh();
     await tick();
-    pending({ ...detailData(waitingRow, null), question: { prompt: "Which region?" } });
+    pending({ ...detailData({ ...waitingRow, nextAction: "Next to run" }, null), question: { prompt: "Which region?" } });
     await tick();
     assert(healthLabel() === "Live" && !expandedQuestion().querySelector(".warn") &&
-      expandedQuestion().textContent.includes("Which region?") && replyCommand()?.includes("--version 4"),
+      expandedQuestion().textContent.includes("Which region?") && replyCommand()?.includes("--version 4") &&
+      expandedQuestion().textContent.includes(waitingRow.nextAction) && !expandedQuestion().textContent.includes("Next to run"),
     "Matching detail restores freshness and only the latest reply");
 
-    closedWaitingRow = { ...waitingRow, version: 5, status: "cancelled", outcome: "cancelled", closedAt: now };
-    refresh();
-    await tick();
-    assert(healthLabel() === "Stale" && root.querySelectorAll('button[data-item="wait"]').length === 2 &&
-      root.querySelectorAll("#detail-wait").length === 1 &&
-      expandedQuestion().closest(".sec-recently-closed") && !replyCommand(),
-    "A newer closed row invalidates the reply even while the old open row and detail are still present");
-    pending(detailData(waitingRow, null));
-    await tick();
-
-    closedWaitingRow = null;
     waitingRow = { ...waitingRow, writer: { ...waitingRow.writer, progressNote: "Fresh writer progress" } };
     waitingDetailFails = true;
     refresh();
@@ -1350,6 +1343,26 @@
     item("wait").click();
     assert(healthLabel() === "Live" && !expandedQuestion(), "Collapsing excludes failed detail from board freshness");
     waitingDetailFails = false;
+    item("wait").click();
+    await tick();
+    pending(detailData(waitingRow, null));
+    await tick();
+
+    closedWaitingRow = { ...waitingRow, version: 5, status: "cancelled", outcome: "cancelled", closedAt: now };
+    refresh();
+    await tick();
+    assert(healthLabel() === "Stale" && root.querySelectorAll('button[data-item="wait"]').length === 2 &&
+      root.querySelectorAll("#detail-wait").length === 1 &&
+      expandedQuestion().closest(".sec-recently-closed") && !replyCommand(),
+    "A newer closed row invalidates the reply even while the old open row and detail are still present");
+    button("Next recent outcomes page").click();
+    await tick();
+    assert(healthLabel() === "Stale" && item("wait").getAttribute("aria-expanded") === "true" && !replyCommand(),
+    "Paging away the newer closed row cannot resurrect the reply on the old open row");
+    item("wait").click();
+    closedWaitingRow = null;
+    button("Previous recent outcomes page").click();
+    await tick();
     waitingRow = waiting;
     item("run").click();
     await tick();

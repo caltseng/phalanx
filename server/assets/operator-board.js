@@ -64,7 +64,7 @@
    * recovery, firstSeen, notifyOwner}]}, and source.captains({signal}) to {captains: [{id, sessionLink,
    * state, live, stale, heartbeatAt, wakeCount, compactionCount?, charterRevision?, focus, handoffNote?}]}.
    * source.detail({id, cursor, limit, signal}) resolves to
-   * {item, attempt?, nextAction?, question?, dependencies?, events, nextCursor}.
+   * {item, attempt?, question?, dependencies?, events, nextCursor}.
    * question is {prompt, options, proposedDefault?}. Dependencies are {title, milestone, status, reason?}.
    * Events are newest first: {at, event?, fromStage?, stage, status, reason?}. Dates are ISO strings.
    * source.openReport?(output) opens a stored report in the host. Reject failed reads.
@@ -378,8 +378,10 @@
       for (const item of items) {
         const signature = [item.version, item.stage, item.status, item.outcome].join("|");
         const previous = state.seen.get(item.id);
-        if (previous !== undefined && previous !== signature) state.changed.set(item.id, Date.now());
-        state.seen.set(item.id, signature);
+        if (previous && previous.signature !== signature) state.changed.set(item.id, Date.now());
+        const newestVersion = previous?.newestVersion;
+        state.seen.set(item.id, { signature, newestVersion:
+          newestVersion == null || item.version > newestVersion ? item.version : newestVersion });
       }
     }
 
@@ -439,7 +441,8 @@
     const expandedCancellations = new Set();
 
     function detailVersionMismatch(item, detail) {
-      return Boolean(detail?.data && detail.data.item.version !== item.version);
+      return Boolean(detail?.data && (detail.data.item.version !== item.version ||
+        item.version < state.seen.get(item.id)?.newestVersion));
     }
 
     function expandedItem() {

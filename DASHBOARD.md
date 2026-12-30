@@ -114,10 +114,11 @@ age of oldest displayed read. Live requires every enabled initial read to succee
 
 Needs you contains questions, failures and owner-notify flags, including those without
 visible items. Question expansion shows prompt/options/default and the exact reply command.
-If the expanded detail read fails or its version differs from the newest row for that
-execution across the open and closed lists, the freshness chip and panel flag the stale
-details, and the reply command stays hidden until a matching read succeeds. The expanded
-panel uses that list row for shared facts even when the version hasn't changed.
+If the expanded detail read fails, disagrees with the displayed list row, or falls behind
+a newer version already seen in either list, the freshness chip and panel flag the stale
+details and hide the reply command. Paging away from a newer row won't restore an old
+reply command. The expanded panel takes shared facts from the list even when the version
+hasn't changed, and retains the work brief from the detail read.
 Collapsed rows continue to use list data. D2 proposes forms.
 
 When no live active Captain has pickup authority, one expandable

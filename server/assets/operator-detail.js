@@ -111,7 +111,6 @@
     if (stale) box.append(h("p", { class: "warn", text: detail.failed
       ? "Detail update failed. Previous details may be stale."
       : "Details are out of sync with the work list. Refresh to retry." }));
-    const brief = versionMismatch ? item : data.item;
     const writer = item.writer;
     const cancellation = item.cancellation;
     const legacyReplacement = outcomeKey(item) === "cancelled" && legacySupersedingItem(cancellation);
@@ -130,8 +129,8 @@
         h("p", { class: "pre", text: item.waitReason }), !stale && retryControl(item)));
     }
     for (const [heading, entries, linkEntries] of [
-      ["Acceptance criteria", brief.acceptanceCriteria ?? item.acceptanceCriteria, false],
-      ["Supporting context", brief.contextLinks ?? item.contextLinks, true]
+      ["Acceptance criteria", item.acceptanceCriteria ?? data.item.acceptanceCriteria, false],
+      ["Supporting context", item.contextLinks ?? data.item.contextLinks, true]
     ]) {
       const content = entries?.length ? h("ul", { class: "brief-list" }, entries.map(text => {
         const url = linkEntries && /^https?:\/\//i.test(text) && safeUrl(text);
@@ -179,7 +178,7 @@
     ]));
     for (const [heading, text] of [
       ["Wait reason", !item.finalizationStalled && item.waitReason], ["Resumes on", item.resumeTrigger],
-      ["Next action", !stale && data.nextAction], ["Writer note", writer?.progressNote]
+      ["Next action", !stale && item.nextAction], ["Writer note", writer?.progressNote]
     ]) {
       if (text) box.append(h("div", { class: "block" },
         h("h4", { text: heading }), h("p", { class: "pre", text })));
