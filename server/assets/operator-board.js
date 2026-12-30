@@ -684,7 +684,10 @@
         sections.push(queuedSection);
       }
       if (enabled.awaiting) {
-        const { rows, next, updated, failed } = state.awaiting;
+        const { next, updated, failed } = state.awaiting;
+        // A PR can close between the two Home reads. Prefer its recently closed row.
+        const recentIds = new Set(state.closed.rows.map(item => item.id));
+        const rows = state.awaiting.rows.filter(item => !recentIds.has(item.id));
         const awaiting = section("awaiting", "Awaiting merge", rows.length + (next ? "+" : ""), "",
           list(rows.map(item => renderRow(item, "awaiting")),
             updated ? "No open ready handoffs on this page." : "Loading…", "items closed"));

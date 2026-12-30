@@ -175,6 +175,7 @@
   const firstOpen = new Promise(resolve => { releaseOpen = resolve; });
   let openReady = false;
   let retainSnapshots = false;
+  let closedBetweenReads = false;
   const snapshots = new Map();
   const newItemRequests = [];
   function snapshot(key, data) {
@@ -199,7 +200,8 @@
           nextCursor: cursor ? null : "more-handoffs" });
       }
       return snapshot("closed:" + cursor, { items: cursor ? [] :
-        [success, observed, ...(closedView === "recent" ? [] : [ready, short]), failure, draft, cancelled, superseded, supersededTwo, report, separated,
+        [success, observed, ...(closedView !== "recent" ? [ready, short] :
+          closedBetweenReads ? [{ ...ready, prState: "closed" }] : []), failure, draft, cancelled, superseded, supersededTwo, report, separated,
           historicalMerge, inconsistentMerge, futureMerge, longMerge, combinedMerge, failedWithPr, cancelledWithPr],
       nextCursor: cursor ? null : "older-closed" });
     },
@@ -1189,6 +1191,18 @@
       item("ready").closest("li").querySelector("a.pr")?.href === ready.output.url &&
       !recent.contains(item("ready")) && !recent.contains(item("short")) && recent.contains(item("done")),
     "Awaiting merge counts and links open handoffs separately from Recently closed");
+    closedBetweenReads = true;
+    refresh();
+    await tick();
+    assert(root.querySelector(".sec-awaiting h2 .count").textContent === "1+" &&
+      root.querySelector(".sec-recently-closed h2 .count").textContent === "17+" &&
+      root.querySelectorAll('button[data-item="ready"]').length === 1 &&
+      item("ready").closest("section").classList.contains("sec-recently-closed") &&
+      item("ready").closest(".line").querySelector(".stage").textContent === "PR closed unmerged",
+    "A handoff that closes between reads appears only in Recently closed and counts once");
+    closedBetweenReads = false;
+    refresh();
+    await tick();
     const failedPrRow = item("fail-pr").closest("li");
     const failedOutputs = failedPrRow.querySelector(".line > .pr.outputs");
     assert(failedPrRow.querySelector(".stage").textContent === "failed" &&
