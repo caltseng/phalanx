@@ -107,46 +107,28 @@ Templates default to [SQLite](configuration.md#local-storage-modes); run a verif
 
 ### New installation
 
-After [installing the package](install.md#install-the-package), run `python -m phalanx deploy init`
-from PowerShell or a POSIX shell **before** creating the muster directory or initializing its
-database. Do not run the standalone setup first. You can pass an absolute `--home` and a
-`--port`. Home precedence: `--home`, `PHALANX_HOME`, then `~/.phalanx_muster`.
-Initialization refuses existing directories, even empty. For an existing home, see
-[Existing installations](#existing-installations); do not delete or empty it. Require HTTPS
-or credential-free loopback HTTP; hosted access needs a TLS proxy.
+1. [Install the package](install.md#install-the-package), then run `python -m phalanx deploy init`
+   in either shell, before creating the home or database. Optional: `--port`.
+   Home precedence: absolute `--home`, `PHALANX_HOME`, then `~/.phalanx_muster`.
+   It refuses even empty directories. [Resume existing homes](resume.md), never empty them.
+2. Follow the [configuration checklist](self-host.md) for generated files and service-account
+   credentials. Use the verified package's absolute `server.go_binary` path; never put secrets
+   in JSON. Require HTTPS or credential-free loopback HTTP.
+3. **SQLite:** Export the absolute `PHALANX_DB` from `private.env` into the shell and run the
+   verified binary with `initialize`: `& "D:\packages\reviewed\phalanx-server.exe" initialize`
+   (PowerShell) or `/opt/phalanx/reviewed/phalanx-server initialize` (POSIX).
+   **PostgreSQL:** Follow [storage settings](configuration.md#local-storage-modes) and
+   [native initialization](../server/internal/postgres/README.md#explicit-native-command) instead.
+4. After successful initialization, run `python -m phalanx deploy run --home <absolute-home> server`.
+   After health, authentication and repository setup, run the same command with `reconciler`
+   in a second shell. Use the home created in step 1.
 
-| File | Configure before use |
-| --- | --- |
-| `deployment.json` | Absolute environment/client/scratch paths, server host/port and `server.go_binary` (the verified package's absolute binary). |
-| `private.env.example` | Copy privately to `private.env` and supply owner/runner/GitHub tokens; restrict it to the service account. |
-| `shift.json`, `charter.toml`, `reconciler.json` | See [Captain configuration and charter](direct-path.md#run-a-captain-on-the-direct-path). |
+Configure **one** supervisor per service: absolute interpreter, working directory outside
+repositories, service-account environment, restart backoff and private logs. Use Normal
+priority on Windows.
 
-Never put credentials in JSON configs. Git/GitHub credentials and noninteractive credential
-helpers belong to the service account, not shell injection.
-
-Valid repository mappings take effect per pass; onboarding needs no restart. Invalid edits
-keep the last valid map and report repair guidance. See
-[reconciler configuration](configuration.md#reconciler-config).
-
-After configuring the generated files, initialize the selected database:
-
-- **SQLite:** Set the shell's `PHALANX_DB` to the absolute path in `private.env`. Run
-  `& "D:\packages\reviewed\phalanx-server.exe" initialize` in PowerShell or
-  `/opt/phalanx/reviewed/phalanx-server initialize` in a POSIX shell, using your verified package path.
-- **PostgreSQL:** Use the [PostgreSQL storage settings](configuration.md#local-storage-modes)
-  and the [native `phalanx-postgres initialize` procedure](../server/internal/postgres/README.md#explicit-native-command),
-  not `phalanx-server initialize`.
-
-Only after initialization succeeds, run `python -m phalanx deploy run --home <absolute-muster-path> server`.
-After health, authentication and repository setup, run
-`python -m phalanx deploy run --home <absolute-muster-path> reconciler` in a second shell.
-Replace `<absolute-muster-path>` with the same home created by `deploy init`.
-
-`phalanx-server initialize` only creates a new store and refuses existing files; never use it for
-recovery. Configure **one** supervisor per foreground service (Windows task, systemd or
-launchd) with an absolute interpreter, a working directory outside repositories, the
-service-account environment, restart backoff and private logs. Never stack watchdogs or
-restart loops. On Windows run the API and reconciler tasks at Normal priority.
+[Repository mappings](configuration.md#reconciler-config) reload per pass without a restart.
+Invalid edits keep the last valid map and report repair guidance.
 
 ### Existing installations
 
