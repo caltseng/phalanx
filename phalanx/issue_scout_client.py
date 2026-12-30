@@ -12,19 +12,25 @@ SCOUT_GOAL_LIMIT = 16_000
 SCOUT_WAKE_BUDGET_SECONDS = 90
 
 
+def read_scout_status(api, *, recovering=False):
+    """Read the optional Scout view without exposing API response bodies."""
+    try:
+        current = api("/v1/issue-scout")
+    except APIError:
+        current = {"state": "failed", "last_pass": None}
+    else:
+        if not recovering:
+            return current
+    return {**current, "observation_error": "api",
+            "resume_trigger": "Next Captain wake reconciles the durable claim/cursor; do not replace the Captain"}
+
+
 def scout(api, captain_id):
     """Return the scout view after advancing a bounded batch of pages."""
     try:
         return _scout(api, captain_id)
     except APIError:
-        # A scouting outage must not turn a successfully heartbeating Captain into a
-        # failed/replacement shift. Never include a response body in diagnostics.
-        try:
-            current = api("/v1/issue-scout")
-        except APIError:
-            current = {"state": "failed", "last_pass": None}
-        return {**current, "observation_error": "api",
-                "resume_trigger": "Next Captain wake reconciles the durable claim/cursor; do not replace the Captain"}
+        return read_scout_status(api, recovering=True)
 
 
 def _scout(api, captain_id):
