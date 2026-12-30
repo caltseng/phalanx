@@ -52,7 +52,8 @@
   /**
    * mount(root, source) returns an unmount function. Call once per root with class "phalanx-board".
    * The host supplies the authenticated adapter and translates API fields here.
-   * source.list({kind, cursor, limit, signal}) resolves to {items, nextCursor}. kind is "open" or "closed".
+   * source.list({kind, closedView, cursor, limit, signal}) resolves to {items, nextCursor}.
+   * kind is "open", "awaiting" or "closed"; Home partitions terminal results via closedView.
    * Cursors are opaque strings or null. Closed items come newest first; open work puts input waits first.
    * Items contain string id, itemId?, version?, title (one line), goal?, target?, publicationMode?, repo, stage, status,
    * createdAt?, activeStartedAt?, itemCreatedAt?, itemActiveStartedAt?, stageStartedAt?, lastAdvancedAt, lastProgressAt?, waitSince?,
@@ -80,7 +81,7 @@
     const slot = () => ({ rows: [], cursors: [null], next: null, updated: 0, failed: false, request: null });
     const pickupGroup = "captainless-pickup";
     const state = {
-      open: slot(), closed: slot(), flags: slot(), captains: slot(), overview: { ...slot(), data: null },
+      open: slot(), awaiting: slot(), closed: slot(), flags: slot(), captains: slot(), overview: { ...slot(), data: null },
       pickup: slot(), route: { ...slot(), data: null },
       expanded: null, expandedAt: 0, endedOpen: false, scoutOpen: false, legendOpen: false,
       details: new Map(), flagGroups: new Set(), seen: new Map(), changed: new Map()
@@ -94,7 +95,11 @@
         (options.filters?.outcome || options.filters?.closed_after || !filterStatus || closedStatus))),
       route: routed, flags: Boolean(source.flags), captains: Boolean(source.captains),
       overview: page === "home" && Boolean(source.overview) };
-    for (const kind of ["open", "closed"]) {
+    enabled.awaiting = page === "home" && enabled.closed &&
+      (!filterStatus || filterStatus === "completed") &&
+      (!options.filters?.outcome || options.filters.outcome === "ready_for_check_in");
+    const lists = ["open", "awaiting", "closed"];
+    for (const kind of lists) {
       if (options.cursors?.[kind]) state[kind].cursors = [options.cursors[kind]];
     }
     let disposed = false;
@@ -293,8 +298,9 @@
     async function loadList(kind) {
       const target = state[kind];
       const limit = kind === "open" ? OPEN_PAGE : CLOSED_PAGE;
+      const closedView = kind === "awaiting" ? "awaiting_merge" : kind === "closed" && page === "home" ? "recent" : null;
       const data = await guarded(target, signal =>
-        source.list({ kind, cursor: target.cursors.at(-1), limit, signal }));
+        source.list({ kind, closedView, cursor: target.cursors.at(-1), limit, signal }));
       if (data) {
         target.rows = data.items;
         target.next = data.nextCursor ?? null;
@@ -376,7 +382,7 @@
 
     function noteChanges(items) {
       for (const item of items) {
-        const signature = [item.version, item.stage, item.status, item.outcome].join("|");
+        const signature = [item.version, item.stage, item.status, item.outcome, item.prState].join("|");
         const previous = state.seen.get(item.id);
         if (previous !== undefined && previous !== signature) state.changed.set(item.id, Date.now());
         state.seen.set(item.id, signature);
@@ -439,7 +445,7 @@
     const expandedCancellations = new Set();
 
     function freshness() {
-      const visible = ["open", "closed", "route", "flags", "captains", "overview"].filter(kind => enabled[kind]).map(kind => state[kind]);
+      const visible = [...lists, "route", "flags", "captains", "overview"].filter(kind => enabled[kind]).map(kind => state[kind]);
       const dated = visible.map(target => target.updated).filter(Boolean);
       const failed = visible.filter(target => target.failed).length;
       const oldest = dated.length ? Math.min(...dated) : 0;
@@ -508,7 +514,7 @@
         return row;
       };
       const titles = new Map();
-      for (const item of [...state.open.rows, ...state.closed.rows]) {
+      for (const item of lists.flatMap(kind => state[kind].rows)) {
         titles.set(item.id, item.title);
         if (item.itemId) titles.set(item.itemId, item.title);
       }
@@ -677,6 +683,20 @@
           ? "Open work update failed. Showing the previous contents." : "Could not load open work. Check URL filters and Refresh to retry." }));
         sections.push(queuedSection);
       }
+      if (enabled.awaiting) {
+        const { next, updated, failed } = state.awaiting;
+        // A PR can close between the two Home reads. Prefer its recently closed row.
+        const recentIds = new Set(state.closed.rows.map(item => item.id));
+        const rows = state.awaiting.rows.filter(item => !recentIds.has(item.id));
+        const awaiting = section("awaiting", "Awaiting merge", rows.length + (next ? "+" : ""), "",
+          list(rows.map(item => renderRow(item, "awaiting")),
+            updated ? "No open ready handoffs on this page." : "Loading…", "items closed"));
+        const awaitingPager = pager("awaiting", state.awaiting, "awaiting merge");
+        if (awaitingPager) awaiting.append(awaitingPager);
+        if (failed) awaiting.append(h("p", { class: "warn", text: updated
+          ? "Awaiting merge update failed. Showing the previous contents." : "Could not load ready handoffs. Refresh to retry." }));
+        sections.push(awaiting);
+      }
       if (enabled.closed) {
         const closedSection = section("closed", page === "history" ? "History" : "Recently closed",
           state.closed.rows.length + (state.closed.next ? "+" : ""), "",
@@ -739,8 +759,7 @@
 
     function refreshAll() {
       if (document.hidden) return;
-      if (enabled.open) loadList("open");
-      if (enabled.closed) loadList("closed");
+      for (const kind of lists) if (enabled[kind]) loadList(kind);
       if (routed) loadRoute();
       if (enabled.flags) loadFlags();
       if (enabled.captains) loadCaptains();
@@ -946,7 +965,7 @@
       root.removeEventListener("focusin", showTooltip);
       root.removeEventListener("pointerover", showTooltip);
       document.removeEventListener("click", closeOutside);
-      for (const target of [state.open, state.closed, state.route, state.flags, state.captains, state.overview, state.pickup, ...state.details.values()]) target.request?.abort();
+      for (const target of [...lists.map(kind => state[kind]), state.route, state.flags, state.captains, state.overview, state.pickup, ...state.details.values()]) target.request?.abort();
       root.replaceChildren();
     };
   }

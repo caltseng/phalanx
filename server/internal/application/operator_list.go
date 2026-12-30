@@ -63,6 +63,9 @@ func operatorFilters(request contract.OperatorQuery) (map[string]string, storage
 	if request.Kind != "closed" && request.PendingReadyPR {
 		return nil, storage.OperatorFilter{}, &BadRequest{"pending_ready_pr applies only to closed executions"}
 	}
+	if request.Kind != "closed" && request.ClosedView != "" {
+		return nil, storage.OperatorFilter{}, &BadRequest{"closed_view applies only to closed executions"}
+	}
 	if request.Kind == "open" && (request.Outcome != nil || request.ClosedAfter != nil) {
 		return nil, storage.OperatorFilter{}, &BadRequest{"outcome and closed_after apply only to closed executions"}
 	}
@@ -89,12 +92,15 @@ func operatorFilters(request contract.OperatorQuery) (map[string]string, storage
 	if request.PendingReadyPR {
 		filters["pending_ready_pr"] = "true"
 	}
+	if request.ClosedView != "" {
+		filters["closed_view"] = request.ClosedView
+	}
 
 	return filters, storage.OperatorFilter{
 		Repository: request.Repository, Label: request.Label, Status: request.Status,
 		Stage: request.Stage, Outcome: request.Outcome, Query: request.Query,
 		ClosedAfter: closedAfter, PendingTerminalPR: request.PendingTerminalPR,
-		PendingReadyPR: request.PendingReadyPR,
+		PendingReadyPR: request.PendingReadyPR, ClosedView: request.ClosedView,
 	}, nil
 }
 

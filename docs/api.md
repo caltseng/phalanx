@@ -213,6 +213,10 @@ rows can cross a cursor; refresh from the first page for current order. Filtered
 inspect at most 2,000 candidates and may return an empty page with a cursor. Group
 rollups cover only the returned page (`scope: "page"`).
 
+With `kind=closed`, `closed_view=awaiting_merge` selects ready handoffs with an
+observed open primary PR; `closed_view=recent` selects the rest. Cursors are
+view-specific. Omit `closed_view` for full history.
+
 PR fields and duplicate counts come only from the latest reconciler GitHub observation,
 never from a writer's claim. `active_started_at` is the first attempt start; queue time
 never counts as active work. Timeline result reasons are derived only from persisted

@@ -233,6 +233,7 @@
       if (path.startsWith("/v1/operator/executions?")) {
         const params = new URL(path, location.origin).searchParams;
         const cursor = params.get("cursor");
+        if (params.get("closed_view") === "awaiting_merge") return snapshot({ items: [], next_cursor: null });
         return snapshot({ items: params.get("q") === "no matches" && !cursor ? [] : params.get("kind") === "closed" ?
           (readingLayout ? readingAges.map((minutes, index) => {
             const id = String(index + 1).repeat(32);
@@ -603,12 +604,12 @@
         renderExpected ? "A cached poll reconciles changed local read state" :
           "All-304 poll makes no DOM mutations, including health and summary");
     };
-    await unchangedPoll(5);
+    await unchangedPoll(6);
     app.doc.querySelector(".sec-active [data-item]").click();
     await until(() => app.doc.querySelector(".detail-links"));
     const retainedBrief = app.doc.querySelector(".work-brief");
     retainedBrief.open = true;
-    await unchangedPoll(6);
+    await unchangedPoll(7);
     assert(retainedBrief.isConnected && retainedBrief.open,
       "Unchanged polling preserves brief disclosure DOM and user state");
     const ages = [...app.doc.querySelectorAll(".sections time[datetime]")].map(node => ({
@@ -633,13 +634,13 @@
     assert(ageMutations.length === 0, "Ticker leaves row DOM untouched while displayed age spans are unchanged");
     ageOffset = 0;
     ageTick();
-    await unchangedPoll(6);
+    await unchangedPoll(7);
     app.doc.querySelector(".sec-active [data-item]").click();
     pollFailure = true;
     app.doc.querySelector('[data-action="refresh"]').click();
     await until(() => app.doc.querySelector(".h-down"));
     pollFailure = false;
-    await unchangedPoll(5, true);
+    await unchangedPoll(6, true);
     assert(app.doc.querySelector(".h-live") && !app.doc.querySelector(".sections .warn"),
       "Cached snapshots recover from failed reads without requiring a changed server body");
     app.doc.querySelector(".new-item").click();
@@ -648,7 +649,7 @@
     createForm.elements.goal.value = "Optimistic intake outside the current cached page";
     createForm.requestSubmit();
     await until(() => app.doc.querySelector('[data-item="' + "d".repeat(32) + '"]'));
-    await unchangedPoll(5, true);
+    await unchangedPoll(6, true);
     assert(!app.doc.querySelector('[data-item="' + "d".repeat(32) + '"]'),
       "Create does not mutate cached list projections; the next all-304 poll removes the optimistic row");
     const beforeConditional = conditionalReads;
@@ -907,9 +908,12 @@
     for (const [status, kind] of [["running", "open"], ["completed", "closed"]]) {
       app = await load("/operator/?status=" + status);
       await until(() => app.doc.querySelector("[data-item]"));
-      const lists = calls.filter(path => new URL(path, location.origin).searchParams.has("kind"));
-      assert(lists.length === 1 && lists[0].includes("kind=" + kind) && lists[0].includes("status=" + status),
-        "Home status filter never shows the opposite unfiltered list");
+      const lists = calls.map(path => new URL(path, location.origin).searchParams).filter(params => params.has("kind"));
+      const views = kind === "closed" ? ["awaiting_merge", "recent"] : [null];
+      assert(lists.length === views.length &&
+        lists.every(params => params.get("kind") === kind && params.get("status") === status) &&
+        views.every(view => lists.some(params => params.get("closed_view") === view)),
+      "Home status filter applies to every eligible list and skips the opposite list");
     }
 
     finalizationStalled = true;
