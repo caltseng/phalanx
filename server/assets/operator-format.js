@@ -107,8 +107,8 @@
     return match ? "#" + match[1] : "PR";
   }
 
+  // The server outcome is authoritative: a PR merged elsewhere (e.g. into the wrong base) is not a verified check-in.
   function outcomeKey(item) {
-    if (item.outcome === "ready_for_check_in" && item.prState === "merged") return "checked_in";
     return String(item.outcome || "").toLowerCase().replaceAll(" ", "_");
   }
 

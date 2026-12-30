@@ -90,7 +90,7 @@
     target: "ready_for_check_in", publicationMode: "draft", delivery: undefined,
     output: { kind: "pr", url: "https://example.com/pull/2" }
   };
-  const observed = { ...success, id: "observed", title: "Ready, now merged on GitHub",
+  const observed = { ...success, id: "observed", title: "PR merged into another base",
     outcome: "ready_for_check_in", prState: "merged", delivery: undefined };
   const ready = { ...observed, id: "ready", title: "Ready-only rerun", target: "ready_for_check_in", prState: "open" };
   const short = { ...ready, id: "short", title: "Ready but wanted merge", target: "checked_in" };
@@ -104,6 +104,10 @@
     cancellation: { ...superseded.cancellation, reason: "Rollout follow-up moved to the new plan" } };
   const separated = { ...superseded, id: "superseded-c", title: "Separate original rollout" };
   const report = { ...failure, id: "report", title: "Stored report", outcome: "report_stored", target: "report", status: "completed" };
+  const failedWithPr = { ...failure, id: "fail-pr", title: "Audit build with partial PR",
+    primaryPrUrl: "https://example.com/pull/9", prState: "open" };
+  const cancelledWithPr = { ...cancelled, id: "cancelled-pr", title: "Cancelled rollout with draft PR",
+    primaryPrUrl: "https://example.com/pull/10", prState: "closed" };
   const flags = [
     { kind: "deployed", executionId: "done", reason: "deploy succeeded", recovery: "Informational", firstSeen: now, notifyOwner: false },
     { kind: "queue_backlogged", itemId: "item-queue", executionId: "queue", reason: "Waiting for writer capacity: 5 of 5 writer slots occupied",
@@ -190,7 +194,7 @@
       }
       return snapshot("closed:" + cursor, { items: cursor ? [] :
         [success, observed, ready, short, failure, draft, cancelled, superseded, supersededTwo, report, separated,
-          historicalMerge, inconsistentMerge, futureMerge, longMerge, combinedMerge],
+          historicalMerge, inconsistentMerge, futureMerge, longMerge, combinedMerge, failedWithPr, cancelledWithPr],
       nextCursor: cursor ? null : "older-closed" });
     },
     async flags() {
@@ -209,7 +213,8 @@
         return new Promise(resolve => { pending = resolve; });
       }
       return snapshot("detail:" + id + ":" + cursor,
-        detailData([running, success, observed, ready, short, failure, draft, blocked].find(row => row.id === id), cursor));
+        detailData([running, success, observed, ready, short, failure, draft, blocked, failedWithPr, cancelledWithPr]
+          .find(row => row.id === id), cursor));
     }
   };
   let releaseOverview;
@@ -1133,12 +1138,12 @@
     }
     assert(item("queue").closest("li").querySelector(".mark-idle") &&
       item("external").closest("li").querySelector(".mark-wait"), "Queued and waiting have distinct shields");
-    for (const id of ["ready", "short", "draft"]) {
+    for (const id of ["ready", "short", "draft", "observed"]) {
       const glyph = item(id).closest("li").querySelector(".glyph");
       assert(glyph.querySelector(".mark-handoff") && glyph.querySelector(".sr-only").textContent ===
         (id === "draft" ? "draft published" : "ready for check in"), "Unmerged handoff keeps its outcome label: " + id);
     }
-    for (const id of ["done", "observed", "report"]) {
+    for (const id of ["done", "report"]) {
       assert(item(id).closest("li").querySelector(".glyph.t-ok")?.textContent.includes("✓"),
         "Verified success retains the check mark: " + id);
     }
@@ -1163,10 +1168,24 @@
     result.dataset.width = innerWidth;
     assert(root.querySelector(".fgroup .mark-notify") && root.querySelector(".fgroup .mark-flag") &&
       item("run").closest("li").querySelector(".chip .mark-flag"), "Red flags on both group kinds and chips");
-    for (const id of ["done", "observed", "ready", "report"]) {
+    for (const id of ["done", "ready", "report"]) {
       assert(!item(id).closest("li").querySelector(".line > .reason").textContent.includes("wanted:"), "Met target has no shortfall: " + id);
     }
-    assert(item("observed").closest("li").querySelector(".stage").textContent === "Merged", "Observed merged PR overrides ready outcome");
+    const observedRow = item("observed").closest("li");
+    assert(observedRow.querySelector(".stage").textContent === "ready for check in" &&
+      observedRow.querySelector(".reason").textContent === "wanted: merged",
+    "A PR merged on GitHub without a verified delivery keeps the server's ready outcome");
+    const failedPrRow = item("fail-pr").closest("li");
+    const failedOutputs = failedPrRow.querySelector(".line > .pr.outputs");
+    assert(failedPrRow.querySelector(".stage").textContent === "failed" &&
+      failedOutputs?.querySelector("button[data-report]")?.textContent === "report" &&
+      failedOutputs.querySelector("a")?.textContent === "#9" &&
+      failedOutputs.scrollWidth <= failedOutputs.clientWidth + 1,
+    "A partial PR does not hide the stored failure report");
+    const cancelledPrOutputs = item("cancelled-pr").closest("li").querySelector(".line > .pr.outputs");
+    assert(cancelledPrOutputs?.querySelector("button[data-report]")?.textContent === "why" &&
+      cancelledPrOutputs.querySelector("a")?.textContent === "#10",
+    "Cancellation keeps its why report and the PR as a separate link");
     assert(item("short").closest("li").querySelector(".reason").textContent.endsWith("wanted: merged"), "Ready shortfall visible");
     assert(item("fail").closest("li").querySelector(".reason").textContent === "wanted: merged", "Failed shortfall visible");
     const cancelledRow = item("cancelled").closest("li");
@@ -1313,6 +1332,19 @@
     assert(done.includes("Merged on GitHub") && done.includes("squash or rebase · a40536e00000"),
            "GitHub delivery shown apart from the Phalanx outcome");
     item("done").click();
+    const fact = (id, name) => [...root.querySelectorAll("#detail-" + id + " .facts > div")]
+      .find(row => row.querySelector("dt").textContent === name)?.querySelector("dd");
+    for (const [id, status, pr, merged, report] of [["done", "Merged", "#1 ↗", true, null],
+      ["observed", "ready for check in", "#1 ↗ · merged on GitHub; not a verified delivery", false, null],
+      ["fail-pr", "failed", "#9 ↗", false, "report"], ["cancelled-pr", "cancelled", "#10 ↗", false, "why"]]) {
+      item(id).click();
+      await tick();
+      assert(fact(id, "Status")?.textContent === status && fact(id, "PR")?.textContent === pr &&
+        Boolean(fact(id, "Delivery")) === merged &&
+        (fact(id, "Output")?.querySelector("button[data-report]")?.textContent ?? null) === report,
+      "Detail shows the server outcome, the stored report and the PR separately: " + id);
+      item(id).click();
+    }
     for (const kind of ["deployment_pending", "deployment_failed"]) {
       flags[0] = { ...flags[0], kind };
       refresh();
