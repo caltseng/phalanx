@@ -128,7 +128,7 @@ The reconciler reads `reconciler.json` from muster discovery or an explicit `--c
 | `reconciler_id` | Stable reconciler identity across restarts; scopes its heartbeat and flags. |
 | `repositories` | Registered repository ID to `checkout` and `base_branch`. An optional `post_merge_check` names the repository's [post-merge deployment check](direct-sessions.md#github-reconciliation). |
 | `validation_policy` | Absolute path, outside every checkout, of the [validation policy](validation-policy.md). The reconciler runs local checks and observes required GitHub checks from this policy. Local failures are flags, not a gate. |
-| `notify_command` | Executable and arguments, such as `["python", "notify.py"]`, receiving each reconciler owner-notify flag once as JSON on stdin. It runs without Phalanx token variables and has 30 seconds. A failed flag doesn't block later flags in the same pass; failures are printed as actionable errors and only the failed flags are retried next pass. |
+| `notify_command` | Command, such as `["python", "notify.py"]`, receiving each owner-notify flag once as JSON on stdin. It runs without Phalanx tokens and has 30 seconds. Failed flags don't block others; they're printed and retried. |
 
 Keep the reconciler scratch directory outside mapped checkouts and private to its account.
 The [shift config and charter](direct-path.md#run-a-captain-on-the-direct-path) define native
