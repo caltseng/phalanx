@@ -219,6 +219,9 @@ class FakeAPI:
             rows = self.closed if "kind=closed" in path else self.executions
             if "outcome=ready_for_check_in" in path:
                 rows = [row for row in rows if row.get("outcome") == "ready_for_check_in"]
+            if "pending_ready_pr=true" in path:
+                rows = [row for row in rows if row.get("outcome") == "ready_for_check_in"
+                        and row.get("primary_pr_url")]
             if "pending_terminal_pr=true" in path:
                 rows = [row for row in rows if row.get("outcome") in ("cancelled", "failed")
                         and row.get("primary_pr_url")]
@@ -547,6 +550,62 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
                 self.assertEqual(output["revision"]["head"], merged_head)
                 self.assertEqual(api.call("/v1/repositories/repo/issue-closures")["items"], [])
 
+    def test_pending_ready_pr_is_listed_behind_a_full_page_of_settled_ready_prs(self):
+        api = APIClient(self.url, RUNNER)
+        self.assertEqual(self.request("/v1/repositories", OWNER, {
+            "id": "repo", "remote": "https://github.com/example/repo"})[0], 200)
+
+        def ready(goal, number):
+            code, item = self.request("/v1/items", OWNER, {
+                "repository_id": "repo", "goal": goal, "target": "ready_for_check_in"})
+            self.assertEqual(code, 201, item)
+            primary = f"https://github.com/example/repo/pull/{number}"
+            revision = {"head": HEAD, "base": BASE}
+            state = {"target": "ready_for_check_in", "stage": "delivery", "status": "completed",
+                     "candidate": HEAD, "primary_pr": primary, "ready_revision": revision,
+                     "final_output": {"url": primary, "revision": revision}}
+            with write_transaction(self.path) as db:
+                db.execute("UPDATE executions SET state_json=? WHERE id=?", (json.dumps(state), item["execution"]["id"]))
+            return item, state
+
+        # Closed pages are newest first: settled rows created later fill the whole first page.
+        pending, _ = ready("Pending ready PR", 7)
+        settled = [ready(f"Settled ready PR {number}", number) for number in range(8, 108)]
+        initialize(self.path)
+        for number, (item, _) in enumerate(settled, start=8):
+            response = api.call(f"/v1/items/{item['id']}/executions/{item['execution']['id']}/github-observation", {
+                "observed_at": datetime.now(UTC).isoformat(), "target_base": "main",
+                "pr": {"number": number, "state": "closed", "merged": False, "draft": False,
+                       "head_ref": item_branch(item["id"]), "head_sha": HEAD, "base_ref": "main", "base_sha": BASE}})
+            self.assertTrue(response["recorded"])
+        unfiltered = api.call("/v1/operator/executions?kind=closed&limit=100&outcome=ready_for_check_in")
+        self.assertNotIn(pending["execution"]["id"], [row["id"] for row in unfiltered["items"]])
+        self.assertIsNotNone(unfiltered["next_cursor"])
+        page = api.call("/v1/operator/executions?kind=closed&limit=100&pending_ready_pr=true")
+        self.assertEqual(([row["id"] for row in page["items"]], page["next_cursor"]),
+                         ([pending["execution"]["id"]], None))
+        self.assertEqual(self.get("/v1/operator/executions?kind=open&pending_ready_pr=true", RUNNER)[0], 400)
+
+        config = {"reconciler_id": "local", "repositories": {"repo": {"base_branch": "main"}}}
+        github = FakeGitHub([pull_request(HEAD, "topic/registered-ready")])
+        reconciler = Reconciler(config, self.root / "state", api, github_token="token",
+                                github_client=lambda *args, **kwargs: github)
+        with patch.object(api, "call", wraps=api.call) as calls:
+            self.assertEqual(reconciler.run_pass(), {"observed": 1, "checked": 0, "errors": []})
+        self.assertEqual([call.args[0] for call in calls.call_args_list if "pending_ready_pr" in call.args[0]],
+                         ["/v1/operator/executions?kind=closed&limit=100&pending_ready_pr=true"])
+
+        # A changed primary PR has no closed observation, so it is pending again.
+        changed, state = settled[0]
+        with write_transaction(self.path) as db:
+            db.execute("UPDATE executions SET state_json=? WHERE id=?",
+                       (json.dumps(dict(state, primary_pr="https://github.com/example/repo/pull/999")),
+                        changed["execution"]["id"]))
+        initialize(self.path)
+        page = api.call("/v1/operator/executions?kind=closed&limit=100&pending_ready_pr=true")
+        self.assertEqual({row["id"] for row in page["items"]},
+                         {pending["execution"]["id"], changed["execution"]["id"]})
+
     def test_stopped_primary_pr_is_flagged_only_if_merged_and_no_longer_polled(self):
         api = APIClient(self.url, RUNNER)
         self.assertEqual(self.request("/v1/repositories", OWNER, {
@@ -842,7 +901,7 @@ class ReconcilerPassTest(unittest.TestCase):
         original_call = api.call
 
         def call(path, body=None):
-            if "outcome=ready_for_check_in" in path:
+            if "pending_ready_pr=true" in path:
                 return {"items": [], "next_cursor": str(next(closed_pages))}
             return original_call(path, body)
 
@@ -1025,7 +1084,7 @@ class ReconcilerPassTest(unittest.TestCase):
         self.github["repo"] = FakeGitHub([merged], parents=(BASE, HEAD))
         reconciler = self.reconciler(api)
         self.assertEqual(reconciler.run_pass()["observed"], 0)
-        self.assertTrue(any("outcome=ready_for_check_in" in path for path in api.calls))
+        self.assertTrue(any("pending_ready_pr=true" in path for path in api.calls))
         self.config["repositories"]["repo"]["post_merge_check"] = "deploy"
         with patch.object(self.github["repo"], "get_commit_checks", create=True,
                           return_value=CommitChecks(OTHER, (), ())) as read:
@@ -1163,7 +1222,7 @@ class ReconcilerPassTest(unittest.TestCase):
         original_call = api.call
 
         def call(path, body=None):
-            if "outcome=ready_for_check_in" in path:
+            if "pending_ready_pr=true" in path:
                 api.calls.append(path)
                 if "cursor=next" in path:
                     return {"items": [ready], "next_cursor": None}
@@ -1174,7 +1233,7 @@ class ReconcilerPassTest(unittest.TestCase):
         errors = []
         self.assertEqual(list(self.reconciler(api).executions(errors)), [ready])
         self.assertEqual(errors, [])
-        self.assertTrue(any("outcome=ready_for_check_in&cursor=next" in path for path in api.calls))
+        self.assertTrue(any("pending_ready_pr=true&cursor=next" in path for path in api.calls))
 
     def test_a_second_reconciler_cannot_share_the_state_directory(self):
         state = self.root / "state"

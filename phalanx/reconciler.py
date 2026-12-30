@@ -310,7 +310,7 @@ class Reconciler:
                 errors.append(f"{label}: {error}")
 
         yield from scan("Open work", "open")
-        for execution in scan("Closed ready-for-check-in work", "closed", outcome="ready_for_check_in"):
+        for execution in scan("Closed ready-for-check-in work", "closed", pending_ready_pr="true"):
             primary = execution.get("primary_pr_url")
             observed = execution.get("pr") or {}
             if (execution.get("stage") == "delivery" and primary
