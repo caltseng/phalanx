@@ -205,6 +205,7 @@
     if (item.status === "waiting_for_input") return "attn";
     if (item.status === "failed") return "fail";
     if (item.status === "running") return "run";
+    if (item.finalizationStalled) return "attn";
     if (item.status === "waiting_for_external" || item.waitReason) return "wait";
     return "idle";
   }

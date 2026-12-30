@@ -116,7 +116,7 @@ func TestFinalizationSavepointBackoffAndOwnerRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, err := app.RetryFinalization(context.Background(), itemID, executionID,
-		contract.Versioned{ExpectedVersion: json.Number("7")}, nil)
+		contract.Versioned{ExpectedVersion: json.Number("7")}, "owner", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

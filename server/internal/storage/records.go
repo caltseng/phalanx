@@ -232,12 +232,13 @@ type OperatorRow struct {
 	WriterBuilding                                             *bool
 	BuildingRequestedAt, DeploymentJSON, StageOwner            *string
 	CancellationJSON                                           *string
+	FinalizationStalled                                        bool
 }
 
 type OperatorOpenCount struct {
-	Status  string
-	Blocked bool
-	Count   int64
+	Status                       string
+	Blocked, FinalizationStalled bool
+	Count                        int64
 }
 
 type OperatorPrerequisite struct {

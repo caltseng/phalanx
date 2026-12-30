@@ -345,7 +345,7 @@ func checkRepairRetirement(tx storage.Tx, itemID, executionID string, state Stat
 	return nil
 }
 
-func (a *App) RetryFinalization(ctx context.Context, itemID, executionID string, request contract.Versioned, key *string) (any, error) {
+func (a *App) RetryFinalization(ctx context.Context, itemID, executionID string, request contract.Versioned, actor string, key *string) (any, error) {
 	var result any
 	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		var err error
@@ -361,7 +361,7 @@ func (a *App) RetryFinalization(ctx context.Context, itemID, executionID string,
 			if !retried {
 				return nil, &Conflict{"Only stalled finalization can be manually retried"}
 			}
-			updated, err := a.apply(tx, itemID, row, state, Finalize, map[string]any{"owner_retry": true},
+			updated, err := a.apply(tx, itemID, row, state, Finalize, map[string]any{"owner_retry": true, "actor": actor},
 				DecisionOptions{Wait: &Wait{"Store the final Markdown report", "scheduled finalization retry"}}, nil, nil)
 			if err != nil {
 				return nil, err

@@ -224,5 +224,8 @@ Scribe lists items that need you, flags, Captains, and active, queued and recent
 work. Expand a row for its history, prerequisites, stored report and any question's exact
 `reply` command. **+ / New work item** files through intake and defaults to **Merged**
 (`checked_in`, a display label only); see [the form contract](../DASHBOARD.md#new-work-item-local-board).
-Other actions use the CLI/API. PR and CI facts come only from reconciler observations and
+Automatic report finalization retries remain under **Queued and waiting**. When those retries
+are exhausted, the run moves to **Needs you**. After fixing the cause shown in the detail,
+an owner can select **Retry finalization** there. Other actions use the CLI/API.
+PR and CI facts come only from reconciler observations and
 stay unknown until observed.

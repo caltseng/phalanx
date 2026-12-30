@@ -69,6 +69,17 @@
     writer: { state: "ended", runtime: "copilot-app", session_id: nativeId, session_url: writerUrl,
       session_availability: "unverified",
       session_link: { url: writerUrl, reason: "recorded session; existence unverified" } } };
+  const retryRoute = "/operator/api/items/" + id + "/executions/" + execution + "/retry-finalization";
+  let finalizationStalled = false;
+  let retryPayload;
+  const finalizationRow = () => ({
+    ...row, title: "Quarterly inventory report", stage: "report_storage", version: 7,
+    status: "waiting_for_external", closed_at: null, output: null, outcome: null, delivery: null,
+    writer: { ...row.writer, state: "busy" },
+    finalization_stalled: finalizationStalled,
+    wait_reason: finalizationStalled ? "Final report storage stalled after 5 failures." : "Store the final Markdown report",
+    resume_trigger: finalizationStalled ? "owner retry finalization" : "scheduled finalization retry"
+  });
   const report = [
     "# Field report", "", "**Bold** and *emphasis* with `code <img src=x>`.", "",
     "- First", "- Second", "", "1. Ordered", "2. List", "", "> Quoted", "",
@@ -164,7 +175,7 @@
         status, headers: { "content-type": "application/json" }
       });
       if (allNotModified || path === "/v1/operator/overview" || path.startsWith("/v1/operator/executions?")) {
-        if (options.headers["If-None-Match"] === 'W/"fixture"') {
+        if (!retryPayload && options.headers["If-None-Match"] === 'W/"fixture"') {
           conditionalReads++;
           return new win.Response(null, { status: 304, headers: { ETag: 'W/"fixture"' } });
         }
@@ -173,6 +184,12 @@
         headers: { "content-type": "application/json", ETag: 'W/"fixture"' }
       });
       if (path === "/operator/api/repositories") return json([{ id: "example" }]);
+      if (path === retryRoute) {
+        assert(options.method === "POST", "Finalization retry is posted");
+        retryPayload = JSON.parse(options.body);
+        finalizationStalled = false;
+        return json({});
+      }
       if (path === "/operator/api/items") {
         const payload = JSON.parse(options.body);
         return json({ id: "e".repeat(32), ...payload, execution: {
@@ -206,7 +223,8 @@
       if (path.startsWith("/v1/operator/executions/" + execution + "/timeline?")) {
         if (fail) return json({}, 404);
         const cursor = new URL(path, location.origin).searchParams.get("cursor");
-        return snapshot({ item: withBrief(readingLayout ? waitingRow() : row), attempt: null, prerequisites: [],
+        return snapshot({ item: withBrief(retryPayload || finalizationStalled
+          ? finalizationRow() : readingLayout ? waitingRow() : row), attempt: null, prerequisites: [],
           question: readingLayout ? { prompt: approval, options: [approval], proposed_default: approval } : null,
           previous_execution_id: previous, next_execution_id: null,
           events: [{ created_at: now, stage: "report_storage", status: "completed", event: "result" }],
@@ -229,7 +247,8 @@
               ...(index === 2 ? { target: "ready_for_check_in", outcome: "failed", status: "failed" } : {})
             };
           }) : [row]) : [
-          readingLayout ? waitingRow() : { ...row, status: "running", outcome: null, output: null,
+          retryPayload || finalizationStalled ? finalizationRow() : readingLayout ? waitingRow()
+            : { ...row, status: "running", outcome: null, output: null,
             stage: "development", next_action: "A worker is running the development stage" }
         ], next_cursor: cursor ? null : "next_cursor" });
       }
@@ -892,6 +911,18 @@
       assert(lists.length === 1 && lists[0].includes("kind=" + kind) && lists[0].includes("status=" + status),
         "Home status filter never shows the opposite unfiltered list");
     }
+
+    finalizationStalled = true;
+    app = await load("/operator/");
+    await until(() => app.doc.querySelector(".sec-needs button[data-item]"));
+    app.doc.querySelector(".sec-needs button[data-item]").click();
+    await until(() => app.doc.querySelector('[data-focus^="retry-finalization:"]'));
+    app.doc.querySelector('[data-focus^="retry-finalization:"]').click();
+    await until(() => app.doc.querySelector(".sec-queued button[data-item]") &&
+      !app.doc.querySelector('[data-focus^="retry-finalization:"]'));
+    assert(retryPayload.expected_version === 7 && calls.filter(path => path === retryRoute).length === 1,
+      "Only stalled report finalization appears in Needs you and posts one exact-version owner retry");
+    retryPayload = undefined;
 
     fail = true;
     app = await load("/operator/executions/" + execution);

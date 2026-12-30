@@ -103,6 +103,7 @@
     const reportOutputs = new WeakMap();
     const recordReport = source.openReport ? (button, output) => reportOutputs.set(button, output) : null;
     const scoutIssues = new WeakMap();
+    let finalizationRetry;
 
     const announce = h("p", { class: "sr-only", role: "status" });
     const health = h("div", { class: "health" });
@@ -496,7 +497,7 @@
       for (const [id, at] of state.changed) if (now - at >= CHANGED_MS) state.changed.delete(id);
       const focused = root.contains(document.activeElement) ? document.activeElement.dataset?.focus : null;
       const index = flagIndex(state.flags.rows);
-      const view = { captains: state.captains.rows, recordReport };
+      const view = { captains: state.captains.rows, recordReport, retryControl };
       const detailBox = (item, flags, detail) =>
         renderDetail(item, flags, now, { ...view, detail, expandedAt: state.expandedAt });
       const renderRow = (item, kind) => {
@@ -531,9 +532,11 @@
       const shown = new Set(grouped);
       for (const item of state.open.rows) {
         const flags = flagsFor(index, item);
-        if (item.status === "waiting_for_input" || item.status === "failed" ||
+        const finalizationWait = item.status === "waiting_for_external" &&
+          (item.resumeTrigger === "retry finalization" || item.resumeTrigger === "scheduled finalization retry");
+        if (item.finalizationStalled || item.status === "waiting_for_input" || item.status === "failed" ||
           flags.some(flag => flag.notifyOwner && !grouped.has(flag))) needs.push(item);
-        else if (item.status === "running" || (item.writer && item.writer.state !== "ended")) active.push(item);
+        else if (!finalizationWait && (item.status === "running" || (item.writer && item.writer.state !== "ended"))) active.push(item);
         else queued.push(item);
       }
       for (const item of needs) for (const flag of flagsFor(index, item)) shown.add(flag);
@@ -705,6 +708,33 @@
         const target = root.querySelector('[data-focus="' + CSS.escape(focused) + '"]');
         if (target && document.activeElement !== target) target.focus({ preventScroll: true });
       }
+    }
+
+    function retryControl(item) {
+      if (!source.retryFinalization || !item.itemId || !Number.isSafeInteger(item.version)) return null;
+      const current = finalizationRetry;
+      const sameVersion = current?.id === item.id && current.version === item.version;
+      const button = h("button", { type: "button", text: "Retry finalization",
+        "data-focus": "retry-finalization:" + item.id });
+      button.disabled = current?.pending === true || (sameVersion && current.accepted === true);
+      button.addEventListener("click", async () => {
+        const retry = finalizationRetry = { id: item.id, version: item.version, pending: true, message: "Requesting retry..." };
+        render();
+        try {
+          await source.retryFinalization(item);
+          retry.accepted = true;
+          retry.message = "Retry accepted. Refreshing...";
+        } catch (error) {
+          retry.message = "Could not confirm retry: " + error.message + " Check the refreshed status before retrying.";
+        } finally {
+          retry.pending = false;
+          if (!disposed) {
+            render();
+            refreshAll();
+          }
+        }
+      });
+      return h("div", {}, button, h("p", { role: "status", text: sameVersion ? current.message : "" }));
     }
 
     function refreshAll() {

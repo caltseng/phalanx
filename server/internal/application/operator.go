@@ -329,7 +329,7 @@ func operatorSummary(row storage.OperatorRow, now time.Time, current operatorCon
 		StageStartedAt: stageStarted, Stage: row.Stage, Status: row.Status, RevisionRound: row.RevisionRound,
 		LastAdvancedAt: row.LastAdvancedAt, LastProgressAt: row.UpdatedAt, WaitReason: waitReason, Pickup: decision,
 		BlockedPrerequisiteCount: row.BlockedCount, BlockedBy: blockedBy, Dependencies: dependencies,
-		ResumeTrigger: trigger, NextAction: next,
+		ResumeTrigger: trigger, FinalizationStalled: row.FinalizationStalled, NextAction: next,
 		RetryAtMS: row.RetryAt, ReadySince: readySince, StageOwner: row.StageOwner, WaitSince: waitSince, WaitAgeSeconds: waitAge,
 		PrimaryPRURL: state.PrimaryPR, PR: operatorPull(row), DuplicateCount: row.DuplicateCount, ClosedAt: closed,
 		Outcome: outcomeValue, Cancellation: cancelled, Output: output, OutputRevision: revision, ResolvedFlakyFlag: resolvedFlakyFlag,

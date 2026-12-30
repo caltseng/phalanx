@@ -106,6 +106,7 @@ var routes = []routeSpec{
 	{"/v1/muster/status", "GET", "musterStatus", ownerRunner, noOrigin, noOptions, (*Handler).serveMusterStatus},
 	{"/operator/api/repositories", "GET", "repositories", boardOwner, localOrigin, noOptions, (*Handler).serveRepositories},
 	{"/operator/api/items", "POST", "intake", boardOwner, browserAndLocalOrigin, jsonBody | keyOptional | createdStatus, serveIntake},
+	{"/operator/api/items/{itemID}/executions/{executionID}/retry-finalization", "POST", "retryFinalization", boardOwner, browserAndLocalOrigin, jsonBody | keyOptional, serveRetryFinalization},
 	{"/operator/api/dispatch/settings", "GET", "dispatch", boardOwner, localOrigin, noOptions, (*Handler).serveDispatch},
 	{"/operator/api/dispatch/settings", "PUT", "setDispatch", boardOwner, browserAndLocalOrigin, jsonBody, serveSetDispatch},
 	{"/operator/", "GET", "operatorShell", public, noOrigin, noOptions, (*Handler).serveOperatorShell},

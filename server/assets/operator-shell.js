@@ -106,6 +106,7 @@
           })),
         nextAction: row.next_action,
         resumeTrigger: row.resume_trigger,
+        finalizationStalled: row.finalization_stalled === true,
         retryAt: epochMs(row.retry_at_ms),
         primaryPrUrl: safeUrl(row.primary_pr_url, { httpsOnly: true }),
         prState: row.pr?.state,
@@ -163,6 +164,14 @@
         return projected("/v1/operator/pickup-links?" + query(25, cursor), signal, result => ({
           flags: pageRows(result.flags, 25).map(flag), next: nextCursor(result.next_cursor)
         }));
+      },
+      async retryFinalization(item) {
+        const path = "/operator/api/items/" + encodeURIComponent(item.itemId)
+          + "/executions/" + encodeURIComponent(item.id) + "/retry-finalization";
+        const response = await transport.write(path, {
+          method: "POST", body: JSON.stringify({ expected_version: item.version })
+        });
+        if (!response.ok) throw new Error("Retry rejected (HTTP " + response.status + ").");
       },
       async decideScout(issue, decision) {
         const path = "/operator/api/issue-scout/" + encodeURIComponent(issue.repository_id)
