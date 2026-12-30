@@ -155,10 +155,12 @@ The same writer stays registered during delivery waits and fixes actionable prob
 | **Draft publication** | An open draft at the self-reviewed candidate and target base; `--publication-mode draft` preserves this ceiling for either PR target. |
 | **`report`** | A durably stored Markdown field report after `report_drafting -> report_review -> report_storage`. |
 
-GitHub's required checks, reviews and merge rules apply. Before merging or enabling
-auto-merge, writers satisfy the [merge decision gates](docs/writer-operations.md#merge-decision-before-auto-merge).
-Writers publish early and enable auto-merge once those gates hold, letting GitHub wait for
-required CI and reviews. Questions,
+Writers publish early. For `checked_in` work, they satisfy the
+[merge decision gates](phalanx/prompts/worker.md#merge-decision-publication-and-delivery)
+before merging or enabling auto-merge. When independent final-head review is required,
+writers merge directly at the approved exact head, without auto-merge or a merge queue entry.
+Otherwise, auto-merge is an option only where permitted and after all applicable gates pass.
+GitHub's required checks, reviews and merge rules still apply. Questions,
 dependencies and retries preserve context; failure and cancellation reports retain partial
 results and recovery information.
 
