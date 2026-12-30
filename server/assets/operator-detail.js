@@ -98,8 +98,8 @@
     return box;
   }
 
-  function renderDetail(row, flags, now, { detail, versionMismatch, expandedAt, captains, recordReport, retryControl }) {
-    const box = h("div", { class: "detail", id: "detail-" + row.id, role: "region", "aria-label": "Details: " + row.title });
+  function renderDetail(item, flags, now, { detail, versionMismatch, expandedAt, captains, recordReport, retryControl }) {
+    const box = h("div", { class: "detail", id: "detail-" + item.id, role: "region", "aria-label": "Details: " + item.title });
     box.style.setProperty("--since", expandedAt - now + "ms");
     const data = detail?.data;
     if (!data) {
@@ -111,7 +111,7 @@
     if (stale) box.append(h("p", { class: "warn", text: detail.failed
       ? "Detail update failed. Previous details may be stale."
       : "Details are out of sync with the work list. Refresh to retry." }));
-    const item = versionMismatch ? row : { ...row, ...data.item };
+    const brief = versionMismatch ? item : data.item;
     const writer = item.writer;
     const cancellation = item.cancellation;
     const legacyReplacement = outcomeKey(item) === "cancelled" && legacySupersedingItem(cancellation);
@@ -130,8 +130,8 @@
         h("p", { class: "pre", text: item.waitReason }), !stale && retryControl(item)));
     }
     for (const [heading, entries, linkEntries] of [
-      ["Acceptance criteria", item.acceptanceCriteria, false],
-      ["Supporting context", item.contextLinks, true]
+      ["Acceptance criteria", brief.acceptanceCriteria ?? item.acceptanceCriteria, false],
+      ["Supporting context", brief.contextLinks ?? item.contextLinks, true]
     ]) {
       const content = entries?.length ? h("ul", { class: "brief-list" }, entries.map(text => {
         const url = linkEntries && /^https?:\/\//i.test(text) && safeUrl(text);

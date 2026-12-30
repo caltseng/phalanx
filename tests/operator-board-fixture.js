@@ -136,6 +136,7 @@
     "A long representative Captain handoff explains the next delivery action without creating a second desktop row";
   let offline = false;
   let waitingRow = waiting;
+  let closedWaitingRow = null;
   let waitingDetailFails = false;
   let pending;
   let pendingSignal;
@@ -196,7 +197,8 @@
       }
       return snapshot("closed:" + cursor, { items: cursor ? [] :
         [success, observed, ready, short, failure, draft, cancelled, superseded, supersededTwo, report, separated,
-          historicalMerge, inconsistentMerge, futureMerge, longMerge, combinedMerge, failedWithPr, cancelledWithPr],
+          historicalMerge, inconsistentMerge, futureMerge, longMerge, combinedMerge, failedWithPr, cancelledWithPr,
+          ...(closedWaitingRow ? [closedWaitingRow] : [])],
       nextCursor: cursor ? null : "older-closed" });
     },
     async flags() {
@@ -1259,10 +1261,24 @@
       expandedQuestion().textContent.includes("Which region?") && replyCommand()?.includes("--version 4"),
     "Matching detail restores freshness and only the latest reply");
 
+    closedWaitingRow = { ...waitingRow, version: 5, status: "cancelled", outcome: "cancelled", closedAt: now };
+    refresh();
+    await tick();
+    assert(healthLabel() === "Stale" && root.querySelectorAll('button[data-item="wait"]').length === 2 &&
+      root.querySelectorAll("#detail-wait").length === 1 &&
+      expandedQuestion().closest(".sec-recently-closed") && !replyCommand(),
+    "A newer closed row invalidates the reply even while the old open row and detail are still present");
+    pending(detailData(waitingRow, null));
+    await tick();
+
+    closedWaitingRow = null;
+    waitingRow = { ...waitingRow, writer: { ...waitingRow.writer, progressNote: "Fresh writer progress" } };
     waitingDetailFails = true;
     refresh();
     await tick();
-    assert(healthLabel() === "Partial" && !replyCommand(), "Even matching cached detail is stale after a failed read");
+    assert(healthLabel() === "Partial" && !replyCommand() &&
+      expandedQuestion().textContent.includes("Fresh writer progress"),
+    "A same-version failed detail hides the reply without replacing fresh list progress");
     item("wait").click();
     assert(healthLabel() === "Live" && !expandedQuestion(), "Collapsing excludes failed detail from board freshness");
     waitingDetailFails = false;

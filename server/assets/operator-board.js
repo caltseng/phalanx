@@ -415,10 +415,16 @@
       return Boolean(detail?.data && detail.data.item.version !== item.version);
     }
 
+    function expandedItem() {
+      if (!state.expanded) return;
+      const open = state.open.rows.find(row => row.id === state.expanded);
+      const closed = state.closed.rows.find(row => row.id === state.expanded);
+      return closed && (!open || closed.version > open.version) ? closed : open;
+    }
+
     function freshness() {
       const visible = ["open", "closed", "route", "flags", "captains", "overview"].filter(kind => enabled[kind]).map(kind => state[kind]);
-      const item = state.expanded && (state.open.rows.find(row => row.id === state.expanded) ||
-        state.closed.rows.find(row => row.id === state.expanded));
+      const item = expandedItem();
       const detail = item && state.details.get(item.id);
       if (detail?.updated || detail?.failed) visible.push(detail);
       const dated = visible.map(target => target.updated).filter(Boolean);
@@ -480,12 +486,13 @@
       const focused = root.contains(document.activeElement) ? document.activeElement.dataset?.focus : null;
       const index = flagIndex(state.flags.rows);
       const view = { captains: state.captains.rows, recordReport, retryControl };
+      const expandedWork = expandedItem();
       const detailBox = (item, flags, detail) =>
         renderDetail(item, flags, now, { ...view, detail, expandedAt: state.expandedAt,
           versionMismatch: detailVersionMismatch(item, detail) });
       const renderRow = (item, kind) => {
         const flags = flagsFor(index, item);
-        const expanded = state.expanded === item.id;
+        const expanded = expandedWork === item;
         const row = itemRow(item, kind, flags, now, { ...view, expanded, changedAt: state.changed.get(item.id) });
         if (expanded) row.append(detailBox(item, flags, state.details.get(item.id)));
         return row;
