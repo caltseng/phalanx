@@ -64,26 +64,26 @@
   }
 
   // The stored final report, when present, opens from its own control.
-  function reportLink(item, recordReport, className) {
+  function reportLink(item, recordReport) {
     if (item.output?.kind !== "report") return null;
     const cancelled = outcomeKey(item) === "cancelled";
     const text = cancelled ? "why" : "report";
     const name = cancelled ? "Cancellation report for " + item.title
       : outcomeKey(item) === "failed" ? "Failure report for " + item.title : null;
     if (recordReport) {
-      const button = h("button", { type: "button", class: "link" + (className ? " " + className : ""), text,
+      const button = h("button", { type: "button", class: "link", text,
         "aria-label": name, "data-report": item.id, "data-focus": "report:" + item.id });
       recordReport(button, item.output);
       return button;
     }
     const report = safeUrl(item.output.url);
-    return report ? h("a", { class: className || null, href: report, text, "aria-label": name,
+    return report ? h("a", { href: report, text, "aria-label": name,
       "data-focus": "report:" + item.id }) : null;
   }
 
-  function prLink(item, className) {
+  function prLink(item) {
     const url = safeUrl(item.primaryPrUrl || (item.output?.kind === "pr" ? item.output.url : null));
-    return url ? h("a", { class: className || null, href: url, text: prNumber(url),
+    return url ? h("a", { href: url, text: prNumber(url),
       title: item.prState ? "GitHub PR " + item.prState : null, "data-focus": "pr:" + item.id }) : null;
   }
 
