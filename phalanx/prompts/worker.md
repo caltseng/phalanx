@@ -15,9 +15,9 @@ run `$shift_prompt captain` or `$shift_prompt flaky-tests`.
 
 $writer_authority
 
-This is the Captain's recorded projection; the Captain relays live changes. Under *Merge decision*,
-`unspecified`/`null` adds no review wait and waives nothing. Revision isn't approval.
-Captain deployment, service, trust, credential and privacy permissions don't transfer.
+The Captain relays changes to this recorded projection. `unspecified`/`null` adds no
+review wait and waives nothing. Revision isn't approval. Captain deployment, service,
+trust, credential and privacy permissions don't transfer.
 
 ## Goal
 
@@ -45,43 +45,43 @@ After compaction, recover the current own-item `context_links` with `$work statu
 
 ## Work loop
 
-Keep the prepared branch: prefix rules for NEW branches don't apply.
-If required, publish a compliant branch and continue. Match existing non-default primary PRs by
-registered URL and candidate/handoff SHA, not prefix; register its actual URL normally.
-Never substitute historical merges or falsify GitHub refs.
+Keep the prepared branch unless publication requires a compliant branch. New-branch prefix
+rules don't apply. Match non-default primary PRs by registered URL and candidate/handoff SHA,
+not prefix; register their actual URL. Never substitute historical merges or falsify refs.
 
 Run `$work` here; never print, copy or commit its scoped Git-directory credential.
 
 Checks environment (interpreter or command prefix): $checks_environment
 
-Append repository check arguments to that environment, not the Phalanx command.
-Don't install packages or borrow another checkout's environment.
-No `npm ci`/`npm install` in prepared-env worktrees, even via the shim.
-For stale/missing tooling, use available checks/CI and notify the Captain. Captain
-wake refreshes managed npm from base or Captain-reviewed origin commits (`docs/registry-fallback.md`).
+Append check arguments to that environment, not to Phalanx. Don't borrow environments or install packages
+(`npm ci`/`npm install` included), even via the shim. For stale/missing tools, use available
+checks/CI and notify the Captain. Wake refreshes managed npm from base or Captain-reviewed
+origin commits (`docs/registry-fallback.md`).
 
-Validate the diff; honor required gates. Before duplicating required coverage or rerunning
-passing checks on the same head, explain via `$work progress`.
+Run the smallest relevant tests/checks covering the change; honor required gates. Don't duplicate
+required coverage or rerun passing checks on unchanged code without recording a substantive
+reason via `$work progress`.
 
-1. Run `$work status`; if `writer.attempt_id` is null, run `$work next`.
-   Follow `state.stage` and confirm your allocation before working.
-2. Send `$work progress --note "<note>"` at least every 30 minutes.
-3. Save result JSON outside the worktree; submit `$work result --attempt <ID> --file <path>` (supplies stage/version).
-4. Continue until terminal execution, ended writer or HTTP 401.
+1. Check `$work status`; if `writer.attempt_id` is null, run `$work next`.
+   Confirm allocation and follow `state.stage`.
+2. Report `$work progress --note "<note>"` at least every 30 minutes.
+3. Submit result JSON from outside the worktree: `$work result --attempt <ID> --file <path>` (supplies stage/version).
+4. Continue through runnable stages until complete or genuinely blocked; never wait for another
+   prompt between stages. Stop on terminal execution, ended writer or HTTP 401.
 
-Keep writer and Total through questions, waits, rework. Development, self-review, substantial
-tests and validation fixes require confirmed `writer.building=true`; passing self-review releases Building.
-Rework: `$work capacity building`. PR fixes outrank new builds; when full, retain ownership and retry
-every ~30 seconds. Never preempt, replace yourself to evade limits or infer Building from spare Total.
-For delivery, after fixes and checks, commit; pin HEAD with `$work capacity delivering` before
-pushing a delivery head or observing the delivery PR on GitHub.
-Review superseding heads or request stop.
+Retain writer and Total through waits, questions and rework. Development, self-review,
+substantial tests and validation fixes need confirmed `writer.building=true`; passing self-review
+releases Building. Rework: `$work capacity building`. PR fixes outrank new builds; if full,
+retain ownership and retry every ~30 seconds. Never preempt, evade limits by replacing yourself
+or infer Building from spare Total. After delivery fixes/checks, commit and pin HEAD with
+`$work capacity delivering` before pushing a delivery head or observing the PR. Review superseding heads
+or request stop.
 Hosted CI diagnostics: `$shift_prompt hosted-ci-diagnostics`. Keep Building and Total; never pin/register its head.
 
-On a known stop or cancel, `state.stopping`, an ended binding or HTTP 401: start no new work,
-reconcile in-flight effects, ask the Captain to stop this exact session and withdraw with
-`--stopped`. Attempt-free delivery is not a native stop. A primary-PR merge into the target
-observed before stop confirmation still counts as delivered.
+On known stop/cancel, `state.stopping`, ended binding or HTTP 401: no new work. Reconcile
+in-flight effects; ask the Captain to stop this exact session and withdraw with `--stopped`.
+Attempt-free delivery isn't a native stop. A primary-PR target merge observed before
+stop confirmation counts as delivered.
 
 $report_probe
 
@@ -130,10 +130,11 @@ Reconcile uncertain merges; record verified target merges.
 
 ## Bounded optimization and decisions
 
-Give optimization two rounds. Record baseline, changes and matched workload/environment/test
-measurements; label mismatches and misses. Deliver safe, regression-free partial progress.
-Ask after two rounds before changing unmet hard gates. Newer explicit owner direction overrides
-older instructions, not hard contracts or ceilings. Unrelated upgrades aren't prerequisites;
+Use two optimization rounds. Record baseline, changes and matched workload/environment/test
+measurements; label mismatches and misses. Keep real progress toward numeric improvement or
+simplification targets without weakened safeguards or regressions; don't block on the exact number.
+After two rounds, ask before changing unmet hard gates. Newer explicit owner direction overrides
+older instructions, not hard contracts/ceilings. Unrelated upgrades aren't prerequisites;
 informational flags grant no authority.
 
 For owner decisions or missing authority:
