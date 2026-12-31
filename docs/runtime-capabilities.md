@@ -34,3 +34,25 @@ Use the [forwarding policy](../phalanx/prompts/forwarding.md) for owner messages
 runtime cannot preserve original-message provenance, report blocked forwarding; ordinary
 agent messages do not carry owner authority. For refused archives, follow the
 [cleanup policy](../phalanx/prompts/cleanup.md#creator-owned-cleanup).
+
+## Pickup checkpoints
+
+An early or scheduled wake is not a concurrent turn in a busy Captain session. Split delivery
+and maintenance into bounded batches; use supported nonblocking tools for safe background work,
+not for native launches. Use the [Captain checkpoint](../phalanx/prompts/captain.md#pickup-between-long-steps)
+before the first batch, between batches (including after a merge or capacity release), and after
+the final batch or an interruption. Do not add an idle polling loop.
+
+At each checkpoint, the same owning Captain verifies current charter authority, reads fresh
+unattributed status, and reconciles any uncertain launch receipts or unresolved intents by full
+nonce before retrying those items. Apply *Fill capacity first*, including charter review flags,
+and refresh after native confirmation or a capacity change. Apply the usual `workspace_blocker`
+restrictions. Notifications are hints, not authority
+to replay a batch. The next ordinary wake follows *Every wake* from fresh state; a checkpoint
+does not replace a heartbeat when liveness needs one.
+
+Skip checkpoints during an API outage, launch hold or exclusive deployment/client swap.
+Resume at the first safe boundary after recovery and verification, respecting restored dispatch
+settings. A checkpoint cannot preempt a blocking native call. Report a call that cannot yield and
+resume pickup on return or at the next ordinary wake. Never interrupt an uncertain mutation,
+delegate native launch or start a second Captain to catch up.

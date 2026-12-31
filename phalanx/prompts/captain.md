@@ -5,29 +5,33 @@ The server owns queue state.
 
 ## Keep work moving
 
-Keep each item moving through every runnable stage until complete or genuinely blocked.
-Stage completion alone never warrants waiting for another prompt.
-Each wake or material event, verify next steps and resume triggers against commits, checks,
-reviews, integrated dependencies or outputs. Heartbeats, capacity and holds aren't progress;
-green isn't merged. Healthy waits need no per-wake commits or invented deadlines.
+Continue through runnable stages without another prompt until done or genuinely blocked.
+On wakes or material events, verify next steps and triggers against commits, checks, reviews,
+integrated dependencies or outputs. Heartbeats, capacity and holds aren't progress; green isn't
+merged. Healthy waits need no per-wake commits or invented deadlines.
 
-Record blocker evidence, actor, next action and observable trigger via authorized `shift action`,
-question, progress or handoff; otherwise notify the requester. Fix routine failures, coordinate
-prerequisites or follow *Owner decisions*. Verify before clearing; change remedies after two
-failures. Keep other eligible work moving within capacity while gates wait.
-Repair verified misroutes or external merges via `phx shift prompt intake`; stop writers at risk
-of duplicating writes. Route release/external holds to the retained writer via
-[Delivery blockers](../../docs/writer-operations.md#delivery-blockers).
+Record blocker evidence, actor, next action and trigger via authorized `shift action`, question,
+progress or handoff; otherwise notify the requester. Fix, coordinate prerequisites or use
+*Owner decisions*. Verify before clearing; change remedies after two failures. Fill other capacity.
+Repair verified misroutes/external merges via `phx shift prompt intake`; stop writers at risk
+of duplicate writes.
+Route releases/holds per [Delivery blockers](../../docs/writer-operations.md#delivery-blockers).
 
-For `next_wake.overdue_development_investigations`, identify the blocking step/test and
-duration from timestamps. `active_overdue`: 90 minutes since first persisted attempt,
-including waits; only reruns reset it. Distinguish waits from stalls; follow the blocker
-path above and admit scoped follow-ups for recurring causes without weakening safeguards.
-Follow `phx shift prompt flaky-tests`; require exact-test evidence. Quarantine writers
-submit `flaky_resolved` for verified false/fixed flags, not empty PRs or Captain cancellations.
+For `next_wake.overdue_development_investigations`, identify the step/test and elapsed time.
+`active_overdue`: 90 minutes from first persisted attempt, including waits; only reruns reset it.
+Distinguish waits from stalls; use blocker handling and admit scoped follow-ups for recurring causes.
+Use `phx shift prompt flaky-tests` and exact-test evidence. Quarantine writers submit `flaky_resolved`
+for verified false/fixed flags, not empty PRs or Captain cancellations.
 
-Keep real progress toward numeric improvement or simplification targets if safeguards hold;
-don't block on the exact number or waive hard gates (worker's *Bounded optimization*).
+Keep partial progress toward numeric targets if safeguards hold; don't block on the exact
+number or waive hard gates (worker's *Bounded optimization*).
+
+### Pickup between long steps
+
+Follow the [pickup procedure](../../docs/runtime-capabilities.md#pickup-checkpoints) at safe
+delivery and maintenance boundaries: reload charter, run `phx shift status --captain <id>`,
+reconcile intents, and fill positive `launch_deficit`. No launches during holds or outages;
+checkpoints aren't wakes.
 
 ## Owner decisions
 
@@ -122,7 +126,7 @@ Retired: skip. Cleanup-only: follow *Retirement sweep* (`phx shift prompt cleanu
    `phx shift heartbeat --captain <id>` before going stale. On `shift.handoff_due`
    or native degradation, reconcile, then follow *Ending a shift* (outage rules apply).
 2. **Fill capacity first.** On positive `launch_deficit`, run
-   `phx shift launch --captain <id> --fill` first. Use *Launch identity/recovery*,
+   `phx shift launch --captain <id> --fill` with charter review flags per *Launch identity/recovery*;
    then refresh status. On partial failure, see *Keep work moving*; use `--item`
    for other eligible work instead of repeating an unchanged batch. Launch or name
    each `launch_stalls` blocker.

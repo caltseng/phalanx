@@ -1558,6 +1558,64 @@ class ShiftPickupTest(ShiftFixture, unittest.TestCase):
         self.assertFalse(any(flag["kind"] == "idle_capacity_with_queued_work"
                              for flag in self.api("/v1/flags")["flags"]))
 
+    def test_pickup_checkpoint_refills_during_a_long_turn_without_another_wake(self):
+        captain = shift.start(self.api, self.charter, "checkpoint-captain", config=self.config)["captain"]["id"]
+        settings = "/v1/dispatch/settings"
+        self.request(settings, OWNER, {"max_building_writers": 1, "max_writers": 2}, method="PUT")
+        wake = shift.wake(self.api, self.charter, captain, config=self.config)["captain"]
+
+        def checkpoint(deficit):
+            status = self.shift_cli("status", "--captain", captain)
+            self.assertEqual(status.returncode, 0, status.stderr)
+            observed = json.loads(status.stdout)
+            for key in ("wake_at", "wake_count", "next_wake_seconds"):
+                self.assertEqual(observed["captain"][key], wake[key])
+            self.assertEqual(observed["launch_deficit"], deficit)
+            return observed
+
+        first = self.item(target="checked_in")
+        checkpoint(1)
+        launch, = shift.launch_fill(self.api, self.config, self.charter, captain)["launches"]
+        self.assertEqual(launch["item_id"], first["id"])
+        second = self.item()
+        observed = checkpoint(0)
+        writer = launch["writer"]
+        self.assertIn(writer["id"], [intent["writer_id"] for intent in observed["captain"]["open_intents"]])
+
+        # The interrupted turn finds the reservation and replays the same intent, not another writer.
+        replay = shift.launch(self.api, self.config, self.charter, captain, first["id"])
+        self.assertEqual(replay["writer"]["id"], writer["id"])
+        self.assertEqual(replay["session_identity"]["writer_nonce"], launch["session_identity"]["writer_nonce"])
+        route = f"/v1/items/{first['id']}/executions/{launch['execution_id']}/writer"
+        self.api(route, body={"captain_id": captain, "writer_id": writer["id"],
+                              "session_id": "checkpoint-writer"}, method="PATCH")
+        base_url, token = credential(Path(launch["worktree"]))
+        writer_api = APIClient(base_url, token).call
+        result_route = route.removesuffix("/writer") + "/result"
+        candidate = "a" * 40
+        for stage, evidence in (("development", {"candidate": candidate}),
+                                ("self_review", {"reviewed_candidate": candidate, "review_notes": "Reviewed"})):
+            binding = writer_api("/v1/writer")
+            self.assertEqual(binding["state"]["stage"], stage)
+            writer_api(result_route, body={"attempt_id": binding["writer"]["attempt_id"], "stage": stage,
+                                           "expected_version": binding["version"], "outcome": "succeeded",
+                                           **evidence})
+            if stage == "development":
+                writer_api("/v1/writer/attempt", method="POST")
+
+        delivery = writer_api("/v1/writer")["writer"]
+        self.assertIsNone(delivery["ended_at"])
+        self.assertFalse(delivery["building"])
+        checkpoint(1)
+        self.request(settings, OWNER, {"paused": True}, method="PUT")
+        checkpoint(0)
+        self.assertEqual(shift.launch_fill(self.api, self.config, self.charter, captain)["launches"], [])
+        self.request(settings, OWNER, {"paused": False}, method="PUT")
+        checkpoint(1)
+        filled, = shift.launch_fill(self.api, self.config, self.charter, captain)["launches"]
+        self.assertEqual(filled["item_id"], second["id"])
+        checkpoint(0)
+
     def test_wake_names_launch_stalls_across_two_wakes_and_clears_them(self):
         captain = shift.start(self.api, self.charter, "stall-captain", config=self.config)["captain"]["id"]
         self.request("/v1/dispatch/settings", OWNER, {"max_building_writers": 3, "max_writers": 3}, method="PUT")

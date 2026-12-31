@@ -316,9 +316,8 @@ class ShiftPromptTest(unittest.TestCase):
     def test_captain_prompt_keeps_delivery_moving_without_waiving_safeguards(self):
         text = " ".join(shift.prompt("captain").split())
         for guidance in (
-            "Keep each item moving through every runnable stage until complete or genuinely blocked. "
-            "Stage completion alone never warrants waiting for another prompt.",
-            "Keep real progress toward numeric improvement or simplification targets if safeguards hold; "
+            "Continue through runnable stages without another prompt until done or genuinely blocked.",
+            "Keep partial progress toward numeric targets if safeguards hold; "
             "don't block on the exact number or waive hard gates",
             'Writers publish PRs via the `gh` CLI per kickoff; app-native "account must be relinked" '
             "errors aren't blockers and never go to the owner.",
