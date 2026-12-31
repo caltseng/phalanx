@@ -135,7 +135,7 @@ class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
                     "independent_final_head_review": "required"}
         self.assertEqual(launched["writer_authority"], expected)
         projected = launched["kickoff"].split("## Current writer review authority\n\n", 1)[1].split(
-            "\n\nThis is the Captain", 1)[0]
+            "\n\n", 1)[0]
         self.assertEqual(json.loads(projected), expected)
         status, timeline = self.request(f"/v1/items/{item['id']}/executions/{launched['execution_id']}/timeline", OWNER)
         self.assertEqual(status, 200, timeline)
@@ -156,7 +156,7 @@ class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(replay["writer_authority"]["charter_revision"], changed["revision"])
         omitted = shift.launch(self.api, self.config, changed, captain, item["id"])
         self.assertEqual(omitted["writer_authority"]["independent_final_head_review"], "unspecified")
-        self.assertIn("adds no review wait", omitted["kickoff"])
+        self.assertIn("adds no review wait", " ".join(omitted["kickoff"].split()))
 
     def test_fill_skips_preparation_failure_and_reserves_to_deficit(self):
         self.request("/v1/dispatch/settings", OWNER, {"max_writers": 2, "max_building_writers": 2}, method="PUT")
@@ -500,12 +500,11 @@ class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
                 expected = (f"`{environment}`" if environment is not None
                             else "Not configured. Do not guess an interpreter or command prefix.")
                 self.assertIn(f"Checks environment (interpreter or command prefix): {expected}", prompt)
-                self.assertIn("install packages or borrow another checkout's environment", " ".join(prompt.split()))
                 self.assertIn("python -m phalanx work question", prompt)
-                self.assertIn("Append repository check arguments to that environment, not the Phalanx command.",
-                              " ".join(prompt.split()))
-                self.assertIn("No `npm ci`/`npm install` in prepared-env worktrees, even via the shim.",
-                              " ".join(prompt.split()))
+                normalized = " ".join(prompt.split())
+                self.assertIn("Append check arguments to that environment, not to Phalanx.", normalized)
+                self.assertIn("Don't borrow environments or install packages "
+                              "(`npm ci`/`npm install` included), even via the shim.", normalized)
 
     def test_refused_launch_leaves_the_live_credential_untouched(self):
         first = shift.start(self.api, self.charter, "chat-1", config=self.config)["captain"]["id"]
