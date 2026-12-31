@@ -77,8 +77,9 @@ or connection while contacting Google. Preserve workspace and actor attribution.
   inline work, **before the first response write**, re-read committed work if hinted, even on a
   later error. A rollback may cause a harmless extra read. In external mode
   carry a startup hint into the first admitted request, including a health
-  probe. If that request is maintenance, its own final scan covers startup:
-  never spawn a second chain just because a task cold-started the process.
+  probe. If that request is maintenance, its own scan covers startup; a stale
+  task that performs no drain instead checks for work through coalesced
+  reservation without claiming the stale generation.
   Consume the hint once, safely across concurrent requests. Startup without
   a request relies on the sweep. Cover nested MCP dispatch and operator mutations;
   a `defer` after `route.serve` is too late. Do not buffer streaming reads.

@@ -6,6 +6,16 @@ import (
 )
 
 type maintenanceHintKey struct{}
+type boundedCleanupKey struct{}
+
+// WithBoundedCleanup keeps transaction cleanup within the caller's budget.
+func WithBoundedCleanup(ctx context.Context) context.Context {
+	return context.WithValue(ctx, boundedCleanupKey{}, true)
+}
+
+func BoundedCleanup(ctx context.Context) bool {
+	return ctx.Value(boundedCleanupKey{}) == true
+}
 
 // CollectMaintenanceHint scopes durable-work notifications to the outer request.
 func CollectMaintenanceHint(ctx context.Context) (context.Context, *atomic.Bool) {

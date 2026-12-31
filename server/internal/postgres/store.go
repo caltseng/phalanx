@@ -129,7 +129,12 @@ func (s *Store) transaction(ctx context.Context, write bool, perform func(contex
 		if s.container {
 			cleanupTimeout = 750 * time.Millisecond
 		}
-		cleanup, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
+		parent := context.Background()
+		bounded := storage.BoundedCleanup(ctx)
+		if bounded {
+			parent = ctx
+		}
+		cleanup, cancel := context.WithTimeout(parent, cleanupTimeout)
 		defer cancel()
 		if begun && !uncertain {
 			if _, err := conn.ExecContext(cleanup, "ROLLBACK"); err != nil {
@@ -146,7 +151,15 @@ func (s *Store) transaction(ctx context.Context, write bool, perform func(contex
 			}
 		}
 		if uncertain {
-			DiscardConn(conn)
+			if bounded {
+				_ = conn.Raw(func(raw any) error {
+					// Close within the same budget before database/sql discards it.
+					_ = raw.(*stdlib.Conn).Conn().Close(cleanup)
+					return driver.ErrBadConn
+				})
+			} else {
+				DiscardConn(conn)
+			}
 		}
 		if err := conn.Close(); err != nil && !errors.Is(err, sql.ErrConnDone) {
 			result = errors.Join(result, Diagnostic("release PostgreSQL connection", err))

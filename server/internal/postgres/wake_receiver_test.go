@@ -22,6 +22,33 @@ func (d *wakeTransport) CreateWake(_ context.Context, creation application.WakeC
 	return nil
 }
 
+func TestStaleFirstMaintenanceTaskReservesStartupWork(t *testing.T) {
+	ctx := context.Background()
+	db, dsn := fixture(t)
+	initialize(t, db)
+	store := openWakeStore(t, dsn)
+	app := application.New(store)
+	now := time.Unix(1_800_000_000, 0)
+	app.Clock = func() time.Time { return now }
+	if err := store.Write(ctx, seedQueries); err != nil {
+		t.Fatal(err)
+	}
+	due := now.Add(time.Hour)
+	exec(t, db, "UPDATE phalanx.report_finalizations SET due_at=$1", due.Unix())
+	transport := &wakeTransport{}
+	wake := application.MaintenanceWake{Generation: "0123456789abcdef0123456789abcdef", Startup: true}
+	for range 2 {
+		if err := app.ServeMaintenanceWake(ctx, wake, transport); err != nil {
+			t.Fatal(err)
+		}
+		wake.Startup = false
+	}
+	if len(transport.created) != 1 || transport.created[0].Generation == wake.Generation ||
+		!transport.created[0].Deadline.Equal(due) {
+		t.Fatalf("expected one fresh wake for startup work: %+v", transport.created)
+	}
+}
+
 func TestMaintenanceReceiverFlowDrainsAndHandsOff(t *testing.T) {
 	ctx := context.Background()
 	db, dsn := fixture(t)

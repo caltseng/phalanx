@@ -141,10 +141,13 @@ func (h *Handler) serveMaintenance(w http.ResponseWriter, r *http.Request) {
 	if !h.admit(w) {
 		return
 	}
-	m.startup.Swap(false)
+	startup := m.startup.Swap(false)
 	err := h.App.ServeMaintenanceWake(ctx, application.MaintenanceWake{Generation: generation,
-		Admission: h.Admission, Reserve: maintenanceReserve, UnitTimeout: maintenanceUnitTimeout}, m.Dispatcher)
+		Startup: startup, Admission: h.Admission, Reserve: maintenanceReserve, UnitTimeout: maintenanceUnitTimeout}, m.Dispatcher)
 	if err != nil {
+		if startup {
+			m.HintStartup()
+		}
 		if h.Logger != nil && !errors.Is(err, application.ErrWakeTaskRetry) {
 			// No token, header or row data in diagnostics.
 			h.Logger.Error("Maintenance wake failed", "sweep", generation == "", "error", err)
