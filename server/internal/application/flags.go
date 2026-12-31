@@ -285,7 +285,7 @@ func writerFlags(rows []storage.FlagWriter, now time.Time, current pickupContext
 				timestamp(created.Add(writerLaunchDelay)), subject, true))
 		}
 		capacityWait := present(row.BuildingRequestedAt) && !row.Building &&
-			buildingReason(current.Capacity, current.Rework, row.ID) != nil
+			buildingReason(current.Capacity, row.ID) != nil
 		if row.State == "busy" && !capacityWait && !row.DeliveryHeld {
 			moved, err := time.Parse(time.RFC3339Nano, row.LastAdvancedAt)
 			if err != nil {

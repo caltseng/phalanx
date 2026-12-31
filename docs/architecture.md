@@ -68,6 +68,11 @@ Execution clients never open the queue database; SQLite `phalanx-server initiali
 `restore` are server-host-only administration. Local credential and pending-intent files support
 launch replay and exclusion; they are not execution journals.
 
+Startup and maintenance loops are unchanged. The [bounded maintenance pass](../server/internal/application/maintenance.go)
+reuses existing transactions, processes one page per refresh class before the
+report batch, and budgets time for independent work and a final scan. It returns
+an error if the scan runs into the handoff window. The caller schedules wakes.
+
 ## One writer, separately fenced stages
 
 ```mermaid

@@ -82,8 +82,8 @@ def _codex(session, started, cutoff, *, command):
             ("thread/turns/list", {**params, "limit": 1, "sortDirection": "desc", "itemsView": "notLoaded"}),
         ], command=command)
         version = version or "app-server"
-    except (OSError, TimeoutError, LookupError):
-        return {}, None, "app-server", "Codex app-server could not read usage for the bound thread"
+    except (OSError, LookupError) as error:
+        raise ValueError("Codex app-server could not read usage for the bound thread; retry on the next wake") from error
     thread = metadata.get("thread") if isinstance(metadata, dict) else None
     if not isinstance(thread, dict) or thread.get("id") != session:
         return {}, None, version, "Codex did not return the confirmed thread"
@@ -211,6 +211,8 @@ def _window_snapshot(binding, previous, *, read, config, native_file, unavailabl
     if unavailable is not None:
         tokens, credits, version, reason, cutoff = {}, None, series.get("source_version", "unavailable"), unavailable, ended
         observed_at = datetime.now(UTC).isoformat()
+        if previous is not None and _timestamp(previous["observed_at"]) > _timestamp(observed_at):
+            observed_at = previous["observed_at"]
     else:
         native_series = (series["provider"], series["origin"], series["source"], series["epoch"], series["scope"])
         if (native_series != (source.provider, source.origin, source.name, "session-created", "item_exclusive")
@@ -222,8 +224,11 @@ def _window_snapshot(binding, previous, *, read, config, native_file, unavailabl
         # Older clients may have recorded an observation later than the query cutoff.
         if previous is not None and _timestamp(previous["observed_at"]) > _timestamp(cutoff):
             observed_at = previous["observed_at"]
-    return _snapshot(binding, runtime, tokens, credits, version, reason, cutoff, account=account,
-                     observed_at=observed_at, series=series, pending=not ended)
+    snapshot = _snapshot(binding, runtime, tokens, credits, version, reason, cutoff, account=account,
+                         observed_at=observed_at, series=series, pending=not ended)
+    if unavailable is not None:
+        snapshot.update({key: series[key] for key in ("provider", "source", "origin")})
+    return snapshot
 
 
 def _codex_snapshot(binding, previous, *, config, native_file, unavailable):
@@ -291,9 +296,10 @@ def finished_snapshot(api, *, item, execution, writer, config, native_file=None,
     summary = detail["item"]
     sessions = [row for row in detail["usage"]["sessions"] if row["execution_id"] == execution]
     binding = next((row for row in sessions if row["writer_id"] == writer), None)
-    if (summary["item_id"] != item or summary["status"] != "completed" or binding is None
+    if (summary["item_id"] != item or summary["status"] not in ("completed", "failed", "cancelled") or binding is None
             or (source.lifetime_totals and len(sessions) != 1 and unavailable is None)):
-        raise ValueError("Native usage collection needs one writer on the specified completed execution")
+        raise ValueError("Native usage collection needs a matching writer on the specified closed execution "
+                         "(only one writer for lifetime totals)")
     if binding["runtime"] != runtime:
         raise ValueError(f"Writer runtime {binding['runtime']!r} does not match the Captain's runtime {runtime!r}")
     if (not binding.get("session_id") or not binding.get("ended_at")

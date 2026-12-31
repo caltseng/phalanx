@@ -91,13 +91,14 @@ opaque. If a retained cursor is rejected after an upgrade, restart from the firs
 
 ## Version fencing
 
-Every execution carries a `version`, starting at 1. Cancel, rerun, steering, replies and
-writer registration name the expected version; a stale version returns 409. Writer results
-also name the current `attempt_id` and `stage` and must carry the current writer token.
-Writer capacity requests name `expected_revision` from `writer.capacity_revision`.
-Display titles have their own `expected_revision`, independent of execution versions.
-The server enforces one open writer per execution. See the
-[fencing and evidence contract](direct-sessions.md#writer-registration-and-fencing).
+Execution `version` starts at 1. Cancel, rerun, steering, replies and writer registration
+require the expected version (409 if stale). Results require the current `attempt_id`,
+`stage` and writer token. Each execution allows one open writer.
+Capacity uses `writer.capacity_revision` as `expected_revision`; titles have independent revisions.
+`writer.capacity_wait` reports expiry; retrying `phase: "building"` requeues and returns
+`writer.capacity_notice` even on acquisition. Dispatch `building_reservations` lists
+`writer_id`, `requested_at`, `age_seconds` and `slots`.
+See the [fencing and evidence contract](direct-sessions.md#writer-registration-and-fencing).
 
 ## Work items and executions
 

@@ -17,7 +17,7 @@ func operatorValidator(tx storage.Tx, now time.Time, current operatorContext, re
 	if err != nil {
 		return "", false, err
 	}
-	deadlines, err := tx.OperatorDeadlines(now.UnixMicro()/1000, timestamp(now.Add(-writerLaunchDelay)), timestamp(now.Add(-24*time.Hour)))
+	deadlines, err := tx.OperatorDeadlines(now.UnixMicro()/1000, timestamp(now.Add(-writerLaunchDelay)), timestamp(now.Add(-24*time.Hour)), current.Pickup.Cutoff)
 	if err != nil {
 		return "", false, err
 	}
@@ -40,7 +40,7 @@ func operatorValidator(tx storage.Tx, now time.Time, current operatorContext, re
 	})
 	// Captain liveness and active scoped pauses can change without a stored write.
 	material, err := json.Marshal([]any{"operator-v2", token, request.Path, request.Query,
-		[]any{deadlines.Retry, deadlines.Ready, deadlines.Launch, deadlines.Closed}, holds,
+		[]any{deadlines.Retry, deadlines.Ready, deadlines.Launch, deadlines.Closed, deadlines.Building}, holds,
 		sessions, current.Pickup.Captains, current.Pickup.StaleReady, scouting, current.Pickup.Capacity.PausedScopes})
 	if err != nil {
 		return "", false, err
@@ -324,7 +324,7 @@ func (a *App) OperatorItem(ctx context.Context, itemID string, condition Conditi
 }
 
 func outcomeCounts() map[string]int64 {
-	return map[string]int64{"report_stored": 0, "draft_published": 0, "ready_for_check_in": 0, "checked_in": 0, "failed": 0, "cancelled": 0}
+	return map[string]int64{"report_stored": 0, "no_change": 0, "draft_published": 0, "ready_for_check_in": 0, "checked_in": 0, "failed": 0, "cancelled": 0}
 }
 
 const captainlessPickupCursor = "captainless-pickup"
@@ -472,7 +472,7 @@ func (a *App) operatorOverview(ctx context.Context, request contract.OperatorQue
 		for name, count := range closures {
 			closed[name] = count
 		}
-		for _, name := range []string{"report_stored", "draft_published", "ready_for_check_in", "checked_in"} {
+		for _, name := range []string{"report_stored", "no_change", "draft_published", "ready_for_check_in", "checked_in"} {
 			sections["delivered_24h"] += closed[name]
 		}
 		counts, ok := scouting["counts"].(map[string]int64)
