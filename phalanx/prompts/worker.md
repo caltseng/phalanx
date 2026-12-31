@@ -60,9 +60,8 @@ No `npm ci`/`npm install` in prepared-env worktrees, even via the shim.
 For stale/missing tooling, use available checks/CI and notify the Captain. Captain
 wake refreshes managed npm from base or Captain-reviewed origin commits (`docs/registry-fallback.md`).
 
-Best effort: choose validation by what the diff touches. Don't duplicate required-check coverage
-on the same head or rerun passing checks on that head without recording a concrete reason via
-`$work progress`. Never skip repository-required gates.
+Validate the diff; honor required gates. Before duplicating required coverage or rerunning
+passing checks on the same head, explain via `$work progress`.
 
 1. Run `$work status`; if `writer.attempt_id` is null, run `$work next`.
    Follow `state.stage` and confirm your allocation before working.
@@ -70,14 +69,15 @@ on the same head or rerun passing checks on that head without recording a concre
 3. Save result JSON outside the worktree; submit `$work result --attempt <ID> --file <path>` (supplies stage/version).
 4. Continue until terminal execution, ended writer or HTTP 401.
 
-Keep your writer and Total slot through questions, waits and rework. Development, self-review,
-substantial tests and validation fixes require confirmed `writer.building=true`; successful
-self-review releases Building. Before delivery/publication rework, run `$work capacity building`.
-PR fixes outrank new builds; if full, retain session and slot and retry every ~30 seconds.
-Never preempt, replace yourself to evade limits or infer Building from spare Total.
+Keep writer and Total through questions, waits, rework. Development, self-review, substantial
+tests and validation fixes require confirmed `writer.building=true`; passing self-review releases Building.
+Rework: `$work capacity building`. PR fixes outrank new builds; when full, retain ownership and retry
+every ~30 seconds. Never preempt, replace yourself to evade limits or infer Building from spare Total.
 For delivery, after fixes and checks, commit; pin HEAD with `$work capacity delivering` before
 pushing a delivery head or observing the delivery PR on GitHub.
 Review superseding heads or request stop.
+[Hosted CI diagnostics](../../docs/writer-operations.md#hosted-ci-diagnostics-during-development):
+retain Building and Total; do not pin or register the diagnostic head.
 
 On a known stop or cancel, `state.stopping`, an ended binding or HTTP 401: start no new work,
 reconcile in-flight effects, ask the Captain to stop this exact session and withdraw with
@@ -85,43 +85,6 @@ reconcile in-flight effects, ask the Captain to stop this exact session and with
 observed before stop confirmation still counts as delivered.
 
 $report_probe
-
-## Hosted CI diagnostics during development
-
-For a PR item in `development`, use this path when local checks cannot answer a diagnostic
-question. Confirm with `$work status` that your development attempt is active, `writer.building=true`,
-and nothing is stopping or on hold. Keep Building and Total throughout. Do not call
-`$work capacity delivering` or submit a stage result for the diagnostic commit.
-
-Keep the diagnostic commit separate from the prepared delivery branch. Review the exact commit
-and follow the item's restrictions and the repository's checks, review, workflow and data rules.
-Do not push secrets or private data outside its authorized scope. Choose an approved CI workflow
-that can run without a PR and a unique, unused temporary branch (for example,
-`phalanx-diagnostics/ITEM-RUN`) on the verified `origin`. Never use the base, the prepared
-branch or the primary PR branch, or trigger release or deployment workflows.
-
-Replace `DIAGNOSTIC_SHA` with the full commit SHA and `DIAGNOSTIC_BRANCH` with the chosen branch.
-The empty lease requires the destination ref to be absent; never weaken it to overwrite a ref.
-Suppress implicit tag and submodule pushes so only the diagnostic branch is published.
-
-```text
-git push --no-follow-tags --recurse-submodules=no --force-with-lease=refs/heads/DIAGNOSTIC_BRANCH: origin DIAGNOSTIC_SHA:refs/heads/DIAGNOSTIC_BRANCH
-```
-
-If pushes to the diagnostic branch do not trigger the chosen workflow and it supports
-`workflow_dispatch`, run `gh workflow run CI_WORKFLOW --ref DIAGNOSTIC_BRANCH` when permitted.
-Find and watch the exact run:
-
-```text
-gh run list --workflow CI_WORKFLOW --branch DIAGNOSTIC_BRANCH --commit DIAGNOSTIC_SHA
-gh run watch RUN_ID --exit-status
-```
-
-Verify the run's workflow, branch and full head SHA before using its logs. If no permitted workflow runs there,
-report that limitation rather than opening a diagnostic PR. Reconcile uncertain pushes or
-dispatches before retrying. Record the SHA, branch, run URL and result via `$work progress`.
-Do not register the branch or count its checks as delivery evidence. Continue the same development
-attempt on the prepared branch; the actual candidate still requires normal self-review and handoff.
 
 ## Control-plane outages
 
