@@ -584,13 +584,20 @@ func (a *App) finalizeIn(tx storage.Tx, executionID string) (*storage.Execution,
 	return result, err
 }
 
-func (a *App) ProcessFinalizations(ctx context.Context) error {
+const finalizationBatchSize = 32
+
+func (a *App) dueFinalizations(ctx context.Context) ([]string, error) {
 	var due []string
 	err := a.Store.Read(ctx, func(tx storage.Tx) error {
 		var err error
-		due, err = tx.DueFinalizations(a.Clock().Unix(), 32)
+		due, err = tx.DueFinalizations(a.Clock().Unix(), finalizationBatchSize)
 		return err
 	})
+	return due, err
+}
+
+func (a *App) ProcessFinalizations(ctx context.Context) error {
+	due, err := a.dueFinalizations(ctx)
 	if err != nil {
 		return err
 	}

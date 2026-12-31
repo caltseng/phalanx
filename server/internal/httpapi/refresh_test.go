@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/caltseng/phalanx/server/internal/application"
 	"github.com/caltseng/phalanx/server/internal/contract"
@@ -14,6 +15,203 @@ import (
 	"github.com/caltseng/phalanx/server/internal/storage"
 	"github.com/caltseng/phalanx/server/internal/testdb"
 )
+
+func TestMaintenancePassDrainsPagesUnderReportLoad(t *testing.T) {
+	app, path := fixtureAppDatabase(t)
+	now := time.Unix(2_000_000_000, 0)
+	app.Clock = func() time.Time { return now }
+	upstream, upstreamExecution := pendingReport(t, app, path, application.ReportStorage, "# Prerequisite")
+	db := testdb.Open(t, path)
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("DELETE FROM report_finalizations WHERE execution_id=?", upstreamExecution)
+	body := contract.Intake{
+		RepositoryID: "fixture", Target: "report", Priority: "normal", PublicationMode: "ready",
+		ContextLinks: []string{}, AcceptanceCriteria: []string{},
+		Dependencies: []contract.Prerequisite{{UpstreamID: upstream, Milestone: "report"}},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	for i := range 66 {
+		body.Goal = fmt.Sprintf("Dependent %d", i)
+		if _, err := app.Intake(ctx, body, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var ids []string
+	rows, err := db.Query("SELECT item_id FROM work_dependencies WHERE upstream_id=? ORDER BY item_id", upstream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := rows.Err(); err != nil || len(ids) != 66 {
+		t.Fatal(len(ids), err)
+	}
+	exec("INSERT INTO dependency_refresh_jobs VALUES (?, '', 0)", upstream)
+	exec("INSERT INTO dependency_audit(id,cursor) VALUES (1,'')")
+	readCursor := func(query string, args ...any) *string {
+		t.Helper()
+		var value *string
+		if err := db.QueryRow(query, args...).Scan(&value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	count := func(query string, want int) {
+		t.Helper()
+		var got int
+		if err := db.QueryRow(query).Scan(&got); err != nil || got != want {
+			t.Fatalf("%s: got %d, want %d (%v)", query, got, want, err)
+		}
+	}
+	pass := func(want *time.Time, budget time.Duration) {
+		t.Helper()
+		next, err := app.RunMaintenancePass(ctx, time.Second, budget)
+		if err != nil || (next == nil) != (want == nil) || (want != nil && !want.Equal(*next)) {
+			t.Fatalf("next wake %v, want %v: %v", next, want, err)
+		}
+	}
+	for i := range 65 {
+		pendingReport(t, app, path, application.ReportStorage, fmt.Sprintf("# Report %d", i))
+	}
+	_, future := pendingReport(t, app, path, application.ReportStorage, "# Future retry")
+	_, stalled := pendingReport(t, app, path, application.ReportStorage, "# Stalled report")
+	futureWake := now.Add(time.Minute)
+	exec("UPDATE report_finalizations SET due_at=? WHERE execution_id=?", futureWake.Unix(), future)
+	exec("UPDATE report_finalizations SET due_at=NULL WHERE execution_id=?", stalled)
+	pass(&now, time.Minute) // Scan but admit no unit when its budget cannot fit.
+	count("SELECT count(*) FROM reports", 0)
+	for page, want := range []int{32, 64} {
+		pass(&now, time.Second)
+		count("SELECT count(*) FROM reports", want+page)
+		cursor := ids[want-1]
+		if got := readCursor("SELECT cursor FROM dependency_refresh_jobs WHERE upstream_id=?", upstream); got == nil || *got != cursor {
+			t.Fatalf("upstream page %d: want %s, got %v", page, cursor, got)
+		}
+		if got := readCursor("SELECT cursor FROM dependency_audit WHERE id=1"); got == nil || *got != cursor {
+			t.Fatalf("audit page %d: want %s, got %v", page, cursor, got)
+		}
+		if page == 0 {
+			now = now.Add(time.Second)
+			exec("INSERT INTO report_finalizations(execution_id,intent_version,due_at) VALUES (?,2,0)", upstreamExecution)
+			if _, err := app.FinalizeAttempt(ctx, upstreamExecution); err != nil {
+				t.Fatal(err)
+			}
+			var scheduled int64
+			if err := db.QueryRow("SELECT scheduled_at FROM dependency_refresh_jobs WHERE upstream_id=?", upstream).Scan(&scheduled); err != nil ||
+				scheduled != now.UnixNano() {
+				t.Fatal("new upstream evidence did not replace the pending continuation", scheduled, err)
+			}
+			count("SELECT count(*) FROM executions WHERE item_id IN (SELECT item_id FROM work_dependencies) AND dependency_wait_json IS NULL", 32)
+		}
+	}
+	pass(&futureWake, time.Second)
+	count("SELECT count(*) FROM dependency_refresh_jobs", 0)
+	count("SELECT count(*) FROM executions WHERE item_id IN (SELECT item_id FROM work_dependencies) AND dependency_wait_json IS NULL", 66)
+	if got := readCursor("SELECT cursor FROM dependency_audit WHERE id=1"); got != nil {
+		t.Fatalf("audit did not clear: %s", *got)
+	}
+	pass(&futureWake, time.Second)
+	count("SELECT count(*) FROM reports", 66)
+	now = futureWake
+	pass(nil, time.Second)
+	pass(nil, time.Second)
+	count("SELECT count(*) FROM reports", 67)
+	count("SELECT count(*) FROM transition_history WHERE version=3", 67)
+}
+
+func TestMaintenancePassMakesProgressAfterUpstreamError(t *testing.T) {
+	app, path := fixtureAppDatabase(t)
+	pendingReport(t, app, path, application.ReportStorage, "# Independent report")
+	upstream, unusedJob := pendingReport(t, app, path, application.ReportStorage, "# Prerequisite")
+	db := testdb.Open(t, path)
+	if _, err := db.Exec("DELETE FROM report_finalizations WHERE execution_id=?", unusedJob); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO dependency_refresh_jobs VALUES (?, '', 0);
+		INSERT INTO dependency_audit(id,cursor) VALUES (1,'');
+		CREATE TRIGGER reject_refresh_delete BEFORE DELETE ON dependency_refresh_jobs
+		BEGIN SELECT RAISE(ABORT, 'upstream refresh unavailable'); END`, upstream); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if next, err := app.RunMaintenancePass(ctx, time.Second, time.Second); err == nil ||
+		!strings.Contains(err.Error(), "upstream refresh unavailable") || next != nil {
+		t.Fatal("failed unit should trigger transport retry", next, err)
+	}
+	var jobs, reports, audit int
+	if err := db.QueryRow(`SELECT
+		(SELECT count(*) FROM dependency_refresh_jobs),
+		(SELECT count(*) FROM reports),
+		(SELECT count(*) FROM dependency_audit WHERE cursor IS NOT NULL)`).
+		Scan(&jobs, &reports, &audit); err != nil || jobs != 1 || reports != 1 || audit != 0 {
+		t.Fatal("failed job should remain while audit and reports progress", jobs, reports, audit, err)
+	}
+	if _, err := db.Exec("DROP TRIGGER reject_refresh_delete"); err != nil {
+		t.Fatal(err)
+	}
+	if next, err := app.RunMaintenancePass(ctx, time.Second, time.Second); err != nil || next != nil {
+		t.Fatal("replay should drain the failed job", next, err)
+	}
+}
+
+type cancelAfterMaintenanceWrite struct {
+	storage.Store
+	cancel context.CancelFunc
+	writes int
+}
+
+func (s *cancelAfterMaintenanceWrite) Write(ctx context.Context, fn func(storage.Tx) error) error {
+	s.writes++
+	err := s.Store.Write(ctx, fn)
+	s.cancel()
+	return err
+}
+
+func TestMaintenancePassShutdownResumesCommittedProgress(t *testing.T) {
+	app, path := fixtureAppDatabase(t)
+	upstream, _ := pendingReport(t, app, path, application.ReportStorage, "# Pending")
+	db := testdb.Open(t, path)
+	if _, err := db.Exec(`INSERT INTO dependency_refresh_jobs VALUES (?, '', 0);
+		INSERT INTO dependency_audit(id,cursor) VALUES (1,'')`, upstream); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	store := app.Store
+	interrupt := &cancelAfterMaintenanceWrite{Store: store, cancel: cancel}
+	app.Store = interrupt
+	if next, err := app.RunMaintenancePass(ctx, time.Second, time.Second); err == nil || next != nil || interrupt.writes != 1 {
+		t.Fatal("cancellation should stop admission after the first write", next, err, interrupt.writes)
+	}
+	var jobs, reports, audit int
+	if err := db.QueryRow(`SELECT
+		(SELECT count(*) FROM dependency_refresh_jobs),
+		(SELECT count(*) FROM reports),
+		(SELECT count(*) FROM dependency_audit WHERE cursor IS NOT NULL)`).
+		Scan(&jobs, &reports, &audit); err != nil || jobs != 0 || reports != 0 || audit != 1 {
+		t.Fatal("shutdown lost committed progress or admitted another unit", jobs, reports, audit, err)
+	}
+	ctx, resumeCancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer resumeCancel()
+	if next, err := application.New(store).RunMaintenancePass(ctx, time.Second, time.Second); err != nil || next != nil {
+		t.Fatal("replay should drain the audit and pending report", next, err)
+	}
+}
 
 func TestBoundedDependencyRefreshAndRestartAuditCursor(t *testing.T) {
 	app, path := fixtureAppDatabase(t)

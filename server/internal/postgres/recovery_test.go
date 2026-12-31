@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/caltseng/phalanx/server/internal/application"
 	"github.com/caltseng/phalanx/server/internal/storage"
@@ -102,9 +103,15 @@ func TestDependencyHalfBatchRecoveryAndPeerSafeStartup(t *testing.T) {
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
+			pass, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
 			for i := 0; i < 5; i++ {
-				if _, err := app.ProcessRefresh(ctx); err != nil {
+				next, err := app.RunMaintenancePass(pass, time.Second, time.Second)
+				if err != nil {
 					failures <- err
+					return
+				}
+				if next == nil {
 					return
 				}
 			}
