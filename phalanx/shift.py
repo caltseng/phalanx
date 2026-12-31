@@ -209,7 +209,7 @@ def _summary(item):
         "writer": writer and {key: writer.get(key) for key in ("id", "state", "captain_id", "session_id",
                                                                "nonce", "created_at", "confirmed_at", "abandoned_at",
                                                                "last_progress_at", "progress_note",
-                                                               "building_requested_at")},
+                                                               "building_blocked")},
     }
 
 
@@ -329,10 +329,9 @@ def _progress_actions(observed, captain_id, remotes, now, stall_seconds):
                 if urls and all(states.get(url) in ("merged", "closed") for url in urls):
                     result["resume_trigger_met"].append(
                         {**identity, "resume_trigger": trigger, "pull_requests": {url: states[url] for url in urls}})
-        elif not item["blocked_prerequisites"] and (
+        elif not item["blocked_prerequisites"] and not writer["building_blocked"] and (
             item["status"] == "running" or (
                 item["status"] == "queued" and item["eligible_since"] and not observed["dispatch_paused"]
-                and not writer["building_requested_at"]
             )
         ):
             retry_at = item["retry_at_ms"]

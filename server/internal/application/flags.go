@@ -284,8 +284,7 @@ func writerFlags(rows []storage.FlagWriter, now time.Time, current pickupContext
 			result = append(result, serverFlag("launch_unconfirmed", wait.Reason, wait.Trigger,
 				timestamp(created.Add(writerLaunchDelay)), subject, true))
 		}
-		capacityWait := present(row.BuildingRequestedAt) && !row.Building &&
-			buildingReason(current.Capacity, current.Rework, row.ID) != nil
+		capacityWait := pendingBuildingBlock(current, row.ID, row.Building, row.BuildingRequestedAt) != nil
 		if row.State == "busy" && !capacityWait && !row.DeliveryHeld {
 			moved, err := time.Parse(time.RFC3339Nano, row.LastAdvancedAt)
 			if err != nil {

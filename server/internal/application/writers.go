@@ -54,6 +54,13 @@ func buildingReason(capacity storage.DispatchSettings, first *string, writerID s
 	return &reason
 }
 
+func pendingBuildingBlock(current pickupContext, writerID string, building bool, requestedAt *string) *string {
+	if building || !present(requestedAt) {
+		return nil
+	}
+	return buildingReason(current.Capacity, current.Rework, writerID)
+}
+
 func admissionReason(capacity storage.DispatchSettings, rework *string, stage Stage) *string {
 	var reason string
 	if capacity.Paused {

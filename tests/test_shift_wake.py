@@ -378,12 +378,30 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         with write_transaction(self.database) as db:
             db.execute("UPDATE writers SET building=0, building_requested_at=? WHERE id=?",
                        (old, writer["writer"]["id"]))
-        self.assertEqual(shift.wake(self.api, self.charter, captain, config=self.config)["writer_stalled"], [])
+        self._bound_writer(captain, "occupying-builder")
+
+        def set_building_limit(limit):
+            self.assertEqual(self.request("/v1/dispatch/settings", OWNER, {
+                "max_building_writers": limit, "max_writers": 2}, method="PUT")[0], 200)
+
+        def stalled_sessions():
+            return [entry["session_id"] for entry in
+                    shift.wake(self.api, self.charter, captain, config=self.config)["writer_stalled"]]
+
+        set_building_limit(1)
+        self.assertEqual(stalled_sessions(), [])
+        set_building_limit(2)
+        self.assertEqual(stalled_sessions(), ["stalled-writer"])
+
         with write_transaction(self.database) as db:
-            db.execute("UPDATE writers SET building=1, building_requested_at=NULL WHERE id=?",
-                       (writer["writer"]["id"],))
+            db.execute("UPDATE executions SET state_json=json_set(state_json, '$.status', 'running', '$.wait', NULL)"
+                       " WHERE id=?", (writer["execution_id"],))
+        set_building_limit(1)
+        self.assertEqual(stalled_sessions(), [])
+        set_building_limit(2)
+        self.assertEqual(stalled_sessions(), ["stalled-writer"])
         writer_api("/v1/writer/progress", body={"note": "Unblocked"})
-        self.assertEqual(shift.wake(self.api, self.charter, captain, config=self.config)["writer_stalled"], [])
+        self.assertEqual(stalled_sessions(), [])
 
     def test_wake_requires_quarantine_intake_until_an_open_item_names_the_flag(self):
         captain = shift.start(self.api, self.charter, "flaky-action", config=self.config)["captain"]["id"]

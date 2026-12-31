@@ -299,13 +299,15 @@ func operatorSummary(row storage.OperatorRow, now time.Time, current operatorCon
 		if availability == "" {
 			availability = "unverified"
 		}
+		building := boolValue(row.WriterBuilding)
+		buildingBlocked := pendingBuildingBlock(current.Pickup, *row.WriterID, building, row.BuildingRequestedAt) != nil
 		writer = &operatorWriter{ID: row.WriterID, State: state, Runtime: row.WriterRuntime, EndedAt: row.WriterEndedAt,
 			CaptainID: row.WriterCaptainID, SessionID: row.WriterSessionID, SessionURL: row.WriterSessionURL,
 			LastProgressAt: row.WriterProgressAt, SessionLink: sessionTarget(textValue(row.WriterSessionURL),
 				textValue(row.WriterRuntime), textValue(row.WriterSessionID), availability, present(row.WriterSessionURL)),
 			ProgressNote: row.WriterProgressNote, Nonce: row.WriterNonce, CreatedAt: row.WriterCreatedAt,
-			ConfirmedAt: row.WriterConfirmedAt, AbandonedAt: row.WriterAbandonedAt, Building: boolValue(row.WriterBuilding),
-			BuildingRequestedAt: row.BuildingRequestedAt, SessionAvailability: availability}
+			ConfirmedAt: row.WriterConfirmedAt, AbandonedAt: row.WriterAbandonedAt, Building: building,
+			BuildingRequestedAt: row.BuildingRequestedAt, BuildingBlocked: buildingBlocked, SessionAvailability: availability}
 	}
 	blockedBy, err := blockingItems(row.DependencyWait)
 	if err != nil {
