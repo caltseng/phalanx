@@ -269,3 +269,10 @@ Go tests in `postgres` and `pgadmin` share [`pgtest`](pgtest/fixture.go) for
 per-test databases and owned clusters. The TLS and role-restore tests start their
 own loopback clusters using tools from `PHALANX_PG_BIN`. In required mode those
 tests need the tools but not a DSN; tests that create a database still require a DSN.
+
+To profile flag evaluation, set `PHALANX_FLAG_PROFILE_PG_BIN` to a PostgreSQL
+17 bin directory with `pg_stat_statements` installed, then run
+`go -C server test -tags flagprofile ./internal/postgres -run '^TestFlagHistoryProfile$' -v -count=1`.
+The test starts its own loopback cluster and reports application-level p95,
+peak latency, throughput, and SQL time and rows per request for quiet and
+concurrent workloads. It does not measure HTTP or Cloud Run latency.

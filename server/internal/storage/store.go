@@ -70,7 +70,7 @@ type Tx interface {
 	ActiveCaptainHolds() ([]CaptainHold, error)
 	OldestOpenWork() (*string, error)
 	RegisteredSessionReferences() ([]SessionReference, error)
-	AllArchivedSessions() (map[string]bool, error)
+	ArchivedSessions(sessionIDs []string) (map[string]bool, error)
 	UnresolvedArchives(limit int) ([]UnresolvedArchive, error)
 	ActiveOverdue(cutoff, executionID string, limit int) ([]ActiveWorkProjection, error)
 	ObservationProjections(executionID string) ([]ObservationProjection, error)
