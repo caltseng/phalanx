@@ -242,6 +242,9 @@ jobs:
             ${{ runner.temp }}/phalanx-pg05/native-container-tests.jsonl
           if-no-files-found: error
 
+      - name: Run container harness safety tests
+        run: python -m unittest discover -s server/containers -p 'test_harness.py' -v
+
   postgres:
     name: PostgreSQL 17 concurrency and recovery
     runs-on: ubuntu-latest

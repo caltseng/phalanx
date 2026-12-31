@@ -227,28 +227,29 @@ GitHub protections still apply.
 
 ### Target branch advances
 
-For the same PR, head, base repository and base ref, compare the pinned and freshly verified
-base SHAs with `$work compare-base <old-base> <new-base> <head>` from the comparison checkout,
-using the configured, verified Phalanx writer command, never candidate code. This is a
-read-only local Git check; it requires complete history but no writer credential. If the
-configured client lacks the command, do not run it from the candidate or assume disjointness.
-Reuse exact-head review and existing green checks for a disjoint advance when GitHub confirms
-mergeability, accepts those checks for the PR, and permits a behind head. Do not rebase, merge
-the base into the head, or rerun CI for that advance. Do not substitute checks for a different
-revision when policy specifically requires checks on the current test-merge commit.
+For the same PR, head, base repository and ref, use
+`$work compare-base <old-base> <new-base> <head>` for review. Disjoint paths may preserve
+exact-head review, not integration: a new caller can break against an unrelated file's
+renamed function. Overlap, conflict, rewrite or uncertainty requires review revalidation.
 
-Overlap or conflict requires revalidation against the new base. A rewrite, ambiguous or missing
-comparison, or unknown mergeability or policy is not proof of a safe advance. Immediately before
-merging, refresh GitHub's PR identity, target tip, mergeability and applicable branch rules
-(active rulesets and legacy protection); if the tip moved again, compare the latest verified tip
-without changing the head unnecessarily. The head guard does not lock the base; GitHub still
-enforces its live protections.
+Keep the fast path only when exact-head checks still apply and the base they tested is
+known and unchanged. After an advance, prefer an allowed merge queue with required
+merge-group checks. Escalate a required but prohibited queue; never bypass it. Otherwise,
+when other gates are ready, fetch the target tip, refresh the PR head onto it and require
+green CI on the exact new head or its current test-merge revision, as applicable. Renew any
+required independent exact-head verdict.
 
-If rules require an up-to-date head, use the repository's merge queue where permitted. Otherwise,
-when all other gates are ready, refresh the head once at merge time and obtain green required CI
-and independent approval again where required. If strict protection rejects the refreshed head
-after another advance, coordinate a stable merge window rather than repeatedly refreshing it.
-Escalate a required queue that existing delivery policy prohibits; never bypass it.
+Immediately before direct merge, recheck PR identity, actual target tip, mergeability,
+active rulesets and legacy protection. After refresh, require
+`$work verify-integration-base <live-base> <checked-head>` on the fetched tip and verified PR
+head. This proves ancestry, not CI; verify required checks separately. If the base moved
+again beyond coverage, hold and coordinate a stable merge window. Mergeability and disjoint
+paths never substitute for integration evidence. Guard the head: under non-strict rules this
+doesn't lock the base. Never leave auto-merge armed on a client-side check.
+
+Run both helpers in the comparison checkout with complete history and the verified,
+configured client, not candidate code. They need no writer credential; never assume a
+missing helper's result.
 
 ## Bounded performance work
 
