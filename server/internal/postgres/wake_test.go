@@ -26,9 +26,13 @@ func TestMaintenanceWakeOfflineUpgradeAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prior := set[:len(set)-1]
+	// Roll back to the schema before migration 010 (maintenance_wake) and every later migration.
+	const wakeVersion = 10
+	prior := set[:wakeVersion-1]
+	exec(t, db, "DROP INDEX phalanx.reconciler_closed_outcome")
+	exec(t, db, "DROP INDEX phalanx.reconciler_stopped_primary")
 	exec(t, db, "DROP TABLE phalanx.maintenance_wake")
-	exec(t, db, "DELETE FROM phalanx.schema_migrations WHERE version=$1", len(set))
+	exec(t, db, "DELETE FROM phalanx.schema_migrations WHERE version>=$1", wakeVersion)
 	if premature, err := Open(ctx, dsn, 2); err == nil {
 		_ = premature.Close()
 		t.Fatal("new runtime opened before offline migration")

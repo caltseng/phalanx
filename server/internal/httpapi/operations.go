@@ -64,6 +64,15 @@ func (h *Handler) serveOperatorList(w http.ResponseWriter, r *http.Request, q *r
 	}
 }
 
+func (h *Handler) serveDeploymentCandidates(w http.ResponseWriter, r *http.Request, q *requestState) {
+	if request, ok := operatorQuery(w, r, q, contract.ValidateDeploymentCandidates); ok {
+		h.respondValid(w, q, nil, func() (any, error) {
+			response, err := h.App.OperatorList(q.ctx, request, application.ConditionalRead{})
+			return response.Body, err
+		})
+	}
+}
+
 func (h *Handler) serveOperatorOverview(w http.ResponseWriter, r *http.Request, q *requestState) {
 	h.serveConditional(w, r, func(c application.ConditionalRead) (application.OperatorResponse, error) {
 		return h.App.OperatorOverview(q.ctx, c)

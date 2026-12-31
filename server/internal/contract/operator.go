@@ -18,8 +18,22 @@ type OperatorQuery struct {
 	Cursor                                           *string
 	Repository, Label, Status, Stage, Outcome, Query *string
 	ClosedAfter                                      *Timestamp
+	DeploymentCheck, DeploymentBranch                *string
 	ClosedView                                       string
 	PendingTerminalPR, PendingReadyPR                bool
+}
+
+func ValidateDeploymentCandidates(values url.Values) (OperatorQuery, []Issue) {
+	v, result := validator{}, OperatorQuery{Kind: "closed", Limit: 25}
+	operatorPageQuery(&v, values, &result)
+	repo := v.text(values.Get("repository"), []any{"query", "repository"}, false, 1, 0, identifier)
+	check := v.text(values.Get("check_name"), []any{"query", "check_name"}, false, 1, 255, nil)
+	branch := v.text(values.Get("base_branch"), []any{"query", "base_branch"}, false, 1, 0, nil)
+	cutoff := v.timestamp(values.Get("closed_after"), []any{"query", "closed_after"})
+	outcome := "checked_in"
+	result.Repository, result.DeploymentCheck, result.DeploymentBranch = &repo, &check, &branch
+	result.ClosedAfter, result.Outcome = &cutoff, &outcome
+	return result, v.issues
 }
 
 func operatorPageQuery(v *validator, values url.Values, result *OperatorQuery) {

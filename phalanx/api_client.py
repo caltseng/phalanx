@@ -66,11 +66,11 @@ def resolve_repository(api, reference):
     return matches[0], remotes[matches[0]]
 
 
-def iter_executions(api, kind, **filters):
+def iter_executions(api, kind, *, endpoint="/v1/operator/executions", **filters):
     query = {"kind": kind, "limit": 100, **filters}
     seen = set()
     for _ in range(100):
-        page = api("/v1/operator/executions?" + urlencode(query))
+        page = api(endpoint + "?" + urlencode(query))
         if (not isinstance(page, dict) or not isinstance(page.get("items"), list)
                 or "next_cursor" not in page or not isinstance(page["next_cursor"], (str, type(None)))):
             raise ExecutionPaginationError("observation is incomplete; retry full reconciliation")

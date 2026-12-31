@@ -114,6 +114,7 @@ POST /operator/api/issue-scout/{repositoryID}/{number}/decision`, "owner local",
 GET /v1/issue-scout
 GET /v1/flags
 GET /v1/operator/executions
+GET /v1/operator/deployment-candidates
 GET /v1/operator/overview
 GET /v1/operator/pickup-links
 GET /v1/dispatch/settings

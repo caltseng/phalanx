@@ -26,7 +26,7 @@ import (
 // counterpart on a pinned pool connection BEFORE beginning any transaction.
 const SchemaLockKey int64 = 0x50484c5800000001
 
-const SchemaVersion = 10
+const SchemaVersion = 11
 
 //go:embed migration-ledger.json migrations/*.sql
 var migrations embed.FS

@@ -210,9 +210,10 @@ See [creator-owned cleanup](direct-path.md#creator-owned-session-cleanup).
 
 Board lists, overview and groups are read-only projections of persisted state. They
 support the ETag reads above. Pages default to 25 entries; `limit` accepts 1-100. Follow
-`next_cursor` with the same route and filters until it is null. Pages read live state, so
-rows can cross a cursor; refresh from the first page for current order. Filtered pages
-inspect at most 2,000 candidates and may return an empty page with a cursor. Group
+`next_cursor` with unchanged filters until null. Live rows can cross a cursor; refresh
+from the first page for current order. Filtered pages
+inspect at most 2,000 candidates (except closed `pending_*_pr` filters) and may return an
+empty page with a cursor. Group
 rollups cover only the returned page (`scope: "page"`).
 
 With `kind=closed`, `closed_view=awaiting_merge` selects ready handoffs with an
@@ -228,6 +229,9 @@ page `GET /v1/operator/executions/{execution_id}/timeline`. Board UI semantics a
 [DASHBOARD.md](../DASHBOARD.md).
 
 ## GitHub observations
+
+`GET /v1/operator/deployment-candidates?repository=&base_branch=&check_name=&closed_after=`
+pages checked-in executions lacking a deployed observation for that exact check.
 
 Only the trusted runner token can post GitHub observations, local-check facts and
 reconciler heartbeats. The result API rejects writer-supplied provider facts. See
