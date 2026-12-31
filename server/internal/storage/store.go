@@ -130,6 +130,7 @@ type Tx interface {
 	OperatorQuestion(executionID string, version int64) (*string, error)
 	OperatorEvents(executionID string, after *OperatorEventCursor, limit int) ([]OperatorEvent, error)
 	IssueClosureCandidates(repositoryID, after, claimedAfter string, limit int) ([]IssueClosureCandidate, error)
+	IssueClosureFirstPages(repositoryIDs []string, claimedAfter string, limit int) (map[string][]IssueClosureCandidate, error)
 	LatestIssueClosure(executionID string) (event, details, createdAt string, err error)
 	MusterWriters() ([]MusterWriter, error)
 	LatestObservationTime(executionID string) (*string, error)

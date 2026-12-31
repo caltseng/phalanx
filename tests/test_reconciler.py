@@ -10,7 +10,7 @@ from threading import Event
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import uuid4
 
 from phalanx.api_client import APIClient, APIError
@@ -189,6 +189,24 @@ class ObservationRouteTest(SharedServerFixture, unittest.TestCase):
         status, body = self.request("/v1/reconcilers/local/heartbeat", RUNNER, {})
         self.assertEqual((status, body["runner_id"]), (200, "local"))
 
+    def test_batched_discovery_is_runner_only_and_matches_ten_empty_repository_pages(self):
+        repos = ["repo"] + [f"repo{i}" for i in range(1, 10)]
+        for repo in repos[1:]:
+            self.assertEqual(self.request("/v1/repositories", OWNER, {
+                "id": repo, "remote": f"https://github.com/example/{repo}"})[0], 200)
+        route = "/v1/issue-closure-discovery"
+        query = "?" + "&".join(f"repository_id={repo}" for repo in repos)
+        self.assertEqual(self.get(route + query, OWNER)[0], 403)
+        for invalid in ("", "?repository_id=repo&repository_id=repo", query + "&repository_id=extra",
+                        "?repository_id=bad%2Fid"):
+            self.assertEqual(self.get(route + invalid, RUNNER)[0], 422)
+        legacy = {}
+        for repo in repos:
+            status, page = self.get(f"/v1/repositories/{repo}/issue-closures", RUNNER)
+            self.assertEqual(status, 200, page)
+            legacy[repo] = page
+        self.assertEqual(self.get(route + query, RUNNER), (200, legacy))
+
 
 class APITest(unittest.TestCase):
     def test_a_dropped_connection_is_an_api_error(self):
@@ -228,6 +246,9 @@ class FakeAPI:
                 rows = [row for row in rows if row.get("outcome") in ("cancelled", "failed")
                         and row.get("primary_pr_url")]
             return {"items": list(rows), "next_cursor": None}
+        if path.startswith("/v1/issue-closure-discovery?"):
+            return {repo: {"items": [], "next_cursor": None}
+                    for repo in parse_qs(urlsplit(path).query)["repository_id"]}
         if path.endswith("/issue-closures"):
             return {"items": [], "next_cursor": None}
         if path.endswith("/heartbeat"):
@@ -754,6 +775,62 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
             urls = {row[0] for row in db.execute(
                 "SELECT pr_url FROM github_observations WHERE execution_id=?", (item["execution"]["id"],))}
         self.assertEqual(urls, {"https://github.com/example/repo/pull/7", primary})
+
+
+class ClosureDiscoveryTest(unittest.TestCase):
+    def test_ten_empty_repositories_use_one_read_instead_of_ten(self):
+        remotes = {f"repo{i}": f"https://github.com/example/repo{i}" for i in range(10)}
+        for old_server in (False, True):
+            with self.subTest(old_server=old_server), TemporaryDirectory() as directory:
+                api = FakeAPI([], remotes)
+                reconciler = Reconciler({"repositories": dict.fromkeys(remotes, {}),
+                                         "reconciler_id": "test"}, Path(directory), api, github_token="test")
+                call = api.call
+
+                def discover(path, body=None):
+                    if old_server and path.startswith("/v1/issue-closure-discovery?"):
+                        api.calls.append(path)
+                        raise APIError("Not Found", 404)
+                    return call(path, body)
+
+                with patch.object(api, "call", side_effect=discover):
+                    errors = []
+                    reconciler.discover_source_issues(remotes, errors)
+                self.assertEqual(errors, [])
+                self.assertEqual(sum(path.startswith("/v1/issue-closure-discovery?") for path in api.calls), 1)
+                self.assertEqual(sum(path.endswith("/issue-closures") for path in api.calls), 10 if old_server else 0)
+
+    def test_failed_batch_retains_per_repository_failures_and_progress(self):
+        remotes = {repo: f"https://github.com/example/{repo}" for repo in ("bad", "good", "unmapped", "paused")}
+        with TemporaryDirectory() as directory:
+            api = FakeAPI([], remotes)
+            reconciler = Reconciler({"repositories": dict.fromkeys(("bad", "good", "paused"), {}),
+                                     "reconciler_id": "test"}, Path(directory), api, github_token="test")
+            reconciler.backoff["paused"] = reconciler.clock() + 60
+            original = api.call
+            candidate = {"item_id": "good-item", "execution_id": "good-execution"}
+
+            def call(path, body=None):
+                if path.startswith("/v1/issue-closure-discovery?"):
+                    self.assertEqual(parse_qs(urlsplit(path).query), {"repository_id": ["bad", "good"]})
+                    raise APIError("batch unavailable", 500)
+                if path == "/v1/repositories/bad/issue-closures":
+                    raise APIError("bad queue", 500)
+                if path == "/v1/repositories/good/issue-closures":
+                    return {"items": [candidate], "next_cursor": "good-execution"}
+                if path == "/v1/items/good-item/executions/good-execution/issue-closure":
+                    return {"claimed": False}  # Another runner already took the discovered work.
+                if path == "/v1/repositories/good/issue-closures?after=good-execution":
+                    return {"items": [], "next_cursor": None}
+                return original(path, body)
+
+            errors = []
+            with patch.object(api, "call", side_effect=call) as requests:
+                reconciler.discover_source_issues(remotes, errors)
+            self.assertEqual(errors, ["Source issue closure discovery: batch unavailable",
+                                      "bad: source issue closures: bad queue"])
+            self.assertIn("/v1/repositories/good/issue-closures?after=good-execution",
+                          [request.args[0] for request in requests.call_args_list])
 
 
 class ReconcilerPassTest(unittest.TestCase):

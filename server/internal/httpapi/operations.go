@@ -195,6 +195,25 @@ func (h *Handler) serveIssueClosures(w http.ResponseWriter, r *http.Request, q *
 	})
 }
 
+func (h *Handler) serveIssueClosureDiscovery(w http.ResponseWriter, r *http.Request, q *requestState) {
+	repositories := r.URL.Query()["repository_id"]
+	var issues []contract.Issue
+	if len(repositories) == 0 || len(repositories) > 10 {
+		issues = append(issues, contract.Issue{Loc: []any{"query", "repository_id"}, Msg: "Expected 1 to 10 repository IDs"})
+	} else {
+		seen := make(map[string]bool, len(repositories))
+		for index, id := range repositories {
+			if len(contract.ValidateIdentifier(id, "repository_id")) != 0 || seen[id] {
+				issues = append(issues, contract.Issue{Loc: []any{"query", "repository_id", index}, Msg: "Expected a valid, unique repository ID"})
+			}
+			seen[id] = true
+		}
+	}
+	h.respondValid(w, q, issues, func() (any, error) {
+		return h.App.IssueClosureDiscovery(q.ctx, repositories)
+	})
+}
+
 var serveIssueClosure = withBody(contract.ValidateIssueClosure,
 	func(h *Handler, q *requestState, request contract.IssueClosure) (any, error) {
 		return h.App.IssueClosure(q.ctx, q.route.itemID, q.route.executionID, request)

@@ -22,12 +22,36 @@ func (a *App) IssueClosures(ctx context.Context, repositoryID, after string) (an
 		if err != nil {
 			return err
 		}
-		var next *string
-		if len(items) > issueClosurePage {
-			items = items[:issueClosurePage]
-			next = &items[len(items)-1].ExecutionID
+		result = closurePage(items)
+		return nil
+	})
+	return result, err
+}
+
+type issueClosurePageResult struct {
+	Items      []storage.IssueClosureCandidate `json:"items"`
+	NextCursor *string                         `json:"next_cursor"`
+}
+
+func closurePage(items []storage.IssueClosureCandidate) issueClosurePageResult {
+	var next *string
+	if len(items) > issueClosurePage {
+		items = items[:issueClosurePage]
+		next = &items[len(items)-1].ExecutionID
+	}
+	return issueClosurePageResult{Items: items, NextCursor: next}
+}
+
+func (a *App) IssueClosureDiscovery(ctx context.Context, repositoryIDs []string) (any, error) {
+	result := make(map[string]issueClosurePageResult, len(repositoryIDs))
+	err := a.Store.Read(ctx, func(tx storage.Tx) error {
+		pages, err := tx.IssueClosureFirstPages(repositoryIDs, timestamp(a.Clock().Add(-issueClosureLease)), issueClosurePage+1)
+		if err != nil {
+			return err
 		}
-		result = map[string]any{"items": items, "next_cursor": next}
+		for repositoryID, items := range pages {
+			result[repositoryID] = closurePage(items)
+		}
 		return nil
 	})
 	return result, err
