@@ -36,7 +36,8 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
                          "--scope", "Final diff against main", "--source", source)
 
     def test_pre_merge_requires_current_recorded_independent_approval(self):
-        binding, token = self.checked_in_delivery(required=True)
+        binding, token = self.checked_in_delivery(
+            required=True, acceptance_criteria=["owner review only / no auto-merge"])
         self.assertTrue(binding["independent_final_head_review"])
         command = ("pre-merge", "--pr", PR_URL, "--head")
         with self.assertRaisesRegex(APIError, "No recorded independent APPROVE"):

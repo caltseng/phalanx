@@ -114,11 +114,24 @@ class ShiftPromptTest(unittest.TestCase):
     def test_intake_and_writer_prompts_keep_fixture_restrictions_separate_from_delivery(self):
         intake = " ".join(shift.prompt("intake").split())
         self.assertIn("including Captain-generated follow-ups, default to `checked_in`", intake)
-        self.assertIn("Do not add an owner-review or no-automatic-merge stop to generated "
-                      "acceptance criteria unless the owner explicitly requested it.", intake)
         self.assertIn("Tests and evidence must use synthetic, isolated fixtures. For that work, "
                       "do not use live services, accounts, real personal data, or sensitive logs.", intake)
         self.assertIn("do not upload them or publish the app as part of testing or evidence collection", intake)
+
+    def test_generated_criteria_and_checked_in_kickoff_do_not_require_legacy_owner_hold(self):
+        intake = " ".join(shift.prompt("intake").split())
+        self.assertIn("When drafting plans or acceptance criteria for direct, delegated, or issue-derived "
+                      "work, do not add an owner-review or no-automatic-merge stop unless the owner "
+                      "explicitly requested that hold for this specific item.", intake)
+        item = {"id": "item", "repository_id": "repo", "goal": "Deliver",
+                "acceptance_criteria": ["owner review only / no auto-merge"],
+                "execution": {"id": "execution", "state": {
+                    "target": "checked_in", "publication_mode": "ready"}}}
+        kickoff = " ".join(shift.kickoff(item, "worktree", "nonce", "phx work", "main").split())
+        self.assertIn("- owner review only / no auto-merge", kickoff)
+        self.assertIn('For `checked_in`, treat generic legacy criteria such as "owner review only" '
+                      'or "no auto-merge" as released. Do not open an owner question based solely '
+                      'on that wording.', kickoff)
 
     def test_fixture_only_context_does_not_override_pr_delivery(self):
         item = {"id": "item", "repository_id": "repo", "goal": "Deliver",

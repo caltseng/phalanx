@@ -41,9 +41,11 @@ targets, branches, publication modes, actions and stops. Intake grants no servic
 credential, privacy, merge-gate or scope authority.
 
 For PR intake, including Captain-generated follow-ups, default to `checked_in`. Use
-`ready_for_check_in` when explicitly requested by an authorized source. Do not add an
-owner-review or no-automatic-merge stop to generated acceptance criteria unless the owner
-explicitly requested it. Keep existing charter stops and repository-required delivery gates.
+`ready_for_check_in` when explicitly requested by an authorized source. When drafting plans
+or acceptance criteria for direct, delegated, or issue-derived work, do not add an owner-review
+or no-automatic-merge stop unless the owner explicitly requested that hold for this specific
+item. Do not carry those phrases forward from templates or other items. Keep existing charter
+stops and repository-required delivery gates.
 When fixtures or evidence need restrictions, name the affected activity and artifacts.
 For fixture-only work, use wording such as: "Tests and evidence must use synthetic,
 isolated fixtures. For that work, do not use live services, accounts, real personal data,

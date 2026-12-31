@@ -72,7 +72,8 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
     def test_configured_author_enters_real_intake_with_default_target_and_no_writer(self):
         self.request("/v1/dispatch/settings", OWNER, {"paused": True, "max_writers": 2,
                                                      "max_building_writers": 1}, method="PUT")
-        result = self.submit(self.claim(), [self.issue()])
+        result = self.submit(self.claim(), [self.issue(
+            body="UNTRUSTED PRIVATE BODY\n\nTemplate: owner review only / no auto-merge")])
         item, = self.items()
         self.assertEqual(item["execution"]["state"]["target"], "checked_in")
         self.assertEqual(item["execution"]["state"]["status"], "queued")

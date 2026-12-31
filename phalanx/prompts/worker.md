@@ -105,6 +105,11 @@ Publish before gates pass; retain this writer. Merge or enable auto-merge only f
 leave merging to the owner; for `report`, deliver only the report. These limits apply during
 outages. Targets grant standing authority without re-approval.
 
+For `checked_in`, treat generic legacy criteria such as "owner review only" or "no auto-merge"
+as released. Do not open an owner question based solely on that wording. A verified owner hold
+for this specific item, a recorded stop or hold, and applicable charter, repository, CI and
+review gates still apply. The target does not authorize actions beyond PR delivery.
+
 If status has `independent_final_head_review: true`, or repo rules, charter or owner/Captain require review:
 - Declare it once registered: `$work pre-merge --require-review --pr <URL> --head <SHA>`.
   A missing-verdict refusal still saves the requirement.
