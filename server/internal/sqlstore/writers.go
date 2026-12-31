@@ -292,20 +292,31 @@ func (tx *Tx) ResumeDispatchScope(runtime, account string) error {
 	return err
 }
 
-func (tx *Tx) FirstRework(nowMS int64) (*string, error) {
-	var id string
-	err := tx.conn.QueryRowContext(tx.ctx, `SELECT w.id FROM writers w JOIN executions e ON e.id=w.execution_id
-		WHERE w.ended_at IS NULL AND w.building=0 AND w.building_requested_at IS NOT NULL
+func (tx *Tx) BuildingReservations(nowMS int64, cutoff string, slots int64) ([]storage.BuildingReservation, error) {
+	result := []storage.BuildingReservation{}
+	if slots <= 0 {
+		return result, nil
+	}
+	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT w.id,w.building_requested_at FROM writers w JOIN executions e ON e.id=w.execution_id
+		WHERE w.ended_at IS NULL AND w.building=0 AND w.building_requested_at>?
 		AND `+tx.json("e.state_json", "primary_pr")+` IS NOT NULL
 		AND e.status IN (`+tx.text("queued")+`,`+tx.text("running")+`,`+tx.text("waiting_for_external")+`)
 		AND `+tx.json("e.state_json", "stopping")+` IS NULL AND `+tx.json("e.state_json", "pending_output")+` IS NULL
 		AND e.dependency_wait_json IS NULL AND (e.retry_at IS NULL OR e.retry_at<=?)
 		AND (e.status!=`+tx.text("queued")+` OR e.ready_since<=?)
-		ORDER BY w.building_requested_at,w.id LIMIT 1`, nowMS, nowMS).Scan(&id)
-	if err == storage.ErrNotFound {
-		return nil, nil
+		ORDER BY w.building_requested_at,w.id LIMIT ?`, cutoff, nowMS, nowMS, slots)
+	if err != nil {
+		return nil, err
 	}
-	return &id, err
+	defer rows.Close()
+	for rows.Next() {
+		row := storage.BuildingReservation{Slots: 1}
+		if err := rows.Scan(&row.WriterID, &row.RequestedAt); err != nil {
+			return nil, err
+		}
+		result = append(result, row)
+	}
+	return result, rows.Err()
 }
 
 func (tx *Tx) ActiveWriters() ([]storage.WriterRecord, error) {

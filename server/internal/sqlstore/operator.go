@@ -300,14 +300,15 @@ func (tx *Tx) OperatorBrief(itemID string) (*string, *string, error) {
 	return criteria, context, err
 }
 
-func (tx *Tx) OperatorDeadlines(nowMS int64, launchCutoff, closedCutoff string) (storage.OperatorDeadlines, error) {
+func (tx *Tx) OperatorDeadlines(nowMS int64, launchCutoff, closedCutoff, buildingCutoff string) (storage.OperatorDeadlines, error) {
 	var result storage.OperatorDeadlines
 	err := tx.conn.QueryRowContext(tx.ctx, `SELECT
 		(SELECT max(retry_at) FROM executions WHERE status NOT IN `+tx.terminalStatuses()+` AND retry_at<=?),
 		(SELECT max(ready_since) FROM executions WHERE status NOT IN `+tx.terminalStatuses()+` AND ready_since<=?),
 		(SELECT `+tx.aggregateText("max", "created_at")+` FROM writers WHERE ended_at IS NULL AND confirmed_at IS NULL AND created_at<=?),
-		(SELECT `+tx.aggregateText("max", "updated_at")+` FROM executions WHERE status IN `+tx.terminalStatuses()+` AND updated_at<?)`,
-		nowMS, nowMS, launchCutoff, closedCutoff).Scan(&result.Retry, &result.Ready, &result.Launch, &result.Closed)
+		(SELECT `+tx.aggregateText("max", "updated_at")+` FROM executions WHERE status IN `+tx.terminalStatuses()+` AND updated_at<?),
+		(SELECT `+tx.aggregateText("max", "building_requested_at")+` FROM writers WHERE ended_at IS NULL AND building=0 AND building_requested_at<=?)`,
+		nowMS, nowMS, launchCutoff, closedCutoff, buildingCutoff).Scan(&result.Retry, &result.Ready, &result.Launch, &result.Closed, &result.Building)
 	return result, err
 }
 

@@ -932,6 +932,45 @@ class WriterCapacityTest(WriterBase, unittest.TestCase):
         self.capacity(second_token, "delivering")
         self.register(*self.item())
 
+    def test_unclaimed_rework_reserves_only_its_slots_and_expires(self):
+        first, first_token = self.publish("ready_for_check_in")
+        first = self.submit(first_token, first, pr_url=PR_URL)
+        second, second_token = self.publish("ready_for_check_in")
+        second = self.submit(second_token, second, pr_url=PR_URL)
+        builds = [self.register(*self.item())[0] for _ in range(5)]
+        self.capacity(first_token, "building")
+        self.capacity(second_token, "building")
+        for build in builds[:3]:
+            self.withdraw_binding(build)
+        queued = [self.item(), self.item()]
+
+        def captain_status():
+            return shift.status(lambda route: self.ok(route, RUNNER), {"repositories": ["repo"]})
+
+        status = captain_status()
+        reservations = status["building_reservations"]
+        self.assertEqual([(row["writer_id"], row["slots"]) for row in reservations],
+                         [(first["writer"]["id"], 1), (second["writer"]["id"], 1)])
+        self.assertGreaterEqual(reservations[0]["age_seconds"], 0)
+        self.assertEqual(status["launch_deficit"], 1)
+        self.register(*queued[0])
+        refused, _, _ = self.register(*queued[1], code=409)
+        self.assertIn("waiting PR rework", refused["detail"])
+        self.assertTrue(self.capacity(second_token, "building")["writer"]["building"])
+
+        expired = (datetime.now(UTC) - timedelta(minutes=3)).isoformat(timespec="microseconds")
+        with write_transaction(self.path) as db:
+            db.execute("UPDATE writers SET building_requested_at=? WHERE id=?", (expired, first["writer"]["id"]))
+        status = captain_status()
+        self.assertEqual(status["building_reservations"], [])
+        self.assertEqual(status["launch_deficit"], 1)
+        self.assertIn("expired", self.ok("/v1/writer", first_token)["writer"]["capacity_wait"])
+        self.register(*queued[1])
+        retried = self.capacity(first_token, "building")["writer"]
+        self.assertFalse(retried["building"])
+        self.assertIn("expired", retried["capacity_notice"])
+        self.assertNotEqual(retried["building_requested_at"], expired)
+
     def test_delivery_observation_does_not_end_a_writer_with_unpublished_rework(self):
         publication, token = self.publish("ready_for_check_in")
         delivery = self.submit(token, publication, pr_url=PR_URL)
