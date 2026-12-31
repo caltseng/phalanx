@@ -148,7 +148,13 @@ and rereads issue state after checking history and content. GitHub does
 not offer an atomic check and close. On an uncertain comment write, it looks for the comment
 before closing and never retries the POST. It retries a definitively rate-limited POST after backoff.
 
-The runner lists pending deliveries at `GET /v1/repositories/{repository_id}/issue-closures`.
+After posting observations, the runner requests first pages at `GET /v1/issue-closure-discovery`
+for up to ten registered, configured GitHub repositories at a time (repeat the `repository_id`
+query parameter). The response maps each requested ID to its own page, including empty pages.
+The runner follows each nonempty page's cursor independently at
+`GET /v1/repositories/{repository_id}/issue-closures`. Older servers use that route for every
+page; failed batches also fall back to per-repository reads so an isolated failure does not
+block other repositories.
 It acquires or reads an active claim with `claim_id` at
 `POST /v1/items/{item_id}/executions/{execution_id}/issue-closure`. Adding `reserve_comment: true`
 renews the claim and grants one comment attempt across takeovers. Only the active claim that

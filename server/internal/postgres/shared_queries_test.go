@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"reflect"
 	"testing"
 
 	"github.com/caltseng/phalanx/server/internal/sqlite"
@@ -179,6 +181,42 @@ func TestSharedQueriesPreserveStorageContract(t *testing.T) {
 				event, _, stamp, err := tx.LatestIssueClosure(row.ID)
 				if err != nil || event != "issue_closure_claimed" || stamp != claimTime {
 					t.Fatal("closure claim was not persisted", event, stamp, err)
+				}
+				for _, id := range []string{"small", "empty"} {
+					if err := tx.Register(id, "https://github.com/example/"+id, testdb.QueryTime); err != nil {
+						return err
+					}
+				}
+				for n := 0; n < 53; n++ {
+					repo := "repo"
+					if n == 52 {
+						repo = "small"
+					}
+					itemID, executionID := fmt.Sprintf("batch-item-%02d", n), fmt.Sprintf("batch-execution-%02d", n)
+					if err := tx.InsertItem(storage.Item{ID: itemID, RepositoryID: repo, Request: request, CreatedAt: testdb.QueryTime}); err != nil {
+						return err
+					}
+					if err := tx.InsertExecution(executionID, itemID, testdb.ClosedQueryState, "{}", testdb.QueryTime, repo, 0, 0, nil); err != nil {
+						return err
+					}
+				}
+				repos := []string{"small", "repo", "empty"}
+				pages, err := tx.IssueClosureFirstPages(repos, claimTime, 51)
+				if err != nil {
+					return err
+				}
+				if len(pages["repo"]) != 51 || len(pages["small"]) != 1 || len(pages["empty"]) != 0 {
+					t.Fatalf("batch did not retain separate page limits: %+v", pages)
+				}
+				for _, repo := range repos {
+					single, err := tx.IssueClosureCandidates(repo, "", claimTime, 51)
+					if err != nil || !reflect.DeepEqual(pages[repo], single) {
+						t.Fatalf("%s: batch differs from single-repo page: %v", repo, err)
+					}
+				}
+				remaining, err := tx.IssueClosureCandidates("repo", pages["repo"][49].ExecutionID, claimTime, 51)
+				if err != nil || len(remaining) != 3 || remaining[2].ExecutionID != "issue-execution" {
+					t.Fatalf("continuation lost remaining or expired work: %v, %v", remaining, err)
 				}
 				return nil
 			}); err != nil {

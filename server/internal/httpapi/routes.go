@@ -141,6 +141,7 @@ var routes = []routeSpec{
 	{"/v1/repositories", "GET", "repositories", authenticated, noOrigin, intakeScope, (*Handler).serveRepositories},
 	{"/v1/repositories", "POST", "register", ownerOnly, noOrigin, jsonBody, serveRegister},
 	{"/v1/repositories/{repositoryID}/issue-closures", "GET", "issueClosures", runnerOnly, noOrigin, noOptions, (*Handler).serveIssueClosures},
+	{"/v1/issue-closure-discovery", "GET", "issueClosureDiscovery", runnerOnly, noOrigin, noOptions, (*Handler).serveIssueClosureDiscovery},
 	{"/v1/items", "POST", "intake", ownerOnly, browserOrigin, jsonBody | keyOptional | createdStatus | intakeScope, serveIntake},
 	{"/operator/assets/{asset...}", "GET", "operatorAsset", public, noOrigin, noOptions, (*Handler).serveOperatorAsset},
 	{"/operator/assets/{asset...}", "HEAD", "operatorAsset", public, noOrigin, noOptions, (*Handler).serveOperatorAsset},
