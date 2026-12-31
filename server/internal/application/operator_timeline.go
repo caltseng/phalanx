@@ -111,6 +111,15 @@ func operatorTimelineEvent(row storage.OperatorEvent) (map[string]any, error) {
 		}
 	}
 	candidate := appliedSHA(details)
+	if row.Event == "result" && details["outcome"] == "no_change" {
+		evidence, ok := contract.ObjectValues(details["no_change"])
+		if !ok {
+			return nil, errors.New("No-change result is missing evidence")
+		}
+		base, _ := evidence["base_sha"].(string)
+		text := "Verified no change at " + base + "; see the evidence report for candidates and checks."
+		reason = &text
+	}
 	if row.Event == "independent_review" {
 		head, _ := details["head"].(string)
 		verdict, _ := details["verdict"].(string)

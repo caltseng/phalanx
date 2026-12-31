@@ -14,9 +14,13 @@ import (
 
 func needsBuilding(stage Stage) bool { return stage != Publication && stage != Delivery }
 
+const buildingReservationTTL = 2 * time.Minute
+
+const expiredBuildingRequest = "Building request expired; retry to rejoin the queue"
+
 type admissionContext struct {
 	Capacity storage.DispatchSettings
-	Rework   *string
+	Cutoff   string
 }
 
 func admissionSnapshot(tx storage.Tx, capacity *storage.DispatchSettings, now time.Time) (admissionContext, error) {
@@ -27,8 +31,24 @@ func admissionSnapshot(tx storage.Tx, capacity *storage.DispatchSettings, now ti
 		}
 		capacity = &settings
 	}
-	rework, err := tx.FirstRework(now.UnixMilli())
-	return admissionContext{*capacity, rework}, err
+	snapshot := admissionContext{*capacity, timestamp(now.Add(-buildingReservationTTL))}
+	free := capacity.MaxBuildingWriters - capacity.BuildingWriters
+	if capacity.Paused {
+		free = 0
+	}
+	reservations, err := tx.BuildingReservations(now.UnixMilli(), snapshot.Cutoff, free)
+	if err != nil {
+		return admissionContext{}, err
+	}
+	for i := range reservations {
+		requested, err := time.Parse(time.RFC3339Nano, reservations[i].RequestedAt)
+		if err != nil {
+			return admissionContext{}, err
+		}
+		reservations[i].AgeSeconds = max(0, int64(now.Sub(requested)/time.Second))
+	}
+	snapshot.Capacity.BuildingReservations = reservations
+	return snapshot, nil
 }
 
 func writerRecord(tx storage.Tx, id string) (storage.WriterRecord, error) {
@@ -39,14 +59,19 @@ func writerRecord(tx storage.Tx, id string) (storage.WriterRecord, error) {
 	return writer, err
 }
 
-func buildingReason(capacity storage.DispatchSettings, first *string, writerID string) *string {
+func buildingReason(capacity storage.DispatchSettings, writerID string) *string {
 	reason := ""
 	if capacity.Paused {
 		reason = "Dispatch is paused"
 	} else if capacity.BuildingWriters >= capacity.MaxBuildingWriters {
 		reason = fmt.Sprintf("Building capacity exhausted: %d/%d", capacity.BuildingWriters, capacity.MaxBuildingWriters)
-	} else if first != nil && *first != writerID {
-		reason = "Building capacity reserved for waiting PR rework writer " + *first
+	} else if capacity.MaxBuildingWriters-capacity.BuildingWriters <= int64(len(capacity.BuildingReservations)) {
+		for _, reservation := range capacity.BuildingReservations {
+			if reservation.WriterID == writerID {
+				return nil
+			}
+		}
+		reason = fmt.Sprintf("Building capacity reserved for waiting PR rework writers (%d slots)", len(capacity.BuildingReservations))
 	}
 	if reason == "" {
 		return nil
@@ -54,26 +79,33 @@ func buildingReason(capacity storage.DispatchSettings, first *string, writerID s
 	return &reason
 }
 
-func pendingBuildingBlock(current pickupContext, writerID string, building bool, requestedAt *string) *string {
-	if building || !present(requestedAt) {
-		return nil
-	}
-	return buildingReason(current.Capacity, current.Rework, writerID)
+func buildingRequestBlocked(capacity storage.DispatchSettings, writerID string, building bool, requestedAt *string) bool {
+	return present(requestedAt) && !building && buildingReason(capacity, writerID) != nil
 }
 
-func admissionReason(capacity storage.DispatchSettings, rework *string, stage Stage) *string {
+func admissionReason(capacity storage.DispatchSettings, stage Stage) *string {
 	var reason string
 	if capacity.Paused {
 		reason = "Dispatch is paused"
 	} else if capacity.ActiveWriters >= capacity.MaxWriters {
 		reason = fmt.Sprintf("Total capacity exhausted: max_writers=%d", capacity.MaxWriters)
 	} else if needsBuilding(stage) {
-		return buildingReason(capacity, rework, "")
+		return buildingReason(capacity, "")
 	}
 	if reason == "" {
 		return nil
 	}
 	return &reason
+}
+
+func (current admissionContext) buildingWait(requestedAt, writerID string) string {
+	if requestedAt <= current.Cutoff {
+		return expiredBuildingRequest
+	}
+	if reason := buildingReason(current.Capacity, writerID); reason != nil {
+		return *reason
+	}
+	return "Building capacity available; retry acquisition"
 }
 
 type writerView struct {
@@ -99,6 +131,7 @@ type writerView struct {
 	CapacityRevision    int64   `json:"capacity_revision"`
 	HandoffHead         *string `json:"handoff_head"`
 	CapacityWait        *string `json:"capacity_wait"`
+	CapacityNotice      string  `json:"capacity_notice,omitempty"`
 }
 
 type writerBinding struct {
@@ -150,11 +183,8 @@ func (a *App) bindingWithContext(tx storage.Tx, writer storage.WriterRecord, cur
 			}
 			current = &snapshot
 		}
-		capacityWait = buildingReason(current.Capacity, current.Rework, writer.ID)
-		if capacityWait == nil {
-			reason := "Building capacity available; retry acquisition"
-			capacityWait = &reason
-		}
+		reason := current.buildingWait(*writer.BuildingRequestedAt, writer.ID)
+		capacityWait = &reason
 	}
 	state := writer.State
 	if present(writer.EndedAt) {
@@ -176,20 +206,20 @@ func (a *App) bindingWithContext(tx storage.Tx, writer storage.WriterRecord, cur
 	}, nil
 }
 
-func (a *App) acquireBuilding(tx storage.Tx, writer storage.WriterRecord, capacity *storage.DispatchSettings) (bool, *admissionContext, error) {
+func (a *App) acquireBuilding(tx storage.Tx, writer storage.WriterRecord, capacity *storage.DispatchSettings, now time.Time) (bool, *admissionContext, error) {
 	if writer.Building {
 		return true, nil, nil
 	}
-	if writer.BuildingRequestedAt == nil {
-		if err := tx.RequestBuilding(writer.ID, timestamp(a.Clock())); err != nil {
+	if writer.BuildingRequestedAt == nil || *writer.BuildingRequestedAt <= timestamp(now.Add(-buildingReservationTTL)) {
+		if err := tx.RequestBuilding(writer.ID, timestamp(now)); err != nil {
 			return false, nil, err
 		}
 	}
-	current, err := admissionSnapshot(tx, capacity, a.Clock())
+	current, err := admissionSnapshot(tx, capacity, now)
 	if err != nil {
 		return false, nil, err
 	}
-	if buildingReason(current.Capacity, current.Rework, writer.ID) != nil {
+	if buildingReason(current.Capacity, writer.ID) != nil {
 		return false, &current, nil
 	}
 	if err := tx.GrantBuilding(writer.ID); err != nil {
@@ -221,7 +251,7 @@ func (a *App) claimNext(tx storage.Tx, writer storage.WriterRecord, continuedFro
 		}
 		acquired := true
 		if needsBuilding(state.Stage) {
-			acquired, current, err = a.acquireBuilding(tx, writer, capacity)
+			acquired, current, err = a.acquireBuilding(tx, writer, capacity, a.Clock())
 			if err != nil {
 				return nil, err
 			}
@@ -440,7 +470,7 @@ func (a *App) RegisterWriter(ctx context.Context, itemID, executionID string, re
 			return &Conflict{"The writer to replace is no longer registered"}
 		}
 		if current == nil {
-			wait := admissionReason(admission.Capacity, admission.Rework, state.Stage)
+			wait := admissionReason(admission.Capacity, state.Stage)
 			if wait != nil {
 				active, err := tx.ActiveWriters()
 				if err != nil {
@@ -533,6 +563,7 @@ func (a *App) WriterCapacity(ctx context.Context, writerID string, request contr
 			return &Conflict{"The execution is closed or closing"}
 		}
 		var snapshot *admissionContext
+		var capacityNotice string
 		if request.Phase == "delivering" {
 			if needsBuilding(state.Stage) {
 				return &Conflict{"Development, self-review and report work must retain Building capacity"}
@@ -559,17 +590,20 @@ func (a *App) WriterCapacity(ctx context.Context, writerID string, request contr
 				}
 			}
 		} else {
-			now := a.Clock().UnixMilli()
+			now := a.Clock()
 			dependencyWait, err := tx.DependencyWaitPresent(execution.ID)
 			if err != nil {
 				return err
 			}
 			if state.Status == WaitingForInput || WorkHeld(state) || dependencyWait ||
-				(execution.RetryAt != nil && *execution.RetryAt > now) ||
-				(state.Status == Queued && (execution.ReadySince == nil || *execution.ReadySince > now)) {
+				(execution.RetryAt != nil && *execution.RetryAt > now.UnixMilli()) ||
+				(state.Status == Queued && (execution.ReadySince == nil || *execution.ReadySince > now.UnixMilli())) {
 				return &Conflict{"Resolve input, holds, dependencies or scheduling wait before starting building work"}
 			}
-			_, snapshot, err = a.acquireBuilding(tx, writer, nil)
+			if present(writer.BuildingRequestedAt) && *writer.BuildingRequestedAt <= timestamp(now.Add(-buildingReservationTTL)) {
+				capacityNotice = "Previous Building request expired; retried as a new request"
+			}
+			_, snapshot, err = a.acquireBuilding(tx, writer, nil, now)
 			if err != nil {
 				return err
 			}
@@ -581,7 +615,9 @@ func (a *App) WriterCapacity(ctx context.Context, writerID string, request contr
 		if err != nil {
 			return err
 		}
-		result, err = a.bindingWithContext(tx, writer, snapshot)
+		binding, err := a.bindingWithContext(tx, writer, snapshot)
+		binding.Writer.CapacityNotice = capacityNotice
+		result = binding
 		return err
 	})
 	return result, err

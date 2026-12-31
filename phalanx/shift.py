@@ -256,6 +256,7 @@ def status(api, charter, captain_id=None, captain=None, *, issue_scout=None):
         "max_writers": capacity["max_writers"],
         "building_writers": capacity["building_writers"],
         "max_building_writers": capacity["max_building_writers"],
+        "building_reservations": capacity.get("building_reservations", []),
         "delivering_writers": capacity["delivering_writers"],
         "dispatch_paused": capacity["paused"],
         "dispatch_paused_scopes": capacity["paused_scopes"],
@@ -271,7 +272,8 @@ def status(api, charter, captain_id=None, captain=None, *, issue_scout=None):
 
 
 def _launch_obligation(observed, captain_id):
-    deficit = max(0, min(observed["max_building_writers"] - observed["building_writers"],
+    reserved = sum(row["slots"] for row in observed["building_reservations"])
+    deficit = max(0, min(observed["max_building_writers"] - observed["building_writers"] - reserved,
                          observed["max_writers"] - observed["active_writers"],
                          len(observed["pickup_candidates"])))
     return {

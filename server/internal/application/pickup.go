@@ -81,7 +81,7 @@ func pickupSnapshot(tx storage.Tx, now time.Time) (pickupContext, error) {
 		return result, err
 	}
 	for _, stage := range []Stage{Development, SelfReview, ReportDrafting, ReportReview, ReportStorage, Publication, Delivery} {
-		result.Admission[stage] = admissionReason(result.Capacity, result.Rework, stage)
+		result.Admission[stage] = admissionReason(result.Capacity, stage)
 	}
 	return result, nil
 }
