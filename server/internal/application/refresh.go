@@ -109,30 +109,43 @@ func (a *App) StartReconciliation(ctx context.Context) error {
 	})
 }
 
-func (a *App) ProcessRefresh(ctx context.Context) (bool, error) {
+func (a *App) processUpstreamPage(ctx context.Context) error {
+	return a.Store.Write(ctx, func(tx storage.Tx) error {
+		upstreamID, cursor, err := tx.FirstDependencyJob()
+		if err != nil || upstreamID == "" {
+			return err
+		}
+		return refreshDependents(tx, upstreamID, cursor, a.Clock())
+	})
+}
+
+func (a *App) processAuditPage(ctx context.Context) error {
+	return a.Store.Write(ctx, func(tx storage.Tx) error { return auditBatch(tx, a.Clock().UnixMilli()) })
+}
+
+func (a *App) dependencyJobs(ctx context.Context) (bool, bool, error) {
 	var jobs, audit bool
 	err := a.Store.Read(ctx, func(tx storage.Tx) error {
 		var err error
 		jobs, audit, err = tx.HasDependencyJobs()
 		return err
 	})
+	return jobs, audit, err
+}
+
+func (a *App) ProcessRefresh(ctx context.Context) (bool, error) {
+	jobs, audit, err := a.dependencyJobs(ctx)
 	if err != nil {
 		return false, err
 	}
 	if jobs {
-		err = a.Store.Write(ctx, func(tx storage.Tx) error {
-			upstreamID, cursor, err := tx.FirstDependencyJob()
-			if err != nil || upstreamID == "" {
-				return err
-			}
-			return refreshDependents(tx, upstreamID, cursor, a.Clock())
-		})
+		err = a.processUpstreamPage(ctx)
 		if err != nil {
 			return false, err
 		}
 	}
 	if audit {
-		err = a.Store.Write(ctx, func(tx storage.Tx) error { return auditBatch(tx, a.Clock().UnixMilli()) })
+		err = a.processAuditPage(ctx)
 		if err != nil {
 			return false, err
 		}

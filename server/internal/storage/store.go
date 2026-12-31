@@ -98,6 +98,7 @@ type Tx interface {
 	EnqueueFinalization(executionID string, version int64) error
 	DueFinalization(executionID string, now int64) (FinalizationJob, error)
 	DueFinalizations(now int64, limit int) ([]string, error)
+	NextMaintenanceDue() (*int64, error)
 	ExecutionItem(executionID string) (string, error)
 	RecordFinalizationFailure(executionID string, failures int64, due *int64) error
 	RetryFinalization(executionID string) (bool, error)
