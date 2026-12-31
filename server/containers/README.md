@@ -64,6 +64,9 @@ python3 server/containers/harness.py destroy --state "$state" --confirm-disposab
 Cleanup touches only the project recorded in that directory. Remove the private
 directory after cleanup succeeds. This is not backup/restore tooling.
 
+The required Linux **Container lifecycle** CI job runs both lifecycle suites,
+uploads their measurements, then runs the harness safety tests separately.
+
 ## Hosting boundary
 
 Hosted deployments are operator-managed; see
