@@ -1,6 +1,6 @@
 # Phalanx work item $item_id
 
-Work here yourself. For [Keep work moving](captain.md#keep-work-moving) or [check failures](flaky-tests.md),
+Execute your assigned item here. For [Keep work moving](captain.md#keep-work-moving) or [check failures](flaky-tests.md),
 run `$shift_prompt captain` or `$shift_prompt flaky-tests`.
 
 - Worktree: `$worktree`
@@ -60,9 +60,8 @@ No `npm ci`/`npm install` in prepared-env worktrees, even via the shim.
 For stale/missing tooling, use available checks/CI and notify the Captain. Captain
 wake refreshes managed npm from base or Captain-reviewed origin commits (`docs/registry-fallback.md`).
 
-Best effort: choose validation by what the diff touches. Don't duplicate required-check coverage
-on the same head or rerun passing checks on that head without recording a concrete reason via
-`$work progress`. Never skip repository-required gates.
+Validate the diff; honor required gates. Before duplicating required coverage or rerunning
+passing checks on the same head, explain via `$work progress`.
 
 1. Run `$work status`; if `writer.attempt_id` is null, run `$work next`.
    Follow `state.stage` and confirm your allocation before working.
@@ -70,13 +69,14 @@ on the same head or rerun passing checks on that head without recording a concre
 3. Save result JSON outside the worktree; submit `$work result --attempt <ID> --file <path>` (supplies stage/version).
 4. Continue until terminal execution, ended writer or HTTP 401.
 
-Keep your writer and Total slot through questions, waits and rework. Development, self-review,
-substantial tests and validation fixes require confirmed `writer.building=true`; successful
-self-review releases Building. Before delivery/publication rework, run `$work capacity building`.
-PR fixes outrank new builds; if full, retain session and slot and retry every ~30 seconds.
-Never preempt, replace yourself to evade limits or infer Building from spare Total.
-After fixes and checks, commit; pin HEAD with `$work capacity delivering` before pushing or observing GitHub.
+Keep writer and Total through questions, waits, rework. Development, self-review, substantial
+tests and validation fixes require confirmed `writer.building=true`; passing self-review releases Building.
+Rework: `$work capacity building`. PR fixes outrank new builds; when full, retain ownership and retry
+every ~30 seconds. Never preempt, replace yourself to evade limits or infer Building from spare Total.
+For delivery, after fixes and checks, commit; pin HEAD with `$work capacity delivering` before
+pushing a delivery head or observing the delivery PR on GitHub.
 Review superseding heads or request stop.
+Hosted CI diagnostics: `$shift_prompt hosted-ci-diagnostics`. Keep Building and Total; never pin/register its head.
 
 On a known stop or cancel, `state.stopping`, an ended binding or HTTP 401: start no new work,
 reconcile in-flight effects, ask the Captain to stop this exact session and withdraw with
