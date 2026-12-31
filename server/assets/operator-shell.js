@@ -21,9 +21,23 @@
     ? candidateRoute : null;
   const page = route ? "detail" : location.pathname === "/operator/queue" ? "queue"
     : location.pathname === "/operator/history" ? "history" : "home";
+  const loadedRevision = document.querySelector('meta[name="scribe-revision"]')?.content;
 
   function client(token, options) {
-    const transport = window.PhalanxOperatorHttp.client(token, options);
+    const revisionChanged = window.PhalanxOperatorHttp.updateWatcher?.(loadedRevision, {
+      canReload: () => current === source && (!token || remembered.load() === token) &&
+        !document.querySelector("dialog[open], #operator-settings[open], #operator-settings-refresh:disabled, #operator-scout-refresh:disabled") &&
+        !source.hasCreateDraft?.() &&
+        !Array.from(document.querySelectorAll('textarea, input:not([type="hidden"]), #operator-scout-cadence'))
+          .some(input => input.tagName === "SELECT"
+            ? Array.from(input.options).some(option => option.defaultSelected && !option.selected)
+            : input.value !== input.defaultValue),
+      notify(changed) {
+        const notice = document.querySelector("#operator-update");
+        if (current === source && notice && notice.hidden === changed) notice.hidden = !changed;
+      }
+    });
+    const transport = window.PhalanxOperatorHttp.client(token, { ...options, revisionChanged });
     const { read } = transport;
     const projections = new WeakMap();
     function projectBody(body, project) {
@@ -201,7 +215,7 @@
       items: pageRows(result.items, limit).map(item), nextCursor: nextCursor(result.next_cursor)
     });
 
-    return {
+    const source = {
       owner: signal => read("/v1/owner/status", signal),
       async overview({ signal }) {
         return projected("/v1/operator/overview", signal, result => {
@@ -337,6 +351,7 @@
         }));
       }
     };
+    return source;
   }
 
   const form = document.querySelector("#operator-connect");
@@ -465,8 +480,8 @@
         ];
         updateList(capacity, rows);
         updateList(quota, quotaRows(value));
-        maximum.value = String(value.max_writers);
-        building.value = String(value.max_building_writers);
+        maximum.value = maximum.defaultValue = String(value.max_writers);
+        building.value = building.defaultValue = String(value.max_building_writers);
       }
     }), settingsPanel({
       panel, status: scoutStatus, fields: [cadence],
@@ -486,6 +501,7 @@
         if (!supported.includes(scout.cadence_minutes) || !Number.isSafeInteger(scout.revision)) {
           throw new Error("The server returned invalid scout settings.");
         }
+        for (const option of cadence.options) option.defaultSelected = option.value === String(scout.cadence_minutes);
         cadence.value = String(scout.cadence_minutes);
         const configured = typeof scout.author_login === "string" &&
           Number.isSafeInteger(scout.author_id) && scout.author_id > 0 &&
@@ -532,6 +548,7 @@
     let trigger;
     let acknowledge;
     let disposed = false;
+    let edited = false;
 
     function clearErrors() {
       errors.replaceChildren();
@@ -624,6 +641,7 @@
         if (disposed) return;
         pending = null;
         form.reset();
+        edited = false;
         target.value = "checked_in";
         acknowledge(item);
         status.textContent = "";
@@ -653,10 +671,13 @@
       trigger?.focus({ preventScroll: true });
     }
     const closeModal = () => modal.close();
+    const markEdited = () => { edited = true; };
     close.addEventListener("click", closeModal);
     modal.addEventListener("close", onClose);
     form.addEventListener("submit", onSubmit);
+    form.addEventListener("change", markEdited);
     source.openNewItem = open;
+    source.hasCreateDraft = () => edited || Boolean(pending);
     return () => {
       disposed = true;
       generation++;
@@ -666,6 +687,7 @@
       close.removeEventListener("click", closeModal);
       modal.removeEventListener("close", onClose);
       form.removeEventListener("submit", onSubmit);
+      form.removeEventListener("change", markEdited);
     };
   }
 
@@ -746,7 +768,7 @@
         const url = new URL(location.href);
         if (cursor) url.searchParams.set(cursorName(kind), cursor);
         else url.searchParams.delete(cursorName(kind));
-        history.replaceState(null, "", url);
+        history.replaceState(history.state, "", url);
       }
     });
     form.hidden = true;

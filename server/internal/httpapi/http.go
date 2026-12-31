@@ -25,6 +25,7 @@ type Handler struct {
 	Home            *string
 	LocalBoard      bool
 	AssetsDirectory string
+	BoardRevision   string
 	Google          *GoogleSignIn   // nil disables browser Google sign-in
 	GoogleIntake    *GoogleIntake   // nil disables Google access-token intake
 	Operations      context.Context // nil preserves the local unbounded drain
@@ -83,6 +84,9 @@ func (h *Handler) serveHTTP(w http.ResponseWriter, r *http.Request, match routeM
 		}
 	}
 	if h.admit(w) {
+		if h.BoardRevision != "" && r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/operator/") {
+			w.Header().Set("X-Scribe-Revision", h.BoardRevision)
+		}
 		route.serve(h, h.captainActivityResponse(w, r, q), r, q)
 	}
 }

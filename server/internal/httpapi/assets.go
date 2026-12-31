@@ -102,6 +102,21 @@ func (h *Handler) serveNamedAsset(w http.ResponseWriter, r *http.Request, name s
 	}
 	content, modified := io.ReadSeeker(file), info.ModTime()
 	etag := fmt.Sprintf(`"%x-%x"`, modified.UnixNano(), info.Size())
+	if h.BoardRevision != "" && (shell || strings.HasPrefix(name, "operator-")) {
+		w.Header().Set("Cache-Control", "no-cache")
+		etag = fmt.Sprintf(`"%s-%x-%x"`, h.BoardRevision, modified.UnixNano(), info.Size())
+		// The revision, not the copied file's mtime, controls validation across deployments.
+		modified = time.Time{}
+		if shell {
+			html, err := io.ReadAll(file)
+			if err != nil {
+				h.failure(w, err)
+				return
+			}
+			content = bytes.NewReader(bytes.Replace(html, []byte(`name="scribe-revision" content=""`),
+				[]byte(`name="scribe-revision" content="`+h.BoardRevision+`"`), 1))
+		}
+	}
 	// Cached pre-split shells still load the unqualified URL without the module tags.
 	if name == "operator-board.js" && r.URL.Query().Get("split") != "1" {
 		bundle, err := scribeBoardBundle(root, file)

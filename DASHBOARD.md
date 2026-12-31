@@ -263,8 +263,14 @@ authorizes service activation.
 
 ## Performance and data
 
-Server projects bounded rows. Client renders only the visible page; poll 15s, pause
-hidden tabs, reuse 304 snapshots. Unchanged responses cause no DOM writes.
+Server projects bounded rows. The client renders only the visible page and reuses
+304 snapshots. It polls every 15 seconds during interaction, slows to once a minute
+after two minutes without interaction, and pauses while hidden. Returning to the tab
+refreshes immediately. Unchanged responses cause no DOM writes.
+Board reads also carry the deployed asset revision. A version-aware tab reloads on
+an update when safe; it leaves drafts and unremembered token sessions in place and
+shows an update notice instead. Tabs opened before version detection shipped need
+one manual reload after saving their work.
 Home bundles simultaneous execution first-page reads and applies each as it arrives.
 Each bundled read has its own three-second deadline; a timed-out section returns `503`
 while later sections still load, and failures never replace other sections' snapshots.
