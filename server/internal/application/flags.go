@@ -405,13 +405,15 @@ func sessionFlags(tx storage.Tx, rows []storage.FlagWriter, now time.Time, curre
 	for _, row := range rows {
 		byNonce[row.Nonce] = row
 	}
-	archived, err := tx.AllArchivedSessions()
+	sessionIDs := make([]string, 0, len(reported))
+	sessions := make([]reportedSession, 0, len(reported))
+	for id, session := range reported {
+		sessionIDs = append(sessionIDs, id)
+		sessions = append(sessions, session)
+	}
+	archived, err := tx.ArchivedSessions(sessionIDs)
 	if err != nil {
 		return nil, err
-	}
-	sessions := make([]reportedSession, 0, len(reported))
-	for _, session := range reported {
-		sessions = append(sessions, session)
 	}
 	sort.SliceStable(sessions, func(i, j int) bool {
 		a, b := sessions[i], sessions[j]
