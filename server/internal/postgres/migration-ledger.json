@@ -7,5 +7,6 @@
   ["006_dispatch_pauses.sql", true],
   ["007_dispatch_pause_resume.sql", true],
   ["008_provider_quotas.sql", true],
-  ["009_captain_briefings.sql", true]
+  ["009_captain_briefings.sql", true],
+  ["010_maintenance_wake.sql", true]
 ]

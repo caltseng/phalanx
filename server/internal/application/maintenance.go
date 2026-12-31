@@ -59,7 +59,7 @@ func (a *App) RunMaintenancePass(ctx context.Context, reserve, unitTimeout time.
 	var due []string
 	run("select due reports", func(unit context.Context) error {
 		var err error
-		due, err = a.dueFinalizations(unit)
+		due, err = a.DueMaintenanceFinalizations(unit)
 		return err
 	})
 	for _, id := range due {
