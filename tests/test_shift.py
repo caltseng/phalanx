@@ -126,12 +126,12 @@ class ShiftPromptTest(unittest.TestCase):
                     "target": "ready_for_check_in", "publication_mode": "ready"}}}
         prompt = shift.kickoff(item, "worktree", "nonce", "phx work", "main")
         context = " ".join(prompt.split("## Task context", 1)[1].split("## Work loop", 1)[0].split())
-        self.assertIn("Context restrictions on fixtures, evidence or live services still apply "
-                      "to that work; they do not override this execution's target or publication mode.", context)
-        self.assertIn("For `ready_for_check_in` or `checked_in`, push the code and publish the PR "
-                      "in the configured mode without including restricted material.", context)
-        self.assertIn("only an explicit item criterion forbidding the code push or PR changes that "
-                      "instruction: pause the prohibited action and ask the Captain", context)
+        self.assertIn("Fixture, evidence and live-service restrictions still apply but don't "
+                      "override target or publication mode.", context)
+        self.assertIn("For `ready_for_check_in` or `checked_in`, push code and publish the PR "
+                      "in the configured mode, excluding restricted material.", context)
+        self.assertIn("If an explicit item criterion forbids the push or PR, pause that action "
+                      "and ask the Captain", context)
 
     def test_kickoff_names_the_shift_prompt_command_for_its_work_command(self):
         item = {"id": "item", "repository_id": "repo", "goal": "Deliver",
