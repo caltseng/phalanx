@@ -5,6 +5,8 @@ requires always-allocated CPU and a warm revision. Keep one public Go service,
 Cloud SQL PostgreSQL 17, the current API and local execution model. Change **how
 durable work wakes up**, not who owns it. No new worker service. The gates
 below do not authorize infrastructure, IAM, schema or production changes.
+See the [maintenance rollout runbook](cloud-run-maintenance-rollout.md) for the
+offline declaration, observation and rollback procedure.
 The server's opt-in modes are documented in the
 [maintenance receiver guide](../server/README.md#maintenance-receiver); hosting
 defaults are unchanged.
