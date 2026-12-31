@@ -1,6 +1,8 @@
 from argparse import Namespace
 from datetime import UTC, datetime, timedelta
 from concurrent.futures import ThreadPoolExecutor
+from email.message import Message
+from io import BytesIO
 import json
 from secrets import token_urlsafe
 import subprocess
@@ -12,7 +14,7 @@ from phalanx import shift, work_cli
 from phalanx.api_client import APIClient, APIError
 
 from fixtures import (
-    OWNER, RUNNER, connect, digest, encode, initialize,
+    OWNER, RUNNER, ServerFixture, connect, digest, encode, initialize,
     run_cli, write_transaction,
 )
 from writer_fixtures import HEAD, MERGE, OTHER, PR_URL, WriterBase
@@ -21,7 +23,65 @@ from writer_fixtures import HEAD, MERGE, OTHER, PR_URL, WriterBase
 STAGES = ["report_drafting", "report_review", "report_storage"]
 
 
+class StoreBusyFixtureTest(unittest.TestCase):
+    def test_retry_replays_only_an_explicit_store_busy_refusal_and_only_once(self):
+        headers = Message()
+        headers["Content-Type"] = "application/json"
+        headers["Retry-After"] = "1"
+        busy = b'{"detail":"SQLite store unavailable (SQLite store busy waiting for write admission); retry the same request"}'
+        unknown = b'{"detail":"SQLite commit outcome unknown; reconcile state"}'
+        for first, enabled, calls in ((busy, True, 2), (busy, False, 1), (unknown, True, 1)):
+            with self.subTest(enabled=enabled, first=first):
+                responses = (HTTPError(None, 503, "Unavailable", headers, BytesIO(body))
+                             for body in (first, busy))
+                with patch("fixtures.urlopen", side_effect=responses) as request, patch("fixtures.time.sleep") as sleep:
+                    code, _ = ServerFixture().request("/writer", RUNNER, {"nonce": "same"},
+                                                      url="http://localhost", retry_store_busy=enabled)
+                self.assertEqual((code, request.call_count), (503, calls))
+                if calls == 2:
+                    original, replay = (call.args[0] for call in request.call_args_list)
+                    self.assertEqual((original.full_url, original.data), (replay.full_url, replay.data))
+                    sleep.assert_called_once_with(1)
+                else:
+                    sleep.assert_not_called()
+
+
 class WriterTest(WriterBase, unittest.TestCase):
+    def test_verified_no_change_requires_explicit_permission_and_records_terminal_evidence(self):
+        evidence = {"base_sha": HEAD, "candidates": "Kept the existing rollback guard; replacement loses coverage.",
+                    "checks": "Rollback integration test passed."}
+        for allowed in (False, True):
+            with self.subTest(allowed=allowed):
+                criteria = ["Verified no-change is acceptable."] if allowed else ["Ship a fix."]
+                item_id, execution_id = self.pr_item("checked_in", goal="Audit rollback", acceptance_criteria=criteria)
+                binding, token, _ = self.register(item_id, execution_id)
+                route = f"/v1/items/{item_id}/executions/{execution_id}"
+                body = {"attempt_id": binding["writer"]["attempt_id"], "expected_version": binding["version"],
+                        "stage": "development", "outcome": "no_change", "no_change": evidence}
+                self.ok(route + "/result", token, {**body, "no_change": {**evidence, "checks": ""}}, 422)
+                closed = self.ok(route + "/result", token, body, 200 if allowed else 409)
+                if not allowed:
+                    self.assertEqual(self.ok("/v1/writer", token)["version"], binding["version"])
+                    continue
+                self.assertEqual(closed["state"]["status"], "completed")
+                self.assertIsNone(closed["state"]["primary_pr"])
+                self.assertTrue(closed["state"]["final_output"]["verified_no_change"])
+                self.assertEqual((closed["writer"]["state"], closed["writer"]["building"]), ("ended", False))
+                self.ok("/v1/writer", token, code=401)
+                with connect(self.path) as db:
+                    markdown = db.execute("SELECT markdown FROM reports WHERE execution_id=?",
+                                          (execution_id,)).fetchone()[0]
+                    details = db.execute("SELECT details_json FROM transition_history WHERE execution_id=? AND event='result'",
+                                         (execution_id,)).fetchone()[0]
+                self.assertTrue(all(value in markdown for value in evidence.values()))
+                self.assertEqual(json.loads(details)["no_change"], evidence)
+                closed_list = "/v1/operator/executions?kind=closed"
+                rows = self.ok(closed_list + "&outcome=no_change", RUNNER)["items"]
+                self.assertEqual([row["outcome"] for row in rows], ["no_change"])
+                self.assertEqual(self.ok(closed_list + "&outcome=report_stored", RUNNER)["items"], [])
+                counts = self.ok("/v1/operator/overview", RUNNER)["closed_24h"]
+                self.assertEqual((counts["no_change"], counts["report_stored"]), (1, 0))
+
     def test_quarantine_writer_closes_without_pr_and_clears_only_the_linked_flag(self):
         flag = "flaky_test_suspected_" + "a" * 24
         other = "flaky_test_suspected_" + "b" * 24
@@ -479,6 +539,44 @@ class WriterTest(WriterBase, unittest.TestCase):
 
 
 class WriterCommandTest(WriterBase, unittest.TestCase):
+    def test_work_cli_confirms_cancel_and_retires_writer_without_withdrawal(self):
+        item_id, execution_id = self.pr_item("checked_in")
+        binding, token, _ = self.register(item_id, execution_id)
+        route = f"/v1/items/{item_id}/executions/{execution_id}"
+        with patch.object(work_cli, "credential", return_value=(self.url, token)), \
+                patch.object(work_cli, "record_retired") as retired, patch.object(work_cli, "print_json") as printed:
+            args = Namespace(work_command="stop-confirmed", no_outstanding_effects=True)
+            with self.assertRaisesRegex(ValueError, "No stop request"):
+                work_cli.run_work(args)
+            stopping = self.ok(route + "/cancel", OWNER, {"expected_version": binding["version"], "reason": "Not needed"})
+            self.assertIn("phx work stop-confirmed --no-outstanding-effects", stopping["state"]["wait"]["reason"])
+            self.ok(route + "/stop-confirmed", token,
+                    {"expected_version": stopping["version"], "stage": "development"}, 409)
+            work_cli.run_work(args)
+        closed = json.loads(encode(printed.call_args.args[0]))
+        self.assertEqual(closed["state"]["status"], "cancelled")
+        retired.assert_called_once()
+        self.ok("/v1/writer", token, code=401)
+        with connect(self.path) as db:
+            building, ended = db.execute("SELECT building, ended_at FROM writers WHERE id=?",
+                                         (binding["writer"]["id"],)).fetchone()
+        self.assertEqual(building, 0)
+        self.assertIsNotNone(ended)
+
+    def test_writer_confirms_cancel_in_delivery_without_an_open_attempt(self):
+        publication, token = self.publish("checked_in")
+        delivery = self.submit(token, publication, pr_url=PR_URL)
+        waiting = self.observe(delivery, state="closed")
+        route = f"/v1/items/{delivery['item_id']}/executions/{delivery['id']}"
+        self.assertEqual(waiting["state"]["status"], "waiting_for_input")
+        self.assertIsNone(self.ok("/v1/writer", token)["writer"]["attempt_id"])
+        stopping = self.ok(route + "/cancel", OWNER, {"expected_version": waiting["version"], "reason": "Not needed"})
+        body = {"expected_version": stopping["version"], "stage": "delivery"}
+        self.ok(route + "/stop-confirmed", token, {**body, "stage": "development"}, 409)
+        stopped = self.ok(route + "/stop-confirmed", token, body)
+        self.assertEqual(stopped["state"]["status"], "cancelled")
+        self.ok("/v1/writer", token, code=401)
+
     def test_work_cli_pins_the_attempt_and_asks_a_question(self):
         item_id, execution_id = self.item()
         binding, token, _ = self.register(item_id, execution_id)
@@ -856,10 +954,12 @@ class WriterCapacityTest(WriterBase, unittest.TestCase):
                    "token_digest": digest(token_urlsafe(32))} for item_id, _ in items]
         def launch(index):
             item_id, execution_id = items[index]
-            return self.request(f"/v1/items/{item_id}/executions/{execution_id}/writer", RUNNER, bodies[index])
+            return self.request(f"/v1/items/{item_id}/executions/{execution_id}/writer", RUNNER,
+                                bodies[index], retry_store_busy=True)
         with ThreadPoolExecutor(max_workers=8) as pool:
             results = list(pool.map(launch, range(8)))
-        self.assertEqual(sorted(code for code, _ in results), [200] * 5 + [409] * 3)
+        self.assertEqual(sorted(code for code, _ in results), [200] * 5 + [409] * 3,
+                         [row for code, row in results if code not in (200, 409)])
         self.assertTrue(all("Building capacity exhausted" in row["detail"]
                             for code, row in results if code == 409))
         status = self.ok("/v1/dispatch/settings", OWNER)
@@ -931,6 +1031,45 @@ class WriterCapacityTest(WriterBase, unittest.TestCase):
         self.assertTrue(self.capacity(second_token, "building")["writer"]["building"])
         self.capacity(second_token, "delivering")
         self.register(*self.item())
+
+    def test_unclaimed_rework_reserves_only_its_slots_and_expires(self):
+        first, first_token = self.publish("ready_for_check_in")
+        first = self.submit(first_token, first, pr_url=PR_URL)
+        second, second_token = self.publish("ready_for_check_in")
+        second = self.submit(second_token, second, pr_url=PR_URL)
+        builds = [self.register(*self.item())[0] for _ in range(5)]
+        self.capacity(first_token, "building")
+        self.capacity(second_token, "building")
+        for build in builds[:3]:
+            self.withdraw_binding(build)
+        queued = [self.item(), self.item()]
+
+        def captain_status():
+            return shift.status(lambda route: self.ok(route, RUNNER), {"repositories": ["repo"]})
+
+        status = captain_status()
+        reservations = status["building_reservations"]
+        self.assertEqual([(row["writer_id"], row["slots"]) for row in reservations],
+                         [(first["writer"]["id"], 1), (second["writer"]["id"], 1)])
+        self.assertGreaterEqual(reservations[0]["age_seconds"], 0)
+        self.assertEqual(status["launch_deficit"], 1)
+        self.register(*queued[0])
+        refused, _, _ = self.register(*queued[1], code=409)
+        self.assertIn("waiting PR rework", refused["detail"])
+        self.assertTrue(self.capacity(second_token, "building")["writer"]["building"])
+
+        expired = (datetime.now(UTC) - timedelta(minutes=3)).isoformat(timespec="microseconds")
+        with write_transaction(self.path) as db:
+            db.execute("UPDATE writers SET building_requested_at=? WHERE id=?", (expired, first["writer"]["id"]))
+        status = captain_status()
+        self.assertEqual(status["building_reservations"], [])
+        self.assertEqual(status["launch_deficit"], 1)
+        self.assertIn("expired", self.ok("/v1/writer", first_token)["writer"]["capacity_wait"])
+        self.register(*queued[1])
+        retried = self.capacity(first_token, "building")["writer"]
+        self.assertFalse(retried["building"])
+        self.assertIn("expired", retried["capacity_notice"])
+        self.assertNotEqual(retried["building_requested_at"], expired)
 
     def test_delivery_observation_does_not_end_a_writer_with_unpublished_rework(self):
         publication, token = self.publish("ready_for_check_in")
@@ -1192,13 +1331,16 @@ class WriterCaptainTest(WriterBase, unittest.TestCase):
                 self.ok("/v1/operator/executions?kind=open", OWNER)["items"][0],
                 self.ok(f"/v1/operator/items/{item_id}", OWNER)["item"]):
             self.assertIn("Native writer launch unconfirmed", projected["wait_reason"])
-            self.assertIsNone(projected["next_action"])
+            self.assertEqual(projected["next_action"], "A Captain confirms the writer session or starts it again")
+            self.assertEqual(projected["next_step"]["actor"]["captain_id"], self.captain["id"])
         confirmed = self.ok(f"/v1/items/{item_id}/executions/{execution_id}/writer", RUNNER, {
             "captain_id": self.captain["id"], "writer_id": writer["id"], "session_id": "native"},
             method="PATCH")
         projected = self.ok(f"/v1/operator/items/{item_id}", OWNER)["item"]
         self.assertIsNone(projected["wait_reason"])
-        self.assertIn("A worker is running", projected["next_action"])
+        self.assertEqual(projected["next_action"], "The writer drafts the report")
+        self.assertEqual(projected["next_step"]["actor"]["kind"], "writer")
+        self.assertTrue(projected["next_step"]["actor"]["name"])
         self.assertEqual(confirmed["writer"]["attempt_id"], writer["attempt_id"])
         self.assertEqual(self.ok("/v1/writer", token)["writer"]["id"], writer["id"])
         with connect(self.path) as db:
@@ -1405,7 +1547,8 @@ class WriterCaptainTest(WriterBase, unittest.TestCase):
         timeline = f"{board}/{execution_id}/timeline"
         for row in (self.ok(board, OWNER)["items"][0], self.ok(timeline, OWNER)["item"]):
             self.assertEqual(row["wait_reason"], "Charter lane order")
-            self.assertIsNone(row["next_action"])
+            self.assertEqual(row["next_action"], "The Captain releases the hold or starts it")
+            self.assertEqual(row["next_step"]["summary"], "A Captain is holding this item: Charter lane order")
         self.ok(route, RUNNER, dict(action, reason="Charter max_writers=1"), 201)
         self.assertEqual(self.ok(timeline, OWNER)["item"]["wait_reason"], "Charter max_writers=1")
         self.ok(route, RUNNER, dict(action, action="released", reason="Capacity available"), 201)

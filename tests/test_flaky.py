@@ -186,6 +186,9 @@ class DetectionTest(unittest.TestCase):
         self.assertEqual(validate_registry(own), [])
         entry = {"test": "t", "item": "i", "date": "2026-12-16", "reenable": "20 fresh passes", "runners": ["linux"]}
         self.assertEqual(validate_registry({"quarantined": [entry]}), [])
+        self.assertEqual(validate_registry({"quarantined": [{**entry, "suite": "unittest"}]}), [])
+        self.assertEqual(validate_registry({"quarantined": [{**entry, "suite": "unittests"}]}),
+                         ["quarantined[0].suite must be unittest when present"])
         problems = validate_registry({"quarantined": [entry, {**entry, "date": "16/12", "extra": 1}]})
         self.assertEqual(len(problems), 3, problems)
         self.assertTrue(validate_registry([]))

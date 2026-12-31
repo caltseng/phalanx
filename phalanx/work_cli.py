@@ -284,8 +284,15 @@ def configure_work_parser(work):
     snapshot.add_argument("repository", help="canonical source issue owner/repo")
     snapshot.add_argument("number", type=int)
     actions.add_parser("next", help="open the next stage's attempt, or show the open one")
+    stop = actions.add_parser("stop-confirmed", help="confirm a pending stop and end this writer")
+    stop.add_argument("--no-outstanding-effects", action="store_true", required=True,
+                      help="attest that no actions remain in flight and all external effects are reconciled")
     capacity = actions.add_parser("capacity", help="acquire Building before rework, or return to delivery")
     capacity.add_argument("phase", choices=("building", "delivering"))
+    compare = actions.add_parser("compare-base", help="verify a disjoint advance of the pinned PR base")
+    compare.add_argument("old_base")
+    compare.add_argument("new_base")
+    compare.add_argument("head")
     review = actions.add_parser("review", help="record an independent verdict on the exact primary PR head")
     pre_merge = actions.add_parser("pre-merge", help="check the primary PR's exact-head review and source-issue gates")
     for action in (review, pre_merge):
@@ -368,6 +375,12 @@ def run_work(args):
     if args.work_command == "client":
         print_json(client_info())
         return
+    if args.work_command == "compare-base":
+        from .review_base import verify_base_advance
+
+        verify_base_advance(None, args.old_base, args.new_base, args.head)
+        print_json({"disjoint": True})
+        return
     if args.work_command == "issue-snapshot":
         from .issue_snapshot import writer_issue_snapshot
 
@@ -386,6 +399,16 @@ def run_work(args):
         result = api("/v1/writer")
     elif args.work_command == "next":
         result = api("/v1/writer/attempt", method="POST")
+    elif args.work_command == "stop-confirmed":
+        current = api("/v1/writer")
+        state = current["state"]
+        if not state.get("stopping"):
+            raise ValueError("No stop request is awaiting confirmation")
+        route = (f"/v1/items/{quote_segment(current['item_id'])}"
+                 f"/executions/{quote_segment(current['id'])}/stop-confirmed")
+        result = api(route, body={"expected_version": current["version"], "stage": state["stage"],
+                                  "attempt_id": current["writer"]["attempt_id"]},
+                     key=f"{current['id']}-stop-{current['version']}")
     elif args.work_command == "capacity":
         current = api("/v1/writer")
         body = {"phase": args.phase, "expected_revision": current["writer"]["capacity_revision"]}

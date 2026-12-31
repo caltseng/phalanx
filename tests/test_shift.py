@@ -1,4 +1,4 @@
-﻿from contextlib import closing
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 import hashlib
 import io
@@ -183,7 +183,7 @@ class ShiftPromptTest(unittest.TestCase):
                     "publication_mode": "ready", "target": "checked_in"}}}
         prompt = shift.kickoff(item, "worktree", "nonce", "phx work", "release")
         kickoff = " ".join(prompt.split())
-        self.assertIn("For delivery, after fixes and checks, commit; pin HEAD with "
+        self.assertIn("After delivery fixes/checks, commit and pin HEAD with "
                       "`phx work capacity delivering` before pushing a delivery head", kickoff)
         self.assertIn("`phx shift prompt hosted-ci-diagnostics`. Keep Building and Total; "
                       "never pin/register its head.", kickoff)
@@ -304,9 +304,28 @@ class ShiftPromptTest(unittest.TestCase):
                 "execution": {"id": "execution", "state": {"target": "checked_in", "publication_mode": "ready"}}}
         prompt = shift.kickoff(item, "worktree", "nonce", "phx work", "main")
         text = " ".join(prompt.split())
-        self.assertIn("Validate the diff; honor required gates", text)
-        self.assertIn("Before duplicating required coverage or rerunning passing checks on the same head, "
-                      "explain via `phx work progress`", text)
+        self.assertIn("Run the smallest relevant tests/checks covering the change; honor required gates", text)
+        self.assertIn("Don't duplicate required coverage or rerun passing checks on unchanged code "
+                      "without recording a substantive reason via `phx work progress`", text)
+        self.assertIn("Continue through runnable stages until complete or genuinely blocked; "
+                      "never wait for another prompt between stages", text)
+        self.assertIn("Keep real progress toward numeric improvement or simplification targets without "
+                      "weakened safeguards or regressions; don't block on the exact number", text)
+        self.assertIn("After two rounds, ask before changing unmet hard gates", text)
+
+    def test_captain_prompt_keeps_delivery_moving_without_waiving_safeguards(self):
+        text = " ".join(shift.prompt("captain").split())
+        for guidance in (
+            "Keep each item moving through every runnable stage until complete or genuinely blocked. "
+            "Stage completion alone never warrants waiting for another prompt.",
+            "Keep real progress toward numeric improvement or simplification targets if safeguards hold; "
+            "don't block on the exact number or waive hard gates",
+            'Writers publish PRs via the `gh` CLI per kickoff; app-native "account must be relinked" '
+            "errors aren't blockers and never go to the owner.",
+            "Archive verified finished or obsolete writer and decision sessions without asking the owner: "
+            "require a passing `archive-check` and no live or unfinished work.",
+        ):
+            self.assertIn(guidance, text)
 
     def test_kickoff_lets_writers_start_their_own_independent_reviewer(self):
         item = {"id": "item", "repository_id": "repo", "goal": "Deliver",
@@ -326,7 +345,7 @@ class ShiftPromptTest(unittest.TestCase):
                             "verified non-bypass credentials",
                             "gh api --method PUT 'repos/<owner>/<repo>/pulls/<number>/merge' "
                             "-f 'sha=<SHA>' -f 'merge_method=<method>'",
-                            "Hold and escalate if unverified or a queue is required",
+                            "Hold and escalate if unverified or queue-required",
                             "Never use `gh pr merge` on governed PRs",
                             "green CI and required GitHub approvals (including CODEOWNERS); "
                             "never substitute or fabricate approvals",
@@ -341,9 +360,10 @@ class ShiftPromptTest(unittest.TestCase):
             prompt = shift.kickoff(item, "worktree", "nonce", "phx work", "release")
             self.assertIn(f"- Prepared branch: `{item_branch('item')}`", prompt)
             text = " ".join(prompt.split())
-            for requirement in ("prefix rules for NEW branches", "publish a compliant branch and continue",
+            for requirement in ("New-branch prefix rules don't apply",
+                                "Keep the prepared branch unless publication requires a compliant branch",
                                 "registered URL and candidate/handoff SHA, not prefix",
-                                "register its actual URL normally", "falsify GitHub refs"):
+                                "register their actual URL", "falsify refs"):
                 self.assertIn(requirement, text)
 
 
@@ -493,6 +513,23 @@ class WakeBackoffTest(unittest.TestCase):
             self.item(status="waiting_for_input",
                       wait_age=shift.QUESTION_ESCALATION_SECONDS - 5 * 60)])
         self.assertEqual(due_question_deadline["seconds"], 5 * 60)
+
+    def test_stranded_dependency_is_actionable_until_repaired(self):
+        item = self.item()
+        item.update(item_id="dependent", id="dependent-execution", version=2)
+        item["stranded_dependencies"] = [
+            {"upstream_id": "cancelled-root", "milestone": "checked_in", "reason": "Prerequisite was cancelled"}]
+        wake = self.recommend(items=[item])
+        self.assertTrue(wake["actionable"])
+        action, = wake["required_dependency_actions"]
+        self.assertEqual((action["item_id"], action["prerequisite_id"], action["milestone"]),
+                         (item["item_id"], "cancelled-root", "checked_in"))
+        self.assertTrue(action["repair_options"])
+
+        del item["stranded_dependencies"]
+        wake = self.recommend(items=[item])
+        self.assertFalse(wake["actionable"])
+        self.assertEqual(wake["required_dependency_actions"], [])
 
     def test_next_wake_never_passes_reinforcement_or_rotation(self):
         self.assertEqual(self.recommend(3600, age=timedelta(minutes=80))["seconds"], 600)

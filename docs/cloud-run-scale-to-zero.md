@@ -5,6 +5,9 @@ requires always-allocated CPU and a warm revision. Keep one public Go service,
 Cloud SQL PostgreSQL 17, the current API and local execution model. Change **how
 durable work wakes up**, not who owns it. No new worker service. The gates
 below do not authorize infrastructure, IAM, schema or production changes.
+The server's opt-in modes are documented in the
+[maintenance receiver guide](../server/README.md#maintenance-receiver); hosting
+defaults are unchanged.
 
 ## Baseline first
 
@@ -74,8 +77,9 @@ or connection while contacting Google. Preserve workspace and actor attribution.
   inline work, **before the first response write**, re-read committed work if hinted, even on a
   later error. A rollback may cause a harmless extra read. In external mode
   carry a startup hint into the first admitted request, including a health
-  probe. If that request is maintenance, its own final scan covers startup:
-  never spawn a second chain just because a task cold-started the process.
+  probe. If that request is maintenance, its own scan covers startup; a stale
+  task that performs no drain instead checks for work through coalesced
+  reservation without claiming the stale generation.
   Consume the hint once, safely across concurrent requests. Startup without
   a request relies on the sweep. Cover nested MCP dispatch and operator mutations;
   a `defer` after `route.serve` is too late. Do not buffer streaming reads.
@@ -218,6 +222,15 @@ startup by serving before reconciliation or by blindly retrying mutations.
   not a fictitious periodic writer lease.
 
 ## Rollout and acceptance
+
+The Linux **Container lifecycle** CI job runs external maintenance in the
+read-only API image with a test-only PID 1 executable, clock, signing keys,
+and queue. Its logs report Compose-to-listener and TERM/KILL timings. The
+test checks graceful handoff during an interrupted commit, rollback after
+KILL before commit, and sweep recovery after KILL between commit and queue
+confirmation. It observes report and history effects in disposable PostgreSQL
+without ordinary HTTP traffic after the first external start. This is not a
+substitute for the restored-database and staged revision checks.
 
 - Extend Go background, finalization, dependency, HTTP and container tests
   and `tests/test_postgres_http.py` with no ordinary traffic. Exercise >64

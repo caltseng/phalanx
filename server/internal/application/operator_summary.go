@@ -34,9 +34,12 @@ type OperatorSummary struct {
 	BlockedPrerequisiteCount int64                `json:"blocked_prerequisite_count"`
 	BlockedBy                []string             `json:"blocked_by"`
 	Dependencies             []operatorDependency `json:"dependencies"`
+	StrandedDependencies     []unmet              `json:"stranded_dependencies,omitempty"`
 	ResumeTrigger            *string              `json:"resume_trigger"`
 	FinalizationStalled      bool                 `json:"finalization_stalled,omitempty"`
 	NextAction               *string              `json:"next_action"`
+	NextStep                 *operatorNextStep    `json:"next_step"`
+	Dispatch                 *operatorDispatch    `json:"dispatch"`
 	RetryAtMS                *int64               `json:"retry_at_ms"`
 	ReadySince               *string              `json:"ready_since"`
 	StageOwner               *string              `json:"stage_owner"`
@@ -55,6 +58,29 @@ type OperatorSummary struct {
 	Deployment               json.RawMessage      `json:"deployment"`
 	Writer                   *operatorWriter      `json:"writer"`
 	*OperatorBrief
+}
+
+// operatorNextStep explains an open execution's current wait in plain language for people.
+type operatorNextStep struct {
+	Summary string        `json:"summary"`
+	Action  string        `json:"action"`
+	Actor   operatorActor `json:"actor"`
+	Since   *string       `json:"since"`
+}
+
+// operatorActor is who must act next: owner, captain, writer, prerequisite, github or server.
+type operatorActor struct {
+	Kind      string       `json:"kind"`
+	Name      string       `json:"name"`
+	URL       *string      `json:"url"`
+	Session   *SessionLink `json:"session_link"`
+	CaptainID *string      `json:"captain_id"`
+}
+
+// operatorDispatch ranks an eligible queued execution the way Captains pick up work.
+type operatorDispatch struct {
+	Position int `json:"position"`
+	Of       int `json:"of"`
 }
 
 type cancellation struct {
@@ -98,6 +124,7 @@ type operatorDelivery struct {
 }
 
 type operatorWriter struct {
+	Name                string      `json:"name"`
 	ID                  *string     `json:"id"`
 	State               *string     `json:"state"`
 	Runtime             *string     `json:"runtime"`
@@ -114,5 +141,6 @@ type operatorWriter struct {
 	AbandonedAt         *string     `json:"abandoned_at"`
 	Building            bool        `json:"building"`
 	BuildingRequestedAt *string     `json:"building_requested_at"`
+	BuildingBlocked     bool        `json:"building_blocked"`
 	SessionAvailability string      `json:"session_availability"`
 }

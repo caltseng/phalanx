@@ -62,6 +62,7 @@ const (
 	ExternalWait     Outcome = "external_wait"
 	QuestionObsolete Outcome = "question_obsolete"
 	FlakyResolved    Outcome = "flaky_resolved"
+	NoChange         Outcome = "no_change"
 )
 
 func Terminal(status Status) bool {
@@ -87,6 +88,7 @@ type StoredReport struct {
 	Reference         string  `json:"reference"`
 	DraftRevision     *string `json:"draft_revision"`
 	ResolvedFlakyFlag *string `json:"resolved_flaky_flag,omitempty"`
+	VerifiedNoChange  bool    `json:"verified_no_change,omitempty"`
 }
 
 type FinalOutput struct {
@@ -208,7 +210,8 @@ func closeState(state State, status Status, output FinalOutput) (State, error) {
 	if !Terminal(status) {
 		return State{}, &Conflict{"Closure requires a terminal status"}
 	}
-	if status != Completed || state.Target == ReportTarget || output.Report != nil && output.Report.ResolvedFlakyFlag != nil {
+	if status != Completed || state.Target == ReportTarget ||
+		output.Report != nil && (output.Report.ResolvedFlakyFlag != nil || output.Report.VerifiedNoChange) {
 		if output.Report == nil || strings.TrimSpace(output.Report.Reference) == "" {
 			return State{}, &Conflict{"Closure requires a stored Markdown report"}
 		}
@@ -473,7 +476,7 @@ func Decide(state State, event Event, options DecisionOptions) (State, error) {
 		if state.Status == Running || state.Status == WaitingForExternal || state.Stage == Delivery {
 			state.Stopping = &status
 			return waiting(state, WaitingForExternal,
-				&Wait{"Reconcile the worker and outstanding effects", "stop confirmed"})
+				&Wait{"Reconcile outstanding effects, then run `phx work stop-confirmed --no-outstanding-effects` in the writer session. If unavailable, verify the session is stopped and withdraw it with `phx shift withdraw --stopped`.", "stop confirmed"})
 		}
 		return finalizeReport(state, status, evidence.StoredReport)
 	}
@@ -546,6 +549,13 @@ func Decide(state State, event Event, options DecisionOptions) (State, error) {
 			evidence.StoredReport == nil || evidence.StoredReport.ResolvedFlakyFlag == nil {
 			return State{}, &Conflict{"A flaky resolution requires unpublished quarantine development and a stored evidence report"}
 		}
+		return closeState(state, Completed, FinalOutput{Report: evidence.StoredReport})
+	case NoChange:
+		if state.Stage != Development || state.Target == ReportTarget || state.PrimaryPR != nil ||
+			evidence.StoredReport == nil || !evidence.StoredReport.VerifiedNoChange {
+			return State{}, &Conflict{"No-change closure requires unpublished development and a stored evidence report"}
+		}
+		state.Candidate, state.Findings = nil, nil
 		return closeState(state, Completed, FinalOutput{Report: evidence.StoredReport})
 	case ChangesRequired:
 		return changes(state, evidence)

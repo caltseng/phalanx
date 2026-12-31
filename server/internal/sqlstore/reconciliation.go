@@ -31,6 +31,15 @@ func (tx *Tx) HasObservedPRMerge(executionID, prURL string) (bool, error) {
 	return result, err
 }
 
+func (tx *Tx) HasObservedOffBasePRMerge(executionID, prURL string) (bool, error) {
+	payload := "terminal_observation.observation_json"
+	query := `SELECT EXISTS (` + tx.mergedPRObservations() +
+		` AND ` + tx.json(payload, "pr", "base_ref") + `<>` + tx.json(payload, "target_base") + `)`
+	var result bool
+	err := tx.conn.QueryRowContext(tx.ctx, query, executionID, prURL).Scan(&result)
+	return result, err
+}
+
 func (tx *Tx) HasObservedExactPRMerge(executionID, prURL, head, mergeCommit string) (bool, error) {
 	query := `SELECT EXISTS (` + tx.mergedPRObservations() + ` AND terminal_observation.head_sha=? AND ` +
 		tx.json("terminal_observation.observation_json", "pr", "merge_commit") + `=?)`

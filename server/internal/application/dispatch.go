@@ -10,11 +10,12 @@ import (
 func (a *App) DispatchSettings(ctx context.Context) (any, error) {
 	var result any
 	err := a.Store.Read(ctx, func(tx storage.Tx) error {
-		settings, err := tx.DispatchSettings(timestamp(a.Clock()))
+		now := a.Clock()
+		view, err := admissionSnapshot(tx, nil, now)
 		if err != nil {
 			return err
 		}
-		result = withQuotaFreshness(settings, a.Clock())
+		result = withQuotaFreshness(view.Capacity, now)
 		return nil
 	})
 	return result, err
@@ -59,11 +60,12 @@ func (a *App) SetDispatch(ctx context.Context, request contract.DispatchUpdate) 
 				return err
 			}
 		}
-		current, err = tx.DispatchSettings(timestamp(a.Clock()))
+		now := a.Clock()
+		view, err := admissionSnapshot(tx, nil, now)
 		if err != nil {
 			return err
 		}
-		result = withQuotaFreshness(current, a.Clock())
+		result = withQuotaFreshness(view.Capacity, now)
 		return nil
 	})
 	return result, err

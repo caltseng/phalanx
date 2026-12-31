@@ -248,6 +248,9 @@ func (a *App) RequestStop(ctx context.Context, itemID, executionID string, reque
 				return nil, err
 			}
 			details := map[string]any{"reason": request.Reason}
+			if event != Cancel && (request.DropDependentEdges || request.CascadeCancel) {
+				return nil, &Conflict{"Dependent disposition is only valid for cancellation"}
+			}
 			if request.ReasonCategory != "" || len(request.SupersededBy) > 0 {
 				if event != Cancel {
 					return nil, &Conflict{"Cancellation metadata is only valid for cancellation"}
@@ -278,27 +281,15 @@ func (a *App) RequestStop(ctx context.Context, itemID, executionID string, reque
 				state.RepairRetired = true
 				details["repair_retirement"] = true
 			}
-			updated, err := a.apply(tx, itemID, row, state, event, details, DecisionOptions{}, nil, nil)
-			if err != nil {
-				return nil, err
-			}
-			next, err := readState(updated.State)
-			if err != nil {
-				return nil, err
-			}
-			if next.Stopping != nil && state.Status != Running {
-				outstanding, err := tx.HasOutstandingWork(executionID)
-				if err != nil {
+			if event == Cancel {
+				if _, err := Decide(state, event, DecisionOptions{}); err != nil {
 					return nil, err
 				}
-				if !outstanding {
-					updated, err = a.apply(tx, itemID, updated, next, StopConfirmed, details, DecisionOptions{}, nil, nil)
-					if err != nil {
-						return nil, err
-					}
+				if err := a.disposeDependents(tx, itemID, request, details); err != nil {
+					return nil, err
 				}
 			}
-			return updated, nil
+			return a.applyRequestedStop(tx, itemID, row, state, event, details)
 		})
 		return err
 	})
@@ -306,6 +297,23 @@ func (a *App) RequestStop(ctx context.Context, itemID, executionID string, reque
 		return nil, err
 	}
 	return a.finishResponse(ctx, result)
+}
+
+func (a *App) applyRequestedStop(tx storage.Tx, itemID string, row storage.Execution, state State,
+	event Event, details map[string]any) (storage.Execution, error) {
+	updated, err := a.apply(tx, itemID, row, state, event, details, DecisionOptions{}, nil, nil)
+	if err != nil {
+		return updated, err
+	}
+	next, err := readState(updated.State)
+	if err != nil || next.Stopping == nil || state.Status == Running {
+		return updated, err
+	}
+	outstanding, err := tx.HasOutstandingWork(row.ID)
+	if err != nil || outstanding {
+		return updated, err
+	}
+	return a.apply(tx, itemID, updated, next, StopConfirmed, details, DecisionOptions{}, nil, nil)
 }
 
 func checkRepairRetirement(tx storage.Tx, itemID, executionID string, state State, event Event) error {

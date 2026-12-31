@@ -24,13 +24,14 @@ type ArchiveWriter struct {
 
 type UsageBackfillRow struct {
 	WriterID, ItemID, ExecutionID, SessionID, CreatedAt, EndedAt string
+	Runtime                                                      string
 	Observation, ArchiveOutcome                                  *string
 }
 
 type UsageBackfillFilter struct {
-	Runtimes                 []string
-	EndReason, PendingStatus string
-	Limit                    int
+	Runtimes      []string
+	PendingStatus string
+	Limit         int
 }
 
 type Captain struct {
@@ -214,6 +215,8 @@ type CancellationEvent struct {
 type OperatorItemTitle struct {
 	ItemID             string
 	Goal, DisplayTitle *string
+	// DependencyWait and PRURL describe the item's current execution, so blocker chains can be followed.
+	DependencyWait, PRURL *string
 }
 
 type OperatorRow struct {
@@ -230,6 +233,7 @@ type OperatorRow struct {
 	PRURL, PRState, PRHeadSHA, PRCI, PRCIHeadSHA               *string
 	PRNumber, PRAdditions, PRDeletions, DuplicateCount         *Number
 	PRDraft, PRMerged                                          *bool
+	PRConflict                                                 bool
 	BlockedCount                                               int64
 	WriterID, WriterState, WriterRuntime, WriterCaptainID      *string
 	WriterSessionID, WriterSessionURL, WriterProgressAt        *string
@@ -281,8 +285,8 @@ type OperatorEventCursor struct {
 // OperatorDeadlines holds the latest passed time boundaries that change
 // operator projections without a stored write.
 type OperatorDeadlines struct {
-	Retry, Ready   *int64
-	Launch, Closed *string
+	Retry, Ready             *int64
+	Launch, Closed, Building *string
 }
 
 type MusterWriter struct {
@@ -441,17 +445,25 @@ type LatestUsage struct {
 }
 
 type DispatchSettings struct {
-	Paused             bool            `json:"paused"`
-	PausedScopes       []DispatchPause `json:"paused_scopes"`
-	MaxWriters         int64           `json:"max_writers"`
-	ActiveWriters      int64           `json:"active_writers"`
-	MaxBuildingWriters int64           `json:"max_building_writers"`
-	BuildingWriters    int64           `json:"building_writers"`
-	DeliveringWriters  int64           `json:"delivering_writers"`
+	Paused               bool                  `json:"paused"`
+	PausedScopes         []DispatchPause       `json:"paused_scopes"`
+	MaxWriters           int64                 `json:"max_writers"`
+	ActiveWriters        int64                 `json:"active_writers"`
+	MaxBuildingWriters   int64                 `json:"max_building_writers"`
+	BuildingWriters      int64                 `json:"building_writers"`
+	DeliveringWriters    int64                 `json:"delivering_writers"`
+	BuildingReservations []BuildingReservation `json:"building_reservations"`
 	// QuotaPausePercent is the owner threshold of remaining quota at or below which a
 	// fresh observation pauses its scope; nil disables proactive quota pauses.
 	QuotaPausePercent *int64          `json:"quota_pause_percent"`
 	Quotas            []ProviderQuota `json:"quotas"`
+}
+
+type BuildingReservation struct {
+	WriterID    string `json:"writer_id"`
+	RequestedAt string `json:"requested_at"`
+	AgeSeconds  int64  `json:"age_seconds"`
+	Slots       int64  `json:"slots"`
 }
 
 // ProviderQuota is the latest quota observation a Captain reported for its runtime

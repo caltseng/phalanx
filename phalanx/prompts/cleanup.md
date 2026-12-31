@@ -162,9 +162,11 @@ delete files or impersonate the creator to clear a blocker. An unchanged blocker
 
 ### Non-blocking usage backfill
 
-Usage backfill never delays archival (including `archive-check`) or delivery and holds no
-capacity; collect it when convenient, before or after archiving. For each `usage_backfill`
-entry, verify the exact native writer and its final turn. Use `session_id`,
+On close when observed, or on each wake after dispatch, reconciliation and eligible archival,
+process `usage_backfill` for your Captain record and its ended predecessor, including archived
+writers. Backfill holds no capacity, needs no owner decision, and never delays delivery,
+archival (including `archive-check`) or shift handoff. For each entry, use its `runtime` to
+select the native source and verify the exact native writer. Use `session_id`,
 `usage_series.window_start` (or `created_at` when there is no series), and `ended_at` as the
 cutoff, not the current time. Never broaden the window or start a different series.
 
@@ -177,7 +179,11 @@ phx shift usage --captain CAPTAIN --item ITEM --execution EXECUTION --writer WRI
 
 For `copilot-app`, pass `ROW.json` from `phx shift prompt copilot-usage-query` using those
 values. For `claude-code` and `codex`, omit `ROW.json`; native Codex collection also requires
-that this is the execution's only writer. If no native source applies, use a verified `--file`
-snapshot or leave usage pending. If the query has no row, the history is inaccessible, or the
-existing series cannot be collected from this source, replace `--native [ROW.json]` with
-`--unavailable "REASON"` and the specific sanitized reason.
+that this is the execution's only writer and the collector can verify the thread's final
+turn. A bounded event or transcript read does not need access to a live child chat. If no
+native source applies, use a verified `--file` snapshot when available. If the query has no
+row, the session was reused, the history is inaccessible, or the series has an irrecoverable
+coverage gap, record the specific sanitized reason with `--unavailable "REASON"` (matching
+runtime) or an attributable `--file` unavailable snapshot preserving the existing series.
+If a native collector or the Phalanx API fails to respond, leave the writer pending and retry
+on the next wake rather than recording terminal unavailability.
