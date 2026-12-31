@@ -102,13 +102,8 @@ grants no capacity increase.
 
 ## Client adoption
 
-Switch the `phx` wrapper and snapshot-bound shift commands together. Hold `phx shift launch`,
-back up and replace all, then run `phx shift client-check --config <config>` to verify
-kickoffs use this client. Restore backups on failure.
-
-Use the Captain's [pickup checkpoint](../phalanx/prompts/captain.md#pickup-between-long-steps)
-before taking the launch hold and after verifying the new or restored client and releasing
-the hold. Do not launch between those points.
+Follow the [client adoption runbook](self-host.md#client-adoption) to switch the
+wrapper and supervisor and verify both kickoffs and the live reconciler.
 
 ## Local self-host (unsupported for production)
 
