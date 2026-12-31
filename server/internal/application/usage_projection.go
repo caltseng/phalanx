@@ -3,6 +3,8 @@ package application
 import (
 	"encoding/json"
 	"errors"
+	"math/big"
+	"strings"
 	"time"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
@@ -23,6 +25,7 @@ type usageSession struct {
 	Snapshot         *contract.UsageSnapshot `json:"snapshot"`
 	PriorCredits     *priorUsageCredits      `json:"prior_credits,omitempty"`
 	AcquisitionError *contract.UsageSnapshot `json:"acquisition_error"`
+	Final            bool                    `json:"final"`
 }
 
 func projectedUsage(row storage.UsageProjectionRow) (usageSession, error) {
@@ -48,16 +51,15 @@ func projectedUsage(row storage.UsageProjectionRow) (usageSession, error) {
 	} else if failure != nil {
 		result.Reason = failure.Reason
 	}
-	if snapshot != nil && result.Status == "observed" {
-		pending := !present(row.EndedAt)
-		if !pending {
+	if snapshot != nil {
+		if present(row.EndedAt) {
 			ended, err := time.Parse(time.RFC3339Nano, *row.EndedAt)
 			if err != nil {
 				return result, err
 			}
-			pending = snapshot.Cutoff.Before(ended)
+			result.Final = failure == nil && snapshot.Status != "pending_final" && !snapshot.Cutoff.Before(ended)
 		}
-		if pending {
+		if result.Status == "observed" && !result.Final && failure == nil {
 			result.Status = "pending_final"
 			result.Reason += "; final ownership boundary not observed"
 		}
@@ -74,6 +76,12 @@ func projectedUsage(row storage.UsageProjectionRow) (usageSession, error) {
 func usageSubtotal(sessions []usageSession) (map[string]any, error) {
 	fields, covered, statuses := map[string][]json.Number{}, map[string]int{}, map[string]bool{}
 	included := 0
+	final := true
+	creditCount := 0
+	var credit *contract.Quantity
+	var provider string
+	var creditTotal big.Rat
+	compatibleCredits := true
 	for _, row := range sessions {
 		statuses[row.Status] = true
 		if !row.Included {
@@ -83,6 +91,28 @@ func usageSubtotal(sessions []usageSession) (map[string]any, error) {
 			return nil, errors.New("Included usage snapshot is not an object")
 		}
 		included++
+		final = final && row.Final
+		if quantity := row.Snapshot.Credits; quantity != nil {
+			amount, ok := new(big.Rat).SetString(quantity.Amount)
+			if !ok {
+				return nil, errors.New("Stored usage quantity amount is not decimal")
+			}
+			if credit == nil {
+				copy := *quantity
+				credit, provider = &copy, row.Snapshot.Provider
+			} else if provider != row.Snapshot.Provider || credit.Unit != quantity.Unit {
+				compatibleCredits = false
+			} else {
+				if quantity.Basis == "estimated" {
+					credit.Basis = "estimated"
+				}
+				if credit.Source != quantity.Source {
+					credit.Source = "Multiple provider observations"
+				}
+			}
+			creditCount++
+			creditTotal.Add(&creditTotal, amount)
+		}
 		for name, value := range row.Snapshot.Tokens.Fields() {
 			if value != nil {
 				fields[name] = append(fields[name], *value)
@@ -107,8 +137,15 @@ func usageSubtotal(sessions []usageSession) (map[string]any, error) {
 	}
 	result := map[string]any{"tokens": tokens, "field_sessions": covered, "covered_sessions": included,
 		"bound_sessions": len(sessions), "status": status}
-	if status == "observed" && len(sessions) == 1 && sessions[0].Snapshot.Credits != nil {
-		result["credits"] = sessions[0].Snapshot.Credits
+	if credit != nil && compatibleCredits && creditCount == included {
+		if creditCount > 1 {
+			credit.Amount = strings.TrimRight(strings.TrimRight(creditTotal.FloatString(9), "0"), ".")
+		}
+		result["credits"] = credit
+		result["credits_status"] = "provisional"
+		if final {
+			result["credits_status"] = "final"
+		}
 	}
 	return result, nil
 }

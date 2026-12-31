@@ -1,11 +1,18 @@
 # Observed writer usage
 
-Scribe shows token counts by writer session, execution and item. Available credits appear on
-the session and on completed single-session subtotals. Missing values stay unavailable.
+Scribe shows a compact execution subtotal, a distinct item subtotal when other executions
+contribute sessions, and expandable per-session details. Observed duration measures the
+collection window, not active model time; subtotals add the included session windows.
+Credits appear on a subtotal when every included session reports credits in the same
+provider and unit. Estimates are labelled as such, and totals are provisional until the
+included snapshots reach the ownership boundary without a later acquisition failure.
+Credits are never derived from tokens. Scribe only shows a total token count when supplied
+by the source for every included session; it never adds cache or reasoning counters to
+input/output, which may already include them. Missing values are shown as not reported.
 Writer self-review is included. Captain and shared reviewer time is unallocated.
 [Provider quota monitoring](work-items.md#provider-quota-monitoring) is separate.
 
-## Completed work with one writer
+## Closed executions
 
 Confirm the registered session was created exclusively for this execution and finished its
 last turn. Collect before or after archiving. Use the native provider account and a live Captain
@@ -34,8 +41,11 @@ Keep the query's UTC cutoff unchanged when saving or retrying a row. Phalanx use
 not the submission machine's clock, as the observation time, retaining any later timestamp
 already accepted for the same series. The API accepts observations up to 60 seconds ahead of its
 clock, so hosts whose clocks run a few seconds fast still submit; later observations get HTTP 422.
-Writers' snapshots are provisional. When convenient, the Captain
-uses `phx shift prompt cleanup` to query through `ended_at` and submit the final snapshot.
+Writers' snapshots are provisional. At close or on the next wake, the Captain runs the
+native App query through `ended_at` following `phx shift prompt cleanup` and submits the
+final snapshot without an owner action.
+When dispatch has no capacity to fill, the wake command attempts one eligible native Codex
+or Claude Code collection before returning; the Captain processes remaining entries afterward.
 Captain wake and status surface up to 100 outstanding `usage_backfill` entries per Captain,
 including already archived writers. Use the returned `ended_at` and original `usage_series`
 attribution (especially `window_start`), or the writer's `created_at` when there is no series.

@@ -212,9 +212,11 @@ Retired: skip. Cleanup-only: follow *Retirement sweep* (`phx shift prompt cleanu
    only for IDs its runtime session lookup resolves to it.
 7. **Maintenance.** After reconciliation on scheduled wakes, follow `phx shift prompt hygiene`
    when `wake.maintenance.due` is true. Continue normal work if blocked or not due.
-
-Wakes may also run `phx shift quota`. Process `usage_backfill` on your or an ended predecessor's
-Captain record, including archived writers, under *Non-blocking usage backfill* in `phx shift prompt cleanup`.
+8. **Finalize usage.** On every wake, after dispatch and reconciliation, process `usage_backfill`
+   on your and your ended predecessor's Captain records, including archived writers. Follow
+   *Non-blocking usage backfill* in `phx shift prompt cleanup`. This is automatic wake work, not
+   an owner decision or a prerequisite for delivery, archive or shift handoff. Wakes may also run
+   `phx shift quota`.
 
 ## Creator-owned cleanup
 

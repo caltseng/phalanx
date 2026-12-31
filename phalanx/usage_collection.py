@@ -8,7 +8,7 @@ from functools import partial
 import json
 from pathlib import Path
 
-from .api_client import quote_segment
+from .api_client import APIError, quote_segment
 from .codex_rpc import codex_read
 from .quota import CODEX_PROVIDER, COPILOT_PROVIDER, _count
 
@@ -211,6 +211,8 @@ def _window_snapshot(binding, previous, *, read, config, native_file, unavailabl
     if unavailable is not None:
         tokens, credits, version, reason, cutoff = {}, None, series.get("source_version", "unavailable"), unavailable, ended
         observed_at = datetime.now(UTC).isoformat()
+        if previous is not None and _timestamp(previous["observed_at"]) > _timestamp(observed_at):
+            observed_at = previous["observed_at"]
     else:
         native_series = (series["provider"], series["origin"], series["source"], series["epoch"], series["scope"])
         if (native_series != (source.provider, source.origin, source.name, "session-created", "item_exclusive")
@@ -222,8 +224,11 @@ def _window_snapshot(binding, previous, *, read, config, native_file, unavailabl
         # Older clients may have recorded an observation later than the query cutoff.
         if previous is not None and _timestamp(previous["observed_at"]) > _timestamp(cutoff):
             observed_at = previous["observed_at"]
-    return _snapshot(binding, runtime, tokens, credits, version, reason, cutoff, account=account,
-                     observed_at=observed_at, series=series, pending=not ended)
+    snapshot = _snapshot(binding, runtime, tokens, credits, version, reason, cutoff, account=account,
+                         observed_at=observed_at, series=series, pending=not ended)
+    if unavailable is not None:
+        snapshot.update({key: series[key] for key in ("provider", "source", "origin")})
+    return snapshot
 
 
 def _codex_snapshot(binding, previous, *, config, native_file, unavailable):
@@ -291,9 +296,10 @@ def finished_snapshot(api, *, item, execution, writer, config, native_file=None,
     summary = detail["item"]
     sessions = [row for row in detail["usage"]["sessions"] if row["execution_id"] == execution]
     binding = next((row for row in sessions if row["writer_id"] == writer), None)
-    if (summary["item_id"] != item or summary["status"] != "completed" or binding is None
+    if (summary["item_id"] != item or summary["status"] not in ("completed", "failed", "cancelled") or binding is None
             or (source.lifetime_totals and len(sessions) != 1 and unavailable is None)):
-        raise ValueError("Native usage collection needs one writer on the specified completed execution")
+        raise ValueError("Native usage collection needs a matching writer on the specified closed execution "
+                         "(only one writer for lifetime totals)")
     if binding["runtime"] != runtime:
         raise ValueError(f"Writer runtime {binding['runtime']!r} does not match the Captain's runtime {runtime!r}")
     if (not binding.get("session_id") or not binding.get("ended_at")
@@ -301,3 +307,33 @@ def finished_snapshot(api, *, item, execution, writer, config, native_file=None,
         raise ValueError(f"Native usage collection needs a unique session bound to this Captain's runtime {runtime!r}")
     previous = binding.get("acquisition_error") or binding.get("snapshot")
     return _collect(source, binding, previous, config=config, native_file=native_file, unavailable=unavailable)
+
+
+def submit_finished(api, captain, item, execution, writer, snapshot):
+    route = (f"/v1/items/{quote_segment(item)}/executions/{quote_segment(execution)}"
+             f"/writers/{quote_segment(writer)}/usage")
+    return api(route, body={"captain_id": captain, "snapshot": snapshot})
+
+
+def backfill_on_wake(api, captain, config):
+    source = SOURCES.get(config.get("runtime"))
+    if source is None or source.requires_file:
+        return None
+    # Bound wake latency; the runtime handles remaining entries after core wake work.
+    row = next((row for row in captain.get("usage_backfill", []) if row.get("runtime") == config["runtime"]), None)
+    if row is None:
+        return None
+    item, execution, writer = (row[key] for key in ("item_id", "execution_id", "writer_id"))
+    try:
+        snapshot = finished_snapshot(api, item=item, execution=execution, writer=writer, config=config)
+        if snapshot is None:
+            return {"writer_id": writer, "status": "already_final"}
+        result = submit_finished(api, captain["id"], item, execution, writer, snapshot)
+        return {"writer_id": writer, **result}
+    except APIError as exc:
+        return {"writer_id": writer, "status": "retry", "reason": f"Usage API request failed (HTTP {exc.status})"
+                if exc.status else "Usage API was unreachable"}
+    except (ValueError, OSError):
+        return {"writer_id": writer, "status": "needs_runtime_observation",
+                "reason": "Automatic native collection could not verify the closed writer's usage; "
+                          "follow the runtime backfill instructions"}

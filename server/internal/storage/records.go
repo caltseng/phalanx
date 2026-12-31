@@ -24,13 +24,14 @@ type ArchiveWriter struct {
 
 type UsageBackfillRow struct {
 	WriterID, ItemID, ExecutionID, SessionID, CreatedAt, EndedAt string
+	Runtime                                                      string
 	Observation, ArchiveOutcome                                  *string
 }
 
 type UsageBackfillFilter struct {
-	Runtimes                 []string
-	EndReason, PendingStatus string
-	Limit                    int
+	Runtimes      []string
+	PendingStatus string
+	Limit         int
 }
 
 type Captain struct {

@@ -54,47 +54,85 @@
     return h("div", { class: "block" }, h("h4", { text: "Stage path" + (returns ? " · " + returns + " returns" : "") }), rail);
   }
 
-  function observedUsage(usage, executionId) {
-    const box = h("div", { class: "block" }, h("h4", { text: "Observed usage" }));
-    if (!usage) {
-      box.append(h("p", { text: "Writer usage unavailable; native observation not supplied. Credits and money unavailable." }));
+  function observedUsage(usage, executionId, now) {
+    const box = h("div", { class: "block observed-usage" }, h("h4", { text: "Observed usage" }));
+    const sessions = usage?.sessions.filter(session => session.session_id) ?? [];
+    if (!sessions.length) {
+      box.append(h("p", { text: "No writer usage yet" }));
       return box;
     }
-    const tokens = value => Object.entries(value.tokens).map(([name, count]) =>
-      name.replaceAll("_", " ") + " tokens: " + (count == null ? "unavailable" : String(count)) +
-      " (" + value.field_sessions[name] + "/" + value.bound_sessions + " sessions)").join("; ");
-    const quantity = value => value.amount + " " + value.unit + " (" + value.basis + "; " + value.source + ")";
-    for (const [title, value] of [["Current execution writer subtotal", usage.execution],
-      ["All executions item writer subtotal", usage.item]]) {
-      box.append(h("p", { text: title + " · " + label(value.status) + " · " +
-        value.covered_sessions + "/" + value.bound_sessions + " bound sessions covered. " + tokens(value) +
-        " · Credits: " + (value.credits ? quantity(value.credits) : "unavailable") }));
+    const current = sessions.filter(session => session.execution_id === executionId);
+    const formatCount = value => value == null ? "Not reported" :
+      BigInt(value).toLocaleString();
+    const quantity = value => value.amount + " " + value.unit;
+    const quantityDetails = value => value ? h("span", { text: quantity(value) + (value.basis === "estimated" ? " (estimated)" : ""),
+      title: label(value.basis) + " · " + value.source }) : "Not reported";
+    const tokenFacts = (tokens, subtotal) => [
+      ["input", "Input tokens"], ["output", "Output tokens"], ["cache_read", "Cache read tokens"],
+      ["cache_write", "Cache write tokens"], ["reasoning", "Reasoning tokens"], ["total", "Total tokens"]
+    ].map(([key, title]) => {
+      const count = tokens[key];
+      const partial = subtotal && subtotal.field_sessions[key] < subtotal.covered_sessions;
+      return [title, count == null || key === "total" && partial ? "Not reported" :
+        formatCount(count) + (partial ? " (partial)" : "")];
+    });
+    const elapsed = snapshot => {
+      const start = epoch(snapshot.window_start);
+      const end = epoch(snapshot.cutoff);
+      return start == null || end == null || end < start ? null : end - start;
+    };
+    const usageTime = (value, context) => {
+      const time = epoch(value);
+      if (time == null) return null;
+      const exact = new Date(time).toISOString().slice(0, 19) + (value.match(/\.\d+/)?.[0] ?? "") + "Z";
+      return ago(value, now, { "aria-label": context, title: stamp(value).split(" · ")[0] + " · " + exact });
+    };
+    for (const [title, subtotal, rows] of [
+      ["Execution subtotal", usage.execution, current],
+      ...(current.length === sessions.length ? [] : [["Item subtotal", usage.item, sessions]])
+    ]) {
+      const included = rows.filter(session => session.included);
+      const models = [...new Set(included.map(session => session.snapshot.model).filter(Boolean))];
+      const windows = included.map(session => elapsed(session.snapshot));
+      box.append(h("h5", { text: title }), facts([
+        ["Status", label(subtotal.status) + ` · ${subtotal.covered_sessions}/${rows.length} sessions covered`],
+        ["Credits", subtotal.credits ? h("span", {}, quantityDetails(subtotal.credits),
+          " · " + label(subtotal.credits_status || (subtotal.status === "observed" ? "final" : "provisional"))) : "Not reported"],
+        ...tokenFacts(subtotal.tokens, subtotal),
+        ["Model", models.join(", ") || "Not reported"],
+        ["Observed duration", windows.length && windows.every(value => value != null) ?
+          duration(windows.reduce((sum, value) => sum + value, 0)) : "Not reported"]
+      ]));
     }
-    box.append(h("p", { text: "Credits and money are unavailable unless explicitly reported below; never token-derived. " + usage.overhead }));
-    for (const session of usage.sessions) {
+    for (const session of sessions) {
       const snapshot = session.snapshot || session.acquisition_error;
-      const text = [
+      const heading = [
         session.execution_id === executionId ? "Current execution" : "Other execution " + short(session.execution_id),
-        session.runtime, session.session_id || "native session unconfirmed",
-        label(session.status), session.reason,
-        session.ended_at && "Ownership ended " + session.ended_at,
-        snapshot && (snapshot.provider + " · model " + (snapshot.model || "unavailable") +
-          " · " + snapshot.source + " " + snapshot.source_version + " · " + snapshot.origin),
-        snapshot && ("Window " + snapshot.window_start + " to " + snapshot.cutoff +
-          "; observed " + snapshot.observed_at + "; " + snapshot.scope.replaceAll("_", " ")),
-        snapshot && Object.entries(snapshot.tokens).map(([name, count]) =>
-          name.replaceAll("_", " ") + " tokens: " + (count == null ? "unavailable" : String(count))).join("; "),
-        ...["credits", "money"].map(name => {
-          const value = snapshot?.[name];
-          return name + ": " + (value ? quantity(value) : "unavailable");
-        }),
-        session.acquisition_error && ("Latest acquisition unavailable at " +
-          session.acquisition_error.observed_at + ": " + session.acquisition_error.reason)
-      ].filter(Boolean).join(" · ");
-      box.append(h("p", { class: "pre", text }));
+        session.runtime, short(session.session_id), label(session.status)
+      ].join(" · ");
+      const observed = snapshot && elapsed(snapshot);
+      box.append(h("details", { class: "work-brief" }, h("summary", { text: heading }),
+        h("p", { class: "pre", text: session.reason }),
+        facts([
+          ["Session", session.session_id],
+          ["Model", snapshot?.model || "Not reported"],
+          ["Source", snapshot && [snapshot.provider, snapshot.source, snapshot.source_version, snapshot.origin].join(" · ")],
+          ["Scope", snapshot && label(snapshot.scope)],
+          ["Window start", usageTime(snapshot?.window_start, "Window start")],
+          ["Cutoff", usageTime(snapshot?.cutoff, "Cutoff")],
+          ["Observed", usageTime(snapshot?.observed_at, "Observed")],
+          ["Ownership ended", usageTime(session.ended_at, "Ownership ended")],
+          ["Observed duration", observed == null ? null : duration(observed)],
+          ...tokenFacts(snapshot?.tokens ?? {}),
+          ["Credits", quantityDetails(snapshot?.credits)],
+          ["Earlier credits", session.prior_credits && h("span", {}, quantityDetails(session.prior_credits.quantity),
+            " · through ", usageTime(session.prior_credits.through, "Earlier credit cutoff"))],
+          ["Money", quantityDetails(snapshot?.money)],
+          ["Latest acquisition unavailable", usageTime(session.acquisition_error?.observed_at, "Latest acquisition unavailable")]
+        ]),
+        usage.capabilities[session.runtime] && h("p", { class: "faint", text: usage.capabilities[session.runtime] })));
     }
-    box.append(h("p", { class: "faint", text: Object.entries(usage.capabilities)
-      .map(([runtime, reason]) => runtime + ": " + reason).join(" · ") }));
+    box.append(h("p", { class: "faint", text: usage.overhead }));
     return box;
   }
 
@@ -141,7 +179,7 @@
         ? h("details", { class: "block work-brief" }, h("summary", { text: heading + " (" + entries.length + ")" }), content)
         : h("div", { class: "block work-brief" }, h("h4", { text: heading }), content));
     }
-    box.append(observedUsage(data.usage, item.id));
+    box.append(observedUsage(data.usage, item.id, now));
     box.append(facts([
       ["Status", item.outcome ? label(outcomeKey(item)) : label(item.status)],
       ["Cancellation reason", cancellation?.reason && h("span", { class: "pre", text: cancellation.reason })],
