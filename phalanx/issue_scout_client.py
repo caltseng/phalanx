@@ -21,29 +21,26 @@ def read_scout_status(api, *, recovering=False):
     else:
         if not recovering:
             return current
-    return {**current, "observation_error": "api",
-            "resume_trigger": "Next Captain wake reconciles the durable claim/cursor; do not replace the Captain"}
+    resume_trigger = ("Next Captain wake reconciles the durable claim/cursor" if recovering
+                      else "Retry the Scout status read when the API is available")
+    return {**current, "observation_error": "api", "resume_trigger": f"{resume_trigger}; do not replace the Captain"}
 
 
 def scout(api, captain_id):
     """Return the scout view after advancing a bounded batch of pages."""
-    try:
-        return _scout(api, captain_id)
-    except APIError:
-        return read_scout_status(api, recovering=True)
-
-
-def _scout(api, captain_id):
     deadline = monotonic() + SCOUT_WAKE_BUDGET_SECONDS
-    current = api("/v1/issue-scout")
-    if not current["settings"]["enabled"]:
+    current = read_scout_status(api)
+    if "observation_error" in current or not current["settings"]["enabled"]:
         return current
     while True:
-        result = api("/v1/issue-scout/claim", body={"captain_id": captain_id})
-        claim = result["claim"]
-        if claim is None:
-            return result
-        result = _scout_page(api, claim, result["settings"])
+        try:
+            result = api("/v1/issue-scout/claim", body={"captain_id": captain_id})
+            claim = result["claim"]
+            if claim is None:
+                return result
+            result = _scout_page(api, claim, result["settings"])
+        except APIError:
+            return read_scout_status(api, recovering=True)
         if result["state"] != "running" or monotonic() >= deadline:
             return result
 
