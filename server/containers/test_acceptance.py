@@ -183,12 +183,30 @@ class ContainerAcceptance(unittest.TestCase):
         self.unblock()
         self.replace()
         self.verify_idle(fixture)
+        self.assertEqual(h.request("/internal/maintenance", {}, token=False)[0], 404)
 
         fixture = self.seed_pending("forced")
         self.stop("KILL")
         self.unblock()
-        self.replace()
-        self.verify_idle(fixture)
+        with self.assertRaisesRegex(RuntimeError, "The maintenance receiver requires all of"):
+            h.call("run", "-T", "--rm", "--no-deps", "-e", "PHALANX_MAINTENANCE_RECEIVER=1",
+                   "-e", "PHALANX_MAINTENANCE_MODE=external", "-e", "PHALANX_MAINTENANCE_AUDIT_EPOCH=1",
+                   "api", timeout=30)
+        self.assertEqual(h.sql("SELECT count(*) FROM phalanx.report_finalizations"), "1")
+
+        receiver = h.call(
+            "run", "-d", "--rm", "--no-deps", "-e", "PHALANX_MAINTENANCE_RECEIVER=1",
+            "-e", "PHALANX_MAINTENANCE_MODE=receiver-only",
+            "-e", "PHALANX_MAINTENANCE_AUDIENCE=https://phalanx-fixture-uc.a.run.app",
+            "-e", "PHALANX_MAINTENANCE_QUEUE=projects/phalanx-fixture/locations/us-central1/queues/maintenance",
+            "-e", "PHALANX_MAINTENANCE_TASK_IDENTITY=fixture-wake@phalanx-fixture.iam.gserviceaccount.com=111",
+            "-e", "PHALANX_MAINTENANCE_SCHEDULER_IDENTITY=fixture-sweep@phalanx-fixture.iam.gserviceaccount.com=222",
+            "api", timeout=30)
+        try:
+            self.verify_idle(fixture)
+            self.assertEqual(h.request("/internal/maintenance", {}, token=False)[0], 401)
+        finally:
+            h.run(h.docker + ["stop", receiver], timeout=15)
 
         tables = ("reports", "request_receipts", "transition_history", "executions")
         def snapshot():
