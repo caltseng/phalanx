@@ -102,15 +102,22 @@ branch or the primary PR branch, or trigger release or deployment workflows.
 
 Replace `DIAGNOSTIC_SHA` with the full commit SHA and `DIAGNOSTIC_BRANCH` with the chosen branch.
 The empty lease requires the destination ref to be absent; never weaken it to overwrite a ref.
+Suppress implicit tag and submodule pushes so only the diagnostic branch is published.
 
 ```text
-git push --force-with-lease=refs/heads/DIAGNOSTIC_BRANCH: origin DIAGNOSTIC_SHA:refs/heads/DIAGNOSTIC_BRANCH
+git push --no-follow-tags --recurse-submodules=no --force-with-lease=refs/heads/DIAGNOSTIC_BRANCH: origin DIAGNOSTIC_SHA:refs/heads/DIAGNOSTIC_BRANCH
+```
+
+If pushes to the diagnostic branch do not trigger the chosen workflow and it supports
+`workflow_dispatch`, run `gh workflow run CI_WORKFLOW --ref DIAGNOSTIC_BRANCH` when permitted.
+Find and watch the exact run:
+
+```text
 gh run list --workflow CI_WORKFLOW --branch DIAGNOSTIC_BRANCH --commit DIAGNOSTIC_SHA
 gh run watch RUN_ID --exit-status
 ```
 
-If the workflow is manual-only, dispatch it on that branch only when permitted. Verify the run's
-workflow, branch and full head SHA before using its logs. If no permitted workflow runs there,
+Verify the run's workflow, branch and full head SHA before using its logs. If no permitted workflow runs there,
 report that limitation rather than opening a diagnostic PR. Reconcile uncertain pushes or
 dispatches before retrying. Record the SHA, branch, run URL and result via `$work progress`.
 Do not register the branch or count its checks as delivery evidence. Continue the same development

@@ -189,6 +189,11 @@ class ShiftPromptTest(unittest.TestCase):
         self.assertIn("the prepared branch or the primary PR branch", diagnostic)
         self.assertIn("`writer.building=true`", diagnostic)
         self.assertIn("Do not call `phx work capacity delivering` or submit a stage result", diagnostic)
+        self.assertIn("git push --no-follow-tags --recurse-submodules=no "
+                      "--force-with-lease=refs/heads/DIAGNOSTIC_BRANCH:", diagnostic)
+        self.assertIn("If pushes to the diagnostic branch do not trigger the chosen workflow and it supports "
+                      "`workflow_dispatch`, run `gh workflow run CI_WORKFLOW --ref DIAGNOSTIC_BRANCH`",
+                      diagnostic)
         self.assertIn("gh run list --workflow CI_WORKFLOW --branch DIAGNOSTIC_BRANCH --commit DIAGNOSTIC_SHA",
                       diagnostic)
         self.assertIn("Do not register the branch or count its checks as delivery evidence", diagnostic)
