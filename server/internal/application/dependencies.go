@@ -20,6 +20,50 @@ type unmet struct {
 	Reason      string  `json:"reason"`
 }
 
+type checkInReceipt struct {
+	UpstreamID        string                 `json:"upstream_id"`
+	PRURL             *string                `json:"pr_url"`
+	MergedHead        *string                `json:"merged_head"`
+	MergeCommit       *string                `json:"merge_commit"`
+	IndependentReview *storage.ReviewVerdict `json:"independent_review"`
+	Verified          bool                   `json:"verified"`
+}
+
+func checkInReceipts(tx storage.Tx, itemID string) ([]checkInReceipt, error) {
+	links, err := tx.Dependencies(itemID)
+	if err != nil {
+		return nil, err
+	}
+	receipts := []checkInReceipt{}
+	for _, link := range links {
+		if link.Milestone != string(MergedTarget) {
+			continue
+		}
+		receipt := checkInReceipt{UpstreamID: link.UpstreamID}
+		if link.ExecutionID != nil {
+			state, err := readState([]byte(*link.State))
+			if err != nil {
+				return nil, err
+			}
+			receipt.PRURL = state.PrimaryPR
+			if state.Status == Completed && state.FinalOutput != nil && state.FinalOutput.PR != nil {
+				pr := state.FinalOutput.PR
+				receipt.PRURL = &pr.URL
+				if present(pr.MergeCommit) && pr.Revision.Head != "" {
+					receipt.MergedHead, receipt.MergeCommit = &pr.Revision.Head, pr.MergeCommit
+					receipt.IndependentReview, err = tx.LatestIndependentReview(*link.ExecutionID, pr.URL, pr.Revision.Head)
+					if err != nil {
+						return nil, err
+					}
+					receipt.Verified = receipt.IndependentReview != nil && receipt.IndependentReview.Verdict == "APPROVE"
+				}
+			}
+		}
+		receipts = append(receipts, receipt)
+	}
+	return receipts, nil
+}
+
 func unmetDependencies(tx storage.Tx, itemID string) ([]unmet, error) {
 	_, unmet, err := resolveDependencies(tx, itemID)
 	return unmet, err

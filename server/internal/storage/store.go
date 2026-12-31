@@ -82,6 +82,7 @@ type Tx interface {
 	AppendAuditEvent(row Execution, event, details, now string) error
 	IndependentReviewRequired(executionID string) (bool, error)
 	IndependentReviewApproved(executionID, prURL, head string, before *string) (bool, error)
+	LatestIndependentReview(executionID, prURL, head string) (*ReviewVerdict, error)
 	IndependentReviewReceipt(executionID, prURL, head, reviewerType, reviewerID, source string) (*ReviewReceipt, error)
 	IndependentReviewChanged(executionID, prURL, head, start, end string, approved bool) (bool, error)
 	HistoryDetails(id string, version int64) (string, error)
