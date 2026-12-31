@@ -89,10 +89,20 @@ func (a *App) RunMaintenancePass(ctx context.Context, reserve, unitTimeout time.
 	if err != nil {
 		return nil, err
 	}
+	type uncertainReport struct {
+		id  string
+		err error
+	}
+	var uncertain []uncertainReport
 	failures := a.runMaintenanceUnits(ctx, scanDeadline, budget, maintenanceUnits{
 		dependencyJobs: a.dependencyJobs, upstream: a.processUpstreamPage, audit: a.processAuditPage,
 		finalize: func(unit context.Context, id string) error {
 			_, err := a.FinalizeAttempt(unit, id)
+			var unknown *storage.UnknownCommit
+			if errors.Is(err, context.DeadlineExceeded) && errors.As(err, &unknown) {
+				uncertain = append(uncertain, uncertainReport{id, fmt.Errorf("finalize report %s: %w", id, err)})
+				return nil
+			}
 			return err
 		},
 	})
@@ -101,14 +111,26 @@ func (a *App) RunMaintenancePass(ctx context.Context, reserve, unitTimeout time.
 	scan, cancel := context.WithDeadline(ctx, scanDeadline)
 	defer cancel()
 	var next *time.Time
+	var stillDue []error
 	err = a.Store.Read(scan, func(tx storage.Tx) error {
+		now := a.Clock()
+		// An expired COMMIT acknowledgement is not proof of rollback. Check
+		// committed work in the existing scan window, without replaying it.
+		for _, report := range uncertain {
+			_, err := tx.DueFinalization(report.id, now.Unix())
+			switch {
+			case err == nil:
+				stillDue = append(stillDue, report.err)
+			case err != storage.ErrNotFound:
+				return fmt.Errorf("reconcile report %s: %w", report.id, err)
+			}
+		}
 		dueAt, err := tx.NextMaintenanceDue()
 		if err != nil {
 			return err
 		}
 		if dueAt != nil {
 			wake := time.Unix(*dueAt, 0)
-			now := a.Clock()
 			if wake.Before(now) {
 				wake = now
 			}
@@ -124,7 +146,12 @@ func (a *App) RunMaintenancePass(ctx context.Context, reserve, unitTimeout time.
 		}
 	}
 	if err != nil {
+		for _, report := range uncertain {
+			failures = append(failures, report.err)
+		}
 		failures = append(failures, fmt.Errorf("scan remaining maintenance work: %w", err))
+	} else {
+		failures = append(failures, stillDue...)
 	}
 	if len(failures) != 0 {
 		return nil, errors.Join(failures...)

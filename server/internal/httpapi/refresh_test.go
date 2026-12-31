@@ -153,6 +153,53 @@ func TestMaintenancePassDrainsPagesUnderReportLoad(t *testing.T) {
 	count("SELECT count(*) FROM transition_history WHERE version=3", 67)
 }
 
+type uncertainMaintenanceWrite struct {
+	storage.Store
+	commit bool
+	writes int
+}
+
+func (s *uncertainMaintenanceWrite) Write(ctx context.Context, fn func(storage.Tx) error) error {
+	s.writes++
+	if s.commit {
+		if err := s.Store.Write(ctx, fn); err != nil {
+			return err
+		}
+	}
+	return &storage.UnknownCommit{Cause: context.DeadlineExceeded, Backend: "SQLite"}
+}
+
+func TestMaintenancePassReconcilesUnknownReportCommit(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		commit bool
+	}{
+		{"committed", true},
+		{"still due", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, path := fixtureAppDatabase(t)
+			_, id := pendingReport(t, app, path, application.ReportStorage, "# Pending")
+			store := &uncertainMaintenanceWrite{Store: app.Store, commit: tc.commit}
+			app.Store = store
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			next, err := app.RunMaintenancePass(ctx, time.Second, time.Second)
+			var unknown *storage.UnknownCommit
+			if next != nil || (tc.commit && err != nil) || (!tc.commit && !errors.As(err, &unknown)) {
+				t.Fatalf("commit=%t: next wake %v, error %v", tc.commit, next, err)
+			}
+			if store.writes != 1 {
+				t.Fatalf("attempted %d writes, want 1", store.writes)
+			}
+			var reports int
+			if err := testdb.Open(t, path).QueryRow("SELECT count(*) FROM reports WHERE execution_id=?", id).Scan(&reports); err != nil || (reports == 1) != tc.commit {
+				t.Fatalf("commit=%t: stored %d reports: %v", tc.commit, reports, err)
+			}
+		})
+	}
+}
+
 type slowFirstMaintenanceWrite struct {
 	storage.Store
 	waited bool
