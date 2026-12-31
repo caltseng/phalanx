@@ -140,5 +140,6 @@ type operatorWriter struct {
 	AbandonedAt         *string     `json:"abandoned_at"`
 	Building            bool        `json:"building"`
 	BuildingRequestedAt *string     `json:"building_requested_at"`
+	BuildingBlocked     bool        `json:"building_blocked"`
 	SessionAvailability string      `json:"session_availability"`
 }

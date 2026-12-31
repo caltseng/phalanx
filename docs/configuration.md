@@ -36,6 +36,8 @@ The selected directory contains `shift.json`, `charter.toml`, `reconciler.json` 
 path to that same file also works). Other config paths, such as checkout and worktree
 mappings, should be absolute.
 
+[`writer_stall_seconds`](../SPEC.md#wake-signal-recovery)
+
 ### Private environment file
 
 `private.env` holds literal `KEY=VALUE` lines (deployment's `environment_file` may instead
