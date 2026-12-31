@@ -237,10 +237,13 @@ var serveScoutClaim = withBody(contract.ValidateScoutClaim,
 		return h.App.ClaimScout(q.ctx, request)
 	})
 
-var serveScoutPage = withBody(contract.ValidateScoutPage,
-	func(h *Handler, q *requestState, request contract.ScoutPage) (any, error) {
+func serveScoutPage(h *Handler, w http.ResponseWriter, r *http.Request, q *requestState) {
+	request, issues := contract.ValidateScoutPage(q.input, q.keys)
+	request.ClaimNext = r.URL.Query().Get("claim_next") == "true"
+	h.respondValid(w, q, issues, func() (any, error) {
 		return h.App.ScoutPage(q.ctx, q.route.passID, request)
 	})
+}
 
 var serveScoutFailure = withBody(contract.ValidateScoutFailure,
 	func(h *Handler, q *requestState, request contract.ScoutFailure) (any, error) {

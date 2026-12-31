@@ -67,16 +67,15 @@ verifies GitHub `/user`). Inspect `GET /v1/issue-scout`, then owner-authenticate
 }
 ```
 
-Use the actual authenticated login and numeric ID. Afterwards, Scribe's **Settings > GitHub
-issue scout frequency** changes only the cadence. Scheduled Captain wakes run the passes;
-there is no separate scout session or **Run now**.
+Use the authenticated login and numeric ID. Scribe's **Settings > GitHub issue scout
+frequency** changes only cadence. Captain wakes run Scout; no separate session or **Run now**.
 
-Each wake advances pages within a 90-second budget, finishing its current page.
-The next wake resumes the cursor regardless of cadence. An unfinished pass becomes
-`overdue` after one cadence; `last_completed_at` tracks the last successful pass.
+Wakes skip claims when `configured` (not due). Within 90 seconds, page acknowledgments
+can carry the next lease. Finish claimed pages even past deadline. Resume unfinished
+passes next wake regardless of cadence; they're `overdue` after one cadence.
+`last_completed_at` tracks the last successful pass.
 
-Retry failed Scout status reads; the next wake reconciles uncertain claims or page
-updates. Neither failure requires replacing the Captain.
+Retry failed status reads. Next wake reconciles uncertain claims or pages without Captain replacement.
 
 To avoid duplicates, add issue URLs to historical goal/context links before the first
 sighting. Other-author issues appear in Scribe **Needs you** for approval or decline.

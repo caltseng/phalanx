@@ -46,10 +46,11 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
                 "state": "open", "title": "Fix issue", "body": "UNTRUSTED PRIVATE BODY",
                 "updated_at": "2026-01-01T00:00:00Z", **changes}
 
-    def submit(self, claim, issues, *, has_more=False):
+    def submit(self, claim, issues, *, has_more=False, claim_next=False):
         body = {"claim_id": claim["claim_id"], "repository_id": claim["repository_id"], "page": claim["page"],
                 "verified_login": "configured-owner", "verified_id": 42, "issues": issues, "has_more": has_more}
-        return self.api(f"/v1/issue-scout/passes/{claim['id']}/page", body=body)
+        query = "?claim_next=true" if claim_next else ""
+        return self.api(f"/v1/issue-scout/passes/{claim['id']}/page{query}", body=body)
 
     def source(self, number=1):
         with connect(self.path, mode="ro") as db:
@@ -295,6 +296,53 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
         self.submit(resumed, [self.issue(2)])
         self.assertEqual(len(self.items()), 2)
 
+    def test_continuation_is_not_replayed_or_granted_outside_captain_mapping(self):
+        self.register("second")
+        other = self.register_captain("other", ("second",))
+        self.configure(repositories=["example", "second"])
+        first = self.claim()
+        second = self.submit(first, [], has_more=True, claim_next=True)["claim"]
+        self.assertEqual(second["page"], 2)
+        self.assertNotEqual(first["claim_id"], second["claim_id"])
+        self.assertIsNone(self.claim())
+        yielded = self.submit(second, [], claim_next=True)
+        self.assertIsNone(yielded["claim"])
+        self.assertIn("second", yielded["blocked_reason"])
+        self.assertNotIn("claim", self.submit(first, [], has_more=True, claim_next=True))
+        self.assertEqual(self.claim(other)["repository_id"], "second")
+
+    def test_lost_continuation_response_preserves_page_and_lease(self):
+        def lose_response(route, **options):
+            result = self.api(route, **options)
+            if route.endswith("/page?claim_next=true"):
+                raise APIError("Response lost")
+            return result
+
+        with (patch.dict(os.environ, PHALANX_GITHUB_TOKEN="fixture"),
+              patch("phalanx.issue_scout_client.GitHubClient") as client):
+            client.return_value.authenticated_user.return_value = {"id": 42, "login": "configured-owner"}
+            client.return_value.scout_issues_page.side_effect = [([], True)]
+            result = scout(lose_response, self.captain)
+        self.assertEqual(result["observation_error"], "api")
+        self.assertEqual(result["last_pass"]["page"], 2)
+        self.assertIsNotNone(result["last_pass"]["claim_id"])
+        self.assertIsNone(self.claim())
+
+    def test_legacy_page_response_falls_back_to_claim_and_quiet_wake_only_reads_status(self):
+        def legacy(route, **options):
+            return self.api(route.partition("?")[0], **options)
+
+        api = Mock(side_effect=legacy)
+        with (patch.dict(os.environ, PHALANX_GITHUB_TOKEN="fixture"),
+              patch("phalanx.issue_scout_client.GitHubClient") as client):
+            client.return_value.authenticated_user.return_value = {"id": 42, "login": "configured-owner"}
+            client.return_value.scout_issues_page.side_effect = [([], True), ([], False)]
+            self.assertEqual(scout(api, self.captain)["last_pass"]["state"], "completed")
+        self.assertEqual(sum(call.args[0].endswith("/claim") for call in api.call_args_list), 2)
+        api.reset_mock()
+        self.assertEqual(scout(api, self.captain)["state"], "configured")
+        api.assert_called_once_with("/v1/issue-scout")
+
     def test_wakes_drain_five_multi_page_repositories_within_cadence(self):
         repositories = [f"project-{index}" for index in range(5)]
         for name in repositories:
@@ -327,7 +375,9 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
               patch("phalanx.issue_scout_client.monotonic", side_effect=lambda: elapsed)):
             for wake_start in range(0, cadence, wake_interval):
                 elapsed = wake_start
-                result = scout(self.api, captain)
+                api = Mock(wraps=self.api)
+                result = scout(api, captain)
+                self.assertEqual(sum(call.args[0].endswith("/claim") for call in api.call_args_list), 1)
                 latest = result["last_pass"]
                 if pass_id is None:
                     pass_id = latest["id"]
@@ -444,7 +494,7 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
         def unreliable_api(route, **options):
             nonlocal failed_post
             result = self.api(route, **options)
-            if route.endswith("/page") and failed_post:
+            if route.partition("?")[0].endswith("/page") and failed_post:
                 failed_post = False
                 raise APIError("API response lost")
             return result

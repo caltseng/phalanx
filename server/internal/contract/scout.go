@@ -43,6 +43,8 @@ type ScoutPage struct {
 	VerifiedID    json.Number  `json:"verified_id"`
 	Issues        []ScoutIssue `json:"issues"`
 	HasMore       bool         `json:"has_more"`
+	// Transport preference, not part of the durable page receipt.
+	ClaimNext bool `json:"-"`
 }
 
 type ScoutFailure struct {
