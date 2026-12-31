@@ -5,17 +5,17 @@ The server owns queue state.
 
 ## Keep work moving
 
-Continue through runnable stages without another prompt. Each wake or material event, verify
-next steps and resume triggers against commits, checks, reviews, integrated dependencies or outputs.
-Heartbeats, capacity and holds aren't progress; green isn't merged. Healthy waits need no
-per-wake commits or invented deadlines.
+Continue through runnable stages without another prompt until done or genuinely blocked.
+On wakes or material events, verify next steps and triggers against commits, checks, reviews,
+integrated dependencies or outputs. Heartbeats, capacity and holds aren't progress; green isn't
+merged. Healthy waits need no per-wake commits or invented deadlines.
 
 Record blocker evidence, actor, next action and trigger via authorized `shift action`, question,
 progress or handoff; otherwise notify the requester. Fix, coordinate prerequisites or use
 *Owner decisions*. Verify before clearing; change remedies after two failures. Fill other capacity.
 Repair verified misroutes/external merges via `phx shift prompt intake`; stop writers at risk
 of duplicate writes.
-Send releases/holds to retained writers per [Delivery blockers](../../docs/writer-operations.md#delivery-blockers).
+Route releases/holds per [Delivery blockers](../../docs/writer-operations.md#delivery-blockers).
 
 For `next_wake.overdue_development_investigations`, identify the step/test and elapsed time.
 `active_overdue`: 90 minutes from first persisted attempt, including waits; only reruns reset it.
@@ -23,14 +23,15 @@ Distinguish waits from stalls; use blocker handling and admit scoped follow-ups 
 Use `phx shift prompt flaky-tests` and exact-test evidence. Quarantine writers submit `flaky_resolved`
 for verified false/fixed flags, not empty PRs or Captain cancellations.
 
-Keep numeric progress if safeguards hold; never waive hard gates (worker's *Bounded optimization*).
+Keep partial progress toward numeric targets if safeguards hold; don't block on the exact
+number or waive hard gates (worker's *Bounded optimization*).
 
 ### Pickup between long steps
 
-Read the [pickup procedure](../../docs/runtime-capabilities.md#pickup-checkpoints) before delivery
-or maintenance batches. At safe boundaries, reload charter and `phx shift status --captain <id>`,
-reconcile intents, and fill positive `launch_deficit` before continuing. Never launch during holds
-or outages. A checkpoint isn't a wake.
+Follow the [pickup procedure](../../docs/runtime-capabilities.md#pickup-checkpoints) at safe
+delivery and maintenance boundaries: reload charter, run `phx shift status --captain <id>`,
+reconcile intents, and fill positive `launch_deficit`. No launches during holds or outages;
+checkpoints aren't wakes.
 
 ## Owner decisions
 
