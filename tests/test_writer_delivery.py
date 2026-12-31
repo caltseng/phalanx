@@ -426,8 +426,6 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
     def test_captain_records_externally_merged_work_and_repairs_a_cancelled_execution(self):
         from phalanx.external_delivery import ExternalDeliveryError, record_external_delivery
         item_id, execution_id = self.pr_item("checked_in")
-        dependent = self.ok("/v1/items", OWNER, {"repository_id": "repo", "goal": "After it", "target": "report",
-                                                  "dependencies": [{"upstream_id": item_id, "milestone": "checked_in"}]}, 201)
         api, captain = self.external_api(), self.captain["id"]
         record = lambda pr=PR_URL, **options: record_external_delivery(
             api, item_id, pr, "Owner merged it by hand", base_branch="main", captain_id=captain,
@@ -442,6 +440,9 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
         inspected = self.version(item_id)
         self.ok(f"/v1/items/{item_id}/executions/{execution_id}/cancel", OWNER,
                 {"expected_version": inspected, "reason": "Obsolete"}, headers={"Idempotency-Key": "obsolete"})
+        dependent = self.ok("/v1/items", OWNER, {"repository_id": "repo", "goal": "After it", "target": "report",
+                                                  "dependencies": [{"upstream_id": item_id, "milestone": "checked_in"}]}, 201)
+        self.assertTrue(dependent["execution"]["unmet_dependencies"][0]["stranded"])
         with self.assertRaisesRegex(APIError, "explicit repair"):
             record()
         cancelled = self.version(item_id)
@@ -451,7 +452,9 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
         self.assertEqual(record(repair=True, execution_id=execution_id, version=cancelled), repaired)
         with self.assertRaisesRegex(APIError, "only to a cancelled execution"):
             record(repair=True)
-        self.assertEqual(self.ok(f"/v1/items/{dependent['id']}", OWNER)["execution"]["state"]["status"], "queued")
+        downstream = self.ok(f"/v1/items/{dependent['id']}", OWNER)["execution"]
+        self.assertEqual(downstream["state"]["status"], "queued")
+        self.assertEqual(downstream["unmet_dependencies"], [])
         timeline = self.ok(f"/v1/items/{item_id}/executions/{execution_id}/timeline", OWNER)
         details = next(event["details"] for event in timeline if event["event"] == "external_delivery")
         self.assertEqual((details["repair"], details["previous_status"], details["captain_id"]),

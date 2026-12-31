@@ -110,8 +110,13 @@ def build_parser():
     cancel.add_argument("item_id")
     cancel.add_argument("--reason", required=True)
     cancel.add_argument("--reason-category", help="cancellation category (validated by the server)")
-    cancel.add_argument("--superseded-by", action="append", metavar="ITEM_ID",
-                        help="replacement item ID (repeatable; defaults the category to superseded)")
+    disposition = cancel.add_mutually_exclusive_group()
+    disposition.add_argument("--superseded-by", action="append", metavar="ITEM_ID",
+                             help="retarget dependent edges to replacement items (repeatable)")
+    disposition.add_argument("--drop-dependent-edges", action="store_true",
+                             help="remove this prerequisite from open dependents")
+    disposition.add_argument("--cascade-cancel", action="store_true",
+                             help="request cancellation of all open dependents, recursively")
     cancel.add_argument("--execution", help="pin cancellation to this inspected execution ID; requires --version")
     cancel.add_argument("--version", type=int, help="pin cancellation to this inspected execution version")
     cancel.add_argument("--repair-retirement", action="store_true",
@@ -235,6 +240,10 @@ def _run_owner(args):
             body["reason_category"] = args.reason_category
         if args.superseded_by:
             body["superseded_by"] = args.superseded_by
+        if args.drop_dependent_edges:
+            body["drop_dependent_edges"] = True
+        if args.cascade_cancel:
+            body["cascade_cancel"] = True
         if args.repair_retirement:
             body["repair_retirement"] = True
         return api(f"/v1/items/{item}/executions/{quote_segment(execution_id)}/cancel",

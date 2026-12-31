@@ -181,7 +181,21 @@ A wake returns the canonical workflow when an interval is due. Acknowledgement
 (409), and late or duplicate acknowledgements cannot undo progress. Heartbeats never
 acknowledge reminders, and missed intervals coalesce on the next wake.
 
-### Removing obsolete Captain registrations
+### Cancelling prerequisites
+
+`POST /v1/items/{item_id}/executions/{execution_id}/cancel` rejects a cancellation
+with `409` and the affected open dependent IDs unless it names one disposition:
+`drop_dependent_edges: true`, `superseded_by: ["replacement-id"]`, or
+`cascade_cancel: true`. Supersession keeps each removed edge's milestone and
+requires all named replacements. Cascade requests normal cancellation recursively;
+writer stop confirmation and disposition report finalization still apply. The
+disposition and cancellation intent commit together.
+
+The open operator execution list exposes `stranded_dependencies` when a prerequisite
+can no longer reach the requested milestone. Captain status and wake output expose
+these as `required_dependency_actions`, which clear when the live edge is repaired.
+
+## Removing obsolete Captain registrations
 
 Removal hides an ended registration from lists, routing and Scribe, retaining its row,
 history, successors and archive-safety evidence. The owner attests that an exact-identity

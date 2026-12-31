@@ -155,6 +155,7 @@ type Tx interface {
 	InsertExecution(id, itemID, state, details, now, repository string, priority int, readySince int64, previousID *string) error
 	Links(itemID string) ([]Link, error)
 	InsertLink(itemID string, link Link) error
+	DependenciesByItem(itemIDs []string) (map[string][]Dependency, error)
 	Cycle(upstream, itemID string) (bool, error)
 	LatestReply(executionID string) (*Reply, error)
 	Writer(tokenDigest string) (Writer, error)

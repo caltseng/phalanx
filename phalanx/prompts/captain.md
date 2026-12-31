@@ -138,6 +138,13 @@ Retired: skip. Cleanup-only: follow *Retirement sweep* (`phx shift prompt cleanu
 4. **Act.** Work oldest first within each priority, with waiting PR fixes ahead of new builds.
    Resolve each `required_flag_actions` entry this wake: fix it, link an open remedy item
    (goal names `remedy_reference`), or clear it with evidence.
+   Act on `required_dependency_actions` rather than treating a stranded prerequisite as a
+   normal wait: rerun it for the required milestone, remove or replace the edge, or cancel
+   the dependent with a disposition for any work behind it. Verify the action clears.
+   When cancelling a prerequisite, choose `phx cancel --drop-dependent-edges` only if its
+   open dependents no longer need it, `--superseded-by <item>` if they need replacement work,
+   or `--cascade-cancel` if the dependent work should also stop. Name that disposition in
+   the cancellation request itself; a plain cancellation names the dependents and rejects.
    Re-read capacity after handoffs; server admission is authoritative. Relay changed
    worker-policy sections verbatim to retained writers.
 
