@@ -1,6 +1,8 @@
 from argparse import Namespace
 from datetime import UTC, datetime, timedelta
 from concurrent.futures import ThreadPoolExecutor
+from email.message import Message
+from io import BytesIO
 import json
 from secrets import token_urlsafe
 import subprocess
@@ -12,13 +14,36 @@ from phalanx import shift, work_cli
 from phalanx.api_client import APIClient, APIError
 
 from fixtures import (
-    OWNER, RUNNER, connect, digest, encode, initialize,
+    OWNER, RUNNER, ServerFixture, connect, digest, encode, initialize,
     run_cli, write_transaction,
 )
 from writer_fixtures import HEAD, MERGE, OTHER, PR_URL, WriterBase
 
 
 STAGES = ["report_drafting", "report_review", "report_storage"]
+
+
+class StoreBusyFixtureTest(unittest.TestCase):
+    def test_retry_replays_only_an_explicit_store_busy_refusal_and_only_once(self):
+        headers = Message()
+        headers["Content-Type"] = "application/json"
+        headers["Retry-After"] = "1"
+        busy = b'{"detail":"SQLite store unavailable (SQLite store busy waiting for write admission); retry the same request"}'
+        unknown = b'{"detail":"SQLite commit outcome unknown; reconcile state"}'
+        for first, enabled, calls in ((busy, True, 2), (busy, False, 1), (unknown, True, 1)):
+            with self.subTest(enabled=enabled, first=first):
+                responses = (HTTPError(None, 503, "Unavailable", headers, BytesIO(body))
+                             for body in (first, busy))
+                with patch("fixtures.urlopen", side_effect=responses) as request, patch("fixtures.time.sleep") as sleep:
+                    code, _ = ServerFixture().request("/writer", RUNNER, {"nonce": "same"},
+                                                      url="http://localhost", retry_store_busy=enabled)
+                self.assertEqual((code, request.call_count), (503, calls))
+                if calls == 2:
+                    original, replay = (call.args[0] for call in request.call_args_list)
+                    self.assertEqual((original.full_url, original.data), (replay.full_url, replay.data))
+                    sleep.assert_called_once_with(1)
+                else:
+                    sleep.assert_not_called()
 
 
 class WriterTest(WriterBase, unittest.TestCase):
@@ -929,10 +954,12 @@ class WriterCapacityTest(WriterBase, unittest.TestCase):
                    "token_digest": digest(token_urlsafe(32))} for item_id, _ in items]
         def launch(index):
             item_id, execution_id = items[index]
-            return self.request(f"/v1/items/{item_id}/executions/{execution_id}/writer", RUNNER, bodies[index])
+            return self.request(f"/v1/items/{item_id}/executions/{execution_id}/writer", RUNNER,
+                                bodies[index], retry_store_busy=True)
         with ThreadPoolExecutor(max_workers=8) as pool:
             results = list(pool.map(launch, range(8)))
-        self.assertEqual(sorted(code for code, _ in results), [200] * 5 + [409] * 3)
+        self.assertEqual(sorted(code for code, _ in results), [200] * 5 + [409] * 3,
+                         [row for code, row in results if code not in (200, 409)])
         self.assertTrue(all("Building capacity exhausted" in row["detail"]
                             for code, row in results if code == 409))
         status = self.ok("/v1/dispatch/settings", OWNER)

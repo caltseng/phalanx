@@ -912,7 +912,7 @@ class WriterDeliveryTest(WriterBase, unittest.TestCase):
                 ended = self.ok(route + "/writer/withdraw", RUNNER, dict(withdrawal, stopped=True))
                 self.assertEqual((ended["state"]["stopping"], ended["state"]["pending_output"],
                                   ended["writer"]["state"]), (None, disposition, "ended"))
-                closed = self.wait_execution(binding["item_id"], disposition)
+                closed = self.wait_execution(binding["item_id"], disposition, retry_store_busy=True)
                 self.assertEqual(closed["state"]["status"], disposition)
                 markdown = self.ok(route + "/report", OWNER)
                 self.assertIn("Stop delivery", markdown)

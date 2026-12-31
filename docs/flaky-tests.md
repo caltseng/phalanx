@@ -72,6 +72,35 @@ deployment. The required CI workflow's **Browser fixtures** job still runs the r
 Follow-up Phalanx item `f5e1b6748e3340909068e3867b6e0b85--re-enable-the-quarantined-1920px-operato`
 tracks removal after the fix merges and 20 consecutive fresh runs pass on that runner.
 
+### Windows SQLite admission
+
+The Python shard runner reads only entries with `"suite": "unittest"` and applies
+runner-scoped tags to exact test IDs. Standalone browser fixtures are not selected
+by Python shards. Blocking Windows shards exclude the two tagged IDs; the non-required
+`Quarantined tests (windows-latest)` job runs both on PRs and main pushes. Other
+platforms and inherited tests with different IDs stay blocking. Re-enable through
+Phalanx item `18ab35991c00437fbe954ebb0afd084f--re-enable-the-windows-quarantined-store`
+after each test passes 20 consecutive fresh main-push Windows runs. Verify each
+named test ran and passed in the job log; a green workflow alone is not evidence.
+
+| UTC failure (attempt 1) | What the job actually recorded |
+| --- | --- |
+| [2026-12-31 05:02:47, delivery PR](https://github.com/caltseng/phalanx/actions/runs/52904555058/job/163787122643) | The cancel subtest reached the post-withdrawal poll, but the GET returned `SQLite store busy waiting for read admission`; it had not read the execution state. |
+| [2026-12-31 07:09:16, main `bcba0d74`](https://github.com/caltseng/phalanx/actions/runs/52920254898/job/163838366799) | The eight concurrent registrations yielded two 200s and six 503s in a 5.048-second test. The assertion did not print response bodies, so this is consistent with admission contention but does not establish the source of those six 503s. |
+
+The SQLite gate serializes writes and prevents readers from starting during an admitted
+write. It refuses a waiter after four seconds rather than waiting indefinitely. The
+delivery poll overlaps background finalization; its error proves it timed out in the
+in-process gate, not in a SQL query. The CI logs do not identify which transaction or
+runner stall consumed that time. The delivery failure predates the Building reservations change, and the capacity
+failure did not return evidence of a Building reservation regression.
+The raw HTTP test fixture previously treated a retryable refusal as a final business
+outcome. These requests now opt in to the same single, one-second-delayed retry the CLI
+uses for explicit store-busy responses, logging the reason. Registration keeps the same
+nonce and body; the tests still require exactly five registrations, three capacity
+conflicts, and the same stop/report/revocation outcomes. Unknown outcomes and a second
+refusal still fail, and the server's admission and durability settings are unchanged.
+
 ## Phalanx stabilization register
 
 Item `246bc24c01c545689dac7d5c8827980f`. No test was quarantined. The two same-head
