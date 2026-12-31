@@ -4,6 +4,9 @@ File, import, inspect and answer work with the owner CLI, and watch it on the op
 
 ## File and inspect work
 
+When drafting plans or acceptance criteria, follow the [intake policy](../phalanx/prompts/intake.md#own-intake)
+for item-specific holds. For existing criteria, follow the [writer merge decision](../phalanx/prompts/worker.md#merge-decision-publication-and-delivery).
+
 ```powershell
 python -m phalanx register example https://github.com/example/project.git
 python -m phalanx intake example "Review the test coverage" --target report --key test-coverage-1
