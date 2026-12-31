@@ -63,7 +63,7 @@ func ValidateOperatorQuery(values url.Values) (OperatorQuery, []Issue) {
 	}
 	if value, exists := lastQuery(values, "outcome"); exists {
 		text := v.choice(value, []any{"query", "outcome"}, []string{"report_stored", "draft_published", "ready_for_check_in",
-			"checked_in", "failed", "cancelled"})
+			"checked_in", "no_change", "failed", "cancelled"})
 		result.Outcome = &text
 	}
 	if value, exists := lastQuery(values, "q"); exists {

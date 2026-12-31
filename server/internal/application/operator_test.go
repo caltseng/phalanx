@@ -256,11 +256,15 @@ func TestOperatorDependencyWaitNamesPrerequisites(t *testing.T) {
 			{single, "Waiting for Add the host-configurable motion contract. to merge"},
 			{multiple, "Waiting for Add the host-configurable motion contract. to merge; Ship the report to store its report " +
 				"(Prerequisite status is failed. Rerun or replace the prerequisite.)"},
-			{absent, "Waiting for item 725408f4 to reach its milestone (Prerequisite execution is missing. Repair or replace it.)"},
+			{absent, "Waiting for an unavailable prerequisite to reach its milestone (Prerequisite execution is missing. Repair or replace it.)"},
 		} {
 			item, err := operatorSummary(test.row, time.Now(), operatorContext{Titles: titles}, nil)
 			if err != nil || item.WaitReason == nil || *item.WaitReason != test.want {
 				t.Fatalf("wait reason = %v, want %q (err %v)", item.WaitReason, test.want, err)
+			}
+			if item.NextStep == nil || item.NextStep.Actor.Kind != "prerequisite" || item.NextAction == nil ||
+				*item.NextAction != item.NextStep.Action || strings.Contains(item.NextStep.Summary, missing) {
+				t.Fatalf("dependency next step = %+v", item.NextStep)
 			}
 			if strings.Contains(*item.WaitReason, missing) || item.Pickup == nil || item.Pickup.Code != "dependency" ||
 				!strings.HasPrefix(*item.Pickup.Reason, "Waiting on dependency ") {
@@ -549,6 +553,57 @@ func TestOperatorValidatorIgnoresTickingAgesButKeepsDeadlinesAndOpaquePickup(t *
 	}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestOperatorWaitRefreshesWhenBuildingRequestExpires(t *testing.T) {
+	app, db := writerStore(t, 2, 1)
+	requested := time.Now().UTC().Truncate(time.Millisecond)
+	now := requested.Add(buildingReservationTTL - time.Second)
+	stamp := timestamp(requested)
+	if _, err := db.Exec(`INSERT INTO operator_change VALUES ('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
+		UPDATE work_items SET request_json='{"goal":"Test Building wait expiry"}' WHERE id='up';
+		UPDATE dispatch_settings SET paused=1;
+		INSERT INTO writers (id,execution_id,item_id,captain_id,runtime,nonce,token_digest,state,created_at,confirmed_at,building,building_requested_at)
+		VALUES ('writer','execution','up','captain','synthetic-runtime','nonce','digest','busy',?,?,0,?)`, stamp, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	app.Clock = func() time.Time { return now }
+	request := contract.OperatorQuery{Kind: "open", Limit: 10}
+	condition := ConditionalRead{Path: "/v1/operator/executions"}
+	read := func() OperatorResponse {
+		t.Helper()
+		result, err := app.OperatorList(t.Context(), request, condition)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	checkWait := func(response OperatorResponse, want string) {
+		t.Helper()
+		if response.NotModified {
+			t.Fatal("expected a fresh response")
+		}
+		for _, row := range response.Body.(map[string]any)["items"].([]OperatorSummary) {
+			if row.ID == "execution" && row.WaitReason != nil && *row.WaitReason == want {
+				if row.NextStep == nil || row.NextStep.Summary != want || row.NextStep.Actor.Kind != "writer" {
+					t.Fatalf("expected the writer's next step to report %q, got %+v", want, row.NextStep)
+				}
+				if !strings.Contains(row.NextStep.Action, "retries") {
+					t.Fatalf("expected an explicit retry, got %q", row.NextStep.Action)
+				}
+				return
+			}
+		}
+		t.Fatalf("missing wait reason %q: %+v", want, response)
+	}
+	initial := read()
+	checkWait(initial, "Dispatch is paused")
+	condition.IfNoneMatch = initial.ETag
+	if !read().NotModified {
+		t.Fatal("unchanged wait did not return a conditional hit")
+	}
+	now = requested.Add(buildingReservationTTL)
+	checkWait(read(), expiredBuildingRequest)
 }
 
 func TestOperatorPickupRefreshesWhenEndingCaptainBecomesStale(t *testing.T) {

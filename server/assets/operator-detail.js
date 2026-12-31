@@ -32,6 +32,71 @@
     return list;
   }
 
+  // Facts are grouped under short headings; empty entries and empty groups are omitted.
+  function factGroups(groups) {
+    const box = h("div", { class: "fact-groups" });
+    for (const [heading, pairs] of groups) {
+      const list = facts(pairs);
+      if (list.childElementCount) box.append(h("section", { class: "fact-group" }, h("h4", { text: heading }), list));
+    }
+    return box;
+  }
+
+  function actorNode(actor, captains) {
+    switch (actor.kind) {
+      case "writer":
+        return sessionNode({ sessionLink: actor.sessionLink }, { "aria-label": "Open writer session " + actor.name },
+          "Writer " + (actor.name || "session"));
+      case "captain":
+        return actor.captainId ? captainReference(actor.captainId, captains) : h("span", { text: "A Captain" });
+      case "github":
+      case "prerequisite":
+        return actor.url ? h("a", { href: actor.url, text: actor.name + (actor.kind === "github" ? " ↗" : "") })
+          : h("span", { text: actor.name });
+      case "owner":
+        return h("span", { text: "You (owner)" });
+      default:
+        return h("span", { text: actor.name || label(actor.kind) });
+    }
+  }
+
+  // Root blocker chain for each prerequisite: this item → direct prerequisite → … → first unfinished root.
+  function blockerChains(item) {
+    return (item.waitDependencies || []).filter(dependency => dependency.chain?.length).map(dependency =>
+      h("li", {}, dependency.chain.flatMap((link, i) => [i ? " → " : "",
+        h("a", { href: "/operator/items/" + encodeURIComponent(link.itemId), text: link.title }),
+        link.prUrl ? h("span", {}, " (", h("a", { href: link.prUrl, text: prNumber(link.prUrl) + " ↗" }), ")") : ""])));
+  }
+
+  function nextStepBlock(item, now, captains) {
+    const step = item.nextStep;
+    const box = h("div", { class: "block next-step" }, h("h4", { text: "Next step" }),
+      h("p", { class: "pre", text: step.summary }),
+      h("p", { class: "next-actor" }, h("span", { class: "faint", text: "Who: " }), actorNode(step.actor, captains),
+        step.since ? h("span", {}, " · waiting ", ago(step.since, now)) : ""),
+      h("p", {}, h("span", { class: "faint", text: "Then: " }), step.action));
+    if (item.dispatch) {
+      box.append(h("p", { text: "Pickup order: " + item.dispatch.position + " of " + item.dispatch.of }));
+    }
+    const chains = blockerChains(item);
+    if (chains.length) box.append(h("p", { class: "faint", text: "Blocked by" }), h("ul", { class: "plain chain" }, chains));
+    return box;
+  }
+
+  // Consecutive identical transitions collapse into one row with a count; every time stays listed.
+  function historyGroups(events) {
+    const groups = [];
+    for (const event of events) {
+      const last = groups.at(-1);
+      if (last && ["event", "fromStage", "stage", "status", "reason"].every(key => (last.event[key] || "") === (event[key] || ""))) {
+        last.times.push(event.at);
+      } else {
+        groups.push({ event, times: [event.at] });
+      }
+    }
+    return groups;
+  }
+
   function stagePath(events, item, now) {
     const ordered = [...events].reverse();
     const segments = [];
@@ -54,47 +119,85 @@
     return h("div", { class: "block" }, h("h4", { text: "Stage path" + (returns ? " · " + returns + " returns" : "") }), rail);
   }
 
-  function observedUsage(usage, executionId) {
-    const box = h("div", { class: "block" }, h("h4", { text: "Observed usage" }));
-    if (!usage) {
-      box.append(h("p", { text: "Writer usage unavailable; native observation not supplied. Credits and money unavailable." }));
+  function observedUsage(usage, executionId, now) {
+    const box = h("div", { class: "block observed-usage" }, h("h4", { text: "Observed usage" }));
+    const sessions = usage?.sessions.filter(session => session.session_id) ?? [];
+    if (!sessions.length) {
+      box.append(h("p", { text: "No writer usage yet" }));
       return box;
     }
-    const tokens = value => Object.entries(value.tokens).map(([name, count]) =>
-      name.replaceAll("_", " ") + " tokens: " + (count == null ? "unavailable" : String(count)) +
-      " (" + value.field_sessions[name] + "/" + value.bound_sessions + " sessions)").join("; ");
-    const quantity = value => value.amount + " " + value.unit + " (" + value.basis + "; " + value.source + ")";
-    for (const [title, value] of [["Current execution writer subtotal", usage.execution],
-      ["All executions item writer subtotal", usage.item]]) {
-      box.append(h("p", { text: title + " · " + label(value.status) + " · " +
-        value.covered_sessions + "/" + value.bound_sessions + " bound sessions covered. " + tokens(value) +
-        " · Credits: " + (value.credits ? quantity(value.credits) : "unavailable") }));
+    const current = sessions.filter(session => session.execution_id === executionId);
+    const formatCount = value => value == null ? "Not reported" :
+      BigInt(value).toLocaleString();
+    const quantity = value => value.amount + " " + value.unit;
+    const quantityDetails = value => value ? h("span", { text: quantity(value) + (value.basis === "estimated" ? " (estimated)" : ""),
+      title: label(value.basis) + " · " + value.source }) : "Not reported";
+    const tokenFacts = (tokens, subtotal) => [
+      ["input", "Input tokens"], ["output", "Output tokens"], ["cache_read", "Cache read tokens"],
+      ["cache_write", "Cache write tokens"], ["reasoning", "Reasoning tokens"], ["total", "Total tokens"]
+    ].map(([key, title]) => {
+      const count = tokens[key];
+      const partial = subtotal && subtotal.field_sessions[key] < subtotal.covered_sessions;
+      return [title, count == null || key === "total" && partial ? "Not reported" :
+        formatCount(count) + (partial ? " (partial)" : "")];
+    });
+    const elapsed = snapshot => {
+      const start = epoch(snapshot.window_start);
+      const end = epoch(snapshot.cutoff);
+      return start == null || end == null || end < start ? null : end - start;
+    };
+    const usageTime = (value, context) => {
+      const time = epoch(value);
+      if (time == null) return null;
+      const exact = new Date(time).toISOString().slice(0, 19) + (value.match(/\.\d+/)?.[0] ?? "") + "Z";
+      return ago(value, now, { "aria-label": context, title: stamp(value).split(" · ")[0] + " · " + exact });
+    };
+    for (const [title, subtotal, rows] of [
+      ["Execution subtotal", usage.execution, current],
+      ...(current.length === sessions.length ? [] : [["Item subtotal", usage.item, sessions]])
+    ]) {
+      const included = rows.filter(session => session.included);
+      const models = [...new Set(included.map(session => session.snapshot.model).filter(Boolean))];
+      const windows = included.map(session => elapsed(session.snapshot));
+      box.append(h("h5", { text: title }), facts([
+        ["Status", label(subtotal.status) + ` · ${subtotal.covered_sessions}/${rows.length} sessions covered`],
+        ["Credits", subtotal.credits ? h("span", {}, quantityDetails(subtotal.credits),
+          " · " + label(subtotal.credits_status || (subtotal.status === "observed" ? "final" : "provisional"))) : "Not reported"],
+        ...tokenFacts(subtotal.tokens, subtotal),
+        ["Model", models.join(", ") || "Not reported"],
+        ["Observed duration", windows.length && windows.every(value => value != null) ?
+          duration(windows.reduce((sum, value) => sum + value, 0)) : "Not reported"]
+      ]));
     }
-    box.append(h("p", { text: "Credits and money are unavailable unless explicitly reported below; never token-derived. " + usage.overhead }));
-    for (const session of usage.sessions) {
+    for (const session of sessions) {
       const snapshot = session.snapshot || session.acquisition_error;
-      const text = [
+      const heading = [
         session.execution_id === executionId ? "Current execution" : "Other execution " + short(session.execution_id),
-        session.runtime, session.session_id || "native session unconfirmed",
-        label(session.status), session.reason,
-        session.ended_at && "Ownership ended " + session.ended_at,
-        snapshot && (snapshot.provider + " · model " + (snapshot.model || "unavailable") +
-          " · " + snapshot.source + " " + snapshot.source_version + " · " + snapshot.origin),
-        snapshot && ("Window " + snapshot.window_start + " to " + snapshot.cutoff +
-          "; observed " + snapshot.observed_at + "; " + snapshot.scope.replaceAll("_", " ")),
-        snapshot && Object.entries(snapshot.tokens).map(([name, count]) =>
-          name.replaceAll("_", " ") + " tokens: " + (count == null ? "unavailable" : String(count))).join("; "),
-        ...["credits", "money"].map(name => {
-          const value = snapshot?.[name];
-          return name + ": " + (value ? quantity(value) : "unavailable");
-        }),
-        session.acquisition_error && ("Latest acquisition unavailable at " +
-          session.acquisition_error.observed_at + ": " + session.acquisition_error.reason)
-      ].filter(Boolean).join(" · ");
-      box.append(h("p", { class: "pre", text }));
+        session.runtime, short(session.session_id), label(session.status)
+      ].join(" · ");
+      const observed = snapshot && elapsed(snapshot);
+      box.append(h("details", { class: "work-brief" }, h("summary", { text: heading }),
+        h("p", { class: "pre", text: session.reason }),
+        facts([
+          ["Session", session.session_id],
+          ["Model", snapshot?.model || "Not reported"],
+          ["Source", snapshot && [snapshot.provider, snapshot.source, snapshot.source_version, snapshot.origin].join(" · ")],
+          ["Scope", snapshot && label(snapshot.scope)],
+          ["Window start", usageTime(snapshot?.window_start, "Window start")],
+          ["Cutoff", usageTime(snapshot?.cutoff, "Cutoff")],
+          ["Observed", usageTime(snapshot?.observed_at, "Observed")],
+          ["Ownership ended", usageTime(session.ended_at, "Ownership ended")],
+          ["Observed duration", observed == null ? null : duration(observed)],
+          ...tokenFacts(snapshot?.tokens ?? {}),
+          ["Credits", quantityDetails(snapshot?.credits)],
+          ["Earlier credits", session.prior_credits && h("span", {}, quantityDetails(session.prior_credits.quantity),
+            " · through ", usageTime(session.prior_credits.through, "Earlier credit cutoff"))],
+          ["Money", quantityDetails(snapshot?.money)],
+          ["Latest acquisition unavailable", usageTime(session.acquisition_error?.observed_at, "Latest acquisition unavailable")]
+        ]),
+        usage.capabilities[session.runtime] && h("p", { class: "faint", text: usage.capabilities[session.runtime] })));
     }
-    box.append(h("p", { class: "faint", text: Object.entries(usage.capabilities)
-      .map(([runtime, reason]) => runtime + ": " + reason).join(" · ") }));
+    box.append(h("p", { class: "faint", text: usage.overhead }));
     return box;
   }
 
@@ -141,47 +244,68 @@
         ? h("details", { class: "block work-brief" }, h("summary", { text: heading + " (" + entries.length + ")" }), content)
         : h("div", { class: "block work-brief" }, h("h4", { text: heading }), content));
     }
-    box.append(observedUsage(data.usage, item.id));
-    box.append(facts([
-      ["Status", item.outcome ? label(outcomeKey(item)) : label(item.status)],
-      ["Cancellation reason", cancellation?.reason && h("span", { class: "pre", text: cancellation.reason })],
-      [cancellation?.reason_category === "duplicate" ? "Duplicate of" : "Superseded by",
-        replacements.length > 0 && h("span", { class: "pre" }, replacements.flatMap(({ item_id: id, title }, i) => [
-          i ? ", " : "", h("a", { href: "/operator/items/" + encodeURIComponent(id),
-            "data-focus": "replacement:" + item.id + ":" + id, text: title || id })
-        ]))],
-      ["Stage", h("span", {}, label(item.stage),
-        item.stageStartedAt ? h("span", {}, " · ", ago(item.stageStartedAt, now)) : null)],
-      ["Target", item.target && label(item.target)],
-      ["Publication", item.publicationMode === "draft" ? "Draft only; no promotion or merge" : "Ready"],
-      ["Version", item.version != null && "v" + item.version],
-      ["Execution created", ago(item.createdAt, now)],
-      ["Active since", item.activeStartedAt && ago(item.activeStartedAt, now)],
-      ["Last progress", epoch(item.lastProgressAt) && ago(item.lastProgressAt, now)],
-      ["Waiting", epoch(item.waitSince) && ago(item.waitSince, now)],
-      ["Retry", item.retryAt && stamp(item.retryAt)],
-      ["Attempt", data.attempt && h("code", { text: short(data.attempt), title: data.attempt })],
-      ["Managing Captain", !item.closedAt && itemCaptain(item, captains, true)],
-      ["Writer", writer && h("span", {}, label(writer.state), " · ", writer.runtime || "runtime unknown",
-        writer.captainId && (item.closedAt || writer.state === "ended")
-          ? h("span", {}, " · ", captainReference(writer.captainId, captains)) : "",
-        writer.sessionId ? h("code", { text: " " + short(writer.sessionId), title: writer.sessionId }) : "",
-        h("span", {}, " · ", sessionNode(writer, { "aria-label": "Open writer session" },
-          sessionTarget(writer).url ? "session" : sessionTarget(writer).reason)))],
-      ["PR", pr && h("span", {}, h("a", { href: pr, text: prNumber(pr) + " ↗" }),
-        item.prState === "merged" && !item.delivery &&
-          h("span", { class: "faint", text: " · merged on GitHub; not a verified delivery" }))],
-      ["Delivery", delivery(item, now)],
-      ["Output", reportLink(item, recordReport)],
-      ["IDs", h("code", { title: "item " + (item.itemId || "?") + " · execution " + item.id,
-        text: short(item.itemId) + " / " + short(item.id) })]
+    box.append(observedUsage(data.usage, item.id, now));
+    if (item.nextStep && !item.closedAt && !stale) box.append(nextStepBlock(item, now, captains));
+    const writerTarget = writer && sessionTarget(writer);
+    box.append(factGroups([
+      ["Work", [
+        ["Status", item.outcome ? label(outcomeKey(item)) : label(item.status)],
+        ["Stage", h("span", {}, label(item.stage),
+          item.stageStartedAt ? h("span", {}, " · ", ago(item.stageStartedAt, now)) : null)],
+        ["Target", item.target && label(item.target)],
+        ["Publication", item.publicationMode === "draft" ? "Draft only; no promotion or merge" : "Ready"],
+        ["PR", pr && h("span", {}, h("a", { href: pr, text: prNumber(pr) + " ↗" }),
+          item.prState === "merged" && !item.delivery &&
+            h("span", { class: "faint", text: " · merged on GitHub; not a verified delivery" }))],
+        ["Delivery", delivery(item, now)],
+        ["Output", reportLink(item, recordReport)],
+        ["Cancellation reason", cancellation?.reason && h("span", { class: "pre", text: cancellation.reason })],
+        [cancellation?.reason_category === "duplicate" ? "Duplicate of" : "Superseded by",
+          replacements.length > 0 && h("span", { class: "pre" }, replacements.flatMap(({ item_id: id, title }, i) => [
+            i ? ", " : "", h("a", { href: "/operator/items/" + encodeURIComponent(id),
+              "data-focus": "replacement:" + item.id + ":" + id, text: title || id })
+          ]))]
+      ]],
+      ["People", [
+        ["Managing Captain", !item.closedAt && itemCaptain(item, captains, true)],
+        ["Writer", writer && h("span", {},
+          sessionNode(writer, { "aria-label": "Open writer session" }, writer.name || "session"),
+          writer.state === "launching" ? h("span", { class: "faint", text: " · unverified" })
+            : " · " + label(writer.state),
+          " · ", writer.runtime || "runtime unknown",
+          writerTarget.url ? "" : h("span", { class: "faint", text: " · " + writerTarget.reason }),
+          writer.captainId && (item.closedAt || writer.state === "ended")
+            ? h("span", {}, " · ", captainReference(writer.captainId, captains)) : "")]
+      ]],
+      ["Timing", [
+        ["Execution created", ago(item.createdAt, now)],
+        ["Item active since", !item.closedAt && item.itemActiveStartedAt && ago(item.itemActiveStartedAt, now)],
+        ["Active since", item.activeStartedAt && ago(item.activeStartedAt, now)],
+        ["Last progress", epoch(item.lastProgressAt) && ago(item.lastProgressAt, now)],
+        ["Waiting", epoch(item.waitSince) && ago(item.waitSince, now)],
+        ["Retry", item.retryAt && stamp(item.retryAt)]
+      ]],
+      ["Record", [
+        ["Version", item.version != null && "v" + item.version],
+        ["Attempt", data.attempt && h("code", { text: short(data.attempt), title: data.attempt })],
+        ["IDs", h("code", { title: "item " + (item.itemId || "?") + " · execution " + item.id,
+          text: short(item.itemId) + " / " + short(item.id) })]
+      ]]
     ]));
-    for (const [heading, text] of [
+    if (!item.nextStep && !stale && item.nextAction) {
+      box.append(h("div", { class: "block" }, h("h4", { text: "Next action" }), h("p", { class: "pre", text: item.nextAction })));
+    }
+    if (writer?.progressNote) {
+      box.append(h("div", { class: "block" }, h("h4", { text: "Writer note" }), h("p", { class: "pre", text: writer.progressNote })));
+    }
+    // Raw Captain-facing wait fields stay available, but out of the operator's way.
+    const diagnostics = [
       ["Wait reason", !item.finalizationStalled && item.waitReason], ["Resumes on", item.resumeTrigger],
-      ["Next action", !stale && item.nextAction], ["Writer note", writer?.progressNote]
-    ]) {
-      if (text) box.append(h("div", { class: "block" },
-        h("h4", { text: heading }), h("p", { class: "pre", text })));
+      ["Pickup", item.pickup && [item.pickup.code, item.pickup.reason, item.pickup.trigger].filter(Boolean).join(" · ")]
+    ].filter(([, text]) => text);
+    if (diagnostics.length) {
+      box.append(h("details", { class: "block diagnostics" }, h("summary", { text: "Diagnostics" }),
+        diagnostics.map(([heading, text]) => h("div", {}, h("h4", { text: heading }), h("p", { class: "pre", text })))));
     }
     if (flags.length) {
       const list = h("ul", { class: "plain" });
@@ -202,7 +326,7 @@
       if (data.question.proposedDefault) question.append(h("p", { class: "faint pre", text: "Proposed default: " + data.question.proposedDefault }));
       if (!stale && item.itemId && item.version) {
         question.append(h("p", {}, h("code", { class: "cmd", text: "python -m phalanx reply " + item.itemId + " " + item.id +
-          " \"ANSWER\" --version " + item.version + " --key KEY" })));
+          " \"ANSWER\" --version " + item.version + " --key reply-" + short(item.id) + "-v" + item.version })));
       }
       box.append(question);
     }
@@ -218,10 +342,14 @@
     const table = h("table", { class: "timeline" },
       h("thead", {}, h("tr", {}, ["When", "Event", "Stage", "Status", "Reason"].map(name => h("th", { scope: "col", text: name })))));
     const rows = h("tbody");
-    for (const event of data.events) {
+    for (const { event, times } of historyGroups(data.events)) {
       const back = backward(event.fromStage, event.stage);
+      const when = times.length > 1 ? h("td", {}, ago(event.at, now),
+        h("details", { class: "repeats" }, h("summary", { text: "×" + times.length }),
+          h("ul", { class: "plain" }, times.map(at => h("li", {}, ago(at, now))))))
+        : h("td", {}, ago(event.at, now));
       rows.append(h("tr", { class: back ? "back" : "" },
-        h("td", {}, ago(event.at, now)),
+        when,
         h("td", { text: label(event.event || "transition") }),
         h("td", {}, event.fromStage ? h("span", { class: "faint", text: label(event.fromStage) + " → " }) : null,
           back ? h("span", { class: "loop", text: "↺ " }) : null, label(event.stage)),
