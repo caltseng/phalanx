@@ -1,10 +1,12 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
+	"time"
 
 	"github.com/caltseng/phalanx/server/internal/application"
 	"github.com/caltseng/phalanx/server/internal/contract"
@@ -100,6 +102,7 @@ func (h *Handler) serveOperatorExecutionPages(w http.ResponseWriter, r *http.Req
 	w.Header().Set("Cache-Control", "private, no-store")
 	encoder := json.NewEncoder(w)
 	controller := http.NewResponseController(w)
+	started := false
 	for _, section := range sections {
 		if !params.Has(section.name) {
 			continue
@@ -115,11 +118,20 @@ func (h *Handler) serveOperatorExecutionPages(w http.ResponseWriter, r *http.Req
 		if len(params[section.name]) == 1 && parseErr == nil && len(raw) <= 4096 &&
 			len(issues) == 0 && query.Cursor == nil && query.Kind == section.kind &&
 			query.ClosedView == section.view && !query.PendingTerminalPR && !query.PendingReadyPR && len(tag) <= 128 {
-			response, readErr := h.App.OperatorList(q.ctx, query, application.ConditionalRead{
+			// Three serial reads must fit inside the board's 12-second request budget.
+			ctx, cancel := context.WithTimeout(q.ctx, 3*time.Second)
+			response, readErr := h.App.OperatorList(ctx, query, application.ConditionalRead{
 				Path: "/v1/operator/executions", Query: raw, IfNoneMatch: tag,
 			})
+			timedOut := errors.Is(ctx.Err(), context.DeadlineExceeded)
+			cancel()
+			if q.ctx.Err() != nil {
+				return
+			}
 			var invalid *application.BadRequest
 			switch {
+			case timedOut:
+				result.Status = 503
 			case errors.As(readErr, &invalid):
 				result.Status = 400
 			case storage.IsBusy(readErr):
@@ -134,6 +146,10 @@ func (h *Handler) serveOperatorExecutionPages(w http.ResponseWriter, r *http.Req
 			default:
 				result.Status, result.ETag, result.Body = 200, response.ETag, response.Body
 			}
+		}
+		if !started {
+			w.WriteHeader(http.StatusOK)
+			started = true
 		}
 		// Don't hold the open page behind work for the two history views.
 		if encoder.Encode(result) != nil || controller.Flush() != nil {

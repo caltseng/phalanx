@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"strings"
 	"sync"
@@ -22,6 +24,79 @@ import (
 	"github.com/caltseng/phalanx/server/internal/storage"
 	"github.com/caltseng/phalanx/server/internal/testdb"
 )
+
+func TestExecutionPagesFlushAndContinueAfterSectionTimeout(t *testing.T) {
+	app, path := fixtureAppDatabase(t)
+	db := testdb.Open(t, path)
+	if _, err := db.Exec(`INSERT INTO dispatch_settings VALUES (1,0,2,1);
+		INSERT INTO operator_change VALUES ('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA')`); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	now := start.Add(5 * time.Minute)
+	app.Clock = func() time.Time { return now }
+	if err := app.Store.Write(t.Context(), func(tx storage.Tx) error {
+		return tx.InsertCaptain("captain", "native-captain", "charter", `{"repositories":{}}`, start.Format(time.RFC3339), nil)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	res := httptest.NewRecorder()
+	reads := 0
+	app.Store = &captainActivityCountingStore{Store: app.Store, afterRead: func(ctx context.Context) error {
+		if _, bounded := ctx.Deadline(); !bounded {
+			return nil
+		}
+		reads++
+		if reads != 2 {
+			return nil
+		}
+		if !res.Flushed || !strings.Contains(res.Body.String(), `"section":"open","status":200`) {
+			t.Fatal("Open was not flushed before the second section")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(5 * time.Second):
+			t.Fatal("the slow section did not time out")
+			return nil
+		}
+	}}
+	handler := &Handler{App: app, Runner: "runner", Logger: slog.Default()}
+	query := url.Values{
+		"open": {"kind=open"}, "awaiting": {"kind=closed&closed_view=awaiting_merge"},
+		"closed": {"kind=closed&closed_view=recent"},
+	}
+	req := httptest.NewRequest(http.MethodGet, "/v1/operator/execution-pages?"+query.Encode(), nil)
+	req.Header.Set("Authorization", "Bearer runner")
+	req.Header.Set("X-Phalanx-Captain-ID", "captain")
+	handler.ServeHTTP(res, req)
+	if res.Code != 200 || reads != 3 {
+		t.Fatalf("response = %d, reads = %d: %s", res.Code, reads, res.Body)
+	}
+	decoder := json.NewDecoder(res.Body)
+	for _, want := range []struct {
+		Section string
+		Status  int
+	}{{"open", 200}, {"awaiting", 503}, {"closed", 200}} {
+		got := want
+		got.Section, got.Status = "", 0
+		if err := decoder.Decode(&got); err != nil || got != want {
+			t.Fatalf("stream record = %+v (%v), want %+v", got, err, want)
+		}
+	}
+	if err := app.Store.Read(t.Context(), func(tx storage.Tx) error {
+		captain, err := tx.Captain("captain")
+		if err == nil {
+			at, parseErr := time.Parse(time.RFC3339Nano, captain.HeartbeatAt)
+			if parseErr != nil || !at.Equal(now) {
+				t.Errorf("Captain heartbeat = %q, want %s", captain.HeartbeatAt, now)
+			}
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestCaptainActivityKeepsOnlyTheActingCaptainLive(t *testing.T) {
 	app := fixtureApp(t)

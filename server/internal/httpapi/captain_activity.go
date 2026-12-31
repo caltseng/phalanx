@@ -44,6 +44,8 @@ type captainActivityWriter struct {
 	refresh func()
 }
 
+func (w captainActivityWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
 func (w captainActivityWriter) WriteHeader(status int) {
 	if status >= 200 && status < 300 || status == http.StatusNotModified {
 		w.refresh()

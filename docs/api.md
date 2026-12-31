@@ -225,7 +225,9 @@ to the corresponding URL-encoded execution-list query without a `cursor`. Option
 `<section>_etag` values revalidate each section independently against its list ETag.
 The response streams one newline-delimited JSON record per requested section (Open first),
 each with `section`, `status`, and, on success, `etag`; `body` contains the normal list
-page only on `200`. A `304` or section failure does not replace other sections' snapshots.
+page only on `200`. Each list read has its own three-second deadline; a timed-out section
+returns `503` and the remaining sections are still attempted unless the request is canceled.
+A `304` or section failure does not replace other sections' snapshots.
 Follow returned cursors through the existing execution-list endpoint.
 
 PR fields and duplicate counts come only from the latest reconciler GitHub observation,
