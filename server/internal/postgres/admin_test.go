@@ -9,13 +9,18 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
+	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/caltseng/phalanx/server/internal/application"
 	"github.com/caltseng/phalanx/server/internal/postgres/pgtest"
+	"github.com/caltseng/phalanx/server/internal/sqlite"
 	"github.com/caltseng/phalanx/server/internal/storage"
 	"github.com/caltseng/phalanx/server/internal/testdb"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -680,6 +685,147 @@ func TestPostgresObservationProjection(t *testing.T) {
 	exec(t, db, "UPDATE phalanx.github_observations SET last_observed_at=$1 WHERE pr_url=$2", []byte("z"), []byte("b"))
 	if err := db.QueryRow("SELECT url FROM phalanx.operator_pr").Scan(&got); err != nil || string(got) != "b" {
 		t.Fatalf("projection update lost: %q %v", got, err)
+	}
+}
+
+func TestPostgresFlagHistoryParity(t *testing.T) {
+	if bin := os.Getenv("PHALANX_FLAG_PROFILE_PG_BIN"); bin != "" {
+		cluster := pgtest.StartCluster(t, bin, "flag_parity", 8, "", nil)
+		t.Setenv("PHALANX_TEST_POSTGRES_DSN", cluster.URL("flag_parity", cluster.Password).String())
+	}
+	db, dsn := fixture(t)
+	initialize(t, db)
+	ctx := context.Background()
+	pg, err := Open(ctx, dsn, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pg.Close()
+	path := filepath.Join(t.TempDir(), "flag-parity.sqlite3")
+	if err := sqlite.Initialize(path); err != nil {
+		t.Fatal(err)
+	}
+	local, err := sqlite.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer local.Close()
+
+	closeTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	stamp := closeTime.Format(time.RFC3339)
+	observationTime := closeTime.Add(24*time.Hour - 15*time.Minute).Format(time.RFC3339)
+	const completed = `{"stage":"delivery","status":"completed","publication_mode":"ready","target":"checked_in","final_output":{"merge_commit":"abc"}}`
+	const running = `{"stage":"delivery","status":"running","publication_mode":"ready","target":"checked_in","final_output":null}`
+	const deploy = `{"deployment":{"check_name":"deploy","commit":"abc","state":"%s"}}`
+	seed := func(tx storage.Tx) error {
+		if err := tx.Register("repo", "https://example.invalid/repo", stamp); err != nil {
+			return err
+		}
+		for _, fixture := range []struct {
+			id, state string
+			payloads  []string
+		}{
+			{"success", completed, []string{fmt.Sprintf(deploy, "deployed"), fmt.Sprintf(deploy, "failed"), fmt.Sprintf(deploy, "pending"), `{}`}},
+			{"pending", completed, []string{fmt.Sprintf(deploy, "pending")}},
+			{"failed", completed, []string{fmt.Sprintf(deploy, "failed")}},
+			{"active", running, []string{`{}`}},
+		} {
+			id := fixture.id
+			if err := tx.InsertItem(storage.Item{ID: id, RepositoryID: "repo", Request: `{}`, CreatedAt: stamp}); err != nil {
+				return err
+			}
+			if err := tx.InsertExecution(id, id, fixture.state, `{}`, stamp, "repo", 0, 0, nil); err != nil {
+				return err
+			}
+			for i, payload := range fixture.payloads {
+				key := fmt.Sprint(i)
+				at := observationTime
+				if id == "success" {
+					beforeCloseDeadline := []time.Duration{15 * time.Minute, 15 * time.Minute, time.Hour, time.Minute}
+					at = closeTime.Add(24*time.Hour - beforeCloseDeadline[i]).Format(time.RFC3339)
+				}
+				if _, err := tx.RecordObservation(id, "https://example.invalid/pr/"+key, "abc", key, 1, at, payload); err != nil {
+					return err
+				}
+			}
+		}
+		for id, outcome := range map[string]string{"archive": "archived", "blocked\x00id": "blocked", "refused": "refused", "other": "archived"} {
+			if err := tx.RecordArchive(id, outcome, "fixture", "captain", stamp); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for _, store := range []storage.Store{pg, local} {
+		if err := store.Write(ctx, seed); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Read(ctx, func(tx storage.Tx) error {
+			ids := make([]string, 500, 504)
+			for i := range ids {
+				ids[i] = fmt.Sprintf("absent-%d", i)
+			}
+			got, err := tx.ArchivedSessions(append(ids, "archive", "blocked\x00id", "refused", "absent"))
+			if err != nil {
+				return err
+			}
+			want := map[string]bool{"archive": true, "blocked\x00id": true, "refused": true}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("archive lookup = %v, want %v", got, want)
+			}
+			rows, err := tx.ObservationProjections("success")
+			if err != nil {
+				return err
+			}
+			if len(rows) != 1 || string(rows[0].ObservationJSON) != fmt.Sprintf(deploy, "deployed") {
+				t.Fatalf("scoped projection chose the wrong latest deployment: %+v", rows)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, offset := range []time.Duration{-time.Microsecond, 0} {
+		now := closeTime.Add(24*time.Hour + offset)
+		read := func(store storage.Store) []application.FlagView {
+			app := application.New(store)
+			app.Clock = func() time.Time { return now }
+			raw, err := app.Flags(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return raw.(map[string]any)["flags"].([]application.FlagView)
+		}
+		got, want := read(pg), read(local)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("flags at %v differ:\nPostgres: %+v\nSQLite: %+v", now, got, want)
+		}
+		kinds := map[string]string{}
+		for _, flag := range got {
+			if flag.ExecutionID != "" && (strings.HasPrefix(flag.Kind, "deployment_") || flag.Kind == "deployed" || flag.Kind == "observation_stale") {
+				kinds[flag.ExecutionID] = flag.Kind
+			}
+		}
+		expected := map[string]string{"failed": "deployment_failed"}
+		if offset < 0 {
+			expected["success"], expected["pending"] = "deployed", "deployment_pending"
+		} else {
+			expected["active"], expected["pending"] = "observation_stale", "deployment_missing"
+		}
+		if !reflect.DeepEqual(kinds, expected) {
+			t.Fatalf("execution flags at %v = %v, want %v", now, kinds, expected)
+		}
+	}
+	for _, store := range []storage.Store{pg, local} {
+		if err := store.Write(ctx, func(tx storage.Tx) error {
+			_, err := tx.RecordObservation("active", "https://example.invalid/pr/bad", "abc", "bad", 1, "invalid-time", `{}`)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := application.New(store).Flags(ctx); err == nil || !strings.Contains(err.Error(), "invalid-time") {
+			t.Fatalf("invalid latest observation timestamp was not surfaced by %T: %v", store, err)
+		}
 	}
 }
 
