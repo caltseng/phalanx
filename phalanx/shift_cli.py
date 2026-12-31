@@ -25,7 +25,7 @@ from .worktree_inventory import (
 
 PROMPTS = ("captain", "keeper", "worker", "report-probe", "issue-delivery",
            "intake", "forwarding", "hygiene", "cleanup", "context",
-           "wake", "copilot-usage-query", "flaky-tests")
+           "wake", "copilot-usage-query", "flaky-tests", "hosted-ci-diagnostics")
 
 
 def _writer_route(args, suffix=""):
