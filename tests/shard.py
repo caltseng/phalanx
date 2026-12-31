@@ -28,7 +28,8 @@ def select(tests, index: int, total: int) -> list:
 
 
 def quarantine(tests, entries, runner):
-    active = {entry["test"]: entry["item"] for entry in entries if runner in entry.get("runners", [])}
+    active = {entry["test"]: entry["item"] for entry in entries
+              if entry.get("suite") == "unittest" and runner in entry.get("runners", [])}
     unknown = active.keys() - {test.id() for test in tests}
     if unknown:
         raise ValueError(f"Quarantined test IDs were not discovered: {', '.join(sorted(unknown))}")

@@ -29,9 +29,12 @@ class _Test:
 
 
 class ShardTest(unittest.TestCase):
-    def test_quarantine_matches_exact_test_on_named_runner(self):
+    def test_quarantine_matches_exact_test_in_suite_on_named_runner(self):
         tests = [_Test("test_writer.Base.test_register"), _Test("test_other.Derived.test_register")]
-        entries = [{"test": tests[0].id(), "item": "work-item", "runners": ["windows-latest"]}]
+        entries = [
+            {"test": tests[0].id(), "item": "work-item", "suite": "unittest", "runners": ["windows-latest"]},
+            {"test": "operator-fixture.html (1920px): assertion", "item": "browser-item", "runners": ["windows-latest"]},
+        ]
         self.assertEqual(quarantine(tests, entries, "windows-latest"), {tests[0].id(): "work-item"})
         self.assertEqual(quarantine(tests, entries, "ubuntu-latest"), {})
         with self.assertRaisesRegex(ValueError, "were not discovered"):

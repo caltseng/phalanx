@@ -66,10 +66,17 @@ Each managed repository adopts this convention with its first quarantine item:
 `phalanx.flaky.validate_registry` checks the registry's shape; Phalanx validates its own
 registry in its tests.
 
+The 1920px operator-board collapsed-row staleness assertion runs in the standalone
+**Quarantined browser fixtures** workflow on `windows-latest` so it cannot block CI or
+deployment. The required CI workflow's **Browser fixtures** job still runs the rest of the scenario.
+Follow-up Phalanx item `f5e1b6748e3340909068e3867b6e0b85--re-enable-the-quarantined-1920px-operato`
+tracks removal after the fix merges and 20 consecutive fresh runs pass on that runner.
+
 ### Windows SQLite admission
 
-The CI shard runner treats registry entries as runner-scoped tags on exact `unittest`
-IDs. Blocking Windows shards exclude the two tagged IDs; the non-required
+The Python shard runner reads only entries with `"suite": "unittest"` and applies
+runner-scoped tags to exact test IDs. Standalone browser fixtures are not selected
+by Python shards. Blocking Windows shards exclude the two tagged IDs; the non-required
 `Quarantined tests (windows-latest)` job runs both on PRs and main pushes. Other
 platforms and inherited tests with different IDs stay blocking. Re-enable through
 Phalanx item `18ab35991c00437fbe954ebb0afd084f--re-enable-the-windows-quarantined-store`

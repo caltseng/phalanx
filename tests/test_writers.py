@@ -32,8 +32,8 @@ class StoreBusyFixtureTest(unittest.TestCase):
         unknown = b'{"detail":"SQLite commit outcome unknown; reconcile state"}'
         for first, enabled, calls in ((busy, True, 2), (busy, False, 1), (unknown, True, 1)):
             with self.subTest(enabled=enabled, first=first):
-                responses = [HTTPError(None, 503, "Unavailable", headers, BytesIO(body))
-                             for body in (first, busy)]
+                responses = (HTTPError(None, 503, "Unavailable", headers, BytesIO(body))
+                             for body in (first, busy))
                 with patch("fixtures.urlopen", side_effect=responses) as request, patch("fixtures.time.sleep") as sleep:
                     code, _ = ServerFixture().request("/writer", RUNNER, {"nonce": "same"},
                                                       url="http://localhost", retry_store_busy=enabled)
