@@ -811,7 +811,7 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
                     result = shift.wake(api, self.charter, captain, config=self.config)
                     observed = result["status"]
                     self.assertEqual(result["issue_scout"], observed["issue_scout"])
-                    self.assertEqual(api.call_args_list.count(mock.call("/v1/issue-scout")), 2)
+                    self.assertEqual(api.call_args_list.count(mock.call("/v1/issue-scout")), 1)
                 elif operation == "status":
                     result = observed = shift.status(api, self.charter, captain)
                     self.assertEqual(api.call_args_list.count(mock.call("/v1/issue-scout")), 1)
@@ -823,6 +823,7 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
                                      (api, self.config, self.charter, captain, item["id"]))
                     self.assertEqual(api.call_args_list.count(mock.call("/v1/issue-scout")), 1)
                     self.assertEqual(result["issue_scout"]["observation_error"], "api")
+                    self.assertIn("Retry the Scout status read", result["issue_scout"]["resume_trigger"])
                     self.assertNotIn(private_error, json.dumps(result))
                     continue
                 launch.assert_not_called()
@@ -830,6 +831,7 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
                 self.assertEqual(observed["launch_deficit"], 1)
                 self.assertEqual(observed["issue_scout"]["state"], "failed")
                 self.assertEqual(observed["issue_scout"]["observation_error"], "api")
+                self.assertIn("Retry the Scout status read", observed["issue_scout"]["resume_trigger"])
                 self.assertNotIn(private_error, json.dumps(result))
                 self.assertFalse(any(call.args[0].endswith(("/writer", "/claim"))
                                      for call in api.call_args_list))
