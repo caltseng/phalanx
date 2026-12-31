@@ -140,6 +140,7 @@
   let waitingRow = waiting;
   let closedWaitingRow = null;
   let waitingDetailFails = false;
+  let supersededDetailFails = false;
   let pending;
   let pendingSignal;
   const calls = [];
@@ -221,13 +222,14 @@
     async detail({ id, cursor, limit, signal }) {
       calls.push([id, cursor, limit]);
       if (offline) throw new Error("API offline");
+      if (id === superseded.id && supersededDetailFails) throw new Error("Detail unavailable");
       if (id === "wait") {
         if (waitingDetailFails) throw new Error("Detail unavailable");
         pendingSignal = signal;
         return new Promise(resolve => { pending = resolve; });
       }
       return snapshot("detail:" + id + ":" + cursor,
-        detailData([running, success, observed, ready, short, failure, draft, blocked, failedWithPr, cancelledWithPr]
+        detailData([running, success, observed, ready, short, failure, draft, blocked, failedWithPr, cancelledWithPr, superseded]
           .find(row => row.id === id), cursor));
     }
   };
@@ -1241,7 +1243,20 @@
     assert(group.open && [...group.querySelectorAll(".line > .reason-summary")]
       .map(node => node.textContent).join(", ") === "Superseded, Superseded",
     "Grouped items show the same short label in the final cell");
-    group.querySelector("summary").click();
+    await tick();
+    item(superseded.id).click();
+    await tick();
+    assert(root.querySelector("#detail-" + superseded.id), "Grouped work can show its detail");
+    root.querySelector(".cancel-group summary").click();
+    await tick();
+    supersededDetailFails = true;
+    const detailReads = calls.filter(([id]) => id === superseded.id).length;
+    refresh();
+    await tick();
+    assert(root.querySelector(".health strong").textContent === "Live" &&
+      item(superseded.id).getAttribute("aria-expanded") === "false" &&
+      calls.filter(([id]) => id === superseded.id).length === detailReads,
+    "Closing the cancellation group collapses the detail and stops polling it");
     assert(root.querySelector(".fgroup .captain-ref.captain-ended .t-muted .mark-captain") &&
       root.querySelector(".fgroup .captain-ref.captain-ended").textContent.includes("ended"),
     "Flag Captain reference uses a muted helmet and distinguishes ended");

@@ -933,7 +933,10 @@
       if (!body.contains(group)) return;
       if (group.matches(".cancel-group")) {
         if (group.open) expandedCancellations.add(group.dataset.group);
-        else expandedCancellations.delete(group.dataset.group);
+        else {
+          expandedCancellations.delete(group.dataset.group);
+          if (group.querySelector('button[data-item][aria-expanded="true"]')) toggle(state.expanded);
+        }
       } else if (group.matches(".fgroup")) {
         const wasOpen = state.flagGroups.has(group.dataset.kind);
         if (group.open) state.flagGroups.add(group.dataset.kind);
