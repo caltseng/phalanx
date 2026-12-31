@@ -5,7 +5,7 @@ import sys
 import textwrap
 import unittest
 
-from shard import select
+from shard import quarantine, select
 
 _HANGING_SHARD = textwrap.dedent("""
     import sys, threading, unittest
@@ -29,6 +29,14 @@ class _Test:
 
 
 class ShardTest(unittest.TestCase):
+    def test_quarantine_matches_exact_test_on_named_runner(self):
+        tests = [_Test("test_writer.Base.test_register"), _Test("test_other.Derived.test_register")]
+        entries = [{"test": tests[0].id(), "item": "work-item", "runners": ["windows-latest"]}]
+        self.assertEqual(quarantine(tests, entries, "windows-latest"), {tests[0].id(): "work-item"})
+        self.assertEqual(quarantine(tests, entries, "ubuntu-latest"), {})
+        with self.assertRaisesRegex(ValueError, "were not discovered"):
+            quarantine(tests[1:], entries, "windows-latest")
+
     def test_shards_run_every_test_exactly_once(self):
         tests = [_Test(f"test_{name}") for name in "gdbface"]
         for total in (1, 3, 10):

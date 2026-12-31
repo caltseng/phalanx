@@ -50,7 +50,25 @@ jobs:
         # Dump stacks and fail before the 20-minute job limit cancels the step and discards its log.
         env:
           PYTHONUNBUFFERED: "1"
-        run: python tests/shard.py ${{ matrix.shard }} ${{ matrix.target.shards }} --timeout 900
+        run: python tests/shard.py ${{ matrix.shard }} ${{ matrix.target.shards }} --timeout 900 --runner ${{ matrix.target.os }}
+
+  windows-quarantine:
+    name: Quarantined tests (windows-latest)
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 10
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-ci
+        with:
+          python-version: "3.12"
+
+      - name: Run quarantined tests
+        run: python tests/shard.py 1 1 --timeout 300 --runner windows-latest --quarantined-only
 
   envelope:
     name: Envelope probe

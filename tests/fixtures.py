@@ -117,10 +117,10 @@ def claim_stage(fixture, item_id, token, session_ref="fixture"):
 REQUEST_TIMEOUT = STARTUP_TIMEOUT = WAIT_SECONDS
 
 class ServerFixture:
-    def wait_execution(self, item_id, status):
+    def wait_execution(self, item_id, status, *, retry_store_busy=False):
         deadline = time.monotonic() + WAIT_SECONDS
         while True:
-            code, item = self.get(f"/v1/items/{item_id}", OWNER)
+            code, item = self.request(f"/v1/items/{item_id}", OWNER, retry_store_busy=retry_store_busy)
             self.assertEqual(code, 200, item)
             execution = item["execution"]
             if execution["state"]["status"] == status:
@@ -180,7 +180,7 @@ class ServerFixture:
         return self.request(path, token=token)
 
     def request(self, path, token=None, body=None, headers=None, *, method=None,
-                timeout=REQUEST_TIMEOUT, raw=False, url=None, key=None):
+                timeout=REQUEST_TIMEOUT, raw=False, url=None, key=None, retry_store_busy=False):
         headers = dict(headers or {})
         if token:
             headers["Authorization"] = f"Bearer {token}"
@@ -189,19 +189,32 @@ class ServerFixture:
         data = None if body is None else json.dumps(body).encode("utf-8")
         if data is not None:
             headers["Content-Type"] = "application/json"
-        try:
-            response = urlopen(Request((url or self.url) + path, data=data, headers=headers, method=method),
-                               timeout=timeout)
-        except HTTPError as error:
-            response = error
-        with response:
-            if response.code == 401:
-                self.assertEqual(response.headers["WWW-Authenticate"], "Bearer")
-            if raw:
-                return response.code, response.read()
-            if response.headers.get_content_type() == "application/json":
-                return response.code, json.load(response)
-            return response.code, response.read().decode("utf-8")
+        retried = False
+        while True:
+            try:
+                response = urlopen(Request((url or self.url) + path, data=data, headers=headers, method=method),
+                                   timeout=timeout)
+            except HTTPError as error:
+                response = error
+            with response:
+                if response.code == 401:
+                    self.assertEqual(response.headers["WWW-Authenticate"], "Bearer")
+                content = response.read()
+                if retry_store_busy and not retried and response.code == 503:
+                    from phalanx.api_client import _store_busy_retry
+
+                    detail = content.decode("utf-8", errors="replace")
+                    if _store_busy_retry(response, detail):
+                        print(f"Retrying {method or ('POST' if data is not None else 'GET')} after HTTP 503: "
+                              f"{detail}", flush=True)
+                        retried = True
+                        time.sleep(1)
+                        continue
+                if raw:
+                    return response.code, content
+                if response.headers.get_content_type() == "application/json":
+                    return response.code, json.loads(content)
+                return response.code, content.decode("utf-8")
 
 
 class SharedServerFixture(ServerFixture):
