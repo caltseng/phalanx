@@ -69,6 +69,40 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
         self.record_review(token, OTHER)
         self.assertTrue(self.work(token, *command, OTHER)["passed"])
 
+    def test_writer_status_projects_only_own_check_in_dependency_receipts(self):
+        for reviewed_head, merged_head in ((HEAD, HEAD), (None, HEAD), (HEAD, OTHER)):
+            with self.subTest(reviewed_head=reviewed_head, merged_head=merged_head):
+                upstream, token = self.checked_in_delivery(required=False)
+                if reviewed_head is not None:
+                    self.record_review(token, reviewed_head, verdict="CHANGES_REQUIRED")
+                    self.record_review(token, reviewed_head, source="Review result 2", reviewer="final-reviewer")
+                unrelated, unrelated_execution = self.item()
+                _, unrelated_token, _ = self.register(unrelated, unrelated_execution)
+                downstream, downstream_execution = self.pr_item("report", dependencies=[
+                    {"upstream_id": upstream["item_id"], "milestone": "checked_in"},
+                ])
+                _, downstream_token, _ = self.register(downstream, downstream_execution)
+                receipt = {"upstream_id": upstream["item_id"], "pr_url": PR_URL,
+                           "merged_head": None, "merge_commit": None, "independent_review": None,
+                           "verified": False}
+                self.assertEqual(self.work(downstream_token, "status")["check_in_receipts"], [receipt])
+
+                if merged_head != HEAD:
+                    self.capacity(token, "building")
+                    self.capacity(token, "delivering", merged_head)
+                self.observe(upstream, state="closed", merged=True, head_sha=merged_head, merge_commit=MERGE,
+                             merged_at=datetime.now(UTC).isoformat(), merge_method="squash_or_rebase")
+                receipt.update(merged_head=merged_head, merge_commit=MERGE)
+                if reviewed_head == merged_head:
+                    receipt.update(independent_review={"verdict": "APPROVE", "reviewer_type": "agent",
+                                                       "reviewer_id": "final-reviewer"}, verified=True)
+                self.assertEqual(self.work(downstream_token, "status")["check_in_receipts"], [receipt])
+                self.assertEqual(self.work(unrelated_token, "status")["check_in_receipts"], [])
+                self.ok(f"/v1/items/{upstream['item_id']}/executions/{upstream['id']}/timeline",
+                        downstream_token, code=403)
+                self.withdraw_binding(self.ok("/v1/writer", unrelated_token))
+                self.withdraw_binding(self.ok("/v1/writer", downstream_token))
+
     def test_replacement_writer_cannot_record_the_previous_writers_approval(self):
         binding, _ = self.checked_in_delivery(required=True)
         previous = binding["writer"]["id"]

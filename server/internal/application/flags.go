@@ -697,10 +697,15 @@ func (a *App) CurrentWriter(ctx context.Context, writerID string) (any, error) {
 		if err != nil {
 			return err
 		}
+		receipts, err := checkInReceipts(tx, writer.ItemID)
+		if err != nil {
+			return err
+		}
 		result = struct {
 			writerBinding
-			Flags []FlagView `json:"flags"`
-		}{binding, flags}
+			Flags           []FlagView       `json:"flags"`
+			CheckInReceipts []checkInReceipt `json:"check_in_receipts"`
+		}{binding, flags, receipts}
 		return nil
 	})
 	return result, err

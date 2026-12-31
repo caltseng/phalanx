@@ -87,6 +87,18 @@ func (tx *Tx) IndependentReviewReceipt(executionID, prURL, head, reviewerType, r
 	return &result, err
 }
 
+func (tx *Tx) LatestIndependentReview(executionID, prURL, head string) (*storage.ReviewVerdict, error) {
+	query := `SELECT ` + tx.json("details_json", "verdict") + `,` + tx.json("details_json", "reviewer_type") +
+		`,` + tx.json("details_json", "reviewer_id") + tx.exactHeadReviews() + ` ORDER BY version DESC LIMIT 1`
+	var result storage.ReviewVerdict
+	err := tx.conn.QueryRowContext(tx.ctx, query, executionID, prURL, head).
+		Scan(&result.Verdict, &result.ReviewerType, &result.ReviewerID)
+	if err == storage.ErrNotFound {
+		return nil, nil
+	}
+	return &result, err
+}
+
 func (tx *Tx) IndependentReviewChanged(executionID, prURL, head, start, end string, approved bool) (bool, error) {
 	comparison := "="
 	if approved {

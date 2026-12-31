@@ -22,6 +22,13 @@ themselves. A route test fails if any other route is missing from the spec.
 | Viewer | Google session for an email in `PHALANX_GOOGLE_VIEWER_EMAILS` | Board reads only; other routes return 403 `Read-only viewer access` |
 | Intake | Google access token ([ChatGPT dispatch](chatgpt-dispatch.md)) | Repositories, item create/read, owner inbox and replies only |
 
+`GET /v1/writer` (`phx work status`) includes `check_in_receipts` for the writer's own item's
+direct `checked_in` dependencies. Each entry identifies the upstream item, known PR URL,
+merged head and merge commit, and the latest recorded independent verdict and reviewer for
+that PR and head. Missing evidence is `null`. `verified` is false unless the dependency has
+a recorded merge and its latest exact-head verdict is `APPROVE`. This informational receipt
+does not prove pre-merge review timing, change dependency eligibility, or expose upstream timelines.
+
 Successful owner/runner bearer calls refresh the acting Captain's `heartbeat_at`
 once it is a minute old, renewing liveness without changing the declared stale window.
 `wake_at` advances only on a new wake count. Without it, scheduling starts at registration
