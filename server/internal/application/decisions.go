@@ -49,6 +49,7 @@ const (
 	CloseFailure  Event = "close_failure"
 	StopConfirmed Event = "stop_confirmed"
 	PRObserved    Event = "pr_observed"
+	ReadyRevoked  Event = "ready_revoked"
 	// ExternalDelivery records a checked_in target met by a verified merge made outside a Phalanx writer.
 	ExternalDelivery Event = "external_delivery"
 	Finalize         Event = "finalize"
@@ -477,6 +478,12 @@ func Decide(state State, event Event, options DecisionOptions) (State, error) {
 		return finalizeReport(state, status, evidence.StoredReport)
 	}
 	switch event {
+	case ReadyRevoked:
+		if state.Stage != Delivery {
+			return State{}, &Conflict{"Only delivery can revoke PR readiness"}
+		}
+		state.ReadyRevision = nil
+		return state, nil
 	case Claim:
 		if state.Status != Queued {
 			return State{}, &Conflict{"Only queued work can be claimed"}

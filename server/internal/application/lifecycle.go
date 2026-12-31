@@ -164,6 +164,9 @@ func (a *App) apply(tx storage.Tx, itemID string, row storage.Execution, state S
 	if event == Retry || retryAt != nil {
 		retryCount++
 	}
+	if event == ReadyRevoked {
+		readySince, retryAt = row.ReadySince, row.RetryAt
+	}
 	if err := tx.UpdateExecution(row.ID, row.Version, stateJSON, timestamp(now), readySince, retryAt, retryCount); err != nil {
 		return storage.Execution{}, err
 	}

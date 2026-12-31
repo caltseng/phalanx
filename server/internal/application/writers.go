@@ -303,6 +303,23 @@ func (a *App) releaseWriter(tx storage.Tx, writer storage.WriterRecord, reason s
 	if err != nil {
 		return err
 	}
+	if state.Stage == Delivery && state.ReadyRevision != nil &&
+		!Terminal(state.Status) && state.Stopping == nil && state.PendingOutput == nil {
+		superseded, err := readinessSuperseded(tx, row.ID, state.ReadyRevision.Head)
+		if err != nil {
+			return err
+		}
+		if superseded {
+			if err := a.revokeReadiness(tx, writer.ItemID, row, state); err != nil {
+				return err
+			}
+			row, err = tx.Execution(writer.ItemID, writer.ExecutionID)
+			if err != nil {
+				return err
+			}
+			state.ReadyRevision = nil
+		}
+	}
 	attempt, err := tx.OpenAttempt(row.ID)
 	if err != nil {
 		return err
@@ -520,9 +537,19 @@ func (a *App) WriterCapacity(ctx context.Context, writerID string, request contr
 				if err := tx.SetHandoff(execution.ID, request.HandoffHead); err != nil {
 					return err
 				}
+			} else if writer.BuildingRequestedAt != nil {
+				if err := a.revokeReadiness(tx, writer.ItemID, execution, state); err != nil {
+					return err
+				}
 			}
 			if err := tx.RelinquishBuilding(writerID); err != nil {
 				return err
+			}
+			// Before the revocation transition, rework could leave the reviewed head in state.
+			if writer.Building && state.ReadyRevision != nil && *request.HandoffHead == state.ReadyRevision.Head {
+				if err := refreshDependents(tx, writer.ItemID, "", a.Clock()); err != nil {
+					return err
+				}
 			}
 		} else {
 			now := a.Clock().UnixMilli()
@@ -537,6 +564,9 @@ func (a *App) WriterCapacity(ctx context.Context, writerID string, request contr
 			}
 			_, snapshot, err = a.acquireBuilding(tx, writer, nil)
 			if err != nil {
+				return err
+			}
+			if err := a.revokeReadiness(tx, writer.ItemID, execution, state); err != nil {
 				return err
 			}
 		}

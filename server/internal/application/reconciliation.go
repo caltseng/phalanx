@@ -238,6 +238,15 @@ func (a *App) advanceObservation(tx storage.Tx, itemID string, row storage.Execu
 	if err != nil {
 		return err
 	}
+	if !pull.Merged && (next.ReadyRevision != nil || Terminal(next.Status)) {
+		superseded, err := readinessSuperseded(tx, row.ID, pull.HeadSHA)
+		if err != nil {
+			return err
+		}
+		if superseded {
+			return a.revokeReadiness(tx, itemID, row, state)
+		}
+	}
 	first, err := contract.Canonical(state)
 	if err != nil {
 		return err
@@ -245,19 +254,6 @@ func (a *App) advanceObservation(tx storage.Tx, itemID string, row storage.Execu
 	second, err := contract.Canonical(next)
 	if err != nil || first == second {
 		return err
-	}
-	if !pull.Merged && Terminal(next.Status) {
-		handoff, err := tx.Handoff(row.ID)
-		if err != nil {
-			return err
-		}
-		rework, err := tx.WriterReworkOutstanding(row.ID)
-		if err != nil {
-			return err
-		}
-		if handoff != nil && *handoff != pull.HeadSHA || rework {
-			return nil
-		}
 	}
 	details := map[string]any{"pr": url, "pr_state": pull.State, "head": pull.HeadSHA, "observed_at": stamp}
 	if pull.Merged {
@@ -293,6 +289,26 @@ func (a *App) advanceObservation(tx storage.Tx, itemID string, row storage.Execu
 		return tx.EndWriters(row.ID, executionEndReason(after.Status), timestamp(a.Clock()))
 	}
 	return nil
+}
+
+func readinessSuperseded(tx storage.Tx, executionID, head string) (bool, error) {
+	handoff, err := tx.Handoff(executionID)
+	if err != nil {
+		return false, err
+	}
+	if handoff != nil && *handoff != head {
+		return true, nil
+	}
+	return tx.WriterReworkOutstanding(executionID)
+}
+
+func (a *App) revokeReadiness(tx storage.Tx, itemID string, row storage.Execution, state State) error {
+	if state.Stage != Delivery || state.ReadyRevision == nil || Terminal(state.Status) {
+		return nil
+	}
+	_, err := a.apply(tx, itemID, row, state, ReadyRevoked, map[string]string{"head": state.ReadyRevision.Head},
+		DecisionOptions{}, nil, nil)
+	return err
 }
 
 func (a *App) RecordLocalChecks(ctx context.Context, itemID, executionID string, request contract.LocalChecks) (any, error) {
