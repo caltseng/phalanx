@@ -6,7 +6,8 @@ import (
 
 func (tx *Tx) LatestObservationTime(executionID string) (*string, error) {
 	var result *string
-	err := tx.conn.QueryRowContext(tx.ctx, "SELECT "+tx.aggregateText("max", "last_observed_at")+" FROM github_observations WHERE execution_id=?",
+	err := tx.conn.QueryRowContext(tx.ctx, `SELECT (SELECT last_observed_at FROM github_observations
+		WHERE execution_id=? ORDER BY last_observed_at DESC LIMIT 1)`,
 		executionID).Scan(&result)
 	return result, err
 }

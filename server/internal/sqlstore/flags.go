@@ -318,16 +318,19 @@ func (tx *Tx) ObservationProjections(executionID string) ([]storage.ObservationP
 	merged := `e.status=` + tx.text("completed") + ` AND ` + tx.json("e.state_json", "final_output", "merge_commit") + ` IS NOT NULL`
 	deployment := tx.sql("json_type(o.observation_json,'$.deployment')", "bytes(json_typeof(o.observation_json::json -> 'deployment'))") + `=` + tx.text("object")
 	const observationOrder = `o.last_observed_at DESC,o.observed_at DESC,o.pr_url,o.head_sha,o.digest`
-	scope, parameters := "", []any{}
+	scope, single, parameters := "", "", []any{}
+	rank := `row_number() OVER (PARTITION BY o.execution_id ORDER BY ` + observationOrder + `)`
 	if executionID != "" {
 		scope = " AND e.id=?"
+		// One execution needs only its newest eligible row, so seek operator_observed instead of ranking history.
+		rank, single = "1", " AND o.execution_id=? ORDER BY "+observationOrder+" LIMIT 1"
 		parameters = append(parameters, executionID)
 	}
 	query := `WITH latest AS (
 		SELECT o.*,e.item_id,e.state_json,e.handoff_head,e.updated_at AS closed_at,
-		row_number() OVER (PARTITION BY o.execution_id ORDER BY ` + observationOrder + `) AS rank
+		` + rank + ` AS rank
 		FROM github_observations o JOIN executions e ON e.id=o.execution_id
-		WHERE (` + open + ` OR (` + merged + ` AND ` + deployment + `))` + scope + `
+		WHERE (` + open + ` OR (` + merged + ` AND ` + deployment + `))` + single + `
 		) SELECT latest.item_id,latest.execution_id,latest.state_json,latest.closed_at,
 		latest.observed_at,latest.last_observed_at,latest.observation_json,latest.handoff_head,checked.checked_at,checked.failures_json
 		FROM latest LEFT JOIN local_check_results checked ON checked.execution_id=latest.execution_id AND checked.head_sha=latest.head_sha

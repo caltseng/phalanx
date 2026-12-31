@@ -14,7 +14,7 @@ import (
 	"github.com/caltseng/phalanx/server/internal/testdb"
 )
 
-func dependencyStore(t *testing.T) (*sqlite.Store, *sql.DB) {
+func dependencyStore(t testing.TB) (*sqlite.Store, *sql.DB) {
 	t.Helper()
 	path, db := testdb.New(t)
 	if _, err := db.Exec(`INSERT INTO repositories VALUES ('fixture','https://github.com/example/fixture.git','stamp');
@@ -35,7 +35,7 @@ func dependencyStore(t *testing.T) (*sqlite.Store, *sql.DB) {
 	return store, db
 }
 
-func putDependencyState(t *testing.T, db *sql.DB, id string, previous *string, state State) {
+func putDependencyState(t testing.TB, db *sql.DB, id string, previous *string, state State) {
 	t.Helper()
 	text, err := contract.Canonical(state)
 	if err != nil {
