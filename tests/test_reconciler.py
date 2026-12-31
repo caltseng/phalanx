@@ -1272,6 +1272,25 @@ class ReconcilerPassTest(unittest.TestCase):
         reconciler.run_pass()
         self.assertEqual(sent, [{"event": "flag", **flag}])
 
+    def test_a_failing_owner_notification_does_not_block_later_flags(self):
+        api = FakeAPI([], {})
+        first = {"kind": "no_live_captain", "item_id": "", "execution_id": "", "captain_id": "",
+                 "reason": "No Captain", "recovery": "Start one", "first_seen": "t", "notify_owner": True,
+                 "source": "server"}
+        api.flags = [first, dict(first, kind="captain_session", captain_id="second")]
+        attempts = []
+
+        def notify(event):
+            attempts.append(event["kind"])
+            if event["kind"] == "no_live_captain":
+                raise OSError("unavailable")
+        reconciler = self.reconciler(api, notify=notify)
+        errors = reconciler.run_pass()["errors"]
+        self.assertEqual(len(errors), 1)
+        self.assertIn("unavailable", errors[0])
+        self.assertEqual(len(reconciler.run_pass()["errors"]), 1)
+        self.assertEqual(attempts, ["no_live_captain", "captain_session", "no_live_captain"])
+
     def test_an_unpublished_branch_is_checked_against_its_base(self):
         merged, ahead, missing = "a" * 32, "b" * 32 + "--check-branch", "three"
         self.repository({
