@@ -101,6 +101,7 @@ var routes = []routeSpec{
 	{"/v1/flags", "GET", "flags", boardReader, noOrigin, noOptions, (*Handler).serveFlags},
 	{"/v1/flags/clear", "POST", "flagClear", ownerRunner, noOrigin, jsonBody, serveFlagClear},
 	{"/v1/operator/executions", "GET", "operatorList", boardReader, noOrigin, noOptions, (*Handler).serveOperatorList},
+	{"/v1/operator/execution-pages", "GET", "operatorExecutionPages", boardReader, noOrigin, noOptions, (*Handler).serveOperatorExecutionPages},
 	{"/v1/operator/deployment-candidates", "GET", "deploymentCandidates", boardReader, noOrigin, noOptions, (*Handler).serveDeploymentCandidates},
 	{"/v1/operator/overview", "GET", "operatorOverview", boardReader, noOrigin, noOptions, (*Handler).serveOperatorOverview},
 	{"/v1/operator/pickup-links", "GET", "operatorPickupLinks", boardReader, noOrigin, noOptions, (*Handler).serveOperatorPickupLinks},

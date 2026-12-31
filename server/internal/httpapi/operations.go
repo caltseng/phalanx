@@ -1,12 +1,17 @@
 package httpapi
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/caltseng/phalanx/server/internal/application"
 	"github.com/caltseng/phalanx/server/internal/contract"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 // withBody validates a JSON body, reports path and body issues together, and
@@ -62,6 +67,95 @@ func (h *Handler) serveOperatorList(w http.ResponseWriter, r *http.Request, q *r
 		h.serveConditional(w, r, func(c application.ConditionalRead) (application.OperatorResponse, error) {
 			return h.App.OperatorList(q.ctx, request, c)
 		})
+	}
+}
+
+func (h *Handler) serveOperatorExecutionPages(w http.ResponseWriter, r *http.Request, q *requestState) {
+	sections := [...]struct{ name, kind, view string }{
+		{"open", "open", ""}, {"awaiting", "closed", "awaiting_merge"}, {"closed", "closed", "recent"},
+	}
+	if len(r.URL.RawQuery) > 16*1024 {
+		writeJSON(w, 400, map[string]string{"detail": "Execution pages query is too large"})
+		return
+	}
+	params, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		writeJSON(w, 400, map[string]string{"detail": "Invalid execution pages request"})
+		return
+	}
+	count := 0
+	for _, section := range sections {
+		if params.Has(section.name) {
+			count++
+		}
+	}
+	if count < 2 {
+		writeJSON(w, 400, map[string]string{"detail": "At least two execution pages are required"})
+		return
+	}
+	type page struct {
+		Section string `json:"section"`
+		Status  int    `json:"status"`
+		ETag    string `json:"etag,omitempty"`
+		Body    any    `json:"body,omitempty"`
+	}
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.Header().Set("Cache-Control", "private, no-store")
+	encoder := json.NewEncoder(w)
+	controller := http.NewResponseController(w)
+	started := false
+	for _, section := range sections {
+		if !params.Has(section.name) {
+			continue
+		}
+		if q.ctx.Err() != nil {
+			return
+		}
+		raw := params.Get(section.name)
+		values, parseErr := url.ParseQuery(raw)
+		query, issues := contract.ValidateOperatorQuery(values)
+		tag := params.Get(section.name + "_etag")
+		result := page{Section: section.name, Status: 422}
+		if len(params[section.name]) == 1 && parseErr == nil && len(raw) <= 4096 &&
+			len(issues) == 0 && query.Cursor == nil && query.Kind == section.kind &&
+			query.ClosedView == section.view && !query.PendingTerminalPR && !query.PendingReadyPR && len(tag) <= 128 {
+			// Three serial reads must fit inside the board's 12-second request budget.
+			ctx, cancel := context.WithTimeout(q.ctx, 3*time.Second)
+			response, readErr := h.App.OperatorList(ctx, query, application.ConditionalRead{
+				Path: "/v1/operator/executions", Query: raw, IfNoneMatch: tag,
+			})
+			timedOut := errors.Is(ctx.Err(), context.DeadlineExceeded)
+			cancel()
+			if q.ctx.Err() != nil {
+				return
+			}
+			var invalid *application.BadRequest
+			switch {
+			case timedOut:
+				result.Status = 503
+			case errors.As(readErr, &invalid):
+				result.Status = 400
+			case storage.IsBusy(readErr):
+				result.Status = 503
+			case readErr != nil:
+				result.Status = 500
+				if h.Logger != nil && q.ctx.Err() == nil {
+					h.Logger.Error("Execution page read failed", "section", section.name, "error", readErr)
+				}
+			case response.NotModified:
+				result.Status, result.ETag = 304, response.ETag
+			default:
+				result.Status, result.ETag, result.Body = 200, response.ETag, response.Body
+			}
+		}
+		if !started {
+			w.WriteHeader(http.StatusOK)
+			started = true
+		}
+		// Don't hold the open page behind work for the two history views.
+		if encoder.Encode(result) != nil || controller.Flush() != nil {
+			return
+		}
 	}
 }
 

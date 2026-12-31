@@ -26,10 +26,13 @@
     const transport = window.PhalanxOperatorHttp.client(token, options);
     const { read } = transport;
     const projections = new WeakMap();
-    async function projected(path, signal, project) {
-      const body = await read(path, signal);
+    function projectBody(body, project) {
       if (!projections.has(body)) projections.set(body, project(body));
       return projections.get(body);
+    }
+
+    async function projected(path, signal, project) {
+      return projectBody(await read(path, signal), project);
     }
 
     function query(limit, cursor) {
@@ -182,6 +185,22 @@
       };
     }
 
+    function listQuery({ kind, closedView, cursor, limit }) {
+      if (!["open", "awaiting", "closed"].includes(kind)) throw new Error("Invalid work list.");
+      const params = query(limit, cursor);
+      params.set("kind", kind === "awaiting" ? "closed" : kind);
+      if (closedView) params.set("closed_view", closedView);
+      for (const name of FILTERS) {
+        const value = filters.get(name);
+        if (value) params.set(name, value);
+      }
+      return params.toString();
+    }
+
+    const listPage = (result, limit) => ({
+      items: pageRows(result.items, limit).map(item), nextCursor: nextCursor(result.next_cursor)
+    });
+
     return {
       owner: signal => read("/v1/owner/status", signal),
       async overview({ signal }) {
@@ -265,19 +284,13 @@
           createdAt: row.execution.created_at, lastAdvancedAt: row.execution.updated_at
         };
       },
-      async list({ kind, closedView, cursor, limit, signal }) {
-        if (!["open", "awaiting", "closed"].includes(kind)) throw new Error("Invalid work list.");
-        const params = query(limit, cursor);
-        params.set("kind", kind === "awaiting" ? "closed" : kind);
-        if (closedView) params.set("closed_view", closedView);
-        for (const name of FILTERS) {
-          const value = filters.get(name);
-          if (!value) continue;
-          params.set(name, value);
-        }
-        return projected(EXECUTIONS + "?" + params, signal, result => ({
-          items: pageRows(result.items, limit).map(item), nextCursor: nextCursor(result.next_cursor)
-        }));
+      async list(options) {
+        return projected(EXECUTIONS + "?" + listQuery(options), options.signal,
+          result => listPage(result, options.limit));
+      },
+      listBatch(options, signal) {
+        return transport.executionPages(options.map(entry => ({ kind: entry.kind, query: listQuery(entry) })), signal)
+          .map((result, index) => result.then(body => projectBody(body, page => listPage(page, options[index].limit))));
       },
       async currentItem(id, signal) {
         return projected("/v1/operator/items/" + identifier(id, ITEM_ID), signal, result => item(result.item));

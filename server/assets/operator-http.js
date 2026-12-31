@@ -38,6 +38,7 @@
   // Bearer requests omit cookies; tokenless requests send the same-origin session cookie.
   function client(token, { rejected, session = false } = {}) {
     const snapshots = new Map();
+    let executionPagesAvailable = true;
 
     async function request(path, { headers = {}, ...options } = {}) {
       const response = await fetch(path, {
@@ -47,6 +48,15 @@
       });
       if ((token || session) && response.status === 401) rejected?.();
       return response;
+    }
+
+    function remember(path, etag, body) {
+      snapshots.delete(path);
+      if (etag) {
+        snapshots.set(path, { etag, body });
+        if (snapshots.size > 64) snapshots.delete(snapshots.keys().next().value);
+      }
+      return body;
     }
 
     async function read(path, signal, accept = "application/json") {
@@ -72,13 +82,68 @@
         throw new Error("The server returned an unexpected response type.");
       }
       const body = await (accept === "application/json" ? response.json() : response.text());
-      const etag = response.headers.get("etag");
-      if (etag) {
-        snapshots.delete(path);
-        snapshots.set(path, { etag, body });
-        if (snapshots.size > 64) snapshots.delete(snapshots.keys().next().value);
-      } else snapshots.delete(path);
-      return body;
+      return remember(path, response.headers.get("etag"), body);
+    }
+
+    function executionPages(entries, signal) {
+      const pathFor = query => "/v1/operator/executions?" + query;
+      if (!executionPagesAvailable) return entries.map(({ query }) => read(pathFor(query), signal));
+      const params = new URLSearchParams();
+      const pending = new Map();
+      const results = entries.map(({ kind, query }) => new Promise((resolve, reject) => {
+        const path = pathFor(query);
+        const cached = snapshots.get(path);
+        params.set(kind, query);
+        if (cached) params.set(kind + "_etag", cached.etag);
+        pending.set(kind, { path, cached, resolve, reject });
+      }));
+      async function receive() {
+        const type = "application/x-ndjson";
+        const response = await request("/v1/operator/execution-pages?" + params, {
+          signal, headers: { Accept: type }
+        });
+        if (response.status === 404) {
+          executionPagesAvailable = false;
+          for (const { path, resolve, reject } of pending.values()) read(path, signal).then(resolve, reject);
+          return;
+        }
+        if (!response.ok || response.headers.get("content-type")?.split(";")[0] !== type) {
+          throw new Error("Could not read execution pages (HTTP " + response.status + ").");
+        }
+        const decoder = new TextDecoder();
+        const reader = response.body.getReader();
+        let buffer = "";
+        try {
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            const lines = (buffer + decoder.decode(value, { stream: true })).split("\n");
+            buffer = lines.pop();
+            for (const line of lines) {
+              const { section, status, etag, body } = JSON.parse(line);
+              const target = pending.get(section);
+              if (!target) continue;
+              pending.delete(section);
+              if (status === 304 && target.cached && etag === target.cached.etag) {
+                target.resolve(target.cached.body);
+              } else if (status === 200 && typeof etag === "string" && body) {
+                // A newer standalone page read may have already replaced this snapshot.
+                if (snapshots.get(target.path) === target.cached) remember(target.path, etag, body);
+                target.resolve(body);
+              } else {
+                target.reject(new Error("Could not read " + section + " executions (status " + status + ")."));
+              }
+            }
+          }
+        } finally {
+          await reader.cancel();
+        }
+        if (pending.size) throw new Error("Execution pages response ended early.");
+      }
+      receive().catch(error => {
+        for (const { reject } of pending.values()) reject(error);
+      });
+      return results;
     }
 
     function write(path, { headers = {}, ...options }) {
@@ -89,7 +154,7 @@
       });
     }
 
-    return { read, write };
+    return { read, write, executionPages };
   }
 
   window.PhalanxOperatorHttp = { client, credentials, validToken: token => TOKEN.test(token) };

@@ -208,24 +208,27 @@ See [creator-owned cleanup](direct-path.md#creator-owned-session-cleanup).
 
 ## Operator board data
 
-Board lists, overview and groups are read-only projections of persisted state. They
-support the ETag reads above. Pages default to 25 entries; `limit` accepts 1-100. Follow
-`next_cursor` with unchanged filters until null. Live rows can cross a cursor; refresh
-from the first page for current order. Filtered pages
-inspect at most 2,000 candidates (except closed `pending_*_pr` filters) and may return an
-empty page with a cursor. Group
+Board lists, overview and groups are read-only, ETag-readable projections of persisted
+state. Pages default to 25; `limit` accepts 1-100. Follow `next_cursor` with
+unchanged filters until null. Rows can cross a live cursor;
+restart from page one. Filtered pages inspect at most 2,000 candidates (except closed
+`pending_*_pr` filters) and may be empty with a cursor. Group
 rollups cover only the returned page (`scope: "page"`).
 
 With `kind=closed`, `closed_view=awaiting_merge` selects ready handoffs with an
 observed open primary PR; `closed_view=recent` selects the rest. Cursors are
 view-specific. Omit `closed_view` for full history.
 
-PR fields and duplicate counts come only from the latest reconciler GitHub observation,
-never from a writer's claim. `active_started_at` is the first attempt start; queue time
-never counts as active work. Timeline result reasons are derived only from persisted
+`GET /v1/operator/execution-pages` streams 2-3 uncursored first pages as NDJSON
+(`section`, `status`, `etag`, `body` on `200`), Open first; query parameters `open`,
+`awaiting`, `closed`, optional `<section>_etag`.
+
+PR fields and duplicate counts come only from the latest reconciler GitHub observation.
+`active_started_at` is the first attempt start; queue time
+is never active work. Timeline result reasons derive only from persisted
 outcome, check and failure fields, redact credentials and are at most 400 characters. To
-correlate an item, read `GET /v1/items/{item_id}` for its current `execution.id`, then
-page `GET /v1/operator/executions/{execution_id}/timeline`. Board UI semantics are in
+correlate an item, page `GET /v1/operator/executions/{execution_id}/timeline` using
+`execution.id` from `GET /v1/items/{item_id}`. Board UI semantics:
 [DASHBOARD.md](../DASHBOARD.md).
 
 ## GitHub observations
