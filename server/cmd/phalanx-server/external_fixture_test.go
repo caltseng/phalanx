@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -37,9 +38,16 @@ func (k fixtureKeys) RoundTrip(req *http.Request) (*http.Response, error) {
 		Body: io.NopCloser(bytes.NewReader(k))}, nil
 }
 
-type fixtureQueue struct{}
+type fixtureQueue struct{ block bool }
 
-func (fixtureQueue) CreateWake(_ context.Context, wake application.WakeCreation) error {
+func (q fixtureQueue) CreateWake(ctx context.Context, wake application.WakeCreation) error {
+	if q.block {
+		if _, err := fmt.Fprintf(os.Stdout, "fixture blocked wake %s %d\n", wake.Generation, wake.Deadline.Unix()); err != nil {
+			return err
+		}
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	_, err := fmt.Fprintf(os.Stdout, "fixture wake %s %d\n", wake.Generation, wake.Deadline.Unix())
 	return err
 }
@@ -131,8 +139,10 @@ func TestExternalFixtureProcess(t *testing.T) {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, nil)))
 	deps := maintenanceDependencies{clock: func() time.Time { return time.Unix(seconds, 0) },
-		keyClient: &http.Client{Transport: fixtureKeys(jwks)}, dispatcher: fixtureQueue{}}
+		keyClient: &http.Client{Transport: fixtureKeys(jwks)},
+		dispatcher: fixtureQueue{block: os.Getenv("PHALANX_EXTERNAL_FIXTURE_BLOCK_WAKE") == "1"}}
 	if err := serve(ctx, config, deps); err != nil {
 		t.Fatal(err)
 	}

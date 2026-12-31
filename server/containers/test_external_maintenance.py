@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import re
-import socket
 import subprocess
 import time
 import unittest
@@ -79,11 +78,15 @@ class ExternalMaintenance(unittest.TestCase):
                 time.sleep(0.1)
             self.fail(reason)
 
-        def startup(seconds):
+        def logs(container):
+            return h.run(h.docker + ["logs", container], timeout=10)
+
+        def startup(seconds, *, block_wake=False):
             override.write_text(json.dumps({"services": {"api": {
                 "entrypoint": ["/external-fixture"],
                 "command": ["-test.run=^TestExternalFixtureProcess$", "-test.v"],
-                "environment": dict(SETTINGS, PHALANX_EXTERNAL_FIXTURE_CLOCK=str(seconds)),
+                "environment": dict(SETTINGS, PHALANX_EXTERNAL_FIXTURE_CLOCK=str(seconds),
+                                    PHALANX_EXTERNAL_FIXTURE_BLOCK_WAKE="1" if block_wake else "0"),
                 "volumes": [f"{binary}:/external-fixture:ro", f"{state / 'jwks.json'}:/fixture-jwks.json:ro"],
             }}}))
             compose = h.compose + ["-f", str(override)]
@@ -91,15 +94,8 @@ class ExternalMaintenance(unittest.TestCase):
             h.run(compose + ["up", "-d", "--no-deps", "--force-recreate", "api"])
             container = h.run(compose + ["ps", "-q", "api"])
 
-            def listening():
-                try:
-                    with socket.create_connection(("127.0.0.1", h.settings["api_port"]), timeout=0.25):
-                        return True
-                except OSError:
-                    return False
-
-            eventually(listening, "external PID 1 did not listen")
-            print(f"External PID 1: Compose start to TCP readiness {time.monotonic() - start:.2f}s", flush=True)
+            eventually(lambda: "Phalanx Go server listening" in logs(container), "external PID 1 did not listen")
+            print(f"External PID 1: Compose start to API readiness {time.monotonic() - start:.2f}s", flush=True)
             self.assertEqual(h.run(h.docker + ["inspect", "--format", "{{.Path}} {{.HostConfig.ReadonlyRootfs}}",
                                               container]), "/external-fixture true")
             self.assertEqual(h.sql("SELECT requested_epoch FROM phalanx.maintenance_wake"), "10")
@@ -115,8 +111,10 @@ class ExternalMaintenance(unittest.TestCase):
         def counts(intents, reports):
             self.assertEqual(h.sql("SELECT count(*) FROM phalanx.report_finalizations"), str(intents))
             self.assertEqual(h.sql("SELECT count(*) FROM phalanx.reports"), str(reports))
-            self.assertEqual(h.sql("SELECT count(*) FROM phalanx.transition_history "
-                                   "WHERE event=phalanx.bytes('finalize')"), str(reports))
+            self.assertEqual(h.sql(
+                "SELECT count(*) || ':' || count(DISTINCT execution_id) FROM phalanx.transition_history "
+                "WHERE event=phalanx.bytes('finalize') AND phalanx.json_document(details_json)->>'report' IS NOT NULL"),
+                f"{reports}:{reports}")
 
         def wake(generation=None):
             role = "scheduler" if generation is None else "task"
@@ -132,22 +130,35 @@ class ExternalMaintenance(unittest.TestCase):
             finally:
                 connection.close()
 
-        before = startup(START)
-        counts(33, 0)
-        stop(before, "TERM", "0")
-        counts(33, 0)
-
-        precommit = startup(START)
         h.sql("""
             CREATE FUNCTION phalanx.fixture_precommit() RETURNS trigger LANGUAGE plpgsql
             AS $$ BEGIN PERFORM pg_sleep(20); RETURN OLD; END $$;
             CREATE CONSTRAINT TRIGGER fixture_precommit AFTER DELETE ON phalanx.report_finalizations
             DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION phalanx.fixture_precommit();""")
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            request = pool.submit(wake)
+        def at_commit():
             eventually(lambda: h.sql(
                 "SELECT count(*) FROM pg_stat_activity WHERE usename='phalanx_runtime' "
                 "AND wait_event='PgSleep' AND lower(query)='commit'") == "1", "report transaction did not reach COMMIT")
+
+        before = startup(START)
+        counts(33, 0)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            request = pool.submit(wake)
+            at_commit()
+            stop(before, "TERM", "0")
+            self.assertEqual(request.result(timeout=15), 204)
+        counts(33, 0)
+        matches = re.findall(r"^fixture wake ([0-9a-f]{32}) (\d+)$", logs(before), re.MULTILINE)
+        self.assertEqual(len(matches), 1)
+        generation, deadline = matches[0]
+        self.assertEqual(int(deadline), START)
+        self.assertEqual(h.sql(
+            "SELECT convert_from(generation, 'UTF8') FROM phalanx.maintenance_wake WHERE confirmed"), generation)
+
+        precommit = startup(START)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            request = pool.submit(wake, generation)
+            at_commit()
             stop(precommit, "KILL", "137")
             with self.assertRaises(OSError):
                 request.result(timeout=15)
@@ -157,29 +168,34 @@ class ExternalMaintenance(unittest.TestCase):
         counts(33, 0)
         self.assertEqual(h.sql("SELECT drain_until_ms FROM phalanx.maintenance_wake"), str((START + 45) * 1000))
 
-        committed = startup(START + 45)
+        committed = startup(START + 45, block_wake=True)
         counts(33, 0)
-        self.assertEqual(wake(), 204)
-        counts(1, 32)
-        matches = re.findall(r"^fixture wake ([0-9a-f]{32}) (\d+)$",
-                             h.run(h.docker + ["logs", committed]), re.MULTILINE)
-        self.assertEqual(len(matches), 1)
-        generation, deadline = matches[0]
-        self.assertEqual(int(deadline), START + 45)
-        self.assertEqual(h.sql(
-            "SELECT convert_from(generation, 'UTF8') FROM phalanx.maintenance_wake WHERE confirmed"), generation)
-        stop(committed, "KILL", "137")
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            request = pool.submit(wake)
+            eventually(lambda: "fixture blocked wake " in logs(committed), "successor did not reach the dispatcher")
+            counts(1, 32)
+            matches = re.findall(r"^fixture blocked wake ([0-9a-f]{32}) (\d+)$", logs(committed), re.MULTILINE)
+            self.assertEqual(len(matches), 1)
+            generation, deadline = matches[0]
+            self.assertEqual(int(deadline), START + 45)
+            self.assertEqual(h.sql(
+                "SELECT convert_from(generation, 'UTF8') FROM phalanx.maintenance_wake "
+                "WHERE NOT confirmed AND creator IS NOT NULL"), generation)
+            stop(committed, "KILL", "137")
+            with self.assertRaises(OSError):
+                request.result(timeout=15)
 
         last = startup(START + 45)
         counts(1, 32)
-        self.assertEqual(wake(generation), 204)
+        self.assertEqual(wake(), 204)
         counts(0, 33)
         self.assertEqual(wake(generation), 204)
         self.assertEqual(wake(), 204)
         counts(0, 33)
         self.assertEqual(h.sql("SELECT count(DISTINCT execution_id) FROM phalanx.reports"), "33")
         self.assertEqual(h.sql("SELECT count(*) FROM phalanx.maintenance_wake WHERE generation IS NOT NULL"), "0")
-        self.assertNotIn("fixture wake ", h.run(h.docker + ["logs", last]))
+        self.assertNotIn("fixture wake ", logs(last))
         stop(last, "TERM", "0")
-        print("External maintenance: deferred COMMIT rolled back; committed page survived; "
-              "one successor finished exactly 33 reports without ordinary API traffic", flush=True)
+        print("External maintenance: TERM handed off interrupted work; KILL rolled back deferred COMMIT; "
+              "KILL after commit left an unconfirmed successor; replacement sweep completed exactly 33 reports "
+              "without ordinary API traffic", flush=True)
