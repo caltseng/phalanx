@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 // WakeDispatcher hands a reserved successor to the wake transport.
@@ -17,10 +19,21 @@ type WakeDispatcher interface {
 // ErrMaintenanceHandoff reports a required successor that was not confirmed.
 var ErrMaintenanceHandoff = errors.New("maintenance successor handoff failed")
 
+// PublishMaintenanceHint checks committed work and coalesces the next wake.
+func (a *App) PublishMaintenanceHint(ctx context.Context, dispatcher WakeDispatcher) error {
+	ctx = storage.WithBoundedCleanup(ctx)
+	creation, err := a.ReserveMaintenanceWake(ctx)
+	if err != nil || creation == nil {
+		return err
+	}
+	return a.createMaintenanceWake(ctx, *creation, dispatcher)
+}
+
 // MaintenanceWake describes one transport-authenticated delivery. An empty
 // Generation is the independent sweep; otherwise it is the delivered task name.
 type MaintenanceWake struct {
 	Generation string
+	Startup    bool // reconcile startup work if a task turns out to be a no-op
 	// Admission closes at shutdown: no new units start, but a claimed drain
 	// still finishes and hands off within ctx.
 	Admission            context.Context
@@ -72,10 +85,17 @@ func (a *App) ServeMaintenanceWake(ctx context.Context, wake MaintenanceWake, di
 		}
 	}
 	if creation == nil {
+		if drain == nil && wake.Startup && wake.Generation != "" {
+			return a.PublishMaintenanceHint(ctx, dispatcher)
+		}
 		return nil
 	}
-	created := dispatcher.CreateWake(ctx, *creation)
-	complete := a.CompleteWakeCreation(ctx, *creation, created == nil)
+	return a.createMaintenanceWake(ctx, *creation, dispatcher)
+}
+
+func (a *App) createMaintenanceWake(ctx context.Context, creation WakeCreation, dispatcher WakeDispatcher) error {
+	created := dispatcher.CreateWake(ctx, creation)
+	complete := a.CompleteWakeCreation(ctx, creation, created == nil)
 	if created != nil {
 		return errors.Join(ErrMaintenanceHandoff, created, complete)
 	}

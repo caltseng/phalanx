@@ -39,15 +39,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.serveMaintenance(w, r)
 		return
 	}
+	if !h.admit(w) {
+		return
+	}
+	if h.Maintenance != nil && h.Maintenance.External {
+		r, w = h.maintenanceProducer(r, w)
+	}
 	h.serveHTTP(w, r, match, false)
 }
 
 // Pass the matcher through to MCP so tool calls can re-enter this pipeline without a
 // dependency from the route table's handlers back to the table initializer.
 func (h *Handler) serveHTTP(w http.ResponseWriter, r *http.Request, match routeMatcher, recheckIntake bool) {
-	if !h.admit(w) {
-		return
-	}
 	route, allowed := match(r.URL.Path, r.Method)
 	if route.routeSpec == nil {
 		writeJSON(w, http.StatusNotFound, map[string]any{"detail": "Not Found"})

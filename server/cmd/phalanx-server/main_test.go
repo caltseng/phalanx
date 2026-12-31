@@ -183,23 +183,39 @@ func TestMaintenanceReceiverIsOptInAndValidated(t *testing.T) {
 	if _, err := run(false, nil); err == nil {
 		t.Error("Receiver accepted outside container PostgreSQL mode")
 	}
+	for _, mode := range []string{"receiver-only", "external"} {
+		change := map[string]string{"PHALANX_MAINTENANCE_MODE": mode}
+		var epoch int64
+		if mode == "external" {
+			change["PHALANX_MAINTENANCE_AUDIT_EPOCH"] = "42"
+			epoch = 42
+		}
+		if settings, err := run(true, change); err != nil || settings.auditEpoch != epoch {
+			t.Errorf("%s: got %+v, %v", mode, settings, err)
+		}
+	}
 	for name, change := range map[string]map[string]string{
-		"settings without switch":  {"PHALANX_MAINTENANCE_RECEIVER": "-"},
-		"settings with switch off": {"PHALANX_MAINTENANCE_RECEIVER": "0"},
-		"ambiguous switch":         {"PHALANX_MAINTENANCE_RECEIVER": "true"},
-		"partial":                  {"PHALANX_MAINTENANCE_SCHEDULER_IDENTITY": "-"},
-		"http audience":            {"PHALANX_MAINTENANCE_AUDIENCE": "http://phalanx-abc123-uc.a.run.app"},
-		"audience path":            {"PHALANX_MAINTENANCE_AUDIENCE": "https://phalanx-abc123-uc.a.run.app/internal/maintenance"},
-		"audience port":            {"PHALANX_MAINTENANCE_AUDIENCE": "https://phalanx-abc123-uc.a.run.app:443"},
-		"audience slash":           {"PHALANX_MAINTENANCE_AUDIENCE": "https://phalanx-abc123-uc.a.run.app/"},
-		"custom domain audience":   {"PHALANX_MAINTENANCE_AUDIENCE": "https://phalanx.example.com"},
-		"short queue":              {"PHALANX_MAINTENANCE_QUEUE": "maintenance"},
-		"queue suffix":             {"PHALANX_MAINTENANCE_QUEUE": "projects/phalanx-prod/locations/us-central1/queues/maintenance/tasks"},
-		"user task identity":       {"PHALANX_MAINTENANCE_TASK_IDENTITY": "owner@example.com=111"},
-		"foreign-project identity": {"PHALANX_MAINTENANCE_TASK_IDENTITY": "phalanx-wake@other-project.iam.gserviceaccount.com=111"},
-		"identity without subject": {"PHALANX_MAINTENANCE_TASK_IDENTITY": "phalanx-wake@phalanx-prod.iam.gserviceaccount.com"},
-		"shared identity":          {"PHALANX_MAINTENANCE_SCHEDULER_IDENTITY": "phalanx-wake@phalanx-prod.iam.gserviceaccount.com=111"},
-		"shared subject":           {"PHALANX_MAINTENANCE_SCHEDULER_IDENTITY": "phalanx-sweep@phalanx-prod.iam.gserviceaccount.com=111"},
+		"unknown mode":              {"PHALANX_MAINTENANCE_MODE": "producers"},
+		"epoch without external":    {"PHALANX_MAINTENANCE_AUDIT_EPOCH": "42"},
+		"external without epoch":    {"PHALANX_MAINTENANCE_MODE": "external"},
+		"external with zero epoch":  {"PHALANX_MAINTENANCE_MODE": "external", "PHALANX_MAINTENANCE_AUDIT_EPOCH": "0"},
+		"external without receiver": {"PHALANX_MAINTENANCE_MODE": "external", "PHALANX_MAINTENANCE_AUDIT_EPOCH": "42", "PHALANX_MAINTENANCE_RECEIVER": "-"},
+		"settings without switch":   {"PHALANX_MAINTENANCE_RECEIVER": "-"},
+		"settings with switch off":  {"PHALANX_MAINTENANCE_RECEIVER": "0"},
+		"ambiguous switch":          {"PHALANX_MAINTENANCE_RECEIVER": "true"},
+		"partial":                   {"PHALANX_MAINTENANCE_SCHEDULER_IDENTITY": "-"},
+		"http audience":             {"PHALANX_MAINTENANCE_AUDIENCE": "http://phalanx-abc123-uc.a.run.app"},
+		"audience path":             {"PHALANX_MAINTENANCE_AUDIENCE": "https://phalanx-abc123-uc.a.run.app/internal/maintenance"},
+		"audience port":             {"PHALANX_MAINTENANCE_AUDIENCE": "https://phalanx-abc123-uc.a.run.app:443"},
+		"audience slash":            {"PHALANX_MAINTENANCE_AUDIENCE": "https://phalanx-abc123-uc.a.run.app/"},
+		"custom domain audience":    {"PHALANX_MAINTENANCE_AUDIENCE": "https://phalanx.example.com"},
+		"short queue":               {"PHALANX_MAINTENANCE_QUEUE": "maintenance"},
+		"queue suffix":              {"PHALANX_MAINTENANCE_QUEUE": "projects/phalanx-prod/locations/us-central1/queues/maintenance/tasks"},
+		"user task identity":        {"PHALANX_MAINTENANCE_TASK_IDENTITY": "owner@example.com=111"},
+		"foreign-project identity":  {"PHALANX_MAINTENANCE_TASK_IDENTITY": "phalanx-wake@other-project.iam.gserviceaccount.com=111"},
+		"identity without subject":  {"PHALANX_MAINTENANCE_TASK_IDENTITY": "phalanx-wake@phalanx-prod.iam.gserviceaccount.com"},
+		"shared identity":           {"PHALANX_MAINTENANCE_SCHEDULER_IDENTITY": "phalanx-wake@phalanx-prod.iam.gserviceaccount.com=111"},
+		"shared subject":            {"PHALANX_MAINTENANCE_SCHEDULER_IDENTITY": "phalanx-sweep@phalanx-prod.iam.gserviceaccount.com=111"},
 	} {
 		if settings, err := run(true, change); err == nil {
 			t.Errorf("%s accepted: %+v", name, settings)

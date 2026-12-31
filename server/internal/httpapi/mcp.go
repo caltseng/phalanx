@@ -338,7 +338,9 @@ func (h *Handler) callMCPTool(r *http.Request, params map[string]any, q *request
 	request.RequestURI = request.URL.RequestURI()
 	request.Host, request.RemoteAddr, request.TLS, request.Header = r.Host, r.RemoteAddr, r.TLS, header
 	response := httptest.NewRecorder()
-	h.serveHTTP(response, request, q.match, q.role == "intake")
+	if h.admit(response) {
+		h.serveHTTP(response, request, q.match, q.role == "intake")
+	}
 	text := response.Body.String()
 	if response.Code >= 400 {
 		return mcpText(fmt.Sprintf("HTTP %d: %s", response.Code, text), true), nil

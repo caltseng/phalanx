@@ -97,11 +97,17 @@ func (tx *Tx) ScheduleDependencyRefresh(upstreamID string, cursor *string, nowNS
 	_, err := tx.conn.ExecContext(tx.ctx, `INSERT INTO dependency_refresh_jobs (upstream_id,cursor,scheduled_at) VALUES (?, ?, ?)
 		ON CONFLICT(upstream_id) DO UPDATE SET cursor=excluded.cursor, scheduled_at=excluded.scheduled_at`,
 		upstreamID, cursor, nowNS)
+	if err == nil {
+		storage.HintMaintenance(tx.ctx)
+	}
 	return err
 }
 
 func (tx *Tx) StartDependencyAudit() error {
 	_, err := tx.conn.ExecContext(tx.ctx, `UPDATE dependency_audit SET cursor=`+tx.text("")+` WHERE id=1 AND cursor IS NULL`)
+	if err == nil {
+		storage.HintMaintenance(tx.ctx)
+	}
 	return err
 }
 
@@ -131,6 +137,9 @@ func (tx *Tx) DependencyAuditItems(cursor string, limit int) ([]string, error) {
 
 func (tx *Tx) SetDependencyAuditCursor(cursor *string) error {
 	_, err := tx.conn.ExecContext(tx.ctx, "UPDATE dependency_audit SET cursor=? WHERE id=1", cursor)
+	if err == nil && cursor != nil {
+		storage.HintMaintenance(tx.ctx)
+	}
 	return err
 }
 
