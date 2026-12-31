@@ -661,7 +661,7 @@
       });
       const before = conditionalReads;
       allNotModified = true;
-      app.intervals.find(timer => timer.delay === 15000).callback();
+      app.doc.dispatchEvent(new app.win.Event("visibilitychange"));
       await until(() => conditionalReads >= before + expectedReads);
       await new Promise(resolve => app.win.requestAnimationFrame(() => app.win.requestAnimationFrame(resolve)));
       mutations.push(...observer.takeRecords());
