@@ -227,38 +227,29 @@ GitHub protections still apply.
 
 ### Target branch advances
 
-For review of the same PR, head, base repository and base ref, use
-`$work compare-base <old-base> <new-base> <head>` to check for path overlap. A disjoint
-advance can preserve review evidence for the unchanged head, but says nothing about
-integration: a new caller can break against a renamed function in another file. Overlap,
-conflict, a rewrite, or an unverifiable comparison requires revalidation under the review
-policy. Neither mergeability nor GitHub accepting old checks under non-strict rules proves
-that the checks ran on the combination.
+For the same PR, head, base repository and ref, use
+`$work compare-base <old-base> <new-base> <head>` for review. Disjoint paths may preserve
+exact-head review, not integration: a new caller can break against an unrelated file's
+renamed function. Overlap, conflict, rewrite or uncertainty requires review revalidation.
 
-Keep the normal fast path when the base covered by the green checks has not moved and the
-exact-head checks still apply. Pin the base covered by the tested revision, not a later tip
-observed during review. If that base is unknown, do not assume it is current. After an
-advance, use the repository's merge queue where supported
-and permitted, so required checks validate the merge group before it lands. Otherwise, when
-other gates are ready, fetch the actual target ref, refresh the PR head onto that tip and
-obtain green required CI on that exact new head (or the current test-merge commit where
-required). Obtain a new exact-head independent verdict where required. Escalate a required
-queue that delivery policy prohibits; never bypass it.
+Keep the fast path only when exact-head checks still apply and the base they tested is
+known and unchanged. After an advance, prefer an allowed merge queue with required
+merge-group checks. Escalate a required but prohibited queue; never bypass it. Otherwise,
+when other gates are ready, fetch the target tip, refresh the PR head onto it and require
+green CI on the exact new head or its current test-merge revision, as applicable. Renew any
+required independent exact-head verdict.
 
-Immediately before a direct merge, refresh GitHub's PR identity, actual target tip,
-mergeability and applicable branch rules (active rulesets and legacy protection). After a
-refresh, require `$work verify-integration-base <live-base> <checked-head>` against the
-freshly fetched target tip and the verified PR head. The command checks ancestry, not CI;
-verify the required check results separately. If the tip moved again and is not covered by
-the checked head, do not merge or enable auto-merge on stale evidence, even if the paths
-are disjoint. Coordinate a stable merge window rather than repeatedly refreshing. Use a
-head guard for direct merge; it does not lock the base. Non-strict GitHub rules do not
-prevent a base move after the final read, so do not leave auto-merge armed to wait on this
-client-side check.
+Immediately before direct merge, recheck PR identity, actual target tip, mergeability,
+active rulesets and legacy protection. After refresh, require
+`$work verify-integration-base <live-base> <checked-head>` on the fetched tip and verified PR
+head. This proves ancestry, not CI; verify required checks separately. If the base moved
+again beyond coverage, hold and coordinate a stable merge window. Mergeability and disjoint
+paths never substitute for integration evidence. Guard the head: under non-strict rules this
+doesn't lock the base. Never leave auto-merge armed on a client-side check.
 
-Run both Git helpers from the comparison checkout using the configured, verified Phalanx
-client, never candidate code. They require complete history but no writer credential. If
-the configured client lacks a helper, do not assume its result.
+Run both helpers in the comparison checkout with complete history and the verified,
+configured client, not candidate code. They need no writer credential; never assume a
+missing helper's result.
 
 ## Bounded performance work
 
