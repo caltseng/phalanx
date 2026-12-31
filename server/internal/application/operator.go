@@ -70,6 +70,9 @@ func automaticISO(value time.Time) string {
 func operatorWait(row storage.OperatorRow, state State, now time.Time, current operatorContext,
 	dependencies []operatorDependency) (*Wait, *string, *PickupDecision, error) {
 	since := row.WaitSince
+	if monitoringQuarantine(state) {
+		return state.Soak.wait(now), since, nil, nil
+	}
 	if state.Wait != nil && (state.Stopping != nil || state.PendingOutput != nil ||
 		state.Status == WaitingForExternal && state.ExternalHold != nil) {
 		return state.Wait, since, nil, nil
@@ -345,6 +348,6 @@ func operatorSummary(row storage.OperatorRow, now time.Time, current operatorCon
 		RetryAtMS: row.RetryAt, ReadySince: readySince, StageOwner: row.StageOwner, WaitSince: waitSince, WaitAgeSeconds: waitAge,
 		PrimaryPRURL: state.PrimaryPR, PR: operatorPull(row), DuplicateCount: row.DuplicateCount, ClosedAt: closed,
 		Outcome: outcomeValue, Cancellation: cancelled, Output: output, OutputRevision: revision, ResolvedFlakyFlag: resolvedFlakyFlag,
-		Delivery: delivery, Deployment: deployment, Writer: writer,
+		Delivery: delivery, Deployment: deployment, Writer: writer, Soak: activeQuarantine(state),
 	}, nil
 }

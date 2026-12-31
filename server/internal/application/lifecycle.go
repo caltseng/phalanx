@@ -104,6 +104,9 @@ func (a *App) apply(tx storage.Tx, itemID string, row storage.Execution, state S
 	if err != nil {
 		return storage.Execution{}, err
 	}
+	if event == SoakObserved && next.Soak == state.Soak {
+		return row, nil
+	}
 	if event == Result {
 		resultDetails, ok := details.(map[string]any)
 		if !ok {

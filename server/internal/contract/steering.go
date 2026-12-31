@@ -12,8 +12,9 @@ type Steering struct {
 }
 
 type Rerun struct {
-	ExpectedVersion json.Number `json:"expected_version"`
-	Target          string      `json:"target"`
+	ExpectedVersion   json.Number        `json:"expected_version"`
+	Target            string             `json:"target"`
+	QuarantineMonitor *QuarantineMonitor `json:"quarantine_monitor,omitempty"`
 	// Actor is the authenticated principal set by the HTTP layer, never the request body.
 	Actor string `json:"-"`
 }
@@ -101,6 +102,13 @@ func ValidateRerun(value any, keys []string) (Rerun, []Issue) {
 	if value, ok := v.required(body, "target", prefix); ok {
 		result.Target = v.choice(value, location(prefix, "target"), targets)
 	}
-	v.extras(keys, []string{"expected_version", "target"}, prefix)
+	if value, ok := body["quarantine_monitor"]; ok {
+		where := location(prefix, "quarantine_monitor")
+		result.QuarantineMonitor = v.quarantineMonitor(value, where)
+		if result.Target != "checked_in" {
+			v.issue("Quarantine monitors require the checked_in target", where)
+		}
+	}
+	v.extras(keys, []string{"expected_version", "target", "quarantine_monitor"}, prefix)
 	return result, v.issues
 }

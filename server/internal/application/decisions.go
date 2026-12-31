@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
+
+	"github.com/caltseng/phalanx/server/internal/contract"
 )
 
 type Stage string
@@ -151,6 +154,7 @@ type State struct {
 	ReportReviewFindings *string         `json:"report_review_findings"`
 	Findings             *string         `json:"findings"`
 	PublicationMode      PublicationMode `json:"publication_mode"`
+	Soak                 *Soak           `json:"quarantine_soak,omitempty"`
 }
 
 func Start(target Target, mode PublicationMode) State {
@@ -177,11 +181,13 @@ type Evidence struct {
 }
 
 type DecisionOptions struct {
-	Outcome      Outcome  `json:"outcome"`
-	Evidence     Evidence `json:"evidence"`
-	Wait         *Wait    `json:"wait"`
-	HoldHead     *string  `json:"hold_head,omitempty"`
-	RetryAllowed bool     `json:"retry_allowed"`
+	SoakObservation *contract.SoakObservation
+	ObservedAt      time.Time
+	Outcome         Outcome  `json:"outcome"`
+	Evidence        Evidence `json:"evidence"`
+	Wait            *Wait    `json:"wait"`
+	HoldHead        *string  `json:"hold_head,omitempty"`
+	RetryAllowed    bool     `json:"retry_allowed"`
 }
 
 func present(value *string) bool { return value != nil && *value != "" }
@@ -432,6 +438,9 @@ func changes(state State, evidence Evidence) (State, error) {
 }
 
 func Decide(state State, event Event, options DecisionOptions) (State, error) {
+	if event == SoakObserved && options.SoakObservation != nil {
+		return observeSoak(state, *options.SoakObservation, options.ObservedAt)
+	}
 	evidence := options.Evidence
 	if state.Status == Completed && event == PRObserved {
 		return prObserved(state, evidence)

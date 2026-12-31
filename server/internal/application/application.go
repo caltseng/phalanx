@@ -278,6 +278,9 @@ func (a *App) create(tx storage.Tx, request contract.Intake) (any, error) {
 	}
 	body := request.Material()
 	delete(body, "dependencies")
+	if request.QuarantineMonitor != nil {
+		body["target_branch"] = "main"
+	}
 	if request.Label == nil {
 		delete(body, "label")
 	}
@@ -297,18 +300,22 @@ func (a *App) create(tx storage.Tx, request contract.Intake) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := a.createExecution(tx, itemID, request.RepositoryID, Target(request.Target), PublicationMode(request.PublicationMode), priority, nil, request.Actor); err != nil {
+	if _, err := a.createExecution(tx, itemID, request.RepositoryID, Target(request.Target), PublicationMode(request.PublicationMode), priority, nil, request.Actor, request.QuarantineMonitor); err != nil {
 		return nil, err
 	}
 	return inspect(tx, itemID)
 }
 
-func (a *App) createExecution(tx storage.Tx, itemID, repositoryID string, target Target, mode PublicationMode, priority int, previousID *string, actor string) (string, error) {
+func (a *App) createExecution(tx storage.Tx, itemID, repositoryID string, target Target, mode PublicationMode, priority int, previousID *string, actor string, monitor *contract.QuarantineMonitor) (string, error) {
 	executionID, err := a.ID()
 	if err != nil {
 		return "", err
 	}
-	state, err := contract.Canonical(Start(target, mode))
+	initial := Start(target, mode)
+	if monitor != nil {
+		initial = startSoak(initial, *monitor, a.Clock())
+	}
+	state, err := contract.Canonical(initial)
 	if err != nil {
 		return "", err
 	}
