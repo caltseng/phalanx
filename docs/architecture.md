@@ -68,15 +68,12 @@ Execution clients never open the queue database; SQLite `phalanx-server initiali
 `restore` are server-host-only administration. Local credential and pending-intent files support
 launch replay and exclusion; they are not execution journals.
 
-Startup and maintenance loops remain the defaults. The [bounded maintenance pass](../server/internal/application/maintenance.go)
-reuses existing transactions, processes one page per refresh class before the
-report batch, and budgets time for independent work and a final scan. It returns
-an error if the scan runs into the handoff window. The caller schedules wakes.
-The opt-in [maintenance receiver](../server/README.md#maintenance-receiver) runs fenced passes.
-External mode replaces both loops and records the rollout's audit epoch before
-listen. SQL writes mark their outer HTTP request; its response boundary reschedules
-from committed state and calls Cloud Tasks outside SQL. The independent sweep
-repairs missed or exhausted deliveries.
+Startup and maintenance loops remain the defaults. The opt-in
+[maintenance receiver](../server/README.md#maintenance-receiver) runs fenced,
+[bounded passes](../server/internal/application/maintenance.go).
+[External mode](cloud-run-scale-to-zero.md) replaces both loops, records the
+audit epoch before listening, and schedules Cloud Tasks from committed state
+before writing the HTTP response. An independent sweep recovers missed wakes.
 
 ## One writer, separately fenced stages
 
