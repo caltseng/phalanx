@@ -187,3 +187,11 @@ coverage gap, record the specific sanitized reason with `--unavailable "REASON"`
 runtime) or an attributable `--file` unavailable snapshot preserving the existing series.
 If a native collector or the Phalanx API fails to respond, leave the writer pending and retry
 on the next wake rather than recording terminal unavailability.
+
+Incomplete optional Copilot counters do not invalidate complete credits and input/output.
+If a closed execution already has a final unavailable record and the native history can now
+be verified, read its unavailable observation and run a fresh native query with that
+`window_start` and the writer's exact `ended_at`. Submit with `--native ROW.json
+--reconcile-unavailable` on the same `shift usage` command. Do not replay the rejected
+request or include earlier totals separately. The API keeps the superseded record and
+acting Captain in the usage audit, and a repeat does not add usage.

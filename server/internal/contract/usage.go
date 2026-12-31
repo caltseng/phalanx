@@ -51,31 +51,89 @@ type Quantity struct {
 	Source string `json:"source"`
 }
 
+type CounterCoverage struct {
+	Events   int64        `json:"events"`
+	Measured int64        `json:"measured"`
+	Subtotal *json.Number `json:"subtotal,omitempty"`
+}
+
 type UsageSnapshot struct {
-	Runtime       string      `json:"runtime"`
-	Provider      string      `json:"provider"`
-	Account       string      `json:"account"`
-	Origin        string      `json:"origin"`
-	SessionID     string      `json:"session_id"`
-	Source        string      `json:"source"`
-	SourceVersion string      `json:"source_version"`
-	Epoch         string      `json:"epoch"`
-	Model         *string     `json:"model"`
-	Sequence      json.Number `json:"sequence"`
-	WindowStart   Timestamp   `json:"window_start"`
-	Cutoff        Timestamp   `json:"cutoff"`
-	ObservedAt    Timestamp   `json:"observed_at"`
-	Scope         string      `json:"scope"`
-	Status        string      `json:"status"`
-	Reason        string      `json:"reason"`
-	Tokens        Tokens      `json:"tokens"`
-	Credits       *Quantity   `json:"credits"`
-	Money         *Quantity   `json:"money"`
+	Runtime       string                     `json:"runtime"`
+	Provider      string                     `json:"provider"`
+	Account       string                     `json:"account"`
+	Origin        string                     `json:"origin"`
+	SessionID     string                     `json:"session_id"`
+	Source        string                     `json:"source"`
+	SourceVersion string                     `json:"source_version"`
+	Epoch         string                     `json:"epoch"`
+	Model         *string                    `json:"model"`
+	Sequence      json.Number                `json:"sequence"`
+	WindowStart   Timestamp                  `json:"window_start"`
+	Cutoff        Timestamp                  `json:"cutoff"`
+	ObservedAt    Timestamp                  `json:"observed_at"`
+	Scope         string                     `json:"scope"`
+	Status        string                     `json:"status"`
+	Reason        string                     `json:"reason"`
+	Tokens        Tokens                     `json:"tokens"`
+	TokenCoverage map[string]CounterCoverage `json:"token_coverage,omitempty"`
+	Credits       *Quantity                  `json:"credits"`
+	Money         *Quantity                  `json:"money"`
 }
 
 type CaptainUsage struct {
-	CaptainID string        `json:"captain_id"`
-	Snapshot  UsageSnapshot `json:"snapshot"`
+	CaptainID            string        `json:"captain_id"`
+	Snapshot             UsageSnapshot `json:"snapshot"`
+	ReconcileUnavailable bool          `json:"reconcile_unavailable,omitempty"`
+}
+
+func (v *validator) tokenCoverage(value any, at []any, tokens Tokens) map[string]CounterCoverage {
+	body, ok := object(value)
+	if !ok {
+		v.issues = append(v.issues, modelIssue(at)...)
+		return nil
+	}
+	v.extras(ObjectKeys(value), TokenFields, at)
+	result := make(map[string]CounterCoverage, len(body))
+	var windowEvents int64
+	fields := tokens.Fields()
+	for _, name := range TokenFields {
+		value, exists := body[name]
+		if !exists {
+			continue
+		}
+		path := location(at, name)
+		entry, ok := object(value)
+		if !ok {
+			v.issues = append(v.issues, modelIssue(path)...)
+			continue
+		}
+		start := len(v.issues)
+		coverage := CounterCoverage{}
+		if count, exists := v.required(entry, "events", path); exists {
+			coverage.Events, _ = v.usageCounter(count, location(path, "events")).Int64()
+		}
+		if count, exists := v.required(entry, "measured", path); exists {
+			coverage.Measured, _ = v.usageCounter(count, location(path, "measured")).Int64()
+		}
+		if subtotal, exists := entry["subtotal"]; exists {
+			count := v.usageCounter(subtotal, location(path, "subtotal"))
+			coverage.Subtotal = &count
+		}
+		v.extras(ObjectKeys(value), []string{"events", "measured", "subtotal"}, path)
+		if len(v.issues) == start {
+			switch {
+			case coverage.Events == 0 || coverage.Measured > coverage.Events ||
+				windowEvents != 0 && coverage.Events != windowEvents:
+				v.valueError(path, "Counter coverage must agree with the positive event count for the window")
+			case (fields[name] != nil) != (coverage.Measured == coverage.Events) ||
+				(coverage.Subtotal != nil) != (coverage.Measured > 0 && coverage.Measured < coverage.Events):
+				v.valueError(path, "Use a total for full coverage, a subtotal for partial coverage, and neither for zero coverage")
+			}
+			windowEvents = coverage.Events
+		}
+		result[name] = coverage
+	}
+	return result
 }
 
 func (v *validator) usageCounter(value any, at []any) json.Number {
@@ -164,6 +222,9 @@ func (v *validator) usageSnapshot(value any, at []any, keys []string, now time.T
 	if value, exists := body["tokens"]; exists {
 		result.Tokens = v.tokens(value, location(at, "tokens"))
 	}
+	if value, exists := body["token_coverage"]; exists {
+		result.TokenCoverage = v.tokenCoverage(value, location(at, "token_coverage"), result.Tokens)
+	}
 	if value, exists := body["credits"]; exists && value != nil {
 		result.Credits = v.quantity(value, location(at, "credits"))
 	}
@@ -172,7 +233,7 @@ func (v *validator) usageSnapshot(value any, at []any, keys []string, now time.T
 	}
 	v.extras(keys, []string{"runtime", "provider", "account", "origin", "session_id", "source", "source_version",
 		"epoch", "model", "sequence", "window_start", "cutoff", "observed_at", "scope", "status", "reason",
-		"tokens", "credits", "money"}, at)
+		"tokens", "token_coverage", "credits", "money"}, at)
 	if len(v.issues) == start {
 		known := result.Credits != nil || result.Money != nil
 		for _, number := range result.Tokens.Fields() {
@@ -184,7 +245,7 @@ func (v *validator) usageSnapshot(value any, at []any, keys []string, now time.T
 			message = "Usage window must precede observation"
 		case result.ObservedAt.After(now.Add(UsageClockSkew)):
 			message = "Usage observation cannot be in the future"
-		case result.Status == "unavailable" && known:
+		case result.Status == "unavailable" && (known || len(result.TokenCoverage) != 0):
 			message = "Unavailable acquisition must not invent or erase numeric counters"
 		case result.Status != "unavailable" && !known:
 			message = "Numeric usage status requires a supplied measurement; otherwise use unavailable"
@@ -215,6 +276,9 @@ func ValidateCaptainUsage(value any, keys []string, now time.Time) (CaptainUsage
 	if value, exists := v.required(body, "snapshot", at); exists {
 		result.Snapshot = v.usageSnapshot(value, location(at, "snapshot"), ObjectKeys(value), now)
 	}
-	v.extras(keys, []string{"captain_id", "snapshot"}, at)
+	if value, exists := body["reconcile_unavailable"]; exists {
+		result.ReconcileUnavailable = v.boolean(value, location(at, "reconcile_unavailable"), true)
+	}
+	v.extras(keys, []string{"captain_id", "snapshot", "reconcile_unavailable"}, at)
 	return result, v.issues
 }

@@ -374,6 +374,86 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
                     self.assertIsNone(usage["item"]["tokens"]["input"])
                 self.assertEqual(usage["sessions"][0]["reason"], "Native history expired")
 
+    def test_copilot_final_partial_counter_and_explicit_reconciliation(self):
+        runner = lambda route, body=None: self.ok(route, RUNNER, body)
+        config = {"runtime": "copilot-app"}
+        for reconcile in (False, True):
+            with self.subTest(reconcile=reconcile), TemporaryDirectory() as directory:
+                session_id = f"copilot-partial-{reconcile}"
+                self.item, self.execution, self.writer, self.token = self.register(session_id, runtime="copilot-app")
+                bound = self.ok("/v1/writer", self.token)["writer"]
+                path = Path(directory) / "row.json"
+                row = {
+                    "session_id": session_id, "session_created_at": bound["created_at"],
+                    "window_start": bound["created_at"], "events": 2, "credit_events": 2,
+                    "total_nano_aiu": 1_000_000_000, "input_tokens": 10, "input_tokens_events": 2,
+                    "output_tokens": 5, "output_tokens_events": 2, "reasoning_tokens": 4, "reasoning_tokens_events": 2,
+                    "cache_read_tokens_events": 0, "cache_write_tokens_events": 0, "source_version": "fixture build",
+                }
+
+                def write_row(cutoff):
+                    path.write_text(json.dumps(dict(row, cutoff=cutoff, last_event_at=cutoff)), encoding="utf-8")
+
+                write_row(datetime.now(UTC).isoformat())
+                provisional = usage_collection.active_snapshot(lambda route: self.ok(route, self.token), native_file=path)
+                self.ok("/v1/writer/usage", self.token, provisional)
+                self.finish()
+                ended = self.detail()["usage"]["sessions"][0]["ended_at"]
+                if reconcile:
+                    failure = usage_collection.finished_snapshot(
+                        runner, item=self.item, execution=self.execution, writer=self.writer, config=config,
+                        unavailable="Final native usage not available")
+                    runner(self.coordinator_route(), {"captain_id": self.captain, "snapshot": failure})
+
+                row.update(events=3, credit_events=3, total_nano_aiu=2_000_000_000, input_tokens=15,
+                           input_tokens_events=3, output_tokens=7, output_tokens_events=3)
+                write_row(ended)
+                final = usage_collection.finished_snapshot(
+                    runner, item=self.item, execution=self.execution, writer=self.writer, config=config,
+                    native_file=path, reconcile_unavailable=reconcile)
+                body = {"captain_id": self.captain, "snapshot": final, "reconcile_unavailable": reconcile}
+                self.ok(self.coordinator_route(), RUNNER,
+                        dict(body, snapshot=dict(final, tokens={**final["tokens"], "input": 9})), code=409)
+                coverage = deepcopy(final["token_coverage"])
+                coverage["reasoning"]["subtotal"] = 3
+                self.ok(self.coordinator_route(), RUNNER,
+                        dict(body, snapshot=dict(final, token_coverage=coverage)), code=409)
+                coverage = {**final["token_coverage"], "reasoning": {"events": 3, "measured": 0}}
+                self.ok(self.coordinator_route(), RUNNER,
+                        dict(body, snapshot=dict(final, token_coverage=coverage)), code=409)
+                coverage = {**final["token_coverage"], "reasoning": {"events": 3, "measured": 1, "subtotal": 4}}
+                self.ok(self.coordinator_route(), RUNNER,
+                        dict(body, snapshot=dict(final, token_coverage=coverage)), code=409)
+                if reconcile:
+                    self.ok(self.coordinator_route(), RUNNER, dict(body, reconcile_unavailable=False), code=409)
+                    before_end = (datetime.fromisoformat(ended) - timedelta(microseconds=1)).isoformat()
+                    self.ok(self.coordinator_route(), RUNNER, dict(body, snapshot=dict(final, cutoff=before_end)), code=409)
+
+                before = self.lifecycle()
+                args = Namespace(file=None, native=path, unavailable=None, reconcile_unavailable=reconcile,
+                                 item=self.item, execution=self.execution, writer=self.writer, captain=self.captain)
+                self.assertTrue(shift_cli._usage_command(runner, args, config)["accepted"])
+                self.assertFalse(runner(self.coordinator_route(), body)["accepted"])
+                self.assertFalse(shift_cli._usage_command(runner, args, config)["accepted"])
+                self.assertEqual(before, self.lifecycle())
+                usage = self.detail()["usage"]
+                record, = usage["sessions"]
+                self.assertTrue(record["final"])
+                self.assertIsNone(record["acquisition_error"])
+                self.assertIsNone(record["snapshot"]["tokens"]["reasoning"])
+                self.assertEqual(record["snapshot"]["token_coverage"]["reasoning"],
+                                 {"events": 3, "measured": 2, "subtotal": 4})
+                self.assertEqual(usage["execution"]["incomplete_token_sessions"]["reasoning"], 1)
+                self.assertEqual(usage["execution"]["tokens"]["input"], 15)
+                self.assertEqual(usage["execution"]["tokens"]["output"], 7)
+                self.assertEqual(usage["execution"]["credits"]["amount"], "2")
+                self.assertEqual(usage["execution"]["credits_status"], "final")
+                if reconcile:
+                    audit = record["reconciliation"]
+                    self.assertEqual(audit["captain_id"], self.captain)
+                    self.assertEqual(audit["sequence"], final["sequence"])
+                    self.assertEqual(audit["superseded"]["reason"], failure["reason"])
+
     def test_backfill_includes_observed_usage_from_any_runtime(self):
         routes = ("/v1/session-archives?session_id=native-writer", f"/v1/captains/{self.captain}")
         provisional = self.snapshot()

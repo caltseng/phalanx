@@ -132,12 +132,19 @@
     const quantity = value => value.amount + " " + value.unit;
     const quantityDetails = value => value ? h("span", { text: quantity(value) + (value.basis === "estimated" ? " (estimated)" : ""),
       title: label(value.basis) + " · " + value.source }) : "Not reported";
-    const tokenFacts = (tokens, subtotal) => [
+    const tokenFacts = (tokens, subtotal, coverage) => [
       ["input", "Input tokens"], ["output", "Output tokens"], ["cache_read", "Cache read tokens"],
       ["cache_write", "Cache write tokens"], ["reasoning", "Reasoning tokens"], ["total", "Total tokens"]
     ].map(([key, title]) => {
       const count = tokens[key];
+      const measured = coverage?.[key];
+      if (measured && measured.measured < measured.events) {
+        return [title, `Incomplete coverage (${measured.measured}/${measured.events} events)`];
+      }
       const partial = subtotal && subtotal.field_sessions[key] < subtotal.covered_sessions;
+      if (subtotal?.incomplete_token_sessions?.[key] && (count == null || key === "total")) {
+        return [title, "Incomplete coverage"];
+      }
       return [title, count == null || key === "total" && partial ? "Not reported" :
         formatCount(count) + (partial ? " (partial)" : "")];
     });
@@ -188,12 +195,13 @@
           ["Observed", usageTime(snapshot?.observed_at, "Observed")],
           ["Ownership ended", usageTime(session.ended_at, "Ownership ended")],
           ["Observed duration", observed == null ? null : duration(observed)],
-          ...tokenFacts(snapshot?.tokens ?? {}),
+          ...tokenFacts(snapshot?.tokens ?? {}, null, snapshot?.token_coverage),
           ["Credits", quantityDetails(snapshot?.credits)],
           ["Earlier credits", session.prior_credits && h("span", {}, quantityDetails(session.prior_credits.quantity),
             " · through ", usageTime(session.prior_credits.through, "Earlier credit cutoff"))],
           ["Money", quantityDetails(snapshot?.money)],
-          ["Latest acquisition unavailable", usageTime(session.acquisition_error?.observed_at, "Latest acquisition unavailable")]
+          ["Latest acquisition unavailable", usageTime(session.acquisition_error?.observed_at, "Latest acquisition unavailable")],
+          ["Final usage reconciled", usageTime(session.reconciliation?.recorded_at, "Final usage reconciled")]
         ]),
         usage.capabilities[session.runtime] && h("p", { class: "faint", text: usage.capabilities[session.runtime] })));
     }

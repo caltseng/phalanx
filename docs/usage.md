@@ -53,6 +53,23 @@ measurement. If a later observation has incomplete credit coverage, the session 
 the earlier quantity with its original cutoff, but it is not counted as a final total.
 Scribe shows missing credits as unavailable, not zero.
 
+Each native token counter reports coverage as measured events out of total events in
+`snapshot.token_coverage`. Incomplete counters have no value in `snapshot.tokens`;
+`subtotal` is only the sum of measured events and is never added to execution or item totals.
+The subtotals expose `incomplete_token_sessions` by counter, and Scribe flags incomplete
+coverage even when no subtotal is available. Complete credits and token counters can still
+be final. A counter that previously had a measurement cannot disappear entirely; new
+partial coverage must retain at least the previous measured subtotal and event coverage
+where known. Explicit zero coverage is distinct from a measured zero.
+
+To reconcile a final unavailable Copilot record on a closed execution, run a fresh native
+query for the uniquely bound session using the unavailable record's `window_start` and
+the exact `ended_at`. Use the regular `shift usage` command with `--native ROW.json
+--reconcile-unavailable`. It requires complete credits and input/output with explicit
+token coverage. The same series and monotonicity checks apply. The session's
+`reconciliation` audit retains the superseded failure, the acting Captain, and the
+accepted sequence. Repeating the reconciliation does not add usage.
+
 **Claude Code.** Writers run `phx work usage --native` from the worktree at publication or
 delivery. Phalanx reads the confirmed session's local transcript under `CLAUDE_CONFIG_DIR` (or
 `~/.claude`), counts each assistant message's input, output and cache tokens once, and keeps

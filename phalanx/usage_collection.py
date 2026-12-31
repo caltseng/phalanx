@@ -162,15 +162,27 @@ def _copilot(session, started, window_start, cutoff, native_file):
         raise ValueError("Copilot query window_start must match the usage series")
     events = _count(row.get("events"), _MAX_COUNT)
     if not events:
-        return {}, None, version, "No numeric Copilot usage events within writer ownership", cutoff_text
+        return {}, None, version, "No numeric Copilot usage events within writer ownership", cutoff_text, {}
     if not max(created, window_start) <= _timestamp(row.get("last_event_at")) <= observed_cutoff:
         raise ValueError("Copilot aggregate includes an event outside the collection window")
     tokens = {field: _count(row.get(key), _MAX_COUNT) for field, key in COPILOT_COUNTERS.items()}
+    coverage = {}
+    if any(f"{key}_events" in row for key in COPILOT_COUNTERS.values()):
+        for field, key in COPILOT_COUNTERS.items():
+            measured = _count(row.get(f"{key}_events"), events)
+            total = tokens[field]
+            if measured is None or (measured > 0) != (total is not None):
+                raise ValueError(f"Copilot query returned inconsistent coverage for {key}")
+            entry = coverage[field] = {"events": events, "measured": measured}
+            if measured < events:
+                tokens[field] = None
+                if measured:
+                    entry["subtotal"] = total
     credits = None
     if _count(row.get("credit_events"), _MAX_COUNT) == events:
         credits = _quantity(row.get("total_nano_aiu"), 9, "GitHub AI credits", "provider_reported",
                             "Copilot assistant_usage_events.total_nano_aiu")
-    return tokens, credits, version, "Copilot native usage events within writer ownership", cutoff_text
+    return tokens, credits, version, "Copilot native usage events within writer ownership", cutoff_text, coverage
 
 
 def _claude_code(session_id, started, window_start, ended, _native_file):
@@ -180,18 +192,18 @@ def _claude_code(session_id, started, window_start, ended, _native_file):
     cutoff_text = ended or cutoff.isoformat()
     paths = list(claude_code.config_dir().glob(f"projects/*/{session_id}.jsonl"))
     if len(paths) != 1:
-        return {}, None, "transcript", "No unique Claude Code transcript for the confirmed session", cutoff_text
+        return {}, None, "transcript", "No unique Claude Code transcript for the confirmed session", cutoff_text, {}
     session = claude_code.read_session(paths[0])
     versions = [record["version"] for record in session["records"] if isinstance(record.get("version"), str)]
     version = f"claude-code {versions[-1]}" if versions else "transcript"
     created = session["created_at"] and _timestamp(session["created_at"])
     if not created or not started.replace(microsecond=started.microsecond // 1000 * 1000) <= created <= cutoff:
-        return {}, None, version, "Claude Code session creation was outside writer ownership", cutoff_text
+        return {}, None, version, "Claude Code session creation was outside writer ownership", cutoff_text, {}
     tokens, messages = claude_code.usage(session, max(created, window_start), cutoff)
     if not messages:
-        return {}, None, version, "No Claude Code usage within writer ownership", cutoff_text
+        return {}, None, version, "No Claude Code usage within writer ownership", cutoff_text, {}
     return (tokens, None, version, "Claude Code main-session transcript usage within writer ownership; "
-            "separate subagent transcripts excluded", cutoff_text)
+            "separate subagent transcripts excluded", cutoff_text, {})
 
 
 def _window_snapshot(binding, previous, *, read, config, native_file, unavailable):
@@ -208,6 +220,7 @@ def _window_snapshot(binding, previous, *, read, config, native_file, unavailabl
         "epoch": "session-created", "model": None, "scope": "item_exclusive",
         "window_start": binding["created_at"],
     }
+    coverage = {}
     if unavailable is not None:
         tokens, credits, version, reason, cutoff = {}, None, series.get("source_version", "unavailable"), unavailable, ended
         observed_at = datetime.now(UTC).isoformat()
@@ -218,7 +231,7 @@ def _window_snapshot(binding, previous, *, read, config, native_file, unavailabl
         if (native_series != (source.provider, source.origin, source.name, "session-created", "item_exclusive")
                 or ended and series["account"] not in ("local", account)):
             raise ValueError("This writer has a different usage source, account or scope; submit --file or --unavailable")
-        tokens, credits, version, reason, cutoff = read(
+        tokens, credits, version, reason, cutoff, coverage = read(
             binding["session_id"], started, _timestamp(series["window_start"]), ended, native_file)
         observed_at = cutoff
         # Older clients may have recorded an observation later than the query cutoff.
@@ -228,6 +241,8 @@ def _window_snapshot(binding, previous, *, read, config, native_file, unavailabl
                          observed_at=observed_at, series=series, pending=not ended)
     if unavailable is not None:
         snapshot.update({key: series[key] for key in ("provider", "source", "origin")})
+    if coverage and snapshot["status"] != "unavailable":
+        snapshot["token_coverage"] = coverage
     return snapshot
 
 
@@ -288,7 +303,8 @@ def active_snapshot(api, *, native_file=None):
     return _collect(source, writer, previous, config={}, native_file=native_file)
 
 
-def finished_snapshot(api, *, item, execution, writer, config, native_file=None, unavailable=None):
+def finished_snapshot(api, *, item, execution, writer, config, native_file=None, unavailable=None,
+                      reconcile_unavailable=False):
     """Bind an acquisition to a completed writer before reading native usage."""
     runtime = config["runtime"]
     source = _source(runtime)
@@ -306,4 +322,12 @@ def finished_snapshot(api, *, item, execution, writer, config, native_file=None,
             or (unavailable is None and not binding.get("unique_binding"))):
         raise ValueError(f"Native usage collection needs a unique session bound to this Captain's runtime {runtime!r}")
     previous = binding.get("acquisition_error") or binding.get("snapshot")
+    if reconcile_unavailable:
+        if runtime != "copilot-app":
+            raise ValueError("Unavailable usage reconciliation requires a Copilot native aggregate")
+        if binding.get("reconciliation"):
+            return None
+        failure = binding.get("acquisition_error")
+        if not failure or _timestamp(failure["cutoff"]) != _timestamp(binding["ended_at"]):
+            raise ValueError("No final unavailable usage record at the writer's ended_at to reconcile")
     return _collect(source, binding, previous, config=config, native_file=native_file, unavailable=unavailable)

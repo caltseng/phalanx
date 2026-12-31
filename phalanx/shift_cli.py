@@ -292,6 +292,8 @@ def configure_shift_parser(shift):
     from .usage_collection import add_usage_arguments
 
     add_usage_arguments(usage, allow_unavailable=True)
+    usage.add_argument("--reconcile-unavailable", action="store_true",
+                       help="supersede a final unavailable record with a verified Copilot --native row")
     quota = actions.add_parser("quota", parents=[shared],
                                help="report this Captain's provider quota from a verified source, or that none exists")
     quota.add_argument("--captain", required=True)
@@ -335,16 +337,23 @@ def _heartbeat_command(api, config, charter, args):
 def _usage_command(api, args, config=None):
     from .usage_collection import finished_snapshot, read_snapshot
 
+    reconcile = getattr(args, "reconcile_unavailable", False)
+    if reconcile and not args.native:
+        raise ValueError("--reconcile-unavailable requires --native ROW.json")
     if args.file is not None:
         snapshot = read_snapshot(args.file)
     else:
         snapshot = finished_snapshot(api, item=args.item, execution=args.execution, writer=args.writer,
-                                     config=config, native_file=args.native, unavailable=args.unavailable)
+                                     config=config, native_file=args.native, unavailable=args.unavailable,
+                                     reconcile_unavailable=reconcile)
         if snapshot is None:
             return {"accepted": False, "reason": "Completed writer usage is already observed"}
     route = (f"/v1/items/{_q(args.item)}/executions/{_q(args.execution)}"
              f"/writers/{_q(args.writer)}/usage")
-    return api(route, body={"captain_id": args.captain, "snapshot": snapshot})
+    body = {"captain_id": args.captain, "snapshot": snapshot}
+    if reconcile:
+        body["reconcile_unavailable"] = True
+    return api(route, body=body)
 
 
 def _withdraw_command(api, args):
