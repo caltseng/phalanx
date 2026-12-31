@@ -500,18 +500,18 @@ func (tx *Tx) operatorFilterSQL(filter storage.OperatorFilter) (string, []any) {
 			where += " AND " + entry.column + "=?"
 			parameters = append(parameters, *entry.value)
 		}
-		if filter.Outcome != nil {
-			outcome := *filter.Outcome
-			switch outcome {
-			case "no_change":
-				outcome = "report_stored"
-				where += " AND " + tx.verifiedNoChange("execution.state_json")
-			case "report_stored":
-				where += " AND NOT " + tx.verifiedNoChange("execution.state_json")
-			}
-			where += " AND execution.outcome=?"
-			parameters = append(parameters, outcome)
+	}
+	if filter.Outcome != nil {
+		outcome := *filter.Outcome
+		switch outcome {
+		case "no_change":
+			outcome = "report_stored"
+			where += " AND " + tx.verifiedNoChange("execution.state_json")
+		case "report_stored":
+			where += " AND NOT " + tx.verifiedNoChange("execution.state_json")
 		}
+		where += " AND execution.outcome=?"
+		parameters = append(parameters, outcome)
 	}
 	if filter.ClosedAfter != nil {
 		where += " AND execution.updated_at>?"
