@@ -24,8 +24,9 @@ superseded by a serving descendant is skipped. Each deploy:
 4. Takes an on-demand Cloud SQL backup and requires `SUCCESSFUL`. These backups persist
    until an operator deletes them.
 5. Deploys a no-traffic revision pinned to the digest with a `deploy-candidate` tag,
-   applies only [declared Google sign-in](google-sign-in.md#deploy-pipeline-settings) settings
-   and rejects other changes to settings, secrets, account or scaling.
+   applies only [declared Google sign-in](google-sign-in.md#deploy-pipeline-settings) settings,
+   advances any active [external-maintenance](cloud-run-maintenance-rollout.md) audit epoch
+   and rejects other revision-setting, secret, account or service-scaling changes.
 6. Checks `/health`, a 401 for unauthenticated owner status and, when configured, a
    non-owner Secret Manager credential that must read `/v1/flags` and get 403 for owner status.
 7. Moves all traffic to the new revision and repeats the checks; on failure it restores all

@@ -163,6 +163,7 @@ var routes = []routeSpec{
 	{"/v1/items/{itemID}/executions/{executionID}/timeline", "GET", "timeline", authenticated, noOrigin, noOptions, (*Handler).serveTimeline},
 	{"/v1/items/{itemID}/executions/{executionID}/report", "GET", "report", boardReader, noOrigin, noOptions, (*Handler).serveReport},
 	{"/v1/items/{itemID}/executions/{executionID}/github-observation", "POST", "githubObservation", runnerOnly, noOrigin, jsonBody, serveGithubObservation},
+	{"/v1/items/{itemID}/executions/{executionID}/quarantine-soak", "POST", "quarantineSoak", runnerOnly, noOrigin, jsonBody, serveQuarantineSoak},
 	{"/v1/items/{itemID}/executions/{executionID}/issue-closure", "POST", "issueClosure", runnerOnly, noOrigin, jsonBody, serveIssueClosure},
 	{"/v1/items/{itemID}/executions/{executionID}/local-checks", "POST", "localChecks", runnerOnly, noOrigin, jsonBody, serveLocalChecks},
 	{"/v1/items/{itemID}/executions/{executionID}/cancel", "POST", "cancel", ownerOnly, noOrigin, jsonBody | keyOptional, stopRequest(application.Cancel)},

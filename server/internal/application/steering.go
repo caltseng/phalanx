@@ -93,6 +93,9 @@ func (a *App) Steer(ctx context.Context, itemID, executionID string, request con
 				return nil, err
 			}
 			_, targetEdit := request.Edits["target"]
+			if monitoringQuarantine(state) && targetEdit {
+				return nil, &Conflict{"A passive quarantine soak must target checked_in"}
+			}
 			targetOnly := !Terminal(state.Status) && len(request.Edits) == 1 && targetEdit
 			_, criteriaEdit := request.Edits["acceptance_criteria"]
 			deliveryCriteria := false
@@ -220,7 +223,26 @@ func (a *App) Rerun(ctx context.Context, itemID, executionID string, request con
 			if err != nil {
 				return nil, err
 			}
-			id, err := a.createExecution(tx, itemID, item.RepositoryID, Target(request.Target), mode, priority, &executionID, request.Actor)
+			if request.QuarantineMonitor != nil && mode != ReadyMode {
+				return nil, &Conflict{"Quarantine monitors require ready publication"}
+			}
+			if state.Soak != nil && state.Soak.Action != "reenable" && request.QuarantineMonitor == nil {
+				return nil, &Conflict{"Rerunning a quarantine monitor requires an explicit quarantine_monitor"}
+			}
+			if request.QuarantineMonitor != nil && body["target_branch"] != "main" {
+				if body["target_branch"] != nil {
+					return nil, &Conflict{"Quarantine monitors require the main branch"}
+				}
+				body["target_branch"] = "main"
+				text, err := contract.Canonical(body)
+				if err != nil {
+					return nil, err
+				}
+				if err := tx.UpdateItemRequest(itemID, text); err != nil {
+					return nil, err
+				}
+			}
+			id, err := a.createExecution(tx, itemID, item.RepositoryID, Target(request.Target), mode, priority, &executionID, request.Actor, request.QuarantineMonitor)
 			if err != nil {
 				return nil, err
 			}

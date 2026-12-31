@@ -75,7 +75,8 @@ Secret Manager only. Commands are bash. Choose a commit on `main` as `<commit>` 
    Phalanx bearer auth protects the API, and the pipeline expects anonymous `/health` and a
    401 for owner status, so the service must allow unauthenticated invocation. Settle every
    setting now: later pipeline deploys refuse any change except
-   [declared Google sign-in](google-sign-in.md#deploy-pipeline-settings).
+   [declared Google sign-in](google-sign-in.md#deploy-pipeline-settings) and audit epoch
+   advancement if [external maintenance](cloud-run-maintenance-rollout.md) is already active.
 8. **Check the precondition.** `gcloud run services describe <service>` must show one
    revision with all traffic, and its image must answer `--version` with a commit on `main`
    whose PostgreSQL schema matches the initialized database. The workflow's *Identify the

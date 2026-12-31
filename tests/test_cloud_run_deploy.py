@@ -240,6 +240,131 @@ class GoogleDeclarationTest(unittest.TestCase):
                 self.assertEqual(deploy["main"](command), 1)
 
 
+class MaintenanceRolloutTest(unittest.TestCase):
+    def setUp(self):
+        self.image = "registry/image@sha256:" + "a" * 64
+        self.before = revision(self.image)
+        self.previous = self.before["metadata"]["name"]
+        self.before["metadata"]["annotations"].update(
+            {deploy["CPU_IDLE"]: "false", deploy["REVISION_MIN"]: "1"})
+        self.service = {"status": {"url": "https://phalanx-abc.a.run.app", "traffic": [
+            {"revisionName": self.previous, "percent": 100}]},
+            "metadata": {"annotations": {deploy["SERVICE_MIN"]: "1", "run.googleapis.com/maxScale": "3"}}}
+        self.senders = {"queue": "projects/test-project/locations/us-central1/queues/maintenance",
+                        "task_identity": "task-sender@test-project.iam.gserviceaccount.com=101",
+                        "scheduler_identity": "scheduler-sender@test-project.iam.gserviceaccount.com=202"}
+
+    def declare(self, phase, before=None, **overrides):
+        request = dict(self.senders, phase=phase)
+        if phase != "receiver-only":
+            request["epoch_floor"] = 51
+        request.update(overrides)
+        return deploy["maintenance_rollout"](request, self.service, before or self.before, "test-project")
+
+    def test_receiver_first_then_warm_external_then_request_billing(self):
+        receiver = self.declare("receiver-only")
+        warm_revision = deploy["declared_revision"](self.before, receiver)
+        self.assertNotIn(deploy["EPOCH"], receiver["env"])
+        self.assertEqual(deploy["config_drift"](self.before, warm_revision, receiver), [])
+        self.assertEqual(len(deploy["declaration_flags"](receiver)), 1)
+        for phase in ("external-warm", "external-request"):
+            with self.assertRaisesRegex(Refusal, "Rollout requires"):
+                self.declare(phase)
+        with mock.patch.object(cloud_run_deploy.time, "time_ns", return_value=0):
+            warm = self.declare("external-warm", warm_revision)
+            external = deploy["declared_revision"](warm_revision, warm)
+            self.assertEqual(warm["env"][deploy["EPOCH"]], "52")
+            self.assertNotIn("service_min", warm)
+            with self.assertRaisesRegex(Refusal, "unchanged"):
+                self.declare("external-request", external, queue=self.senders["queue"] + "-other")
+            cutover = self.declare("external-request", external)
+        self.assertEqual(cutover["env"][deploy["EPOCH"]], "53")
+        self.assertEqual(cutover["service_min"], "0")
+        self.assertEqual(deploy["declaration_flags"](cutover)[-2:],
+                         ["--cpu-throttling", "--min-instances=default"])
+        candidate = deploy["declared_revision"](external, cutover)
+        self.assertEqual(deploy["config_drift"](external, candidate, cutover), [])
+        annotations = candidate["metadata"]["annotations"]
+        del annotations[deploy["CPU_IDLE"]]
+        annotations[deploy["REVISION_MIN"]] = "0"
+        self.assertEqual(deploy["config_drift"](external, candidate, cutover), [])
+        annotations[deploy["CPU_IDLE"]] = "false"
+        self.assertEqual(deploy["config_drift"](external, candidate, cutover),
+                         ["annotations:" + deploy["CPU_IDLE"]])
+        annotations[deploy["CPU_IDLE"]] = "true"
+        candidate["metadata"]["annotations"][deploy["REVISION_MIN"]] = "1"
+        self.assertEqual(deploy["config_drift"](external, candidate, cutover),
+                         ["annotations:" + deploy["REVISION_MIN"]])
+        with self.assertRaisesRegex(Refusal, deploy["SERVICE_MIN"]):
+            deploy["verify_service"](self.service, self.service, cutover)
+        after = json.loads(json.dumps(self.service))
+        del after["metadata"]["annotations"][deploy["SERVICE_MIN"]]
+        deploy["verify_service"](self.service, after, cutover)
+        after["metadata"]["annotations"]["run.googleapis.com/maxScale"] = "20"
+        with self.assertRaisesRegex(Refusal, "maxScale"):
+            deploy["verify_service"](self.service, after, cutover)
+
+    def test_ordinary_deploy_preserves_unmanaged_sidecars(self):
+        self.before["spec"]["containers"].append({"name": "sidecar", "image": "registry/sidecar"})
+        template = json.loads(json.dumps(self.before))
+        self.service["spec"] = {"template": template}
+        self.assertEqual(deploy["ordinary_epoch"](self.service, self.before, None), {})
+        template["spec"]["containers"][1]["env"] = [{"name": deploy["EPOCH"], "value": "42"}]
+        with self.assertRaisesRegex(Refusal, "exactly one container"):
+            deploy["ordinary_epoch"](self.service, self.before, None)
+
+    def test_regular_deploy_advances_epoch_without_switching_modes(self):
+        receiver = deploy["declared_revision"](self.before, self.declare("receiver-only"))
+        with mock.patch.object(cloud_run_deploy.time, "time_ns", return_value=0):
+            external = deploy["declared_revision"](receiver, self.declare("external-warm", receiver))
+            newer = deploy["declared_revision"](external, {"env": {deploy["EPOCH"]: "60"}})
+            self.service["spec"] = {"template": newer}
+            with tempfile.TemporaryDirectory() as directory, mock.patch.dict(os.environ, clear=True):
+                service, before, declared, flags = (Path(directory, name) for name in ("s", "b", "d", "f"))
+                service.write_text(json.dumps(self.service), encoding="utf-8")
+                command = ["declare", "--service", str(service), "--before", str(before),
+                           "--output", str(declared), "--flags", str(flags)]
+                before.write_text(json.dumps(external), encoding="utf-8")
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(deploy["main"](command), 0)
+                self.assertEqual(json.loads(declared.read_text(encoding="utf-8"))["env"],
+                                 {deploy["EPOCH"]: "61"})
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(deploy["main"](command + ["--epoch-floor", "90"]), 0)
+                self.assertEqual(json.loads(declared.read_text(encoding="utf-8"))["env"],
+                                 {deploy["EPOCH"]: "91"})
+                before.write_text(json.dumps(receiver), encoding="utf-8")
+                with redirect_stderr(io.StringIO()) as stderr:
+                    self.assertEqual(deploy["main"](command), 1)
+                self.assertIn("Serving and template maintenance settings differ", stderr.getvalue())
+
+    def test_rejects_unrelated_or_partial_declarations(self):
+        for overrides in ({"concurrency": 80}, {"queue": ""},
+                          {"scheduler_identity": self.senders["task_identity"]},
+                          {"task_identity": "task-sender@wrong-project.iam.gserviceaccount.com=101"}):
+            with self.subTest(overrides=overrides), self.assertRaises(Refusal):
+                self.declare("receiver-only", **overrides)
+
+    def test_rollback_restores_both_service_scaling_and_warm_revision(self):
+        rollback = deploy["rollback_plan"](self.service, self.before)
+        self.assertEqual(rollback, {"image": self.image, "revision": self.previous,
+                                   "service_flags": ["--min=1"],
+                                   "traffic_flags": ["--to-revisions=" + self.previous + "=100"]})
+        after = json.loads(json.dumps(self.service))
+        after["metadata"]["annotations"][deploy["SERVICE_MIN"]] = "0"
+        after["status"]["traffic"][0]["revisionName"] = "candidate"
+        # Restoring only traffic leaves the service minimum changed.
+        after["status"]["traffic"][0]["revisionName"] = rollback["revision"]
+        with self.assertRaisesRegex(Refusal, deploy["SERVICE_MIN"]):
+            deploy["verify_service"](self.service, after, {})
+        after["metadata"]["annotations"][deploy["SERVICE_MIN"]] = "1"
+        deploy["verify_service"](self.service, after, {})
+        self.assertEqual(deploy["serving_revision"](after), self.previous)
+        self.assertEqual(deploy["config_drift"](self.before, self.before), [])
+        del self.service["metadata"]["annotations"][deploy["SERVICE_MIN"]]
+        self.assertEqual(deploy["rollback_plan"](self.service, self.before)["service_flags"], ["--min=0"])
+
+
 class PlanTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

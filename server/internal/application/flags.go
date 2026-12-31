@@ -664,6 +664,9 @@ func executionFlags(tx storage.Tx, now time.Time, executionID string, snapshot *
 	if err := appendFlags(observationFlags(tx, now, executionID)); err != nil {
 		return nil, err
 	}
+	if err := appendFlags(quarantineFlags(tx, now, executionID)); err != nil {
+		return nil, err
+	}
 	if executionID == "" {
 		if err := appendFlags(reconcilerStaleFlags(tx, now)); err != nil {
 			return nil, err

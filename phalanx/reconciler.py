@@ -20,6 +20,7 @@ import time
 from uuid import uuid4
 
 from .api_client import APIClient, APIError, ExecutionPaginationError, iter_executions, quote_segment, repository_remotes
+from .quarantine import observe as observe_quarantine
 from .cli_errors import ReconcilerError
 from .file_lock import try_file_lock
 from .flag_actions import owner_cleanup_flag
@@ -130,7 +131,7 @@ class Reconciler:
             errors.append(config_error)
         self.heartbeat(force=True)
         remotes = repository_remotes(self.api.call)
-        fetched, policies = {}, {}
+        fetched, policies, soaks = {}, {}, {}
         observed = 0
         missing_repositories = {}
         self.ledger = Ledger.load(self.state / LEDGER)
@@ -149,7 +150,15 @@ class Reconciler:
                     continue
                 if self.backoff.get(repo, 0) > self.clock():
                     continue
-                posted, job = self.observe(execution, remotes.get(repo, ""), fetched, policies)
+                monitor = execution.get("quarantine_soak")
+                if monitor and not monitor.get("action") and execution["status"] == "waiting_for_external":
+                    repository = github_repository(remotes.get(repo, ""))
+                    if not repository:
+                        raise ReconcilerError(f"{repo} has no registered github.com remote")
+                    github = self.github_client(*repository.split("/"), token=self.github_token)
+                    posted, job = observe_quarantine(self.api.call, github, execution, soaks), None
+                else:
+                    posted, job = self.observe(execution, remotes.get(repo, ""), fetched, policies)
             except GitHubError as error:
                 if error.retry_after_seconds is not None:
                     # A rate-limited repo waits; other repos keep going.

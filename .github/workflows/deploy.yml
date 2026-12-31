@@ -164,7 +164,7 @@ jobs:
             echo "::notice::Deployment skipped; see the plan reason above."
           fi
 
-      - name: Declare Google sign-in settings
+      - name: Declare Google sign-in settings and advance an active maintenance epoch
         if: steps.plan.outputs.action == 'deploy'
         env:
           PHALANX_DEPLOY_GOOGLE_CLIENT_ID: ${{ vars.PHALANX_DEPLOY_GOOGLE_CLIENT_ID }}
@@ -175,6 +175,7 @@ jobs:
         # Non-secret values from repository variables; secrets only as Secret Manager names.
         run: >-
           python3 scripts/cloud_run_deploy.py declare --service "$RUNNER_TEMP/service-before.json"
+          --before "$RUNNER_TEMP/revision-before.json"
           --output "$RUNNER_TEMP/declared.json" --flags "$RUNNER_TEMP/declared-flags"
 
       - name: Build and push the server image
@@ -234,10 +235,14 @@ jobs:
         if: steps.plan.outputs.action == 'deploy'
         env:
           DIGEST: ${{ steps.image.outputs.digest }}
-        run: >-
-          python3 scripts/cloud_run_deploy.py config
-          --before "$RUNNER_TEMP/revision-before.json" --after "$RUNNER_TEMP/revision-after.json"
-          --image "$DIGEST" --declared "$RUNNER_TEMP/declared.json"
+          SERVING: ${{ steps.before.outputs.revision }}
+        run: |
+          python3 scripts/cloud_run_deploy.py config \
+            --before "$RUNNER_TEMP/revision-before.json" --after "$RUNNER_TEMP/revision-after.json" \
+            --image "$DIGEST" --declared "$RUNNER_TEMP/declared.json"
+          python3 scripts/cloud_run_deploy.py service-config \
+            --before "$RUNNER_TEMP/service-before.json" --after "$RUNNER_TEMP/service-after.json" \
+            --serving "$SERVING"
 
       - name: Fetch the probe credential
         if: steps.plan.outputs.action == 'deploy' && env.PROBE_SECRET != ''
@@ -268,9 +273,16 @@ jobs:
       - name: Check the live service
         id: live
         if: steps.plan.outputs.action == 'deploy'
+        env:
+          REVISION: ${{ steps.deploy.outputs.revision }}
         run: |
+          gcloud run services describe "$SERVICE" --project "$PROJECT" --region "$REGION" \
+            --format json > "$RUNNER_TEMP/service-live.json"
+          python3 scripts/cloud_run_deploy.py service-config \
+            --before "$RUNNER_TEMP/service-before.json" --after "$RUNNER_TEMP/service-live.json" \
+            --serving "$REVISION"
           url=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["status"]["url"])' \
-            "$RUNNER_TEMP/service-after.json")
+            "$RUNNER_TEMP/service-live.json")
           token=()
           [ -s "$RUNNER_TEMP/probe-token" ] && token=(--token-file "$RUNNER_TEMP/probe-token")
           python3 scripts/cloud_run_deploy.py probe --url "$url" "${token[@]}"

@@ -245,6 +245,10 @@ type OperatorRow struct {
 	FinalizationStalled                                        bool
 }
 
+type QuarantineWait struct {
+	ItemID, ExecutionID, StateJSON string
+}
+
 type OperatorOpenCount struct {
 	Status                       string
 	Blocked, FinalizationStalled bool

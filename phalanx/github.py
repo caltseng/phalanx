@@ -66,13 +66,14 @@ def _read_retry_delay(response: HTTPResponse) -> int | None:
 Transport = Callable[[Request, float], HTTPResponse]
 
 
-def _send(request: Request, timeout: float) -> HTTPResponse:
+def _send(request: Request, timeout: float, *, max_bytes: int | None = None) -> HTTPResponse:
     try:
         response = build_opener(NoRedirect()).open(request, timeout=timeout)
     except HTTPError as error:
         response = error
     with response:
-        return HTTPResponse(response.code, dict(response.headers.items()), response.read())
+        body = response.read() if max_bytes is None else response.read(max_bytes + 1)
+        return HTTPResponse(response.code, dict(response.headers.items()), body)
 
 
 @dataclass(frozen=True)
@@ -585,6 +586,40 @@ class GitHubClient:
         if status in ("identical", "ahead", "behind", "diverged"):
             return status in ("identical", "ahead")
         raise GitHubError(operation, "invalid comparison response")
+
+    def quarantine_runs(self, since):
+        params = urlencode({"branch": "main", "created": f">={since}", "per_page": 100})
+        return list(self._pages("list quarantine soak runs",
+                                f"{self._repo_url}/actions/workflows/quarantine-soak.yml/runs?{params}",
+                                "workflow_runs", page_limit=10))
+
+    def quarantine_artifacts(self, run_id):
+        return self._pages("list quarantine soak artifacts",
+                           f"{self._repo_url}/actions/runs/{run_id}/artifacts?per_page=100",
+                           "artifacts", page_limit=4)
+
+    def quarantine_archive(self, artifact_id):
+        operation = "download quarantine soak artifact"
+        limit = 1024 * 1024
+        try:
+            response = self._transport(Request(
+                f"{self._repo_url}/actions/artifacts/{artifact_id}/zip", headers=self._headers),
+                GITHUB_TIMEOUT_SECONDS)
+            if response.status != 302:
+                raise GitHubError(operation, f"GitHub returned HTTP {response.status}", response.status,
+                                  retry_after_seconds=_read_retry_delay(response))
+            location = next((v for k, v in response.headers.items() if k.lower() == "location"), "")
+            target = urlsplit(location)
+            if (target.scheme != "https" or target.username is not None or target.port is not None
+                    or not (target.hostname or "").endswith((".blob.core.windows.net", ".actions.githubusercontent.com"))
+                    or target.fragment):
+                raise GitHubError(operation, "untrusted artifact storage URL")
+            response = _send(Request(location), GITHUB_TIMEOUT_SECONDS, max_bytes=limit)
+        except (OSError, http.client.HTTPException, ValueError) as error:
+            raise GitHubError(operation, f"download failed ({type(error).__name__})") from None
+        if response.status != 200 or len(response.body) > limit:
+            raise GitHubError(operation, "invalid or oversized archive", response.status)
+        return response.body
 
 
 def merge_method(github, merge_commit: str, head: str, base_ref: str) -> str | None:
