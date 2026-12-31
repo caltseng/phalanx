@@ -3,6 +3,10 @@
 The [worker prompt](../phalanx/prompts/worker.md) is the authoritative writer/delivery
 policy. Print it with `python -m phalanx shift prompt worker`; generated kickoffs substitute
 the item's identity, configured commands, checks environment and publication instructions.
+
+For stale or missing tooling, use available checks or CI and notify the Captain. Captain
+wake refreshes managed npm from base or Captain-reviewed origin commits; see
+[registry fallback](registry-fallback.md).
 Kickoffs include the item's accepted context; retained writers recover it through the
 existing scoped status command under the [task-context policy](../phalanx/prompts/worker.md#task-context).
 Use [Direct path](direct-path.md) for installation and Captain commands, and
@@ -158,6 +162,18 @@ before attesting with `phx work stop-confirmed --no-outstanding-effects` on a pe
 Then end the session; no separate withdrawal is needed. If the writer cannot confirm, the Captain
 must verify that this exact session is stopped and withdraw with `phx shift withdraw --stopped`.
 A verified primary PR merge into the target observed before confirmation still counts as delivered.
+
+## Operator next steps
+
+Operator rows for open executions carry a plain `next_step` with `summary`, `action`,
+`actor` and `since`. The actor's `kind` is `writer`, `captain`, `owner`, `server`,
+`github` or `prerequisite`, with an optional name, link, `session_link` and `captain_id`.
+Eligible queued rows add `dispatch`, their pickup `position` `of` the eligible queue.
+Dependency waits list full upstream titles, and `chain` walks the prerequisites to the root
+blocker with any PR link. Rows report `item_active_started_at`. `wait_reason`,
+`resume_trigger` and `pickup` stay unchanged as Captain diagnostics. Scribe item details
+show the next step first, keep those fields under collapsed Diagnostics, and collapse
+consecutive duplicate history events into one row with a count.
 
 ## Control-plane outages
 

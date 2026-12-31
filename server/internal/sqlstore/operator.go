@@ -24,12 +24,14 @@ func (tx *Tx) operatorSummary() string {
 	execution.queue_priority,execution.dependency_wait_json,` + tx.json("item.request_json", "target_branch") + `,
 	progress.last_advanced_at,progress.wait_since,progress.revision_round,
 	(SELECT ` + tx.aggregateText("min", "started_at") + ` FROM attempts WHERE execution_id=execution.id),
-	CASE WHEN execution.status IN ` + tx.terminalStatuses() + ` THEN
 		(SELECT ` + tx.aggregateText("min", "attempt.started_at") + ` FROM executions AS history
 		 JOIN attempts AS attempt ON attempt.execution_id=history.id
-		 WHERE history.item_id=item.id AND history.` + tx.ordinal() + `<=execution.` + tx.ordinal() + `)
-	END,
+		 WHERE history.item_id=item.id AND history.` + tx.ordinal() + `<=execution.` + tx.ordinal() + `),
 	pr.url,pr.number,pr.state,pr.draft,pr.merged,pr.head_sha,pr.additions,pr.deletions,pr.ci,pr.ci_head_sha,pr.duplicate_count,
+	coalesce((SELECT ` + tx.json("observation.observation_json", "pr", "mergeable") + `=` + tx.sql("0", "bytes('false')") + `
+		FROM github_observations observation
+		WHERE observation.execution_id=execution.id AND observation.pr_url=pr.url AND observation.head_sha=pr.head_sha
+		ORDER BY observation.last_observed_at DESC,observation.observed_at DESC,observation.digest LIMIT 1),false),
 	coalesce(json_array_length(` + tx.sql("execution.dependency_wait_json", "json_document(execution.dependency_wait_json)") + `),0),
 	writer.id,writer.state,writer.runtime,writer.captain_id,writer.session_id,writer.session_url,writer.last_progress_at,
 	writer.progress_note,writer.ended_at,writer.nonce,writer.created_at,writer.confirmed_at,writer.abandoned_at,
@@ -59,7 +61,7 @@ func scanOperatorRow(row scanner) (storage.OperatorRow, error) {
 		&r.QueuePriority, &r.DependencyWait, &r.TargetBranch, &r.LastAdvancedAt, &r.WaitSince, &r.RevisionRound, &r.ActiveStartedAt,
 		&r.ItemActiveStartedAt,
 		&r.PRURL, &number, &r.PRState, &r.PRDraft, &r.PRMerged, &r.PRHeadSHA, &additions, &deletions,
-		&r.PRCI, &r.PRCIHeadSHA, &duplicates, &r.BlockedCount, &r.WriterID, &r.WriterState, &r.WriterRuntime,
+		&r.PRCI, &r.PRCIHeadSHA, &duplicates, &r.PRConflict, &r.BlockedCount, &r.WriterID, &r.WriterState, &r.WriterRuntime,
 		&r.WriterCaptainID, &r.WriterSessionID, &r.WriterSessionURL, &r.WriterProgressAt, &r.WriterProgressNote, &r.WriterEndedAt,
 		&r.WriterNonce, &r.WriterCreatedAt, &r.WriterConfirmedAt, &r.WriterAbandonedAt, &r.WriterBuilding, &r.BuildingRequestedAt,
 		&r.DeploymentJSON, &r.StageOwner, &r.CancellationJSON, &r.FinalizationStalled)
@@ -247,9 +249,13 @@ func (tx *Tx) OperatorItemTitles(ids []string) ([]storage.OperatorItemTitle, err
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT item.id,`+tx.json("item.request_json", "goal")+`,title.title
+	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT item.id,`+tx.json("item.request_json", "goal")+`,title.title,
+		execution.dependency_wait_json,pr.url
 		FROM work_items item LEFT JOIN item_titles title
 		ON title.item_id=item.id AND title.revision=(SELECT max(revision) FROM item_titles WHERE item_id=item.id)
+		LEFT JOIN executions execution ON execution.item_id=item.id
+			AND NOT EXISTS(SELECT 1 FROM executions later WHERE later.previous_id=execution.id)
+		LEFT JOIN operator_pr pr ON pr.execution_id=execution.id
 		WHERE item.id IN (`+tx.jsonStrings()+`)`, string(keys))
 	if err != nil {
 		return nil, err
@@ -258,7 +264,7 @@ func (tx *Tx) OperatorItemTitles(ids []string) ([]storage.OperatorItemTitle, err
 	var result []storage.OperatorItemTitle
 	for rows.Next() {
 		var item storage.OperatorItemTitle
-		if err := rows.Scan(&item.ItemID, &item.Goal, &item.DisplayTitle); err != nil {
+		if err := rows.Scan(&item.ItemID, &item.Goal, &item.DisplayTitle, &item.DependencyWait, &item.PRURL); err != nil {
 			return nil, err
 		}
 		result = append(result, item)

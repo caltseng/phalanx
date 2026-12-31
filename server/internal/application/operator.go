@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"github.com/caltseng/phalanx/server/internal/storage"
 	"slices"
-	"strings"
 	"time"
 )
 
@@ -23,8 +22,10 @@ type OperatorResponse struct {
 type operatorContext struct {
 	Pickup   pickupContext
 	Sessions map[sessionKey]string
-	// Titles holds prerequisite titles for the rows being summarized; missing ones fall back.
-	Titles map[string]string
+	// Titles holds prerequisite titles and blockers for the rows being summarized; missing ones fall back.
+	Titles map[string]operatorUpstream
+	// Dispatch ranks eligible queued executions in Captain pickup order.
+	Dispatch map[string]operatorDispatch
 }
 
 func operatorSnapshot(tx storage.Tx, now time.Time) (operatorContext, error) {
@@ -34,7 +35,21 @@ func operatorSnapshot(tx storage.Tx, now time.Time) (operatorContext, error) {
 	if err != nil {
 		return result, err
 	}
-	result.Sessions, err = sessionReportsSnapshot(tx)
+	if result.Sessions, err = sessionReportsSnapshot(tx); err != nil {
+		return result, err
+	}
+	result.Dispatch = map[string]operatorDispatch{}
+	var eligible []string
+	err = tx.VisitDispatchQueue(now.UnixMilli(), func(row storage.QueueProjection) (bool, error) {
+		decision, err := pickupDecision(row, now, result.Pickup)
+		if err == nil && decision.Eligible {
+			eligible = append(eligible, row.ID)
+		}
+		return true, err
+	})
+	for index, id := range eligible {
+		result.Dispatch[id] = operatorDispatch{index + 1, len(eligible)}
+	}
 	return result, err
 }
 
@@ -221,26 +236,6 @@ func operatorSummary(row storage.OperatorRow, now time.Time, current operatorCon
 			outcome = row.Status
 		}
 	}
-	var next *string
-	if output == nil && wait == nil {
-		value := ""
-		switch row.Status {
-		case "queued":
-			value = "Next to run: a Captain dispatches a writer"
-		case "running":
-			value = "A worker is running the " + row.Stage + " stage"
-			if state.Stopping != nil {
-				value = "Stopping the worker"
-			}
-		default:
-			status := strings.ReplaceAll(row.Status, "_", " ")
-			if status != "" {
-				status = strings.ToUpper(status[:1]) + status[1:]
-			}
-			value = status + "; the " + row.Stage + " stage resumes when it clears"
-		}
-		next = &value
-	}
 	if row.Goal == nil {
 		return OperatorSummary{}, errors.New("Stored item goal is missing")
 	}
@@ -302,7 +297,7 @@ func operatorSummary(row storage.OperatorRow, now time.Time, current operatorCon
 		if availability == "" {
 			availability = "unverified"
 		}
-		writer = &operatorWriter{ID: row.WriterID, State: state, Runtime: row.WriterRuntime, EndedAt: row.WriterEndedAt,
+		writer = &operatorWriter{Name: writerSessionName(*row.Goal), ID: row.WriterID, State: state, Runtime: row.WriterRuntime, EndedAt: row.WriterEndedAt,
 			CaptainID: row.WriterCaptainID, SessionID: row.WriterSessionID, SessionURL: row.WriterSessionURL,
 			LastProgressAt: row.WriterProgressAt, SessionLink: sessionTarget(textValue(row.WriterSessionURL),
 				textValue(row.WriterRuntime), textValue(row.WriterSessionID), availability, present(row.WriterSessionURL)),
@@ -323,6 +318,21 @@ func operatorSummary(row storage.OperatorRow, now time.Time, current operatorCon
 		value := timestamp(time.UnixMilli(*row.ReadySince).UTC())
 		readySince = &value
 	}
+	var next *string
+	var step *operatorNextStep
+	var dispatch *operatorDispatch
+	terminal := row.Status == "completed" || row.Status == "failed" || row.Status == "cancelled"
+	if output == nil && (!terminal || state.Stopping != nil) {
+		since := waitSince
+		if since == nil && row.BlockedCount == 0 && readySince != nil && *readySince <= timestamp(now) {
+			since = readySince
+		}
+		value := operatorNextStepFor(row, state, decision, dependencies, current, writer, since)
+		step, next = &value, &value.Action
+		if slot, ok := current.Dispatch[row.ID]; ok && decision != nil && decision.Eligible {
+			dispatch = &slot
+		}
+	}
 	return OperatorSummary{
 		ID: row.ID, ItemID: row.ItemID, Version: row.Version, Title: title, Goal: row.Goal,
 		Priority: []string{"low", "normal", "urgent"}[priority], Label: row.Label, Target: state.Target,
@@ -332,7 +342,7 @@ func operatorSummary(row storage.OperatorRow, now time.Time, current operatorCon
 		StageStartedAt: stageStarted, Stage: row.Stage, Status: row.Status, RevisionRound: row.RevisionRound,
 		LastAdvancedAt: row.LastAdvancedAt, LastProgressAt: row.UpdatedAt, WaitReason: waitReason, Pickup: decision,
 		BlockedPrerequisiteCount: row.BlockedCount, BlockedBy: blockedBy, Dependencies: dependencies,
-		ResumeTrigger: trigger, FinalizationStalled: row.FinalizationStalled, NextAction: next,
+		ResumeTrigger: trigger, FinalizationStalled: row.FinalizationStalled, NextAction: next, NextStep: step, Dispatch: dispatch,
 		RetryAtMS: row.RetryAt, ReadySince: readySince, StageOwner: row.StageOwner, WaitSince: waitSince, WaitAgeSeconds: waitAge,
 		PrimaryPRURL: state.PrimaryPR, PR: operatorPull(row), DuplicateCount: row.DuplicateCount, ClosedAt: closed,
 		Outcome: outcomeValue, Cancellation: cancelled, Output: output, OutputRevision: revision, ResolvedFlakyFlag: resolvedFlakyFlag,

@@ -1265,13 +1265,16 @@ class WriterCaptainTest(WriterBase, unittest.TestCase):
                 self.ok("/v1/operator/executions?kind=open", OWNER)["items"][0],
                 self.ok(f"/v1/operator/items/{item_id}", OWNER)["item"]):
             self.assertIn("Native writer launch unconfirmed", projected["wait_reason"])
-            self.assertIsNone(projected["next_action"])
+            self.assertEqual(projected["next_action"], "A Captain confirms the writer session or starts it again")
+            self.assertEqual(projected["next_step"]["actor"]["captain_id"], self.captain["id"])
         confirmed = self.ok(f"/v1/items/{item_id}/executions/{execution_id}/writer", RUNNER, {
             "captain_id": self.captain["id"], "writer_id": writer["id"], "session_id": "native"},
             method="PATCH")
         projected = self.ok(f"/v1/operator/items/{item_id}", OWNER)["item"]
         self.assertIsNone(projected["wait_reason"])
-        self.assertIn("A worker is running", projected["next_action"])
+        self.assertEqual(projected["next_action"], "The writer drafts the report")
+        self.assertEqual(projected["next_step"]["actor"]["kind"], "writer")
+        self.assertTrue(projected["next_step"]["actor"]["name"])
         self.assertEqual(confirmed["writer"]["attempt_id"], writer["attempt_id"])
         self.assertEqual(self.ok("/v1/writer", token)["writer"]["id"], writer["id"])
         with connect(self.path) as db:
@@ -1478,7 +1481,8 @@ class WriterCaptainTest(WriterBase, unittest.TestCase):
         timeline = f"{board}/{execution_id}/timeline"
         for row in (self.ok(board, OWNER)["items"][0], self.ok(timeline, OWNER)["item"]):
             self.assertEqual(row["wait_reason"], "Charter lane order")
-            self.assertIsNone(row["next_action"])
+            self.assertEqual(row["next_action"], "The Captain releases the hold or starts it")
+            self.assertEqual(row["next_step"]["summary"], "A Captain is holding this item: Charter lane order")
         self.ok(route, RUNNER, dict(action, reason="Charter max_writers=1"), 201)
         self.assertEqual(self.ok(timeline, OWNER)["item"]["wait_reason"], "Charter max_writers=1")
         self.ok(route, RUNNER, dict(action, action="released", reason="Capacity available"), 201)

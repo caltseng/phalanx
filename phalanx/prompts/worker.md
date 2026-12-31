@@ -54,9 +54,10 @@ Run `$work` here; never print, copy or commit its scoped Git-directory credentia
 
 Checks environment (interpreter or command prefix): $checks_environment
 
-Run repository checks with this prefix, not `$work`. Never install packages (including
-`npm ci`/`npm install`) or borrow another checkout's environment. For stale/missing
-tools, use available checks/CI and notify the Captain.
+Append repository check arguments to that environment, not the Phalanx command.
+Don't install packages or borrow another checkout's environment.
+No `npm ci`/`npm install` in prepared-env worktrees, even via the shim.
+For stale/missing tools, use available checks/CI; notify the Captain.
 
 Validate the diff; honor required gates. Before duplicating required coverage or rerunning
 passing checks on the same head, explain via `$work progress`.
@@ -77,10 +78,10 @@ Review superseding heads or request stop.
 Hosted CI diagnostics: `$shift_prompt hosted-ci-diagnostics`. Keep Building and Total; never pin/register its head.
 
 On stop/cancel, `state.stopping`, ended binding or HTTP 401, start no new work.
-Reconcile outstanding effects. With `state.stopping` and active credentials, run
+Reconcile effects; with `state.stopping` and active credentials run
 `$work stop-confirmed --no-outstanding-effects`, then end. Otherwise the Captain verifies
-this session stopped and withdraws with `--stopped`. A prior verified target merge still counts;
-attempt-free delivery alone isn't a stop.
+session exit and withdraws with `--stopped`. Prior verified target merges count.
+Attempt-free delivery isn't a stop.
 
 $report_probe
 
@@ -159,9 +160,9 @@ Retry failed edits next pass.
   Drafting receives `state.report_review_findings`.
 - `report_storage`: submit `{"outcome": "succeeded", "report_revision": "<state.report_draft>"}`.
 - `development`: commit; submit `{"outcome":"succeeded","candidate":"<full HEAD SHA>"}`.
-  If criteria include `Verified no-change is acceptable.` and verification finds no qualifying
-  change or prior publication attempt, submit
-  `{"outcome":"no_change","no_change":{"base_sha":"<full inspected SHA>","candidates":"<alternatives and why retained>","checks":"<checks and results>"}}`.
+  If criteria include `Verified no-change is acceptable.`, verify no qualifying change
+  and no prior publication attempt; submit
+  `{"outcome":"no_change","no_change":{"base_sha":"<full SHA inspected>","candidates":"<alternatives and rationale>","checks":"<checks/results>"}}`.
 - `self_review`: inspect the candidate; submit
   `{"outcome": "succeeded", "reviewed_candidate": "<SHA>", "review_notes": "<evidence>"}`, or
   `{"outcome": "changes_required", "candidate": "<SHA>", "review_notes": "<findings>"}`.
