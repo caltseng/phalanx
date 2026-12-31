@@ -12,6 +12,8 @@ import (
 	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
+const mergeOutsideCheckInTarget = "merge_outside_check_in_target"
+
 type observedPullPayload struct {
 	*contract.ObservedPull
 	URL string `json:"url"`
@@ -184,9 +186,17 @@ func (a *App) recordObservation(tx storage.Tx, itemID, executionID string, reque
 				}
 			}
 		}
-		if outsideTarget {
+		covered := false
+		if stopped || completedReady {
+			covered, err = mergeCoveredBySuccessor(tx, itemID, executionID,
+				&observedPullPayload{ObservedPull: request.PR, URL: url})
+			if err != nil {
+				return nil, err
+			}
+		}
+		if outsideTarget && !covered {
 			if _, err := tx.RaiseFlag(storage.FlagRecord{
-				Kind: "merge_outside_check_in_target", ItemID: itemID, ExecutionID: executionID,
+				Kind: mergeOutsideCheckInTarget, ItemID: itemID, ExecutionID: executionID,
 				Reason:    fmt.Sprintf("%s was observed merged at head %s; the execution target at reconciliation was %s", url, head, state.Target),
 				Recovery:  "Verify the owner authorized the merge; this observation does not establish who merged the PR",
 				FirstSeen: stamp, UpdatedAt: stamp,
@@ -194,7 +204,7 @@ func (a *App) recordObservation(tx storage.Tx, itemID, executionID string, reque
 				return nil, err
 			}
 		}
-		if err := flagUnreviewedMerge(tx, itemID, executionID, url, request.PR, stamp); err != nil {
+		if err := flagUnreviewedMerge(tx, itemID, executionID, url, request.PR, stamp, covered); err != nil {
 			return nil, err
 		}
 	}
@@ -211,6 +221,53 @@ func (a *App) recordObservation(tx storage.Tx, itemID, executionID string, reque
 		}
 	}
 	return map[string]any{"recorded": recorded, "local_checks_recorded": checked}, nil
+}
+
+func mergeCoveredBySuccessor(tx storage.Tx, itemID, executionID string, observed *observedPullPayload) (bool, error) {
+	rows, err := tx.Executions(itemID)
+	if err != nil {
+		return false, err
+	}
+	successors := make(map[string]storage.Execution)
+	for _, row := range rows {
+		if row.PreviousID != nil {
+			successors[*row.PreviousID] = row
+		}
+	}
+	for row, ok := successors[executionID]; ok; row, ok = successors[row.ID] {
+		state, err := readState(row.State)
+		if err != nil {
+			return false, err
+		}
+		if state.Stage != Delivery || state.Status != Completed || state.Target != MergedTarget ||
+			state.FinalOutput == nil || state.FinalOutput.PR == nil {
+			continue
+		}
+		pr := state.FinalOutput.PR
+		if !sameText(state.PrimaryPR, &pr.URL) || !present(pr.MergeCommit) || !present(pr.MergedAt) {
+			continue
+		}
+		if observed != nil && (pr.URL != observed.URL || pr.Revision.Head != observed.HeadSHA ||
+			!sameText(pr.MergeCommit, observed.MergeCommit)) {
+			continue
+		}
+		matched, err := tx.HasObservedExactPRMerge(executionID, pr.URL, pr.Revision.Head, *pr.MergeCommit)
+		if err != nil {
+			return false, err
+		}
+		if !matched {
+			continue
+		}
+		mergedAt, err := time.Parse(time.RFC3339Nano, *pr.MergedAt)
+		if err != nil {
+			return false, err
+		}
+		approved, uncertain, err := preMergeApproval(tx, row.ID, pr.URL, pr.Revision.Head, mergedAt)
+		if err != nil || (approved && !uncertain) {
+			return approved && !uncertain, err
+		}
+	}
+	return false, nil
 }
 
 func (a *App) advanceObservation(tx storage.Tx, itemID string, row storage.Execution, state State, url string,

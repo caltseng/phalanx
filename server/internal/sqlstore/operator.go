@@ -519,6 +519,17 @@ func (tx *Tx) operatorFilterSQL(filter storage.OperatorFilter) (string, []any) {
 			AND pr.state=` + tx.text("open") + ` AND pr.merged=` + tx.sql("0", tx.text("false")) + `, false)`
 		if filter.ClosedView == "recent" {
 			where += " AND NOT " + openHandoff
+			checkedIn := tx.text("checked_in")
+			where += ` AND NOT EXISTS (SELECT 1 FROM executions delivered
+				WHERE delivered.item_id=execution.item_id AND delivered.id<>execution.id
+				AND delivered.outcome=` + checkedIn + `
+				AND ` + tx.json("delivered.state_json", "target") + `=` + checkedIn + `
+				AND ` + tx.json("delivered.state_json", "final_output", "merge_commit") + ` IS NOT NULL
+				AND ` + tx.json("delivered.state_json", "final_output", "url") + `=` +
+				tx.json("execution.state_json", "primary_pr") + `
+				AND (execution.outcome<>` + checkedIn + ` OR
+					` + tx.json("execution.state_json", "target") + `<>` + checkedIn + ` OR
+					(delivered.updated_at,delivered.id)>(execution.updated_at,execution.id)))`
 		} else {
 			where += " AND " + openHandoff
 		}

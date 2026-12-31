@@ -135,6 +135,55 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
                     self.assertEqual((verdict["head"], verdict["reviewer_id"], verdict["independent"], verdict["verdict"]),
                                      (HEAD, "independent-agent-run-1", True, "APPROVE"))
 
+    def test_successor_merge_attributes_flags_and_recent_closure_to_the_delivered_execution(self):
+        flagged = {"merge_outside_check_in_target", "independent_review_gate_violation"}
+        for case in ("no_successor", "missing_approval", "predecessor_observed_first", "successor_observed_first"):
+            with self.subTest(case=case):
+                item, first_id = self.pr_item("ready_for_check_in")
+                first, token, _ = self.register(item, first_id, independent_review_charter_revision="e" * 64)
+                first = self.submit(token, first, candidate=HEAD)
+                first = self.submit(token, first, reviewed_candidate=HEAD)
+                first = self.submit(token, first, pr_url=PR_URL)
+                ready = self.observe(first)
+                self.assertEqual(ready["state"]["status"], "completed")
+
+                def first_flags():
+                    return {flag["kind"] for flag in self.ok("/v1/flags", RUNNER)["flags"]
+                            if flag["execution_id"] == first_id and flag["kind"] in flagged}
+
+                second = None
+                if case != "no_successor":
+                    rerun = self.ok(f"/v1/items/{item}/executions/{first_id}/rerun", OWNER,
+                                    {"expected_version": ready["version"], "target": "checked_in"})
+                    second, token, _ = self.register(item, rerun["id"], independent_review_charter_revision="e" * 64)
+                    second = self.submit(token, second, candidate=HEAD)
+                    second = self.submit(token, second, reviewed_candidate=HEAD)
+                    second = self.submit(token, second, pr_url=PR_URL)
+                    if case != "missing_approval":
+                        self.record_review(token)
+
+                merged = dict(state="closed", merged=True, merge_commit=MERGE, merged_at=datetime.now(UTC).isoformat())
+                if case != "successor_observed_first":
+                    self.observe(first, **merged)
+                    self.assertEqual(first_flags(), flagged)
+                if second is not None:
+                    delivered = self.observe(second, **merged)
+                    self.assertEqual(delivered["state"]["final_output"]["merge_commit"], MERGE)
+                    if case == "successor_observed_first":
+                        self.observe(first, **merged)
+                        with connect(self.path, mode="ro") as db:
+                            stored = {row[0] for row in db.execute("SELECT kind FROM flags WHERE execution_id=?",
+                                                                  (first_id,))}
+                        self.assertFalse(stored & flagged)
+                    self.assertEqual(first_flags(), flagged if case == "missing_approval" else set())
+                    closed = f"/v1/operator/executions?kind=closed&query={item}"
+
+                    def closed_ids(route):
+                        return [row["id"] for row in self.ok(route, OWNER)["items"] if row["item_id"] == item]
+
+                    self.assertCountEqual(closed_ids(closed), [first_id, second["id"]])
+                    self.assertEqual(closed_ids(closed + "&closed_view=recent"), [second["id"]])
+
     def test_external_release_hold_survives_github_observation_and_is_visible(self):
         publication, token = self.publish("ready_for_check_in")
         initial = {"reason": "Release operator: Change window is closed", "trigger": "Approved change window opens"}

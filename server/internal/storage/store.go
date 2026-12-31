@@ -127,6 +127,7 @@ type Tx interface {
 	MusterWriters() ([]MusterWriter, error)
 	LatestObservationTime(executionID string) (*string, error)
 	HasObservedPRMerge(executionID, prURL string) (bool, error)
+	HasObservedExactPRMerge(executionID, prURL, head, mergeCommit string) (bool, error)
 	RecordObservation(executionID, url, head, digest string, version int64, stamp, payload string) (bool, error)
 	HasObservedHead(executionID, head string) (bool, error)
 	HasLocalChecks(executionID, head string) (bool, error)
