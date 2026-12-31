@@ -39,6 +39,13 @@ the candidate refused the database before binding the port. Apply the reviewed
 migration through the upgrade procedure below, then rerun deployment. A backup
 alone does not apply a migration; do not change the port or health checks.
 
+For a rollback-safe additive rollout, validate a fresh backup, rehearse the migration
+on a disposable clone, and confirm that both the serving and candidate builds can
+serve the migrated clone. Then run `phalanx-postgres migrate` on production with the
+pinned candidate admin binary and configured runtime role, and rerun Deploy. A paired
+SQLite version bump must also match a reviewed additive upgrade; it does not require
+running any SQLite upgrade against the PostgreSQL service.
+
 Repository variables configure it: `PHALANX_DEPLOY_WIF_PROVIDER`,
 `PHALANX_DEPLOY_SERVICE_ACCOUNT`, `PHALANX_DEPLOY_PROJECT`, `PHALANX_DEPLOY_REGION`,
 `PHALANX_DEPLOY_SERVICE`, `PHALANX_DEPLOY_IMAGE` (repository path without tag),

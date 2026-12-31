@@ -71,13 +71,20 @@ identity ignores.
   reports them as `additive_ahead`.
 - The [deploy pipeline](../../../docs/deployment.md#automatic-cloud-run-deployment) plans a
   deploy when the serving commit is tolerant and the candidate only appends declared
-  additive migrations. The candidate cannot start or pass `/health` until the database
+  additive migrations. A paired SQLite version increase must match a contiguous,
+  reviewed transition in `scripts/server_source.py`: the serving SQLite store
+  tolerates versions recorded in `additive_upgrades`, and the pinned upgrader records
+  each step. The logical SQLite version is build metadata, not an input to
+  PostgreSQL startup or health, and production does not run the SQLite upgrades.
+  The candidate cannot start or pass `/health` until the database
   holds them, so the run fails before traffic moves if nobody has migrated; rerun it
   afterwards. The previous revision keeps serving, so the traffic restore is a compatible
   rollback.
-- Migrate first, then deploy, with the reviewed admin binary of the pinned candidate,
-  as the admin owner, with `PHALANX_POSTGRES_RUNTIME_ROLE` set (see
-  [roles and grants](#roles-and-grants)). Retry if it reports the schema in use.
+- Validate a fresh backup and rehearse on a disposable clone, checking both builds
+  against the migrated database. Run `phalanx-postgres migrate` on production with
+  the reviewed admin binary of the pinned candidate, as the admin owner, with
+  `PHALANX_POSTGRES_RUNTIME_ROLE` set (see [roles and grants](#roles-and-grants)).
+  Retry if it reports the schema in use, then rerun Deploy after a successful migration.
 
 ## Roles and grants
 

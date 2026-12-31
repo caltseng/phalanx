@@ -415,10 +415,11 @@ def push_eligible(repo: str, push_range: Path, candidate: str) -> bool:
 
 
 def schema_identity(repo: str, commit: str):
-    """Everything that decides which PostgreSQL ledger a server build accepts."""
+    """The logical SQLite declaration and PostgreSQL ledger of a server build."""
     try:
         sqlite = server_source.read_source(repo, commit, server_source.SQLITE_SCHEMA)
-        return server_source.sqlite_version(sqlite), server_source.migration_ledger(repo, commit)
+        return (server_source.sqlite_version(sqlite), sqlite,
+                server_source.migration_ledger(repo, commit))
     except (ValueError, subprocess.SubprocessError) as error:
         raise Refusal(f"Cannot prove schema compatibility for {commit}: {error}") from error
 
@@ -447,12 +448,18 @@ def plan(repo: str, deployed: str, candidate: str) -> tuple[str, str]:
         return "skip", "The candidate is already serving"
     if is_ancestor(repo, candidate, deployed):
         return "skip", "A newer commit is already serving"
-    serving = schema_identity(repo, deployed)
-    wanted = schema_identity(repo, candidate)
-    if serving == wanted:
+    before, serving_sqlite, serving_ledger = schema_identity(repo, deployed)
+    after, wanted_sqlite, wanted_ledger = schema_identity(repo, candidate)
+    if serving_sqlite == wanted_sqlite and serving_ledger == wanted_ledger:
         return "deploy", "Schema unchanged since the serving commit"
-    added = additive_extension(serving[1], wanted[1]) if serving[0] == wanted[0] else []
-    if added:
+    added = additive_extension(serving_ledger, wanted_ledger)
+    try:
+        sqlite_compatible = serving_sqlite == wanted_sqlite or (
+            added and server_source.sqlite_additive_extension(repo, deployed, candidate, before, after))
+    except subprocess.SubprocessError as error:
+        raise Refusal("Cannot prove the reviewed SQLite upgrade; "
+                      "deploy through the operator upgrade procedure") from error
+    if added and sqlite_compatible:
         # The candidate refuses to start or report health until the database ledger
         # holds these migrations, so traffic never moves before an operator migrates.
         return "deploy", ("Additive migrations " + ", ".join(added) + " must already be applied; the "
