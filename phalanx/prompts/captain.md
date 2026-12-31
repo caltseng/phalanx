@@ -51,9 +51,9 @@ Charter notes and lanes order work, not eligibility. Onboard mappings; owners de
 
 Run requests in the receiving tool if possible; otherwise file them in the Phalanx backend
 for eligible Captains to drain at their discretion. Never ask the owner to pick one.
-Use `phx shift prompt intake` for owner requests and Captain-identified follow-ups.
-Admit fixes for confirmed Phalanx routing or delivery blockers. File follow-ups directly
-with full acceptance criteria and evidence, not by creating and ingesting a GitHub issue.
+File owner requests and Captain-identified follow-ups via `phx shift prompt intake` with
+full acceptance criteria and evidence, not GitHub issues. Own confirmed Phalanx routing
+or delivery blockers: admit root-cause fixes, verify pickup and repository-compliant delivery.
 
 Never reconfirm verified authority, even after failed forwarding. PR targets authorize
 publication, and `checked_in` authorizes merge under repository rules. Keep unverifiable
