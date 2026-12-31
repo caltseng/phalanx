@@ -78,14 +78,14 @@ named test ran and passed in the job log; a green workflow alone is not evidence
 
 | UTC failure (attempt 1) | What the job actually recorded |
 | --- | --- |
-| [2026-12-31 05:02:47, PR #714](https://github.com/caltseng/phalanx/actions/runs/52904555058/job/163787122643) | The cancel subtest reached the post-withdrawal poll, but the GET returned `SQLite store busy waiting for read admission`; it had not read the execution state. |
+| [2026-12-31 05:02:47, delivery PR](https://github.com/caltseng/phalanx/actions/runs/52904555058/job/163787122643) | The cancel subtest reached the post-withdrawal poll, but the GET returned `SQLite store busy waiting for read admission`; it had not read the execution state. |
 | [2026-12-31 07:09:16, main `bcba0d74`](https://github.com/caltseng/phalanx/actions/runs/52920254898/job/163838366799) | The eight concurrent registrations yielded two 200s and six 503s in a 5.048-second test. The assertion did not print response bodies, so this is consistent with admission contention but does not establish the source of those six 503s. |
 
 The SQLite gate serializes writes and prevents readers from starting during an admitted
 write. It refuses a waiter after four seconds rather than waiting indefinitely. The
 delivery poll overlaps background finalization; its error proves it timed out in the
 in-process gate, not in a SQL query. The CI logs do not identify which transaction or
-runner stall consumed that time. The delivery failure predates #718, and the capacity
+runner stall consumed that time. The delivery failure predates the Building reservations change, and the capacity
 failure did not return evidence of a Building reservation regression.
 The raw HTTP test fixture previously treated a retryable refusal as a final business
 outcome. These requests now opt in to the same single, one-second-delayed retry the CLI
