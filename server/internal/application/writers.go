@@ -79,6 +79,10 @@ func buildingReason(capacity storage.DispatchSettings, writerID string) *string 
 	return &reason
 }
 
+func buildingRequestBlocked(capacity storage.DispatchSettings, writerID string, building bool, requestedAt *string) bool {
+	return present(requestedAt) && !building && buildingReason(capacity, writerID) != nil
+}
+
 func admissionReason(capacity storage.DispatchSettings, stage Stage) *string {
 	var reason string
 	if capacity.Paused {

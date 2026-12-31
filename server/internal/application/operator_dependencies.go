@@ -18,6 +18,40 @@ type operatorDependency struct {
 	Chain []operatorChainLink `json:"chain"`
 }
 
+func operatorStrandedDependencies(tx storage.Tx, rows []storage.OperatorRow) (map[string][]unmet, error) {
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.ItemID)
+	}
+	byItem, err := tx.DependenciesByItem(ids)
+	if err != nil {
+		return nil, err
+	}
+	result := map[string][]unmet{}
+	for _, row := range rows {
+		if len(byItem[row.ItemID]) == 0 {
+			continue
+		}
+		state, err := readState([]byte(row.StateJSON))
+		if err != nil {
+			return nil, err
+		}
+		if state.Status != Queued || state.Stopping != nil || state.PendingOutput != nil {
+			continue
+		}
+		_, waits, err := resolveLinks(tx, byItem[row.ItemID])
+		if err != nil {
+			return nil, err
+		}
+		for _, wait := range waits {
+			if wait.Stranded {
+				result[row.ItemID] = append(result[row.ItemID], wait)
+			}
+		}
+	}
+	return result, nil
+}
+
 type operatorChainLink struct {
 	ItemID string  `json:"item_id"`
 	Title  string  `json:"title"`

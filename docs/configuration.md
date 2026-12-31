@@ -36,6 +36,8 @@ The selected directory contains `shift.json`, `charter.toml`, `reconciler.json` 
 path to that same file also works). Other config paths, such as checkout and worktree
 mappings, should be absolute.
 
+[`writer_stall_seconds`](../SPEC.md#wake-signal-recovery)
+
 ### Private environment file
 
 `private.env` holds literal `KEY=VALUE` lines (deployment's `environment_file` may instead
@@ -79,7 +81,7 @@ schedules for Captain/keeper sessions. Existing explicit paths remain valid. See
 | `PHALANX_STORAGE` | Go server and offline admin | Choose default `sqlite` or explicit local `postgres`; invalid selection fails closed. Startup neither creates nor converts stores. |
 | `PHALANX_POSTGRES_DSN` | Go server and native PostgreSQL admin | PostgreSQL only: explicit user/database/host/TLS URL, configured privately, never printed. PostgreSQL runtime refuses a nonempty `PHALANX_DB`; SQLite refuses PostgreSQL settings. See [the native reference](../server/internal/postgres/README.md). |
 | `PHALANX_PG_MAX_CONNECTIONS` | Go server | PostgreSQL only: positive integer, default 8 physical connections per process including health/background jobs. |
-| `PHALANX_LISTEN_MODE`, `PORT` | Go server | Default `local` needs explicit loopback host/port. Opt-in `container` needs PostgreSQL, rejects host/port flags and local-board authority, and binds `0.0.0.0` on `PORT` (default 8080). |
+| `PHALANX_LISTEN_MODE`, `PORT` | Go server | Default `local` needs explicit loopback host/port. Opt-in `container` needs PostgreSQL, rejects host/port flags and local-board authority, binds `0.0.0.0:$PORT` (default 8080); permits [`PHALANX_MAINTENANCE_*`](../server/README.md#maintenance-receiver). |
 | `PHALANX_PG_BIN` | `phalanx-postgres` | PostgreSQL 17 tools directory for native backup/restore; never client database access. |
 | `PHALANX_DB` | Server, `phalanx-server initialize`/`backup`/`restore` | Explicit absolute SQLite path. Go refuses missing or incompatible stores and never migrates at startup; `phalanx-server initialize` creates a new store offline and refuses existing files. |
 | `PHALANX_HOME` | Direct discovery; API identity | Existing absolute muster directory, overridden by `--home` for clients. The API reports its configured home in `/v1/muster/status`; that identity must match the client's selected home. It does not choose `PHALANX_DB` or start any process. |
