@@ -121,6 +121,25 @@ class ContainerAcceptance(unittest.TestCase):
             h.call("run", "--rm", "--no-deps", "api", timeout=30)
         self.assertEqual(h.sql("SELECT count(*) FROM pg_namespace WHERE nspname='phalanx'"), "0")
         h.initialize()
+        h.call("stop", "api")
+        # Recreate schema 9 on the disposable database: migration 010 only
+        # added this table and its singleton row.
+        h.sql("""
+            BEGIN;
+            DROP TABLE phalanx.maintenance_wake;
+            DELETE FROM phalanx.schema_migrations WHERE version=10;
+            COMMIT;""")
+        self.assertEqual(h.sql("SELECT max(version) FROM phalanx.schema_migrations"), "9")
+        with self.assertRaisesRegex(RuntimeError, "PostgreSQL schema is incompatible; run explicit offline migration"):
+            h.call("run", "-T", "--rm", "--no-deps", "-e", "PORT=8080", "-e", "PHALANX_MAINTENANCE_RECEIVER=0",
+                   "api", timeout=30)
+        h.call("run", "--rm", "--no-deps", "-e", "PHALANX_POSTGRES_RUNTIME_ROLE=phalanx_runtime",
+               "migrator", "migrate")
+        self.replace()
+        self.assertEqual(h.sql("SELECT max(version) FROM phalanx.schema_migrations"), "10")
+        self.assertEqual(h.sql("SELECT bool_and(has_table_privilege("
+                               "'phalanx_runtime','phalanx.maintenance_wake',privilege)) "
+                               "FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE']) AS privilege"), "t")
         h.smoke()
         admin_identity = json.loads(h.call("run", "--rm", "migrator", "--build-info"))
         self.assertEqual(admin_identity["revision"], h.tokens["SOURCE_REVISION"])
