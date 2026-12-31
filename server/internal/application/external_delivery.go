@@ -66,7 +66,7 @@ func (a *App) RecordExternalDelivery(ctx context.Context, itemID, executionID st
 			if state.Candidate != nil && *state.Candidate != pull.HeadSHA {
 				details["head_drift"] = "Merged head differs from the recorded candidate " + *state.Candidate
 			}
-			if err := flagUnreviewedMerge(tx, itemID, executionID, url, pull, timestamp(a.Clock())); err != nil {
+			if err := flagUnreviewedMerge(tx, itemID, executionID, url, pull, timestamp(a.Clock()), false); err != nil {
 				return nil, err
 			}
 			return a.apply(tx, itemID, row, state, ExternalDelivery, details,

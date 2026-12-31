@@ -17,13 +17,25 @@ func (tx *Tx) closedPRObservations(executionID, prURL string) string {
 		` AND ` + tx.json("terminal_observation.observation_json", "pr", "state") + `=` + tx.text("closed")
 }
 
-func (tx *Tx) HasObservedPRMerge(executionID, prURL string) (bool, error) {
+func (tx *Tx) mergedPRObservations() string {
 	payload := "terminal_observation.observation_json"
-	query := `SELECT EXISTS (` + tx.closedPRObservations("?", "?") +
-		` AND ` + tx.json(payload, "pr", "merged") + `=` + tx.sql("1", tx.text("true")) +
-		` AND ` + tx.json(payload, "pr", "merge_commit") + ` IS NOT NULL)`
+	return tx.closedPRObservations("?", "?") +
+		` AND ` + tx.json(payload, "pr", "merged") + `=` + tx.sql("1", tx.text("true"))
+}
+
+func (tx *Tx) HasObservedPRMerge(executionID, prURL string) (bool, error) {
+	query := `SELECT EXISTS (` + tx.mergedPRObservations() +
+		` AND ` + tx.json("terminal_observation.observation_json", "pr", "merge_commit") + ` IS NOT NULL)`
 	var result bool
 	err := tx.conn.QueryRowContext(tx.ctx, query, executionID, prURL).Scan(&result)
+	return result, err
+}
+
+func (tx *Tx) HasObservedExactPRMerge(executionID, prURL, head, mergeCommit string) (bool, error) {
+	query := `SELECT EXISTS (` + tx.mergedPRObservations() + ` AND terminal_observation.head_sha=? AND ` +
+		tx.json("terminal_observation.observation_json", "pr", "merge_commit") + `=?)`
+	var result bool
+	err := tx.conn.QueryRowContext(tx.ctx, query, executionID, prURL, head, mergeCommit).Scan(&result)
 	return result, err
 }
 

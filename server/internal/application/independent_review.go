@@ -154,28 +154,31 @@ func (a *App) WriterPreMerge(ctx context.Context, writerID string, request contr
 	return map[string]any{"passed": true, "pr_url": request.PRURL, "head": request.Head}, nil
 }
 
-func flagUnreviewedMerge(tx storage.Tx, itemID, executionID, url string, pull *contract.ObservedPull, stamp string) error {
+const independentReviewGateViolation = "independent_review_gate_violation"
+
+func preMergeApproval(tx storage.Tx, executionID, url, head string, mergedAt time.Time) (approved, uncertain bool, err error) {
+	cutoff := timestamp(mergedAt)
+	approved, err = tx.IndependentReviewApproved(executionID, url, head, &cutoff)
+	// GitHub normally reports merged_at at second precision. A verdict
+	// within that second can change the outcome, but cannot prove order.
+	if err == nil && mergedAt.Nanosecond() == 0 {
+		uncertain, err = tx.IndependentReviewChanged(executionID, url, head, cutoff,
+			timestamp(mergedAt.Add(time.Second)), approved)
+	}
+	return
+}
+
+func flagUnreviewedMerge(tx storage.Tx, itemID, executionID, url string, pull *contract.ObservedPull, stamp string, covered bool) error {
 	required, err := tx.IndependentReviewRequired(executionID)
 	if err != nil || !required {
 		return err
 	}
-	kind := "independent_review_gate_violation"
+	kind := independentReviewGateViolation
 	reason := url + " merged head " + pull.HeadSHA + " without a recorded independent APPROVE verdict verifiably preceding the merge"
 	if pull.MergedAt != nil {
-		cutoff := timestamp(pull.MergedAt.Time)
-		approved, err := tx.IndependentReviewApproved(executionID, url, pull.HeadSHA, &cutoff)
+		approved, uncertain, err := preMergeApproval(tx, executionID, url, pull.HeadSHA, pull.MergedAt.Time)
 		if err != nil {
 			return err
-		}
-		// GitHub normally reports merged_at at second precision. A verdict
-		// within that second can change the outcome, but cannot prove order.
-		uncertain := false
-		if pull.MergedAt.Nanosecond() == 0 {
-			uncertain, err = tx.IndependentReviewChanged(executionID, url, pull.HeadSHA, cutoff,
-				timestamp(pull.MergedAt.Add(time.Second)), approved)
-			if err != nil {
-				return err
-			}
 		}
 		if uncertain {
 			kind = "independent_review_order_uncertain"
@@ -183,6 +186,9 @@ func flagUnreviewedMerge(tx storage.Tx, itemID, executionID, url string, pull *c
 		} else if approved {
 			return nil
 		}
+	}
+	if covered && kind == independentReviewGateViolation {
+		return nil
 	}
 	_, err = tx.RaiseFlag(storage.FlagRecord{
 		Kind: kind, ItemID: itemID, ExecutionID: executionID,

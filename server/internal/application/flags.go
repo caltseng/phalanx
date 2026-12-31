@@ -603,7 +603,22 @@ func executionFlags(tx storage.Tx, now time.Time, executionID string, snapshot *
 		return nil, err
 	}
 	flags := []FlagView{}
+	coveredMerges := map[string]bool{}
 	for _, row := range stored {
+		if row.ItemID != "" && row.ExecutionID != "" &&
+			(row.Kind == mergeOutsideCheckInTarget || row.Kind == independentReviewGateViolation) {
+			covered, known := coveredMerges[row.ExecutionID]
+			if !known {
+				covered, err = mergeCoveredBySuccessor(tx, row.ItemID, row.ExecutionID, nil)
+				if err != nil {
+					return nil, err
+				}
+				coveredMerges[row.ExecutionID] = covered
+			}
+			if covered {
+				continue
+			}
+		}
 		flags = append(flags, storedFlag(row))
 	}
 	var current pickupContext

@@ -151,7 +151,8 @@ with recovery and the owner-approval count visible; approvals stay in Needs you.
 Active means running or writer-bound; other open work is queued/waiting.
 Awaiting merge lists completed ready handoffs whose primary PR was observed open,
 with exact PR links and its own pager. Those handoffs are not counted in Recently
-closed. Recently closed lists the remaining terminal executions newest first and
+closed. Recently closed lists the remaining terminal executions newest first, showing
+only the checked-in row when multiple executions of an item share its delivered PR, and
 labels closed-unmerged, unknown PR state and unverified merges separately from
 **Merged**, which requires verified delivery. History still includes all executions
 that have ended, including open PR handoffs. Cancelled rows are
