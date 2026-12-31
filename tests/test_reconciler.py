@@ -1275,7 +1275,7 @@ class ReconcilerPassTest(unittest.TestCase):
     def test_owner_cleanup_refusals_are_left_to_the_digest(self):
         api = FakeAPI([], {})
         refusal = {"kind": "orphan_session", "item_id": "", "execution_id": "", "captain_id": "",
-                   "session_id": "retired", "reason": "Session retired archive refused: Only the creator can archive",
+                   "session_id": "retired", "reason": "Session retired archive refused: Creator only",
                    "recovery": "Ask the owner", "first_seen": "t", "notify_owner": True, "source": "server"}
         blocked = dict(refusal, session_id="blocked", reason="Session blocked archive refused: Worktree is dirty",
                        first_seen="later")

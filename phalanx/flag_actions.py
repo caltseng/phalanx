@@ -10,7 +10,8 @@ _REMEDY = re.compile(r"\bflag-remedy:[0-9a-f]{24}\b")
 _CREATOR_REFUSAL = re.compile(
     r"only (?:the (?:native )?creator (?:can|may) archive|archive sessions (?:you|it) (?:created|currently coordinate))"
     r"|(?:cannot|can't) archive (?:a |this )?session (?:you|it) (?:did not|didn't) create"
-    r"|(?:created by (?:another session|a predecessor)|not (?:its|the) creator)",
+    r"|(?:created by (?:another session|a predecessor)|not (?:its|the) creator)"
+    r"|\Acreator only\Z",
     re.IGNORECASE,
 )
 _POLICY = (" Resolve it in this wake from fresh status: fix it, link an open remedy item whose goal names"

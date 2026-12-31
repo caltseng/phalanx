@@ -23,6 +23,7 @@ class CleanupHandoffTest(unittest.TestCase):
             f"6a84f054-0000-4000-8000-{n:012d}" for n in range(5)]
         records = {session: {"session_id": session, "outcome": "refused", "reason": "Only the creator may archive"}
                    for session in (safe, dirty, open_pr, unknown)}
+        records[safe]["reason"] = "Creator only"
         records[archived] = {"session_id": archived, "outcome": "blocked",
                              "reason": "Use the registered writer's --item for its archive check"}
 
