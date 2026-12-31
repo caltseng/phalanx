@@ -7,12 +7,13 @@ import (
 	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
-// Skip events that advance the version without opening or closing an input wait.
+// Skip events that advance the version without opening or closing an input wait,
+// including readiness revocation, which keeps an active question waiting.
 // Select the transition even if it has no question, so an older wait cannot leak through.
 func (tx *Tx) inputWaitVersion(id, version string) string {
 	return `(SELECT version FROM transition_history WHERE execution_id=` + id + ` AND version<=` + version +
 		` AND event NOT IN (` + tx.text("steer") + `,` + tx.text("independent_review_required") + `,` +
-		tx.text("independent_review") + `) ORDER BY version DESC LIMIT 1)`
+		tx.text("independent_review") + `,` + tx.text("ready_revoked") + `) ORDER BY version DESC LIMIT 1)`
 }
 
 func (tx *Tx) InputWaitDetails(id string, version int64) (string, error) {
