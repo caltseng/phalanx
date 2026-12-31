@@ -136,20 +136,6 @@ func resolveLinks(tx storage.Tx, links []storage.Dependency) ([]resolved, []unme
 					reason = "Prerequisite completed without check-in. Rerun it with check-in or replace it."
 				}
 			}
-			prURL := state.PrimaryPR
-			if pr != nil {
-				prURL = &pr.URL
-			}
-			if !stranded && present(prURL) {
-				offBase, err := tx.HasObservedOffBasePRMerge(*link.ExecutionID, *prURL)
-				if err != nil {
-					return nil, nil, err
-				}
-				if offBase {
-					stranded = true
-					reason = "Prerequisite's primary PR merged into the wrong branch. Rerun or replace the prerequisite."
-				}
-			}
 		} else if state.Status == Completed && pr != nil && !pr.Draft {
 			resolved = append(resolved, resolvedDependency(link.Link, *link.ExecutionID, pr.URL, pr.Revision.Head, &pr.Revision))
 			continue
@@ -165,6 +151,22 @@ func resolveLinks(tx storage.Tx, links []storage.Dependency) ([]resolved, []unme
 			if !superseded {
 				resolved = append(resolved, resolvedDependency(link.Link, *link.ExecutionID, *state.PrimaryPR, state.ReadyRevision.Head, state.ReadyRevision))
 				continue
+			}
+		}
+		if !stranded && state.PendingOutput == nil && link.Milestone != "report" {
+			prURL := state.PrimaryPR
+			if pr != nil {
+				prURL = &pr.URL
+			}
+			if present(prURL) {
+				offBase, err := tx.HasObservedOffBasePRMerge(*link.ExecutionID, *prURL)
+				if err != nil {
+					return nil, nil, err
+				}
+				if offBase {
+					stranded = true
+					reason = "Prerequisite's primary PR merged into the wrong branch. Rerun or replace the prerequisite."
+				}
 			}
 		}
 		result = append(result, unmet{link.UpstreamID, link.Milestone, link.ExecutionID, reason, stranded})

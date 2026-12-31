@@ -1175,12 +1175,14 @@ class WriterDeliveryTest(WriterBase, unittest.TestCase):
                          ("waiting_for_input", "owner reply"))
 
 
-    def test_off_base_merge_strands_check_in_dependency(self):
-        for target in ("ready_for_check_in", "checked_in"):
-            with self.subTest(target=target):
-                self.assert_off_base_merge_strands_check_in_dependency(target)
+    def test_off_base_merge_strands_unmet_pr_dependencies(self):
+        for target, milestone in (("ready_for_check_in", "checked_in"),
+                                  ("checked_in", "checked_in"),
+                                  ("checked_in", "ready_for_check_in")):
+            with self.subTest(target=target, milestone=milestone):
+                self.assert_off_base_merge_strands_pr_dependency(target, milestone)
 
-    def assert_off_base_merge_strands_check_in_dependency(self, target):
+    def assert_off_base_merge_strands_pr_dependency(self, target, milestone):
         replacement, token = self.publish(target)
         self.submit(token, replacement, pr_url=PR_URL)
         ready = self.observe(replacement)
@@ -1188,9 +1190,9 @@ class WriterDeliveryTest(WriterBase, unittest.TestCase):
         self.assertEqual(ready["state"]["status"], "completed" if completed else "waiting_for_external")
         root, execution_id = self.pr_item("checked_in")
         dependent, _ = self.pr_item("report", dependencies=[
-            {"upstream_id": root, "milestone": "checked_in"}])
+            {"upstream_id": root, "milestone": milestone}])
         waiting, _ = self.pr_item("report", dependencies=[
-            {"upstream_id": replacement["item_id"], "milestone": "checked_in"}])
+            {"upstream_id": replacement["item_id"], "milestone": milestone}])
 
         def open_dependent():
             page = self.ok("/v1/operator/executions?kind=open", OWNER)
@@ -1202,7 +1204,7 @@ class WriterDeliveryTest(WriterBase, unittest.TestCase):
                               merge_method="squash_or_rebase")
         self.assertEqual(merged["state"]["status"], "completed" if completed else "waiting_for_input")
         edge, = open_dependent()["stranded_dependencies"]
-        self.assertEqual(edge["upstream_id"], replacement["item_id"])
+        self.assertEqual((edge["upstream_id"], edge["milestone"]), (replacement["item_id"], milestone))
         self.assertIn("merged into the wrong branch", edge["reason"])
 
         route = f"/v1/items/{root}/executions/{execution_id}"
