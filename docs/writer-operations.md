@@ -157,6 +157,8 @@ For a governed PR, use the direct request shown in the kickoff after a successfu
 and verification that the credential cannot bypass any applicable protection. The request
 fails instead of enqueueing. Substitute the verified PR, exact full head SHA and an allowed
 merge method.
+Hold if credentials are unverified or a queue is required for a governed PR.
+Never bypass protections as admin.
 
 The reconciler records verified merges, including merges made or directed by the owner.
 It raises `independent_review_gate_violation` for the Captain if required approval cannot
@@ -187,6 +189,31 @@ the same source, reviewer, PR and head conflicts.
 gate refuses; omitting it later does not clear the requirement. When review is required,
 the latest verdict for that primary PR and head must be `APPROVE`, and auto-merge is refused.
 GitHub protections still apply.
+
+### Target branch advances
+
+For the same PR, head, base repository and base ref, compare the pinned and freshly verified
+base SHAs with `$work compare-base <old-base> <new-base> <head>` from the comparison checkout,
+using the configured, verified Phalanx writer command, never candidate code. This is a
+read-only local Git check; it requires complete history but no writer credential. If the
+configured client lacks the command, do not run it from the candidate or assume disjointness.
+Reuse exact-head review and existing green checks for a disjoint advance when GitHub confirms
+mergeability, accepts those checks for the PR, and permits a behind head. Do not rebase, merge
+the base into the head, or rerun CI for that advance. Do not substitute checks for a different
+revision when policy specifically requires checks on the current test-merge commit.
+
+Overlap or conflict requires revalidation against the new base. A rewrite, ambiguous or missing
+comparison, or unknown mergeability or policy is not proof of a safe advance. Immediately before
+merging, refresh GitHub's PR identity, target tip, mergeability and applicable branch rules
+(active rulesets and legacy protection); if the tip moved again, compare the latest verified tip
+without changing the head unnecessarily. The head guard does not lock the base; GitHub still
+enforces its live protections.
+
+If rules require an up-to-date head, use the repository's merge queue where permitted. Otherwise,
+when all other gates are ready, refresh the head once at merge time and obtain green required CI
+and independent approval again where required. If strict protection rejects the refreshed head
+after another advance, coordinate a stable merge window rather than repeatedly refreshing it.
+Escalate a required queue that existing delivery policy prohibits; never bypass it.
 
 ## Bounded performance work
 

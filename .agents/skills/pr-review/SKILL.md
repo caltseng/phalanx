@@ -13,7 +13,7 @@ Read `.base.repo.full_name`, `.base.ref`, `.base.sha`, and `.head.sha` together 
 
 Re-read the same fields before delivering findings or making a merge decision. Restart if
 the head, base repository or base ref changes. If only the base SHA advances, fetch and verify
-the new tip and follow [Target branch advances](../../../phalanx/prompts/worker.md#target-branch-advances).
+the new tip and follow [Target branch advances](../../../docs/writer-operations.md#target-branch-advances).
 Do not update the PR branch merely to finish a review. Bind findings to the pinned comparison
 and exact head.
 

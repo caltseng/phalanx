@@ -1,6 +1,5 @@
 """Check whether a pinned PR comparison survives a forward move of its base."""
 
-import argparse
 import re
 
 from .git import git_text, run_git
@@ -45,20 +44,3 @@ def verify_base_advance(path, old_base: str, new_base: str, head: str) -> None:
                                  f"{old_base}..{new_base}", "--", error=ValueError))
     if (pr_paths & base_paths or pr_paths & _parents(base_paths) or base_paths & _parents(pr_paths)):
         raise ValueError("The base advance touches PR paths; revalidate the comparison")
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("old_base")
-    parser.add_argument("new_base")
-    parser.add_argument("head")
-    args = parser.parse_args()
-    try:
-        verify_base_advance(None, args.old_base, args.new_base, args.head)
-    except ValueError as error:
-        parser.exit(1, f"{error}\n")
-    print("The pinned comparison is unchanged and the base advance has no overlapping paths.")
-
-
-if __name__ == "__main__":
-    main()
