@@ -23,19 +23,19 @@
   }
 
   function rowReason(item, flags) {
-    return firstLine(item.waitReason) ||
+    return firstLine(item.nextStep?.summary) || firstLine(item.waitReason) ||
       firstLine(item.nextAction) || firstLine(item.writer?.progressNote) || firstLine(flags[0]?.reason) ||
       firstLine(item.resumeTrigger) || label(item.status);
   }
 
-  // Dependency waits name each prerequisite by title, linked to its item page, when the server
+  // Dependency waits name each prerequisite by title, linked to its item page, when the shown
   // reason is exactly the readable sentence built from those prerequisites.
   function reasonCell(item, flags) {
     const text = rowReason(item, flags);
     const className = "reason" + (item.status === "queued" || item.status === "waiting_for_external" || item.waitReason
       ? " reason-summary" : "");
     const dependencies = item.waitDependencies || [];
-    if (!dependencies.length || item.waitReason !==
+    if (!dependencies.length || text !==
       "Waiting for " + dependencies.map(dependency => dependency.title + " " + dependency.phrase).join("; ")) {
       return h("span", { class: className, title: text, text });
     }

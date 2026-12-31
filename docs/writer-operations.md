@@ -138,6 +138,18 @@ API. A new registration's credential is unaffected. `work result` resends only a
 outcome (no response or HTTP 5xx), twice at most, with the identical body and idempotency
 key so an accepted first send replays its receipt. A 409 recorded nothing and is never resent.
 
+## Operator next steps
+
+Operator rows for open executions carry a plain `next_step` with `summary`, `action`,
+`actor` and `since`. The actor's `kind` is `writer`, `captain`, `owner`, `server`,
+`github` or `prerequisite`, with an optional name, link, `session_link` and `captain_id`.
+Eligible queued rows add `dispatch`, their pickup `position` `of` the eligible queue.
+Dependency waits list full upstream titles, and `chain` walks the prerequisites to the root
+blocker with any PR link. Rows report `item_active_started_at`. `wait_reason`,
+`resume_trigger` and `pickup` stay unchanged as Captain diagnostics. Scribe item details
+show the next step first, keep those fields under collapsed Diagnostics, and collapse
+consecutive duplicate history events into one row with a count.
+
 ## Control-plane outages
 
 Apply the canonical [outage protocol](../phalanx/prompts/worker.md#control-plane-outages).

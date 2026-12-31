@@ -121,6 +121,12 @@ func (tx *Tx) VisitOperatorReadyQueue(cutoffMS int64, after *storage.OperatorCur
 	return tx.visitReadyQueue(cutoffMS, ordered+` ORDER BY e.created_at,e.id`, args, visit)
 }
 
+// VisitDispatchQueue streams ready queued executions in Captain pickup order: priority, then age.
+func (tx *Tx) VisitDispatchQueue(cutoffMS int64, visit func(storage.QueueProjection) (bool, error)) error {
+	return tx.visitReadyQueue(cutoffMS, ` ORDER BY CASE WHEN e.queue_priority<0 THEN e.queue_priority+3
+		ELSE e.queue_priority END DESC,e.created_at,e.id`, nil, visit)
+}
+
 func (tx *Tx) visitReadyQueue(cutoffMS int64, suffix string, parameters []any, visit func(storage.QueueProjection) (bool, error)) error {
 	query := `SELECT e.id,e.item_id,e.queue_repository,e.stage,e.state_json,
 		e.created_at,e.ready_since,e.retry_at,e.dependency_wait_json FROM executions e WHERE e.status=` + tx.text("queued") + `
