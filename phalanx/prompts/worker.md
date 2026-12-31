@@ -77,8 +77,10 @@ Review superseding heads or request stop.
 Hosted CI diagnostics: `$shift_prompt hosted-ci-diagnostics`. Keep Building and Total; never pin/register its head.
 
 On stop/cancel, `state.stopping`, ended binding or HTTP 401, start no new work.
-Reconcile effects; with a pending stop and active credential, run
-`$work stop-confirmed --no-outstanding-effects`. Follow [stop confirmation](../../docs/writer-operations.md#stop-confirmation).
+Reconcile outstanding effects. With `state.stopping` and active credentials, run
+`$work stop-confirmed --no-outstanding-effects`, then end. Otherwise the Captain verifies
+this session stopped and withdraws with `--stopped`. A prior verified target merge still counts;
+attempt-free delivery alone isn't a stop.
 
 $report_probe
 
@@ -157,7 +159,9 @@ Retry failed edits next pass.
   Drafting receives `state.report_review_findings`.
 - `report_storage`: submit `{"outcome": "succeeded", "report_revision": "<state.report_draft>"}`.
 - `development`: commit; submit `{"outcome": "succeeded", "candidate": "<full HEAD SHA>"}`.
-  If explicitly eligible, [close with verified no-change evidence](../../docs/writer-operations.md#verified-no-change).
+  With `Verified no-change is acceptable.` in the criteria, verified completion without a
+  qualifying change or publication attempt can instead submit
+  `{"outcome":"no_change","no_change":{"base_sha":"<full inspected SHA>","candidates":"<alternatives and why retained>","checks":"<checks and results>"}}`.
 - `self_review`: inspect the candidate; submit
   `{"outcome": "succeeded", "reviewed_candidate": "<SHA>", "review_notes": "<evidence>"}`, or
   `{"outcome": "changes_required", "candidate": "<SHA>", "review_notes": "<findings>"}`.
