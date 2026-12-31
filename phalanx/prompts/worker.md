@@ -158,9 +158,9 @@ Retry failed edits next pass.
   `{"outcome": "changes_required", "report_revision": "<state.report_draft>", "report_review_notes": "<findings>"}`.
   Drafting receives `state.report_review_findings`.
 - `report_storage`: submit `{"outcome": "succeeded", "report_revision": "<state.report_draft>"}`.
-- `development`: commit; submit `{"outcome": "succeeded", "candidate": "<full HEAD SHA>"}`.
-  With `Verified no-change is acceptable.` in the criteria, verified completion without a
-  qualifying change or publication attempt can instead submit
+- `development`: commit; submit `{"outcome":"succeeded","candidate":"<full HEAD SHA>"}`.
+  If criteria include `Verified no-change is acceptable.` and verification finds no qualifying
+  change or prior publication attempt, submit
   `{"outcome":"no_change","no_change":{"base_sha":"<full inspected SHA>","candidates":"<alternatives and why retained>","checks":"<checks and results>"}}`.
 - `self_review`: inspect the candidate; submit
   `{"outcome": "succeeded", "reviewed_candidate": "<SHA>", "review_notes": "<evidence>"}`, or
