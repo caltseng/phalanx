@@ -141,6 +141,7 @@
   let closedWaitingRow = null;
   let waitingDetailFails = false;
   let supersededDetailFails = false;
+  let regroupCancellations = false;
   let pending;
   let pendingSignal;
   const calls = [];
@@ -206,7 +207,8 @@
       }
       return snapshot("closed:" + cursor, { items: cursor ? [] :
         [success, observed, ...(closedView !== "recent" ? [ready, short] :
-          closedBetweenReads ? [{ ...ready, prState: "closed" }] : []), failure, draft, cancelled, superseded, supersededTwo, report, separated,
+          closedBetweenReads ? [{ ...ready, prState: "closed" }] : []), failure, draft, cancelled,
+          ...(regroupCancellations ? [{ ...superseded, id: "superseded-new" }] : []), superseded, supersededTwo, report, separated,
           historicalMerge, inconsistentMerge, futureMerge, longMerge, combinedMerge, failedWithPr, cancelledWithPr,
           ...(closedWaitingRow ? [closedWaitingRow] : [])],
       nextCursor: cursor ? null : "older-closed" });
@@ -1257,6 +1259,27 @@
       item(superseded.id).getAttribute("aria-expanded") === "false" &&
       calls.filter(([id]) => id === superseded.id).length === detailReads,
     "Closing the cancellation group collapses the detail and stops polling it");
+    supersededDetailFails = false;
+    root.querySelector(".cancel-group summary").click();
+    await tick();
+    item(superseded.id).click();
+    await tick();
+    assert(root.querySelector("#detail-" + superseded.id), "Detail is expanded before regrouping");
+    regroupCancellations = true;
+    supersededDetailFails = true;
+    refresh();
+    await tick();
+    const regroupedReads = calls.filter(([id]) => id === superseded.id).length;
+    refresh();
+    await tick();
+    const regrouped = root.querySelector('.cancel-group[data-group="superseded-new"]');
+    assert(regrouped?.contains(item(superseded.id)) && !regrouped.open &&
+      item(superseded.id).getAttribute("aria-expanded") === "false" &&
+      root.querySelector(".health strong").textContent === "Live" &&
+      calls.filter(([id]) => id === superseded.id).length === regroupedReads,
+    "Refresh regrouping collapses hidden detail and stops polling it");
+    regroupCancellations = false;
+    supersededDetailFails = false;
     assert(root.querySelector(".fgroup .captain-ref.captain-ended .t-muted .mark-captain") &&
       root.querySelector(".fgroup .captain-ref.captain-ended").textContent.includes("ended"),
     "Flag Captain reference uses a muted helmet and distinguishes ended");

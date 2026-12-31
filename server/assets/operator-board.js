@@ -414,13 +414,19 @@
       announce.textContent = "Work item queued: " + item.title;
     }
 
-    function toggle(id) {
+    function collapseDetail() {
       const previous = state.expanded;
       if (previous) {
         state.details.get(previous)?.request?.abort();
         state.details.delete(previous);
       }
-      state.expanded = previous === id ? null : id;
+      state.expanded = null;
+    }
+
+    function toggle(id) {
+      const opening = state.expanded !== id;
+      collapseDetail();
+      if (opening) state.expanded = id;
       state.expandedAt = Date.now();
       render();
       if (state.expanded) loadDetail(state.expanded);
@@ -554,7 +560,7 @@
           versionMismatch });
       const renderRow = (item, kind) => {
         const flags = flagsFor(index, item);
-        const expanded = expandedWork === item;
+        const expanded = state.expanded === item.id && expandedWork === item;
         const row = itemRow(item, kind, flags, now, { ...view, expanded, changedAt: state.changed.get(item.id) });
         if (expanded) row.append(detailBox(item, flags, state.details.get(item.id)));
         return row;
@@ -745,7 +751,10 @@
       if (enabled.closed) {
         const closedSection = section("closed", page === "history" ? "History" : "Recently closed",
           state.closed.rows.length + (state.closed.next ? "+" : ""), "",
-          list(closedRows(state.closed.rows, expandedCancellations, item => renderRow(item, "closed")),
+          list(closedRows(state.closed.rows, expandedCancellations, (item, visible) => {
+            if (!visible && item === expandedWork) collapseDetail();
+            return renderRow(item, "closed");
+          }),
             state.closed.updated ? "No closed work on this page." : "Loading…", "items closed"));
         if (page === "home") closedSection.classList.add("sec-recently-closed");
         const closedPager = pager("closed", state.closed, "recent outcomes");
