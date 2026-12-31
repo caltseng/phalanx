@@ -57,7 +57,6 @@ jobs:
     runs-on: windows-latest
     continue-on-error: true
     timeout-minutes: 10
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
     steps:
       - uses: actions/checkout@v7
         with:
