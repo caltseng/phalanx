@@ -348,6 +348,14 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         self.item(goal=f"Investigate the orphan session {actions['orphan']['remedy_reference']}")
         actions, _ = wake()
         self.assertNotIn("orphan", actions)
+        self.api("/v1/session-archives", method="PUT", body={
+            "session_id": "predecessor", "reported_by": "successor", "outcome": "refused",
+            "reason": "Only the creator may archive this session",
+        })
+        result = shift.wake(self.api, self.charter, captain, config=self.config)
+        self.assertEqual(result["owner_cleanup_sessions"], ["predecessor"])
+        self.assertFalse(any(action["flag"].get("session_id") == "predecessor"
+                             for action in result["required_flag_actions"]))
 
     def _prepared_web(self):
         root = Path(self.config["worktrees"]).parent

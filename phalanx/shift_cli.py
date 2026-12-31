@@ -17,7 +17,7 @@ from .maintenance import (
 )
 from .muster import direct_config
 from .session_links import captain_lookup_route, session_reference
-from .shift_archive import archive_check, archive_result, archive_status, cleanup_handoff, retirement_batch
+from .shift_archive import archive_check, archive_result, archive_status, cleanup_handoff, owner_cleanup_digest, retirement_batch
 from .worktree_inventory import (
     DEFAULT_RECLAIM_LIMIT, MAX_EXACT_TARGETS, MAX_RECLAIM_LIMIT, inventory, reclaim, scheduled_preview,
 )
@@ -190,10 +190,17 @@ def configure_shift_parser(shift):
     check.add_argument("--session", required=True)
     check.add_argument("--by", required=True, help="reporting native session ID")
     check.add_argument("--read-only", action="store_true", help="check with local Git objects without locking or fetching")
-    location = check.add_mutually_exclusive_group(required=True)
+    location = check.add_mutually_exclusive_group()
     location.add_argument("--item")
     location.add_argument("--worktree", type=Path)
     location.add_argument("--no-worktree", action="store_true")
+    location.add_argument("--native-archived", metavar="EVIDENCE",
+                          help="reconcile an exact session already archived natively; do not run Git")
+    digest = actions.add_parser("owner-cleanup-digest", parents=[shared],
+                                help="group owner-only refusals and reconcile verified native archives")
+    digest.add_argument("--by", required=True, help="reporting native session ID")
+    digest.add_argument("--inventory", required=True, type=Path, help="fresh exact native cleanup inventory JSON")
+    digest.add_argument("--previous-revision", help="revision of the last digest actually surfaced to the owner")
     actions.add_parser("worktree-inventory", parents=[shared],
                        help="report direct worktree storage and lifecycle evidence without removing anything")
     reclaim_worktrees = actions.add_parser("worktree-reclaim", parents=[shared],
@@ -478,7 +485,7 @@ def run_shift(args):
     charter = load_charter(config)
     if config.get("workspace_read_only") and (
             args.shift_command in {"codex-thread", "claude-writer", "maintenance", "maintenance-reconcile"}
-            or args.shift_command == "archive-check" and not (args.no_worktree or args.read_only)
+            or args.shift_command == "archive-check" and not (args.no_worktree or args.read_only or args.native_archived)
             or args.shift_command == "worktree-reclaim" and args.apply):
         raise ShiftError(f"{args.shift_command} requires an authorized writable workspace; "
                          "native session and cleanup ownership still apply")
@@ -520,7 +527,8 @@ def run_shift(args):
         else:
             captain_id = getattr(args, "captain", None)
         captain_session = (session_reference(args.by, config["runtime"])
-                           if args.shift_command in {"archive-status", "archive-check", "archive-result"} else None)
+                           if args.shift_command in {"archive-status", "archive-check", "archive-result",
+                                                     "owner-cleanup-digest"} else None)
         api = APIClient(config["base_url"], token, captain_id=captain_id, captain_session=captain_session).call
         handlers = {
             "wake": lambda: {**shift.wake(api, charter, args.captain, config=config),
@@ -547,7 +555,11 @@ def run_shift(args):
                 api, args.captain, args.by, json.loads(args.inventory.read_text(encoding="utf-8-sig")),
                 runtime=config["runtime"]),
             "archive-check": lambda: archive_check(api, config, charter, args.session, args.by,
-                item_id=args.item, worktree=args.worktree, no_worktree=args.no_worktree, read_only=args.read_only),
+                item_id=args.item, worktree=args.worktree, no_worktree=args.no_worktree, read_only=args.read_only,
+                native_archived=args.native_archived),
+            "owner-cleanup-digest": lambda: owner_cleanup_digest(
+                api, config, charter, args.by, json.loads(args.inventory.read_text(encoding="utf-8-sig")),
+                previous_revision=args.previous_revision),
             "archive-result": lambda: archive_result(api, args.session, args.outcome, args.reason, args.by),
             "worktree-inventory": lambda: inventory(api, config, charter, repository_remotes(api)),
             "worktree-reclaim": lambda: exact_reclaim(

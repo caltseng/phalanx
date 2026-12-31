@@ -21,7 +21,7 @@ from .api_client import APIError, quote_segment as _q
 from .api_client import ExecutionPaginationError, RepeatedExecutionCursor, iter_executions, repository_remotes
 from .charter import ShiftError
 from .work_cli import CREDENTIAL, KICKOFF
-from .flag_actions import required_flag_actions
+from .flag_actions import owner_cleanup_flag, required_flag_actions
 from .file_lock import wait_file_lock
 from .git import run_git
 from .issue_scout_client import read_scout_status
@@ -258,6 +258,8 @@ def status(api, charter, captain_id=None, captain=None, *, issue_scout=None):
     }
     result.update(_launch_obligation(result, captain_id))
     result["required_flag_actions"] = required_flag_actions(result["flags"], items, captain_id or "<id>")
+    result["owner_cleanup_sessions"] = sorted({flag["session_id"] for flag in result["flags"]
+                                                if owner_cleanup_flag(flag)})
     return result
 
 
@@ -795,6 +797,7 @@ def wake(api, charter, captain_id, *, config):
             items, _ = _open_executions(api)
             observed["required_flag_actions"] = required_flag_actions(refreshed, items, captain_id)
     result["required_flag_actions"] = observed["required_flag_actions"]
+    result["owner_cleanup_sessions"] = observed["owner_cleanup_sessions"]
     if read_only:
         result["workspace_blocker"] = READ_ONLY_WORKSPACE
         result["launch_stalls"] = []
