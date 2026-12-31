@@ -7,6 +7,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from threading import Event
+from time import monotonic, sleep
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -19,6 +20,7 @@ from phalanx.github import DEPLOYMENT_WINDOW, CommitChecks, GitHubClient, GitHub
 from phalanx.github_checks import CheckCollection
 from phalanx.issue_closure import delivered_issue_snapshot
 from phalanx.reconciler import Reconciler, ReconcilerError
+from phalanx.reconciler_status import reconcile_status
 from phalanx.validation import GateResult, GateState
 from phalanx.file_lock import try_file_lock
 from phalanx.transitions import item_branch
@@ -1373,6 +1375,68 @@ class ReconcilerPassTest(unittest.TestCase):
                 self.reconciler(FakeAPI([], {})).run(Event(), once=True)
         self.assertEqual(self.reconciler(FakeAPI([], {})).run(Event(), once=True)["errors"], [])
 
+    def test_live_status_requires_the_adopted_process_and_a_clean_pass(self):
+        reconciler = self.reconciler(FakeAPI([], {}))
+        cutoff = datetime.now(UTC)
+        samples = []
+
+        def pass_result():
+            reconciler.heartbeat(force=True)
+            samples.append(reconcile_status(reconciler.state, since=cutoff))
+            return {"errors": ["failed"] if len(samples) <= 3 else []}
+
+        def wait(_interval):
+            samples.append(reconcile_status(reconciler.state, since=cutoff))
+            return len(samples) == 6
+
+        with patch.object(reconciler, "run_pass", side_effect=pass_result):
+            reconciler.run(SimpleNamespace(wait=wait))
+        self.assertIn("No clean reconciler pass", samples[0]["errors"][0])
+        self.assertEqual(samples[3]["reconciler"]["consecutive_failures"], 2)
+        self.assertTrue(samples[-1]["ok"])
+        self.assertFalse(reconcile_status(reconciler.state)["ok"])
+
+    def test_status_checks_revision_start_time_and_scheduled_failure(self):
+        reconciler = self.reconciler(FakeAPI([], {}))
+
+        def wait(_interval):
+            self.assertFalse(reconcile_status(reconciler.state, since=datetime.now(UTC))["ok"])
+            with patch("phalanx.reconciler_status.client_identity", return_value={"package": "new"}), \
+                    patch("phalanx.reconciler_status.windows_task_result", return_value=1):
+                status = reconcile_status(reconciler.state, windows_task="Reconciler")
+            self.assertFalse(status["ok"])
+            self.assertIn("does not match", status["errors"][0])
+            self.assertIn("0x00000001", status["errors"][-1])
+            return True
+
+        reconciler.run(SimpleNamespace(wait=wait))
+
+    def test_killed_lock_owner_does_not_block_the_next_pass(self):
+        reconciler = self.reconciler(FakeAPI([], {}))
+        reconciler.state.mkdir()
+        lock = reconciler.state / "reconciler.lock"
+        script = ("import sys; from pathlib import Path; from phalanx.file_lock import try_file_lock\n"
+                  "with try_file_lock(Path(sys.argv[1])) as held:\n"
+                  "    assert held\n"
+                  "    Path(sys.argv[2]).touch()\n"
+                  "    import time; time.sleep(120)\n")
+        ready = self.root / "child-ready"
+        with subprocess.Popen([sys.executable, "-c", script, str(lock), str(ready)]) as child:
+            try:
+                deadline = monotonic() + WAIT_SECONDS
+                while not ready.exists() and child.poll() is None and monotonic() < deadline:
+                    sleep(0.02)
+                self.assertTrue(ready.exists())
+                with self.assertRaisesRegex(ReconcilerError, "Another reconciler"):
+                    reconciler.run(Event(), once=True)
+                self.assertIn("state lock is held without a live receipt",
+                              reconcile_status(reconciler.state)["errors"][0])
+            finally:
+                child.kill()
+                child.wait(timeout=WAIT_SECONDS)
+        self.assertTrue(lock.exists())
+        self.assertEqual(reconciler.run(Event(), once=True)["errors"], [])
+
     def test_the_owner_hears_about_each_flag_once(self):
         api = FakeAPI([], {})
         flag = {"kind": "no_live_captain", "item_id": "", "execution_id": "", "captain_id": "",
@@ -1509,6 +1573,26 @@ class ReconcilerPassTest(unittest.TestCase):
         api.checked = True
         self.assertEqual(reconciler.run_pass()["checked"], 0)
         self.assertEqual((len(api.posts), len(api.local_checks)), (2, 1))
+
+    def test_interrupted_check_retries_without_a_partial_result_or_worktree(self):
+        branch = item_branch("one")
+        checkout, heads = self.repository({branch: True})
+        policy = self.root / "policy.json"
+        policy.write_text(json.dumps({"version": 1, "repositories": {"repo": {
+            "local_checks": [{"name": "check", "argv": [sys.executable, "-c", "pass"]}],
+            "draft_checks": None, "ready_checks": None,
+        }}}))
+        self.config["validation_policy"] = str(policy)
+        self.github["repo"] = FakeGitHub([pull_request(heads[branch], branch, draft=True)])
+        api = FakeAPI([execution("one")], {"repo": "https://github.com/example/repo"})
+        reconciler = self.reconciler(api)
+        with patch("phalanx.reconciler.run_check", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                reconciler.run(Event(), once=True)
+        self.assertEqual(api.local_checks, [])
+        self.assertEqual(git(checkout, "worktree", "list", "--porcelain").count("worktree "), 1)
+        self.assertEqual(reconciler.run(Event(), once=True)["errors"], [])
+        self.assertEqual(len(api.local_checks), 1)
 
 
 class DeploymentCandidatesTest(SharedServerFixture, unittest.TestCase):

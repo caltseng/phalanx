@@ -104,7 +104,36 @@ grants no capacity increase.
 
 Switch the `phx` wrapper and snapshot-bound shift commands together. Hold `phx shift launch`,
 back up and replace all, then run `phx shift client-check --config <config>` to verify
-kickoffs use this client. Restore backups on failure.
+kickoffs use this client. That check does not verify the reconciler.
+
+For a local reconciler adoption, record the UTC cutover time, stop the exact old
+supervisor and reconciler process tree, confirm it exited, and start the updated supervisor
+with the same config and state directory. Changing a task action only affects
+future launches; an orphan can keep the state lock while the scheduler shows
+`Ready`. Never remove the lock file to force a takeover.
+
+From the adopted snapshot, run
+`phx reconcile --status --state <state-dir> --since <cutover-time-with-timezone>`.
+On Windows, add `--windows-task "<task name>"` to also inspect the last Task
+Scheduler result. The command exits nonzero for a missing or stale heartbeat,
+a different client snapshot, no clean pass by the replacement, a failed pass,
+or a failed scheduled launch. An ignored overlapping trigger is not a failed
+launch; the live receipt still has to pass all checks. For a long-running
+schedule, use the same command without `--since` as a routine Captain health
+check. A one-shot run cannot satisfy the live-service check. Restore backups
+on a failed adoption and verify the restored service the same way.
+
+The supervisor must append both stdout and stderr to private logs and preserve
+the reconciler's exit code. Task Scheduler's result doesn't include stderr;
+exit 1 alone does not distinguish a state-lock refusal from a config or
+startup failure.
+
+Completed observations and check results can be replayed against server fences;
+an interrupted check does not publish a partial result. The OS releases the
+state lock when the owning process exits, including after forced termination.
+If only the reconciler was forcibly terminated, confirm its check descendants
+have exited before restarting; release of the state lock does not prove that
+no child is still using the scratch worktree.
 
 Use the Captain's [pickup checkpoint](../phalanx/prompts/captain.md#pickup-between-long-steps)
 before taking the launch hold and after verifying the new or restored client and releasing

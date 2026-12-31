@@ -23,7 +23,7 @@ from uuid import uuid4
 from .api_client import APIClient, APIError, ExecutionPaginationError, iter_executions, quote_segment, repository_remotes
 from .quarantine import observe as observe_quarantine
 from .cli_errors import ReconcilerError
-from .file_lock import try_file_lock
+from .file_lock import try_file_lock, wait_file_lock
 from .flag_actions import owner_cleanup_flag
 from .git import run_git
 from .github import DEPLOYMENT_WINDOW, GitHubClient, GitHubError, github_repository, merge_method
@@ -31,9 +31,10 @@ from .github_checks import collect_github_checks
 from .issue_closure import close_delivered_issue
 from .flaky import LEDGER, WINDOW, Ledger, evidence_time, execution_signals, flag_kind, quarantine_flags, run_evidence, sync_flags
 from .local_checks import CheckCommandError, run_check
-from .muster import direct_config
+from .muster import direct_config, resolve_home
 from .json_utils import print_json, unique_object
 from .priority import foreground_priority
+from .reconciler_status import LIVE_LOCK, STATE_LOCK, PassReceipt, reconcile_status, timestamp
 from .transitions import item_branch
 from .validation import Phase, PreOutcome
 from .validation_policy import ValidationPolicyError, load_validation_policy
@@ -117,6 +118,7 @@ class Reconciler:
         self.missing_mapping_diagnostic = frozenset()
         self.config_diagnostic = None
         self.last_heartbeat = None
+        self.pass_receipt = None
         self.ledger = Ledger(self.state / LEDGER)
         self.base_runs = {}
         for repo, mapping in config.get("repositories", {}).items():
@@ -325,6 +327,8 @@ class Reconciler:
                                       for repo, mapping in self.config.get("repositories", {}).items()},
             })
             self.last_heartbeat = now
+            if self.pass_receipt is not None:
+                self.pass_receipt.heartbeat()
 
     @contextmanager
     def heartbeating(self):
@@ -654,8 +658,8 @@ class Reconciler:
         if git(checkout, "rev-parse", "--verify", "--quiet", f"{head}^{{commit}}",
                check=False, allowed_returncodes=(0, 1)).returncode:
             git(checkout, "fetch", "--no-tags", "origin", head)
-        git(checkout, "worktree", "add", "--detach", str(scratch), head)
         try:
+            git(checkout, "worktree", "add", "--detach", str(scratch), head)
             failures = []
             for check in checks:
                 self.heartbeat()
@@ -702,19 +706,31 @@ class Reconciler:
         with ExitStack() as stack:
             try:
                 self.state.mkdir(parents=True, exist_ok=True)
-                held = stack.enter_context(try_file_lock(self.state / "reconciler.lock"))
+                held = stack.enter_context(try_file_lock(self.state / STATE_LOCK))
             except OSError as error:
                 raise ReconcilerError(f"Cannot lock the reconciler state directory: {error}") from None
             if not held:
-                raise ReconcilerError(f"Another reconciler is using {self.state}")
-            return self._run(stop, interval, once)
+                raise ReconcilerError(f"Another reconciler is using {self.state}; state lock held. "
+                                      "Run reconcile --status from the intended client before restarting.")
+            if not once:
+                try:
+                    self.pass_receipt = PassReceipt(self.state)
+                    stack.enter_context(wait_file_lock(self.state / LIVE_LOCK, timeout=2))
+                except OSError as error:
+                    raise ReconcilerError(f"Cannot publish reconciler liveness: {error}") from error
+            try:
+                return self._run(stop, interval, once)
+            finally:
+                self.pass_receipt = None
 
     def _run(self, stop, interval, once):
         while True:
             try:
                 result = self.run_pass()
-            except (APIError, ReconcilerError, GitHubError) as error:
+            except (APIError, ReconcilerError, GitHubError, OSError) as error:
                 result = {"observed": 0, "checked": 0, "errors": [str(error)]}
+            if self.pass_receipt is not None:
+                self.pass_receipt.completed(success=not result["errors"])
             print_json({"at": datetime.now(UTC).isoformat(), **result}, indent=None, flush=True)
             if once or stop.wait(interval):
                 return result
@@ -736,10 +752,25 @@ def configure_reconcile_parser(parser):
     parser.add_argument("--config", type=Path, help="reconciler configuration JSON (otherwise discover muster)")
     parser.add_argument("--state", type=Path, help="scratch directory outside every checkout")
     parser.add_argument("--home", help="existing muster directory (otherwise PHALANX_HOME or user locator)")
-    parser.add_argument("--once", action="store_true", help="run one pass and exit")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--once", action="store_true", help="run one pass and exit")
+    mode.add_argument("--status", action="store_true", help="verify the live reconciler and its latest pass")
+    parser.add_argument("--since", type=timestamp, help="with --status, require a process started after this timestamp")
+    parser.add_argument("--windows-task", help="with --status, also check the named Windows scheduled task")
 
 
 def run_reconcile(args):
+    if args.status:
+        state = args.state
+        if state is None:
+            if args.config is not None:
+                raise ReconcilerError("Pass --state with an explicit --config")
+            state = resolve_home(args.home) / "reconciler"
+        result = reconcile_status(state.resolve(), since=args.since, windows_task=args.windows_task)
+        print_json(result)
+        return 0 if result["ok"] else 1
+    if args.since is not None or args.windows_task is not None:
+        raise ReconcilerError("--since and --windows-task require --status")
     if args.config is None or args.home is not None:
         home, args.config = direct_config("reconciler", args.home)
         if args.state is None:
