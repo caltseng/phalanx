@@ -182,6 +182,10 @@ the closed execution list's `pending_ready_pr=true` filter, which drops settled 
 the server before the page limit when the latest observation matches the current primary PR
 and shows it closed or merged. Repeated observations of a merge already recorded for that
 execution and PR do not re-raise `merge_outside_check_in_target`.
+If a successor checks in the same PR, merged head and merge commit with a recorded
+independent approval that verifiably predates the merge, reconciliation does not
+raise `merge_outside_check_in_target` or `independent_review_gate_violation` on
+the predecessor. The flag view re-evaluates existing flags against the same evidence.
 
 A required checkpoint that exists only locally pins recovery to that host until safely preserved.
 
