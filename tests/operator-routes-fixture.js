@@ -118,16 +118,19 @@
   const cancelledItem = (id, cancellation) => ({ id, outcome: "cancelled", status: "cancelled", cancellation,
     target: "ready_for_check_in", title: "Adopt the Graphiti hover-preview drag fix on main-branch.com Church History",
     repository_id: "churchtree-with-a-long-repository-name", writer: { ...row.writer, captain_id: "captain-long-title" } });
-  let ageOffset = 0;
+  let ageOffset = 0, prerequisiteActor = false;
+  const hb1 = "b".repeat(32) + "--hb1-heartbeat";
   const waitingRow = () => ({ ...row, status: "waiting_for_input", outcome: null, output: null, closed_at: null,
     stage: "development", version: 3, wait_reason: approval, resume_trigger: approval,
     next_action: "The owner answers the open question", dispatch: { position: 2, of: 5 },
     next_step: { summary: "The writer asked the owner a question", action: "The owner answers the open question",
-      actor: { kind: "owner", name: "Owner", url: null, session_link: null, captain_id: null }, since: minutesAgo(30) },
+      actor: prerequisiteActor
+        ? { kind: "prerequisite", name: "HB1 heartbeat", url: "/operator/items/" + hb1, session_link: null, captain_id: null }
+        : { kind: "owner", name: "Owner", url: null, session_link: null, captain_id: null }, since: minutesAgo(30) },
     dependencies: [{ item_id: "a".repeat(32), title: "HB3 adoption", milestone: "checked_in", phrase: "to merge",
       reason: "Waiting for prerequisite milestone checked_in",
       chain: [{ item_id: "a".repeat(32), title: "HB3 adoption", pr_url: null },
-        { item_id: "b".repeat(32), title: "HB1 heartbeat", pr_url: "https://github.com/example/heartbeat/pull/429" }] }] });
+        { item_id: hb1, title: "HB1 heartbeat", pr_url: "https://github.com/example/heartbeat/pull/429" }] }] });
   const replacement = "d".repeat(32);
   let routedRow = null;
   let holdRoutedTimeline = false;
@@ -848,7 +851,7 @@
         next.textContent.includes("The owner answers the open question") && next.textContent.includes("Pickup order: 2 of 5"),
       "Next step names the summary, actor, wait age, action and pickup order");
       const chain = [...next.querySelectorAll(".chain a")].map(link => link.getAttribute("href"));
-      assert(chain.join() === ["/operator/items/" + "a".repeat(32), "/operator/items/" + "b".repeat(32),
+      assert(chain.join() === ["/operator/items/" + "a".repeat(32), "/operator/items/" + hb1,
         "https://github.com/example/heartbeat/pull/429"].join() && next.textContent.includes("HB3 adoption → HB1 heartbeat"),
       "Blocker chain links every prerequisite title to its root and pull request");
       assert(detail.querySelector(".cmd").textContent.endsWith("--version 3 --key reply-" + execution.slice(0, 8) + "-v3"),
@@ -862,6 +865,15 @@
     }
     frame.style.width = "1280px";
     await new Promise(resolve => app.win.requestAnimationFrame(resolve));
+    prerequisiteActor = true;
+    app = await load("/operator/");
+    await until(() => app.doc.querySelector(".sec-needs [data-item]"));
+    app.doc.querySelector(".sec-needs [data-item]").click();
+    await until(() => app.doc.querySelector(".next-step"));
+    const who = [...app.doc.querySelectorAll(".next-step a")].find(link => link.textContent === "HB1 heartbeat" &&
+      !link.closest(".chain"));
+    assert(who?.getAttribute("href") === "/operator/items/" + hb1, "Prerequisite actor links to its slug-suffixed item");
+    prerequisiteActor = false;
     const closedStarts = () => [...app.doc.querySelectorAll(".closed .age")].map(cell => {
       const range = app.doc.createRange();
       range.selectNodeContents(cell);

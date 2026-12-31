@@ -66,7 +66,8 @@
     // Only same-origin item paths or https links are followable; anything else is shown as text.
     function actorUrl(actor) {
       if (actor.kind === "prerequisite") {
-        return typeof actor.url === "string" && /^\/operator\/items\/[0-9a-f]{32}$/.test(actor.url) ? actor.url : null;
+        const path = typeof actor.url === "string" && /^\/operator\/items\/(.+)$/.exec(actor.url);
+        return path && ITEM_ID.test(path[1]) ? actor.url : null;
       }
       return safeUrl(actor.url, { httpsOnly: true });
     }
