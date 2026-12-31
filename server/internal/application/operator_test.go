@@ -551,6 +551,51 @@ func TestOperatorValidatorIgnoresTickingAgesButKeepsDeadlinesAndOpaquePickup(t *
 	}
 }
 
+func TestOperatorWaitRefreshesWhenBuildingRequestExpires(t *testing.T) {
+	app, db := writerStore(t, 2, 1)
+	requested := time.Now().UTC().Truncate(time.Millisecond)
+	now := requested.Add(buildingReservationTTL - time.Second)
+	stamp := timestamp(requested)
+	if _, err := db.Exec(`INSERT INTO operator_change VALUES ('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
+		UPDATE work_items SET request_json='{"goal":"Test Building wait expiry"}' WHERE id='up';
+		UPDATE dispatch_settings SET paused=1;
+		INSERT INTO writers (id,execution_id,item_id,captain_id,runtime,nonce,token_digest,state,created_at,confirmed_at,building,building_requested_at)
+		VALUES ('writer','execution','up','captain','synthetic-runtime','nonce','digest','busy',?,?,0,?)`, stamp, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	app.Clock = func() time.Time { return now }
+	request := contract.OperatorQuery{Kind: "open", Limit: 10}
+	condition := ConditionalRead{Path: "/v1/operator/executions"}
+	read := func() OperatorResponse {
+		t.Helper()
+		result, err := app.OperatorList(t.Context(), request, condition)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	checkWait := func(response OperatorResponse, want string) {
+		t.Helper()
+		if response.NotModified {
+			t.Fatal("expected a fresh response")
+		}
+		for _, row := range response.Body.(map[string]any)["items"].([]OperatorSummary) {
+			if row.ID == "execution" && row.WaitReason != nil && *row.WaitReason == want {
+				return
+			}
+		}
+		t.Fatalf("missing wait reason %q: %+v", want, response)
+	}
+	initial := read()
+	checkWait(initial, "Dispatch is paused")
+	condition.IfNoneMatch = initial.ETag
+	if !read().NotModified {
+		t.Fatal("unchanged wait did not return a conditional hit")
+	}
+	now = requested.Add(buildingReservationTTL)
+	checkWait(read(), expiredBuildingRequest)
+}
+
 func TestOperatorPickupRefreshesWhenEndingCaptainBecomesStale(t *testing.T) {
 	app, db := writerStore(t, 2, 1)
 	now := time.Now().UTC().Truncate(time.Millisecond)

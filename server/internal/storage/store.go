@@ -117,7 +117,7 @@ type Tx interface {
 	OperatorGroupExists(label string) (bool, error)
 	OperatorGroup(label string, after *OperatorCursor, limit int) ([]OperatorRow, error)
 	OperatorBrief(itemID string) (*string, *string, error)
-	OperatorDeadlines(nowMS int64, launchCutoff, closedCutoff string) (OperatorDeadlines, error)
+	OperatorDeadlines(nowMS int64, launchCutoff, closedCutoff, buildingCutoff string) (OperatorDeadlines, error)
 	OperatorChangeToken() (string, error)
 	OperatorOpenCounts() ([]OperatorOpenCount, error)
 	OperatorClosedCounts(cutoff string) (map[string]int64, error)

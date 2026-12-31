@@ -281,8 +281,8 @@ type OperatorEventCursor struct {
 // OperatorDeadlines holds the latest passed time boundaries that change
 // operator projections without a stored write.
 type OperatorDeadlines struct {
-	Retry, Ready   *int64
-	Launch, Closed *string
+	Retry, Ready             *int64
+	Launch, Closed, Building *string
 }
 
 type MusterWriter struct {
