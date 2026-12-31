@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -33,6 +34,7 @@ var revision = "unversioned"
 
 type configuration struct {
 	database, owner, runner, assets, host string
+	boardRevision                         string
 	forwardedAllowIPs                     string
 	home                                  *string
 	port                                  int
@@ -364,12 +366,20 @@ func configure(host string, port int, assets string, lookup func(string) (string
 	if !filepath.IsAbs(assets) {
 		return config, errors.New("Server requires an absolute packaged assets directory")
 	}
+	digest := sha256.New()
 	for _, name := range requiredScribeAssets {
 		info, err := os.Stat(filepath.Join(assets, name))
 		if err != nil || !info.Mode().IsRegular() {
 			return config, fmt.Errorf("Missing packaged Scribe asset: %s", name)
 		}
+		content, err := os.ReadFile(filepath.Join(assets, name))
+		if err != nil {
+			return config, fmt.Errorf("Read packaged Scribe asset %s: %w", name, err)
+		}
+		fmt.Fprintf(digest, "%s:%d:", name, len(content))
+		digest.Write(content)
 	}
+	config.boardRevision = fmt.Sprintf("%x", digest.Sum(nil))
 	return config, nil
 }
 
@@ -511,7 +521,7 @@ func serve(ctx context.Context, config configuration, deps maintenanceDependenci
 	}
 	handler := &httpapi.Handler{App: app, Owner: config.owner, Runner: config.runner,
 		Logger: slog.Default(), Home: config.home, LocalBoard: config.localBoard, AssetsDirectory: config.assets, Google: config.google,
-		GoogleIntake: config.googleIntake}
+		GoogleIntake: config.googleIntake, BoardRevision: config.boardRevision}
 	if settings != nil {
 		handler.Maintenance = deps.receiver(settings)
 		if external {

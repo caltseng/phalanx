@@ -78,8 +78,9 @@ container mode drains accepted work for at most eight seconds and exits within
 ten; expiry is a visible failure that requires receipt reconciliation.
 
 Budget database connections across **overlapping revisions**, not only steady
-instances: `overlapping instances * runtime cap + admin connections + reserve`
-must fit the database limit. The local example is `2 * 8 + 2 + 6 = 24`; each API
+instances. For a hosted rollout, use the [SQL overlap gate](../../docs/cloud-run-maintenance-rollout.md#sql-overlap-gate)
+to account for idle revisions, admin and sampler clients, platform clients and
+PostgreSQL reserves. The local example is `2 * 8 + 2 + 6 = 24`; each API
 has one eight-connection pool including health/background traffic, the explicit
 admin has at most two connections, and PostgreSQL caps at 24. This example does
 not set a Cloud SQL tier, autoscaling limit or instance count.

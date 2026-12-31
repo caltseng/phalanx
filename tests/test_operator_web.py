@@ -6,7 +6,8 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
-from urllib.request import urlopen
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 
 
@@ -49,6 +50,101 @@ class EndpointIndicatorTest(unittest.TestCase):
 @unittest.skipUnless(shutil.which("node"), "Node.js runs the browser helper")
 class RememberedTokenTest(unittest.TestCase):
 
+    def test_revision_waits_for_safe_reload_and_does_not_loop(self):
+        script = r"""
+const assert = require('node:assert/strict');
+globalThis.window = globalThis;
+globalThis.document = {hidden: false};
+globalThis.PhalanxOperatorHelpers = {};
+let reloads = 0, safe = false, notice = false, status = 200;
+const old = 'a'.repeat(64), next = 'b'.repeat(64);
+globalThis.location = {reload() { reloads++; }};
+globalThis.history = {state: {preserved: true}, replaceState(state) { this.state = state; }};
+require(process.argv[1]);
+const {client, updateWatcher} = PhalanxOperatorHttp;
+const watcher = loaded => updateWatcher(loaded, {canReload: () => safe, notify: value => notice = value});
+let revision = next;
+globalThis.fetch = async () => new Response(status === 304 ? null : '{}', {
+  status, headers: {'Content-Type': 'application/json', 'X-Scribe-Revision': revision, ETag: '"snapshot"'}
+});
+(async () => {
+  const transport = client(null, {revisionChanged: watcher(old)});
+  const read = () => transport.read('/v1/operator/overview');
+  await read();
+  assert(notice);
+  assert.equal(reloads, 0);
+  status = 304;
+  revision = old;
+  await read();
+  assert(!notice);
+  safe = true;
+  document.hidden = true;
+  revision = next;
+  await read();
+  assert(notice);
+  assert.equal(reloads, 0);
+  document.hidden = false;
+  await read();
+  assert.equal(reloads, 1);
+  assert(history.state.preserved);
+  watcher(old)(next);
+  watcher(next)(old);
+  assert.equal(reloads, 1);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        result = subprocess.run(["node", "-e", script, str(STATIC / "operator-http.js")],
+                                capture_output=True, text=True, timeout=REQUEST_TIMEOUT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_polling_slows_only_when_idle_and_resumes_on_visibility(self):
+        script = r"""
+const assert = require('node:assert/strict');
+globalThis.window = globalThis;
+globalThis.document = new EventTarget();
+document.hidden = false;
+for (const name of ['Helpers', 'Format', 'Rows', 'Detail']) window['PhalanxOperator' + name] = {};
+let now = 0, next = 0;
+const timers = new Map(), reads = [];
+globalThis.performance = {now: () => now};
+globalThis.setTimeout = (run, delay) => (timers.set(++next, {run, at: now + delay}), next);
+globalThis.clearTimeout = id => timers.delete(id);
+function advance(to) {
+  for (const [id, timer] of timers) {
+    if (timer.at > to) break;
+    timers.delete(id);
+    now = timer.at;
+    timer.run();
+  }
+  now = to;
+}
+require(process.argv[1]);
+const stop = PhalanxOperatorBoard.poll(() => reads.push(now));
+advance(90000);
+document.dispatchEvent(new Event('keydown'));
+advance(210000);
+assert.equal(reads.length, 15);
+advance(450000);
+assert.deepEqual(reads.slice(15), [270000, 330000, 390000, 450000]);
+advance(475000);
+document.dispatchEvent(new Event('pointerdown'));
+advance(475000);
+assert.equal(reads.at(-1), 475000);
+document.hidden = true;
+document.dispatchEvent(new Event('visibilitychange'));
+assert.equal(timers.size, 0);
+advance(600000);
+assert.equal(reads.at(-1), 475000);
+document.hidden = false;
+document.dispatchEvent(new Event('visibilitychange'));
+advance(615000);
+assert.deepEqual(reads.slice(-2), [600000, 615000]);
+stop();
+assert.equal(timers.size, 0);
+"""
+        result = subprocess.run(["node", "-e", script, str(STATIC / "operator-board.js")],
+                                capture_output=True, text=True, timeout=REQUEST_TIMEOUT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_execution_refresh_streams_independent_snapshots_and_falls_back_on_older_servers(self):
         script = r"""
 globalThis.window = globalThis;
@@ -68,7 +164,7 @@ globalThis.fetch = async (path, options) => {
   if (!path.startsWith('/v1/operator/execution-pages?')) return Response.json({items: []});
   if (older) return new Response(null, {status: 404});
   return new Response(new ReadableStream({start(controller) { streams.push(controller); }}),
-    {headers: {'Content-Type': 'application/x-ndjson'}});
+    {headers: {'Content-Type': 'application/x-ndjson', 'X-Scribe-Revision': 'a'.repeat(64)}});
 };
 const send = (stream, ...parts) => stream.enqueue(new TextEncoder().encode(parts.map(part =>
   JSON.stringify(part) + '\n').join('')));
@@ -76,7 +172,8 @@ const part = (section, status, etag, body) => ({section, status, etag, body});
 const params = i => new URLSearchParams(calls[i].path.split('?')[1]);
 const signal = AbortSignal.timeout(3000);
 (async () => {
-  const client = window.PhalanxOperatorHttp.client(null);
+  const revisions = [];
+  const client = window.PhalanxOperatorHttp.client(null, {revisionChanged: revision => revisions.push(revision)});
   const pages = client.executionPages(entries, signal);
   assert.equal(calls.length, 1);
   assert.equal(params(0).get('awaiting'), entries[1].query);
@@ -84,6 +181,7 @@ const signal = AbortSignal.timeout(3000);
   send(streams[0], open);
   const snapshot = await pages[0];
   assert.deepEqual(snapshot, open.body);
+  assert.deepEqual(revisions, ['a'.repeat(64)]);
   const later = '/v1/operator/executions?' + entries[0].query + '&cursor=' + snapshot.next_cursor;
   await client.read(later, signal);
   assert.equal(calls[1].path, later);
@@ -551,6 +649,17 @@ class OperatorWebTest(ServerFixture, unittest.TestCase):
         self.assertEqual(self.get("/v1/owner/status", RUNNER)[0], 403)
         self.assertEqual(self.get("/v1/owner/status", OWNER), (200, {"role": "owner"}))
         self.assertEqual(self.get("/v1/operator/executions")[0], 401)
+        revision = shell.split('name="scribe-revision" content="', 1)[1].split('"', 1)[0]
+        self.assertRegex(revision, r"^[a-f0-9]{64}$")
+        overview = Request(self.url + "/v1/operator/overview", headers={"Authorization": f"Bearer {OWNER}"})
+        with urlopen(overview, timeout=REQUEST_TIMEOUT) as response:
+            self.assertEqual(response.headers["X-Scribe-Revision"], revision)
+            overview.add_header("If-None-Match", response.headers["ETag"])
+        with self.assertRaises(HTTPError) as error:
+            urlopen(overview, timeout=REQUEST_TIMEOUT)
+        with error.exception as response:
+            self.assertEqual(response.code, 304)
+            self.assertEqual(response.headers["X-Scribe-Revision"], revision)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js runs the cached-shell script sequence")
     def test_cached_shell_bootstraps_without_split_script_tags(self):
