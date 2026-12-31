@@ -66,6 +66,11 @@ Each managed repository adopts this convention with its first quarantine item:
 `phalanx.flaky.validate_registry` checks the registry's shape; Phalanx validates its own
 registry in its tests.
 
+The 1920px operator-board collapsed-row staleness assertion runs in **Quarantined browser
+fixtures** on `windows-latest`; **Browser fixtures** still runs the rest of the scenario.
+Follow-up Phalanx item `f5e1b6748e3340909068e3867b6e0b85--re-enable-the-quarantined-1920px-operato`
+tracks removal after the fix merges and 20 consecutive fresh runs pass on that runner.
+
 ## Phalanx stabilization register
 
 Item `246bc24c01c545689dac7d5c8827980f`. No test was quarantined. The two same-head

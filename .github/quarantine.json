@@ -1,1 +1,11 @@
-{"quarantined": []}
+{
+  "quarantined": [
+    {
+      "test": "operator-board-fixture.html (1920px): Staleness does not change collapsed rows",
+      "item": "d677d621e7a3432794d184f1ab9e5252--quarantine-and-root-cause-flaky-test-sus",
+      "date": "2026-12-31",
+      "runners": ["windows-latest"],
+      "reenable": "Root cause fixed and merged; 20 consecutive fresh passes on windows-latest"
+    }
+  ]
+}

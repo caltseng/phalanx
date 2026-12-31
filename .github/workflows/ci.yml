@@ -250,6 +250,18 @@ jobs:
       - name: Run operator browser fixtures in headless Chrome
         run: python tests/browser_fixtures.py
 
+  quarantined-browser-fixtures:
+    name: Quarantined browser fixtures
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Run quarantined operator browser assertion in headless Chrome
+        run: python tests/browser_fixtures.py --quarantined-only
+
   workflow-lint:
     name: Workflow lint
     runs-on: ubuntu-latest
