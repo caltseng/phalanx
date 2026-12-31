@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 from fixtures import git
-from phalanx.review_base import verify_base_advance
+from phalanx.review_base import verify_base_advance, verify_integration_base
 
 
 class ReviewBaseTests(unittest.TestCase):
@@ -31,6 +31,52 @@ class ReviewBaseTests(unittest.TestCase):
         git(self.repo, "switch", "main")
         tip = self.commit("unrelated file.txt", "main")
         verify_base_advance(self.repo, self.base, tip, head)
+
+    def test_disjoint_advance_can_break_a_new_caller(self):
+        git(self.repo, "switch", "main")
+        original = self.commit("lib.py", "def greet(): return 'hello'\n")
+        git(self.repo, "switch", "candidate")
+        git(self.repo, "merge", "--ff-only", original)
+        head = self.commit("app.py", "from lib import greet\nprint(greet())\n")
+        app = [sys.executable, "-B", "app.py"]
+        subprocess.run(app, cwd=self.repo, capture_output=True, check=True)
+        verify_integration_base(self.repo, original, head)
+
+        git(self.repo, "switch", "main")
+        tip = self.commit("lib.py", "def hello(): return 'hello'\n")
+        verify_base_advance(self.repo, original, tip, head)
+        with self.assertRaisesRegex(ValueError, "does not include the live base"):
+            verify_integration_base(self.repo, tip, head)
+
+        git(self.repo, "switch", "candidate")
+        git(self.repo, "merge", "--no-edit", tip)
+        result = subprocess.run(app, cwd=self.repo, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ImportError", result.stderr)
+
+    def test_second_advance_invalidates_the_checked_refresh(self):
+        head = self.commit("shared.txt", "candidate")
+        git(self.repo, "switch", "main")
+        first_tip = self.commit("unrelated.txt", "first")
+        second_tip = self.commit("unrelated.txt", "second")
+        git(self.repo, "switch", "candidate")
+        git(self.repo, "merge", "--no-edit", first_tip)
+        checked_head = git(self.repo, "rev-parse", "HEAD")
+        verify_base_advance(self.repo, self.base, second_tip, head)
+
+        env = {
+            **os.environ,
+            "PATH": str(Path(shutil.which("git")).parent),
+            "PYTHONPATH": str(Path(__file__).resolve().parents[1]),
+        }
+        command = [sys.executable, "-m", "phalanx", "work", "verify-integration-base"]
+        result = subprocess.run([*command, first_tip, checked_head], cwd=self.repo, env=env,
+                                capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(result.stdout), {"includes_live_base": True})
+        result = subprocess.run([*command, second_tip, checked_head], cwd=self.repo, env=env,
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not include the live base", result.stderr)
 
     def test_configured_client_compares_without_writer_credentials(self):
         head = self.commit("shared.txt", "candidate")

@@ -289,10 +289,14 @@ def configure_work_parser(work):
                       help="attest that no actions remain in flight and all external effects are reconciled")
     capacity = actions.add_parser("capacity", help="acquire Building before rework, or return to delivery")
     capacity.add_argument("phase", choices=("building", "delivering"))
-    compare = actions.add_parser("compare-base", help="verify a disjoint advance of the pinned PR base")
+    compare = actions.add_parser("compare-base", help="verify path disjointness for review only")
     compare.add_argument("old_base")
     compare.add_argument("new_base")
     compare.add_argument("head")
+    integration = actions.add_parser("verify-integration-base",
+                                     help="verify that the CI-tested PR head includes the live base")
+    integration.add_argument("live_base")
+    integration.add_argument("checked_head")
     review = actions.add_parser("review", help="record an independent verdict on the exact primary PR head")
     pre_merge = actions.add_parser("pre-merge", help="check the primary PR's exact-head review and source-issue gates")
     for action in (review, pre_merge):
@@ -380,6 +384,12 @@ def run_work(args):
 
         verify_base_advance(None, args.old_base, args.new_base, args.head)
         print_json({"disjoint": True})
+        return
+    if args.work_command == "verify-integration-base":
+        from .review_base import verify_integration_base
+
+        verify_integration_base(None, args.live_base, args.checked_head)
+        print_json({"includes_live_base": True})
         return
     if args.work_command == "issue-snapshot":
         from .issue_snapshot import writer_issue_snapshot
