@@ -124,7 +124,7 @@ enable auto-merge only where permitted. Disable auto-merge during holds or rewor
 Governed PRs require no auto-merge or queue entry, verified non-bypass credentials, and a
 SHA-bound direct merge: `gh api --method PUT 'repos/<owner>/<repo>/pulls/<number>/merge' -f 'sha=<SHA>' -f 'merge_method=<method>'`.
 Hold and escalate if unverified or queue-required. Never use `gh pr merge` on governed PRs.
-Guard the head; follow [base-advance rules](../../docs/writer-operations.md#target-branch-advances) before merge or auto-merge.
+Guard the head; never bypass protections as admin. Follow [base-advance rules](../../docs/writer-operations.md#target-branch-advances).
 Reconcile uncertain merges; record verified target merges.
 
 ## Bounded optimization and decisions
