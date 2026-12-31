@@ -39,20 +39,27 @@ or connection while contacting Google. Preserve workspace and actor attribution.
   deletion in one transaction. Recognized failures schedule Unix seconds
   +2, +4, +8, +16; failure five sets NULL (visible stall, owner retry only).
   `RetryFinalization` resets failures and due to zero. Infrastructure errors
-  must not consume domain retries. Dispatch pause does not stop maintenance.
+  outside the recognized `FinalizationFailure` path must not consume domain
+  retries. Dispatch pause does not stop maintenance.
 - `refreshDependents` runs inline from lifecycle evidence changes (including
-  finalization), steering and writer paths. Keep the first 32 and the 33rd-row
+  finalization), `Rerun` in `steering.go` and the `WriterCapacity` handoff
+  in `writers.go`. Keep the first 32 and the 33rd-row
   lookahead; preserve upstream cursor replacement/deletion, nanosecond ordering
   and queued-only updates. Keep `StartReconciliation` cancellation backfill,
   resume-or-start audit and first page before serving. Empty cursor means
   start, NULL means complete. A cold start may itself leave an audit pending.
 - Collect a request-scoped dirty hint at SQL writes to enqueue, retry, record
   a future failure or leave a refresh/audit cursor. After transactions and
-  inline work, before returning, re-read committed work if hinted, even on a
+  inline work, **before the first response write**, re-read committed work if hinted, even on a
   later error. A rollback may cause a harmless extra read. In external mode
-  also check once after startup reconciliation before serving. Do not wire
-  just one report endpoint or assume a successful inline attempt left no work.
-  Bound creation latency, log failures and preserve the committed API response;
+  carry a startup hint into the first admitted request, including a health
+  probe. If that request is maintenance, its own final scan covers startup:
+  never spawn a second chain just because a task cold-started the process.
+  Consume the hint once, safely across concurrent requests. Startup without
+  a request relies on the sweep. Cover nested MCP dispatch and operator mutations;
+  a `defer` after `route.serve` is too late. Do not buffer streaming reads.
+  Budget one second total for ordinary hint lookup and create, log failures
+  and preserve the committed API response;
   the independent sweep covers death between commit and enqueue.
 - A pass runs up to 32 due attempts and one upstream and one audit page,
   checking its time budget between units. Recheck eligibility inside each
@@ -67,7 +74,32 @@ or connection while contacting Google. Preserve workspace and actor attribution.
   store or handoff failures so transport retries apply. Bound queue dispatch,
   concurrency and backoff; do not fork immediate retries on errors. Alert on
   repeated failures, oldest overdue work, stuck cursors and missed sweeps.
-  Provide an authenticated manual sweep and inspect backlog before replay.
+  Operators can run the Scheduler job on demand; inspect backlog before replay.
+
+### Failure and timing gates
+
+Keep PostgreSQL's advisory write lock and due/cursor checks inside transactions.
+`ProcessFinalizations` currently loops over a whole selection; make it yield
+between attempts. Reserve progress for both refresh kinds even under continuous
+report load, and attempt independent classes when one errors. For example,
+start with 30 seconds per handler including authentication, reserve the final
+5 for scan/handoff, stop admitting units before their transaction budget
+no longer fits. Start with 60-second Tasks and Scheduler deadlines, verify
+Cloud Run timeout covers cold start and handler, and tune from measurements.
+Start the queue at one concurrent dispatch, five per second, exponential
+backoff from 1 to 60 seconds and ten attempts; configure Scheduler retries
+explicitly. Queue limits do not serialize other callers. On exhaustion the
+next sweep still reads SQL. If Tasks is down, each sweep must still process
+a page, even when successor creation fails. Alert after two missed sweeps
+or ten minutes without progress; surface persistent poison rows for repair,
+never silently mark them complete.
+
+In `httpapi/http.go` dispatch detaches caller cancellation. Apply a real
+handler deadline under `Operations`, retain both admission checks and stop
+starting units on shutdown. A timeout need not stop the previous attempt.
+Exercise overlapping retries, cancellation during SQL and after commit,
+and the container's eight-second drain, one-second pool close and ten-second
+TERM window. Reconcile uncertain mutations from receipts/current state.
 
 ## Trust and operations
 
@@ -80,12 +112,53 @@ methods and payloads. Never infer audience from Host. No public fallback,
 redirect or sensitive logs. Keep admission, bounded contexts and shutdown
 handling. Disable the route outside configured mode.
 
+Use the canonical `run.app` service origin as audience, not the task path,
+tag or mapped domain. Require an intact `Authorization: Bearer` token;
+do not rely on `X-Serverless-Authorization` (signature removed). Prove both
+real senders work through public ingress, including key rotation and failure
+closed on verification errors, before cutover. Keep the route out of MCP
+and ordinary credential dispatch. A valid replay can only run a bounded pass.
+
 Enable Tasks and Scheduler APIs, provision a regional queue and dedicated
 same-project task and scheduler identities. Use explicit audience, protect
 impersonation, retain Google service-agent roles, grant runtime only enqueue
 on that queue and actAs on the task identity; scheduler setup needs actAs on
 its identity. Keep deploy and database privileges separate. Use runtime ADC,
-not stored keys. Include dependencies in the repository's offline build.
+not stored keys. Verify service invocation permissions for both identities;
+they do not secure a path on a public service. Pin project/location/queue,
+target origin, audience and identities in deployment configuration. Update
+`server/go.mod`, `go.sum` and `third_party` for the offline Docker build.
+
+Google contracts: [billing](https://docs.cloud.google.com/run/docs/configuring/billing-settings),
+[minimums and tags](https://docs.cloud.google.com/run/docs/configuring/min-instances),
+[container lifecycle](https://docs.cloud.google.com/run/docs/container-contract),
+[ID tokens](https://docs.cloud.google.com/run/docs/authenticating/service-to-service),
+[Tasks deadlines](https://docs.cloud.google.com/tasks/docs/reference/rest/v2/projects.locations.queues.tasks)
+and [Scheduler authentication](https://docs.cloud.google.com/scheduler/docs/http-target-auth).
+
+## Cold-start and client parity
+
+Measure from zero through PostgreSQL open/schema checks and reconciliation
+**before listen**, including simultaneous starts against a large restored
+database. Keep the 4s acquisition, 2s lock, 5s statement and 6s container
+transaction limits under test. Check pool capacity across overlapping
+revisions (default 8 per process plus admin and reserve). Do not hide slow
+startup by serving before reconciliation or by blindly retrying mutations.
+
+- Check `phalanx/api_client.py` (30s default; CLI paths also use 10s),
+  15s deploy probes and actual shorter callers. Preserve the single narrow
+  busy retry, idempotency keys and unknown-outcome reconciliation. Exercise
+  429/503/504, disconnects, fresh and replayed receipts, MCP, OAuth callback,
+  viewer/owner boundaries and writer-scoped requests after instance replacement.
+- Scribe refreshes every 15s; `phalanx/reconciler.py` defaults to 120s
+  between passes with 60s heartbeat cadence during long checks. Count
+  Captain wakes, keeper, scout and uptime traffic too. Do not turn these
+  clients into required maintenance drivers. Preserve actual fences: scout
+  claims expire after 10 minutes, Captain freshness uses a 15-minute floor
+  and scheduled wake plus 10 minutes (30-minute handoff grace), reconciler
+  staleness is 15 minutes. Neither cold HTTP failure nor stale heartbeat
+  authorizes replacing a live writer. Test expiry boundaries and recovery,
+  not a fictitious periodic writer lease.
 
 ## Rollout and acceptance
 
@@ -95,28 +168,50 @@ not stored keys. Include dependencies in the repository's offline build.
   reports, future-only retries, stalls/owner retry, pause, replay, competing
   replicas, lost creates, duplicate delivery, TERM/KILL and restart at commit
   boundaries. Verify actual SQL convergence and single report/history effects.
-  Retain existing local idle-worker tests.
+  Retain existing local idle-worker tests, notably the kill/backoff and
+  mid-refresh case and `server/containers/test_acceptance.py`. In external
+  mode drive only maintenance HTTP with an independent fake clock/dispatcher;
+  inspect SQL without waking the API. Verify no early retry, stale dependency
+  release at claim, starvation, or unbounded duplicate chains.
 - In isolated staging with real IAM, Tasks, Scheduler and Cloud SQL, compare
   with warm baseline. Exercise denial cases, cold authenticated and public
-  paths, Scribe sign-in, CLI, Captain, writer and reconciler, lease renewals,
+  paths, Scribe sign-in, CLI, Captain, writer and reconciler, scout expiry,
   recovery and deploy probes. Measure startup, latency, DB connections,
   dispatch lag, oldest work, request sources and billed time. Disable fast
   delivery and demonstrate recovery by the next successful sweep plus drain
   time. A five-minute fallback is degraded service, not a hard deadline.
+  Require zero lost/duplicate effects, no false takeovers or client timeouts
+  across repeated cold-start trials, and compare p95 due-to-start and
+  dependency convergence to today's 1s report and 50ms busy/500ms idle
+  refresh loops. Set acceptable regression limits from baseline **before**
+  cutover. Reject rollout if observed billing including wake costs does not
+  improve. Isolate a staging-only no-poller/no-sweep window to observe zero
+  total instances, then re-enable the sweep and measure realistic residency.
 - Under separately authorized change control, pause automatic deploys, record
   previous digest, revision, service settings, traffic, tags and backup.
-  Stage a compatible warm release, then external mode while warm, then
+  The current workflow only declares Google sign-in changes. Use a reviewed
+  one-time configuration change while paused, not an ordinary image push.
+  Test `tests/test_cloud_run_deploy.py` for subsequent drift rejection and
+  unchanged-config upgrades. Stage a compatible warm release, provision
+  paused wake resources, then external mode while warm (activate both wake
+  sources at traffic switch and force an initial sweep), then
   request-based billing (`--cpu-throttling`) with automatic scaling, service
   minimum zero and no positive revision minimum. Preserve max instances,
   concurrency, Cloud SQL connection headroom and authentication. Check tagged
-  revisions too. Verify live settings and ordinary upgrades before resuming
+  revisions too: `--min=0` alone does not clear `--min-instances=1`;
+  remove obsolete tags that pin warm revisions. Check service and revision
+  settings separately. Preserve no-traffic digest and schema checks, backup,
+  health/401/optional credential probes, one 100% traffic target and tag cleanup.
+  A tagged candidate shares production SQL and can run startup reconciliation;
+  never point production tasks at its temporary URL. Verify live settings before resuming
   automation; do not bypass `.github/workflows/deploy.yml` or
-  `scripts/cloud_run_deploy.py` drift checks.
+  `scripts/cloud_run_deploy.py` drift checks. Observe the next compatible deploy.
 - Roll back on lost progress, auth failures, duplicate effects, unacceptable
   latency or saturation: restore warm CPU and minimum one with the known
   loop-enabled image/config, route traffic back, verify durable backlog
   drains, then pause external producers/queue and account for outstanding
-  tasks. No data reset. Rehearse rollback before production.
+  tasks. Traffic rollback alone does not revert service-level configuration.
+  No data reset. Rehearse rollback before production.
 
 Scale-to-zero is eligibility, not a promise of no resident instances.
 Scheduler, active clients, open boards, monitors and public traffic can keep
