@@ -36,17 +36,7 @@ The selected directory contains `shift.json`, `charter.toml`, `reconciler.json` 
 path to that same file also works). Other config paths, such as checkout and worktree
 mappings, should be absolute.
 
-Set `writer_stall_seconds` in `shift.json` to a positive integer to override the
-default of 1800 seconds (30 minutes). `shift wake` flags bound, runnable writers
-whose latest binding, queue eligibility, stage advancement, or recorded progress is older than that
-threshold. A pending Building request suppresses a stall only while the server
-would deny acquisition; a writer that can retry acquisition is runnable.
-The wake also checks PR references in external resume triggers against
-registered GitHub repositories using `PHALANX_GITHUB_TOKEN`. Prefer full
-`https://github.com/OWNER/REPO/pull/NUMBER` URLs; registered `repo #NUMBER` and
-`OWNER/REPO#NUMBER` references also work. Bare `#NUMBER` references use the most
-recent explicit repository, or the item's repository if none precedes them.
-These are observations, not state transitions.
+[`writer_stall_seconds`](../SPEC.md#wake-signal-recovery)
 
 ### Private environment file
 
