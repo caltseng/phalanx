@@ -180,7 +180,7 @@ leading tags (case-insensitive) and whitespace. Retry failed edits next pass.
 At publication/delivery (reports: before storage), match `writer.runtime` in `$work status`:
 
 - `claude-code`: `$work usage --native` (provisional).
-- `copilot-app`: `phx shift prompt copilot-usage-query`, then `$work usage --native <row.json>` (provisional).
+- `copilot-app`: `$shift_prompt copilot-usage-query`, then `$work usage --native <row.json>` (provisional).
 - `codex`: Captain only, after completion.
 - No native source: verified `$work usage --file <snapshot.json>`.
 
