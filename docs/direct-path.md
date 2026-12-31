@@ -77,6 +77,10 @@ pass to become due. Wake output marks an unfinished pass `overdue` once it reach
 configured cadence since starting, and `last_completed_at` keeps the last successful
 completion time visible while a newer pass runs or retries.
 
+If the Scout status read fails, retry the read when the API is available. If a wake
+loses the response to a Scout claim or page update, the next wake reconciles the
+durable claim and cursor. Neither failure requires replacing the Captain.
+
 To avoid duplicates, add issue URLs to historical goal/context links before the first
 sighting. Other-author issues appear in Scribe **Needs you** for approval or decline.
 Scout imports default to `checked_in`; put `Phalanx target: ready_for_check_in`
