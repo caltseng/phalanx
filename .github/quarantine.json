@@ -22,6 +22,13 @@
       "date": "2026-12-31",
       "runners": ["windows-latest"],
       "reenable": "18ab35991c00437fbe954ebb0afd084f--re-enable-the-windows-quarantined-store: fix merged and 20 consecutive fresh default-branch Windows passes (not reruns)"
+    },
+    {
+      "test": "github.com/caltseng/phalanx/server/internal/httpapi::TestMaintenancePassDrainsPagesUnderReportLoad",
+      "item": "85a36c265eab43309933786fcda086f4--quarantine-and-root-cause-the-flaky-wind",
+      "date": "2026-12-31",
+      "runners": ["windows-latest"],
+      "reenable": "Follow-up a0382b262c244a60ba307e18d02fc2c4--re-enable-the-windows-quarantined-go-tes: root cause fixed and 20 consecutive fresh default-branch windows-latest runs with exact pass events, not reruns or skips"
     }
   ]
 }

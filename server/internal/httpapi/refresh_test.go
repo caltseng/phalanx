@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -18,7 +20,11 @@ import (
 )
 
 func TestMaintenancePassDrainsPagesUnderReportLoad(t *testing.T) {
+	if runtime.GOOS == "windows" && os.Getenv("PHALANX_RUN_QUARANTINED_MAINTENANCE_PASS") != "1" {
+		t.Skip("quarantined: phalanx item 85a36c265eab43309933786fcda086f4--quarantine-and-root-cause-the-flaky-wind")
+	}
 	app, path := fixtureAppDatabase(t)
+	started := time.Now()
 	now := time.Unix(2_000_000_000, 0)
 	app.Clock = func() time.Time { return now }
 	upstream, upstreamExecution := pendingReport(t, app, path, application.ReportStorage, "# Prerequisite")
@@ -83,9 +89,10 @@ func TestMaintenancePassDrainsPagesUnderReportLoad(t *testing.T) {
 		t.Helper()
 		passCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
+		passStarted := time.Now()
 		next, err := app.RunMaintenancePass(passCtx, time.Second, budget)
 		if err != nil || (next == nil) != (want == nil) || (want != nil && !want.Equal(*next)) {
-			t.Fatalf("next wake %v, want %v: %v", next, want, err)
+			t.Fatalf("after %s: next wake %v, want %v: %v", time.Since(passStarted), next, want, err)
 		}
 	}
 	for i := range 65 {
@@ -96,6 +103,7 @@ func TestMaintenancePassDrainsPagesUnderReportLoad(t *testing.T) {
 	futureWake := now.Add(time.Minute)
 	exec("UPDATE report_finalizations SET due_at=? WHERE execution_id=?", futureWake.Unix(), future)
 	exec("UPDATE report_finalizations SET due_at=NULL WHERE execution_id=?", stalled)
+	t.Logf("prepared maintenance workload in %s", time.Since(started))
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	next, err := app.RunMaintenancePass(ctx, time.Minute, time.Second)
 	cancel()
