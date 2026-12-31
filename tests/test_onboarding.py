@@ -241,7 +241,9 @@ class DiscoveryTests(unittest.TestCase):
     def test_proposes_deduplicated_ready_checks_from_base_tip(self):
         tip = "a" * 40
         runs = ({"name": "test", "app": {"id": 15368}}, {"name": "test", "app": {"id": 15368}},
-                {"name": "lint", "app": {"id": 7}})
+                {"name": "lint", "app": {"id": 7}},
+                {"name": "Quarantine soak / Plan", "app": {"id": 15368}},
+                {"name": "Quarantine soak / Runner (windows-latest, 1)", "app": {"id": 15368}})
         with patch.object(GitHubClient, "get_branch_tip", return_value=tip), \
                 patch.object(GitHubClient, "get_commit_checks",
                              return_value=CommitChecks(tip, runs, ({"context": "ci/legacy"},))):

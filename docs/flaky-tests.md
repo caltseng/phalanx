@@ -66,15 +66,13 @@ Each managed repository adopts this convention with its first quarantine item:
 `phalanx.flaky.validate_registry` checks the registry's shape; Phalanx validates its own
 registry in its tests.
 
-In Phalanx, manually dispatch **CI** for the Windows Python and Go quarantine jobs,
-or **Quarantined browser fixtures** for the browser quarantine. A new
-`workflow_dispatch` run on the default branch at a head containing the merged fix
-counts toward the re-enable streak if the named test passes on the required runner.
-Rerunning an existing workflow run still does not count.
+In Phalanx, manually dispatch **Quarantine soak** on `main` for fresh streak evidence.
+The legacy **CI** and **Quarantined browser fixtures** dispatches are for diagnostics,
+not monitor evidence. Rerunning an existing workflow run does not count.
 
-The 1920px operator-board collapsed-row staleness assertion runs in the standalone
-**Quarantined browser fixtures** workflow on `windows-latest` so it cannot block CI or
-deployment. The required CI workflow's **Browser fixtures** job still runs the rest of the scenario.
+The 1920px operator-board collapsed-row staleness assertion runs on `windows-latest`
+in the shared soak and standalone diagnostics, so it cannot block CI or deployment.
+The required CI workflow's **Browser fixtures** job still runs the rest of the scenario.
 Follow-up Phalanx item `f5e1b6748e3340909068e3867b6e0b85--re-enable-the-quarantined-1920px-operato`
 tracks removal after the fix merges and 20 consecutive fresh runs pass on that runner.
 
@@ -83,7 +81,10 @@ tracks removal after the fix merges and 20 consecutive fresh runs pass on that r
 Phalanx's **Quarantine soak** workflow runs on `main` pushes, every two hours
 at the top of an even UTC hour, and on manual dispatch to `main`. A batch runs all
 registered quarantines on their named GitHub-hosted runner classes, ten fresh
-replicas per class by default. It does not gate CI, deployment, or unrelated PRs.
+replicas per class by default. Python matches blocking CI (3.12 on Windows,
+3.14 on Linux and macOS); mismatched evidence does not count. Only the shared
+workflow runs quarantine diagnostics on `main` pushes. Legacy diagnostics remain
+available on PRs or by manual dispatch. The soak does not gate CI, deployment, or PRs.
 
 After verifying the fix merged, include `quarantine_monitor` on ready `checked_in`
 intake, or on an owner-authorized rerun of the same closed item:

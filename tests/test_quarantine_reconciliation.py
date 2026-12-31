@@ -33,8 +33,9 @@ class QuarantineReconciliationTest(unittest.TestCase):
             4: [{"name": "quarantine-soak-windows-latest-1", "id": 40}],
         }[number]
         github.quarantine_archive.side_effect = lambda number: artifact([
-            {"test": "test_a", "runner": "windows-latest", "outcome": "fail" if number == 30 else "pass"},
-            {"test": "test_b", "runner": "windows-latest", "outcome": "pass"},
+            {"test": "test_a", "runner": "windows-latest", "python": "3.12",
+             "outcome": "fail" if number == 30 else "pass"},
+            {"test": "test_b", "runner": "windows-latest", "python": "3.12", "outcome": "pass"},
         ])
 
         def record(path, body):
@@ -61,6 +62,8 @@ class QuarantineReconciliationTest(unittest.TestCase):
                          [(3, 1, 1), (3, 1, 1), (4, 1, 2)])
         self.assertEqual([[r["test"] for r in p["results"]] for p in payloads],
                          [["test_a"], ["test_b"], ["test_b"]])
+        self.assertEqual(payloads[0]["results"][0],
+                         {"test": "test_a", "runner": "windows-latest", "replica": 1, "outcome": "fail"})
         self.assertEqual([c.args for c in github.quarantine_artifacts.call_args_list], [(2,), (3,), (4,)])
         self.assertEqual(github.quarantine_runs.call_count, 2)
 
@@ -68,7 +71,16 @@ class QuarantineReconciliationTest(unittest.TestCase):
         github = Mock()
         github.quarantine_artifacts.return_value = [{"name": "quarantine-soak-windows-latest-1", "id": 7}]
         github.quarantine_archive.return_value = artifact([
-            {"test": "test_a", "runner": "ubuntu-latest", "outcome": "pass"},
+            {"test": "test_a", "runner": "ubuntu-latest", "python": "3.12", "outcome": "pass"},
         ])
         with self.assertRaisesRegex(ValueError, "Invalid or duplicate quarantine test result"):
+            batch_results(github, 1)
+
+    def test_wrong_windows_python_version_cannot_count(self):
+        github = Mock()
+        github.quarantine_artifacts.return_value = [{"name": "quarantine-soak-windows-latest-1", "id": 7}]
+        github.quarantine_archive.return_value = artifact([
+            {"test": "test_a", "runner": "windows-latest", "python": "3.14", "outcome": "pass"},
+        ])
+        with self.assertRaisesRegex(ValueError, "Python version does not match blocking CI"):
             batch_results(github, 1)

@@ -121,6 +121,7 @@ def main():
     if command != "run":
         raise ValueError(f"Unknown soak command: {command}")
     runner = os.environ["SOAK_OS"]
+    python = f"{sys.version_info.major}.{sys.version_info.minor}"
     unsuccessful = False
     with open(os.environ["SOAK_OUTPUT"], "w", encoding="utf-8") as output:
         for entry in entries:
@@ -135,7 +136,8 @@ def main():
                 print(f"{entry['test']}: no attributed result", file=sys.stderr)
                 unsuccessful = True
                 continue
-            print(json.dumps({"test": entry["test"], "runner": runner, "outcome": outcome}), file=output, flush=True)
+            print(json.dumps({"test": entry["test"], "runner": runner, "python": python, "outcome": outcome}),
+                  file=output, flush=True)
             unsuccessful |= outcome == "fail"
     return int(unsuccessful)
 

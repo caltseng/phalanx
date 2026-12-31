@@ -57,6 +57,7 @@ jobs:
     runs-on: windows-latest
     continue-on-error: true
     timeout-minutes: 10
+    if: github.event_name != 'push'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -145,6 +146,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 10
     continue-on-error: true
+    if: github.event_name != 'push'
     steps:
       - uses: actions/checkout@v7
         with:

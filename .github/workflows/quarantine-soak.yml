@@ -12,6 +12,7 @@ permissions:
 
 jobs:
   plan:
+    name: Quarantine soak / Plan
     if: github.ref == 'refs/heads/main' && github.run_attempt == '1'
     runs-on: ubuntu-latest
     outputs:
@@ -29,7 +30,7 @@ jobs:
   soak:
     needs: plan
     if: github.ref == 'refs/heads/main' && github.run_attempt == '1' && needs.plan.outputs.has-tests == 'true'
-    name: Soak (${{ matrix.os }}, ${{ matrix.replica }})
+    name: Quarantine soak / Runner (${{ matrix.os }}, ${{ matrix.replica }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -40,6 +41,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-ci
+        with:
+          python-version: ${{ startsWith(matrix.os, 'windows-') && '3.12' || '3.14' }}
       - name: Run quarantined tests
         env:
           SOAK_OS: ${{ matrix.os }}

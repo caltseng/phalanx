@@ -21,6 +21,7 @@ def batch_results(github, run_id):
         if not match or artifact.get("expired"):
             continue
         runner, replica = match[1], int(match[2])
+        python = "3.12" if runner.startswith("windows-") else "3.14"
         artifact_id = artifact["id"]
         if type(artifact_id) is not int or artifact_id < 1 or (runner, replica) in replicas:
             raise ValueError("Invalid or duplicate quarantine runner artifact")
@@ -38,12 +39,14 @@ def batch_results(github, run_id):
             tests = set()
             for line in raw.splitlines():
                 row = json.loads(line)
-                if (not isinstance(row, dict) or row.keys() != {"test", "runner", "outcome"}
+                if (not isinstance(row, dict) or row.keys() != {"test", "runner", "python", "outcome"}
                         or not isinstance(row["test"], str) or not 1 <= len(row["test"]) <= 512
                         or row["test"] in tests or row["runner"] != runner
                         or row["outcome"] not in ("pass", "fail")):
                     raise ValueError("Invalid or duplicate quarantine test result")
                 tests.add(row["test"])
+                if row.pop("python") != python:
+                    raise ValueError("Quarantine runner Python version does not match blocking CI")
                 results.append({**row, "replica": replica})
         except (zipfile.BadZipFile, RuntimeError, NotImplementedError) as error:
             raise ValueError(f"Unreadable quarantine artifact {artifact_id}") from error
