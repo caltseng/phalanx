@@ -64,6 +64,9 @@ Operational detail lives in its canonical home:
   ready/check-in dependency and ends the writer. A changed head queues self-review.
 - Closed executions follow the [final output guard](STATE_MACHINE.md#final-output-guard);
   open executions may have intermediate evidence without a final output.
+- An owner or Captain may explicitly allow audit, already-fixed, or deferred PR work to
+  close without a change by including `Verified no-change is acceptable.` in the acceptance
+  criteria. The evidence report is a successful no-change outcome, not a PR milestone.
 - GitHub issue intake is explicit `ingest-issue` for a registered github.com repo and issue
   number. The local client reads the issue/comments with its credential, then posts an
   owner-authenticated snapshot with the canonical repository and number in immutable

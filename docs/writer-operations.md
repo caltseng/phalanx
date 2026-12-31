@@ -3,6 +3,10 @@
 The [worker prompt](../phalanx/prompts/worker.md) is the authoritative writer/delivery
 policy. Print it with `python -m phalanx shift prompt worker`; generated kickoffs substitute
 the item's identity, configured commands, checks environment and publication instructions.
+
+For stale or missing tooling, use available checks or CI and notify the Captain. Captain
+wake refreshes managed npm from base or Captain-reviewed origin commits; see
+[registry fallback](registry-fallback.md).
 Kickoffs include the item's accepted context; retained writers recover it through the
 existing scoped status command under the [task-context policy](../phalanx/prompts/worker.md#task-context).
 Use [Direct path](direct-path.md) for installation and Captain commands, and
@@ -137,6 +141,27 @@ commands with that credential stop locally with a terminal message instead of ca
 API. A new registration's credential is unaffected. `work result` resends only an unknown
 outcome (no response or HTTP 5xx), twice at most, with the identical body and idempotency
 key so an accepted first send replays its receipt. A 409 recorded nothing and is never resent.
+
+### Verified no change
+
+During development, if the acceptance criteria include `Verified no-change is acceptable.`
+and you've verified them all without finding a qualifying change, submit this attempt result:
+
+```json
+{"outcome":"no_change","no_change":{"base_sha":"<full inspected commit SHA>","candidates":"<alternatives and why current behavior was retained>","checks":"<checks run and results>"}}
+```
+
+Use this for eligible audits, already-fixed or expressly deferred work, not unresolved work,
+missing verification, or as a substitute for reconciling publication. This stores the evidence
+report and retires the writer without a PR. Don't create an empty commit or ask the Captain to cancel.
+
+### Stop confirmation
+
+Attempt-free delivery alone is not a stop. Reconcile all in-flight work and external effects
+before attesting with `phx work stop-confirmed --no-outstanding-effects` on a pending stop.
+Then end the session; no separate withdrawal is needed. If the writer cannot confirm, the Captain
+must verify that this exact session is stopped and withdraw with `phx shift withdraw --stopped`.
+A verified primary PR merge into the target observed before confirmation still counts as delivered.
 
 ## Operator next steps
 

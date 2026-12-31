@@ -22,6 +22,41 @@ STAGES = ["report_drafting", "report_review", "report_storage"]
 
 
 class WriterTest(WriterBase, unittest.TestCase):
+    def test_verified_no_change_requires_explicit_permission_and_records_terminal_evidence(self):
+        evidence = {"base_sha": HEAD, "candidates": "Kept the existing rollback guard; replacement loses coverage.",
+                    "checks": "Rollback integration test passed."}
+        for allowed in (False, True):
+            with self.subTest(allowed=allowed):
+                criteria = ["Verified no-change is acceptable."] if allowed else ["Ship a fix."]
+                item_id, execution_id = self.pr_item("checked_in", goal="Audit rollback", acceptance_criteria=criteria)
+                binding, token, _ = self.register(item_id, execution_id)
+                route = f"/v1/items/{item_id}/executions/{execution_id}"
+                body = {"attempt_id": binding["writer"]["attempt_id"], "expected_version": binding["version"],
+                        "stage": "development", "outcome": "no_change", "no_change": evidence}
+                self.ok(route + "/result", token, {**body, "no_change": {**evidence, "checks": ""}}, 422)
+                closed = self.ok(route + "/result", token, body, 200 if allowed else 409)
+                if not allowed:
+                    self.assertEqual(self.ok("/v1/writer", token)["version"], binding["version"])
+                    continue
+                self.assertEqual(closed["state"]["status"], "completed")
+                self.assertIsNone(closed["state"]["primary_pr"])
+                self.assertTrue(closed["state"]["final_output"]["verified_no_change"])
+                self.assertEqual((closed["writer"]["state"], closed["writer"]["building"]), ("ended", False))
+                self.ok("/v1/writer", token, code=401)
+                with connect(self.path) as db:
+                    markdown = db.execute("SELECT markdown FROM reports WHERE execution_id=?",
+                                          (execution_id,)).fetchone()[0]
+                    details = db.execute("SELECT details_json FROM transition_history WHERE execution_id=? AND event='result'",
+                                         (execution_id,)).fetchone()[0]
+                self.assertTrue(all(value in markdown for value in evidence.values()))
+                self.assertEqual(json.loads(details)["no_change"], evidence)
+                closed_list = "/v1/operator/executions?kind=closed"
+                rows = self.ok(closed_list + "&outcome=no_change", RUNNER)["items"]
+                self.assertEqual([row["outcome"] for row in rows], ["no_change"])
+                self.assertEqual(self.ok(closed_list + "&outcome=report_stored", RUNNER)["items"], [])
+                counts = self.ok("/v1/operator/overview", RUNNER)["closed_24h"]
+                self.assertEqual((counts["no_change"], counts["report_stored"]), (1, 0))
+
     def test_quarantine_writer_closes_without_pr_and_clears_only_the_linked_flag(self):
         flag = "flaky_test_suspected_" + "a" * 24
         other = "flaky_test_suspected_" + "b" * 24
@@ -479,6 +514,44 @@ class WriterTest(WriterBase, unittest.TestCase):
 
 
 class WriterCommandTest(WriterBase, unittest.TestCase):
+    def test_work_cli_confirms_cancel_and_retires_writer_without_withdrawal(self):
+        item_id, execution_id = self.pr_item("checked_in")
+        binding, token, _ = self.register(item_id, execution_id)
+        route = f"/v1/items/{item_id}/executions/{execution_id}"
+        with patch.object(work_cli, "credential", return_value=(self.url, token)), \
+                patch.object(work_cli, "record_retired") as retired, patch.object(work_cli, "print_json") as printed:
+            args = Namespace(work_command="stop-confirmed", no_outstanding_effects=True)
+            with self.assertRaisesRegex(ValueError, "No stop request"):
+                work_cli.run_work(args)
+            stopping = self.ok(route + "/cancel", OWNER, {"expected_version": binding["version"], "reason": "Not needed"})
+            self.assertIn("phx work stop-confirmed --no-outstanding-effects", stopping["state"]["wait"]["reason"])
+            self.ok(route + "/stop-confirmed", token,
+                    {"expected_version": stopping["version"], "stage": "development"}, 409)
+            work_cli.run_work(args)
+        closed = json.loads(encode(printed.call_args.args[0]))
+        self.assertEqual(closed["state"]["status"], "cancelled")
+        retired.assert_called_once()
+        self.ok("/v1/writer", token, code=401)
+        with connect(self.path) as db:
+            building, ended = db.execute("SELECT building, ended_at FROM writers WHERE id=?",
+                                         (binding["writer"]["id"],)).fetchone()
+        self.assertEqual(building, 0)
+        self.assertIsNotNone(ended)
+
+    def test_writer_confirms_cancel_in_delivery_without_an_open_attempt(self):
+        publication, token = self.publish("checked_in")
+        delivery = self.submit(token, publication, pr_url=PR_URL)
+        waiting = self.observe(delivery, state="closed")
+        route = f"/v1/items/{delivery['item_id']}/executions/{delivery['id']}"
+        self.assertEqual(waiting["state"]["status"], "waiting_for_input")
+        self.assertIsNone(self.ok("/v1/writer", token)["writer"]["attempt_id"])
+        stopping = self.ok(route + "/cancel", OWNER, {"expected_version": waiting["version"], "reason": "Not needed"})
+        body = {"expected_version": stopping["version"], "stage": "delivery"}
+        self.ok(route + "/stop-confirmed", token, {**body, "stage": "development"}, 409)
+        stopped = self.ok(route + "/stop-confirmed", token, body)
+        self.assertEqual(stopped["state"]["status"], "cancelled")
+        self.ok("/v1/writer", token, code=401)
+
     def test_work_cli_pins_the_attempt_and_asks_a_question(self):
         item_id, execution_id = self.item()
         binding, token, _ = self.register(item_id, execution_id)

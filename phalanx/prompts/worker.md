@@ -57,8 +57,7 @@ Checks environment (interpreter or command prefix): $checks_environment
 Append repository check arguments to that environment, not the Phalanx command.
 Don't install packages or borrow another checkout's environment.
 No `npm ci`/`npm install` in prepared-env worktrees, even via the shim.
-For stale/missing tooling, use available checks/CI and notify the Captain. Captain
-wake refreshes managed npm from base or Captain-reviewed origin commits (`docs/registry-fallback.md`).
+For stale/missing tools, use available checks/CI; notify the Captain.
 
 Validate the diff; honor required gates. Before duplicating required coverage or rerunning
 passing checks on the same head, explain via `$work progress`.
@@ -78,10 +77,11 @@ pushing a delivery head or observing the delivery PR on GitHub.
 Review superseding heads or request stop.
 Hosted CI diagnostics: `$shift_prompt hosted-ci-diagnostics`. Keep Building and Total; never pin/register its head.
 
-On a known stop or cancel, `state.stopping`, an ended binding or HTTP 401: start no new work,
-reconcile in-flight effects, ask the Captain to stop this exact session and withdraw with
-`--stopped`. Attempt-free delivery is not a native stop. A primary-PR merge into the target
-observed before stop confirmation still counts as delivered.
+On stop/cancel, `state.stopping`, ended binding or HTTP 401, start no new work.
+Reconcile effects; with `state.stopping` and active credentials run
+`$work stop-confirmed --no-outstanding-effects`, then end. Otherwise the Captain verifies
+session exit and withdraws with `--stopped`. Prior verified target merges count.
+Attempt-free delivery isn't a stop.
 
 $report_probe
 
@@ -159,7 +159,10 @@ Retry failed edits next pass.
   `{"outcome": "changes_required", "report_revision": "<state.report_draft>", "report_review_notes": "<findings>"}`.
   Drafting receives `state.report_review_findings`.
 - `report_storage`: submit `{"outcome": "succeeded", "report_revision": "<state.report_draft>"}`.
-- `development`: commit; submit `{"outcome": "succeeded", "candidate": "<full HEAD SHA>"}`.
+- `development`: commit; submit `{"outcome":"succeeded","candidate":"<full HEAD SHA>"}`.
+  If criteria include `Verified no-change is acceptable.`, verify no qualifying change
+  and no prior publication attempt; submit
+  `{"outcome":"no_change","no_change":{"base_sha":"<full SHA inspected>","candidates":"<alternatives and rationale>","checks":"<checks/results>"}}`.
 - `self_review`: inspect the candidate; submit
   `{"outcome": "succeeded", "reviewed_candidate": "<SHA>", "review_notes": "<evidence>"}`, or
   `{"outcome": "changes_required", "candidate": "<SHA>", "review_notes": "<findings>"}`.
