@@ -187,7 +187,9 @@ acknowledge reminders, and missed intervals coalesce on the next wake.
 with `409` and the affected open dependent IDs unless it names one disposition:
 `drop_dependent_edges: true`, `superseded_by: ["replacement-id"]`, or
 `cascade_cancel: true`. Supersession keeps each removed edge's milestone and
-requires all named replacements. Cascade requests normal cancellation recursively;
+requires all named replacements. It rejects dependents that have already left
+the queue and draft-only replacements that cannot satisfy the required PR
+milestone. Cascade requests normal cancellation recursively;
 writer stop confirmation and disposition report finalization still apply. The
 disposition and cancellation intent commit together.
 

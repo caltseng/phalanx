@@ -1,4 +1,6 @@
+from contextlib import closing
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -8,10 +10,12 @@ from fixtures import OWNER, RUNNER, ServerFixture, claim_stage
 class DependencyDispatchTests(ServerFixture, unittest.TestCase):
     def dependency_fixture(self):
         directory = self.enterContext(TemporaryDirectory())
-        self.start_server(Path(directory) / "queue.sqlite3")
+        db = Path(directory) / "queue.sqlite3"
+        self.start_server(db)
         status, body = self.request("/v1/repositories", OWNER, {
             "id": "source", "remote": "https://example.com/source.git"})
         self.assertEqual(status, 200, body)
+        return db
 
     def add_report_item(self, goal, *parents):
         status, item = self.request("/v1/items", OWNER, {
@@ -84,6 +88,43 @@ class DependencyDispatchTests(ServerFixture, unittest.TestCase):
             state = self.read_item(item)["execution"]["state"]
             self.assertTrue(state["status"] == "cancelled" or state["pending_output"] == "cancelled", state)
         self.assertEqual(self.read_item(unrelated)["execution"]["state"]["status"], "queued")
+
+    def test_cancel_supersession_does_not_retarget_active_dependent(self):
+        db = self.dependency_fixture()
+        root = self.add_report_item("Rerun prerequisite")
+        dependent = self.add_report_item("Already active dependent", root)
+        replacement = self.add_report_item("Replacement")
+        with closing(sqlite3.connect(db)) as connection, connection:
+            connection.execute("UPDATE executions SET state_json=json_set(state_json, '$.status', 'running') WHERE id=?",
+                               (dependent["execution"]["id"],))
+
+        status, error = self.cancel_item(root, superseded_by=[replacement["id"]])
+        self.assertEqual(status, 409, error)
+        self.assertIn(dependent["id"], str(error))
+        self.assertEqual(self.read_item(root)["execution"]["version"], root["execution"]["version"])
+        self.assertEqual(self.read_item(dependent)["execution"]["unmet_dependencies"][0]["upstream_id"], root["id"])
+
+    def test_cancel_supersession_rejects_unmet_draft_only_pr_replacement(self):
+        self.dependency_fixture()
+
+        def pr_item(goal, mode):
+            status, item = self.request("/v1/items", OWNER, {
+                "repository_id": "source", "goal": goal, "target": "checked_in", "publication_mode": mode})
+            self.assertEqual(status, 201, item)
+            return item
+
+        root = pr_item("Ready prerequisite", "ready")
+        draft = pr_item("Draft-only replacement", "draft")
+        status, dependent = self.request("/v1/items", OWNER, {
+            "repository_id": "source", "goal": "Dependent", "target": "report",
+            "dependencies": [{"upstream_id": root["id"], "milestone": "checked_in"}]})
+        self.assertEqual(status, 201, dependent)
+
+        status, error = self.cancel_item(root, superseded_by=[draft["id"]])
+        self.assertEqual(status, 409, error)
+        self.assertIn("Draft-only replacement", str(error))
+        self.assertEqual(self.read_item(root)["execution"]["version"], root["execution"]["version"])
+        self.assertEqual(self.read_item(dependent)["execution"]["unmet_dependencies"][0]["upstream_id"], root["id"])
 
     def test_open_operator_work_exposes_and_clears_existing_stranded_edge(self):
         self.dependency_fixture()

@@ -1,6 +1,7 @@
 package application
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
@@ -109,6 +110,10 @@ func (a *App) cascadeCancellation(tx storage.Tx, upstream string, queue []openDe
 }
 
 func (a *App) rewriteCancelledEdge(tx storage.Tx, dependent openDependent, upstream string, replacements []string) error {
+	if len(replacements) > 0 && (dependent.state.Status != Queued ||
+		dependent.state.Stopping != nil || dependent.state.PendingOutput != nil) {
+		return &Conflict{"Cannot retarget dependent " + dependent.id + " after it has left the dependency gate; drop the edge or resolve the dependent first"}
+	}
 	before, err := tx.Links(dependent.id)
 	if err != nil {
 		return err
@@ -145,10 +150,26 @@ func (a *App) rewriteCancelledEdge(tx storage.Tx, dependent openDependent, upstr
 			return err
 		}
 		for _, wait := range waits {
-			for _, id := range replacements {
-				if wait.UpstreamID == id && wait.Stranded {
-					return &Conflict{"Replacement " + id + " cannot satisfy dependent " + dependent.id + ": " + wait.Reason}
-				}
+			id := wait.UpstreamID
+			if !slices.Contains(replacements, id) {
+				continue
+			}
+			if wait.Stranded {
+				return &Conflict{"Replacement " + id + " cannot satisfy dependent " + dependent.id + ": " + wait.Reason}
+			}
+			if wait.Milestone == "report" {
+				continue
+			}
+			row, err := tx.CurrentExecution(id)
+			if err != nil {
+				return err
+			}
+			state, err := readState(row.State)
+			if err != nil {
+				return err
+			}
+			if state.PublicationMode == DraftMode && state.Status != Completed {
+				return &Conflict{"Draft-only replacement " + id + " cannot satisfy " + wait.Milestone + " for dependent " + dependent.id}
 			}
 		}
 	}
