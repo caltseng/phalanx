@@ -25,7 +25,8 @@ superseded by a serving descendant is skipped. Each deploy:
    until an operator deletes them.
 5. Deploys a no-traffic revision pinned to the digest with a `deploy-candidate` tag,
    applies only [declared Google sign-in](google-sign-in.md#deploy-pipeline-settings) settings
-   and rejects other changes to settings, secrets, account or scaling.
+   and advances the audit epoch if external maintenance is already active. It rejects
+   other changes to revision settings, secrets, account or service scaling.
 6. Checks `/health`, a 401 for unauthenticated owner status and, when configured, a
    non-owner Secret Manager credential that must read `/v1/flags` and get 403 for owner status.
 7. Moves all traffic to the new revision and repeats the checks; on failure it restores all
@@ -46,6 +47,9 @@ runs then skip. **Roll back** by pausing, then
 with a revision from `gcloud run revisions list` whose build accepts the current ledger;
 restoring a backup is a destructive owner decision. See
 [custom domain](cloud-run-bootstrap.md#custom-domain).
+
+Maintenance mode, senders and billing changes are separate from ordinary image deploys.
+See [staging, production rollout and rollback](cloud-run-maintenance-rollout.md).
 
 ## Standing authority for compatible upgrades
 

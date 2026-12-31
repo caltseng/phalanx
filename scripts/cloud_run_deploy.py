@@ -46,6 +46,15 @@ GOOGLE_VARIABLES = ("PHALANX_DEPLOY_GOOGLE_CLIENT_ID", "PHALANX_DEPLOY_GOOGLE_AL
 GOOGLE_CALLBACK = "/operator/auth/google/callback"
 SECRET_NAME = re.compile(r"[A-Za-z0-9_-]{1,255}")
 ENV_DELIMITERS = ("|", "~", "#", "!", "%")
+MAINTENANCE = "PHALANX_MAINTENANCE_"
+EPOCH = MAINTENANCE + "AUDIT_EPOCH"
+CPU_IDLE = "run.googleapis.com/cpu-throttling"
+REVISION_MIN = "autoscaling.knative.dev/minScale"
+SERVICE_MIN = "run.googleapis.com/minScale"
+SERVICE_SCALING = (SERVICE_MIN, "run.googleapis.com/maxScale",
+                   "run.googleapis.com/scalingMode", "run.googleapis.com/manualInstanceCount")
+PROJECT_ID = r"[a-z][a-z0-9-]{4,28}[a-z0-9]"
+MAX_EPOCH = 2**63 - 1
 DEPLOY_INPUTS = (
     "server/Dockerfile", "server/Dockerfile.dockerignore", ".dockerignore", ".gitattributes",
     "server/.gitattributes", "server/go.mod", "server/go.sum", "server/cmd", "server/internal", "server/third_party",
@@ -112,11 +121,15 @@ def revision_config(revision: dict) -> dict:
 def config_drift(before: dict, after: dict, declaration: dict | None = None) -> list[str]:
     """Names (never values) of settings that differ apart from the image.
 
-    `declaration` (from `google_declaration`) lists the env settings this deploy applies;
-    the new revision must equal the previous one with exactly those settings applied.
+    The new revision must equal the previous one with exactly the declaration applied.
     """
     expected = declared_revision(before, declaration or {})
     old, new = revision_config(expected), revision_config(after)
+    if (declaration or {}).get("annotations") == {CPU_IDLE: "true", REVISION_MIN: None}:
+        # Cloud Run can represent the requested defaults by omitting the annotations.
+        new["annotations"].setdefault(CPU_IDLE, "true")
+        if new["annotations"].get(REVISION_MIN) == "0":
+            del new["annotations"][REVISION_MIN]
     if (declaration or {}).get("env") or (declaration or {}).get("secrets"):
         # gcloud may reorder env entries when it updates some of them.
         for config in (old, new):
@@ -173,6 +186,154 @@ def google_declaration(environ: dict, service: dict) -> dict:
             "secrets": secrets}
 
 
+def revision_env(revision: dict) -> dict:
+    containers = revision.get("spec", {}).get("containers", [])
+    if len(containers) != 1:
+        raise Refusal("Maintenance rollout requires exactly one container")
+    return {entry["name"]: entry.get("value") for entry in containers[0].get("env", [])}
+
+
+def epoch_value(value) -> int:
+    if type(value) not in (int, str) or not re.fullmatch(r"[0-9]{1,19}", str(value)):
+        raise Refusal("Audit epoch must be a nonnegative signed 64-bit integer")
+    epoch = int(value)
+    if epoch > MAX_EPOCH:
+        raise Refusal("Audit epoch must be a nonnegative signed 64-bit integer")
+    return epoch
+
+
+def next_epoch(service: dict, env: dict, floor: int | str = 0) -> str:
+    template = service.get("spec", {}).get("template")
+    latest = revision_env(template) if template is not None else {}
+    high_water = max(epoch_value(floor), epoch_value(env.get(EPOCH, 0)),
+                     epoch_value(latest.get(EPOCH, 0)))
+    if high_water == MAX_EPOCH:
+        raise Refusal("Audit epoch exhausted")
+    return str(max(time.time_ns() // 1_000_000, high_water + 1))
+
+
+def ordinary_epoch(service: dict, before: dict, floor: str | None) -> dict:
+    env = revision_env(before)
+    template = service.get("spec", {}).get("template", before)
+    latest = revision_env(template)
+    # Traffic rollback does not reset the template used by gcloud deploy.
+    settings = {key for key in env.keys() | latest.keys() if key.startswith(MAINTENANCE) and key != EPOCH}
+    if any(env.get(key) != latest.get(key) for key in settings):
+        raise Refusal("Serving and template maintenance settings differ; reconcile the rollout first")
+    if env.get(MAINTENANCE + "MODE") != "external":
+        if floor is not None:
+            raise Refusal("--epoch-floor requires a serving external-maintenance revision")
+        return {}
+    if (serving_revision(service) != before.get("metadata", {}).get("name")
+            or env.get(MAINTENANCE + "RECEIVER") != "1" or not epoch_value(env.get(EPOCH))):
+        raise Refusal("External maintenance needs the actual serving revision with receiver and positive audit epoch")
+    old_annotations = before.get("metadata", {}).get("annotations", {})
+    new_annotations = template.get("metadata", {}).get("annotations", {})
+    if any(old_annotations.get(key) != new_annotations.get(key) for key in (CPU_IDLE, REVISION_MIN)):
+        raise Refusal("Serving and template billing or revision minimum differ; reconcile the rollout first")
+    return {EPOCH: next_epoch(service, env, floor if floor is not None else 0)}
+
+
+def service_scaling(service: dict) -> dict:
+    annotations = service.get("metadata", {}).get("annotations", {})
+    settings = {key: annotations.get(key) for key in SERVICE_SCALING}
+    settings[SERVICE_MIN] = settings[SERVICE_MIN] or "0"
+    settings["run.googleapis.com/scalingMode"] = settings["run.googleapis.com/scalingMode"] or "auto"
+    return settings
+
+
+def verify_service(before: dict, after: dict, declaration: dict) -> None:
+    expected = service_scaling(before)
+    if "service_min" in declaration:
+        expected[SERVICE_MIN] = declaration["service_min"]
+    observed = service_scaling(after)
+    drift = [key for key in expected if expected[key] != observed[key]]
+    if before.get("status", {}).get("url") != after.get("status", {}).get("url"):
+        drift.append("status:url")
+    if drift:
+        raise Refusal("Cloud Run service configuration drift: " + ", ".join(drift))
+
+
+def warm_baseline(service: dict, revision: dict) -> str:
+    previous = serving_revision(service)
+    if previous != revision.get("metadata", {}).get("name"):
+        raise Refusal("Baseline revision is not the recorded 100% traffic revision")
+    scaling = service_scaling(service)
+    if scaling["run.googleapis.com/scalingMode"] != "auto" or scaling["run.googleapis.com/manualInstanceCount"]:
+        raise Refusal("Maintenance rollout requires automatic service scaling")
+    annotations = revision.get("metadata", {}).get("annotations", {})
+    minimums = (scaling[SERVICE_MIN], annotations.get(REVISION_MIN, "0"))
+    if (annotations.get(CPU_IDLE) != "false"
+            or not all(re.fullmatch(r"[0-9]{1,9}", str(value)) for value in minimums)
+            or max(map(int, minimums)) < 1):
+        raise Refusal("Baseline requires always-allocated CPU and a warm service or revision minimum")
+    return previous
+
+
+def maintenance_rollout(request: dict, service: dict, before: dict, project: str) -> dict:
+    phase = request.get("phase")
+    fields = {"phase", "queue", "task_identity", "scheduler_identity"}
+    if phase != "receiver-only":
+        fields.add("epoch_floor")
+    if phase not in ("receiver-only", "external-warm", "external-request") or request.keys() != fields:
+        raise Refusal("Invalid maintenance rollout phase or declaration fields")
+    warm_baseline(service, before)
+    current = revision_env(before)
+    # The hosted api image defaults to PostgreSQL when Cloud Run has no override.
+    if current.get("PHALANX_STORAGE", "postgres") != "postgres":
+        raise Refusal("Maintenance rollout requires PostgreSQL storage")
+    mode = "receiver-only" if phase == "receiver-only" else "external"
+    audience = service.get("status", {}).get("url", "")
+    if not re.fullmatch(r"https://(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+run\.app", audience):
+        raise Refusal("Maintenance requires the canonical run.app service origin")
+    if not re.fullmatch(PROJECT_ID, project) or not re.fullmatch(
+            rf"projects/{re.escape(project)}/locations/[a-z][a-z0-9-]*[a-z0-9]/queues/[A-Za-z0-9-]{{1,100}}",
+            str(request["queue"])):
+        raise Refusal("Maintenance requires a same-project Cloud Tasks queue resource name")
+    identities = []
+    for field in ("task_identity", "scheduler_identity"):
+        match = re.fullmatch(
+            rf"({PROJECT_ID}@{re.escape(project)}\.iam\.gserviceaccount\.com)=([0-9]{{1,255}})",
+            str(request[field]))
+        if not match:
+            raise Refusal(f"{field} must be a same-project service account email=numeric-subject")
+        identities.append(match.groups())
+    if any(a == b for a, b in zip(*identities)):
+        raise Refusal("Task and Scheduler identities must be distinct")
+    env = {MAINTENANCE + key: value for key, value in (
+        ("RECEIVER", "1"), ("MODE", mode), ("AUDIENCE", audience), ("QUEUE", request["queue"]),
+        ("TASK_IDENTITY", request["task_identity"]), ("SCHEDULER_IDENTITY", request["scheduler_identity"]))}
+    if phase == "receiver-only":
+        if (current.get(MAINTENANCE + "RECEIVER", "") not in ("", "0")
+                or any(value != "" for key, value in current.items()
+                       if key.startswith(MAINTENANCE) and key != MAINTENANCE + "RECEIVER")):
+            raise Refusal("Receiver-first rollout requires a baseline with maintenance disabled")
+    else:
+        predecessor = "receiver-only" if phase == "external-warm" else "external"
+        expected = env | {MAINTENANCE + "MODE": predecessor}
+        if any(current.get(key) != value for key, value in expected.items()):
+            raise Refusal(f"Rollout requires {predecessor} with unchanged queue, audience and sender identities")
+        if phase == "external-request" and not epoch_value(current.get(EPOCH)):
+            raise Refusal("External warm baseline requires a positive audit epoch")
+        env[EPOCH] = next_epoch(service, current, request["epoch_floor"])
+    result = {"env": env}
+    if phase == "external-request":
+        result.update(annotations={CPU_IDLE: "true", REVISION_MIN: None}, service_min="0")
+    return result
+
+
+def rollback_plan(service: dict, before: dict) -> dict:
+    previous = warm_baseline(service, before)
+    if revision_env(before).get(MAINTENANCE + "MODE") not in (None, "", "receiver-only"):
+        raise Refusal("Rollback requires a recorded loop-enabled revision")
+    digest = before.get("status", {}).get("imageDigest", "")
+    if not re.fullmatch(r"[^@\s]+@sha256:[0-9a-f]{64}", digest):
+        raise Refusal("Rollback requires the recorded immutable image digest")
+    return {"image": digest, "revision": previous,
+            "service_flags": ["--min=" + service_scaling(service)[SERVICE_MIN]],
+            "traffic_flags": ["--to-revisions=" + previous + "=100"]}
+
+
 def declaration_flags(declaration: dict) -> list[str]:
     """gcloud run deploy arguments that apply a declaration; none when it is empty."""
     flags = []
@@ -188,13 +349,16 @@ def declaration_flags(declaration: dict) -> list[str]:
     if secrets:
         flags.append("--update-secrets=" + ",".join(
             f"{name}={ref['name']}:{ref['version']}" for name, ref in secrets.items()))
+    if declaration.get("annotations") == {CPU_IDLE: "true", REVISION_MIN: None}:
+        flags.extend(("--cpu-throttling", "--min-instances=default"))
     return flags
 
 
 def declared_revision(revision: dict, declaration: dict) -> dict:
     """`revision` with the declared env settings applied, as Cloud Run records them."""
     env, secrets = declaration.get("env", {}), declaration.get("secrets", {})
-    if not env and not secrets:
+    annotations = declaration.get("annotations", {})
+    if not env and not secrets and not annotations:
         return revision
     result = json.loads(json.dumps(revision))
     containers = result.get("spec", {}).get("containers", [])
@@ -206,6 +370,12 @@ def declared_revision(revision: dict, declaration: dict) -> dict:
     entries += [{"name": name, "valueFrom": {"secretKeyRef": {"key": ref["version"], "name": ref["name"]}}}
                 for name, ref in secrets.items()]
     containers[0]["env"] = entries
+    settings = result.setdefault("metadata", {}).setdefault("annotations", {})
+    for key, value in annotations.items():
+        if value is None:
+            settings.pop(key, None)
+        else:
+            settings[key] = value
     return result
 
 
@@ -348,8 +518,20 @@ def main(argv=None) -> int:
     config.add_argument("--after", required=True)
     config.add_argument("--image", required=True)
     config.add_argument("--declared", help="the declaration file written by `declare`")
+    service_check = commands.add_parser("service-config")
+    service_check.add_argument("--before", required=True)
+    service_check.add_argument("--after", required=True)
+    service_check.add_argument("--declared")
+    service_check.add_argument("--serving", help="revision expected to receive 100%% of traffic")
+    rollback = commands.add_parser("rollback-plan")
+    rollback.add_argument("--service", required=True)
+    rollback.add_argument("--before", required=True)
     declare = commands.add_parser("declare")
     declare.add_argument("--service", required=True, help="the service JSON before deploying")
+    declare.add_argument("--before", help="the revision serving 100%% of traffic")
+    declare.add_argument("--rollout", help="reviewed one-time maintenance rollout JSON")
+    declare.add_argument("--project", help="Cloud Run service project for --rollout")
+    declare.add_argument("--epoch-floor", help="recorded high-water mark for an external-mode repair")
     declare.add_argument("--output", required=True, help="where to write the declaration JSON")
     declare.add_argument("--flags", required=True,
                          help="where to write NUL-separated gcloud run deploy arguments")
@@ -388,12 +570,33 @@ def main(argv=None) -> int:
             drift = config_drift(load(args.before), after, load(args.declared) if args.declared else None)
             if drift:
                 raise Refusal("The new revision changed configuration: " + ", ".join(drift))
+        elif args.command == "service-config":
+            before, after = load(args.before), load(args.after)
+            verify_service(before, after, load(args.declared) if args.declared else {})
+            if args.serving and serving_revision(after) != args.serving:
+                raise Refusal("The expected revision is not receiving all traffic")
+        elif args.command == "rollback-plan":
+            print(json.dumps(rollback_plan(load(args.service), load(args.before))))
         elif args.command == "declare":
-            declaration = google_declaration(dict(os.environ), load(args.service))
+            service = load(args.service)
+            declaration = google_declaration(dict(os.environ), service)
+            google = bool(declaration["env"])
+            if args.rollout:
+                if not args.before or not args.project or args.epoch_floor is not None:
+                    raise Refusal("--rollout requires --before and --project; put epoch_floor in the rollout file")
+                if google:
+                    raise Refusal("Rollout must not also change Google sign-in")
+                declaration = maintenance_rollout(load(args.rollout), service, load(args.before), args.project)
+            elif args.before:
+                if args.epoch_floor is not None and google:
+                    raise Refusal("Epoch repair must not also change Google sign-in")
+                declaration["env"].update(ordinary_epoch(service, load(args.before), args.epoch_floor))
+            elif args.epoch_floor is not None:
+                raise Refusal("--epoch-floor requires --before")
             flags = declaration_flags(declaration)
             Path(args.output).write_text(json.dumps(declaration), encoding="utf-8")
             Path(args.flags).write_bytes(b"".join(flag.encode() + b"\0" for flag in flags))
-            print(f"google={'declared' if flags else 'unmanaged'}")
+            print(f"google={'declared' if google else 'unmanaged'}")
         else:
             token = Path(args.token_file).read_text(encoding="utf-8").strip() if args.token_file else None
             probe(args.url, token or None)
