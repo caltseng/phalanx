@@ -118,9 +118,19 @@
   const cancelledItem = (id, cancellation) => ({ id, outcome: "cancelled", status: "cancelled", cancellation,
     target: "ready_for_check_in", title: "Adopt the Graphiti hover-preview drag fix on main-branch.com Church History",
     repository_id: "churchtree-with-a-long-repository-name", writer: { ...row.writer, captain_id: "captain-long-title" } });
-  let ageOffset = 0;
-  const waitingRow = () => ({ ...row, status: "waiting_for_input", outcome: null, output: null,
-    stage: "development", version: 3, wait_reason: approval, resume_trigger: approval });
+  let ageOffset = 0, prerequisiteActor = false;
+  const hb1 = "b".repeat(32) + "--hb1-heartbeat";
+  const waitingRow = () => ({ ...row, status: "waiting_for_input", outcome: null, output: null, closed_at: null,
+    stage: "development", version: 3, wait_reason: approval, resume_trigger: approval,
+    next_action: "The owner answers the open question", dispatch: { position: 2, of: 5 },
+    next_step: { summary: "The writer asked the owner a question", action: "The owner answers the open question",
+      actor: prerequisiteActor
+        ? { kind: "prerequisite", name: "HB1 heartbeat", url: "/operator/items/" + hb1, session_link: null, captain_id: null }
+        : { kind: "owner", name: "Owner", url: null, session_link: null, captain_id: null }, since: minutesAgo(30) },
+    dependencies: [{ item_id: "a".repeat(32), title: "HB3 adoption", milestone: "checked_in", phrase: "to merge",
+      reason: "Waiting for prerequisite milestone checked_in",
+      chain: [{ item_id: "a".repeat(32), title: "HB3 adoption", pr_url: null },
+        { item_id: hb1, title: "HB1 heartbeat", pr_url: "https://github.com/example/heartbeat/pull/429" }] }] });
   const replacement = "d".repeat(32);
   let routedRow = null;
   let holdRoutedTimeline = false;
@@ -238,7 +248,9 @@
           ? finalizationRow() : readingLayout ? waitingRow() : row), attempt: null, prerequisites: [],
           question: readingLayout ? { prompt: approval, options: [approval], proposed_default: approval } : null,
           previous_execution_id: previous, next_execution_id: null,
-          events: [{ created_at: now, stage: "report_storage", status: "completed", event: "result" }],
+          events: readingLayout ? [1, 2, 3].map(minutes => ({ created_at: minutesAgo(minutes), stage: "development",
+            status: "waiting_for_input", event: "question", reason: "Asked the owner" }))
+            : [{ created_at: now, stage: "report_storage", status: "completed", event: "result" }],
           next_cursor: cursor ? null : "history_cursor" });
       }
       if (path.startsWith("/v1/operator/executions?")) {
@@ -815,23 +827,53 @@
       frame.style.width = width + "px";
       await new Promise(resolve => app.win.requestAnimationFrame(resolve));
       const detail = app.doc.querySelector(".detail");
-      const facts = detail.querySelector(".facts");
+      const facts = detail.querySelector(".fact-groups");
+      const diagnostics = detail.querySelector("details.diagnostics");
+      assert(diagnostics && diagnostics.parentElement === detail && !diagnostics.open,
+        "Raw wait diagnostics start collapsed");
+      diagnostics.open = true;
       for (const heading of ["Wait reason", "Resumes on", "Question for the owner"]) {
-        const block = [...detail.querySelectorAll(".block")].find(node => node.querySelector("h4")?.textContent === heading);
+        const block = [...detail.querySelectorAll(".block, .diagnostics > div")]
+          .find(node => node.querySelector("h4")?.textContent === heading);
         const text = block.querySelector(".pre");
         assert(text.textContent === approval, "Complete multiline approval retained in " + heading);
-        assert(block.parentElement === detail && block.getBoundingClientRect().top >= facts.getBoundingClientRect().bottom,
+        assert(block.closest(".detail > *").parentElement === detail &&
+          block.getBoundingClientRect().top >= facts.getBoundingClientRect().bottom,
           heading + " is beneath compact metadata");
         assert(text.getBoundingClientRect().width >= facts.getBoundingClientRect().width * .85,
           heading + " uses available detail width at " + width);
         assert(app.win.getComputedStyle(text).whiteSpace === "pre-wrap", "Paragraphs and lists retain line breaks");
       }
+      diagnostics.open = false;
+      const next = detail.querySelector(".next-step");
+      assert(next && next.textContent.includes("The writer asked the owner a question") &&
+        next.textContent.includes("You (owner)") && next.querySelector("time") &&
+        next.textContent.includes("The owner answers the open question") && next.textContent.includes("Pickup order: 2 of 5"),
+      "Next step names the summary, actor, wait age, action and pickup order");
+      const chain = [...next.querySelectorAll(".chain a")].map(link => link.getAttribute("href"));
+      assert(chain.join() === ["/operator/items/" + "a".repeat(32), "/operator/items/" + hb1,
+        "https://github.com/example/heartbeat/pull/429"].join() && next.textContent.includes("HB3 adoption → HB1 heartbeat"),
+      "Blocker chain links every prerequisite title to its root and pull request");
+      assert(detail.querySelector(".cmd").textContent.endsWith("--version 3 --key reply-" + execution.slice(0, 8) + "-v3"),
+        "Reply command is ready to run with a stable key");
+      const repeated = detail.querySelector(".timeline .repeats");
+      assert(detail.querySelectorAll(".timeline tbody tr").length === 1 && repeated?.querySelector("summary").textContent === "×3" &&
+        repeated.querySelectorAll("li time").length === 3, "Consecutive duplicate history collapses with every time kept");
       assert(detail.querySelector(".cmd")?.textContent.includes('"ANSWER"'), "Existing reply command retained");
       assert(!detail.querySelector("img") && app.doc.documentElement.scrollWidth <= width,
         "Long approval options, URLs and text fit at " + width);
     }
     frame.style.width = "1280px";
     await new Promise(resolve => app.win.requestAnimationFrame(resolve));
+    prerequisiteActor = true;
+    app = await load("/operator/");
+    await until(() => app.doc.querySelector(".sec-needs [data-item]"));
+    app.doc.querySelector(".sec-needs [data-item]").click();
+    await until(() => app.doc.querySelector(".next-step"));
+    const who = [...app.doc.querySelectorAll(".next-step a")].find(link => link.textContent === "HB1 heartbeat" &&
+      !link.closest(".chain"));
+    assert(who?.getAttribute("href") === "/operator/items/" + hb1, "Prerequisite actor links to its slug-suffixed item");
+    prerequisiteActor = false;
     const closedStarts = () => [...app.doc.querySelectorAll(".closed .age")].map(cell => {
       const range = app.doc.createRange();
       range.selectNodeContents(cell);

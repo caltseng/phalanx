@@ -151,7 +151,7 @@ The writer binding (`GET /v1/writer`) returns the item's current `context_links`
 [worker instructions](../phalanx/prompts/worker.md#task-context). Unbound queued items
 expose `pickup`, `wait_reason` and `next_action`. Captain pickup ranks eligible items by
 `priority`, then execution age. [Observed usage](usage.md) is display-only and never
-affects state or capacity.
+affects state or capacity. Operator rows add [`next_step`](writer-operations.md#operator-next-steps).
 
 See the [independent review API](writer-operations.md#review-api).
 
