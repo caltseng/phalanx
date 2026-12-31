@@ -72,6 +72,12 @@ issue scout frequency** changes only the cadence. Scheduled Captain wakes run th
 there is no separate scout session or **Run now**.
 
 Each wake advances pages within a 90-second budget, finishing its current page.
+When status is `configured` (not due), no claim is needed. Within budget, a page
+POST can request `?claim_next=true`. After committing the page the server runs
+the normal claim checks for the same Captain and pass. A returned `claim` is
+already started; finish it even if the response crosses the deadline. A null
+claim yields. Older servers and replayed receipts omit `claim`, so the client
+uses a separate claim if still running and within budget.
 The next wake resumes the cursor regardless of cadence. An unfinished pass becomes
 `overdue` after one cadence; `last_completed_at` tracks the last successful pass.
 

@@ -29,23 +29,26 @@ def read_scout_status(api, *, recovering=False):
 def scout(api, captain_id):
     """Return the scout view after advancing a bounded batch of pages."""
     deadline = monotonic() + SCOUT_WAKE_BUDGET_SECONDS
-    current = read_scout_status(api)
-    if "observation_error" in current or not current["settings"]["enabled"]:
-        return current
-    while True:
-        try:
-            result = api("/v1/issue-scout/claim", body={"captain_id": captain_id})
-            claim = result["claim"]
-            if claim is None:
+    result = read_scout_status(api)
+    if "observation_error" in result or not result["settings"]["enabled"] or result["state"] == "configured":
+        return result
+    try:
+        result = api("/v1/issue-scout/claim", body={"captain_id": captain_id})
+        while result["claim"] is not None:
+            result = _scout_page(api, result["claim"], result["settings"], deadline)
+            if result["state"] != "running":
                 return result
-            result = _scout_page(api, claim, result["settings"])
-        except APIError:
-            return read_scout_status(api, recovering=True)
-        if result["state"] != "running" or monotonic() >= deadline:
-            return result
+            # Older servers ignore claim_next and return only the page receipt.
+            if "claim" not in result:
+                if monotonic() >= deadline:
+                    return result
+                result = api("/v1/issue-scout/claim", body={"captain_id": captain_id})
+        return result
+    except APIError:
+        return read_scout_status(api, recovering=True)
 
 
-def _scout_page(api, claim, configuration):
+def _scout_page(api, claim, configuration, deadline):
     route = f"/v1/issue-scout/passes/{claim['id']}"
     token = os.environ.get("PHALANX_GITHUB_TOKEN")
     failure = None
@@ -81,7 +84,10 @@ def _scout_page(api, claim, configuration):
             "http_status": http_status, "retry_after_seconds": retry_after})
     # An uncertain POST is not a failed/empty scan. Its claim/cursor survive until the
     # next wake; atomic server intake and per-page receipts reconcile a lost response.
-    return api(route + "/page", body={
+    # As with a standalone claim, finish a page requested before the deadline
+    # even if the lease arrives after it. Never leave a known lease idle.
+    page = "/page?claim_next=true" if monotonic() < deadline else "/page"
+    return api(route + page, body={
         "claim_id": claim["claim_id"], "repository_id": claim["repository_id"], "page": claim["page"],
         "verified_login": identity["login"], "verified_id": identity["id"],
         "issues": issues, "has_more": has_more})

@@ -405,6 +405,10 @@ func (a *App) advanceScout(tx storage.Tx, row *storage.ScoutPass, index, page in
 }
 
 func (a *App) ClaimScout(ctx context.Context, request contract.ScoutClaim) (any, error) {
+	return a.claimScout(ctx, request, "")
+}
+
+func (a *App) claimScout(ctx context.Context, request contract.ScoutClaim, continuingPass string) (any, error) {
 	var result any
 	err := a.Store.Write(ctx, func(tx storage.Tx) (err error) {
 		configuration, explicit, err := scoutSettings(tx)
@@ -451,6 +455,9 @@ func (a *App) ClaimScout(ctx context.Context, request contract.ScoutClaim) (any,
 		row, err := tx.OpenScoutPass()
 		if err != nil {
 			return err
+		}
+		if continuingPass != "" && (row == nil || row.ID != continuingPass) {
+			return nil
 		}
 		stamp := timestamp(now)
 		if row == nil {
@@ -736,8 +743,10 @@ func (a *App) observeScout(tx storage.Tx, repositoryID, repository string, issue
 
 func (a *App) ScoutPage(ctx context.Context, passID string, request contract.ScoutPage) (any, error) {
 	var result any
+	var nextCaptain string
 	key := request.ClaimID + ":" + request.RepositoryID + ":" + string(request.Page)
 	err := a.Store.Write(ctx, func(tx storage.Tx) error {
+		nextCaptain = ""
 		var err error
 		result, err = replay(tx, "issue-scout:"+passID, &key, request, func() (any, error) {
 			now := a.Clock().UTC()
@@ -787,6 +796,9 @@ func (a *App) ScoutPage(ctx context.Context, passID string, request contract.Sco
 			if err := a.advanceScout(tx, row, index, page, counts, len(repositories), configuration.CadenceMinutes); err != nil {
 				return nil, err
 			}
+			if request.ClaimNext && index < int64(len(repositories)) {
+				nextCaptain = *row.CaptainID
+			}
 			view, err := scoutStatus(tx, a.Clock().UTC())
 			if err != nil {
 				return nil, err
@@ -795,6 +807,11 @@ func (a *App) ScoutPage(ctx context.Context, passID string, request contract.Sco
 		})
 		return err
 	})
+	// Commit intake first. Only a fresh page may request a lease; replaying a
+	// receipt must neither acquire work nor return an obsolete continuation.
+	if err == nil && nextCaptain != "" {
+		return a.claimScout(ctx, contract.ScoutClaim{CaptainID: nextCaptain}, passID)
+	}
 	return result, err
 }
 
