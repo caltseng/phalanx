@@ -296,7 +296,7 @@ func TestBoundedDependencyRefreshAndRestartAuditCursor(t *testing.T) {
 	}
 	sort.Strings(items)
 	if _, err := app.RequestStop(context.Background(), upstream, executionID,
-		contract.Cancellation{ExpectedVersion: "1", Reason: "Stop prerequisite"}, application.Cancel, nil); err != nil {
+		contract.Cancellation{ExpectedVersion: "1", Reason: "Stop prerequisite"}, application.CloseFailure, nil); err != nil {
 		t.Fatal(err)
 	}
 	db := testdb.Open(t, path)
@@ -306,7 +306,7 @@ func TestBoundedDependencyRefreshAndRestartAuditCursor(t *testing.T) {
 		t.Fatal("transition did not fence a bounded 32-item refresh continuation", cursor, err)
 	}
 	var refreshed int
-	if err := db.QueryRow("SELECT count(*) FROM executions WHERE dependency_wait_json LIKE '%Prerequisite status is cancelled%'").
+	if err := db.QueryRow("SELECT count(*) FROM executions WHERE dependency_wait_json LIKE '%Prerequisite status is failed%'").
 		Scan(&refreshed); err != nil || refreshed != 32 {
 		t.Fatal("transition did not limit immediate dependency fanout to 32", refreshed, err)
 	}
@@ -327,7 +327,7 @@ func TestBoundedDependencyRefreshAndRestartAuditCursor(t *testing.T) {
 	if err := db.QueryRow("SELECT count(*) FROM dependency_refresh_jobs").Scan(&jobs); err != nil || jobs != 0 {
 		t.Fatal("finished bounded continuation did not clear its job", jobs, err)
 	}
-	if err := db.QueryRow("SELECT count(*) FROM executions WHERE dependency_wait_json LIKE '%Prerequisite status is cancelled%'").
+	if err := db.QueryRow("SELECT count(*) FROM executions WHERE dependency_wait_json LIKE '%Prerequisite status is failed%'").
 		Scan(&refreshed); err != nil || refreshed != 37 {
 		t.Fatal("restart lost the remaining dependency fanout", refreshed, err)
 	}
@@ -350,7 +350,7 @@ func TestBoundedDependencyRefreshAndRestartAuditCursor(t *testing.T) {
 	}
 	var state string
 	if err := db.QueryRow("SELECT state_json FROM executions WHERE id=?", executionID).Scan(&state); err != nil ||
-		!strings.Contains(state, `"status":"cancelled"`) {
+		!strings.Contains(state, `"status":"failed"`) {
 		t.Fatal("dependency job changed the prerequisite lifecycle", state, err)
 	}
 }
