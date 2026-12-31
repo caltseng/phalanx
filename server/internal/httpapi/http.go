@@ -29,10 +29,16 @@ type Handler struct {
 	GoogleIntake    *GoogleIntake   // nil disables Google access-token intake
 	Operations      context.Context // nil preserves the local unbounded drain
 	Admission       context.Context
-	dispatch        func() // test-only barrier at mutation dispatch, never wire/config input
+	Maintenance     *MaintenanceReceiver // nil disables the protected maintenance receiver
+	dispatch        func()               // test-only barrier at mutation dispatch, never wire/config input
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Only the top-level pipeline reaches the receiver: MCP re-enters serveHTTP.
+	if h.Maintenance != nil && r.URL.Path == MaintenancePath {
+		h.serveMaintenance(w, r)
+		return
+	}
 	h.serveHTTP(w, r, match, false)
 }
 
