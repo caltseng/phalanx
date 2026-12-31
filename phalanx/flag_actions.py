@@ -7,6 +7,13 @@ import re
 from .flaky import FLAG_PREFIX, quarantine_flags
 
 _REMEDY = re.compile(r"\bflag-remedy:[0-9a-f]{24}\b")
+_CREATOR_REFUSAL = re.compile(
+    r"only (?:the (?:native )?creator (?:can|may) archive|archive sessions (?:you|it) (?:created|currently coordinate))"
+    r"|(?:cannot|can't) archive (?:a |this )?session (?:you|it) (?:did not|didn't) create"
+    r"|(?:created by (?:another session|a predecessor)|not (?:its|the) creator)"
+    r"|\Acreator only\Z",
+    re.IGNORECASE,
+)
 _POLICY = (" Resolve it in this wake from fresh status: fix it, link an open remedy item whose goal names"
            " `remedy_reference`, or clear it with recorded evidence. Reuse an open item only after verifying"
            " its scope; a closed item or unrelated PR isn't a remedy. If authority or access blocks the fix,"
@@ -28,6 +35,14 @@ def _reference(flag):
     return f"flag-remedy:{digest}"
 
 
+def owner_cleanup_flag(flag):
+    session = flag.get("session_id")
+    if flag["source"] != "server" or flag["kind"] != "orphan_session" or not session or flag.get("retained"):
+        return False
+    prefix = f"Session {session} archive refused: "
+    return flag["reason"].startswith(prefix) and bool(_CREATOR_REFUSAL.search(flag["reason"][len(prefix):]))
+
+
 def required_flag_actions(flags, items, captain_id):
     linked = {
         reference
@@ -37,7 +52,7 @@ def required_flag_actions(flags, items, captain_id):
     actions = []
     for flag in flags:
         reference = _reference(flag)
-        if reference in linked or flag.get("retained"):
+        if reference in linked or owner_cleanup_flag(flag) or flag.get("retained"):
             continue
         kind = flag["kind"]
         if kind.startswith(FLAG_PREFIX):

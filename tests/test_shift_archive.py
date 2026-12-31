@@ -10,6 +10,7 @@ from unittest import mock
 
 from phalanx import shift, shift_archive, workspaces
 from phalanx.api_client import APIClient
+from phalanx.flag_actions import required_flag_actions
 from phalanx.work_cli import credential
 
 from fixtures import OWNER, SharedServerFixture, git, write_transaction
@@ -17,6 +18,59 @@ from shift_fixtures import ShiftRepositoryFixture
 
 
 class CleanupHandoffTest(unittest.TestCase):
+    def test_owner_digest_separates_unsafe_sessions_and_reconciles_native_archives(self):
+        safe, dirty, open_pr, archived, unknown = [
+            f"6a84f054-0000-4000-8000-{n:012d}" for n in range(5)]
+        records = {session: {"session_id": session, "outcome": "refused", "reason": "Only the creator may archive"}
+                   for session in (safe, dirty, open_pr, unknown)}
+        records[safe]["reason"] = "Creator only"
+        records[archived] = {"session_id": archived, "outcome": "blocked",
+                             "reason": "Use the registered writer's --item for its archive check"}
+
+        def api(route, *, method="GET", body=None):
+            if route == "/v1/flags":
+                return {"flags": [{"source": "server", "kind": "orphan_session", "session_id": session,
+                                   "reason": f"Session {session} archive {record['outcome']}: {record['reason']}"}
+                                  for session, record in records.items() if record["outcome"] != "archived"]}
+            if route.startswith("/v1/session-archives?"):
+                return {"record": records[route.split("=")[1]], "active": False, "writers": []}
+            self.assertEqual((route, method), ("/v1/session-archives", "PUT"))
+            records[body["session_id"]] = body
+            return body
+
+        inventory = [{"session_id": session, "state": "eligible", "evidence": "Exact native session ended",
+                      "open_pr": session == open_pr, "session_url": f"ghapp://sessions/{session}",
+                      **({"worktree": str(Path.cwd())} if session == dirty else {"no_worktree": True})}
+                     for session in (safe, dirty, open_pr)]
+        inventory.append({"session_id": archived, "state": "archived", "evidence": "Native archive confirmed"})
+        self.assertEqual([action["flag"]["session_id"] for action in
+                          required_flag_actions(api("/v1/flags")["flags"], [], "captain")], [archived])
+        with mock.patch.object(shift_archive, "_archive_preservation",
+                               side_effect=workspaces.WorkspaceError("Worktree has local changes")):
+            kwargs = (api, {"runtime": "copilot-app"}, {}, "captain", inventory)
+            first = shift_archive.owner_cleanup_digest(*kwargs)
+            repeat = shift_archive.owner_cleanup_digest(*kwargs, previous_revision=first["revision"])
+        self.assertEqual(first["reconciled"], [archived])
+        self.assertEqual([entry["session_id"] for entry in first["digest"]["eligible"]], [safe])
+        self.assertEqual([entry["session_id"] for entry in first["digest"]["held"]], [dirty, open_pr, unknown])
+        self.assertIsNone(repeat["digest"])
+        self.assertEqual(required_flag_actions(api("/v1/flags")["flags"], [], "captain"), [])
+
+    def test_archive_check_retries_transient_failures_without_recording_a_blocker(self):
+        status = {"record": None, "active": False, "writers": []}
+        timeout = workspaces.WorkspaceError("Git fetch timed out")
+        timeout.__cause__ = subprocess.TimeoutExpired("git", 60)
+        with mock.patch.object(shift_archive, "archive_status", return_value=status) as refreshed, \
+                mock.patch.object(shift_archive, "archive_result") as receipt, \
+                mock.patch.object(shift_archive, "_check_preservation", side_effect=[
+                    workspaces.WorkspaceError("Cannot acquire lock at workspace"), timeout, {"can_archive": True},
+                ]), mock.patch.object(shift_archive, "sleep") as wait:
+            result = shift_archive.archive_check(None, {}, {}, "worker", "captain")
+        self.assertTrue(result["can_archive"])
+        self.assertEqual(refreshed.call_count, 3)
+        self.assertEqual(wait.call_args_list, [mock.call(1), mock.call(2)])
+        receipt.assert_not_called()
+
     def test_following_lineage_anchor_does_not_skip_a_predecessor(self):
         def api(route):
             number = int(route.rsplit("/", 1)[-1])
@@ -409,6 +463,31 @@ class ShiftArchiveTest(ShiftRepositoryFixture, SharedServerFixture, unittest.Tes
                                               "worker", "creator", item_id=item)
                 self.assertFalse(checked["can_archive"], checked)
         self.assertTrue(self.check_archive(item)["can_archive"])
+
+    def test_archive_uses_historical_execution_of_registered_writer_without_item_argument(self):
+        item, _, _ = self.completed_nondefault_writer(later_integration=True)
+        route = f"/v1/items/{item}"
+
+        def api(path, **kwargs):
+            if path == route:
+                original = self.api(path)
+                return {**original, "execution": {"id": "newer", "state": {"status": "failed"}}}
+            return self.api(path, **kwargs)
+
+        checked = shift_archive.archive_check(api, self.config, self.charter, "worker", "creator")
+        self.assertTrue(checked["can_archive"], checked)
+
+        def without_historical_delivery(path, **kwargs):
+            value = api(path, **kwargs)
+            if path == f"{route}/executions":
+                for execution in value:
+                    execution["state"]["status"] = "failed"
+            return value
+
+        checked = shift_archive.archive_check(
+            without_historical_delivery, self.config, self.charter, "worker", "creator")
+        self.assertFalse(checked["can_archive"], checked)
+        self.assertIn("historical writer's delivery", checked["reason"])
 
     def test_completed_merge_tree_still_requires_pushed_history_and_exact_target_merge(self):
         item, worktree, _ = self.completed_nondefault_writer(later_integration=True, retain_pr=True)
@@ -995,12 +1074,17 @@ class ShiftArchiveTest(ShiftRepositoryFixture, SharedServerFixture, unittest.Tes
     def test_archived_cleanup_notice_does_not_repeat_archive_check(self):
         _, item, _ = self.ended_writer()
         self.assertTrue(self.check_archive(item)["can_archive"])
-        shift_archive.archive_result(self.api, "worker", "archived", "Creator archived worker", "creator")
+        shift_archive.archive_result(self.api, "worker", "blocked", "Old writer check failed", "creator")
         with mock.patch.object(shift_archive, "_archive_preservation",
                                side_effect=AssertionError("Archived sessions must not be rechecked")):
+            reconciled = shift_archive.archive_check(
+                self.api, self.config, self.charter, "worker", "creator", native_archived="Exact native archive")
             checked = self.check_archive(item)
         self.assertFalse(checked["can_archive"])
+        self.assertEqual(reconciled, checked)
         self.assertEqual(checked["outcome"], "archived")
+        self.assertFalse(any(flag["kind"] == "orphan_session" and flag.get("session_id") == "worker"
+                             for flag in self.api("/v1/flags")["flags"]))
 
     def test_keeper_archives_its_previous_captain_only_after_clean_handoff(self):
         captain = shift.start(self.api, self.charter, "previous-captain")["captain"]["id"]

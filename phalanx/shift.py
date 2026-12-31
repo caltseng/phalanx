@@ -23,7 +23,7 @@ from .api_client import ExecutionPaginationError, RepeatedExecutionCursor, iter_
 from .charter import ShiftError, WRITER_STALL_DEFAULT_SECONDS
 from .work_cli import CREDENTIAL, KICKOFF
 from .external_delivery import PULL_URL
-from .flag_actions import required_flag_actions
+from .flag_actions import owner_cleanup_flag, required_flag_actions
 from .file_lock import wait_file_lock
 from .git import run_git
 from .github import GitHubClient, GitHubError, github_repository
@@ -279,6 +279,8 @@ def status(api, charter, captain_id=None, captain=None, *, issue_scout=None):
     }
     result.update(_launch_obligation(result, captain_id))
     result["required_flag_actions"] = required_flag_actions(result["flags"], items, captain_id or "<id>")
+    result["owner_cleanup_sessions"] = sorted({flag["session_id"] for flag in result["flags"]
+                                                if owner_cleanup_flag(flag)})
     result["required_dependency_actions"] = required_dependency_actions(items)
     return result
 
@@ -886,6 +888,7 @@ def wake(api, charter, captain_id, *, config):
             items, _ = _open_executions(api)
             observed["required_flag_actions"] = required_flag_actions(refreshed, items, captain_id)
     result["required_flag_actions"] = observed["required_flag_actions"]
+    result["owner_cleanup_sessions"] = observed["owner_cleanup_sessions"]
     result["required_dependency_actions"] = observed["required_dependency_actions"]
     now = datetime.fromisoformat(captain["heartbeat_at"])
     result.update(_progress_actions(observed, captain_id, remotes, now,

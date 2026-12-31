@@ -1,11 +1,16 @@
 """Preservation checks and receipts for native Captain session cleanup."""
 
+import hashlib
+import json
 from pathlib import Path
 import re
+from subprocess import TimeoutExpired
+from time import sleep
 from urllib.parse import urlencode
 
-from .api_client import quote_segment as _q
+from .api_client import APIError, quote_segment as _q
 from .api_client import repository_remotes
+from .flag_actions import owner_cleanup_flag
 from .github import github_repository
 from .session_links import session_reference
 from .workspaces import WorkspaceError, WorkspaceManager, git, read_only_status, status as workspace_status, symbolic_head
@@ -117,7 +122,7 @@ def _completed_archive_revision(api, item, current, base, remote):
             or state["target"] != "checked_in" or state.get("publication_mode") != "ready"
             or not output.get("merge_commit") or output.get("draft") is not False
             or not state.get("primary_pr") or output.get("url") != state["primary_pr"]):
-        raise WorkspaceError("Cannot bind archive check to the current completed merged writer")
+        raise WorkspaceError("Cannot bind archive check to the registered completed merged writer")
     repository = github_repository(remote)
     if not repository or not re.fullmatch(
             rf"https://github\.com/{re.escape(repository)}/pull/[1-9][0-9]*", output["url"], re.IGNORECASE):
@@ -226,52 +231,157 @@ def _archive_preservation(path, fallback_branch, *, completed=None, workspace=No
 
 
 def archive_check(api, config, charter, session_id, reported_by, *, item_id=None, worktree=None,
-                  no_worktree=False, read_only=False):
+                  no_worktree=False, read_only=False, native_archived=None, owner_review=False):
     """Check preservation only; the creator uses its runtime's tools to actually archive.
 
     Like launch, an item's eligibility comes from the server registry and this runner's checkout
     mapping; charter repository lists order work and never decide archival eligibility.
     """
-    current = archive_status(api, session_id)
-    record = current["record"]
-    if record and record["outcome"] in ("archived", "refused"):
-        return {"can_archive": False, **record}
-    if current["active"]:
-        return {"can_archive": False, "reason": "The writer, Captain handoff or creator cleanup has not ended"}
+    for delay in (1, 2, None):
+        current = archive_status(api, session_id)
+        record = current["record"]
+        if record and record["outcome"] == "archived":
+            return {"can_archive": False, **record}
+        if native_archived:
+            record = archive_result(api, session_id, "archived", native_archived, reported_by)
+            return {"can_archive": False, **record}
+        if record and record["outcome"] == "refused" and not owner_review:
+            return {"can_archive": False, **record}
+        if current["active"]:
+            return {"can_archive": False, "reason": "The writer, Captain handoff or creator cleanup has not ended"}
+        try:
+            return _check_preservation(api, config, current, session_id, item_id, worktree, no_worktree,
+                                       read_only, owner_review)
+        except WorkspaceError as error:
+            transient = (isinstance(error.__cause__, TimeoutExpired)
+                         or str(error).startswith("Cannot acquire lock at "))
+            if delay is not None and transient:
+                sleep(delay)
+                continue
+            reason = f"Read-only preservation could not be proven without fetching: {error}" if read_only else str(error)
+            record = (archive_result(api, session_id, "blocked", reason, reported_by)
+                      if not owner_review else {"reason": reason})
+            return {"can_archive": False, **record}
+
+
+def _check_preservation(api, config, current, session_id, item_id, worktree, no_worktree,
+                        read_only, owner_review):
+    writers = current["writers"]
+    if writers:
+        if len(writers) != 1 or not writers[0]["ended_at"]:
+            raise WorkspaceError("Cannot verify the exact retired writer binding")
+        writer = writers[0]
+        if worktree or no_worktree or (item_id and item_id != writer["item_id"]):
+            raise WorkspaceError("Use the registered writer's --item for its archive check")
+        item_id = writer["item_id"]
     completed = None
     workspace = None
-    try:
-        if current["writers"] and (not item_id or any(
-                writer["item_id"] != item_id for writer in current["writers"])):
-            raise WorkspaceError("Use the registered writer's --item for its archive check")
-        if item_id:
-            item = api(f"/v1/items/{_q(item_id)}")
-            repository = item["repository_id"]
-            remote = repository_remotes(api).get(repository)
-            if remote is None:
-                raise WorkspaceError(f"Repository {repository} is not registered")
-            mapping = config["repositories"].get(repository)
-            if not mapping or not mapping.get("checkout") or not mapping.get("base_branch"):
-                raise WorkspaceError(f"Repository {repository} has no checkout mapping on this runner")
-            manager = WorkspaceManager(mapping["checkout"], remote, config["worktrees"])
-            state = item["execution"]["state"]
-            if state["status"] == "completed" and state["stage"] == "delivery" and state["target"] == "checked_in":
-                base = item.get("target_branch") or mapping["base_branch"]
-                completed = _completed_archive_revision(api, item, current, base, remote)
-                workspace = manager.inspect_completed(
-                    item_id, branch=completed[0], head=completed[1], merge_commit=completed[2], read_only=read_only)
-            else:
-                workspace = manager.inspect(item_id, read_only=read_only)
-            worktree = workspace.path
-        elif not worktree and not no_worktree:
-            raise WorkspaceError("Identify the session's worktree, or explicitly pass --no-worktree")
-        if worktree:
-            path = Path(worktree)
-            fallback = (item.get("target_branch") or mapping["base_branch"]) if item_id else None
-            _archive_preservation(path, fallback, completed=completed, workspace=workspace, read_only=read_only)
-    except WorkspaceError as error:
-        reason = f"Read-only preservation could not be proven without fetching: {error}" if read_only else str(error)
-        record = archive_result(api, session_id, "blocked", reason, reported_by)
-        return {"can_archive": False, **record}
+    fallback = None
+    if item_id:
+        item_route = f"/v1/items/{_q(item_id)}"
+        item = api(item_route)
+        execution = item["execution"]
+        historical = bool(writers and execution["id"] != writer["execution_id"])
+        if historical:
+            execution = next((row for row in api(f"{item_route}/executions")
+                              if row["id"] == writer["execution_id"]), None)
+            if execution is None:
+                raise WorkspaceError("Cannot verify the registered writer's historical execution")
+            item = {**item, "execution": execution}
+        repository = item["repository_id"]
+        remote = repository_remotes(api).get(repository)
+        if remote is None:
+            raise WorkspaceError(f"Repository {repository} is not registered")
+        mapping = config["repositories"].get(repository)
+        if not mapping or not mapping.get("checkout") or not mapping.get("base_branch"):
+            raise WorkspaceError(f"Repository {repository} has no checkout mapping on this runner")
+        manager = WorkspaceManager(mapping["checkout"], remote, config["worktrees"])
+        fallback = item.get("target_branch") or mapping["base_branch"]
+        state = execution["state"]
+        if owner_review and (state["status"] not in ("completed", "failed", "cancelled")
+                             or state.get("stopping")):
+            raise WorkspaceError("The registered writer's execution is not terminal")
+        if state["status"] == "completed" and state["stage"] == "delivery" and state["target"] == "checked_in":
+            completed = _completed_archive_revision(api, item, current, fallback, remote)
+            workspace = manager.inspect_completed(
+                item_id, branch=completed[0], head=completed[1], merge_commit=completed[2], read_only=read_only)
+        elif historical:
+            raise WorkspaceError("Cannot verify the shared worktree against the historical writer's delivery")
+        else:
+            workspace = manager.inspect(item_id, read_only=read_only)
+        worktree = workspace.path
+    elif not worktree and not no_worktree:
+        raise WorkspaceError("Identify the session's worktree, or explicitly pass --no-worktree")
+    if worktree:
+        _archive_preservation(Path(worktree), fallback, completed=completed, workspace=workspace, read_only=read_only)
     return {"can_archive": True, "session_id": session_id,
             "reason": "Commits are preserved on origin and worktree is clean" if worktree else "No worktree to remove"}
+
+
+def owner_cleanup_digest(api, config, charter, reported_by, inventory, *, previous_revision=None):
+    """Combine current flags with exact native evidence; never archive a native session."""
+    if not isinstance(inventory, list):
+        raise WorkspaceError("Owner cleanup inventory must be a list")
+    sessions = {}
+    for row in inventory:
+        if (not isinstance(row, dict) or not isinstance(row.get("session_id"), str)
+                or not row["session_id"].strip() or row["session_id"] in sessions
+                or row.get("state") not in ("archived", "eligible", "held")
+                or not isinstance(row.get("evidence"), str) or not row["evidence"].strip()
+                or ("no_worktree" in row and type(row["no_worktree"]) is not bool)
+                or ("worktree" in row and (
+                    not isinstance(row["worktree"], str) or not Path(row["worktree"]).is_absolute()))
+                or (row.get("no_worktree") and row.get("worktree"))):
+            raise WorkspaceError("Owner cleanup inventory needs distinct session IDs, native states and evidence")
+        sessions[row["session_id"]] = row
+    flags = api("/v1/flags")["flags"]
+    eligible, held, reconciled = [], [], []
+    orphan_ids = sorted({flag["session_id"] for flag in flags
+                         if flag["kind"] == "orphan_session" and flag.get("session_id")})
+    for session_id in orphan_ids:
+        row = sessions.get(session_id)
+        if row and row["state"] == "archived":
+            try:
+                result = archive_check(api, config, charter, session_id, reported_by,
+                                       native_archived=row["evidence"])
+            except APIError as error:
+                if error.status != 409:
+                    raise
+                held.append({"session_id": session_id, "native_evidence": row["evidence"],
+                             "reason": str(error)})
+                continue
+            if result.get("outcome") == "archived":
+                reconciled.append(session_id)
+
+    for flag in sorted(filter(owner_cleanup_flag, flags), key=lambda flag: flag["session_id"]):
+        session_id = flag["session_id"]
+        if session_id in reconciled or sessions.get(session_id, {}).get("state") == "archived":
+            continue
+        entry = {"session_id": session_id, "refusal": flag["reason"]}
+        row = sessions.get(session_id)
+        if not row:
+            held.append({**entry, "reason": "Fresh exact native inspection is missing"})
+            continue
+        entry["native_evidence"] = row["evidence"]
+        if row["state"] != "eligible" or row.get("open_pr") is not False:
+            held.append({**entry, "reason": "Native inspection did not establish eligibility"})
+            continue
+        link = session_reference(session_id, config["runtime"])
+        if link == session_id or row.get("session_url") != link:
+            held.append({**entry, "reason": "Exact native session link is unavailable"})
+            continue
+        checked = archive_check(api, config, charter, session_id, reported_by,
+                                worktree=row.get("worktree"), no_worktree=row.get("no_worktree", False),
+                                read_only=bool(row.get("worktree") or config.get("workspace_read_only")),
+                                owner_review=True)
+        if checked.get("outcome") == "archived":
+            reconciled.append(session_id)
+        elif checked["can_archive"]:
+            eligible.append({**entry, "session_url": link, "preservation": checked["reason"]})
+        else:
+            held.append({**entry, "reason": checked["reason"]})
+    digest = {"eligible": eligible, "held": held}
+    revision = hashlib.sha256(json.dumps(digest, sort_keys=True).encode()).hexdigest()
+    changed = revision != previous_revision and (eligible or held or previous_revision)
+    return {"revision": revision, "digest": digest if changed else None,
+            "reconciled": reconciled}

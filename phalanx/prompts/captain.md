@@ -140,6 +140,7 @@ Retired: skip. Cleanup-only: follow *Retirement sweep* (`phx shift prompt cleanu
    Resolve `required_flag_actions` now: fix, link an open remedy (goal names
    `remedy_reference`), or clear with evidence. Repair `required_dependency_actions` per
    [prerequisite cancellation rules](../../docs/work-items.md#cancelling-prerequisites).
+   [`owner_cleanup_sessions`: cleanup digest](cleanup.md#owner-cleanup-digest).
    [Act on every wake signal](../../SPEC.md#wake-signal-recovery):
    resolve `resume_trigger_met`, `writer_stalled` and observation errors.
    Refresh capacity after handoffs; server admission governs. Relay changed worker-policy

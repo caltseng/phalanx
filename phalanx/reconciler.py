@@ -22,6 +22,7 @@ from uuid import uuid4
 from .api_client import APIClient, APIError, ExecutionPaginationError, iter_executions, quote_segment, repository_remotes
 from .cli_errors import ReconcilerError
 from .file_lock import try_file_lock
+from .flag_actions import owner_cleanup_flag
 from .git import run_git
 from .github import DEPLOYMENT_WINDOW, GitHubClient, GitHubError, github_repository, merge_method
 from .github_checks import collect_github_checks
@@ -614,7 +615,7 @@ class Reconciler:
         failures = []
         for flag in self.api.call("/v1/flags")["flags"]:
             key = (flag["kind"], flag["item_id"], flag["execution_id"], flag["captain_id"], flag["first_seen"])
-            if not flag["notify_owner"] or key in self.notified:
+            if not flag["notify_owner"] or key in self.notified or owner_cleanup_flag(flag):
                 continue
             try:
                 self.notify({"event": "flag", **flag})
