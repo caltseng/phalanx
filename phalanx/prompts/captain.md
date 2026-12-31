@@ -135,12 +135,14 @@ Retired: skip. Cleanup-only: follow *Retirement sweep* (`phx shift prompt cleanu
    repository trust before activity or errors, and report changes with
    `phx shift writer --captain <id> --item <item> --execution <execution> --writer <writer> --state busy|idle|stopped|error`.
    Child notifications are hints, not state; load `phx shift prompt cleanup` before acting on them.
-4. **Act.** Within priority, oldest first; PR fixes before builds.
-   This wake, fix `required_flag_actions`, link open remedies naming `remedy_reference`,
-   or clear with evidence. Repair `required_dependency_actions`; follow
+4. **Act.** Within priority: waiting PR fixes before builds; oldest first.
+   Resolve `required_flag_actions` now: fix, link an open remedy (goal names
+   `remedy_reference`), or clear with evidence. Repair `required_dependency_actions` per
    [prerequisite cancellation rules](../../docs/work-items.md#cancelling-prerequisites).
-   Recheck capacity after handoffs; server admission controls. Relay policy changes
-   verbatim to retained writers.
+   [Act on every wake signal](../../SPEC.md#wake-signal-recovery):
+   resolve `resume_trigger_met`, `writer_stalled` and observation errors.
+   Refresh capacity after handoffs; server admission governs. Relay changed worker-policy
+   sections verbatim to retained writers.
 
    **Launch identity/recovery.** Resolve an unconfirmed reservation before retrying that
    item. It does not block reservations for other eligible items within current capacity.

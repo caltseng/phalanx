@@ -12,6 +12,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import secrets
 import socket
 import stat
@@ -19,11 +20,13 @@ from string import Template
 
 from .api_client import APIError, quote_segment as _q
 from .api_client import ExecutionPaginationError, RepeatedExecutionCursor, iter_executions, repository_remotes
-from .charter import ShiftError
+from .charter import ShiftError, WRITER_STALL_DEFAULT_SECONDS
 from .work_cli import CREDENTIAL, KICKOFF
+from .external_delivery import PULL_URL
 from .flag_actions import required_flag_actions
 from .file_lock import wait_file_lock
 from .git import run_git
+from .github import GitHubClient, GitHubError, github_repository
 from .issue_scout_client import read_scout_status
 from .json_utils import write_json
 from .json_utils import write_json as _write_credential
@@ -34,6 +37,10 @@ from .transitions import item_branch
 
 # Owner-set idle wake backoff (decisions.md); actionable signals return to the first step.
 WAKE_STEPS_SECONDS = (300, 600, 1800, 3600)
+TRIGGER_PR = re.compile(
+    rf"(?:\[[^]\n]*\]\()?{PULL_URL.pattern}(?![\w-])|"
+    r"(?<![\w/])([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?)\s*#([1-9][0-9]{0,9})\b"
+    r"|#([1-9][0-9]{0,9})\b")
 PERIODIC_AUDIT_SECONDS = 30 * 60
 QUESTION_ESCALATION_SECONDS = 24 * 60 * 60
 # A launch's staged intent. It becomes the live credential once the server accepts its nonce.
@@ -195,12 +202,14 @@ def _summary(item):
         "repository_id": item["repository_id"], "title": item["title"], "stage": item["stage"],
         "status": item["status"], "priority": item["priority"], "wait_reason": item["wait_reason"],
         "resume_trigger": item["resume_trigger"], "wait_age_seconds": item["wait_age_seconds"],
-        "pickup": item["pickup"], "eligible_since": eligible_since,
+        "pickup": item["pickup"], "eligible_since": eligible_since, "retry_at_ms": item.get("retry_at_ms"),
+        "last_advanced_at": item.get("last_advanced_at"),
         "blocked_prerequisites": item["blocked_prerequisite_count"], "blocked_by": item["blocked_by"],
         "primary_pr_url": item["primary_pr_url"],
-        "writer": writer and {key: writer[key] for key in ("id", "state", "captain_id", "session_id",
-                                                             "nonce", "created_at", "confirmed_at", "abandoned_at",
-                                                             "last_progress_at", "progress_note")},
+        "writer": writer and {key: writer.get(key) for key in ("id", "state", "captain_id", "session_id",
+                                                               "nonce", "created_at", "confirmed_at", "abandoned_at",
+                                                               "last_progress_at", "progress_note",
+                                                               "building_blocked")},
     }
 
 
@@ -287,6 +296,70 @@ def _launch_obligation(observed, captain_id):
             "reconcile uncertain launches by full nonce before retrying those items."
             if deficit else None),
     }
+
+
+def _progress_actions(observed, captain_id, remotes, now, stall_seconds):
+    repositories = {key: github_repository(remote or "") for key, remote in remotes.items()}
+    registered = set(repositories.values()) - {None}
+    token = os.environ.get("PHALANX_GITHUB_TOKEN", "").strip()
+    states, errors = {}, {}
+    result = {"resume_trigger_met": [], "writer_stalled": [], "resume_trigger_observation_errors": errors}
+
+    for item in observed["items"]:
+        writer = item["writer"]
+        if not writer or writer["captain_id"] != captain_id or not writer["session_id"]:
+            continue
+        identity = {"item_id": item["item_id"], "execution_id": item["execution_id"],
+                    "writer_id": writer["id"], "session_id": writer["session_id"]}
+        if item["status"] == "waiting_for_external":
+            trigger = item["resume_trigger"]
+            repository = repositories.get(item["repository_id"])
+            urls = {}
+            for match in TRIGGER_PR.finditer(trigger or ""):
+                reference = match[3]
+                if match[1]:
+                    repository = match[1].lower()
+                elif reference and ("/" in reference or reference in repositories):
+                    repository = repositories.get(reference, reference.lower())
+                if repository not in registered:
+                    errors[match[0]] = "PR reference could not be resolved to a registered GitHub repository"
+                    break
+                number = int(match[2] or match[4] or match[5])
+                urls[f"https://github.com/{repository}/pull/{number}"] = (repository, number)
+            else:
+                for url, (repository, number) in urls.items():
+                    if url in states or url in errors:
+                        continue
+                    if not token:
+                        errors[url] = "PHALANX_GITHUB_TOKEN is not configured"
+                        continue
+                    owner, name = repository.split("/")
+                    try:
+                        pull = GitHubClient(owner, name, token=token).get_pull_request(number)
+                    except (GitHubError, ValueError) as error:
+                        errors[url] = str(error)
+                    else:
+                        states[url] = "merged" if pull.merged else pull.state
+                if urls and all(states.get(url) in ("merged", "closed") for url in urls):
+                    result["resume_trigger_met"].append(
+                        {**identity, "resume_trigger": trigger, "pull_requests": {url: states[url] for url in urls}})
+        elif not item["blocked_prerequisites"] and not writer["building_blocked"] and (
+            item["status"] == "running" or (
+                item["status"] == "queued" and item["eligible_since"] and not observed["dispatch_paused"]
+            )
+        ):
+            retry_at = item["retry_at_ms"]
+            since = max(map(datetime.fromisoformat, filter(None, (
+                writer["confirmed_at"] or writer["created_at"],
+                item["eligible_since"], item["last_advanced_at"], writer["last_progress_at"]))))
+            if retry_at is not None:
+                since = max(since, datetime.fromtimestamp(retry_at / 1000, UTC))
+            age = (now - since).total_seconds()
+            if age > stall_seconds:
+                result["writer_stalled"].append(
+                    {**identity, "last_progress_at": writer["last_progress_at"],
+                     "stalled_since": since.isoformat(), "stall_age_seconds": int(age)})
+    return result
 
 
 def capacity_eligible(observed):
@@ -814,11 +887,13 @@ def wake(api, charter, captain_id, *, config):
             observed["required_flag_actions"] = required_flag_actions(refreshed, items, captain_id)
     result["required_flag_actions"] = observed["required_flag_actions"]
     result["required_dependency_actions"] = observed["required_dependency_actions"]
+    now = datetime.fromisoformat(captain["heartbeat_at"])
+    result.update(_progress_actions(observed, captain_id, remotes, now,
+                                    config.get("writer_stall_seconds", WRITER_STALL_DEFAULT_SECONDS)))
     if read_only:
         result["workspace_blocker"] = READ_ONLY_WORKSPACE
         result["launch_stalls"] = []
         return result
-    now = datetime.fromisoformat(captain["heartbeat_at"])
     previously_eligible = observe_launch_eligibility(
         config["worktrees"], captain_id, current.get("wake_at"), captain.get("wake_at"),
         capacity_eligible(observed), now)
