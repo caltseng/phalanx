@@ -33,10 +33,30 @@
     };
   }
 
+  function updateWatcher(loaded, { canReload, notify }) {
+    let reloading = false;
+    return revision => {
+      if (reloading || !loaded || !/^[a-f0-9]{64}$/.test(revision)) return;
+      const changed = revision !== loaded;
+      notify(changed);
+      if (!changed || document.hidden || !canReload()) return;
+      const previous = history.state?.scribeReload;
+      if (Array.isArray(previous) && previous.includes(revision) && previous.includes(loaded)) return;
+      try {
+        history.replaceState({ ...history.state, scribeReload: [loaded, revision] }, "");
+      } catch {
+        // Leave the update notice visible when browser history cannot guard a reload.
+        return;
+      }
+      reloading = true;
+      location.reload();
+    };
+  }
+
   // rejected() runs when the server does not accept this client's token or Google session (401).
   // A 403 means valid access was refused by policy (for example a same-origin write check).
   // Bearer requests omit cookies; tokenless requests send the same-origin session cookie.
-  function client(token, { rejected, session = false } = {}) {
+  function client(token, { rejected, session = false, revisionChanged } = {}) {
     const snapshots = new Map();
     let executionPagesAvailable = true;
 
@@ -47,6 +67,10 @@
         headers: { ...headers, ...(token ? { Authorization: "Bearer " + token } : {}) }
       });
       if ((token || session) && response.status === 401) rejected?.();
+      if ((response.ok || response.status === 304) && path.startsWith("/v1/operator/")) {
+        const revision = response.headers.get("x-scribe-revision");
+        if (revision) revisionChanged?.(revision);
+      }
       return response;
     }
 
@@ -157,5 +181,5 @@
     return { read, write, executionPages };
   }
 
-  window.PhalanxOperatorHttp = { client, credentials, validToken: token => TOKEN.test(token) };
+  window.PhalanxOperatorHttp = { client, credentials, updateWatcher, validToken: token => TOKEN.test(token) };
 })();

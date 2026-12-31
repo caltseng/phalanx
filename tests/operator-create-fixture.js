@@ -104,6 +104,8 @@
     const rememberedKey = "phalanx-scribe-owner-token";
     if (ownerMode) win.localStorage.removeItem(rememberedKey);
     let saved;
+    const loadedRevision = "a".repeat(64);
+    let boardRevision = loadedRevision;
     const now = new Date().toISOString();
     const rows = Array.from({ length: 60 }, (_, index) => ({
       id: index.toString(16).padStart(32, "0"), item_id: (index + 100).toString(16).padStart(32, "0"),
@@ -113,7 +115,7 @@
     doc.open();
     win.fetch = async (path, options = {}) => {
       const json = (body, status = 200) => new Response(JSON.stringify(body), {
-        status, headers: { "content-type": "application/json" }
+        status, headers: { "content-type": "application/json", "X-Scribe-Revision": boardRevision }
       });
       if (revoked && options.headers?.Authorization) return json({ detail: "Token revoked" }, 401);
       if (path === "/v1/owner/status") {
@@ -189,7 +191,7 @@
       }
       throw new Error("Unexpected request: " + path);
     };
-    doc.write(shell);
+    doc.write(shell.replace('name="scribe-revision" content=""', `name="scribe-revision" content="${loadedRevision}"`));
     doc.close();
     const endpointShown = connected => {
       const expected = win.PhalanxOperatorHelpers.endpoint(win.location.href);
@@ -254,6 +256,27 @@
     assert(form.elements.repository_id.options.length === 2, "Repositories come from registration read");
     assert(form.elements.target.value === "checked_in" &&
       form.elements.target.selectedOptions[0].textContent === "Merged", "Intake default uses display mapping");
+    if (!ownerMode) {
+      const target = form.elements.target;
+      target.selectedIndex = (target.selectedIndex + 1) % target.options.length;
+      target.dispatchEvent(new win.Event("change", { bubbles: true }));
+      const editedTarget = target.value;
+      close();
+      await until(() => !modal.open);
+      const notice = doc.querySelector("#operator-update");
+      boardRevision = "b".repeat(64);
+      doc.dispatchEvent(new win.Event("visibilitychange"));
+      await until(() => !notice.hidden);
+      assert(!win.history.state?.scribeReload && target.value === editedTarget,
+        "A closed select-only draft blocks automatic reload");
+      boardRevision = loadedRevision;
+      doc.dispatchEvent(new win.Event("visibilitychange"));
+      await until(() => notice.hidden);
+      button.click();
+      await loaded();
+      assert(target.value === editedTarget, "Reopening after a revision change retains the draft");
+      target.value = "checked_in";
+    }
     form.elements.goal.value = "**Browser-created work**";
     form.elements.acceptance_criteria.value = "First criterion\nSecond criterion";
     form.elements.label.value = "bad label";

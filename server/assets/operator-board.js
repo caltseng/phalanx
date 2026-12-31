@@ -5,6 +5,8 @@
   const CLOSED_PAGE = 25;
   const DETAIL_PAGE = 50;
   const REFRESH_MS = 15000;
+  const IDLE_AFTER_MS = 120000;
+  const IDLE_REFRESH_MS = 60000;
   const TICK_MS = 5000;
   const STALE_MS = 45000;
   const CHANGED_MS = 2400;
@@ -18,6 +20,50 @@
   const { renderDetail } = window.PhalanxOperatorDetail;
   const pageCount = count => count + " on this page";
   const noPickupCaptain = "No live active Captain with pickup authority";
+
+  function poll(refresh) {
+    let lastActivity = performance.now();
+    let lastRefresh = -Infinity;
+    let timer;
+    const events = ["pointerdown", "keydown", "scroll", "input"];
+    const idle = () => performance.now() - lastActivity >= IDLE_AFTER_MS;
+
+    function run() {
+      clearTimeout(timer);
+      if (document.hidden) return;
+      lastRefresh = performance.now();
+      refresh();
+      schedule();
+    }
+
+    function schedule() {
+      const delay = idle() ? IDLE_REFRESH_MS : REFRESH_MS;
+      timer = setTimeout(run, Math.max(0, lastRefresh + delay - performance.now()));
+    }
+
+    function activity() {
+      const wasIdle = idle();
+      lastActivity = performance.now();
+      if (wasIdle && !document.hidden) {
+        clearTimeout(timer);
+        schedule();
+      }
+    }
+
+    function visibility() {
+      lastActivity = performance.now();
+      run();
+    }
+
+    for (const event of events) document.addEventListener(event, activity, { capture: true, passive: true });
+    document.addEventListener("visibilitychange", visibility);
+    run();
+    return () => {
+      clearTimeout(timer);
+      for (const event of events) document.removeEventListener(event, activity, true);
+      document.removeEventListener("visibilitychange", visibility);
+    };
+  }
 
   function queryForm(action, props = {}, ...children) {
     return h("form", { action, method: "get", "data-query": "", ...props }, ...children);
@@ -1032,21 +1078,18 @@
     root.addEventListener("focusin", showTooltip);
     root.addEventListener("pointerover", showTooltip);
     document.addEventListener("click", closeOutside);
-    const interval = setInterval(refreshAll, REFRESH_MS);
     const ticker = setInterval(tick, TICK_MS);
-    document.addEventListener("visibilitychange", refreshAll);
     applyTheme();
     render();
-    refreshAll();
+    const stopPolling = poll(refreshAll);
 
     return () => {
       disposed = true;
       listBatch?.abort();
       if (readFrame !== null) cancelAnimationFrame(readFrame);
       clearConcurrency?.();
-      clearInterval(interval);
+      stopPolling();
       clearInterval(ticker);
-      document.removeEventListener("visibilitychange", refreshAll);
       root.removeEventListener("click", onRowClick);
       root.removeEventListener("copy", copyGoal);
       root.removeEventListener("keydown", onKey);
@@ -1061,5 +1104,5 @@
     };
   }
 
-  window.PhalanxOperatorBoard = { mount, label, sessionTarget };
+  window.PhalanxOperatorBoard = { mount, label, sessionTarget, poll };
 })();
