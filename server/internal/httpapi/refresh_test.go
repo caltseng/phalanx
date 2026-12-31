@@ -35,11 +35,12 @@ func TestMaintenancePassDrainsPagesUnderReportLoad(t *testing.T) {
 		ContextLinks: []string{}, AcceptanceCriteria: []string{},
 		Dependencies: []contract.Prerequisite{{UpstreamID: upstream, Milestone: "report"}},
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
 	for i := range 66 {
 		body.Goal = fmt.Sprintf("Dependent %d", i)
-		if _, err := app.Intake(ctx, body, nil); err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		_, err := app.Intake(ctx, body, nil)
+		cancel()
+		if err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -80,7 +81,9 @@ func TestMaintenancePassDrainsPagesUnderReportLoad(t *testing.T) {
 	}
 	pass := func(want *time.Time, budget time.Duration) {
 		t.Helper()
-		next, err := app.RunMaintenancePass(ctx, time.Second, budget)
+		passCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		next, err := app.RunMaintenancePass(passCtx, time.Second, budget)
 		if err != nil || (next == nil) != (want == nil) || (want != nil && !want.Equal(*next)) {
 			t.Fatalf("next wake %v, want %v: %v", next, want, err)
 		}
@@ -93,7 +96,10 @@ func TestMaintenancePassDrainsPagesUnderReportLoad(t *testing.T) {
 	futureWake := now.Add(time.Minute)
 	exec("UPDATE report_finalizations SET due_at=? WHERE execution_id=?", futureWake.Unix(), future)
 	exec("UPDATE report_finalizations SET due_at=NULL WHERE execution_id=?", stalled)
-	if next, err := app.RunMaintenancePass(ctx, time.Minute, time.Second); next != nil || !errors.Is(err, context.DeadlineExceeded) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	next, err := app.RunMaintenancePass(ctx, time.Minute, time.Second)
+	cancel()
+	if next != nil || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal("an exhausted work window should admit no units", next, err)
 	}
 	count("SELECT count(*) FROM reports", 0)
@@ -110,7 +116,10 @@ func TestMaintenancePassDrainsPagesUnderReportLoad(t *testing.T) {
 		if page == 0 {
 			now = now.Add(time.Second)
 			exec("INSERT INTO report_finalizations(execution_id,intent_version,due_at) VALUES (?,2,0)", upstreamExecution)
-			if _, err := app.FinalizeAttempt(ctx, upstreamExecution); err != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			_, err := app.FinalizeAttempt(ctx, upstreamExecution)
+			cancel()
+			if err != nil {
 				t.Fatal(err)
 			}
 			var scheduled int64
