@@ -114,8 +114,17 @@ The top bar retains rows when reads fail and shows Live/Partial/Stale/Disconnect
 age of oldest displayed read. Live requires every enabled initial read to succeed.
 
 Needs you contains questions, failures and owner-notify flags, including those without
-visible items. Question expansion shows prompt/options/default and exact reply command;
-D2 proposes forms. When no live active Captain has pickup authority, one expandable
+visible items. Question expansion shows prompt/options/default and the exact reply command.
+If the expanded detail read fails, disagrees with the displayed list row, or falls behind
+a newer version already seen in either list, the freshness chip and panel flag the stale
+details and hide the reply command. Paging away from a newer row won't restore an old
+reply command. The expanded panel takes shared facts from the list even when the version
+hasn't changed, and retains the work brief from the detail read.
+On the current item page, a newer version or a replacement execution also invalidates
+cached actions while the timeline loads.
+Collapsed rows continue to use list data. D2 proposes forms.
+
+When no live active Captain has pickup authority, one expandable
 entry shows the server's exact count and loads paginated links only when expanded,
 including work beyond the current item page. The server-derived no-live-Captain
 alert and its recovery guidance appear in the same disclosure. Separately stored

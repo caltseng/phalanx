@@ -185,15 +185,16 @@
       let end = start + 1;
       while (why && end < rows.length && reason(rows[end]) === why) end++;
       if (end === start + 1) {
-        rendered.push(renderRow(rows[start]));
+        rendered.push(renderRow(rows[start], true));
       } else {
         const id = rows[start].id;
         const group = rows.slice(start, end);
+        const open = expandedCancellations.has(id);
         const details = h("details", { class: "cancel-group", "data-group": id },
           h("summary", { title: why, "data-focus": "cancels:" + id },
             group.length + " superseded items \u00b7 " + firstLine(why)),
-          list(group.map(renderRow), "", "items closed"));
-        details.open = expandedCancellations.has(id);
+          list(group.map(item => renderRow(item, open)), "", "items closed"));
+        details.open = open;
         rendered.push(h("li", { class: "cancel-group-row" }, details));
       }
       start = end;

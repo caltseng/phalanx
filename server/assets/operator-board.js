@@ -65,7 +65,7 @@
    * recovery, firstSeen, notifyOwner}]}, and source.captains({signal}) to {captains: [{id, sessionLink,
    * state, live, stale, heartbeatAt, wakeCount, compactionCount?, charterRevision?, focus, handoffNote?}]}.
    * source.detail({id, cursor, limit, signal}) resolves to
-   * {item, attempt?, nextAction?, question?, dependencies?, events, nextCursor}.
+   * {item, attempt?, question?, dependencies?, events, nextCursor}.
    * question is {prompt, options, proposedDefault?}. Dependencies are {title, milestone, status, reason?}.
    * Events are newest first: {at, event?, fromStage?, stage, status, reason?}. Dates are ISO strings.
    * source.openReport?(output) opens a stored report in the host. Reject failed reads.
@@ -82,7 +82,7 @@
     const pickupGroup = "captainless-pickup";
     const state = {
       open: slot(), awaiting: slot(), closed: slot(), flags: slot(), captains: slot(), overview: { ...slot(), data: null },
-      pickup: slot(), route: { ...slot(), data: null },
+      pickup: slot(), route: { ...slot(), data: null, currentItem: null },
       expanded: null, expandedAt: 0, endedOpen: false, scoutOpen: false, legendOpen: false,
       details: new Map(), flagGroups: new Set(), seen: new Map(), changed: new Map()
     };
@@ -370,7 +370,15 @@
     async function loadRoute() {
       const target = state.route;
       const data = await guarded(target, async signal => {
-        const id = options.itemId ? (await source.currentItem(options.itemId, signal)).id : options.executionId;
+        if (options.itemId) {
+          const currentItem = await source.currentItem(options.itemId, signal);
+          signal.throwIfAborted();
+          if (target.currentItem?.id !== currentItem.id || !(currentItem.version < target.currentItem.version)) {
+            target.currentItem = currentItem;
+          }
+          if (routeVersionMismatch()) renderRead();
+        }
+        const id = target.currentItem?.id ?? options.executionId;
         if (target.data && target.data.item.id !== id) target.cursors = [null];
         return source.detail({ id, cursor: target.cursors.at(-1), limit: DETAIL_PAGE, signal });
       });
@@ -384,8 +392,10 @@
       for (const item of items) {
         const signature = [item.version, item.stage, item.status, item.outcome, item.prState].join("|");
         const previous = state.seen.get(item.id);
-        if (previous !== undefined && previous !== signature) state.changed.set(item.id, Date.now());
-        state.seen.set(item.id, signature);
+        if (previous && previous.signature !== signature) state.changed.set(item.id, Date.now());
+        const newestVersion = previous?.newestVersion;
+        state.seen.set(item.id, { signature, newestVersion:
+          newestVersion == null || item.version > newestVersion ? item.version : newestVersion });
       }
     }
 
@@ -404,13 +414,19 @@
       announce.textContent = "Work item queued: " + item.title;
     }
 
-    function toggle(id) {
+    function collapseDetail() {
       const previous = state.expanded;
       if (previous) {
         state.details.get(previous)?.request?.abort();
         state.details.delete(previous);
       }
-      state.expanded = previous === id ? null : id;
+      state.expanded = null;
+    }
+
+    function toggle(id) {
+      const opening = state.expanded !== id;
+      collapseDetail();
+      if (opening) state.expanded = id;
       state.expandedAt = Date.now();
       render();
       if (state.expanded) loadDetail(state.expanded);
@@ -444,8 +460,39 @@
 
     const expandedCancellations = new Set();
 
+    function detailVersionMismatch(item, detail) {
+      return Boolean(detail?.data && (detail.data.item.version !== item.version ||
+        item.version < state.seen.get(item.id)?.newestVersion));
+    }
+
+    function routeVersionMismatch() {
+      const { data, currentItem } = state.route;
+      return Boolean(data && currentItem &&
+        (data.item.id !== currentItem.id || data.item.version < currentItem.version));
+    }
+
+    function awaitingRows() {
+      // A PR can close between the two Home reads. Prefer its recently closed row.
+      const recentIds = new Set(state.closed.rows.map(item => item.id));
+      return state.awaiting.rows.filter(item => !recentIds.has(item.id));
+    }
+
+    function expandedItem() {
+      if (!state.expanded) return;
+      let newest;
+      for (const kind of lists) {
+        const rows = kind === "awaiting" ? awaitingRows() : state[kind].rows;
+        const row = rows.find(item => item.id === state.expanded);
+        if (row && (!newest || row.version > newest.version)) newest = row;
+      }
+      return newest;
+    }
+
     function freshness() {
       const visible = [...lists, "route", "flags", "captains", "overview"].filter(kind => enabled[kind]).map(kind => state[kind]);
+      const item = expandedItem();
+      const detail = item && state.details.get(item.id);
+      if (detail?.updated || detail?.failed) visible.push(detail);
       const dated = visible.map(target => target.updated).filter(Boolean);
       const failed = visible.filter(target => target.failed).length;
       const oldest = dated.length ? Math.min(...dated) : 0;
@@ -455,6 +502,9 @@
       const note = "updated " + relativeAge(oldest - Date.now(), "compact");
       if (failed === visible.length) return { kind: "down", text: "Disconnected", note: "showing data from " + localTime(oldest), oldest };
       if (failed) return { kind: "stale", text: "Partial", note: "some reads failed · " + note, oldest };
+      if (routeVersionMismatch() || (item && detailVersionMismatch(item, detail))) {
+        return { kind: "stale", text: "Stale", note: "detail is out of sync · " + note, oldest };
+      }
       if (dated.length !== visible.length) return { kind: "wait", text: "Connecting…", note: "waiting for initial reads", oldest };
       if (Date.now() - oldest >= STALE_MS) return { kind: "stale", text: "Stale", note, oldest };
       return { kind: "live", text: "Live", note, oldest };
@@ -504,11 +554,13 @@
       const focused = root.contains(document.activeElement) ? document.activeElement.dataset?.focus : null;
       const index = flagIndex(state.flags.rows);
       const view = { captains: state.captains.rows, recordReport, retryControl };
-      const detailBox = (item, flags, detail) =>
-        renderDetail(item, flags, now, { ...view, detail, expandedAt: state.expandedAt });
+      const expandedWork = expandedItem();
+      const detailBox = (item, flags, detail, versionMismatch = detailVersionMismatch(item, detail)) =>
+        renderDetail(item, flags, now, { ...view, detail, expandedAt: state.expandedAt,
+          versionMismatch });
       const renderRow = (item, kind) => {
         const flags = flagsFor(index, item);
-        const expanded = state.expanded === item.id;
+        const expanded = state.expanded === item.id && expandedWork === item;
         const row = itemRow(item, kind, flags, now, { ...view, expanded, changedAt: state.changed.get(item.id) });
         if (expanded) row.append(detailBox(item, flags, state.details.get(item.id)));
         return row;
@@ -553,14 +605,15 @@
 
       const sections = [];
       if (routed) {
-        const data = state.route.data;
-        const content = data ? detailBox(data.item, flagsFor(index, data.item), state.route)
-          : h("p", { class: state.route.failed ? "warn" : "empty",
-            text: state.route.failed ? "Could not load this detail. It may not exist. Refresh to retry." : "Loading details..." });
-        sections.push(section("detail", data?.item.title || "Work detail", "", "", content));
-        if (data && state.route.failed) content.append(h("p", {
-          class: "warn", text: "Detail update failed. Showing the previous contents."
-        }));
+        const { data, currentItem, failed } = state.route;
+        const mismatch = routeVersionMismatch();
+        const sameExecution = data && (!currentItem || data.item.id === currentItem.id);
+        const item = mismatch ? currentItem : data?.item ?? currentItem;
+        const content = sameExecution ? detailBox(item, flagsFor(index, item), state.route, mismatch)
+          : h("p", { class: failed ? "warn" : "empty",
+            text: failed ? "Could not load this detail. It may not exist. Refresh to retry."
+              : mismatch ? "Loading details for the current execution..." : "Loading details..." });
+        sections.push(section("detail", item?.title || "Work detail", "", "", content));
       }
       if (page === "home" && enabled.open) {
         const needRows = needs.map(item => renderRow(item, "open"));
@@ -685,9 +738,7 @@
       }
       if (enabled.awaiting) {
         const { next, updated, failed } = state.awaiting;
-        // A PR can close between the two Home reads. Prefer its recently closed row.
-        const recentIds = new Set(state.closed.rows.map(item => item.id));
-        const rows = state.awaiting.rows.filter(item => !recentIds.has(item.id));
+        const rows = awaitingRows();
         const awaiting = section("awaiting", "Awaiting merge", rows.length + (next ? "+" : ""), "",
           list(rows.map(item => renderRow(item, "awaiting")),
             updated ? "No open ready handoffs on this page." : "Loading…", "items closed"));
@@ -700,7 +751,10 @@
       if (enabled.closed) {
         const closedSection = section("closed", page === "history" ? "History" : "Recently closed",
           state.closed.rows.length + (state.closed.next ? "+" : ""), "",
-          list(closedRows(state.closed.rows, expandedCancellations, item => renderRow(item, "closed")),
+          list(closedRows(state.closed.rows, expandedCancellations, (item, visible) => {
+            if (!visible && item === expandedWork) collapseDetail();
+            return renderRow(item, "closed");
+          }),
             state.closed.updated ? "No closed work on this page." : "Loading…", "items closed"));
         if (page === "home") closedSection.classList.add("sec-recently-closed");
         const closedPager = pager("closed", state.closed, "recent outcomes");
@@ -888,7 +942,10 @@
       if (!body.contains(group)) return;
       if (group.matches(".cancel-group")) {
         if (group.open) expandedCancellations.add(group.dataset.group);
-        else expandedCancellations.delete(group.dataset.group);
+        else {
+          expandedCancellations.delete(group.dataset.group);
+          if (group.querySelector('button[data-item][aria-expanded="true"]')) toggle(state.expanded);
+        }
       } else if (group.matches(".fgroup")) {
         const wasOpen = state.flagGroups.has(group.dataset.kind);
         if (group.open) state.flagGroups.add(group.dataset.kind);

@@ -10,7 +10,7 @@
   const codexUrl = "codex://threads/" + nativeId;
   const sessionLink = url => ({ url, reason: "recorded session; existence unverified" });
   const waiting = {
-    id: "wait", itemId: "item-wait", title: "<img src=x> Choose deployment target",
+    id: "wait", itemId: "item-wait", version: 3, title: "<img src=x> Choose deployment target",
     goal: "<img src=x> Choose deployment target.\nTwo targets match.", repo: "example/service",
     stage: "development", status: "waiting_for_input", lastAdvancedAt: hourAgo, createdAt: hourAgo,
     waitReason: "Two targets match the work request.", primaryPrUrl: "javascript:alert(1)",
@@ -137,6 +137,11 @@
   if (checkActiveLayout) captains[2].handoffNote =
     "A long representative Captain handoff explains the next delivery action without creating a second desktop row";
   let offline = false;
+  let waitingRow = waiting;
+  let closedWaitingRow = null;
+  let waitingDetailFails = false;
+  let supersededDetailFails = false;
+  let regroupCancellations = false;
   let pending;
   let pendingSignal;
   const calls = [];
@@ -161,7 +166,8 @@
     }]
   };
   const detailData = (item, cursor) => ({
-    item, attempt: "att2",
+    item: item.id === "wait" ? { ...item, acceptanceCriteria: ["Confirm the deployment region."] } : item,
+    attempt: "att2",
     usage: item.id === "run" ? usageFixture : undefined,
     question: item.id === "wait" ? { prompt: "Which target?", options: ["staging", "prod"], proposedDefault: "staging" } : null,
     dependencies: item.waitDependencies || [{ title: "Build", milestone: "verified", status: "satisfied" }],
@@ -193,7 +199,7 @@
       if (offline) throw new Error("API offline");
       if (kind === "open") {
         if (!openReady) await firstOpen;
-        return snapshot("open:" + cursor, { items: cursor ? [queued] : [waiting, running, ...layoutRows, queued, blocked, external, resumed], nextCursor: cursor ? null : "more-open" });
+        return snapshot("open:" + cursor, { items: cursor ? [queued] : [waitingRow, running, ...layoutRows, queued, blocked, external, resumed], nextCursor: cursor ? null : "more-open" });
       }
       if (kind === "awaiting") {
         return snapshot("awaiting:" + cursor, { items: cursor ? [laterReady] : [ready, short],
@@ -201,8 +207,10 @@
       }
       return snapshot("closed:" + cursor, { items: cursor ? [] :
         [success, observed, ...(closedView !== "recent" ? [ready, short] :
-          closedBetweenReads ? [{ ...ready, prState: "closed" }] : []), failure, draft, cancelled, superseded, supersededTwo, report, separated,
-          historicalMerge, inconsistentMerge, futureMerge, longMerge, combinedMerge, failedWithPr, cancelledWithPr],
+          closedBetweenReads ? [{ ...ready, prState: "closed" }] : []), failure, draft, cancelled,
+          ...(regroupCancellations ? [{ ...superseded, id: "superseded-new" }] : []), superseded, supersededTwo, report, separated,
+          historicalMerge, inconsistentMerge, futureMerge, longMerge, combinedMerge, failedWithPr, cancelledWithPr,
+          ...(closedWaitingRow ? [closedWaitingRow] : [])],
       nextCursor: cursor ? null : "older-closed" });
     },
     async flags() {
@@ -216,12 +224,14 @@
     async detail({ id, cursor, limit, signal }) {
       calls.push([id, cursor, limit]);
       if (offline) throw new Error("API offline");
+      if (id === superseded.id && supersededDetailFails) throw new Error("Detail unavailable");
       if (id === "wait") {
+        if (waitingDetailFails) throw new Error("Detail unavailable");
         pendingSignal = signal;
         return new Promise(resolve => { pending = resolve; });
       }
       return snapshot("detail:" + id + ":" + cursor,
-        detailData([running, success, observed, ready, short, failure, draft, blocked, failedWithPr, cancelledWithPr]
+        detailData([running, success, observed, ready, short, failure, draft, blocked, failedWithPr, cancelledWithPr, superseded]
           .find(row => row.id === id), cursor));
     }
   };
@@ -1235,7 +1245,41 @@
     assert(group.open && [...group.querySelectorAll(".line > .reason-summary")]
       .map(node => node.textContent).join(", ") === "Superseded, Superseded",
     "Grouped items show the same short label in the final cell");
-    group.querySelector("summary").click();
+    await tick();
+    item(superseded.id).click();
+    await tick();
+    assert(root.querySelector("#detail-" + superseded.id), "Grouped work can show its detail");
+    root.querySelector(".cancel-group summary").click();
+    await tick();
+    supersededDetailFails = true;
+    const detailReads = calls.filter(([id]) => id === superseded.id).length;
+    refresh();
+    await tick();
+    assert(root.querySelector(".health strong").textContent === "Live" &&
+      item(superseded.id).getAttribute("aria-expanded") === "false" &&
+      calls.filter(([id]) => id === superseded.id).length === detailReads,
+    "Closing the cancellation group collapses the detail and stops polling it");
+    supersededDetailFails = false;
+    root.querySelector(".cancel-group summary").click();
+    await tick();
+    item(superseded.id).click();
+    await tick();
+    assert(root.querySelector("#detail-" + superseded.id), "Detail is expanded before regrouping");
+    regroupCancellations = true;
+    supersededDetailFails = true;
+    refresh();
+    await tick();
+    const regroupedReads = calls.filter(([id]) => id === superseded.id).length;
+    refresh();
+    await tick();
+    const regrouped = root.querySelector('.cancel-group[data-group="superseded-new"]');
+    assert(regrouped?.contains(item(superseded.id)) && !regrouped.open &&
+      item(superseded.id).getAttribute("aria-expanded") === "false" &&
+      root.querySelector(".health strong").textContent === "Live" &&
+      calls.filter(([id]) => id === superseded.id).length === regroupedReads,
+    "Refresh regrouping collapses hidden detail and stops polling it");
+    regroupCancellations = false;
+    supersededDetailFails = false;
     assert(root.querySelector(".fgroup .captain-ref.captain-ended .t-muted .mark-captain") &&
       root.querySelector(".fgroup .captain-ref.captain-ended").textContent.includes("ended"),
     "Flag Captain reference uses a muted helmet and distinguishes ended");
@@ -1320,6 +1364,72 @@
       !waitingDetail.textContent.includes("workstation") &&
       !waitingDetail.querySelector(".machine-marker, .captain-environment"),
     "Expanded waiting work with a known Captain does not repeat machine metadata");
+    const expandedQuestion = () => root.querySelector("#detail-wait");
+    const healthLabel = () => root.querySelector(".health strong").textContent;
+    const replyCommand = () => expandedQuestion()?.querySelector(".cmd")?.textContent;
+    const collapsedRow = item("run").closest(".line").textContent;
+    assert(replyCommand()?.includes("--version 3"), "Matching detail exposes the versioned reply");
+
+    waitingRow = { ...waiting, version: 4, waitReason: "Updated deployment constraints." };
+    waitingDetailFails = true;
+    refresh();
+    await tick();
+    assert(healthLabel() === "Partial" && expandedQuestion().querySelector(".warn")?.textContent.includes("stale") &&
+      expandedQuestion().textContent.includes("Previous question (not current)") &&
+      expandedQuestion().textContent.includes(waitingRow.waitReason) &&
+      expandedQuestion().textContent.includes("Confirm the deployment region.") && !replyCommand(),
+    "A failed detail read marks the board partial and keeps the new list version without the old reply");
+    assert(item("run").closest(".line").textContent === collapsedRow &&
+      item("run").getAttribute("aria-expanded") === "false", "Staleness does not change collapsed rows");
+
+    waitingDetailFails = false;
+    refresh();
+    await tick();
+    pending(detailData(waiting, null));
+    await tick();
+    assert(healthLabel() === "Stale" && expandedQuestion().querySelector(".warn")?.textContent.includes("out of sync") &&
+      !replyCommand(), "A successful read at the wrong version does not restore the reply");
+    waitingRow = { ...waitingRow, nextAction: "Await the owner's region decision." };
+    refresh();
+    await tick();
+    pending({ ...detailData({ ...waitingRow, nextAction: "Next to run" }, null), question: { prompt: "Which region?" } });
+    await tick();
+    assert(healthLabel() === "Live" && !expandedQuestion().querySelector(".warn") &&
+      expandedQuestion().textContent.includes("Which region?") && replyCommand()?.includes("--version 4") &&
+      expandedQuestion().textContent.includes(waitingRow.nextAction) && !expandedQuestion().textContent.includes("Next to run"),
+    "Matching detail restores freshness and only the latest reply");
+
+    waitingRow = { ...waitingRow, writer: { ...waitingRow.writer, progressNote: "Fresh writer progress" } };
+    waitingDetailFails = true;
+    refresh();
+    await tick();
+    assert(healthLabel() === "Partial" && !replyCommand() &&
+      expandedQuestion().textContent.includes("Fresh writer progress"),
+    "A same-version failed detail hides the reply without replacing fresh list progress");
+    item("wait").click();
+    assert(healthLabel() === "Live" && !expandedQuestion(), "Collapsing excludes failed detail from board freshness");
+    waitingDetailFails = false;
+    item("wait").click();
+    await tick();
+    pending(detailData(waitingRow, null));
+    await tick();
+
+    closedWaitingRow = { ...waitingRow, version: 5, status: "cancelled", outcome: "cancelled", closedAt: now };
+    refresh();
+    await tick();
+    assert(healthLabel() === "Stale" && root.querySelectorAll('button[data-item="wait"]').length === 2 &&
+      root.querySelectorAll("#detail-wait").length === 1 &&
+      expandedQuestion().closest(".sec-recently-closed") && !replyCommand(),
+    "A newer closed row invalidates the reply even while the old open row and detail are still present");
+    button("Next recent outcomes page").click();
+    await tick();
+    assert(healthLabel() === "Stale" && item("wait").getAttribute("aria-expanded") === "true" && !replyCommand(),
+    "Paging away the newer closed row cannot resurrect the reply on the old open row");
+    item("wait").click();
+    closedWaitingRow = null;
+    button("Previous recent outcomes page").click();
+    await tick();
+    waitingRow = waiting;
     item("run").click();
     await tick();
     button("Next history page").click();
