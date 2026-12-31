@@ -33,11 +33,10 @@ superseded by a serving descendant is skipped. Each deploy:
    traffic to the previous revision. It always removes the tag. Revisions, even refused
    ones, are retained.
 
-If Cloud Run reports that the container did not listen on `PORT`, inspect the
-failed revision's startup log first. `PostgreSQL schema is incompatible` means
-the candidate refused the database before binding the port. Apply the reviewed
-migration through the upgrade procedure below, then rerun deployment. A backup
-alone does not apply a migration; do not change the port or health checks.
+For `PORT` failures, check startup logs. Schema incompatibility requires the
+[additive migration procedure](../server/internal/postgres/README.md#additive-migrations),
+not port changes. Paired SQLite bumps must match a reviewed additive upgrade;
+never run it against PostgreSQL.
 
 Repository variables configure it: `PHALANX_DEPLOY_WIF_PROVIDER`,
 `PHALANX_DEPLOY_SERVICE_ACCOUNT`, `PHALANX_DEPLOY_PROJECT`, `PHALANX_DEPLOY_REGION`,

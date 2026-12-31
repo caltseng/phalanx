@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/caltseng/phalanx/server/internal/storage"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -350,4 +351,37 @@ func operatorSummary(row storage.OperatorRow, now time.Time, current operatorCon
 		Outcome: outcomeValue, Cancellation: cancelled, Output: output, OutputRevision: revision, ResolvedFlakyFlag: resolvedFlakyFlag,
 		Delivery: delivery, Deployment: deployment, Writer: writer, Soak: activeQuarantine(state),
 	}, nil
+}
+
+// noneMatch reports whether an If-None-Match value matches tag by weak comparison (RFC 9110
+// section 13.1.2): a lone "*" or any listed entity tag with the same opaque value. A value that
+// is not entirely valid syntax never matches.
+func noneMatch(header, tag string) bool {
+	rest := strings.Trim(header, " \t")
+	if rest == "*" {
+		return true
+	}
+	opaque, matched, members := strings.TrimPrefix(tag, "W/"), false, 0
+	for {
+		rest = strings.TrimLeft(rest, " \t")
+		for rest != "" && rest[0] == ',' {
+			rest = strings.TrimLeft(rest[1:], " \t")
+		}
+		if rest == "" {
+			return matched && members > 0
+		}
+		rest = strings.TrimPrefix(rest, "W/")
+		if rest == "" || rest[0] != '"' {
+			return false
+		}
+		end := strings.IndexByte(rest[1:], '"')
+		if end < 0 {
+			return false
+		}
+		matched, members = matched || rest[:end+2] == opaque, members+1
+		rest = strings.TrimLeft(rest[end+2:], " \t")
+		if rest != "" && rest[0] != ',' {
+			return false
+		}
+	}
 }

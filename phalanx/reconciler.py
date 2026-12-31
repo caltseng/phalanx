@@ -17,6 +17,7 @@ import subprocess
 import sys
 import threading
 import time
+from urllib.parse import urlencode
 from uuid import uuid4
 
 from .api_client import APIClient, APIError, ExecutionPaginationError, iter_executions, quote_segment, repository_remotes
@@ -192,9 +193,7 @@ class Reconciler:
                     f"Add each verified checkout and base_branch to repositories in {config_path}; "
                     "the reconciler will observe them on the next pass."
                 ))
-        for repo, remote in remotes.items():
-            if repo in self.config.get("repositories", {}) and self.backoff.get(repo, 0) <= self.clock():
-                self.reconcile_source_issues(repo, remote, errors)
+        self.discover_source_issues(remotes, errors)
         # Checks run after observing, so a long suite never delays an observation in this pass.
         for path, head, checkout, checks in jobs:
             try:
@@ -244,16 +243,50 @@ class Reconciler:
         self.config_diagnostic = None
         return None
 
-    def reconcile_source_issues(self, repo, remote, errors):
+    def discover_source_issues(self, remotes, errors):
+        repos = [repo for repo, remote in remotes.items()
+                 if repo in self.config.get("repositories", {}) and github_repository(remote)
+                 and self.backoff.get(repo, 0) <= self.clock()]
+        supported = True
+        for start in range(0, len(repos), 10):
+            batch = repos[start:start + 10]
+            pages = {}
+            if supported:
+                try:
+                    self.heartbeat()
+                    pages = self.api.call("/v1/issue-closure-discovery?" + urlencode({"repository_id": batch}, doseq=True))
+                    if not isinstance(pages, dict) or pages.keys() != set(batch):
+                        raise ReconcilerError("Invalid source issue closure discovery response")
+                except (APIError, ReconcilerError) as error:
+                    pages = {}
+                    if isinstance(error, APIError) and error.status == 404:
+                        supported = False
+                    else:
+                        errors.append(f"Source issue closure discovery: {error}")
+                        if isinstance(error, APIError) and error.status in (401, 403):
+                            return
+            for repo in batch:
+                page = pages.get(repo)
+                if repo in pages and (not isinstance(page, dict) or not isinstance(page.get("items"), list)
+                                      or "next_cursor" not in page
+                                      or not isinstance(page["next_cursor"], (str, type(None)))):
+                    errors.append(f"{repo}: invalid source issue closure discovery page")
+                    page = None
+                if page is not None and not page["items"] and page["next_cursor"] is None:
+                    continue
+                self.reconcile_source_issues(repo, remotes[repo], errors, first_page=page)
+
+    def reconcile_source_issues(self, repo, remote, errors, *, first_page=None):
         repository = github_repository(remote)
         if repository is None:
             return
         route = f"/v1/repositories/{quote_segment(repo)}/issue-closures"
         after = ""
         try:
-            for _ in range(100):
+            for index in range(100):
                 self.heartbeat()
-                page = self.api.call(route + (f"?after={quote_segment(after)}" if after else ""))
+                page = first_page if index == 0 and first_page is not None else self.api.call(
+                    route + (f"?after={quote_segment(after)}" if after else ""))
                 for row in page["items"]:
                     self.heartbeat()
                     execution = (f"/v1/items/{quote_segment(row['item_id'])}"
@@ -330,18 +363,45 @@ class Reconciler:
         for execution in scan("Stopped executions with pending PRs", "closed", pending_terminal_pr="true"):
             if execution.get("outcome") in ("cancelled", "failed") and execution.get("primary_pr_url"):
                 yield execution
-        if any(mapping.get("post_merge_check") for mapping in self.config.get("repositories", {}).values()):
-            cutoff = datetime.now(UTC) - DEPLOYMENT_WINDOW
-            for execution in scan("Recent deployments", "closed"):
-                # Closed pages are newest first; don't walk historical pages.
-                if datetime.fromisoformat(execution["closed_at"]) <= cutoff:
+        mappings = {repo: mapping for repo, mapping in self.config.get("repositories", {}).items()
+                    if mapping.get("post_merge_check")}
+        if not mappings:
+            return
+        cutoff = datetime.now(UTC) - DEPLOYMENT_WINDOW
+        supported = False
+
+        def deployment_page(path):
+            nonlocal supported
+            page = self.api.call(path)
+            supported = True
+            return page
+
+        for repo, mapping in mappings.items():
+            try:
+                yield from iter_executions(
+                    deployment_page, "closed", endpoint="/v1/operator/deployment-candidates",
+                    repository=repo, base_branch=mapping["base_branch"],
+                    check_name=mapping["post_merge_check"], closed_after=cutoff.isoformat(),
+                )
+            except APIError as error:
+                if not supported and error.status == 404:
                     break
-                mapping = self.config["repositories"].get(execution["repository_id"], {})
-                deployment = execution.get("deployment") or {}
-                if (execution.get("outcome") == "checked_in" and mapping.get("post_merge_check")
-                        and not (deployment.get("state") == "deployed"
-                                 and deployment.get("check_name") == mapping["post_merge_check"])):
-                    yield execution
+                supported = True
+                errors.append(f"Recent deployments ({repo}): {error}")
+        else:
+            return
+
+        for execution in scan("Recent deployments", "closed"):
+            # Closed pages are newest first; don't walk historical pages.
+            if datetime.fromisoformat(execution["closed_at"]) <= cutoff:
+                break
+            mapping = mappings.get(execution["repository_id"])
+            deployment = execution.get("deployment") or {}
+            if (execution.get("outcome") == "checked_in" and mapping
+                    and (execution.get("target_branch") or mapping["base_branch"]) == mapping["base_branch"]
+                    and not (deployment.get("state") == "deployed"
+                             and deployment.get("check_name") == mapping["post_merge_check"])):
+                yield execution
 
     def observe(self, execution, remote, fetched, policies):
         """Post what GitHub and git show for one execution. Return (posted, local check job or None)."""

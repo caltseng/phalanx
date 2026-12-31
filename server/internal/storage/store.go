@@ -27,7 +27,7 @@ type Tx interface {
 	Captain(id string) (Captain, error)
 	CaptainBriefing(id string) (CaptainBriefing, error)
 	SaveCaptainBriefing(briefing CaptainBriefing) error
-	Captains(limit int) ([]Captain, error)
+	Captains(limit int, inventories bool) ([]Captain, error)
 	AllCaptains() ([]Captain, error)
 	OpenCaptainsBySession(sessionRef string) ([]Captain, error)
 	InsertCaptain(id, reference, revision, pickup, now string, parentID *string) error
@@ -41,8 +41,10 @@ type Tx interface {
 	AbandonCaptainIntents(id, now string) error
 	EndCaptain(id, note, now string) error
 	InsertCaptainAction(id, executionID, captainID string, version int64, action, reason, now string) error
-	CaptainDetailsBatch(captainIDs []string) (map[string]CaptainDetails, error)
+	CaptainDetailsBatch(captainIDs []string, endedWriters bool) (map[string]CaptainDetails, error)
 	CaptainInventories() ([]CaptainInventory, error)
+	CaptainInventoryVersions() ([]CaptainInventoryVersion, error)
+	CaptainInventoriesByID(ids []string) (map[string]string, error)
 	Dependencies(itemID string) ([]Dependency, error)
 	UpdateDependencyWait(executionID string, wait *string, nowMS int64) error
 	DependencyWaitPresent(executionID string) (bool, error)
@@ -70,7 +72,7 @@ type Tx interface {
 	ActiveCaptainHolds() ([]CaptainHold, error)
 	OldestOpenWork() (*string, error)
 	RegisteredSessionReferences() ([]SessionReference, error)
-	AllArchivedSessions() (map[string]bool, error)
+	ArchivedSessions(sessionIDs []string) (map[string]bool, error)
 	UnresolvedArchives(limit int) ([]UnresolvedArchive, error)
 	ActiveOverdue(cutoff, executionID string, limit int) ([]ActiveWorkProjection, error)
 	ObservationProjections(executionID string) ([]ObservationProjection, error)
@@ -130,6 +132,7 @@ type Tx interface {
 	OperatorQuestion(executionID string, version int64) (*string, error)
 	OperatorEvents(executionID string, after *OperatorEventCursor, limit int) ([]OperatorEvent, error)
 	IssueClosureCandidates(repositoryID, after, claimedAfter string, limit int) ([]IssueClosureCandidate, error)
+	IssueClosureFirstPages(repositoryIDs []string, claimedAfter string, limit int) (map[string][]IssueClosureCandidate, error)
 	LatestIssueClosure(executionID string) (event, details, createdAt string, err error)
 	MusterWriters() ([]MusterWriter, error)
 	LatestObservationTime(executionID string) (*string, error)
@@ -237,4 +240,5 @@ type OperatorFilter struct {
 	Repository, Label, Status, Stage, Outcome, ClosedAfter, Query *string
 	ClosedView                                                    string
 	PendingTerminalPR, PendingReadyPR                             bool
+	DeploymentCheck, DeploymentBranch                             *string
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/caltseng/phalanx/server/internal/application"
@@ -44,7 +45,7 @@ func operatorQuery(w http.ResponseWriter, r *http.Request, q *requestState,
 
 func (h *Handler) serveConditional(w http.ResponseWriter, r *http.Request,
 	read func(application.ConditionalRead) (application.OperatorResponse, error)) {
-	condition := application.ConditionalRead{Path: r.URL.Path, Query: r.URL.RawQuery, IfNoneMatch: r.Header.Get("If-None-Match")}
+	condition := application.ConditionalRead{Path: r.URL.Path, Query: r.URL.RawQuery, IfNoneMatch: strings.Join(r.Header.Values("If-None-Match"), ",")}
 	response, err := read(condition)
 	if err != nil {
 		h.failure(w, err)
@@ -155,6 +156,15 @@ func (h *Handler) serveOperatorExecutionPages(w http.ResponseWriter, r *http.Req
 		if encoder.Encode(result) != nil || controller.Flush() != nil {
 			return
 		}
+	}
+}
+
+func (h *Handler) serveDeploymentCandidates(w http.ResponseWriter, r *http.Request, q *requestState) {
+	if request, ok := operatorQuery(w, r, q, contract.ValidateDeploymentCandidates); ok {
+		h.respondValid(w, q, nil, func() (any, error) {
+			response, err := h.App.OperatorList(q.ctx, request, application.ConditionalRead{})
+			return response.Body, err
+		})
 	}
 }
 
@@ -277,6 +287,25 @@ func (h *Handler) serveIssueClosures(w http.ResponseWriter, r *http.Request, q *
 	}
 	h.respondValid(w, q, issues, func() (any, error) {
 		return h.App.IssueClosures(q.ctx, q.route.repositoryID, after)
+	})
+}
+
+func (h *Handler) serveIssueClosureDiscovery(w http.ResponseWriter, r *http.Request, q *requestState) {
+	repositories := r.URL.Query()["repository_id"]
+	var issues []contract.Issue
+	if len(repositories) == 0 || len(repositories) > 10 {
+		issues = append(issues, contract.Issue{Loc: []any{"query", "repository_id"}, Msg: "Expected 1 to 10 repository IDs"})
+	} else {
+		seen := make(map[string]bool, len(repositories))
+		for index, id := range repositories {
+			if len(contract.ValidateIdentifier(id, "repository_id")) != 0 || seen[id] {
+				issues = append(issues, contract.Issue{Loc: []any{"query", "repository_id", index}, Msg: "Expected a valid, unique repository ID"})
+			}
+			seen[id] = true
+		}
+	}
+	h.respondValid(w, q, issues, func() (any, error) {
+		return h.App.IssueClosureDiscovery(q.ctx, repositories)
 	})
 }
 
@@ -496,8 +525,14 @@ var serveWriterStop = withBody(contract.ValidateAttemptEvent,
 	})
 
 func (h *Handler) serveCaptains(w http.ResponseWriter, r *http.Request, q *requestState) {
-	limit, issues := contract.ValidateLimit(r.URL.Query(), 25)
-	h.respondValid(w, q, issues, func() (any, error) { return h.App.Captains(q.ctx, limit) })
+	limit, summary, issues := contract.ValidateCaptainList(r.URL.RawQuery)
+	if issues = append(q.pathIssues, issues...); len(issues) > 0 {
+		writeValidationError(w, issues)
+		return
+	}
+	h.serveConditional(w, r, func(c application.ConditionalRead) (application.OperatorResponse, error) {
+		return h.App.CaptainList(q.ctx, limit, summary, c)
+	})
 }
 
 func (h *Handler) serveCaptain(w http.ResponseWriter, r *http.Request, q *requestState) {

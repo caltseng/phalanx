@@ -37,7 +37,7 @@ func captainView(tx storage.Tx, row storage.Captain, now time.Time) (any, error)
 }
 
 func captainViews(tx storage.Tx, rows []storage.Captain, now time.Time) ([]CaptainView, error) {
-	snapshot, err := captainViewSnapshot(tx, rows)
+	snapshot, err := captainViewSnapshot(tx, rows, true, sessionReportsSnapshot)
 	if err != nil {
 		return nil, err
 	}
@@ -45,16 +45,18 @@ func captainViews(tx storage.Tx, rows []storage.Captain, now time.Time) ([]Capta
 }
 
 type captainProjection struct {
-	rows        []storage.Captain
-	inventories []storage.CaptainInventory
-	details     map[string]storage.CaptainDetails
-	backfill    map[string][]storage.UsageBackfillRow
+	rows     []storage.Captain
+	reports  map[sessionKey]string
+	details  map[string]storage.CaptainDetails
+	backfill map[string][]storage.UsageBackfillRow
 }
 
-func captainViewSnapshot(tx storage.Tx, rows []storage.Captain) (captainProjection, error) {
+// captainViewSnapshot skips the ended-writer window and usage backfill reads for summaries.
+func captainViewSnapshot(tx storage.Tx, rows []storage.Captain, full bool,
+	reports func(storage.Tx) (map[sessionKey]string, error)) (captainProjection, error) {
 	snapshot := captainProjection{rows: rows}
 	var err error
-	snapshot.inventories, err = tx.CaptainInventories()
+	snapshot.reports, err = reports(tx)
 	if err != nil {
 		return snapshot, err
 	}
@@ -62,8 +64,8 @@ func captainViewSnapshot(tx storage.Tx, rows []storage.Captain) (captainProjecti
 	for _, row := range rows {
 		ids = append(ids, row.ID)
 	}
-	snapshot.details, err = tx.CaptainDetailsBatch(ids)
-	if err != nil {
+	snapshot.details, err = tx.CaptainDetailsBatch(ids, full)
+	if err != nil || !full {
 		return snapshot, err
 	}
 	snapshot.backfill, err = tx.CaptainUsageBackfill(ids, usageBackfillFilter())
@@ -71,10 +73,7 @@ func captainViewSnapshot(tx storage.Tx, rows []storage.Captain) (captainProjecti
 }
 
 func (snapshot captainProjection) views(now time.Time) ([]CaptainView, error) {
-	reports, err := sessionReports(snapshot.inventories)
-	if err != nil {
-		return nil, err
-	}
+	reports := snapshot.reports
 	views := make([]CaptainView, 0, len(snapshot.rows))
 	for _, row := range snapshot.rows {
 		isLive := false
@@ -95,6 +94,18 @@ func (snapshot captainProjection) views(now time.Time) ([]CaptainView, error) {
 	return views, nil
 }
 
+func (snapshot captainProjection) summaries(now time.Time) ([]CaptainSummary, error) {
+	views, err := snapshot.views(now)
+	if err != nil {
+		return nil, err
+	}
+	summaries := make([]CaptainSummary, 0, len(views))
+	for _, view := range views {
+		summaries = append(summaries, view.CaptainSummary)
+	}
+	return summaries, nil
+}
+
 func sessionReportsSnapshot(tx storage.Tx) (map[sessionKey]string, error) {
 	inventories, err := tx.CaptainInventories()
 	if err != nil {
@@ -106,56 +117,55 @@ func sessionReportsSnapshot(tx storage.Tx) (map[sessionKey]string, error) {
 func sessionReports(inventories []storage.CaptainInventory) (map[sessionKey]string, error) {
 	reports := map[sessionKey]string{}
 	for _, inventory := range inventories {
-		sessions, err := storedSessions(inventory.SessionsJSON)
+		entries, err := inventoryReports(inventory)
 		if err != nil {
 			return nil, err
 		}
-		for _, report := range sessions {
-			availability := textValue(report.Availability)
-			if availability != "present" && availability != "missing" && availability != "deleted" {
-				continue
-			}
-			runtime := ""
-			if present(report.Runtime) {
-				runtime = *report.Runtime
-			} else {
-				runtime = recordedSessionKey(inventory.Session, "").runtime
-			}
-			reports[recordedSessionKey(report.ID, runtime)] = availability
+		for _, report := range entries {
+			reports[report.key] = report.availability
 		}
 	}
 	return reports, nil
 }
 
+// CaptainSummary is the recurring list projection. Full views add inventories, pickup,
+// the ended-writer window and usage backfill, which callers read per Captain on demand.
+type CaptainSummary struct {
+	ID                  string                  `json:"id"`
+	SessionRef          string                  `json:"session_ref"`
+	CharterRevision     string                  `json:"charter_revision"`
+	Runtime             string                  `json:"runtime,omitempty"`
+	MachineName         *string                 `json:"machine_name,omitempty"`
+	SessionAvailability string                  `json:"session_availability"`
+	SessionLink         SessionLink             `json:"session_link"`
+	ParentID            *string                 `json:"parent_id"`
+	State               string                  `json:"state"`
+	WakeCount           int64                   `json:"wake_count"`
+	CompactionCount     *int64                  `json:"compaction_count"`
+	Reinforcement       ReinforcementView       `json:"reinforcement"`
+	Focus               json.RawMessage         `json:"focus"`
+	HandoffNote         *string                 `json:"handoff_note"`
+	CreatedAt           string                  `json:"created_at"`
+	HeartbeatAt         string                  `json:"heartbeat_at"`
+	WakeAt              string                  `json:"wake_at,omitempty"`
+	EndingAt            *string                 `json:"ending_at"`
+	NextWakeSeconds     *int64                  `json:"next_wake_seconds"`
+	MaxWakeSeconds      int64                   `json:"max_wake_seconds"`
+	StaleAt             string                  `json:"stale_at"`
+	Live                bool                    `json:"live"`
+	Stale               bool                    `json:"stale"`
+	OpenIntents         []storage.CaptainIntent `json:"open_intents"`
+	Successors          []string                `json:"successors"`
+	CleanupPending      int64                   `json:"cleanup_pending"`
+	SuccessorName       string                  `json:"successor_name"`
+}
+
 type CaptainView struct {
-	ID                  string            `json:"id"`
-	SessionRef          string            `json:"session_ref"`
-	CharterRevision     string            `json:"charter_revision"`
-	Pickup              json.RawMessage   `json:"pickup"`
-	Runtime             string            `json:"runtime,omitempty"`
-	MachineName         *string           `json:"machine_name,omitempty"`
-	SessionAvailability string            `json:"session_availability"`
-	SessionLink         SessionLink       `json:"session_link"`
-	ParentID            *string           `json:"parent_id"`
-	State               string            `json:"state"`
-	WakeCount           int64             `json:"wake_count"`
-	CompactionCount     *int64            `json:"compaction_count"`
-	Reinforcement       ReinforcementView `json:"reinforcement"`
-	Focus               json.RawMessage   `json:"focus"`
-	Sessions            json.RawMessage   `json:"sessions"`
-	HandoffNote         *string           `json:"handoff_note"`
-	CreatedAt           string            `json:"created_at"`
-	HeartbeatAt         string            `json:"heartbeat_at"`
-	WakeAt              string            `json:"wake_at,omitempty"`
-	EndingAt            *string           `json:"ending_at"`
-	NextWakeSeconds     *int64            `json:"next_wake_seconds"`
-	MaxWakeSeconds      int64             `json:"max_wake_seconds"`
-	StaleAt             string            `json:"stale_at"`
-	Live                bool              `json:"live"`
-	Stale               bool              `json:"stale"`
-	storage.CaptainDetails
-	UsageBackfill []UsageBackfillView `json:"usage_backfill"`
-	SuccessorName string              `json:"successor_name"`
+	CaptainSummary
+	Pickup        json.RawMessage              `json:"pickup"`
+	Sessions      json.RawMessage              `json:"sessions"`
+	EndedWriters  []storage.EndedCaptainWriter `json:"ended_writers"`
+	UsageBackfill []UsageBackfillView          `json:"usage_backfill"`
 }
 
 func captainViewWithContext(row storage.Captain, now time.Time, live bool, reports map[sessionKey]string, details storage.CaptainDetails) (CaptainView, error) {
@@ -189,17 +199,18 @@ func captainViewWithContext(row storage.Captain, now time.Time, live bool, repor
 			return CaptainView{}, err
 		}
 	}
-	return CaptainView{
-		ID: row.ID, SessionRef: row.SessionRef, CharterRevision: row.CharterRevision, Pickup: json.RawMessage(row.PickupJSON),
+	return CaptainView{CaptainSummary: CaptainSummary{
+		ID: row.ID, SessionRef: row.SessionRef, CharterRevision: row.CharterRevision,
 		Runtime: pickup.runtime, MachineName: pickup.MachineName,
 		SessionAvailability: observed, SessionLink: sessionTarget(row.SessionRef, "", "", observed, false),
 		ParentID: row.ParentID, State: row.State, WakeCount: row.WakeCount, CompactionCount: row.CompactionCount,
-		Reinforcement: reinforced, Focus: json.RawMessage(row.FocusJSON), Sessions: json.RawMessage(row.SessionsJSON), HandoffNote: row.HandoffNote,
+		Reinforcement: reinforced, Focus: json.RawMessage(row.FocusJSON), HandoffNote: row.HandoffNote,
 		CreatedAt: row.CreatedAt, HeartbeatAt: row.HeartbeatAt, EndingAt: row.EndingAt,
 		WakeAt: wakeAt, NextWakeSeconds: schedule, MaxWakeSeconds: contract.MaxCaptainWakeSeconds, StaleAt: timestamp(gone),
-		Live: live, Stale: row.State != "ended" && !live, CaptainDetails: details,
+		Live: live, Stale: row.State != "ended" && !live,
+		OpenIntents: details.OpenIntents, Successors: details.Successors, CleanupPending: details.CleanupPending,
 		SuccessorName: "phx captain " + short,
-	}, nil
+	}, Pickup: json.RawMessage(row.PickupJSON), Sessions: json.RawMessage(row.SessionsJSON), EndedWriters: details.EndedWriters}, nil
 }
 
 func (a *App) Captain(ctx context.Context, id string) (any, error) {
@@ -216,23 +227,46 @@ func (a *App) Captain(ctx context.Context, id string) (any, error) {
 }
 
 func (a *App) Captains(ctx context.Context, limit int) (any, error) {
+	response, err := a.CaptainList(ctx, limit, false, ConditionalRead{})
+	return response.Body, err
+}
+
+// CaptainList returns full views, or summaries for recurring reads. Its validator digests the
+// encoded body, so heartbeats, liveness deadlines and other time-only transitions change it.
+func (a *App) CaptainList(ctx context.Context, limit int, summary bool, condition ConditionalRead) (OperatorResponse, error) {
 	var snapshot captainProjection
 	var now time.Time
+	generations := a.inventories.snapshot()
 	err := a.Store.Read(ctx, func(tx storage.Tx) error {
-		rows, err := tx.Captains(limit)
+		rows, err := tx.Captains(limit, !summary)
 		if err != nil {
 			return err
 		}
 		now = a.Clock().UTC()
-		snapshot, err = captainViewSnapshot(tx, rows)
+		snapshot, err = captainViewSnapshot(tx, rows, !summary, func(tx storage.Tx) (map[sessionKey]string, error) {
+			return a.inventories.reports(tx, generations)
+		})
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return OperatorResponse{}, err
 	}
-	views, err := snapshot.views(now)
+	var captains any
+	if summary {
+		captains, err = snapshot.summaries(now)
+	} else {
+		captains, err = snapshot.views(now)
+	}
 	if err != nil {
-		return nil, err
+		return OperatorResponse{}, err
 	}
-	return map[string]any{"captains": views}, nil
+	encoded, err := encodeResponse(map[string]any{"captains": captains})
+	if err != nil {
+		return OperatorResponse{}, err
+	}
+	tag := `W/"` + contract.Digest(string(encoded.JSON)) + `"`
+	if noneMatch(condition.IfNoneMatch, tag) {
+		return OperatorResponse{ETag: tag, NotModified: true}, nil
+	}
+	return OperatorResponse{Body: encoded, ETag: tag}, nil
 }

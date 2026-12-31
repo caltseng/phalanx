@@ -85,7 +85,7 @@ Storage contention returns 503 with `Retry-After: 1`; retry with the same key. A
 unknown commit outcome, reconcile the original receipt or current state before retrying.
 Never replay with a fresh key or version.
 
-Conditional board reads return a weak `ETag` with `Cache-Control: private, no-cache`;
+Conditional board/Captain-list reads return a weak `ETag` with `Cache-Control: private, no-cache`;
 `If-None-Match` with an unchanged token returns 304. Tokens and pagination cursors are
 opaque. If a retained cursor is rejected after an upgrade, restart from the first page.
 
@@ -208,11 +208,11 @@ See [creator-owned cleanup](direct-path.md#creator-owned-session-cleanup).
 
 ## Operator board data
 
-Board lists, overview and groups are read-only projections of persisted state supporting
-the ETag reads above. Pages default to 25 entries; `limit` accepts 1-100. Follow
-`next_cursor` with the same route and filters until null. Rows can cross a live cursor;
-restart at the first page. Filtered pages inspect at most 2,000
-candidates and may be empty with a cursor. Group
+Board lists, overview and groups are read-only, ETag-readable projections of persisted
+state. Pages default to 25; `limit` accepts 1-100. Follow `next_cursor` with
+unchanged filters until null. Rows can cross a live cursor;
+restart from page one. Filtered pages inspect at most 2,000 candidates (except closed
+`pending_*_pr` filters) and may be empty with a cursor. Group
 rollups cover only the returned page (`scope: "page"`).
 
 With `kind=closed`, `closed_view=awaiting_merge` selects ready handoffs with an
@@ -220,18 +220,21 @@ observed open primary PR; `closed_view=recent` selects the rest. Cursors are
 view-specific. Omit `closed_view` for full history.
 
 `GET /v1/operator/execution-pages` streams 2-3 uncursored first pages as NDJSON
-(`section`, `status`, `etag`, `body` on `200`), Open first; pass queries as `open`,
-`awaiting`, `closed`, with optional `<section>_etag`.
+(`section`, `status`, `etag`, `body` on `200`), Open first; query parameters `open`,
+`awaiting`, `closed`, optional `<section>_etag`.
 
 PR fields and duplicate counts come only from the latest reconciler GitHub observation.
 `active_started_at` is the first attempt start; queue time
-never counts as active work. Timeline result reasons derive only from persisted
+is never active work. Timeline result reasons derive only from persisted
 outcome, check and failure fields, redact credentials and are at most 400 characters. To
-correlate an item, read `GET /v1/items/{item_id}` for its current `execution.id`, then
-page `GET /v1/operator/executions/{execution_id}/timeline`. Board UI semantics are in
+correlate an item, page `GET /v1/operator/executions/{execution_id}/timeline` using
+`execution.id` from `GET /v1/items/{item_id}`. Board UI semantics:
 [DASHBOARD.md](../DASHBOARD.md).
 
 ## GitHub observations
+
+`GET /v1/operator/deployment-candidates?repository=&base_branch=&check_name=&closed_after=`
+pages checked-in executions lacking a deployed observation for that exact check.
 
 Only the trusted runner token can post GitHub observations, local-check facts and
 reconciler heartbeats. The result API rejects writer-supplied provider facts. See

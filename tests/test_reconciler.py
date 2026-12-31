@@ -10,7 +10,7 @@ from threading import Event
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import uuid4
 
 from phalanx.api_client import APIClient, APIError
@@ -189,6 +189,24 @@ class ObservationRouteTest(SharedServerFixture, unittest.TestCase):
         status, body = self.request("/v1/reconcilers/local/heartbeat", RUNNER, {})
         self.assertEqual((status, body["runner_id"]), (200, "local"))
 
+    def test_batched_discovery_is_runner_only_and_matches_ten_empty_repository_pages(self):
+        repos = ["repo"] + [f"repo{i}" for i in range(1, 10)]
+        for repo in repos[1:]:
+            self.assertEqual(self.request("/v1/repositories", OWNER, {
+                "id": repo, "remote": f"https://github.com/example/{repo}"})[0], 200)
+        route = "/v1/issue-closure-discovery"
+        query = "?" + "&".join(f"repository_id={repo}" for repo in repos)
+        self.assertEqual(self.get(route + query, OWNER)[0], 403)
+        for invalid in ("", "?repository_id=repo&repository_id=repo", query + "&repository_id=extra",
+                        "?repository_id=bad%2Fid"):
+            self.assertEqual(self.get(route + invalid, RUNNER)[0], 422)
+        legacy = {}
+        for repo in repos:
+            status, page = self.get(f"/v1/repositories/{repo}/issue-closures", RUNNER)
+            self.assertEqual(status, 200, page)
+            legacy[repo] = page
+        self.assertEqual(self.get(route + query, RUNNER), (200, legacy))
+
 
 class APITest(unittest.TestCase):
     def test_a_dropped_connection_is_an_api_error(self):
@@ -215,6 +233,8 @@ class FakeAPI:
         self.calls.append(path)
         if path == "/v1/repositories":
             return [{"id": repo, "remote": remote} for repo, remote in self.remotes.items()]
+        if path.startswith("/v1/operator/deployment-candidates?"):
+            raise APIError("Not found", status=404)
         if path.startswith("/v1/operator/executions?"):
             rows = self.closed if "kind=closed" in path else self.executions
             if "outcome=ready_for_check_in" in path:
@@ -226,6 +246,9 @@ class FakeAPI:
                 rows = [row for row in rows if row.get("outcome") in ("cancelled", "failed")
                         and row.get("primary_pr_url")]
             return {"items": list(rows), "next_cursor": None}
+        if path.startswith("/v1/issue-closure-discovery?"):
+            return {repo: {"items": [], "next_cursor": None}
+                    for repo in parse_qs(urlsplit(path).query)["repository_id"]}
         if path.endswith("/issue-closures"):
             return {"items": [], "next_cursor": None}
         if path.endswith("/heartbeat"):
@@ -587,6 +610,19 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
                 "pr": {"number": number, "state": "closed", "merged": False, "draft": False,
                        "head_ref": item_branch(item["id"]), "head_sha": HEAD, "base_ref": "main", "base_sha": BASE}})
             self.assertTrue(response["recorded"])
+        with write_transaction(self.path) as db:
+            source = settled[-1][0]["execution"]["id"]
+            db.execute("""WITH RECURSIVE history(n) AS (
+                VALUES (1) UNION ALL SELECT n+1 FROM history WHERE n<2001
+            )
+            INSERT INTO executions(id,item_id,version,state_json,created_at,updated_at,queue_repository)
+            SELECT 'historical-' || n,item_id,version,state_json,created_at,updated_at,queue_repository
+            FROM executions CROSS JOIN history WHERE id=?""", (source,))
+            db.execute("""INSERT INTO operator_pr
+                SELECT execution.id,pr.url,pr.number,pr.state,pr.draft,pr.merged,pr.head_sha,
+                       pr.additions,pr.deletions,pr.ci,pr.ci_head_sha,pr.duplicate_count
+                FROM executions execution CROSS JOIN operator_pr pr
+                WHERE execution.id LIKE 'historical-%' AND pr.execution_id=?""", (source,))
         unfiltered = api.call("/v1/operator/executions?kind=closed&limit=100&outcome=ready_for_check_in")
         self.assertNotIn(pending["execution"]["id"], [row["id"] for row in unfiltered["items"]])
         self.assertIsNotNone(unfiltered["next_cursor"])
@@ -739,6 +775,62 @@ class ClosedReadyReconcilerTest(SharedServerFixture, unittest.TestCase):
             urls = {row[0] for row in db.execute(
                 "SELECT pr_url FROM github_observations WHERE execution_id=?", (item["execution"]["id"],))}
         self.assertEqual(urls, {"https://github.com/example/repo/pull/7", primary})
+
+
+class ClosureDiscoveryTest(unittest.TestCase):
+    def test_ten_empty_repositories_use_one_read_instead_of_ten(self):
+        remotes = {f"repo{i}": f"https://github.com/example/repo{i}" for i in range(10)}
+        for old_server in (False, True):
+            with self.subTest(old_server=old_server), TemporaryDirectory() as directory:
+                api = FakeAPI([], remotes)
+                reconciler = Reconciler({"repositories": dict.fromkeys(remotes, {}),
+                                         "reconciler_id": "test"}, Path(directory), api, github_token="test")
+                call = api.call
+
+                def discover(path, body=None):
+                    if old_server and path.startswith("/v1/issue-closure-discovery?"):
+                        api.calls.append(path)
+                        raise APIError("Not Found", 404)
+                    return call(path, body)
+
+                with patch.object(api, "call", side_effect=discover):
+                    errors = []
+                    reconciler.discover_source_issues(remotes, errors)
+                self.assertEqual(errors, [])
+                self.assertEqual(sum(path.startswith("/v1/issue-closure-discovery?") for path in api.calls), 1)
+                self.assertEqual(sum(path.endswith("/issue-closures") for path in api.calls), 10 if old_server else 0)
+
+    def test_failed_batch_retains_per_repository_failures_and_progress(self):
+        remotes = {repo: f"https://github.com/example/{repo}" for repo in ("bad", "good", "unmapped", "paused")}
+        with TemporaryDirectory() as directory:
+            api = FakeAPI([], remotes)
+            reconciler = Reconciler({"repositories": dict.fromkeys(("bad", "good", "paused"), {}),
+                                     "reconciler_id": "test"}, Path(directory), api, github_token="test")
+            reconciler.backoff["paused"] = reconciler.clock() + 60
+            original = api.call
+            candidate = {"item_id": "good-item", "execution_id": "good-execution"}
+
+            def call(path, body=None):
+                if path.startswith("/v1/issue-closure-discovery?"):
+                    self.assertEqual(parse_qs(urlsplit(path).query), {"repository_id": ["bad", "good"]})
+                    raise APIError("batch unavailable", 500)
+                if path == "/v1/repositories/bad/issue-closures":
+                    raise APIError("bad queue", 500)
+                if path == "/v1/repositories/good/issue-closures":
+                    return {"items": [candidate], "next_cursor": "good-execution"}
+                if path == "/v1/items/good-item/executions/good-execution/issue-closure":
+                    return {"claimed": False}  # Another runner already took the discovered work.
+                if path == "/v1/repositories/good/issue-closures?after=good-execution":
+                    return {"items": [], "next_cursor": None}
+                return original(path, body)
+
+            errors = []
+            with patch.object(api, "call", side_effect=call) as requests:
+                reconciler.discover_source_issues(remotes, errors)
+            self.assertEqual(errors, ["Source issue closure discovery: batch unavailable",
+                                      "bad: source issue closures: bad queue"])
+            self.assertIn("/v1/repositories/good/issue-closures?after=good-execution",
+                          [request.args[0] for request in requests.call_args_list])
 
 
 class ReconcilerPassTest(unittest.TestCase):
@@ -1245,6 +1337,34 @@ class ReconcilerPassTest(unittest.TestCase):
         self.assertTrue(any("outcome=ready_for_check_in&pending_ready_pr=true&cursor=next" in path
                             for path in api.calls))
 
+    def test_deployment_pagination_errors_do_not_replay_legacy_history(self):
+        self.config["repositories"] = {"repo": {"base_branch": "main", "post_merge_check": "deploy"}}
+        candidate = dict(execution("candidate"), outcome="checked_in")
+
+        for error, detail in ((APIError("Page unavailable", status=404), "Page unavailable"),
+                              (APIError("Service unavailable", status=503), "Service unavailable"),
+                              (None, "pagination cursor repeated")):
+            with self.subTest(detail=detail):
+                api = FakeAPI([], {}, closed=[candidate])
+                original_call = api.call
+
+                def call(path, body=None):
+                    if not path.startswith("/v1/operator/deployment-candidates?"):
+                        return original_call(path, body)
+                    api.calls.append(path)
+                    if "cursor=next" not in path:
+                        return {"items": [candidate], "next_cursor": "next"}
+                    if error is not None:
+                        raise error
+                    return {"items": [], "next_cursor": "next"}
+
+                errors = []
+                with patch.object(api, "call", side_effect=call):
+                    self.assertEqual(list(self.reconciler(api).executions(errors)), [candidate])
+                self.assertEqual(errors, [f"Recent deployments (repo): {detail}"])
+                self.assertFalse(any("kind=closed" in path and "pending_" not in path
+                                     for path in api.calls if path.startswith("/v1/operator/executions?")))
+
     def test_a_second_reconciler_cannot_share_the_state_directory(self):
         state = self.root / "state"
         state.mkdir()
@@ -1389,6 +1509,62 @@ class ReconcilerPassTest(unittest.TestCase):
         api.checked = True
         self.assertEqual(reconciler.run_pass()["checked"], 0)
         self.assertEqual((len(api.posts), len(api.local_checks)), (2, 1))
+
+
+class DeploymentCandidatesTest(SharedServerFixture, unittest.TestCase):
+    def test_deployment_candidates_filter_before_paging_and_can_restart(self):
+        api = APIClient(self.url, RUNNER)
+        for repo in ("repo", "other"):
+            self.assertEqual(self.request("/v1/repositories", OWNER, {
+                "id": repo, "remote": f"https://github.com/example/{repo}"})[0], 200)
+        now = datetime.now(UTC)
+        cutoff = (now - DEPLOYMENT_WINDOW).isoformat(timespec="microseconds")
+        recent = now.isoformat(timespec="microseconds")
+        check = "Deploy + production / US"
+
+        def completed(goal, *, repository="repo", branch=None, stamp=recent, checks=()):
+            request = {"repository_id": repository, "goal": goal, "target": "checked_in"}
+            if branch is not None:
+                request["target_branch"] = branch
+            code, item = self.request("/v1/items", OWNER, request)
+            self.assertEqual(code, 201, item)
+            row = item["execution"]
+            primary = f"https://github.com/example/{repository}/pull/7"
+            state = dict(row["state"], stage="delivery", status="completed", primary_pr=primary,
+                         final_output={"url": primary, "revision": {"head": HEAD, "base": BASE},
+                                       "merge_commit": OTHER})
+            with write_transaction(self.path) as db:
+                db.execute("UPDATE executions SET state_json=?,updated_at=? WHERE id=?",
+                           (json.dumps(state), stamp, row["id"]))
+                for i, name in enumerate(checks):
+                    at = (now + timedelta(seconds=i)).isoformat(timespec="microseconds")
+                    db.execute("""INSERT INTO github_observations
+                        (execution_id,pr_url,head_sha,digest,version,observed_at,last_observed_at,observation_json)
+                        VALUES (?,?,?,?,?,?,?,?)""",
+                               (row["id"], primary, HEAD, str(i), row["version"], at, at, json.dumps({
+                                   "deployment": {"state": "deployed", "check_name": name, "commit": OTHER}})))
+            return row["id"]
+
+        one = completed("This exact check is pending")
+        two = completed("Latest check changed", branch="main", checks=(check, check.lower()))
+        completed("Latest check succeeded", checks=(check.lower(), check))
+        completed("Different branch", branch="release")
+        completed("Different repository", repository="other")
+        completed("At the cutoff", stamp=cutoff)
+        path = "/v1/operator/deployment-candidates?" + urlencode({
+            "repository": "repo", "base_branch": "main", "check_name": check,
+            "closed_after": cutoff, "limit": 1})
+        self.assertEqual(self.get(path, "invalid")[0], 401)
+        first = api.call(path)
+        expected = sorted([one, two], reverse=True)
+        self.assertEqual([row["id"] for row in first["items"]], expected[:1])
+        later = completed("Arrived behind the current pass", stamp=(now + timedelta(seconds=1)).isoformat())
+        second = api.call(path + "&" + urlencode({"cursor": first["next_cursor"]}))
+        self.assertEqual(([row["id"] for row in second["items"]], second["next_cursor"]), (expected[1:], None))
+        restarted = api.call(path.replace("limit=1", "limit=100"))
+        self.assertEqual([row["id"] for row in restarted["items"]], [later, *expected])
+        changed_query = path.replace("base_branch=main", "base_branch=release")
+        self.assertEqual(self.get(changed_query + "&" + urlencode({"cursor": first["next_cursor"]}), RUNNER)[0], 400)
 
 
 if __name__ == "__main__":

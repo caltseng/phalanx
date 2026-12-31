@@ -60,7 +60,7 @@ func archiveStatus(tx storage.Tx, sessionID string) (ArchiveStatusView, error) {
 		ids = append(ids, captain.ID)
 		matching = append(matching, captain)
 	}
-	details, err := tx.CaptainDetailsBatch(ids)
+	details, err := tx.CaptainDetailsBatch(ids, false)
 	if err != nil {
 		return result, err
 	}

@@ -327,7 +327,7 @@
         return read(path, signal, "text/plain");
       },
       async captains({ signal }) {
-        return projected("/v1/captains?limit=25", signal, page => ({
+        return projected("/v1/captains?limit=25&view=summary", signal, page => ({
           captains: pageRows(page.captains, 25).map(captain), nextCursor: null
         }));
       },

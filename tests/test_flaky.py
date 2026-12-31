@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from phalanx.api_client import APIError
 from phalanx.flaky import (
     FLAG_PREFIX, Ledger, classify, execution_signals, flag_kind, parse_signal,
     quarantine_flags, run_evidence, signal_text, sync_flags, validate_registry,
@@ -50,6 +51,8 @@ class FakeAPI:
             return [{"id": "repo", "remote": "https://github.com/example/repo"}]
         if route.startswith("/v1/operator/executions?"):
             return {"items": self.executions if "kind=open" in route else [], "next_cursor": None}
+        if route.startswith("/v1/issue-closure-discovery?"):
+            raise APIError("Not Found", 404)
         if route.endswith("/issue-closures"):
             return {"items": [], "next_cursor": None}
         if route.endswith("/heartbeat"):

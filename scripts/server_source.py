@@ -6,7 +6,15 @@ import subprocess
 
 
 POSTGRES = "server/internal/postgres/"
-SQLITE_SCHEMA = "server/internal/sqlite/schema.sql"
+SQLITE = "server/internal/sqlite/"
+SQLITE_SCHEMA = SQLITE + "schema.sql"
+
+# Reviewed additive transitions, pinned to their exact source and target builds.
+# Each target's Upgrade records the step and each source's store uses servesAdditive.
+_SQLITE_ADDITIVE_RELEASES = {
+    30: "73427f26f47cb62b63bbce001bdf1cb3e5115567",
+    31: "baaca245ef4337dcb2150e46f6e2553f49ed772d",
+}
 
 # 2026-12-15 rollout bridge: remove once the serving and eligible rollback
 # revisions all carry migration-ledger.json. These exact admin.go blobs (from
@@ -42,6 +50,30 @@ def sqlite_version(sql):
     return int(versions[0])
 
 
+def sqlite_additive_extension(repo, deployed, candidate, before, after):
+    if before >= after or after - before >= len(_SQLITE_ADDITIVE_RELEASES):
+        return False
+    releases = [_SQLITE_ADDITIVE_RELEASES.get(version) for version in range(before, after + 1)]
+    if not all(releases):
+        return False
+
+    def objects(commit, *paths):
+        return git(repo, "rev-parse", *(f"{commit}:{path}" for path in paths))
+
+    # Bind the endpoints to the reviewed schema and runtime code, not just their
+    # user_version. Bind every applied SQL file to the release that reviewed it.
+    source = (SQLITE_SCHEMA, SQLITE + "admin.go", SQLITE + "store.go")
+    target = (*source, SQLITE + "upgrades")
+    if (objects(deployed, *source) != objects(releases[0], *source)
+            or objects(candidate, *target) != objects(releases[-1], *target)):
+        return False
+    for version, release in enumerate(releases[1:], before + 1):
+        path = f"{SQLITE}upgrades/{version:03d}.sql"
+        if objects(candidate, path) != objects(release, path):
+            return False
+    return True
+
+
 def migration_ledger(repo, commit):
     manifest = "migration-ledger.json"
     tree = git(repo, "ls-tree", "-r", commit, "--", POSTGRES + manifest,
@@ -67,6 +99,9 @@ def migration_ledger(repo, commit):
     if not isinstance(entries, list) or not entries or any(
         not isinstance(entry, list) or len(entry) != 2 or not isinstance(entry[0], str)
         or type(entry[1]) is not bool for entry in entries
-    ) or [name for name, _ in entries] != sorted(blobs):
+    ) or [name for name, _ in entries] != sorted(blobs) or any(
+        not re.fullmatch(rf"{version:03d}_.+\.sql", name)
+        for version, (name, _) in enumerate(entries, 1)
+    ):
         raise ValueError("Cannot read a complete PostgreSQL migration ledger in file order")
     return [("migrations/" + name, blobs[name], additive) for name, additive in entries]

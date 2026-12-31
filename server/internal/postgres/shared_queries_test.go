@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/caltseng/phalanx/server/internal/sqlite"
@@ -116,6 +119,70 @@ func TestSharedQueriesPreserveStorageContract(t *testing.T) {
 				t.Fatal(err)
 			}
 			if err := store.Write(ctx, func(tx storage.Tx) error {
+				pr := "https://github.com/example/repo/pull/1"
+				stamp := "2026-12-02T00:00:01.000000+00:00"
+				payload := func(head string) string { return `{"pr":{"head_sha":"` + head + `"}}` }
+				for _, head := range []string{"tie-z", "tie-a"} {
+					if _, err := tx.RecordObservation("execution", pr, head, head, 1, stamp, payload(head)); err != nil {
+						return err
+					}
+				}
+				if _, err := tx.RecordLocalChecks("execution", "tie-a", 1, stamp, `["tie-a only"]`); err != nil {
+					return err
+				}
+				closedPR := "https://github.com/example/repo/pull/2"
+				if _, err := tx.RecordObservation("closed-execution", closedPR, "head", "deploy", 1, testdb.QueryTime, `{"deployment":{}}`); err != nil {
+					return err
+				}
+				if _, err := tx.RecordObservation("closed-execution", closedPR, "newer", "newer", 1, stamp, payload("newer")); err != nil {
+					return err
+				}
+				latest, err := tx.LatestObservationTime("execution")
+				if err != nil || latest == nil || *latest != stamp {
+					t.Fatal("wrong freshness cutoff", latest, err)
+				}
+				missing, err := tx.LatestObservationTime("absent")
+				if err != nil || missing != nil {
+					t.Fatal("empty observations must have no cutoff", missing, err)
+				}
+				all, err := tx.ObservationProjections("")
+				if err != nil {
+					return err
+				}
+				for _, id := range []string{"execution", "closed-execution", "absent"} {
+					scoped, err := tx.ObservationProjections(id)
+					if err != nil {
+						return err
+					}
+					expected := slices.DeleteFunc(slices.Clone(all), func(row storage.ObservationProjection) bool { return row.ExecutionID != id })
+					if len(scoped) != len(expected) || len(scoped) > 0 && scoped[0].ObservationJSON != expected[0].ObservationJSON {
+						t.Fatal("scoped projection changed eligibility or tie order", id, scoped, expected)
+					}
+					if id == "execution" && (len(scoped) != 1 || scoped[0].ObservationJSON != payload("tie-a") ||
+						scoped[0].FailuresJSON == nil || *scoped[0].FailuresJSON != `["tie-a only"]`) {
+						t.Fatal("scoped projection did not keep the selected head and its checks", scoped)
+					}
+					if id == "closed-execution" && (len(scoped) != 1 || scoped[0].LastObservedAt != testdb.QueryTime) {
+						t.Fatal("newer non-deployment observation masked the terminal deployment", scoped)
+					}
+				}
+				retryAt := "2026-12-02T00:00:02.000000+00:00"
+				if _, err := tx.RecordObservation("execution", pr, "tie-z", "tie-z", 1, retryAt, payload("tie-z")); err != nil {
+					return err
+				}
+				scoped, err := tx.ObservationProjections("execution")
+				if err != nil {
+					return err
+				}
+				if len(scoped) != 1 || scoped[0].ObservedAt != stamp || scoped[0].LastObservedAt != retryAt ||
+					scoped[0].ObservationJSON != payload("tie-z") || scoped[0].CheckedAt != nil {
+					t.Fatal("retry did not refresh only the selected observation", scoped)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Write(ctx, func(tx storage.Tx) error {
 				row, err := tx.Execution("item", "execution")
 				if err != nil {
 					return err
@@ -179,6 +246,42 @@ func TestSharedQueriesPreserveStorageContract(t *testing.T) {
 				event, _, stamp, err := tx.LatestIssueClosure(row.ID)
 				if err != nil || event != "issue_closure_claimed" || stamp != claimTime {
 					t.Fatal("closure claim was not persisted", event, stamp, err)
+				}
+				for _, id := range []string{"small", "empty"} {
+					if err := tx.Register(id, "https://github.com/example/"+id, testdb.QueryTime); err != nil {
+						return err
+					}
+				}
+				for n := 0; n < 53; n++ {
+					repo := "repo"
+					if n == 52 {
+						repo = "small"
+					}
+					itemID, executionID := fmt.Sprintf("batch-item-%02d", n), fmt.Sprintf("batch-execution-%02d", n)
+					if err := tx.InsertItem(storage.Item{ID: itemID, RepositoryID: repo, Request: request, CreatedAt: testdb.QueryTime}); err != nil {
+						return err
+					}
+					if err := tx.InsertExecution(executionID, itemID, testdb.ClosedQueryState, "{}", testdb.QueryTime, repo, 0, 0, nil); err != nil {
+						return err
+					}
+				}
+				repos := []string{"small", "repo", "empty"}
+				pages, err := tx.IssueClosureFirstPages(repos, claimTime, 51)
+				if err != nil {
+					return err
+				}
+				if len(pages["repo"]) != 51 || len(pages["small"]) != 1 || len(pages["empty"]) != 0 {
+					t.Fatalf("batch did not retain separate page limits: %+v", pages)
+				}
+				for _, repo := range repos {
+					single, err := tx.IssueClosureCandidates(repo, "", claimTime, 51)
+					if err != nil || !reflect.DeepEqual(pages[repo], single) {
+						t.Fatalf("%s: batch differs from single-repo page: %v", repo, err)
+					}
+				}
+				remaining, err := tx.IssueClosureCandidates("repo", pages["repo"][49].ExecutionID, claimTime, 51)
+				if err != nil || len(remaining) != 3 || remaining[2].ExecutionID != "issue-execution" {
+					t.Fatalf("continuation lost remaining or expired work: %v, %v", remaining, err)
 				}
 				return nil
 			}); err != nil {

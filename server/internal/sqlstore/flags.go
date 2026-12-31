@@ -1,6 +1,9 @@
 package sqlstore
 
 import (
+	"slices"
+	"strings"
+
 	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
@@ -201,21 +204,36 @@ func (tx *Tx) RegisteredSessionReferences() ([]storage.SessionReference, error) 
 	return result, rows.Err()
 }
 
-func (tx *Tx) AllArchivedSessions() (map[string]bool, error) {
-	rows, err := tx.conn.QueryContext(tx.ctx, "SELECT session_id FROM session_archives")
+func (tx *Tx) ArchivedSessions(sessionIDs []string) (map[string]bool, error) {
+	result := map[string]bool{}
+	// Bound SQL parameters without round-tripping native IDs through database JSON.
+	for batch := range slices.Chunk(sessionIDs, 500) {
+		args := make([]any, len(batch))
+		for i, id := range batch {
+			args[i] = id
+		}
+		if err := tx.collectArchivedSessions(result, args); err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
+}
+
+func (tx *Tx) collectArchivedSessions(result map[string]bool, args []any) error {
+	rows, err := tx.conn.QueryContext(tx.ctx, "SELECT session_id FROM session_archives WHERE session_id IN (?"+
+		strings.Repeat(",?", len(args)-1)+")", args...)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer rows.Close()
-	result := map[string]bool{}
 	for rows.Next() {
 		var value string
 		if err := rows.Scan(&value); err != nil {
-			return nil, err
+			return err
 		}
 		result[value] = true
 	}
-	return result, rows.Err()
+	return rows.Err()
 }
 
 func (tx *Tx) UnresolvedArchives(limit int) ([]storage.UnresolvedArchive, error) {
@@ -296,23 +314,40 @@ func (tx *Tx) QuarantineWaits(executionID string) ([]storage.QuarantineWait, err
 }
 
 func (tx *Tx) ObservationProjections(executionID string) ([]storage.ObservationProjection, error) {
-	query := `WITH latest AS (
-		SELECT o.*,e.item_id,e.state_json,e.handoff_head,e.updated_at AS closed_at,
-		row_number() OVER (PARTITION BY o.execution_id ORDER BY o.last_observed_at DESC,o.observed_at DESC,
-			o.pr_url,o.head_sha,o.digest) AS rank
-		FROM github_observations o JOIN executions e ON e.id=o.execution_id
-		WHERE (e.status NOT IN ` + tx.terminalStatuses() + ` OR (e.status=` + tx.text("completed") + `
-			AND ` + tx.json("e.state_json", "final_output", "merge_commit") + ` IS NOT NULL
-			AND ` + tx.sql("json_type(o.observation_json,'$.deployment')", "bytes(json_typeof(o.observation_json::json -> 'deployment'))") + `=` + tx.text("object") + `))`
-	parameters := []any{}
+	open := `e.status NOT IN ` + tx.terminalStatuses()
+	merged := `e.status=` + tx.text("completed") + ` AND ` + tx.json("e.state_json", "final_output", "merge_commit") + ` IS NOT NULL`
+	deployment := tx.sql("json_type(o.observation_json,'$.deployment')", "bytes(json_typeof(o.observation_json::json -> 'deployment'))") + `=` + tx.text("object")
+	const observationOrder = `o.last_observed_at DESC,o.observed_at DESC,o.pr_url,o.head_sha,o.digest`
+	scope, single, parameters := "", "", []any{}
+	rank := `row_number() OVER (PARTITION BY o.execution_id ORDER BY ` + observationOrder + `)`
 	if executionID != "" {
-		query += " AND e.id=?"
+		scope = " AND e.id=?"
+		// One execution needs only its newest eligible row, so seek operator_observed instead of ranking history.
+		rank, single = "1", " AND o.execution_id=? ORDER BY "+observationOrder+" LIMIT 1"
 		parameters = append(parameters, executionID)
 	}
-	query += `) SELECT latest.item_id,latest.execution_id,latest.state_json,latest.closed_at,
+	query := `WITH latest AS (
+		SELECT o.*,e.item_id,e.state_json,e.handoff_head,e.updated_at AS closed_at,
+		` + rank + ` AS rank
+		FROM github_observations o JOIN executions e ON e.id=o.execution_id
+		WHERE (` + open + ` OR (` + merged + ` AND ` + deployment + `))` + single + `
+		) SELECT latest.item_id,latest.execution_id,latest.state_json,latest.closed_at,
 		latest.observed_at,latest.last_observed_at,latest.observation_json,latest.handoff_head,checked.checked_at,checked.failures_json
 		FROM latest LEFT JOIN local_check_results checked ON checked.execution_id=latest.execution_id AND checked.head_sha=latest.head_sha
 		WHERE rank=1 ORDER BY latest.execution_id`
+	if tx.conn.dialect == Postgres {
+		// Seek the latest eligible row per execution via operator_observed. Test deployment
+		// object presence before LIMIT, but leave state and expiry handling to the evaluator.
+		query = `SELECT e.item_id,e.id,e.state_json,e.updated_at,
+			latest.observed_at,latest.last_observed_at,latest.observation_json,e.handoff_head,checked.checked_at,checked.failures_json
+			FROM executions e JOIN LATERAL (
+				SELECT o.observed_at,o.last_observed_at,o.observation_json,o.head_sha
+				FROM github_observations o WHERE o.execution_id=e.id AND (` + open + ` OR ` + deployment + `)
+				ORDER BY ` + observationOrder + ` LIMIT 1
+			) latest ON true
+			LEFT JOIN local_check_results checked ON checked.execution_id=e.id AND checked.head_sha=latest.head_sha
+			WHERE (` + open + ` OR (` + merged + `))` + scope + ` ORDER BY e.id`
+	}
 	rows, err := tx.conn.QueryContext(tx.ctx, query, parameters...)
 	if err != nil {
 		return nil, err

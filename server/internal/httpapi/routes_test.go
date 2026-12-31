@@ -61,6 +61,7 @@ POST /v1/items/{itemID}/executions/{executionID}/retry-finalization
 POST /v1/items/{itemID}/executions/{executionID}/rerun`, "owner", "Owner token required"},
 	{`
 GET /v1/runner/status
+GET /v1/issue-closure-discovery
 GET /v1/repositories/{repositoryID}/issue-closures
 POST /v1/items/{itemID}/executions/{executionID}/github-observation
 POST /v1/items/{itemID}/executions/{executionID}/quarantine-soak
@@ -115,6 +116,7 @@ GET /v1/issue-scout
 GET /v1/flags
 GET /v1/operator/executions
 GET /v1/operator/execution-pages
+GET /v1/operator/deployment-candidates
 GET /v1/operator/overview
 GET /v1/operator/pickup-links
 GET /v1/dispatch/settings

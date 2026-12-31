@@ -107,6 +107,11 @@ type CaptainInventory struct {
 	Session, SessionsJSON string
 }
 
+// CaptainInventoryVersion changes whenever the Captain's stored inventory is rewritten.
+type CaptainInventoryVersion struct {
+	ID, Session, Version string
+}
+
 type Dependency struct {
 	Link
 	ExecutionID  *string

@@ -1,5 +1,5 @@
 PRAGMA application_id=1346915416;
-PRAGMA user_version=30;
+PRAGMA user_version=31;
 
 CREATE TABLE attempts (
         id TEXT PRIMARY KEY NOT NULL,
@@ -413,6 +413,12 @@ CREATE INDEX operator_open ON executions ((CASE status WHEN 'waiting_for_input' 
         WHERE NOT (status IN ('completed', 'failed', 'cancelled'));
 
 CREATE UNIQUE INDEX operator_pr_execution ON operator_pr(execution_id);
+
+CREATE INDEX reconciler_closed_outcome ON executions(outcome, updated_at DESC, id DESC)
+    WHERE status IN ('completed','failed','cancelled');
+
+CREATE INDEX reconciler_stopped_primary ON executions(updated_at DESC, id DESC)
+    WHERE status IN ('failed','cancelled') AND json_extract(state_json,'$.primary_pr') IS NOT NULL;
 
 CREATE INDEX operator_retry ON executions(retry_at) WHERE NOT (status IN ('completed', 'failed', 'cancelled'));
 

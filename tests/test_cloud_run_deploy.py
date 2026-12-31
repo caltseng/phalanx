@@ -534,6 +534,11 @@ class AdditivePlanTest(unittest.TestCase):
         manifest = cls.repo / manifest_path
         original = json.loads((root / manifest_path).read_text(encoding="utf-8"))
         manifest.write_text(json.dumps(original), encoding="utf-8")
+        sqlite = cls.repo / "server/internal/sqlite/schema.sql"
+        sql = "PRAGMA user_version=30;\nCREATE TABLE example(id INTEGER);\n"
+        sqlite.write_text(sql, encoding="utf-8")
+        for filename in ("admin.go", "store.go"):
+            sqlite.with_name(filename).write_text("// reviewed SQLite runtime\n", encoding="utf-8")
         cls.commits["tolerant"] = cls.commit("tolerant")
         latest = max(migrations.glob("*.sql"))
         number = int(latest.name.split("_", 1)[0]) + 1
@@ -545,11 +550,31 @@ class AdditivePlanTest(unittest.TestCase):
                               ("ambiguous", original + [{"name": name, "additive": True, "Additive": False}])):
             manifest.write_text(json.dumps(entries), encoding="utf-8")
             cls.commits[kind] = cls.commit(kind)
+        migration = migrations / name
+        gap = f"{number + 1:03d}_future.sql"
+        migration.rename(migrations / gap)
+        manifest.write_text(json.dumps(original + [[gap, True]]), encoding="utf-8")
+        cls.commits["gap"] = cls.commit("gapped PostgreSQL ledger")
+        (migrations / gap).rename(migration)
         manifest.write_text(json.dumps(additive), encoding="utf-8")
-        sqlite = cls.repo / "server/internal/sqlite/schema.sql"
-        sql = sqlite.read_text(encoding="utf-8")
-        sqlite.write_text(re.sub(r"(?<=user_version=)\d+", "987", sql), encoding="utf-8")
-        cls.commits["sqlite"] = cls.commit("additive and SQLite schema change")
+        upgrade = sqlite.parent / "upgrades" / "031.sql"
+        upgrade.parent.mkdir()
+        create = "CREATE INDEX example_id ON example(id);\n"
+        sqlite.write_text(sql.replace("=30", "=31") + create, encoding="utf-8")
+        upgrade.write_text(create + "PRAGMA user_version=31;\n", encoding="utf-8")
+        cls.commits["paired"] = cls.commit("reviewed paired extension")
+        upgrade.write_text("DROP TABLE example;\nPRAGMA user_version=31;\n", encoding="utf-8")
+        cls.commits["sqlite"] = cls.commit("additive PostgreSQL with nonadditive SQLite upgrade")
+        upgrade.unlink()
+        sqlite.write_text(sql.replace("=30", "=29"), encoding="utf-8")
+        cls.commits["downgrade"] = cls.commit("additive PostgreSQL with SQLite downgrade")
+        manifest.write_text(json.dumps(original), encoding="utf-8")
+        migration.unlink()
+        cls.commits["sqlite-only"] = cls.commit("SQLite-only downgrade")
+        sqlite.write_text(sql + "DROP TABLE example;\n", encoding="utf-8")
+        cls.commits["sqlite-drift"] = cls.commit("SQLite schema changed without a version bump")
+        migration.write_text("CREATE TABLE future(id int);\n")
+        manifest.write_text(json.dumps(additive), encoding="utf-8")
         sqlite.write_text(sql, encoding="utf-8")
         first = sorted((cls.repo / "server/internal/postgres/migrations").glob("*.sql"))[0]
         first.write_text(first.read_text(encoding="utf-8") + "-- rewritten\n", encoding="utf-8")
@@ -566,21 +591,28 @@ class AdditivePlanTest(unittest.TestCase):
         cls.directory.cleanup()
 
     def plan(self, deployed, candidate):
-        return deploy["plan"](str(self.repo), self.commits[deployed], self.commits[candidate])
+        releases = {30: self.commits["tolerant"], 31: self.commits["paired"]}
+        with mock.patch.object(server_source, "_SQLITE_ADDITIVE_RELEASES", releases):
+            return deploy["plan"](str(self.repo), self.commits[deployed], self.commits[candidate])
 
     def test_deploys_declared_additive_migrations_past_a_tolerant_serving_build(self):
         action, reason = self.plan("tolerant", "true")
         self.assertEqual(action, "deploy")
         self.assertIn("_future.sql must already be applied", reason)
 
+    def test_deploys_reviewed_paired_sqlite_and_postgres_extension(self):
+        action, reason = self.plan("tolerant", "paired")
+        self.assertEqual(action, "deploy")
+        self.assertIn("_future.sql must already be applied", reason)
+
     def test_refuses_nonadditive_changes_including_combined_sqlite_changes(self):
-        for candidate in ("false", "rewritten", "sqlite"):
+        for candidate in ("false", "rewritten", "sqlite", "downgrade", "sqlite-only", "sqlite-drift"):
             with self.subTest(candidate=candidate), \
                     self.assertRaisesRegex(Refusal, "different PostgreSQL or logical SQLite schema"):
                 self.plan("tolerant", candidate)
 
     def test_refuses_unrecognized_ledgers(self):
-        for candidate in ("unordered", "ambiguous"):
+        for candidate in ("unordered", "ambiguous", "gap"):
             with self.subTest(candidate=candidate), \
                     self.assertRaisesRegex(Refusal, "complete PostgreSQL migration ledger"):
                 self.plan("tolerant", candidate)
