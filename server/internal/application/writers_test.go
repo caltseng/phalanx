@@ -385,7 +385,7 @@ func TestCaptainListRetainsPerCaptainCleanupLimit(t *testing.T) {
 	}
 }
 
-func writerStore(t *testing.T, total, building int64) (*App, *sql.DB) {
+func writerStore(t testing.TB, total, building int64) (*App, *sql.DB) {
 	t.Helper()
 	store, db := dependencyStore(t)
 	stamp := timestamp(time.Now())
