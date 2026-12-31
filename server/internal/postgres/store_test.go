@@ -57,6 +57,48 @@ func (c *statementCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ p
 
 func (c *statementCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
+type schemaUnlockTracer struct {
+	onUnlock func(context.Context, uint32)
+}
+
+func (t *schemaUnlockTracer) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if t.onUnlock != nil && strings.HasPrefix(data.SQL, "SELECT pg_advisory_unlock_shared(") {
+		t.onUnlock(ctx, conn.PgConn().PID())
+	}
+	return ctx
+}
+
+func (*schemaUnlockTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func TestBoundedCleanupDiscardsConnectionAfterCancellation(t *testing.T) {
+	db, dsn := fixture(t)
+	initialize(t, db)
+	trace := &schemaUnlockTracer{}
+	store, err := open(context.Background(), dsn, 1, true, trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var discarded, replacement uint32
+	trace.onUnlock = func(cleanup context.Context, pid uint32) {
+		discarded = pid
+		cancel()
+		if !errors.Is(cleanup.Err(), context.Canceled) {
+			t.Error("schema unlock outlived the producer context")
+		}
+	}
+	err = store.Write(storage.WithBoundedCleanup(ctx), func(storage.Tx) error { return nil })
+	if discarded == 0 || err == nil || !strings.Contains(err.Error(), "schema unlock failed") {
+		t.Fatalf("interrupted cleanup did not fail: pid=%d err=%v", discarded, err)
+	}
+	trace.onUnlock = func(_ context.Context, pid uint32) { replacement = pid }
+	if err := store.Health(context.Background()); err != nil || replacement == 0 || replacement == discarded {
+		t.Fatalf("pool reused an uncertain connection: old=%d new=%d err=%v", discarded, replacement, err)
+	}
+}
+
 func TestRealPostgresContentionClassificationAndRecovery(t *testing.T) {
 	db, dsn := fixture(t)
 	initialize(t, db)

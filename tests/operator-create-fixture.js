@@ -98,6 +98,7 @@
     let maximum = 5;
     let buildingMaximum = 2;
     let dispatchPaused = true;
+    let buildingReservations = [];
     let lostResponse;
     let revoked = false;
     const rememberedKey = "phalanx-scribe-owner-token";
@@ -147,6 +148,7 @@
         }
         return json({ paused: dispatchPaused, aging_seconds: 99, max_writers: maximum, active_writers: 3,
           max_building_writers: buildingMaximum, building_writers: 2, delivering_writers: 1,
+          building_reservations: buildingReservations,
           paused_scopes: dispatchPaused ? [
             { runtime: "codex", account: "", reason: "Quota exhausted", paused_at: "2026-01-01T00:00:00Z" }
           ] : [],
@@ -360,6 +362,12 @@
     await until(() => capacityInput.value === "7");
     assert(listRows(capacity)[2] === "Total 3/7",
       "Refresh reads persisted effective capacity");
+    buildingMaximum = 4;
+    buildingReservations = [{ writer_id: "rework-writer", age_seconds: 45, slots: 1 }];
+    refreshCapacity.click();
+    await until(() => listRows(capacity)[1]?.includes("rework-writer"));
+    assert(listRows(capacity)[1] === "Building reserved: rework-writer, 1 slot, requested 45 seconds ago",
+      "Capacity settings show the reserved writer, slot count and request age");
     const scoutForm = doc.querySelector("#operator-scout-form");
     const scoutCadence = doc.querySelector("#operator-scout-cadence");
     const scoutStatus = doc.querySelector("#operator-scout-status");

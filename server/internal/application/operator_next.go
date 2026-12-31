@@ -42,7 +42,6 @@ func operatorNextStepFor(row storage.OperatorRow, state State, decision *PickupD
 		}
 		return step(summary, "A Captain starts a writer that "+action, captain)
 	}
-	capacity := current.Pickup.Capacity
 	switch {
 	case state.Stopping != nil && live:
 		return step("Stopping: the bound writer has not confirmed that it stopped",
@@ -79,13 +78,13 @@ func operatorNextStepFor(row storage.OperatorRow, state State, decision *PickupD
 		return writerStep(summary, "confirms it is resolved and resumes work")
 	case row.Status == "queued" && !live && decision != nil:
 		return queuedStep(row, *decision, current, step, captain, owner)
+	case live && present(row.BuildingRequestedAt) && !boolValue(row.WriterBuilding):
+		since = row.BuildingRequestedAt
+		reason := current.Pickup.buildingWait(*row.BuildingRequestedAt, textValue(row.WriterID))
+		return writerStep(reason, "retries acquiring a Building slot before making changes")
 	case row.Status == "queued":
 		return writerStep("The writer finished a step and has not started the next one",
 			"starts the next step: "+stageActions[state.Stage])
-	case present(row.BuildingRequestedAt) && !boolValue(row.WriterBuilding):
-		since = row.BuildingRequestedAt
-		return writerStep(fmt.Sprintf("Waiting for a building slot (%d of %d in use)",
-			capacity.BuildingWriters, capacity.MaxBuildingWriters), "resumes as soon as a building slot frees up")
 	case row.Stage == "delivery" && row.Status == "waiting_for_external":
 		return deliveryStep(row, state, step, writerStep)
 	case row.Status == "waiting_for_external":

@@ -16,6 +16,7 @@ from unittest import mock
 from phalanx import prepared_checks, prepared_native, shift, shift_cli, workspaces
 from phalanx.api_client import APIClient, APIError
 from phalanx.charter import load_charter
+from phalanx.github import GitHubError
 from phalanx.issue_scout_client import scout as shift_scout
 from phalanx.work_cli import credential
 
@@ -285,6 +286,123 @@ class PreparedChecksTest(unittest.TestCase):
 
 
 class ShiftWakeTest(ShiftFixture, unittest.TestCase):
+    def _bound_writer(self, captain, session):
+        item = self.item(target="checked_in")
+        launched = shift.launch(self.api, self.config, self.charter, captain, item["id"])
+        route = f"/v1/items/{item['id']}/executions/{launched['execution_id']}"
+        self.api(route + "/writer", method="PATCH", body={
+            "captain_id": captain, "writer_id": launched["writer"]["id"], "session_id": session})
+        return launched, route
+
+    def test_wake_surfaces_external_wait_only_when_all_referenced_prs_are_terminal(self):
+        captain = shift.start(self.api, self.charter, "resume-captain", config=self.config)["captain"]["id"]
+        writer, route = self._bound_writer(captain, "parked-writer")
+        base_url, token = credential(Path(writer["worktree"]))
+        writer_api = APIClient(base_url, token).call
+        binding = writer_api("/v1/writer")
+        writer_api(route + "/result", body={
+            "attempt_id": binding["writer"]["attempt_id"], "stage": "development",
+            "expected_version": binding["version"], "outcome": "external_wait",
+            "wait": {"reason": "Wait for prerequisites",
+                     "trigger": "[PR #27](https://github.com/e/o/pull/27), other #28, "
+                                "#30/#31; wait for #32 and https://github.com/e/o/pull/33/files"}})
+
+        def wake():
+            return shift.wake(self.api, self.charter, captain, config=self.config)
+
+        with mock.patch.dict(os.environ, {"PHALANX_GITHUB_TOKEN": "fixture"}), \
+                mock.patch.object(shift, "GitHubClient") as github:
+            lookup = github.return_value.get_pull_request
+            merged = SimpleNamespace(state="closed", merged=True)
+            closed = SimpleNamespace(state="closed", merged=False)
+            lookup.side_effect = [merged, closed, merged, merged, merged, SimpleNamespace(state="open", merged=False)]
+            self.assertEqual(wake()["resume_trigger_met"], [])
+            lookup.side_effect = [merged, closed, GitHubError("get pull request", "unavailable"), merged, merged, merged]
+            uncertain = wake()
+            self.assertEqual(uncertain["resume_trigger_met"], [])
+            self.assertIn("https://github.com/e/o/pull/30", uncertain["resume_trigger_observation_errors"])
+            lookup.side_effect = [merged, closed, merged, merged, merged, merged]
+            observed = wake()
+            entry, = observed["resume_trigger_met"]
+            self.assertEqual(entry["session_id"], "parked-writer")
+            self.assertEqual(entry["execution_id"], writer["execution_id"])
+            self.assertEqual(entry["pull_requests"], {"https://github.com/e/o/pull/27": "merged",
+                                                      "https://github.com/e/o/pull/28": "closed",
+                                                      "https://github.com/e/o/pull/30": "merged",
+                                                      "https://github.com/e/o/pull/31": "merged",
+                                                      "https://github.com/e/o/pull/32": "merged",
+                                                      "https://github.com/e/o/pull/33": "merged"})
+            self.assertEqual(observed["status"]["items"][0]["status"], "waiting_for_external")
+
+    def test_wake_flags_old_binding_without_progress_but_respects_threshold_and_recent_progress(self):
+        captain = shift.start(self.api, self.charter, "stall-captain", config=self.config)["captain"]["id"]
+        writer, route = self._bound_writer(captain, "stalled-writer")
+        old = (datetime.now(UTC) - timedelta(minutes=35)).isoformat()
+        with write_transaction(self.database) as db:
+            db.execute("UPDATE writers SET confirmed_at=? WHERE id=?", (old, writer["writer"]["id"]))
+            db.execute("UPDATE operator_progress SET last_advanced_at=? WHERE execution_id=?",
+                       (old, writer["execution_id"]))
+        observed = shift.wake(self.api, self.charter, captain, config=self.config)
+        entry, = observed["writer_stalled"]
+        self.assertEqual(entry["session_id"], "stalled-writer")
+        self.assertIsNone(entry["last_progress_at"])
+        relaxed = shift.wake(self.api, self.charter, captain,
+                             config={**self.config, "writer_stall_seconds": 3600})
+        self.assertEqual(relaxed["writer_stalled"], [])
+        base_url, token = credential(Path(writer["worktree"]))
+        writer_api = APIClient(base_url, token).call
+
+        def pause_dispatch(paused):
+            self.assertEqual(self.request("/v1/dispatch/settings", OWNER, {"paused": paused}, method="PUT")[0], 200)
+
+        pause_dispatch(True)
+        self.assertTrue(shift.wake(self.api, self.charter, captain, config=self.config)["writer_stalled"])
+        binding = writer_api("/v1/writer")
+        writer_api(route + "/result", body={
+            "attempt_id": binding["writer"]["attempt_id"], "stage": "development",
+            "expected_version": binding["version"], "outcome": "succeeded", "candidate": "a" * 40})
+        queued = shift.wake(self.api, self.charter, captain, config=self.config)
+        self.assertEqual(queued["status"]["items"][0]["status"], "queued")
+        with write_transaction(self.database) as db:
+            db.execute("UPDATE executions SET ready_since=? WHERE id=?",
+                       (int(datetime.fromisoformat(old).timestamp() * 1000), writer["execution_id"]))
+        pause_dispatch(False)
+        self.assertEqual(shift.wake(self.api, self.charter, captain, config=self.config)["writer_stalled"], [])
+        with write_transaction(self.database) as db:
+            db.execute("UPDATE operator_progress SET last_advanced_at=? WHERE execution_id=?",
+                       (old, writer["execution_id"]))
+        self.assertTrue(shift.wake(self.api, self.charter, captain, config=self.config)["writer_stalled"])
+        pause_dispatch(True)
+        self.assertEqual(shift.wake(self.api, self.charter, captain, config=self.config)["writer_stalled"], [])
+        pause_dispatch(False)
+        with write_transaction(self.database) as db:
+            db.execute("UPDATE writers SET building=0, building_requested_at=? WHERE id=?",
+                       (old, writer["writer"]["id"]))
+        self._bound_writer(captain, "occupying-builder")
+
+        def set_building_limit(limit):
+            self.assertEqual(self.request("/v1/dispatch/settings", OWNER, {
+                "max_building_writers": limit, "max_writers": 2}, method="PUT")[0], 200)
+
+        def stalled_sessions():
+            return [entry["session_id"] for entry in
+                    shift.wake(self.api, self.charter, captain, config=self.config)["writer_stalled"]]
+
+        set_building_limit(1)
+        self.assertEqual(stalled_sessions(), [])
+        set_building_limit(2)
+        self.assertEqual(stalled_sessions(), ["stalled-writer"])
+
+        with write_transaction(self.database) as db:
+            db.execute("UPDATE executions SET state_json=json_set(state_json, '$.status', 'running', '$.wait', NULL)"
+                       " WHERE id=?", (writer["execution_id"],))
+        set_building_limit(1)
+        self.assertEqual(stalled_sessions(), [])
+        set_building_limit(2)
+        self.assertEqual(stalled_sessions(), ["stalled-writer"])
+        writer_api("/v1/writer/progress", body={"note": "Unblocked"})
+        self.assertEqual(stalled_sessions(), [])
+
     def test_wake_requires_quarantine_intake_until_an_open_item_names_the_flag(self):
         captain = shift.start(self.api, self.charter, "flaky-action", config=self.config)["captain"]["id"]
         kind = "flaky_test_suspected_" + "a" * 24

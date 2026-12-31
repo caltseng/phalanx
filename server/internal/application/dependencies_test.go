@@ -86,13 +86,25 @@ func TestDependencyPinsVerifiedRevisionAndLatestExecution(t *testing.T) {
 	}
 	state.Candidate = pointer("head")
 	state.Status = Completed
-	state.FinalOutput = &FinalOutput{PR: &PullRequest{URL: *state.PrimaryPR, Revision: *state.ReadyRevision,
-		MergeCommit: pointer("merge"), Closed: true}}
+	state.Target = ReadyTarget
+	state.FinalOutput = &FinalOutput{PR: &PullRequest{URL: *state.PrimaryPR, Revision: *state.ReadyRevision}}
 	text, err = contract.Canonical(state)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec("UPDATE executions SET state_json=? WHERE id='old'; UPDATE work_dependencies SET milestone='checked_in'", text); err != nil {
+		t.Fatal(err)
+	}
+	read()
+	if len(pins) != 0 || len(waiting) != 1 || waiting[0].Stranded {
+		t.Fatal("a completed ready PR was not treated as a healthy check-in wait", pins, waiting)
+	}
+	state.FinalOutput.PR.MergeCommit, state.FinalOutput.PR.Closed = pointer("merge"), true
+	text, err = contract.Canonical(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE executions SET state_json=? WHERE id='old'", text); err != nil {
 		t.Fatal(err)
 	}
 	read()

@@ -136,11 +136,14 @@ Retired: skip. Cleanup-only: follow *Retirement sweep* (`phx shift prompt cleanu
    repository trust before activity or errors, and report changes with
    `phx shift writer --captain <id> --item <item> --execution <execution> --writer <writer> --state busy|idle|stopped|error`.
    Child notifications are hints, not state; load `phx shift prompt cleanup` before acting on them.
-4. **Act.** Work oldest first within each priority, with waiting PR fixes ahead of new builds.
-   Resolve each `required_flag_actions` entry this wake: fix it, link an open remedy item
-   (goal names `remedy_reference`), or clear it with evidence.
-   Re-read capacity after handoffs; server admission is authoritative. Relay changed
-   worker-policy sections verbatim to retained writers.
+4. **Act.** Within priority: waiting PR fixes before builds; oldest first.
+   Resolve `required_flag_actions` now: fix, link an open remedy (goal names
+   `remedy_reference`), or clear with evidence. Repair `required_dependency_actions` per
+   [prerequisite cancellation rules](../../docs/work-items.md#cancelling-prerequisites).
+   [Act on every wake signal](../../SPEC.md#wake-signal-recovery):
+   resolve `resume_trigger_met`, `writer_stalled` and observation errors.
+   Refresh capacity after handoffs; server admission governs. Relay changed worker-policy
+   sections verbatim to retained writers.
 
    **Launch identity/recovery.** Resolve an unconfirmed reservation before retrying that
    item. It does not block reservations for other eligible items within current capacity.
@@ -213,9 +216,8 @@ Retired: skip. Cleanup-only: follow *Retirement sweep* (`phx shift prompt cleanu
    only for IDs its runtime session lookup resolves to it.
 7. **Maintenance.** After reconciliation on scheduled wakes, follow `phx shift prompt hygiene`
    when `wake.maintenance.due` is true. Continue normal work if blocked or not due.
-
-Wakes may also run `phx shift quota`. Process `usage_backfill` on your or an ended predecessor's
-Captain record, including archived writers, under *Non-blocking usage backfill* in `phx shift prompt cleanup`.
+8. **Finalize usage.** After eligible archival, follow *Non-blocking usage backfill* (`phx shift prompt cleanup`).
+   Wakes may also run `phx shift quota`.
 
 ## Creator-owned cleanup
 

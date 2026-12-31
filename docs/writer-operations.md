@@ -3,6 +3,10 @@
 The [worker prompt](../phalanx/prompts/worker.md) is the authoritative writer/delivery
 policy. Print it with `python -m phalanx shift prompt worker`; generated kickoffs substitute
 the item's identity, configured commands, checks environment and publication instructions.
+
+For stale or missing tooling, use available checks or CI and notify the Captain. Captain
+wake refreshes managed npm from base or Captain-reviewed origin commits; see
+[registry fallback](registry-fallback.md).
 Kickoffs include the item's accepted context; retained writers recover it through the
 existing scoped status command under the [task-context policy](../phalanx/prompts/worker.md#task-context).
 Use [Direct path](direct-path.md) for installation and Captain commands, and
@@ -138,6 +142,27 @@ API. A new registration's credential is unaffected. `work result` resends only a
 outcome (no response or HTTP 5xx), twice at most, with the identical body and idempotency
 key so an accepted first send replays its receipt. A 409 recorded nothing and is never resent.
 
+### Verified no change
+
+During development, if the acceptance criteria include `Verified no-change is acceptable.`
+and you've verified them all without finding a qualifying change, submit this attempt result:
+
+```json
+{"outcome":"no_change","no_change":{"base_sha":"<full inspected commit SHA>","candidates":"<alternatives and why current behavior was retained>","checks":"<checks run and results>"}}
+```
+
+Use this for eligible audits, already-fixed or expressly deferred work, not unresolved work,
+missing verification, or as a substitute for reconciling publication. This stores the evidence
+report and retires the writer without a PR. Don't create an empty commit or ask the Captain to cancel.
+
+### Stop confirmation
+
+Attempt-free delivery alone is not a stop. Reconcile all in-flight work and external effects
+before attesting with `phx work stop-confirmed --no-outstanding-effects` on a pending stop.
+Then end the session; no separate withdrawal is needed. If the writer cannot confirm, the Captain
+must verify that this exact session is stopped and withdraw with `phx shift withdraw --stopped`.
+A verified primary PR merge into the target observed before confirmation still counts as delivered.
+
 ## Operator next steps
 
 Operator rows for open executions carry a plain `next_step` with `summary`, `action`,
@@ -199,6 +224,31 @@ the same source, reviewer, PR and head conflicts.
 gate refuses; omitting it later does not clear the requirement. When review is required,
 the latest verdict for that primary PR and head must be `APPROVE`, and auto-merge is refused.
 GitHub protections still apply.
+
+### Target branch advances
+
+For the same PR, head, base repository and base ref, compare the pinned and freshly verified
+base SHAs with `$work compare-base <old-base> <new-base> <head>` from the comparison checkout,
+using the configured, verified Phalanx writer command, never candidate code. This is a
+read-only local Git check; it requires complete history but no writer credential. If the
+configured client lacks the command, do not run it from the candidate or assume disjointness.
+Reuse exact-head review and existing green checks for a disjoint advance when GitHub confirms
+mergeability, accepts those checks for the PR, and permits a behind head. Do not rebase, merge
+the base into the head, or rerun CI for that advance. Do not substitute checks for a different
+revision when policy specifically requires checks on the current test-merge commit.
+
+Overlap or conflict requires revalidation against the new base. A rewrite, ambiguous or missing
+comparison, or unknown mergeability or policy is not proof of a safe advance. Immediately before
+merging, refresh GitHub's PR identity, target tip, mergeability and applicable branch rules
+(active rulesets and legacy protection); if the tip moved again, compare the latest verified tip
+without changing the head unnecessarily. The head guard does not lock the base; GitHub still
+enforces its live protections.
+
+If rules require an up-to-date head, use the repository's merge queue where permitted. Otherwise,
+when all other gates are ready, refresh the head once at merge time and obtain green required CI
+and independent approval again where required. If strict protection rejects the refreshed head
+after another advance, coordinate a stable merge window rather than repeatedly refreshing it.
+Escalate a required queue that existing delivery policy prohibits; never bypass it.
 
 ## Bounded performance work
 

@@ -18,9 +18,11 @@ type Rerun struct {
 	Actor string `json:"-"`
 }
 
+const MaxPrerequisites = 100
+
 func (v *validator) prerequisites(value any, loc []any) []Prerequisite {
 	result := []Prerequisite{}
-	if !v.list(value, loc, 100, func(entry any, at []any) {
+	if !v.list(value, loc, MaxPrerequisites, func(entry any, at []any) {
 		body, ok := object(entry)
 		if !ok {
 			v.issues = append(v.issues, modelIssue(at)...)

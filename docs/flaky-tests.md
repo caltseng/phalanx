@@ -66,6 +66,65 @@ Each managed repository adopts this convention with its first quarantine item:
 `phalanx.flaky.validate_registry` checks the registry's shape; Phalanx validates its own
 registry in its tests.
 
+The 1920px operator-board collapsed-row staleness assertion runs in the standalone
+**Quarantined browser fixtures** workflow on `windows-latest` so it cannot block CI or
+deployment. The required CI workflow's **Browser fixtures** job still runs the rest of the scenario.
+Follow-up Phalanx item `f5e1b6748e3340909068e3867b6e0b85--re-enable-the-quarantined-1920px-operato`
+tracks removal after the fix merges and 20 consecutive fresh runs pass on that runner.
+
+### Windows SQLite admission
+
+The Python shard runner reads only entries with `"suite": "unittest"` and applies
+runner-scoped tags to exact test IDs. Standalone browser fixtures are not selected
+by Python shards. Blocking Windows shards exclude the two tagged IDs; the non-required
+`Quarantined tests (windows-latest)` job runs both on PRs and main pushes. Other
+platforms and inherited tests with different IDs stay blocking. Re-enable through
+Phalanx item `18ab35991c00437fbe954ebb0afd084f--re-enable-the-windows-quarantined-store`
+after each test passes 20 consecutive fresh main-push Windows runs. Verify each
+named test ran and passed in the job log; a green workflow alone is not evidence.
+
+| UTC failure (attempt 1) | What the job actually recorded |
+| --- | --- |
+| [2026-12-31 05:02:47, delivery PR](https://github.com/caltseng/phalanx/actions/runs/52904555058/job/163787122643) | The cancel subtest reached the post-withdrawal poll, but the GET returned `SQLite store busy waiting for read admission`; it had not read the execution state. |
+| [2026-12-31 07:09:16, main `bcba0d74`](https://github.com/caltseng/phalanx/actions/runs/52920254898/job/163838366799) | The eight concurrent registrations yielded two 200s and six 503s in a 5.048-second test. The assertion did not print response bodies, so this is consistent with admission contention but does not establish the source of those six 503s. |
+
+The SQLite gate serializes writes and prevents readers from starting during an admitted
+write. It refuses a waiter after four seconds rather than waiting indefinitely. The
+delivery poll overlaps background finalization; its error proves it timed out in the
+in-process gate, not in a SQL query. The CI logs do not identify which transaction or
+runner stall consumed that time. The delivery failure predates the Building reservations change, and the capacity
+failure did not return evidence of a Building reservation regression.
+The raw HTTP test fixture previously treated a retryable refusal as a final business
+outcome. These requests now opt in to the same single, one-second-delayed retry the CLI
+uses for explicit store-busy responses, logging the reason. Registration keeps the same
+nonce and body; the tests still require exactly five registrations, three capacity
+conflicts, and the same stop/report/revocation outcomes. Unknown outcomes and a second
+refusal still fail, and the server's admission and durability settings are unchanged.
+
+### Windows Go maintenance pass
+
+The [2026-12-31 Windows failure](https://github.com/caltseng/phalanx/actions/runs/52925292084/job/163855025372)
+began at 07:44:28 UTC. At 07:45:44 UTC the first maintenance pass reported a
+report finalization's `COMMIT` as unknown, with `context deadline exceeded`;
+cleanup found no active transaction and discarded the connection. The test took
+76.67 seconds including fixture setup. The relevant deadline is **one second per
+unit**, not the one-minute context for the whole pass. The same test passed on
+[an earlier Windows run](https://github.com/caltseng/phalanx/actions/runs/52920254898)
+in 81.77 seconds, so total test duration does not establish which unit stalled.
+
+The pinned SQLite driver can replace a statement's result with `ctx.Err()` if
+cancellation races with completion. A subsequent rollback finding no transaction
+cannot distinguish a completed commit from an already-aborted transaction.
+The conservative unknown outcome and connection discard remain unchanged; the
+incident does not show callback replay, lost data, or an unsafe connection reuse.
+
+The temporary Windows job runs only the named test, removing competing Go test
+packages from its runner without changing SQLite durability, deadlines, or
+assertions. Runner contention is plausible, but the incident logs cannot identify
+the underlying lock, flush, or scheduling delay. The job preserves raw JSON
+events, including setup duration and any failing pass duration, for the
+re-enable follow-up. Count exact pass events, not the non-blocking job conclusion.
+
 ## Phalanx stabilization register
 
 Item `246bc24c01c545689dac7d5c8827980f`. No test was quarantined. The two same-head

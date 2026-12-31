@@ -87,7 +87,8 @@ class DispatchTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual(initial, (200, {"paused": False, "paused_scopes": [],
                                        "max_writers": 10, "active_writers": 0,
                                        "max_building_writers": 5, "building_writers": 0,
-                                       "delivering_writers": 0, "quota_pause_percent": None, "quotas": []}))
+                                       "delivering_writers": 0, "building_reservations": [],
+                                       "quota_pause_percent": None, "quotas": []}))
         for token, code in ((None, 401), (RUNNER, 403), ("x" * 32, 401)):
             self.assertEqual(self.request(route, token, {"max_writers": 9}, method="PUT")[0], code)
         for field in ("max_writers", "max_building_writers"):
@@ -109,7 +110,7 @@ class DispatchTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual((status, saved), (200, {"paused": True, "paused_scopes": [],
                                                "max_writers": 6, "active_writers": 0,
                                                "max_building_writers": 2, "building_writers": 0,
-                                               "delivering_writers": 0, "quota_pause_percent": None,
+                                               "delivering_writers": 0, "building_reservations": [], "quota_pause_percent": None,
                                                "quotas": []}))
         initialize(self.path)
         with connect(self.path, mode="ro") as db:

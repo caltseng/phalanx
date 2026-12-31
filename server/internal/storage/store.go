@@ -98,6 +98,7 @@ type Tx interface {
 	EnqueueFinalization(executionID string, version int64) error
 	DueFinalization(executionID string, now int64) (FinalizationJob, error)
 	DueFinalizations(now int64, limit int) ([]string, error)
+	NextMaintenanceDue() (*int64, error)
 	ExecutionItem(executionID string) (string, error)
 	RecordFinalizationFailure(executionID string, failures int64, due *int64) error
 	RetryFinalization(executionID string) (bool, error)
@@ -118,7 +119,7 @@ type Tx interface {
 	OperatorGroupExists(label string) (bool, error)
 	OperatorGroup(label string, after *OperatorCursor, limit int) ([]OperatorRow, error)
 	OperatorBrief(itemID string) (*string, *string, error)
-	OperatorDeadlines(nowMS int64, launchCutoff, closedCutoff string) (OperatorDeadlines, error)
+	OperatorDeadlines(nowMS int64, launchCutoff, closedCutoff, buildingCutoff string) (OperatorDeadlines, error)
 	OperatorChangeToken() (string, error)
 	OperatorOpenCounts() ([]OperatorOpenCount, error)
 	OperatorClosedCounts(cutoff string) (map[string]int64, error)
@@ -132,6 +133,7 @@ type Tx interface {
 	MusterWriters() ([]MusterWriter, error)
 	LatestObservationTime(executionID string) (*string, error)
 	HasObservedPRMerge(executionID, prURL string) (bool, error)
+	HasObservedOffBasePRMerge(executionID, prURL string) (bool, error)
 	HasObservedExactPRMerge(executionID, prURL, head, mergeCommit string) (bool, error)
 	RecordObservation(executionID, url, head, digest string, version int64, stamp, payload string) (bool, error)
 	HasObservedHead(executionID, head string) (bool, error)
@@ -156,6 +158,7 @@ type Tx interface {
 	InsertExecution(id, itemID, state, details, now, repository string, priority int, readySince int64, previousID *string) error
 	Links(itemID string) ([]Link, error)
 	InsertLink(itemID string, link Link) error
+	DependenciesByItem(itemIDs []string) (map[string][]Dependency, error)
 	Cycle(upstream, itemID string) (bool, error)
 	LatestReply(executionID string) (*Reply, error)
 	Writer(tokenDigest string) (Writer, error)
@@ -214,7 +217,7 @@ type Tx interface {
 	DispatchSettings(now string) (DispatchSettings, error)
 	// DispatchPauses returns only the scoped pauses still active at now.
 	DispatchPauses(now string) ([]DispatchPause, error)
-	FirstRework(nowMS int64) (*string, error)
+	BuildingReservations(nowMS int64, cutoff string, slots int64) ([]BuildingReservation, error)
 	ActiveWriters() ([]WriterRecord, error)
 	ConfirmWriter(writerID, owner, state, now string, sessionID, sessionURL *string, confirming, abandon, stateReported bool) error
 	UpdateDispatch(paused *bool, maxWriters, maxBuilding *int64) error

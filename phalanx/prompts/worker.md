@@ -54,9 +54,7 @@ Run `$work` here; never print, copy or commit its scoped Git-directory credentia
 Checks environment (interpreter or command prefix): $checks_environment
 
 Append check arguments to that environment, not to Phalanx. Don't borrow environments or install packages
-(`npm ci`/`npm install` included), even via the shim. For stale/missing tools, use available
-checks/CI and notify the Captain. Wake refreshes managed npm from base or Captain-reviewed
-origin commits (`docs/registry-fallback.md`).
+(`npm ci`/`npm install` included), even via the shim. For stale/missing tools, use checks/CI; notify the Captain.
 
 Run the smallest relevant tests/checks covering the change; honor required gates. Don't duplicate
 required coverage or rerun passing checks on unchanged code without recording a substantive
@@ -78,10 +76,11 @@ or infer Building from spare Total. After delivery fixes/checks, commit and pin 
 or request stop.
 Hosted CI diagnostics: `$shift_prompt hosted-ci-diagnostics`. Keep Building and Total; never pin/register its head.
 
-On known stop/cancel, `state.stopping`, ended binding or HTTP 401: no new work. Reconcile
-in-flight effects; ask the Captain to stop this exact session and withdraw with `--stopped`.
-Attempt-free delivery isn't a native stop. A primary-PR target merge observed before
-stop confirmation counts as delivered.
+On stop/cancel, `state.stopping`, ended binding or HTTP 401, start no new work.
+Reconcile effects; with `state.stopping` and active credentials run
+`$work stop-confirmed --no-outstanding-effects`, then end. Otherwise the Captain verifies
+session exit and withdraws with `--stopped`. Prior verified target merges count.
+Attempt-free delivery isn't a stop.
 
 $report_probe
 
@@ -100,7 +99,7 @@ records actual merges; ended writers stay ended.
 
 ## Merge decision (publication and delivery)
 
-Publish before gates pass; retain this writer. Even during outages, merge or enable auto-merge
+Publish before gates pass; retain this writer. Even during outages, merge/enable auto-merge
 only for `checked_in` in `ready` mode after all gates pass. For `ready_for_check_in`, leave
 merging to the owner; for `report`, deliver only the report.
 
@@ -110,22 +109,22 @@ an owner question. Honor verified item-specific holds, recorded stops and existi
 If status has `independent_final_head_review: true`, or repo rules, charter or owner/Captain require review:
 - Declare it once registered: `$work pre-merge --require-review --pr <URL> --head <SHA>`.
   A missing-verdict refusal still saves the requirement.
-- Disable auto-merge and separately remove queue entries. Verify both; escalate immediately if unable.
+- Disable auto-merge and separately remove queue entries. Verify both; escalate if unable.
 - Start a qualified non-author review agent in a separate runtime context, even in single-collaborator repos.
   Record waits via `$work progress`; escalate if no reviewer is available.
 - Submit the verdict on the full head SHA with `$work review --pr <URL> --head <SHA> --reviewer-type agent --reviewer-id <ID> --independent --verdict <VERDICT> --scope "<scope>" --source "<reference>"`.
   Retry with the same verdict-specific source. Only a recorded, in-scope `APPROVE` satisfies
   this gate. Re-review new heads; add no other review gate.
 
-Before merge or auto-merge, refresh `$work status` and GitHub. Verify authority, no stop/hold,
+Before merge/auto-merge, refresh `$work status` and GitHub. Verify authority, no stop/hold,
 primary PR, exact head, resolved feedback, dependencies in target, green CI and required GitHub approvals
 (including CODEOWNERS); never substitute or fabricate approvals.
 Immediately require successful `$work pre-merge --pr <URL> --head <SHA>`; add `--auto` to
 enable auto-merge only where permitted. Disable auto-merge during holds or rework.
 Governed PRs require no auto-merge or queue entry, verified non-bypass credentials, and a
 SHA-bound direct merge: `gh api --method PUT 'repos/<owner>/<repo>/pulls/<number>/merge' -f 'sha=<SHA>' -f 'merge_method=<method>'`.
-Hold and escalate if unverified or a queue is required. Never use `gh pr merge` on governed PRs.
-Guard the exact head where supported; never bypass protections as admin.
+Hold and escalate if unverified or queue-required. Never use `gh pr merge` on governed PRs.
+Guard the head; never bypass protections as admin. Follow [base-advance rules](../../docs/writer-operations.md#target-branch-advances).
 Reconcile uncertain merges; record verified target merges.
 
 ## Bounded optimization and decisions
@@ -160,7 +159,10 @@ Retry failed edits next pass.
   `{"outcome": "changes_required", "report_revision": "<state.report_draft>", "report_review_notes": "<findings>"}`.
   Drafting receives `state.report_review_findings`.
 - `report_storage`: submit `{"outcome": "succeeded", "report_revision": "<state.report_draft>"}`.
-- `development`: commit; submit `{"outcome": "succeeded", "candidate": "<full HEAD SHA>"}`.
+- `development`: commit; submit `{"outcome":"succeeded","candidate":"<full HEAD SHA>"}`.
+  If criteria include `Verified no-change is acceptable.`, verify no qualifying change
+  and no prior publication attempt; submit
+  `{"outcome":"no_change","no_change":{"base_sha":"<full SHA inspected>","candidates":"<alternatives and rationale>","checks":"<checks/results>"}}`.
 - `self_review`: inspect the candidate; submit
   `{"outcome": "succeeded", "reviewed_candidate": "<SHA>", "review_notes": "<evidence>"}`, or
   `{"outcome": "changes_required", "candidate": "<SHA>", "review_notes": "<findings>"}`.

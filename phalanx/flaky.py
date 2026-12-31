@@ -253,7 +253,9 @@ def validate_registry(data):
         runners = entry.get("runners", [])
         if not isinstance(runners, list) or not all(isinstance(runner, str) and runner for runner in runners):
             problems.append(f"{where}.runners must be a list of runner classes")
-        extra = set(entry) - {"test", "item", "date", "reenable", "runners"}
+        if "suite" in entry and entry["suite"] != "unittest":
+            problems.append(f"{where}.suite must be unittest when present")
+        extra = set(entry) - {"test", "item", "date", "reenable", "runners", "suite"}
         if extra:
             problems.append(f"{where} has unknown fields: {', '.join(sorted(extra))}")
         if entry.get("test") in seen:

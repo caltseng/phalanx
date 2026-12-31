@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -177,6 +178,9 @@ func (a *App) result(tx storage.Tx, itemID, executionID, writerID string, reques
 	if outcome == FlakyResolved {
 		return a.resolveFlakyTest(tx, itemID, row, state, request)
 	}
+	if outcome == NoChange {
+		return a.completeNoChange(tx, itemID, row, state, request)
+	}
 	reviewed := request.Candidate
 	if outcome == Succeeded {
 		reviewed = request.ReviewedCandidate
@@ -343,6 +347,41 @@ func (a *App) result(tx storage.Tx, itemID, executionID, writerID string, reques
 
 var flakyFlagReference = regexp.MustCompile(`\bflaky_test_suspected_[0-9a-f]{24}\b`)
 
+const noChangeCriterion = "Verified no-change is acceptable."
+
+func (a *App) completeNoChange(tx storage.Tx, itemID string, row storage.Execution, state State, request contract.WriterResult) (storage.Execution, error) {
+	item, err := tx.Item(itemID)
+	if err != nil {
+		return storage.Execution{}, err
+	}
+	var scope struct {
+		AcceptanceCriteria []string `json:"acceptance_criteria"`
+	}
+	if err := json.Unmarshal([]byte(item.Request), &scope); err != nil {
+		return storage.Execution{}, err
+	}
+	if !slices.Contains(scope.AcceptanceCriteria, noChangeCriterion) {
+		return storage.Execution{}, &Conflict{"The item's acceptance criteria do not authorize verified no-change closure"}
+	}
+	published, err := tx.AttemptStageExists(row.ID, string(Publication))
+	if err != nil {
+		return storage.Execution{}, err
+	}
+	if published {
+		return storage.Execution{}, &Conflict{"No-change closure cannot replace reconciliation of a prior publication attempt"}
+	}
+	evidence := request.NoChange
+	markdown := fmt.Sprintf("# Verified no change\n\nInspected base: `%s`\n\n## Candidates considered\n\n%s\n\n## Checks run\n\n%s",
+		evidence.BaseSHA, evidence.Candidates, evidence.Checks)
+	if err := tx.InsertReport(row.ID, markdown); err != nil {
+		return storage.Execution{}, err
+	}
+	output := &StoredReport{Reference: "/v1/items/" + itemID + "/executions/" + row.ID + "/report", VerifiedNoChange: true}
+	return a.apply(tx, itemID, row, state, Result, map[string]any{
+		"attempt_id": request.AttemptID, "stage": request.Stage, "outcome": request.Outcome, "no_change": evidence,
+	}, DecisionOptions{Outcome: NoChange, Evidence: Evidence{StoredReport: output}}, request.AttemptID, nil)
+}
+
 func (a *App) resolveFlakyTest(tx storage.Tx, itemID string, row storage.Execution, state State, request contract.WriterResult) (storage.Execution, error) {
 	item, err := tx.Item(itemID)
 	if err != nil {
@@ -492,17 +531,33 @@ func (a *App) WriterStopConfirmed(ctx context.Context, itemID, executionID, writ
 				if err != nil {
 					return nil, err
 				}
-				if err := checkAttempt(tx, writerID, executionID, state, request.AttemptID, request.Stage); err != nil {
-					return nil, err
+				var attemptID *string
+				if request.AttemptID != "" {
+					attemptID = &request.AttemptID
+					if err := checkAttempt(tx, writerID, executionID, state, *attemptID, request.Stage); err != nil {
+						return nil, err
+					}
+				} else {
+					writer, err := boundWriter(tx, itemID, executionID, writerID)
+					if err != nil {
+						return nil, err
+					}
+					active, err := tx.OpenAttempt(executionID)
+					if err != nil {
+						return nil, err
+					}
+					if writer.EndedAt != nil || writer.AttemptID != nil || active != nil || request.Stage != string(state.Stage) {
+						return nil, &Conflict{"Attempt-free stop confirmation requires the current writer, stage, and no open attempt"}
+					}
 				}
-				if err := a.confirmStopped(tx, row, state, &request.AttemptID, map[string]any{}); err != nil {
+				if err := a.confirmStopped(tx, row, state, attemptID, map[string]any{"writer_id": writerID}); err != nil {
 					return nil, err
 				}
 				view, err := tx.Execution(itemID, executionID)
 				if err != nil {
 					return nil, err
 				}
-				return a.advanceWriter(tx, writerID, &request.AttemptID, view)
+				return a.advanceWriter(tx, writerID, attemptID, view)
 			})
 		return err
 	})

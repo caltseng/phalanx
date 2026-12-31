@@ -19,6 +19,7 @@ flowchart TD
     Kind -->|Field report| Draft[Report drafting]
     Dev -->|Candidate commit| Self[Self review]
     Dev -->|Linked flaky flag resolved; evidence report stored| Done
+    Dev -->|Explicitly allowed no change; evidence report stored| Done
     Self -->|Changes required| Dev
     Self -->|Exact candidate reviewed; release Building| Publish[Publication]
     Publish -->|Primary PR URL recorded| Deliver[Delivery: API verifies observations]
@@ -37,6 +38,7 @@ flowchart TD
 | --- | --- | --- |
 | `development` | Scoped changes committed as a recoverable full candidate SHA. Repository checks and instructions apply. | `self_review`. Reconcile existing branches/PRs before repeating writes. |
 | `development` (linked flaky-test investigation) | Current writer submits `flaky_resolved` for the exact flag in the goal with a `not_flaky` or `already_fixed` verdict and same-repository run evidence. | Complete with a stored report, not `checked_in`; clear the linked flag in the same transaction. |
+| `development` (verified no-change allowed) | Current writer submits `no_change` with the inspected base SHA, candidates considered and why retained, and checks run. The item's acceptance criteria explicitly authorize this outcome, and publication has never been attempted. | Atomically store the evidence report, complete as `no_change`, and retire the writer and its capacity. Do not satisfy PR milestones. |
 | `self_review` | Review the exact candidate against the request, correctness and repository rules; record notes and reviewed candidate. | `publication` on success; `development` with findings for changes. |
 | `publication` | Writer pushes the prepared branch and opens or reuses one PR with the explicit target base. Honor publication mode and current target. Report its URL; it must belong to the registered repo and not be a PR merged by an earlier execution. | `delivery`, waiting for trusted reconciler observations. No `changes_required` here: fix the same PR during delivery. |
 | `delivery` | Trusted timestamped GitHub observation of the recorded primary PR and exact head. GitHub wins over cached facts. | Verified requested target completes. Failed/pending checks, feedback, conflict, changed head or wrong base remain visible waits/flags for the writer. Closed without merge asks for input; a reply queues delivery. |
@@ -159,16 +161,17 @@ stateDiagram-v2
 | Work hold | Before delivery, the bound writer (version-checked; with its open attempt, or attempt-free on queued or held work) or an acting Captain (version-checked, no open attempt) records an owner-directed reason and resume trigger in `external_hold`, moving the execution to `waiting_for_external` at its stage. Held work is outside pickup and `active_overdue`. Clearing the hold requeues the same stage for the retained writer. See [work holds](docs/writer-operations.md#work-holds-before-delivery). |
 | Interrupted writer | No timed expiry. Verify native state, exact session and preserved local work. Discover uncertain launch by nonce before launching. Replacement must name the current writer and attest it stopped; atomically transfer allocations/pending requests and revoke the old credential. |
 | Repeated lack of progress | Bound retries/repeated findings and ask for a decision with prior attempts and next action. Silence and stale-progress flags alone do not authorize replacing a writer. |
-| Cancel requested | Stop new work and reconcile in-flight effects; confirm the exact worker stopped. If a merge succeeded, record it rather than claiming cancellation. Store a disposition report when needed. |
+| Cancel requested | Atomically drop, replace, or cascade-cancel open dependent edges, or reject with the affected item IDs. Stop new work and reconcile in-flight effects; confirm the exact worker stopped. If a merge succeeded, record it rather than claiming cancellation. Store a disposition report when needed. |
 | External delivery | Owner or acting Captain, version-checked, with no active writer or open attempt, records a verified merge of a `checked_in` item's work made outside Phalanx. Completes as delivery would, with actor, reason and merge evidence in the timeline, and releases dependents. Repairs a `cancelled` execution only with explicit `repair`. |
 | Finalize report | Persist terminal intent, then store/reuse exact artifact and close atomically. Retry independently of pause. |
 | Rerun | New linked execution with explicit target; preserve old history and reconcile existing outputs before repeating effects. |
 
 Delivery retains a live writer even without an open attempt, including in `waiting_for_input`
-and after its reply, so cancellation and forced failure wait for the Captain to stop the exact
-session and withdraw it with `stopped=true`. An external wait with no active attempt or open
-writer finalizes immediately. A verified primary-PR merge into the target observed before stop
-confirmation completes delivery instead of producing a cancellation/failure report.
+and after its reply. A stopping writer can confirm after reconciling effects; otherwise the
+Captain verifies the exact session is stopped and withdraws it with `stopped=true`. An external
+wait with no active attempt or open writer finalizes immediately. A verified primary-PR merge
+into the target observed before stop confirmation completes delivery instead of producing a
+cancellation/failure report.
 After cancellation or failure, the reconciler watches only the registered primary PR
 and only if its observation history has no closure for that PR. It discovers these
 executions with the closed execution list's `pending_terminal_pr=true` filter.
@@ -195,6 +198,8 @@ A required checkpoint that exists only locally pins recovery to that host until 
 - Successful PR work records verified PR/head and the merge commit for checked-in delivery.
   Draft-only completion is distinct from ready delivery. Successful report work records the
   reviewed Markdown.
+- Verified no-change PR work records a stored evidence report marked `verified_no_change`,
+  not a PR or a cancellation.
 - Failure/cancellation without the requested output stores a disposition report: last stage,
   attempts, reason, partial artifacts and useful recovery action. It can link a partial PR.
 - Store output and terminal status together. A storage outage leaves retryable finalization,

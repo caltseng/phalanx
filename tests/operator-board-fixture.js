@@ -149,21 +149,21 @@
   let pendingSignal;
   const calls = [];
   const openedReports = [];
-  const usageTokens = { input: 123, output: 0, cache_read: null, cache_write: null, reasoning: null, total: null };
+  const usageTokens = { input: 4251793, output: 0, cache_read: 4065808, cache_write: null, reasoning: null, total: null };
   const usageSummary = { tokens: usageTokens, field_sessions: { input: 1, output: 1, cache_read: 0,
     cache_write: 0, reasoning: 0, total: 0 }, covered_sessions: 1, bound_sessions: 2, status: "partial" };
   const usageFixture = {
-    execution: { ...usageSummary, status: "observed", bound_sessions: 1,
-      credits: { amount: "2.3", unit: "Codex credits", basis: "estimated", source: "thread estimate" } },
+    execution: { ...usageSummary, status: "pending_final", bound_sessions: 1, credits_status: "provisional",
+      credits: { amount: "64.46", unit: "GitHub AI credits", basis: "provider_reported", source: "native UI" } },
     item: usageSummary,
     overhead: "Captain/shared reviewer usage unallocated; not included",
-    capabilities: { "codex-app": "Automatic App-bound export unverified" },
+    capabilities: { "copilot-app": "App-bound usage", codex: "Codex capability" },
     sessions: [{
-      execution_id: "run", runtime: "copilot-app", session_id: nativeId, status: "pending_final",
+      execution_id: "run", runtime: "copilot-app", session_id: nativeId, status: "pending_final", included: true,
       reason: "<img src=x> Final native turn not observed",
-      snapshot: { provider: "github-copilot", model: null, source: "app_session_metadata",
+      snapshot: { provider: "github-copilot", model: "Fixture model", source: "app_session_metadata",
         source_version: "fixture-v1", origin: "local", window_start: hourAgo, cutoff: now,
-        observed_at: now, scope: "item_exclusive", tokens: usageTokens,
+        observed_at: now.replace(/\.(\d{3})Z$/, ".$1123Z"), scope: "item_exclusive", tokens: usageTokens,
         credits: { amount: "1.25", unit: "provider credit", basis: "estimated", source: "native UI" },
         money: null }
     }]
@@ -1349,13 +1349,19 @@
       rowBefore === item("run") && detailBefore === detail() && document.activeElement === rowBefore,
     "An unchanged poll rebuilds no sections and preserves expanded detail and focused row nodes");
     retainSnapshots = false;
-    const usageText = detail().textContent;
-    for (const text of ["Observed usage", "Current execution writer subtotal", "All executions item writer subtotal", "Credits: 2.3 Codex credits (estimated; thread estimate)", "Credits: unavailable",
-      "input tokens: 123", "output tokens: 0", "cache write tokens: unavailable", "1/2 bound sessions",
-      "model unavailable", "Window ", "observed ", "1.25 provider credit (estimated", "money: unavailable",
-      "Captain/shared reviewer usage unallocated", "App-bound export unverified", "Final native turn not observed"]) {
+    const usageBlock = detail().querySelector(".observed-usage");
+    const usageText = usageBlock.textContent;
+    for (const text of ["Observed usage", "Execution subtotal", "64.46 GitHub AI credits · provisional",
+      (4251793).toLocaleString(), "Total tokensNot reported", "1/1 sessions covered",
+      "Fixture model", "Observed duration", "1.25 provider credit", "Current execution",
+      "Captain/shared reviewer usage unallocated", "App-bound usage", "Final native turn not observed"]) {
       assert(usageText.includes(text), "Observed usage detail renders " + text);
     }
+    const sessionUsage = usageBlock.querySelector("details");
+    assert(!sessionUsage.open && !usageText.includes("Item subtotal") && !usageText.includes("Codex capability"),
+      "Usage hides duplicate subtotal and unrelated capability, and collapses session details by default");
+    assert([...sessionUsage.querySelectorAll("time")].some(time => time.title.endsWith("123Z")),
+      "Usage time tooltip preserves exact UTC precision");
     assert(!detail().querySelector("img"), "Usage provenance stays text, never HTML");
     const history = detail().querySelector(".timeline").textContent;
     assert(history.includes("self review") && history.includes("development") &&
@@ -1393,7 +1399,15 @@
     const expandedQuestion = () => root.querySelector("#detail-wait");
     const healthLabel = () => root.querySelector(".health strong").textContent;
     const replyCommand = () => expandedQuestion()?.querySelector(".cmd")?.textContent;
-    const collapsedRow = item("run").closest(".line").textContent;
+    const quarantine = new URLSearchParams(location.search).get("quarantine");
+    const collapsedRowText = () => {
+      const row = item("run").closest(".line").cloneNode(true);
+      // Refreshing can legitimately update the relative age; compare its underlying timestamp.
+      const age = row.querySelector(".age time[datetime]");
+      if (age) age.textContent = age.dateTime;
+      return row.textContent;
+    };
+    const collapsedRow = quarantine === "skip" ? null : collapsedRowText();
     assert(replyCommand()?.includes("--version 3"), "Matching detail exposes the versioned reply");
 
     waitingRow = { ...waiting, version: 4, waitReason: "Updated deployment constraints." };
@@ -1405,8 +1419,20 @@
       expandedQuestion().textContent.includes(waitingRow.waitReason) &&
       expandedQuestion().textContent.includes("Confirm the deployment region.") && !replyCommand(),
     "A failed detail read marks the board partial and keeps the new list version without the old reply");
-    assert(item("run").closest(".line").textContent === collapsedRow &&
-      item("run").getAttribute("aria-expanded") === "false", "Staleness does not change collapsed rows");
+    // quarantined: phalanx item d677d621e7a3432794d184f1ab9e5252--quarantine-and-root-cause-flaky-test-sus
+    if (quarantine !== "skip") {
+      const message = "Staleness does not change collapsed rows";
+      const refreshedRow = collapsedRowText();
+      const refreshedExpanded = item("run").getAttribute("aria-expanded");
+      assert(refreshedRow === collapsedRow && refreshedExpanded === "false",
+        `${message} (before: ${JSON.stringify(collapsedRow)}, ` +
+        `after: ${JSON.stringify(refreshedRow)}, aria-expanded: ${refreshedExpanded})`);
+      if (quarantine === "only") {
+        result.textContent = "PASS: " + message;
+        result.dataset.status = "passed";
+        return;
+      }
+    }
 
     waitingDetailFails = false;
     refresh();

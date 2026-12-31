@@ -93,10 +93,7 @@ func operatorWait(row storage.OperatorRow, state State, now time.Time, current o
 	}
 	if present(row.BuildingRequestedAt) && !boolValue(row.WriterBuilding) && row.BlockedCount == 0 &&
 		(row.Status == "running" || row.Status == "queued" || row.Status == "waiting_for_external") {
-		reason := "Building capacity available; retry acquisition"
-		if wait := buildingReason(current.Pickup.Capacity, current.Pickup.Rework, textValue(row.WriterID)); wait != nil {
-			reason = *wait
-		}
+		reason := current.Pickup.buildingWait(*row.BuildingRequestedAt, textValue(row.WriterID))
 		return &Wait{reason, "The same writer retries `work capacity building` before any rework"}, since, nil, nil
 	}
 	if row.Stage == "delivery" && row.Status == "waiting_for_external" {
@@ -218,6 +215,9 @@ func operatorSummary(row storage.OperatorRow, now time.Time, current operatorCon
 			output = &operatorOutput{"report", state.FinalOutput.Report.Reference}
 			resolvedFlakyFlag = state.FinalOutput.Report.ResolvedFlakyFlag
 			outcome = "report_stored"
+			if state.FinalOutput.Report.VerifiedNoChange {
+				outcome = "no_change"
+			}
 		} else {
 			pr := state.FinalOutput.PR
 			output, revision, outcome = &operatorOutput{"pr", pr.URL}, &pr.Revision, "ready_for_check_in"
@@ -294,13 +294,15 @@ func operatorSummary(row storage.OperatorRow, now time.Time, current operatorCon
 		if availability == "" {
 			availability = "unverified"
 		}
+		building := boolValue(row.WriterBuilding)
+		buildingBlocked := buildingRequestBlocked(current.Pickup.Capacity, *row.WriterID, building, row.BuildingRequestedAt)
 		writer = &operatorWriter{Name: writerSessionName(*row.Goal), ID: row.WriterID, State: state, Runtime: row.WriterRuntime, EndedAt: row.WriterEndedAt,
 			CaptainID: row.WriterCaptainID, SessionID: row.WriterSessionID, SessionURL: row.WriterSessionURL,
 			LastProgressAt: row.WriterProgressAt, SessionLink: sessionTarget(textValue(row.WriterSessionURL),
 				textValue(row.WriterRuntime), textValue(row.WriterSessionID), availability, present(row.WriterSessionURL)),
 			ProgressNote: row.WriterProgressNote, Nonce: row.WriterNonce, CreatedAt: row.WriterCreatedAt,
-			ConfirmedAt: row.WriterConfirmedAt, AbandonedAt: row.WriterAbandonedAt, Building: boolValue(row.WriterBuilding),
-			BuildingRequestedAt: row.BuildingRequestedAt, SessionAvailability: availability}
+			ConfirmedAt: row.WriterConfirmedAt, AbandonedAt: row.WriterAbandonedAt, Building: building,
+			BuildingRequestedAt: row.BuildingRequestedAt, BuildingBlocked: buildingBlocked, SessionAvailability: availability}
 	}
 	blockedBy, err := blockingItems(row.DependencyWait)
 	if err != nil {

@@ -64,6 +64,9 @@ Operational detail lives in its canonical home:
   ready/check-in dependency and ends the writer. A changed head queues self-review.
 - Closed executions follow the [final output guard](STATE_MACHINE.md#final-output-guard);
   open executions may have intermediate evidence without a final output.
+- An owner or Captain may explicitly allow audit, already-fixed, or deferred PR work to
+  close without a change by including `Verified no-change is acceptable.` in the acceptance
+  criteria. The evidence report is a successful no-change outcome, not a PR milestone.
 - GitHub issue intake is explicit `ingest-issue` for a registered github.com repo and issue
   number. The local client reads the issue/comments with its credential, then posts an
   owner-authenticated snapshot with the canonical repository and number in immutable
@@ -210,6 +213,30 @@ The reconciler uses its own minimal `reconciler.json`, not an execution-runner c
   Rerun creates a linked execution with explicit target, preserving all prior history.
   Report finalization is durable, retryable and independent of dispatch pause.
 
+### Wake signal recovery
+
+Verify live authority, writer binding, and wait state before acting. Wake signals
+do not clear holds or bypass gates.
+
+- `resume_trigger_met`: All referenced PRs are merged or closed. Check any non-PR
+  conditions and distinguish a merge from a closure without merge. Ask the retained
+  writer to resume only when the actual prerequisite is satisfied.
+- `writer_stalled`: Check native activity and actual progress. Unblock or wake the
+  retained writer, or follow the Captain prompt's *Launch identity/recovery* if
+  replacement is warranted. Record a concrete next action if work cannot proceed.
+- `resume_trigger_observation_errors`: Investigate failed lookups; unreadable PRs
+  do not count as closed.
+
+Set `writer_stall_seconds` in `shift.json` to a positive integer (default: 1800).
+The clock uses the most recent binding, queue eligibility, stage advancement or
+recorded progress. Pending Building requests suppress the signal only while
+the server would deny acquisition.
+
+The wake checks PRs in registered GitHub repositories using `PHALANX_GITHUB_TOKEN`.
+Prefer `https://github.com/OWNER/REPO/pull/NUMBER`; registered `repo #NUMBER` and
+`OWNER/REPO#NUMBER` also work. Bare `#NUMBER` uses the last explicit repository
+or, if none precedes it, the item's repository.
+
 ## Runner and agent interface
 
 Captains use their runtime's native tools to create visible sessions; the core assumes no
@@ -246,7 +273,11 @@ when the server updates that binding or registers a replacement writer.
 - Successful self-review releases Building in the stage-result transaction while the writer
   retains Total; publication and external CI/review consume only Total. Publication/delivery
   rework reacquires Building first: a full request persists and waits without preemption, and
-  eligible waiting PR fixes precede new development. Fenced `capacity delivering` releases
+  eligible waiting PR fixes reserve one free slot each in request order. New Building work
+  can use any unreserved slot. An unclaimed request expires two minutes after it was made;
+  status reports expiry and the next acquisition attempt reports that it rejoined at the
+  end of the queue. Captain status and Scribe list active reservations with writer, request
+  age and reserved slots. Fenced `capacity delivering` releases
   Building and records the reviewed handoff head; a mismatched open head waits visibly, and
   ending, withdrawing or replacing the writer clears the handoff. See the
   [writer commands](docs/writer-operations.md#writers).
@@ -261,7 +292,7 @@ when the server updates that binding or registers a replacement writer.
   but is not eligible for pickup or new writer reservations. Writable Captains dispatch
   under their own registration; a native wake hint grants no authority.
 - Every Captain heartbeat/status/wake computes `launch_deficit` as the nonnegative minimum
-  of free Building slots, free Total slots and eligible scoped pickup count, with a required
+  of unreserved free Building slots, free Total slots and eligible scoped pickup count, with a required
   fill action when positive. Filling it is the first operational obligation of each wake,
   before reactive blocker coordination; see the canonical Captain prompt for recovery and authority.
   `shift launch --fill` reserves up to that deficit through existing fenced per-item admission,

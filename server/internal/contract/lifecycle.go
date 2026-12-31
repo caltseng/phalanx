@@ -7,11 +7,13 @@ type Versioned struct {
 }
 
 type Cancellation struct {
-	ExpectedVersion  json.Number `json:"expected_version"`
-	Reason           string      `json:"reason"`
-	RepairRetirement bool        `json:"repair_retirement,omitempty"`
-	ReasonCategory   string      `json:"reason_category,omitempty"`
-	SupersededBy     []string    `json:"superseded_by,omitempty"`
+	ExpectedVersion    json.Number `json:"expected_version"`
+	Reason             string      `json:"reason"`
+	RepairRetirement   bool        `json:"repair_retirement,omitempty"`
+	ReasonCategory     string      `json:"reason_category,omitempty"`
+	SupersededBy       []string    `json:"superseded_by,omitempty"`
+	DropDependentEdges bool        `json:"drop_dependent_edges,omitempty"`
+	CascadeCancel      bool        `json:"cascade_cancel,omitempty"`
 }
 
 func ValidateVersioned(value any, keys []string) (Versioned, []Issue) {
@@ -69,7 +71,18 @@ func ValidateCancellation(value any, keys []string) (Cancellation, []Issue) {
 	} else if result.ReasonCategory == "superseded" {
 		v.issue("Replacement item IDs are required for supersession", location(prefix, "superseded_by"))
 	}
-	v.extras(keys, []string{"expected_version", "reason", "repair_retirement", "reason_category", "superseded_by"}, prefix)
+	if x, ok := body["drop_dependent_edges"]; ok {
+		result.DropDependentEdges = v.boolean(x, location(prefix, "drop_dependent_edges"), true)
+	}
+	if x, ok := body["cascade_cancel"]; ok {
+		result.CascadeCancel = v.boolean(x, location(prefix, "cascade_cancel"), true)
+	}
+	if result.DropDependentEdges && result.CascadeCancel ||
+		(result.DropDependentEdges || result.CascadeCancel) && len(result.SupersededBy) > 0 {
+		v.issue("Choose only one dependent disposition: drop edges, supersede, or cascade-cancel", prefix)
+	}
+	v.extras(keys, []string{"expected_version", "reason", "repair_retirement", "reason_category", "superseded_by",
+		"drop_dependent_edges", "cascade_cancel"}, prefix)
 	return result, v.issues
 }
 

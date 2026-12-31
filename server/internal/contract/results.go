@@ -22,24 +22,31 @@ type Question struct {
 }
 
 type WriterResult struct {
-	ExpectedVersion   json.Number  `json:"expected_version"`
-	AttemptID         *string      `json:"attempt_id"`
-	Stage             string       `json:"stage"`
-	Outcome           string       `json:"outcome"`
-	RetryAfterSeconds *json.Number `json:"retry_after_seconds"`
-	Wait              *WaitInput   `json:"wait"`
-	Question          *Question    `json:"question"`
-	DecisionHead      *string      `json:"decision_head,omitempty"`
-	FailureReason     *string      `json:"failure_reason"`
-	Candidate         *string      `json:"candidate"`
-	ReportMarkdown    *string      `json:"report_markdown"`
-	ReportRevision    *string      `json:"report_revision"`
-	ReportReviewNotes *string      `json:"report_review_notes"`
-	ReviewedCandidate *string      `json:"reviewed_candidate"`
-	ReviewNotes       *string      `json:"review_notes"`
-	PRURL             *string      `json:"pr_url"`
-	FlakyFlag         *string      `json:"flaky_flag,omitempty"`
-	FlakyVerdict      *string      `json:"flaky_verdict,omitempty"`
+	ExpectedVersion   json.Number       `json:"expected_version"`
+	AttemptID         *string           `json:"attempt_id"`
+	Stage             string            `json:"stage"`
+	Outcome           string            `json:"outcome"`
+	RetryAfterSeconds *json.Number      `json:"retry_after_seconds"`
+	Wait              *WaitInput        `json:"wait"`
+	Question          *Question         `json:"question"`
+	DecisionHead      *string           `json:"decision_head,omitempty"`
+	FailureReason     *string           `json:"failure_reason"`
+	Candidate         *string           `json:"candidate"`
+	ReportMarkdown    *string           `json:"report_markdown"`
+	ReportRevision    *string           `json:"report_revision"`
+	ReportReviewNotes *string           `json:"report_review_notes"`
+	ReviewedCandidate *string           `json:"reviewed_candidate"`
+	ReviewNotes       *string           `json:"review_notes"`
+	PRURL             *string           `json:"pr_url"`
+	FlakyFlag         *string           `json:"flaky_flag,omitempty"`
+	FlakyVerdict      *string           `json:"flaky_verdict,omitempty"`
+	NoChange          *NoChangeEvidence `json:"no_change,omitempty"`
+}
+
+type NoChangeEvidence struct {
+	BaseSHA    string `json:"base_sha"`
+	Candidates string `json:"candidates"`
+	Checks     string `json:"checks"`
 }
 
 // ExhaustionSignals are the provider-emitted codes that prove quota or rate-limit
@@ -177,7 +184,7 @@ func ValidateWriterResult(value any, keys []string) (WriterResult, []Issue) {
 		result.Stage = v.choice(x, location(prefix, "stage"), stages)
 	}
 	if x, ok := v.required(body, "outcome", prefix); ok {
-		result.Outcome = v.choice(x, location(prefix, "outcome"), []string{"succeeded", "changes_required", "needs_input", "failed", "external_wait", "question_obsolete", "flaky_resolved"})
+		result.Outcome = v.choice(x, location(prefix, "outcome"), []string{"succeeded", "changes_required", "needs_input", "failed", "external_wait", "question_obsolete", "flaky_resolved", "no_change"})
 	}
 	if x, ok := body["retry_after_seconds"]; ok && x != nil {
 		at := location(prefix, "retry_after_seconds")
@@ -220,10 +227,39 @@ func ValidateWriterResult(value any, keys []string) (WriterResult, []Issue) {
 		text := v.choice(x, location(prefix, "flaky_verdict"), []string{"not_flaky", "already_fixed"})
 		result.FlakyVerdict = &text
 	}
+	if x, ok := body["no_change"]; ok && x != nil {
+		at := location(prefix, "no_change")
+		if evidence, ok := object(x); ok {
+			result.NoChange = &NoChangeEvidence{}
+			if value, ok := v.required(evidence, "base_sha", at); ok {
+				result.NoChange.BaseSHA = v.text(value, location(at, "base_sha"), false, 0, 0, sha)
+			}
+			for field, destination := range map[string]*string{"candidates": &result.NoChange.Candidates, "checks": &result.NoChange.Checks} {
+				if value, ok := v.required(evidence, field, at); ok {
+					*destination = v.text(value, location(at, field), false, 1, 8000, nonspace)
+				}
+			}
+			v.extras(ObjectKeys(x), []string{"base_sha", "candidates", "checks"}, at)
+		} else {
+			v.issue("Expected an evidence object", at)
+		}
+	}
 	v.extras(keys, []string{"expected_version", "attempt_id", "stage", "outcome", "retry_after_seconds", "wait", "question",
 		"decision_head", "failure_reason", "candidate", "report_markdown", "report_revision", "report_review_notes", "reviewed_candidate", "review_notes", "pr_url",
-		"flaky_flag", "flaky_verdict"}, prefix)
+		"flaky_flag", "flaky_verdict", "no_change"}, prefix)
 	if len(v.issues) == 0 {
+		if result.Outcome == "no_change" {
+			if result.Stage != "development" || result.AttemptID == nil || result.NoChange == nil ||
+				result.Wait != nil || result.Question != nil || result.PRURL != nil || result.Candidate != nil ||
+				result.ReviewedCandidate != nil || result.ReviewNotes != nil || result.ReportRevision != nil ||
+				result.ReportMarkdown != nil || result.ReportReviewNotes != nil || result.FailureReason != nil ||
+				result.RetryAfterSeconds != nil || result.DecisionHead != nil || result.FlakyFlag != nil ||
+				result.FlakyVerdict != nil {
+				v.issue("No-change closure requires a development attempt and no-change evidence only", prefix)
+			}
+		} else if result.NoChange != nil {
+			v.issue("No-change evidence requires the no_change outcome", prefix)
+		}
 		if result.Outcome == "flaky_resolved" {
 			if result.Stage != "development" || result.AttemptID == nil || result.FlakyFlag == nil ||
 				result.FlakyVerdict == nil || result.ReportMarkdown == nil || result.Wait != nil ||
@@ -270,7 +306,7 @@ func ValidateAttemptEvent(value any, keys []string) (AttemptEvent, []Issue) {
 	if x, ok := v.required(body, "expected_version", prefix); ok {
 		result.ExpectedVersion = v.strictInteger(x, location(prefix, "expected_version"), 1)
 	}
-	if x, ok := v.required(body, "attempt_id", prefix); ok {
+	if x, ok := body["attempt_id"]; ok && x != nil {
 		result.AttemptID = v.text(x, location(prefix, "attempt_id"), false, 0, 0, identifier)
 	}
 	if x, ok := v.required(body, "stage", prefix); ok {

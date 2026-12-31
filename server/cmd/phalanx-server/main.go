@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/caltseng/phalanx/server/internal/application"
+	"github.com/caltseng/phalanx/server/internal/cloudtasks"
 	"github.com/caltseng/phalanx/server/internal/httpapi"
 	"github.com/caltseng/phalanx/server/internal/postgres"
 	"github.com/caltseng/phalanx/server/internal/sqlite"
@@ -41,6 +42,93 @@ type configuration struct {
 	container                             bool
 	google                                *httpapi.GoogleSignIn
 	googleIntake                          *httpapi.GoogleIntake
+	maintenance                           *maintenanceSettings
+}
+
+type maintenanceSettings struct {
+	audience, queue string
+	task, scheduler httpapi.GoogleIdentity
+	auditEpoch      int64 // positive enables external maintenance instead of local loops
+}
+
+var maintenanceNames = []string{"PHALANX_MAINTENANCE_AUDIENCE", "PHALANX_MAINTENANCE_QUEUE",
+	"PHALANX_MAINTENANCE_TASK_IDENTITY", "PHALANX_MAINTENANCE_SCHEDULER_IDENTITY"}
+
+var (
+	cloudQueue     = regexp.MustCompile(`^projects/([a-z][a-z0-9-]{4,28}[a-z0-9])/locations/[a-z][a-z0-9-]*[a-z0-9]/queues/[A-Za-z0-9-]{1,100}$`)
+	serviceAccount = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]@([a-z][a-z0-9-]{4,28}[a-z0-9])\.iam\.gserviceaccount\.com$`)
+	runOrigin      = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.run\.app$`)
+)
+
+// configureMaintenance is off unless PHALANX_MAINTENANCE_RECEIVER=1, and then
+// requires every setting; any setting without the switch is a partial configuration.
+func configureMaintenance(getenv func(string) string, container bool) (*maintenanceSettings, error) {
+	var external bool
+	switch getenv("PHALANX_MAINTENANCE_MODE") {
+	case "", "receiver-only":
+	case "external":
+		external = true
+	default:
+		return nil, errors.New("PHALANX_MAINTENANCE_MODE must be receiver-only or external")
+	}
+	epoch := getenv("PHALANX_MAINTENANCE_AUDIT_EPOCH")
+	if !external && epoch != "" {
+		return nil, errors.New("PHALANX_MAINTENANCE_AUDIT_EPOCH requires external maintenance mode")
+	}
+	switch getenv("PHALANX_MAINTENANCE_RECEIVER") {
+	case "", "0":
+		if getenv("PHALANX_MAINTENANCE_MODE") != "" {
+			return nil, errors.New("PHALANX_MAINTENANCE_MODE requires PHALANX_MAINTENANCE_RECEIVER=1")
+		}
+		for _, name := range maintenanceNames {
+			if getenv(name) != "" {
+				return nil, errors.New(name + " requires PHALANX_MAINTENANCE_RECEIVER=1")
+			}
+		}
+		return nil, nil
+	case "1":
+	default:
+		return nil, errors.New("PHALANX_MAINTENANCE_RECEIVER must be 1 to enable the maintenance receiver, or 0 or unset")
+	}
+	if !container {
+		return nil, errors.New("The maintenance receiver requires container listen mode with PostgreSQL storage")
+	}
+	for _, name := range maintenanceNames {
+		if getenv(name) == "" {
+			return nil, errors.New("The maintenance receiver requires all of " + strings.Join(maintenanceNames, ", "))
+		}
+	}
+	audience := getenv("PHALANX_MAINTENANCE_AUDIENCE")
+	origin, err := url.Parse(audience)
+	if err != nil || origin.Scheme != "https" || !runOrigin.MatchString(origin.Host) || origin.String() != "https://"+origin.Host {
+		return nil, errors.New("PHALANX_MAINTENANCE_AUDIENCE must be the canonical https://<service>.run.app origin")
+	}
+	queue := cloudQueue.FindStringSubmatch(getenv("PHALANX_MAINTENANCE_QUEUE"))
+	if queue == nil {
+		return nil, errors.New("PHALANX_MAINTENANCE_QUEUE must be projects/<project>/locations/<location>/queues/<queue>")
+	}
+	settings := &maintenanceSettings{audience: audience, queue: queue[0]}
+	if external {
+		settings.auditEpoch, err = strconv.ParseInt(epoch, 10, 64)
+		if err != nil || settings.auditEpoch <= 0 {
+			return nil, errors.New("External maintenance requires a positive PHALANX_MAINTENANCE_AUDIT_EPOCH")
+		}
+	}
+	for _, identity := range []struct {
+		name   string
+		target *httpapi.GoogleIdentity
+	}{{"PHALANX_MAINTENANCE_TASK_IDENTITY", &settings.task}, {"PHALANX_MAINTENANCE_SCHEDULER_IDENTITY", &settings.scheduler}} {
+		email, subject, _ := strings.Cut(getenv(identity.name), "=")
+		account := serviceAccount.FindStringSubmatch(email)
+		if account == nil || account[1] != queue[1] || !httpapi.ValidSubject(subject) {
+			return nil, errors.New(identity.name + " must be a same-project service account as email=google-subject")
+		}
+		*identity.target = httpapi.GoogleIdentity{Email: email, Subject: subject}
+	}
+	if settings.task.Email == settings.scheduler.Email || settings.task.Subject == settings.scheduler.Subject {
+		return nil, errors.New("PHALANX_MAINTENANCE_TASK_IDENTITY and PHALANX_MAINTENANCE_SCHEDULER_IDENTITY must be separate identities")
+	}
+	return settings, nil
 }
 
 var googleSettings = []string{"PHALANX_GOOGLE_CLIENT_ID", "PHALANX_GOOGLE_CLIENT_SECRET",
@@ -255,6 +343,9 @@ func configure(host string, port int, assets string, lookup func(string) (string
 	if config.googleIntake, googleErr = configureGoogleIntake(getenv); googleErr != nil {
 		return config, googleErr
 	}
+	if config.maintenance, googleErr = configureMaintenance(getenv, config.container); googleErr != nil {
+		return config, googleErr
+	}
 	switch getenv("PHALANX_LOCAL_BOARD") {
 	case "", "0":
 	case "1":
@@ -338,7 +429,7 @@ func main() {
 	if err == nil {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		err = serve(ctx, config)
+		err = serve(ctx, config, maintenanceDependencies{})
 	}
 	if err != nil {
 		slog.Error("Phalanx server failed", "error", err)
@@ -346,7 +437,24 @@ func main() {
 	}
 }
 
-func serve(ctx context.Context, config configuration) (result error) {
+type maintenanceDependencies struct {
+	clock      func() time.Time
+	keyClient  *http.Client
+	dispatcher application.WakeDispatcher
+}
+
+func (d maintenanceDependencies) receiver(settings *maintenanceSettings) *httpapi.MaintenanceReceiver {
+	dispatcher := d.dispatcher
+	if dispatcher == nil {
+		dispatcher = &cloudtasks.Dispatcher{Queue: settings.queue, Audience: settings.audience,
+			Target: settings.audience + httpapi.MaintenancePath, ServiceAccount: settings.task.Email}
+	}
+	return &httpapi.MaintenanceReceiver{Audience: settings.audience, Queue: settings.queue,
+		Task: settings.task, Scheduler: settings.scheduler, Keys: &httpapi.GoogleKeys{Client: d.keyClient, Now: d.clock},
+		External: settings.auditEpoch > 0, Dispatcher: dispatcher}
+}
+
+func serve(ctx context.Context, config configuration, deps maintenanceDependencies) (result error) {
 	var store interface {
 		storage.Store
 		Close() error
@@ -384,7 +492,17 @@ func serve(ctx context.Context, config configuration) (result error) {
 		}
 	}()
 	app := application.New(store)
-	if err := app.StartReconciliation(ctx); err != nil {
+	settings := config.maintenance
+	external := settings != nil && settings.auditEpoch > 0
+	if external {
+		if deps.clock != nil {
+			app.Clock = deps.clock
+		}
+		err = app.StartMaintenanceReconciliation(ctx, settings.auditEpoch)
+	} else {
+		err = app.StartReconciliation(ctx)
+	}
+	if err != nil {
 		return err
 	}
 	listener, err := net.Listen("tcp", net.JoinHostPort(config.host, strconv.Itoa(config.port)))
@@ -394,6 +512,12 @@ func serve(ctx context.Context, config configuration) (result error) {
 	handler := &httpapi.Handler{App: app, Owner: config.owner, Runner: config.runner,
 		Logger: slog.Default(), Home: config.home, LocalBoard: config.localBoard, AssetsDirectory: config.assets, Google: config.google,
 		GoogleIntake: config.googleIntake}
+	if settings != nil {
+		handler.Maintenance = deps.receiver(settings)
+		if external {
+			handler.Maintenance.HintStartup()
+		}
+	}
 	server := &http.Server{
 		Handler:           httpapi.ProxyHeaders(handler, config.forwardedAllowIPs),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -408,6 +532,9 @@ func serve(ctx context.Context, config configuration) (result error) {
 	jobsDone := make(chan struct{})
 	go func() {
 		defer close(jobsDone)
+		if external {
+			return
+		}
 		if config.container {
 			app.RunBackgroundOperations(jobsContext, operations, slog.Default())
 		} else {

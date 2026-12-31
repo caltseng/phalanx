@@ -74,7 +74,7 @@ class ContainerAcceptance(unittest.TestCase):
             FOR EACH ROW EXECUTE FUNCTION phalanx.pg05_block();
             CREATE TRIGGER pg05_refresh BEFORE DELETE ON phalanx.dependency_refresh_jobs
             FOR EACH ROW EXECUTE FUNCTION phalanx.pg05_block();""")
-        route = f"/v1/items/{item['id']}/executions/{item['execution']['id']}/cancel"
+        route = f"/v1/items/{item['id']}/executions/{item['execution']['id']}/close-failure"
         request = {"expected_version": 1, "reason": "Synthetic " + suffix}
         key = "pg05-intent-" + suffix
         code, _ = self.h.request(route, request, key=key)
@@ -108,7 +108,7 @@ class ContainerAcceptance(unittest.TestCase):
         self.assertEqual(self.h.sql(
             "SELECT count(*) FROM phalanx.executions e JOIN phalanx.work_dependencies d ON d.item_id=e.item_id "
             "WHERE d.upstream_id=phalanx.bytes('" + item["id"] + "') "
-            "AND e.dependency_wait_json LIKE '%cancelled%'"), "40")
+            "AND e.dependency_wait_json LIKE '%failed%'"), "40")
         self.assertEqual(self.h.request(route, request, key=key), (200, receipt))
         self.measurements.setdefault("idle_recovery", []).append(
             {"item": item["id"], "report_count": 1, "refreshed_dependents": 40,
@@ -183,12 +183,30 @@ class ContainerAcceptance(unittest.TestCase):
         self.unblock()
         self.replace()
         self.verify_idle(fixture)
+        self.assertEqual(h.request("/internal/maintenance", {}, token=False)[0], 404)
 
         fixture = self.seed_pending("forced")
         self.stop("KILL")
         self.unblock()
-        self.replace()
-        self.verify_idle(fixture)
+        with self.assertRaisesRegex(RuntimeError, "The maintenance receiver requires all of"):
+            h.call("run", "-T", "--rm", "--no-deps", "-e", "PHALANX_MAINTENANCE_RECEIVER=1",
+                   "-e", "PHALANX_MAINTENANCE_MODE=external", "-e", "PHALANX_MAINTENANCE_AUDIT_EPOCH=1",
+                   "api", timeout=30)
+        self.assertEqual(h.sql("SELECT count(*) FROM phalanx.report_finalizations"), "1")
+
+        receiver = h.call(
+            "run", "-d", "--rm", "--no-deps", "-e", "PHALANX_MAINTENANCE_RECEIVER=1",
+            "-e", "PHALANX_MAINTENANCE_MODE=receiver-only",
+            "-e", "PHALANX_MAINTENANCE_AUDIENCE=https://phalanx-fixture-uc.a.run.app",
+            "-e", "PHALANX_MAINTENANCE_QUEUE=projects/phalanx-fixture/locations/us-central1/queues/maintenance",
+            "-e", "PHALANX_MAINTENANCE_TASK_IDENTITY=fixture-wake@phalanx-fixture.iam.gserviceaccount.com=111",
+            "-e", "PHALANX_MAINTENANCE_SCHEDULER_IDENTITY=fixture-sweep@phalanx-fixture.iam.gserviceaccount.com=222",
+            "api", timeout=30)
+        try:
+            self.verify_idle(fixture)
+            self.assertEqual(h.request("/internal/maintenance", {}, token=False)[0], 401)
+        finally:
+            h.run(h.docker + ["stop", receiver], timeout=15)
 
         tables = ("reports", "request_receipts", "transition_history", "executions")
         def snapshot():
