@@ -749,8 +749,11 @@ func TestPostgresFlagHistoryParity(t *testing.T) {
 				}
 			}
 		}
-		for id, outcome := range map[string]string{"archive": "archived", "blocked\x00id": "blocked", "refused": "refused", "other": "archived"} {
-			if err := tx.RecordArchive(id, outcome, "fixture", "captain", stamp); err != nil {
+		for i, archive := range []struct{ id, outcome string }{
+			{"archive", "archived"}, {"blocked\x00id", "blocked"}, {"refused", "refused"}, {"other", "archived"},
+		} {
+			at := closeTime.Add(time.Duration(i) * time.Second).Format(time.RFC3339)
+			if err := tx.RecordArchive(archive.id, archive.outcome, "fixture", "captain", at); err != nil {
 				return err
 			}
 		}
