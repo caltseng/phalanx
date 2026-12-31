@@ -736,10 +736,11 @@
           ? "Open work update failed. Showing the previous contents." : "Could not load open work. Check URL filters and Refresh to retry." }));
         sections.push(queuedSection);
       }
-      if (enabled.awaiting) {
+      const awaitingPaged = state.awaiting.cursors[0] !== null || state.awaiting.cursors.length > 1;
+      if (enabled.awaiting && (awaitingRows().length || state.awaiting.failed || state.awaiting.next || awaitingPaged)) {
         const { next, updated, failed } = state.awaiting;
         const rows = awaitingRows();
-        const awaiting = section("awaiting", "Awaiting merge", rows.length + (next ? "+" : ""), "",
+        const awaiting = section("awaiting", "Awaiting merge", rows.length + (next && rows.length ? "+" : ""), "",
           list(rows.map(item => renderRow(item, "awaiting")),
             updated ? "No open ready handoffs on this page." : "Loading…", "items closed"));
         const awaitingPager = pager("awaiting", state.awaiting, "awaiting merge");
