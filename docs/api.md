@@ -194,6 +194,8 @@ writer stop confirmation and disposition report finalization still apply. The
 disposition and cancellation intent commit together. Drop and retarget requests
 do not rewrite dependents with an in-flight stop or final output; let those
 settle first or choose cascade cancellation.
+Cascade leaves existing stop intents and pending outputs intact while continuing
+through their open dependents.
 
 The open operator execution list exposes `stranded_dependencies` when a prerequisite
 can no longer reach the requested milestone. Captain status and wake output expose

@@ -104,6 +104,24 @@ class DependencyDispatchTests(ServerFixture, unittest.TestCase):
         self.assertEqual(self.read_item(root)["execution"]["version"], root["execution"]["version"])
         self.assertEqual(self.read_item(dependent)["execution"]["unmet_dependencies"][0]["upstream_id"], root["id"])
 
+    def test_cascade_preserves_pending_completion_and_continues_through_it(self):
+        db = self.dependency_fixture()
+        root = self.add_report_item("Rerun prerequisite")
+        middle = self.add_report_item("Finalizing report", root)
+        last = self.add_report_item("Downstream report", middle)
+        with closing(sqlite3.connect(db)) as connection, connection:
+            connection.execute("UPDATE executions SET state_json=json_set(state_json, '$.pending_output', 'completed') WHERE id=?",
+                               (middle["execution"]["id"],))
+
+        status, result = self.cancel_item(root, cascade_cancel=True)
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result["state"]["status"], "cancelled")
+        finalizing = self.read_item(middle)["execution"]
+        self.assertEqual(finalizing["state"]["pending_output"], "completed")
+        self.assertEqual(finalizing["version"], middle["execution"]["version"])
+        downstream = self.read_item(last)["execution"]["state"]
+        self.assertTrue(downstream["status"] == "cancelled" or downstream["pending_output"] == "cancelled", downstream)
+
     def test_drop_does_not_overwrite_a_dependents_in_flight_stop_intent(self):
         db = self.dependency_fixture()
         root = self.add_report_item("Rerun prerequisite")

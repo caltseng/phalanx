@@ -95,7 +95,7 @@ func (a *App) cascadeCancellation(tx storage.Tx, upstream string, queue []openDe
 			return err
 		}
 		queue = append(queue, children...)
-		if dependencyClosing(dependent.state) != "" {
+		if dependent.state.Stopping != nil || dependent.state.PendingOutput != nil {
 			continue
 		}
 		details := map[string]any{"reason": reason, "cascade_from": upstream}
