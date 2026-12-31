@@ -171,6 +171,15 @@ the underlying lock, flush, or scheduling delay. The job preserves raw JSON
 events, including setup duration and any failing pass duration, for the
 re-enable follow-up. Count exact pass events, not the non-blocking job conclusion.
 
+The isolated [Windows soak](https://github.com/caltseng/phalanx/actions/runs/53047436890)
+reproduced the same unknown-commit signature in one of ten replicas, after 11.45
+seconds of setup and 3.05 seconds in the pass. The absence of a live transaction
+still does not prove whether that particular report was committed. The local
+maintenance pass now checks each report with a timed-out commit acknowledgement
+in its existing final scan. It returns the original error if the report is still
+due or the scan cannot establish its state. It does not replay a write, extend
+either deadline, or change SQLite durability or the fenced wake path.
+
 ## Phalanx stabilization register
 
 Item `246bc24c01c545689dac7d5c8827980f`. No test was quarantined. The two same-head
