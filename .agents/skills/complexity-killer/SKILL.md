@@ -15,7 +15,8 @@ quotas.
 1. Read the governing user request and applicable repository instructions. Establish the
    requested scope, revision, supported consumers/platforms and behavior contracts from
    current specifications, callers and tests. Label historical documents and proposals;
-   they are not current requirements by themselves.
+   they are not current requirements by themselves. Pin the review start as a UTC instant
+   before inspecting the code (reuse the PR review's start when called from it).
 2. Trace a representative normal operation from its entry point through callers, state
    changes, external effects and delivery or useful output. Include indirect entry points
    such as jobs, hooks and public APIs where relevant. Check actual reachability before
@@ -37,9 +38,8 @@ removing or consolidating it:
 
 - **Speculative or obsolete edge cases:** what reachable input/state requires this branch
   today? Check current requirements and tests, not just its age or rarity.
-- **Compatibility scaffolding:** which supported consumer, version or platform still
-  needs the adapter, alternate schema or legacy path? Search callers and support policy;
-  state uncertainty about external consumers rather than declaring them nonexistent.
+- **Compatibility scaffolding:** apply the [migration and compatibility check](#migration-and-compatibility)
+  to adapters, alternate schemas and other legacy paths in scope.
 - **Repeated defenses and state:** which boundary owns validation or the source of truth?
   Determine whether checks enforce different trust boundaries or timing guarantees.
   Look for state that can drift, duplicated predicates and repeated transformations.
@@ -61,6 +61,28 @@ Do not preserve every existing branch by default, delete a guard just because it
 an edge case, or treat a passing happy-path test as proof a safeguard is unnecessary.
 A test that merely encodes old behavior is evidence to interpret, not an immutable
 product requirement.
+
+### Migration and compatibility
+
+Look for migration-only logic, old readers or keys, aliases, transitional fallbacks, dual
+writes and version shims as part of the existing trace. Full audits include existing paths; bounded
+audits honor their stated scope and use earlier history only as context, not as audit
+coverage. Look up history for in-scope candidates, not the whole repository on every PR.
+
+A path is old only when its current behavior landed on the repository's default branch
+strictly more than 168 hours before that start. This rolling cutoff is not an audit window.
+Use Git history and merge evidence to verify default-branch landing, not file mtime or
+the topic commit's timestamp. Follow moves without resetting age; date material
+replacements from when the replacement landed. If landing cannot be verified, report
+the uncertainty rather than assuming the path is old.
+
+Recommend removal only when both old and obsolete. Check current callers, including
+external API consumers, supported upgrades, saved data, recovery, old links and other
+supported contracts. No local references does not prove no consumers. Retain and briefly
+report why a path is needed or uncertain; leave exactly-seven-day and younger paths out
+of age-based removal findings. Cite the landing and obsolescence evidence for a removal
+finding. Never rewrite applied migrations or delete data; review itself grants no edit
+or merge authority.
 
 ## Produce a concise, actionable audit
 

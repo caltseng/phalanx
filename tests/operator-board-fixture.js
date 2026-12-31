@@ -38,6 +38,9 @@
   ] : [];
   const queued = {
     id: "queue", itemId: "item-queue", title: "Tidy docs", repo: "example/docs",
+    goal: "Explain how to run the dashboard locally.",
+    acceptanceCriteria: Array.from({ length: 6 }, (_, index) => "Criterion " + (index + 1)),
+    contextLinks: ["Keep the setup steps short."],
     stage: "development", status: "queued", lastAdvancedAt: hourAgo, createdAt: hourAgo, publicationMode: "draft",
     nextAction: "Waiting on a prerequisite with a very long explanation that must stay discoverable without stacking desktop metadata. " +
       "The prerequisite has not cleared and the next writer will resume this work after the dependency is ready."
@@ -182,6 +185,7 @@
   let openReady = false;
   let retainSnapshots = false;
   let closedBetweenReads = false;
+  let noHandoffs = false;
   const snapshots = new Map();
   const newItemRequests = [];
   function snapshot(key, data) {
@@ -202,6 +206,7 @@
         return snapshot("open:" + cursor, { items: cursor ? [queued] : [waitingRow, running, ...layoutRows, queued, blocked, external, resumed], nextCursor: cursor ? null : "more-open" });
       }
       if (kind === "awaiting") {
+        if (noHandoffs) return { items: [], nextCursor: null };
         return snapshot("awaiting:" + cursor, { items: cursor ? [laterReady] : [ready, short],
           nextCursor: cursor ? null : "more-handoffs" });
       }
@@ -231,7 +236,7 @@
         return new Promise(resolve => { pending = resolve; });
       }
       return snapshot("detail:" + id + ":" + cursor,
-        detailData([running, success, observed, ready, short, failure, draft, blocked, failedWithPr, cancelledWithPr, superseded]
+        detailData([running, success, observed, ready, short, failure, draft, queued, blocked, failedWithPr, cancelledWithPr, superseded]
           .find(row => row.id === id), cursor));
     }
   };
@@ -587,6 +592,18 @@
   let unmount = window.PhalanxOperatorBoard.mount(root, source, { endpoint });
 
   try {
+    if (new URLSearchParams(location.search).has("selection")) {
+      openReady = overviewReady = true;
+      retainSnapshots = true;
+      releaseOpen();
+      releaseOverview();
+      await tick();
+      item("queue").click();
+      await tick();
+      assert(root.querySelector("#detail-queue .goal"), "Queued item detail loaded");
+      result.textContent = "READY";
+      return;
+    }
     await tick();
     const lockup = root.querySelector(".brand-lockup");
     const header = root.querySelector(".bar");
@@ -1211,8 +1228,17 @@
       item("ready").closest(".line").querySelector(".stage").textContent === "PR closed unmerged",
     "A handoff that closes between reads appears only in Recently closed and counts once");
     closedBetweenReads = false;
+    noHandoffs = true;
     refresh();
     await tick();
+    assert(!root.querySelector(".sec-awaiting") && !root.textContent.includes("No open ready handoffs") &&
+      root.querySelector(".sec-recently-closed"),
+    "Awaiting merge is hidden when there are no open ready handoffs");
+    noHandoffs = false;
+    refresh();
+    await tick();
+    assert(root.querySelector(".sec-awaiting h2 .count")?.textContent === "2+",
+    "Awaiting merge reappears with its count once a handoff exists");
     const failedPrRow = item("fail-pr").closest("li");
     const failedOutputs = failedPrRow.querySelector(".line > .pr.outputs");
     assert(failedPrRow.querySelector(".stage").textContent === "failed" &&
@@ -1539,7 +1565,7 @@
     EventTarget.prototype.addEventListener = addListener;
     EventTarget.prototype.removeEventListener = removeListener;
     const preview = new URLSearchParams(location.search);
-    if (!preview.has("preview")) unmount();
+    if (!preview.has("preview") && !preview.has("selection")) unmount();
     else {
       document.documentElement.dataset.theme = preview.get("theme") || "light";
       document.documentElement.dataset.viewport = innerWidth;

@@ -150,7 +150,8 @@ with recovery and the owner-approval count visible; approvals stay in Needs you.
 
 Active means running or writer-bound; other open work is queued/waiting.
 Awaiting merge lists completed ready handoffs whose primary PR was observed open,
-with exact PR links and its own pager. Those handoffs are not counted in Recently
+with exact PR links and its own pager. The section is hidden while there are none to
+show (and its read has not failed); it appears as soon as one exists. Those handoffs are not counted in Recently
 closed. Recently closed lists the remaining terminal executions newest first, showing
 only the checked-in row when multiple executions of an item share its delivered PR, and
 labels closed-unmerged, unknown PR state and unverified merges separately from
@@ -222,7 +223,8 @@ null if unknown. Open age still uses the per-execution `active_started_at`.
 ### Item detail
 
 Keep one row expanded in place across refreshes. Show complete goal, acceptance criteria
-and supporting context (**None provided** when absent). Render text safely; only accepted
+and supporting context (**None provided** when absent). Copying a selection within the goal
+box pastes only the selected goal text. Render text safely; only accepted
 HTTP(S) URLs link. Facts cover lifecycle, timing, wait/resume, writer/session, output,
 observed usage with explicit unknown gaps, flags, questions, prerequisites, stage path
 and paginated event history.

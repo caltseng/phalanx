@@ -177,6 +177,25 @@ class ShiftPromptTest(unittest.TestCase):
         self.assertIn("Target: ready_for_check_in", prompt)
         self.assertNotIn("Target: checked_in", prompt)
 
+    def test_pr_kickoff_separates_hosted_diagnostics_from_delivery_handoff(self):
+        item = {"id": "item", "repository_id": "repo", "goal": "Deliver",
+                "execution": {"id": "execution", "state": {
+                    "publication_mode": "ready", "target": "checked_in"}}}
+        prompt = shift.kickoff(item, "worktree", "nonce", "phx work", "release")
+        kickoff = " ".join(prompt.split())
+        self.assertIn("For delivery, after fixes and checks, commit; pin HEAD with "
+                      "`phx work capacity delivering` before pushing a delivery head", kickoff)
+        self.assertIn("`phx shift prompt hosted-ci-diagnostics`. Keep Building and Total; "
+                      "never pin/register its head.", kickoff)
+        with TemporaryDirectory() as other_worktree:
+            policy = run_cli(["shift", "prompt", "hosted-ci-diagnostics"], cwd=other_worktree)
+        self.assertEqual(policy.returncode, 0, policy.stderr)
+        self.assertIn("git push --no-follow-tags --recurse-submodules=no "
+                      "--force-with-lease=refs/heads/DIAGNOSTIC_BRANCH: origin "
+                      "DIAGNOSTIC_SHA:refs/heads/DIAGNOSTIC_BRANCH", policy.stdout)
+        self.assertIn("gh workflow run CI_WORKFLOW --ref DIAGNOSTIC_BRANCH", policy.stdout)
+        self.assertIn("Do not register the branch or count its checks as delivery evidence", policy.stdout)
+
     def test_draft_kickoff_never_instructs_promotion_or_auto_merge(self):
         item = {"id": "item", "repository_id": "repo", "target": "checked_in", "goal": "Review only",
                 "execution": {"id": "execution", "state": {"publication_mode": "draft", "target": "checked_in"}}}
@@ -285,11 +304,9 @@ class ShiftPromptTest(unittest.TestCase):
                 "execution": {"id": "execution", "state": {"target": "checked_in", "publication_mode": "ready"}}}
         prompt = shift.kickoff(item, "worktree", "nonce", "phx work", "main")
         text = " ".join(prompt.split())
-        self.assertIn("Best effort: choose validation by what the diff touches", text)
-        self.assertIn("Don't duplicate required-check coverage on the same head", text)
-        self.assertIn("rerun passing checks on that head without recording a concrete reason via "
-                      "`phx work progress`", text)
-        self.assertIn("Never skip repository-required gates", text)
+        self.assertIn("Validate the diff; honor required gates", text)
+        self.assertIn("Before duplicating required coverage or rerunning passing checks on the same head, "
+                      "explain via `phx work progress`", text)
 
     def test_kickoff_lets_writers_start_their_own_independent_reviewer(self):
         item = {"id": "item", "repository_id": "repo", "goal": "Deliver",

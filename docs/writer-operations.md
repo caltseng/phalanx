@@ -110,6 +110,9 @@ python -m phalanx work check-failure --repository REPO --base origin/main --head
 Capacity transitions are fenced by writer identity/allocation revision, not lease expiry.
 The CLI records a publication handoff revision; a superseding head surfaces `head_drift`.
 See the [capacity settings](../SPEC.md#settings-and-dispatch-gates) for server predicates.
+PR writers who need hosted CI while still developing can follow
+[Hosted CI diagnostics during development](../phalanx/prompts/hosted-ci-diagnostics.md).
+Print the policy from any worktree with `phx shift prompt hosted-ci-diagnostics`.
 Report stages retain Building; the narrowly authorized
 [evidence probe](../phalanx/prompts/report-probe.md) does not
 perform a delivery handoff or change report completion. The server does not enforce Git

@@ -453,6 +453,7 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
               patch("phalanx.issue_scout_client.GitHubClient", side_effect=client)):
             result = scout(unreliable_api, self.captain)
             self.assertEqual(result["observation_error"], "api")
+            self.assertIn("reconciles the durable claim/cursor", result["resume_trigger"])
             self.assertEqual(result["counts"]["imported"], 2)
             self.assertEqual(len(self.items()), 2)
             goal = next(item["goal"] for item in self.items() if item["source_issue"]["number"] == 1)
