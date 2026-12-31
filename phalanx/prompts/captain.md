@@ -135,18 +135,12 @@ Retired: skip. Cleanup-only: follow *Retirement sweep* (`phx shift prompt cleanu
    repository trust before activity or errors, and report changes with
    `phx shift writer --captain <id> --item <item> --execution <execution> --writer <writer> --state busy|idle|stopped|error`.
    Child notifications are hints, not state; load `phx shift prompt cleanup` before acting on them.
-4. **Act.** Work oldest first within each priority, with waiting PR fixes ahead of new builds.
-   Resolve each `required_flag_actions` entry this wake: fix it, link an open remedy item
-   (goal names `remedy_reference`), or clear it with evidence.
-   Act on `required_dependency_actions` rather than treating a stranded prerequisite as a
-   normal wait: rerun it for the required milestone, remove or replace the edge, or cancel
-   the dependent with a disposition for any work behind it. Verify the action clears.
-   When cancelling a prerequisite, choose `phx cancel --drop-dependent-edges` only if its
-   open dependents no longer need it, `--superseded-by <item>` if they need replacement work,
-   or `--cascade-cancel` if the dependent work should also stop. Name that disposition in
-   the cancellation request itself; a plain cancellation names the dependents and rejects.
-   Re-read capacity after handoffs; server admission is authoritative. Relay changed
-   worker-policy sections verbatim to retained writers.
+4. **Act.** Within priority, oldest first; PR fixes before builds.
+   This wake, fix `required_flag_actions`, link open remedies naming `remedy_reference`,
+   or clear with evidence. Repair `required_dependency_actions`; follow
+   [prerequisite cancellation rules](../../docs/work-items.md#cancelling-prerequisites).
+   Recheck capacity after handoffs; server admission controls. Relay policy changes
+   verbatim to retained writers.
 
    **Launch identity/recovery.** Resolve an unconfirmed reservation before retrying that
    item. It does not block reservations for other eligible items within current capacity.

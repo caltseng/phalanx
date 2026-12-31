@@ -126,6 +126,7 @@ Prerequisites name an upstream item and a milestone. A successful claim returns 
 `dependencies` snapshot with each upstream's exact revision, stored on the claim event and
 returned on claim replay even if the upstream is later rerun. Large fan-outs refresh in
 batches, so later dependents can become eligible after the upstream commits.
+See [prerequisite cancellation](work-items.md#cancelling-prerequisites).
 
 See [delivery results](writer-operations.md#delivery-results).
 
@@ -180,28 +181,6 @@ A wake returns the canonical workflow when an interval is due. Acknowledgement
 (`PUT /v1/captains/{id}/reinforcement`) only moves forward: it refuses future intervals
 (409), and late or duplicate acknowledgements cannot undo progress. Heartbeats never
 acknowledge reminders, and missed intervals coalesce on the next wake.
-
-### Cancelling prerequisites
-
-`POST /v1/items/{item_id}/executions/{execution_id}/cancel` rejects a cancellation
-with `409` and the affected open dependent IDs unless it names one disposition:
-`drop_dependent_edges: true`, `superseded_by: ["replacement-id"]`, or
-`cascade_cancel: true`. Supersession keeps each removed edge's milestone and
-requires all named replacements. It rejects dependents that have already left
-the queue and draft-only replacements that cannot satisfy the required PR
-milestone. Cascade requests normal cancellation recursively;
-writer stop confirmation and disposition report finalization still apply. The
-disposition and cancellation intent commit together. Drop and retarget requests
-do not rewrite dependents with an in-flight stop or final output; let those
-settle first or choose cascade cancellation.
-Cascade leaves existing stop intents and pending outputs intact while continuing
-through their open dependents.
-
-The open operator execution list exposes `stranded_dependencies` when a prerequisite
-can no longer reach the requested milestone, including when its primary PR merged
-into the wrong branch for check-in. Executions already stopping or finalizing do not
-report stranded edges of their own. Captain status and wake output expose these as
-`required_dependency_actions`, which clear when the live edge is repaired.
 
 ## Removing obsolete Captain registrations
 

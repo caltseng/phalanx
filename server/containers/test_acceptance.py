@@ -74,7 +74,7 @@ class ContainerAcceptance(unittest.TestCase):
             FOR EACH ROW EXECUTE FUNCTION phalanx.pg05_block();
             CREATE TRIGGER pg05_refresh BEFORE DELETE ON phalanx.dependency_refresh_jobs
             FOR EACH ROW EXECUTE FUNCTION phalanx.pg05_block();""")
-        route = f"/v1/items/{item['id']}/executions/{item['execution']['id']}/cancel"
+        route = f"/v1/items/{item['id']}/executions/{item['execution']['id']}/close-failure"
         request = {"expected_version": 1, "reason": "Synthetic " + suffix}
         key = "pg05-intent-" + suffix
         code, _ = self.h.request(route, request, key=key)
@@ -108,7 +108,7 @@ class ContainerAcceptance(unittest.TestCase):
         self.assertEqual(self.h.sql(
             "SELECT count(*) FROM phalanx.executions e JOIN phalanx.work_dependencies d ON d.item_id=e.item_id "
             "WHERE d.upstream_id=phalanx.bytes('" + item["id"] + "') "
-            "AND e.dependency_wait_json LIKE '%cancelled%'"), "40")
+            "AND e.dependency_wait_json LIKE '%failed%'"), "40")
         self.assertEqual(self.h.request(route, request, key=key), (200, receipt))
         self.measurements.setdefault("idle_recovery", []).append(
             {"item": item["id"], "report_count": 1, "refreshed_dependents": 40,

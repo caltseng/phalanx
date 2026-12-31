@@ -21,10 +21,34 @@ classify (`--reason-category`), link replacements (repeat `--superseded-by`), pi
 (point new dependencies at the replacement). The server validates the reason category;
 the CLI displays the server's error if the category is invalid.
 
+### Cancelling prerequisites
+
+When cancelling work with open dependents, choose one disposition:
+
+| `phx cancel` flag | API field | Use when |
+| --- | --- | --- |
+| `--drop-dependent-edges` | `drop_dependent_edges: true` | The dependents no longer need this prerequisite. |
+| `--superseded-by ITEM` (repeatable) | `superseded_by: ["replacement-id"]` | All replacements must reach the original milestone. |
+| `--cascade-cancel` | `cascade_cancel: true` | Downstream work should also stop. |
+
+Without a disposition, `POST /v1/items/{item_id}/executions/{execution_id}/cancel`
+returns `409` naming the affected dependents. The disposition and cancellation intent
+commit together. Retargeting requires queued dependents and rejects replacements that
+cannot reach the milestone, including draft-only work for a PR milestone. Drop and
+retarget do not rewrite dependents already stopping or finalizing. Cascade uses normal
+stop confirmation and finalization, preserving existing stop intents and pending outputs
+while continuing through their open dependents.
+
+The open operator list reports `stranded_dependencies` when a prerequisite cannot reach
+the requested milestone, such as a primary PR merged into the wrong branch. It excludes
+dependents already stopping or finalizing. Act on the Captain's `required_dependency_actions`
+by rerunning the prerequisite, removing or replacing the edge, or cancelling the dependent
+with its own disposition. Verify the action clears.
+
 ### Record work merged outside Phalanx
 
-When someone merges a `checked_in` item's work by hand, record it instead of cancelling the item;
-cancellation blocks dependents. Withdraw or stop any active writer first, then run:
+When someone merges a `checked_in` item's work by hand, record it instead of cancelling
+the item so dependents receive check-in evidence. Withdraw or stop any active writer first, then run:
 
 ```powershell
 python -m phalanx record-delivery <item_id> --pr https://github.com/OWNER/REPO/pull/N --reason "Owner merged it by hand" --base main
