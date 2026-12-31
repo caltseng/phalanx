@@ -1373,7 +1373,9 @@ class ShiftPickupTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(entries[missing["id"]]["pickup"]["code"], "repository_blocked")
         board = self.api(f"/v1/operator/items/{item['id']}")["item"]
         self.assertEqual(board["pickup"], entries[item["id"]]["pickup"])
-        self.assertEqual(board["next_action"], "Next to run: a Captain dispatches a writer")
+        self.assertEqual(board["next_action"], "A Captain starts this item's writer")
+        self.assertEqual(board["dispatch"], {"position": 1, "of": 1})
+        self.assertIn("number 1 of 1 in pickup order", board["next_step"]["summary"])
         other_config = {**self.config, "repositories": {}}
         wrong = shift.start(self.api, charter, "wrong-runner", config=other_config)["captain"]["id"]
         self.assertEqual(shift.status(self.api, charter, wrong)["pickup_candidates"], [])
