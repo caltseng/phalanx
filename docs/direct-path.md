@@ -197,14 +197,11 @@ Arguments like `node -e` and exit codes pass through unchanged. PowerShell drops
 Writers run it from their item worktree, e.g. `& "C:\muster\envs\example\checks.ps1" npm run ci`.
 macOS/Linux use a POSIX prefix such as `/srv/muster/envs/example/run npm run ci`.
 
-The tracked Windows wrapper holds a per-worktree lock through staging, execution and
-cleanup. It moves an existing Git-untracked `node_modules` directory to a reported
-`.phalanx-stale-node-modules-*` sibling rather than deleting it. Keep those backups out
-of commits and remove them when no longer needed. The wrapper refuses tracked paths,
-files and unknown links, but unlinks recognized legacy prepared junctions without
-touching their targets. Update older wrappers and retire legacy shims while checks
-are idle: older wrappers do not participate in the lock. Never run `npm ci` or
-`npm install` in a prepared-env worktree.
+The Windows wrapper locks the worktree until cleanup, preserves untracked `node_modules`
+as `.phalanx-stale-node-modules-*`, refuses tracked or unsafe entries, and unlinks
+recognized prepared junctions without touching their targets. Don't commit backups.
+Upgrade wrappers and retire legacy shims while checks are idle. Don't install
+dependencies in prepared-env worktrees.
 
 The [Captain wake automatically refreshes managed npm environments](npm-provisioning.md#prepared-checks-refresh),
 including [Heartbeat's reviewed prebuilds](npm-provisioning.md#heartbeat-on-windows-x64) and an optional
