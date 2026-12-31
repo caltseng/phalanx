@@ -255,7 +255,7 @@ def status(api, charter, captain_id=None, captain=None, *, issue_scout=None):
     result = {
         "issue_scout": read_scout_status(api) if issue_scout is None else issue_scout,
         "flags": api("/v1/flags")["flags"],
-        "captains": api("/v1/captains?limit=100")["captains"],
+        "captains": api("/v1/captains?limit=100&view=summary")["captains"],
         "items": summaries,
         "pickup_candidates": [item["item_id"] for item in sorted(
                                   summaries, key=lambda item: (("urgent", "normal", "low").index(item["priority"]),

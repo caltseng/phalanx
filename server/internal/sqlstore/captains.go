@@ -177,7 +177,8 @@ func (tx *Tx) InsertCaptainAction(id, executionID, captainID string, version int
 	return err
 }
 
-func (tx *Tx) CaptainDetailsBatch(captainIDs []string) (map[string]storage.CaptainDetails, error) {
+// CaptainDetailsBatch reads the rolling ended-writer window only when endedWriters is set.
+func (tx *Tx) CaptainDetailsBatch(captainIDs []string, endedWriters bool) (map[string]storage.CaptainDetails, error) {
 	result := make(map[string]storage.CaptainDetails, len(captainIDs))
 	parameters := make([]any, 0, len(captainIDs))
 	for _, id := range captainIDs {
@@ -257,6 +258,9 @@ func (tx *Tx) CaptainDetailsBatch(captainIDs []string) (map[string]storage.Capta
 		return result, err
 	}
 	rows.Close()
+	if !endedWriters {
+		return result, nil
+	}
 	rows, err = tx.conn.QueryContext(tx.ctx, `SELECT captain_id,id,item_id,execution_id,session_id,ended_at,end_reason,archive_outcome,archive_reason
 		FROM (SELECT w.captain_id,w.id,w.item_id,w.execution_id,w.session_id,w.ended_at,w.end_reason,
 			a.outcome AS archive_outcome,a.reason AS archive_reason,

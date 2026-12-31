@@ -41,7 +41,7 @@ type Tx interface {
 	AbandonCaptainIntents(id, now string) error
 	EndCaptain(id, note, now string) error
 	InsertCaptainAction(id, executionID, captainID string, version int64, action, reason, now string) error
-	CaptainDetailsBatch(captainIDs []string) (map[string]CaptainDetails, error)
+	CaptainDetailsBatch(captainIDs []string, endedWriters bool) (map[string]CaptainDetails, error)
 	CaptainInventories() ([]CaptainInventory, error)
 	Dependencies(itemID string) ([]Dependency, error)
 	UpdateDependencyWait(executionID string, wait *string, nowMS int64) error

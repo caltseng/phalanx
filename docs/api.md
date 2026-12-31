@@ -85,7 +85,7 @@ Storage contention returns 503 with `Retry-After: 1`; retry with the same key. A
 unknown commit outcome, reconcile the original receipt or current state before retrying.
 Never replay with a fresh key or version.
 
-Conditional board reads return a weak `ETag` with `Cache-Control: private, no-cache`;
+Conditional board/Captain-list reads return a weak `ETag` with `Cache-Control: private, no-cache`;
 `If-None-Match` with an unchanged token returns 304. Tokens and pagination cursors are
 opaque. If a retained cursor is rejected after an upgrade, restart from the first page.
 
@@ -163,6 +163,8 @@ See the [independent review API](writer-operations.md#review-api).
 exact provider-scoped `session_ref` query. Verify the destination natively; the snapshot is
 not proof or a lease. Stale registrations are diagnostic only. Invalid queries never
 fall back to global lookup.
+
+`/v1/captains?view=summary` omits `pickup`, `sessions`, `ended_writers` and `usage_backfill`.
 
 Owner-authenticated `POST /v1/items` needs no Captain binding. Reuse one key and payload
 for [local pickup and shared-queue fallback](direct-path.md#captain-and-delegated-intake).

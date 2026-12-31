@@ -430,8 +430,14 @@ var serveWriterStop = withBody(contract.ValidateAttemptEvent,
 	})
 
 func (h *Handler) serveCaptains(w http.ResponseWriter, r *http.Request, q *requestState) {
-	limit, issues := contract.ValidateLimit(r.URL.Query(), 25)
-	h.respondValid(w, q, issues, func() (any, error) { return h.App.Captains(q.ctx, limit) })
+	limit, summary, issues := contract.ValidateCaptainList(r.URL.Query())
+	if issues = append(q.pathIssues, issues...); len(issues) > 0 {
+		writeValidationError(w, issues)
+		return
+	}
+	h.serveConditional(w, r, func(c application.ConditionalRead) (application.OperatorResponse, error) {
+		return h.App.CaptainList(q.ctx, limit, summary, c)
+	})
 }
 
 func (h *Handler) serveCaptain(w http.ResponseWriter, r *http.Request, q *requestState) {

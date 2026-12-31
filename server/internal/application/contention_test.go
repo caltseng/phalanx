@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -194,7 +196,7 @@ func TestCaptainProjectionKeepsSnapshotAndLatestAvailabilityIdentity(t *testing.
 		if err != nil {
 			return err
 		}
-		snapshot, err = captainViewSnapshot(tx, rows)
+		snapshot, err = captainViewSnapshot(tx, rows, true)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -215,4 +217,106 @@ func TestCaptainProjectionKeepsSnapshotAndLatestAvailabilityIdentity(t *testing.
 		}
 	}
 	t.Fatal("snapshot omitted the target Captain")
+}
+
+func TestCaptainSummaryListCutsRepeatedTransfer(t *testing.T) {
+	app, db := writerStore(t, 20, 10)
+	now := time.Now().UTC()
+	app.Clock = func() time.Time { return now }
+	sessions := make([]map[string]any, 300)
+	for i := range sessions {
+		sessions[i] = map[string]any{
+			"id": fmt.Sprintf("synthetic-session-%03d", i), "name": fmt.Sprintf("Synthetic writer %03d", i),
+			"runtime": "synthetic-runtime", "availability": "present", "first_seen": timestamp(now),
+		}
+	}
+	inventory, err := json.Marshal(sessions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 100 {
+		id := fmt.Sprintf("synthetic-captain-%03d", i)
+		if _, err := db.Exec(`INSERT INTO captains(id,session_ref,charter_revision,state,created_at,heartbeat_at,sessions_json)
+			VALUES (?,?,'synthetic-charter','active',?,?,?)`, id, id, timestamp(now), timestamp(now), string(inventory)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec(`WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<2999)
+		INSERT INTO writers(id,execution_id,item_id,captain_id,runtime,nonce,token_digest,state,created_at,ended_at,session_id,end_reason)
+		SELECT 'synthetic-writer-'||i,'execution','up',printf('synthetic-captain-%03d',i/30),'synthetic-runtime',
+			'synthetic-nonce-'||i,'synthetic-digest-'||i,'stopped',?,?,'synthetic-ended-'||i,'synthetic end' FROM n`,
+		timestamp(now.Add(-2*time.Hour)), timestamp(now)); err != nil {
+		t.Fatal(err)
+	}
+	read := func(limit int, summary bool, condition ConditionalRead) (OperatorResponse, []byte, time.Duration) {
+		start := time.Now()
+		response, err := app.CaptainList(context.Background(), limit, summary, condition)
+		elapsed := time.Since(start)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if response.NotModified {
+			return response, nil, elapsed
+		}
+		return response, response.Body.(EncodedResponse).JSON, elapsed
+	}
+	rows := func(body []byte) []map[string]any {
+		var page struct {
+			Captains []map[string]any `json:"captains"`
+		}
+		if err := json.Unmarshal(body, &page); err != nil {
+			t.Fatal(err)
+		}
+		return page.Captains
+	}
+	omitted := []string{"pickup", "sessions", "ended_writers", "usage_backfill"}
+	for _, tt := range []struct {
+		client string
+		limit  int
+	}{{"shift status", 100}, {"Scribe dashboard", 25}} {
+		_, full, fullTime := read(tt.limit, false, ConditionalRead{})
+		tagged, summary, summaryTime := read(tt.limit, true, ConditionalRead{})
+		t.Logf("%s limit=%d: full %d bytes in %s; summary %d bytes in %s (%.1f%% of full)",
+			tt.client, tt.limit, len(full), fullTime, len(summary), summaryTime, 100*float64(len(summary))/float64(len(full)))
+		if len(summary)*5 > len(full) {
+			t.Fatalf("%s summary is %d of %d bytes; want at least 80%% less", tt.client, len(summary), len(full))
+		}
+		fullRows, summaryRows := rows(full), rows(summary)
+		if len(fullRows) != tt.limit || len(summaryRows) != tt.limit {
+			t.Fatalf("%s rows: full %d summary %d", tt.client, len(fullRows), len(summaryRows))
+		}
+		for i, row := range fullRows {
+			if row["id"] != "captain" && len(row["ended_writers"].([]any)) != 30 {
+				t.Fatalf("full view lost ended writers: %v", row["ended_writers"])
+			}
+			for _, key := range omitted {
+				if _, ok := summaryRows[i][key]; ok {
+					t.Fatalf("summary kept heavy field %s", key)
+				}
+				delete(row, key)
+			}
+			for _, key := range []string{"open_intents", "successors", "cleanup_pending", "session_link", "live", "stale_at"} {
+				if _, ok := summaryRows[i][key]; !ok {
+					t.Fatalf("summary dropped %s", key)
+				}
+			}
+			if !reflect.DeepEqual(row, summaryRows[i]) {
+				t.Fatalf("summary diverged from full view:\n%v\n%v", summaryRows[i], row)
+			}
+		}
+		for _, match := range []string{tagged.ETag, strings.TrimPrefix(tagged.ETag, "W/"), `"other", ` + tagged.ETag} {
+			if unchanged, body, _ := read(tt.limit, true, ConditionalRead{IfNoneMatch: match}); !unchanged.NotModified || body != nil || unchanged.ETag != tagged.ETag {
+				t.Fatalf("%s If-None-Match %q was not 304", tt.client, match)
+			}
+		}
+		if changed, _, _ := read(tt.limit, true, ConditionalRead{IfNoneMatch: `"other"`}); changed.NotModified {
+			t.Fatal("unmatched tag returned 304")
+		}
+	}
+	tagged, _, _ := read(25, true, ConditionalRead{})
+	app.Clock = func() time.Time { return now.Add(24 * time.Hour) }
+	stale, body, _ := read(25, true, ConditionalRead{IfNoneMatch: tagged.ETag})
+	if stale.NotModified || stale.ETag == tagged.ETag || rows(body)[0]["live"] != false {
+		t.Fatal("time-only liveness change kept the old list tag")
+	}
 }

@@ -42,7 +42,7 @@ native App query through `ended_at` following `phx shift prompt cleanup` and sub
 final snapshot without an owner action.
 The Captain runs native collection after dispatch, reconciliation, and eligible archival;
 a transient native RPC or API failure leaves the entry pending for the next wake.
-Captain wake and status surface up to 100 outstanding `usage_backfill` entries per Captain,
+Captain wake and `shift status --captain <id>` surface up to 100 outstanding `usage_backfill` entries per Captain,
 including already archived writers. Use the returned `ended_at` and original `usage_series`
 attribution (especially `window_start`), or the writer's `created_at` when there is no series.
 If final acquisition is impossible, submit `--unavailable "REASON"`; it preserves any earlier
