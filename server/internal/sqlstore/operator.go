@@ -391,8 +391,8 @@ func (tx *Tx) OperatorPrerequisites(executionID string) ([]storage.OperatorPrere
 func (tx *Tx) OperatorQuestion(executionID string, version int64) (*string, error) {
 	var question *string
 	err := tx.conn.QueryRowContext(tx.ctx,
-		`SELECT `+tx.json("details_json", "question")+` FROM transition_history WHERE execution_id=? AND version=?`,
-		executionID, version).Scan(&question)
+		`SELECT `+tx.json("details_json", "question")+` FROM transition_history WHERE execution_id=? AND version=`+
+			tx.inputWaitVersion("?", "?"), executionID, executionID, version).Scan(&question)
 	if err == storage.ErrNotFound {
 		return nil, nil
 	}

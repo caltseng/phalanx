@@ -17,7 +17,10 @@ func (a *App) Reply(ctx context.Context, itemID, executionID string, request con
 			if err != nil {
 				return nil, err
 			}
-			waiting, err := tx.HistoryDetails(executionID, row.Version)
+			if state.Status != WaitingForInput {
+				return nil, &Conflict{"No input wait is active"}
+			}
+			waiting, err := tx.InputWaitDetails(executionID, row.Version)
 			if err != nil {
 				return nil, err
 			}
