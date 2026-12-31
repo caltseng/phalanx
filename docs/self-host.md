@@ -62,6 +62,36 @@ Set all five or none ([Google sign-in](google-sign-in.md)):
 - [ ] `PHALANX_GOOGLE_ALLOWED_EMAILS`: your allowlisted Google accounts, each pinned as `email=subject` after its first sign-in ([pinning](google-sign-in.md)).
 - [ ] `PHALANX_SESSION_SECRET`: a new random secret of at least 32 URL-safe characters.
 
+## Client adoption
+
+Use the Captain's [pickup checkpoint](../phalanx/prompts/captain.md#pickup-between-long-steps)
+before taking and after releasing the launch hold. Hold `phx shift launch`, back up and
+replace the `phx` wrapper and snapshot-bound shift commands together, then run
+`phx shift client-check --config <config>`. This verifies kickoffs, not the running reconciler.
+
+Record the UTC cutover time. Stop the exact old supervisor and reconciler process tree,
+confirm it exited, and start the updated supervisor with the same config and state directory.
+Changing a task action only affects future launches; an orphan can retain the state lock
+even when Task Scheduler shows `Ready`. Never remove the lock file to force a takeover.
+
+From the adopted snapshot, run
+`phx reconcile --status --state <state-dir> --since <cutover-time-with-timezone>`.
+On Windows, add `--windows-task "<task name>"` to check the scheduler's last result.
+Status exits nonzero for a stale or missing heartbeat, a different client, no clean pass
+from the replacement, a failed pass, or a failed task launch. An ignored overlapping trigger
+is not a failed launch. One-shot runs cannot satisfy the live-service check. For routine Captain
+checks, omit `--since`. On failure, restore backups and verify the restored service before
+releasing the launch hold.
+
+Append supervisor stdout and stderr to private logs and preserve the reconciler's exit
+code. Task Scheduler's exit 1 alone cannot distinguish a held state lock from a startup
+or configuration error.
+
+Server fences protect replay of completed observations and check results; an interrupted
+check publishes no partial result. The OS releases the lock when its owner exits, but if
+only the reconciler was forcibly terminated, confirm its check descendants have exited
+before restarting so they cannot still be using the scratch worktree.
+
 ## Hosted Cloud Run deployment (optional)
 
 Only for a fork that deploys through the [deploy workflow](deployment.md#automatic-cloud-run-deployment).
