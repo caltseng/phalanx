@@ -227,28 +227,38 @@ GitHub protections still apply.
 
 ### Target branch advances
 
-For the same PR, head, base repository and base ref, compare the pinned and freshly verified
-base SHAs with `$work compare-base <old-base> <new-base> <head>` from the comparison checkout,
-using the configured, verified Phalanx writer command, never candidate code. This is a
-read-only local Git check; it requires complete history but no writer credential. If the
-configured client lacks the command, do not run it from the candidate or assume disjointness.
-Reuse exact-head review and existing green checks for a disjoint advance when GitHub confirms
-mergeability, accepts those checks for the PR, and permits a behind head. Do not rebase, merge
-the base into the head, or rerun CI for that advance. Do not substitute checks for a different
-revision when policy specifically requires checks on the current test-merge commit.
+For review of the same PR, head, base repository and base ref, use
+`$work compare-base <old-base> <new-base> <head>` to check for path overlap. A disjoint
+advance can preserve review evidence for the unchanged head, but says nothing about
+integration: a new caller can break against a renamed function in another file. Overlap,
+conflict, a rewrite, or an unverifiable comparison requires revalidation under the review
+policy. Neither mergeability nor GitHub accepting old checks under non-strict rules proves
+that the checks ran on the combination.
 
-Overlap or conflict requires revalidation against the new base. A rewrite, ambiguous or missing
-comparison, or unknown mergeability or policy is not proof of a safe advance. Immediately before
-merging, refresh GitHub's PR identity, target tip, mergeability and applicable branch rules
-(active rulesets and legacy protection); if the tip moved again, compare the latest verified tip
-without changing the head unnecessarily. The head guard does not lock the base; GitHub still
-enforces its live protections.
+Keep the normal fast path when the base covered by the green checks has not moved and the
+exact-head checks still apply. Pin the base covered by the tested revision, not a later tip
+observed during review. If that base is unknown, do not assume it is current. After an
+advance, use the repository's merge queue where supported
+and permitted, so required checks validate the merge group before it lands. Otherwise, when
+other gates are ready, fetch the actual target ref, refresh the PR head onto that tip and
+obtain green required CI on that exact new head (or the current test-merge commit where
+required). Obtain a new exact-head independent verdict where required. Escalate a required
+queue that delivery policy prohibits; never bypass it.
 
-If rules require an up-to-date head, use the repository's merge queue where permitted. Otherwise,
-when all other gates are ready, refresh the head once at merge time and obtain green required CI
-and independent approval again where required. If strict protection rejects the refreshed head
-after another advance, coordinate a stable merge window rather than repeatedly refreshing it.
-Escalate a required queue that existing delivery policy prohibits; never bypass it.
+Immediately before a direct merge, refresh GitHub's PR identity, actual target tip,
+mergeability and applicable branch rules (active rulesets and legacy protection). After a
+refresh, require `$work verify-integration-base <live-base> <checked-head>` against the
+freshly fetched target tip and the verified PR head. The command checks ancestry, not CI;
+verify the required check results separately. If the tip moved again and is not covered by
+the checked head, do not merge or enable auto-merge on stale evidence, even if the paths
+are disjoint. Coordinate a stable merge window rather than repeatedly refreshing. Use a
+head guard for direct merge; it does not lock the base. Non-strict GitHub rules do not
+prevent a base move after the final read, so do not leave auto-merge armed to wait on this
+client-side check.
+
+Run both Git helpers from the comparison checkout using the configured, verified Phalanx
+client, never candidate code. They require complete history but no writer credential. If
+the configured client lacks a helper, do not assume its result.
 
 ## Bounded performance work
 

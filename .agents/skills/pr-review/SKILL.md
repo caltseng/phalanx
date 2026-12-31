@@ -19,6 +19,8 @@ SHA differs, fetch the recorded base object and run the trusted
 recorded base to the fetched tip. If it proves a disjoint forward advance, pin the fetched tip
 and review `git diff <tip>...<head-sha>`. Any overlap, rewritten or non-ancestor base, changed
 merge base, or unverifiable comparison is `INCONCLUSIVE`: report it so the writer re-syncs.
+This comparison preserves review scope only; it does not revalidate checks or move the
+writer's integration base pin.
 
 Re-read the same fields before delivering findings or making a merge decision. Restart if
 the head, base repository or base ref changes. If only the base SHA advances, fetch and verify
