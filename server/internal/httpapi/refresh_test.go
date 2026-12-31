@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -92,7 +93,9 @@ func TestMaintenancePassDrainsPagesUnderReportLoad(t *testing.T) {
 	futureWake := now.Add(time.Minute)
 	exec("UPDATE report_finalizations SET due_at=? WHERE execution_id=?", futureWake.Unix(), future)
 	exec("UPDATE report_finalizations SET due_at=NULL WHERE execution_id=?", stalled)
-	pass(&now, time.Minute) // Scan but admit no unit when its budget cannot fit.
+	if next, err := app.RunMaintenancePass(ctx, time.Minute, time.Second); next != nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("an exhausted work window should admit no units", next, err)
+	}
 	count("SELECT count(*) FROM reports", 0)
 	for page, want := range []int{32, 64} {
 		pass(&now, time.Second)
@@ -133,7 +136,21 @@ func TestMaintenancePassDrainsPagesUnderReportLoad(t *testing.T) {
 	count("SELECT count(*) FROM transition_history WHERE version=3", 67)
 }
 
-func TestMaintenancePassMakesProgressAfterUpstreamError(t *testing.T) {
+type slowFirstMaintenanceWrite struct {
+	storage.Store
+	waited bool
+}
+
+func (s *slowFirstMaintenanceWrite) Write(ctx context.Context, fn func(storage.Tx) error) error {
+	if !s.waited {
+		s.waited = true
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return s.Store.Write(ctx, fn)
+}
+
+func TestMaintenancePassMakesProgressAfterUpstreamTimeout(t *testing.T) {
 	app, path := fixtureAppDatabase(t)
 	pendingReport(t, app, path, application.ReportStorage, "# Independent report")
 	upstream, unusedJob := pendingReport(t, app, path, application.ReportStorage, "# Prerequisite")
@@ -142,15 +159,14 @@ func TestMaintenancePassMakesProgressAfterUpstreamError(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`INSERT INTO dependency_refresh_jobs VALUES (?, '', 0);
-		INSERT INTO dependency_audit(id,cursor) VALUES (1,'');
-		CREATE TRIGGER reject_refresh_delete BEFORE DELETE ON dependency_refresh_jobs
-		BEGIN SELECT RAISE(ABORT, 'upstream refresh unavailable'); END`, upstream); err != nil {
+		INSERT INTO dependency_audit(id,cursor) VALUES (1,'')`, upstream); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	app.Store = &slowFirstMaintenanceWrite{Store: app.Store}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if next, err := app.RunMaintenancePass(ctx, time.Second, time.Second); err == nil ||
-		!strings.Contains(err.Error(), "upstream refresh unavailable") || next != nil {
+	if next, err := app.RunMaintenancePass(ctx, 100*time.Millisecond, 400*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) ||
+		!strings.Contains(err.Error(), "upstream refresh") || next != nil {
 		t.Fatal("failed unit should trigger transport retry", next, err)
 	}
 	var jobs, reports, audit int
@@ -161,11 +177,34 @@ func TestMaintenancePassMakesProgressAfterUpstreamError(t *testing.T) {
 		Scan(&jobs, &reports, &audit); err != nil || jobs != 1 || reports != 1 || audit != 0 {
 		t.Fatal("failed job should remain while audit and reports progress", jobs, reports, audit, err)
 	}
-	if _, err := db.Exec("DROP TRIGGER reject_refresh_delete"); err != nil {
-		t.Fatal(err)
-	}
-	if next, err := app.RunMaintenancePass(ctx, time.Second, time.Second); err != nil || next != nil {
+	retry, retryCancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer retryCancel()
+	if next, err := app.RunMaintenancePass(retry, time.Second, time.Second); err != nil || next != nil {
 		t.Fatal("replay should drain the failed job", next, err)
+	}
+}
+
+type lateMaintenanceScan struct {
+	storage.Store
+	reads int
+}
+
+func (s *lateMaintenanceScan) Read(ctx context.Context, fn func(storage.Tx) error) error {
+	s.reads++
+	err := s.Store.Read(ctx, fn)
+	if s.reads == 3 && err == nil {
+		<-ctx.Done()
+	}
+	return err
+}
+
+func TestMaintenancePassRejectsScanThatReturnsInHandoffWindow(t *testing.T) {
+	app, _ := fixtureAppDatabase(t)
+	app.Store = &lateMaintenanceScan{Store: app.Store}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if next, err := app.RunMaintenancePass(ctx, 700*time.Millisecond, 25*time.Millisecond); next != nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("delayed store cleanup should trigger transport retry", next, err)
 	}
 }
 
