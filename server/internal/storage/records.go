@@ -215,6 +215,8 @@ type CancellationEvent struct {
 type OperatorItemTitle struct {
 	ItemID             string
 	Goal, DisplayTitle *string
+	// DependencyWait and PRURL describe the item's current execution, so blocker chains can be followed.
+	DependencyWait, PRURL *string
 }
 
 type OperatorRow struct {
@@ -231,6 +233,7 @@ type OperatorRow struct {
 	PRURL, PRState, PRHeadSHA, PRCI, PRCIHeadSHA               *string
 	PRNumber, PRAdditions, PRDeletions, DuplicateCount         *Number
 	PRDraft, PRMerged                                          *bool
+	PRConflict                                                 bool
 	BlockedCount                                               int64
 	WriterID, WriterState, WriterRuntime, WriterCaptainID      *string
 	WriterSessionID, WriterSessionURL, WriterProgressAt        *string

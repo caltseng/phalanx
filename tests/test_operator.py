@@ -447,7 +447,12 @@ class OperatorTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual(listed[0]["dependencies"], [{
             "item_id": upstream, "title": "Work 1", "milestone": "report", "phrase": "to store its report",
             "reason": "Waiting for prerequisite milestone report",
+            "chain": [{"item_id": upstream, "title": "Work 1", "pr_url": None}],
         }])
+        self.assertEqual(blocked["item"]["next_step"]["actor"]["kind"], "prerequisite")
+        self.assertEqual(blocked["item"]["next_step"]["actor"]["url"], f"/operator/items/{upstream}")
+        self.assertEqual(blocked["item"]["next_action"],
+                         "Once the prerequisites reach their milestones, a Captain starts this item")
         self.assertIn(f"Waiting on dependency {upstream}", blocked["item"]["pickup"]["reason"])
         self.assertEqual(blocked["prerequisites"], [{
             "item_id": upstream, "title": "Work 1", "milestone": "report",
@@ -461,7 +466,8 @@ class OperatorTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual(ready["item"]["blocked_prerequisite_count"], 0)
         self.assertEqual(ready["item"]["blocked_by"], [])
         self.assertEqual(ready["item"]["wait_reason"], "No live active Captain with pickup authority")
-        self.assertIsNone(ready["item"]["next_action"])
+        self.assertEqual(ready["item"]["next_action"], "The owner starts a Captain, or an existing Captain checks in")
+        self.assertEqual(ready["item"]["next_step"]["actor"]["kind"], "owner")
         self.assertEqual(ready["prerequisites"], [])
 
 
@@ -684,7 +690,10 @@ class DashboardTest(SharedServerFixture, unittest.TestCase):
         for row in self.page(BOARD)["items"]:
             self.assertTrue(row["wait_reason"] or row["next_action"], row)
             self.assertEqual(row["wait_reason"], "No live active Captain with pickup authority")
-            self.assertIsNone(row["next_action"])
+            self.assertEqual(row["next_action"], "The owner starts a Captain, or an existing Captain checks in")
+            self.assertEqual(row["next_step"]["action"], row["next_action"])
+            self.assertIsNotNone(row["next_step"]["since"])
+            self.assertIsNone(row["dispatch"])
         overview = self.page("/v1/operator/overview")
         self.assertEqual(overview["sections"]["queued"], 2)
         self.assertEqual(overview["dispatch"], {"paused": False, "paused_scopes": []})
@@ -699,13 +708,14 @@ class DashboardTest(SharedServerFixture, unittest.TestCase):
         claim_stage(self, selected["item_id"], "x" * 32, "runner-a")
         rows = self.page(BOARD)["items"]
         running = next(row for row in rows if row["status"] == "running")
-        self.assertIsNone(running["next_action"])
+        self.assertEqual(running["next_action"], "A Captain confirms the writer session or starts it again")
+        self.assertEqual(running["next_step"]["actor"]["kind"], "captain")
         self.assertIn("Native writer launch unconfirmed", running["wait_reason"])
         self.assertIn("fresh full native inventory", running["resume_trigger"])
         queued = next(row for row in rows if row["id"] == self.execution)
         self.assertRegex(queued["wait_reason"],
                          r"^Captain \w+ \(unknown runtime\): pickup scope/readiness is uninitialized$")
-        self.assertIsNone(queued["next_action"])
+        self.assertEqual(queued["next_action"], "A Captain reports its repository readiness")
         overview = self.page("/v1/operator/overview")
         self.assertEqual((overview["sections"]["running"], overview["sections"]["queued"]), (1, 1))
         self.page("/v1/operator/runners", 404)
