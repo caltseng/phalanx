@@ -51,18 +51,18 @@ function Get-ProjectDirectory($directory, $relative) {
     $directory
 }
 
-function Copy-PreparedModules($source, $projectDirectory, $preparedJunctions) {
-    if (-not (Test-Path -LiteralPath $source -PathType Container)) {
-        throw 'checks environment is missing node_modules; use CI'
-    }
-    $modules = Join-Path $projectDirectory 'node_modules'
-    $item = Get-Item -LiteralPath $modules -Force -ErrorAction SilentlyContinue
-    if ($item) {
-        if (-not $item.PSIsContainer -or
-            (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
-             ($item.LinkType -ne 'Junction' -or
-              [IO.Path]::GetFullPath([string]$item.Target) -notin $preparedJunctions))) {
-            throw "Unsafe node_modules; refusing to replace $modules"
+function Assert-UntrackedModules($modules) {
+    # Use this checkout's index and pathspec semantics, not the caller's Git overrides.
+    $overrides = @('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_IMPLICIT_WORK_TREE',
+                   'GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS')
+    $saved = @{}
+    try {
+        foreach ($name in $overrides) {
+            $value = [Environment]::GetEnvironmentVariable($name)
+            if ($null -ne $value) {
+                $saved[$name] = $value
+                [Environment]::SetEnvironmentVariable($name, $null)
+            }
         }
         $prefix = & git -C $worktree rev-parse --show-prefix
         if ($global:LASTEXITCODE -ne 0 -or $prefix) {
@@ -76,6 +76,27 @@ function Copy-PreparedModules($source, $projectDirectory, $preparedJunctions) {
         if ($tracked) {
             throw "Git tracks node_modules or its contents; refusing to replace $modules"
         }
+    } finally {
+        foreach ($name in $saved.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $saved[$name])
+        }
+    }
+}
+
+function Copy-PreparedModules($source, $projectDirectory, $preparedJunctions) {
+    if (-not (Test-Path -LiteralPath $source -PathType Container)) {
+        throw 'checks environment is missing node_modules; use CI'
+    }
+    $modules = Join-Path $projectDirectory 'node_modules'
+    $item = Get-Item -LiteralPath $modules -Force -ErrorAction SilentlyContinue
+    if ($item) {
+        if (-not $item.PSIsContainer -or
+            (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+             ($item.LinkType -ne 'Junction' -or
+              [IO.Path]::GetFullPath([string]$item.Target) -notin $preparedJunctions))) {
+            throw "Unsafe node_modules; refusing to replace $modules"
+        }
+        Assert-UntrackedModules $modules
     }
     # Reject linked packages rather than silently omit them or copy outside the prepared tree.
     $pending = [Collections.Generic.Stack[string]]::new()

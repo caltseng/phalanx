@@ -576,10 +576,13 @@ class ChecksWrapperTest(unittest.TestCase):
             (tree / "node_modules").mkdir()
             (tree / "node_modules" / "preserve").write_text("local state")
             git(tree, "add", "-f", "node_modules/preserve")
-            result = subprocess.run(command, cwd=tree, capture_output=True, text=True)
-            self.assertEqual(result.returncode, 1)
-            self.assertIn("Git tracks node_modules", result.stderr)
-            self.assertEqual((tree / "node_modules" / "preserve").read_text(), "local state")
+            for overrides in ({}, {"GIT_LITERAL_PATHSPECS": "1"}, {"GIT_INDEX_FILE": str(root / "other-index")}):
+                with self.subTest(overrides=overrides):
+                    result = subprocess.run(command, cwd=tree, capture_output=True, text=True,
+                                            env={**os.environ, **overrides})
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn("Git tracks node_modules", result.stderr)
+                    self.assertEqual((tree / "node_modules" / "preserve").read_text(), "local state")
 
     def test_moves_untracked_modules_and_refuses_a_concurrent_copy(self):
         with TemporaryDirectory() as temporary:
