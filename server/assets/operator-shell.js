@@ -5,7 +5,7 @@
   const ITEM_ID = /^(?=.{32,74}$)[0-9a-f]{32}(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?$/;
   const CURSOR = /^[A-Za-z0-9_-]{1,512}$/;
   const EXECUTIONS = "/v1/operator/executions";
-  const { h, safeUrl, readSignal, quotaRows } = window.PhalanxOperatorHelpers;
+  const { h, safeUrl, readSignal, quotaRows, relativeAge } = window.PhalanxOperatorHelpers;
 
   const filters = new URLSearchParams(location.search);
   // The board applies the saved theme once mounted; apply it earlier so sign-in matches.
@@ -443,6 +443,8 @@
           scope.runtime + (scope.account ? " (" + scope.account + ")" : ""));
         const rows = [
           "Building " + value.building_writers + "/" + value.max_building_writers,
+          ...(value.building_reservations || []).map(({ writer_id, age_seconds, slots }) =>
+            `Building reserved: ${writer_id}, ${slots} ${slots === 1 ? "slot" : "slots"}, requested ${relativeAge(-age_seconds * 1000, "elapsed")}`),
           "Delivering " + value.delivering_writers,
           "Total " + value.active_writers + "/" + value.max_writers,
           value.paused ? "Global dispatch: paused" : "Global dispatch: not paused",

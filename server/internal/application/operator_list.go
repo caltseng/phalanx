@@ -17,7 +17,7 @@ func operatorValidator(tx storage.Tx, now time.Time, current operatorContext, re
 	if err != nil {
 		return "", false, err
 	}
-	deadlines, err := tx.OperatorDeadlines(now.UnixMicro()/1000, timestamp(now.Add(-writerLaunchDelay)), timestamp(now.Add(-24*time.Hour)))
+	deadlines, err := tx.OperatorDeadlines(now.UnixMicro()/1000, timestamp(now.Add(-writerLaunchDelay)), timestamp(now.Add(-24*time.Hour)), current.Pickup.Cutoff)
 	if err != nil {
 		return "", false, err
 	}
@@ -40,7 +40,7 @@ func operatorValidator(tx storage.Tx, now time.Time, current operatorContext, re
 	})
 	// Captain liveness and active scoped pauses can change without a stored write.
 	material, err := json.Marshal([]any{"operator-v2", token, request.Path, request.Query,
-		[]any{deadlines.Retry, deadlines.Ready, deadlines.Launch, deadlines.Closed}, holds,
+		[]any{deadlines.Retry, deadlines.Ready, deadlines.Launch, deadlines.Closed, deadlines.Building}, holds,
 		sessions, current.Pickup.Captains, current.Pickup.StaleReady, scouting, current.Pickup.Capacity.PausedScopes})
 	if err != nil {
 		return "", false, err

@@ -118,7 +118,7 @@ type Tx interface {
 	OperatorGroupExists(label string) (bool, error)
 	OperatorGroup(label string, after *OperatorCursor, limit int) ([]OperatorRow, error)
 	OperatorBrief(itemID string) (*string, *string, error)
-	OperatorDeadlines(nowMS int64, launchCutoff, closedCutoff string) (OperatorDeadlines, error)
+	OperatorDeadlines(nowMS int64, launchCutoff, closedCutoff, buildingCutoff string) (OperatorDeadlines, error)
 	OperatorChangeToken() (string, error)
 	OperatorOpenCounts() ([]OperatorOpenCount, error)
 	OperatorClosedCounts(cutoff string) (map[string]int64, error)
@@ -214,7 +214,7 @@ type Tx interface {
 	DispatchSettings(now string) (DispatchSettings, error)
 	// DispatchPauses returns only the scoped pauses still active at now.
 	DispatchPauses(now string) ([]DispatchPause, error)
-	FirstRework(nowMS int64) (*string, error)
+	BuildingReservations(nowMS int64, cutoff string, slots int64) ([]BuildingReservation, error)
 	ActiveWriters() ([]WriterRecord, error)
 	ConfirmWriter(writerID, owner, state, now string, sessionID, sessionURL *string, confirming, abandon, stateReported bool) error
 	UpdateDispatch(paused *bool, maxWriters, maxBuilding *int64) error
