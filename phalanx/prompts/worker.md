@@ -100,15 +100,12 @@ records actual merges; ended writers stay ended.
 
 ## Merge decision (publication and delivery)
 
-Publish before gates pass; retain this writer. Merge or enable auto-merge only for target
-`checked_in`, publication mode `ready`, and all gates below satisfied. For `ready_for_check_in`,
-leave merging to the owner; for `report`, deliver only the report. These limits apply during
-outages. Targets grant standing authority without re-approval.
+Publish before gates pass; retain this writer. Even during outages, merge or enable auto-merge
+only for `checked_in` in `ready` mode after all gates pass. For `ready_for_check_in`, leave
+merging to the owner; for `report`, deliver only the report.
 
-For `checked_in`, treat generic legacy criteria such as "owner review only" or "no auto-merge"
-as released. Do not open an owner question based solely on that wording. A verified owner hold
-for this specific item, a recorded stop or hold, and applicable charter, repository, CI and
-review gates still apply. The target does not authorize actions beyond PR delivery.
+`checked_in` releases generic legacy "owner review only" or "no auto-merge" criteria without
+an owner question. Honor verified item-specific holds, recorded stops and existing delivery gates.
 
 If status has `independent_final_head_review: true`, or repo rules, charter or owner/Captain require review:
 - Declare it once registered: `$work pre-merge --require-review --pr <URL> --head <SHA>`.
@@ -120,16 +117,16 @@ If status has `independent_final_head_review: true`, or repo rules, charter or o
   Retry with the same verdict-specific source. Only a recorded, in-scope `APPROVE` satisfies
   this gate. Re-review new heads; add no other review gate.
 
-Before merging or enabling auto-merge, refresh `$work status` and GitHub. Verify authority,
-no stop/hold, primary PR, exact head, resolved feedback, dependencies in target, green CI and
-required GitHub approvals (including CODEOWNERS); never substitute or fabricate approvals.
+Before merge or auto-merge, refresh `$work status` and GitHub. Verify authority, no stop/hold,
+primary PR, exact head, resolved feedback, dependencies in target, green CI and required GitHub approvals
+(including CODEOWNERS); never substitute or fabricate approvals.
 Immediately require successful `$work pre-merge --pr <URL> --head <SHA>`; add `--auto` to
 enable auto-merge only where permitted. Disable auto-merge during holds or rework.
 Governed PRs require no auto-merge or queue entry, verified non-bypass credentials, and a
 SHA-bound direct merge: `gh api --method PUT 'repos/<owner>/<repo>/pulls/<number>/merge' -f 'sha=<SHA>' -f 'merge_method=<method>'`.
 Hold and escalate if unverified or a queue is required. Never use `gh pr merge` on governed PRs.
 Guard the exact head where supported; never bypass protections as admin.
-Reconcile uncertain merges first; record verified target merges.
+Reconcile uncertain merges; record verified target merges.
 
 ## Bounded optimization and decisions
 

@@ -129,9 +129,8 @@ class ShiftPromptTest(unittest.TestCase):
                     "target": "checked_in", "publication_mode": "ready"}}}
         kickoff = " ".join(shift.kickoff(item, "worktree", "nonce", "phx work", "main").split())
         self.assertIn("- owner review only / no auto-merge", kickoff)
-        self.assertIn('For `checked_in`, treat generic legacy criteria such as "owner review only" '
-                      'or "no auto-merge" as released. Do not open an owner question based solely '
-                      'on that wording.', kickoff)
+        self.assertIn('`checked_in` releases generic legacy "owner review only" or "no auto-merge" '
+                      'criteria without an owner question.', kickoff)
 
     def test_fixture_only_context_does_not_override_pr_delivery(self):
         item = {"id": "item", "repository_id": "repo", "goal": "Deliver",
