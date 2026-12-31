@@ -284,6 +284,9 @@ def configure_work_parser(work):
     snapshot.add_argument("repository", help="canonical source issue owner/repo")
     snapshot.add_argument("number", type=int)
     actions.add_parser("next", help="open the next stage's attempt, or show the open one")
+    stop = actions.add_parser("stop-confirmed", help="confirm a pending stop and end this writer")
+    stop.add_argument("--no-outstanding-effects", action="store_true", required=True,
+                      help="attest that no actions remain in flight and all external effects are reconciled")
     capacity = actions.add_parser("capacity", help="acquire Building before rework, or return to delivery")
     capacity.add_argument("phase", choices=("building", "delivering"))
     review = actions.add_parser("review", help="record an independent verdict on the exact primary PR head")
@@ -386,6 +389,16 @@ def run_work(args):
         result = api("/v1/writer")
     elif args.work_command == "next":
         result = api("/v1/writer/attempt", method="POST")
+    elif args.work_command == "stop-confirmed":
+        current = api("/v1/writer")
+        state = current["state"]
+        if not state.get("stopping"):
+            raise ValueError("No stop request is awaiting confirmation")
+        route = (f"/v1/items/{quote_segment(current['item_id'])}"
+                 f"/executions/{quote_segment(current['id'])}/stop-confirmed")
+        result = api(route, body={"expected_version": current["version"], "stage": state["stage"],
+                                  "attempt_id": current["writer"]["attempt_id"]},
+                     key=f"{current['id']}-stop-{current['version']}")
     elif args.work_command == "capacity":
         current = api("/v1/writer")
         body = {"phase": args.phase, "expected_revision": current["writer"]["capacity_revision"]}

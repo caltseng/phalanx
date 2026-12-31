@@ -78,10 +78,13 @@ pushing a delivery head or observing the delivery PR on GitHub.
 Review superseding heads or request stop.
 Hosted CI diagnostics: `$shift_prompt hosted-ci-diagnostics`. Keep Building and Total; never pin/register its head.
 
-On a known stop or cancel, `state.stopping`, an ended binding or HTTP 401: start no new work,
-reconcile in-flight effects, ask the Captain to stop this exact session and withdraw with
-`--stopped`. Attempt-free delivery is not a native stop. A primary-PR merge into the target
-observed before stop confirmation still counts as delivered.
+On a known stop or cancel, `state.stopping`, an ended binding or HTTP 401: start no new work.
+Reconcile in-flight effects. With `state.stopping` and an active writer credential, run
+`$work stop-confirmed --no-outstanding-effects` only after all effects are reconciled.
+Then end the session without a separate withdrawal. If the writer cannot confirm the stop,
+the Captain must verify that this exact session is stopped and withdraw with `--stopped`.
+Attempt-free delivery alone is not a stop. A primary-PR merge into the target observed before
+stop confirmation still counts as delivered.
 
 $report_probe
 
@@ -160,6 +163,13 @@ Retry failed edits next pass.
   Drafting receives `state.report_review_findings`.
 - `report_storage`: submit `{"outcome": "succeeded", "report_revision": "<state.report_draft>"}`.
 - `development`: commit; submit `{"outcome": "succeeded", "candidate": "<full HEAD SHA>"}`.
+  If the item explicitly includes `Verified no-change is acceptable.` in its acceptance criteria,
+  and you verified all criteria without a qualifying change, submit
+  `{"outcome":"no_change","no_change":{"base_sha":"<full inspected commit SHA>","candidates":"<alternatives considered and why the current behavior was retained>","checks":"<checks run and results>"}}`.
+  Use this for eligible audits, already-fixed or explicitly deferred work, not as a substitute for
+  unresolved work, missing verification, or publication. A successful result stores the evidence,
+  closes the execution without a PR, and retires the writer. Do not create an empty commit or ask
+  the Captain to cancel it.
 - `self_review`: inspect the candidate; submit
   `{"outcome": "succeeded", "reviewed_candidate": "<SHA>", "review_notes": "<evidence>"}`, or
   `{"outcome": "changes_required", "candidate": "<SHA>", "review_notes": "<findings>"}`.

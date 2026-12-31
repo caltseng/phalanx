@@ -203,6 +203,9 @@ func operatorSummary(row storage.OperatorRow, now time.Time, current operatorCon
 			output = &operatorOutput{"report", state.FinalOutput.Report.Reference}
 			resolvedFlakyFlag = state.FinalOutput.Report.ResolvedFlakyFlag
 			outcome = "report_stored"
+			if state.FinalOutput.Report.VerifiedNoChange {
+				outcome = "no_change"
+			}
 		} else {
 			pr := state.FinalOutput.PR
 			output, revision, outcome = &operatorOutput{"pr", pr.URL}, &pr.Revision, "ready_for_check_in"

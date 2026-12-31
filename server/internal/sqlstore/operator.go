@@ -329,9 +329,16 @@ func (tx *Tx) OperatorOpenCounts() ([]storage.OperatorOpenCount, error) {
 	return result, rows.Err()
 }
 
+func (tx *Tx) verifiedNoChange(column string) string {
+	return `coalesce(` + tx.json(column, "final_output", "verified_no_change") + `=` +
+		tx.sql("1", tx.text("true")) + `, false)`
+}
+
 func (tx *Tx) OperatorClosedCounts(cutoff string) (map[string]int64, error) {
-	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT outcome,count(*) FROM executions
-		WHERE status IN `+tx.terminalStatuses()+` AND updated_at>=? GROUP BY outcome`, cutoff)
+	outcome := `CASE WHEN outcome=` + tx.text("report_stored") + ` AND ` +
+		tx.verifiedNoChange("state_json") + ` THEN ` + tx.text("no_change") + ` ELSE outcome END`
+	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT `+outcome+`,count(*) FROM executions
+		WHERE status IN `+tx.terminalStatuses()+` AND updated_at>=? GROUP BY 1`, cutoff)
 	if err != nil {
 		return nil, err
 	}
@@ -488,11 +495,22 @@ func (tx *Tx) operatorFilterSQL(filter storage.OperatorFilter) (string, []any) {
 	}{
 		{"item.repository_id", filter.Repository}, {"item.label", filter.Label},
 		{"execution.status", filter.Status}, {"execution.stage", filter.Stage},
-		{"execution.outcome", filter.Outcome},
 	} {
 		if entry.value != nil {
 			where += " AND " + entry.column + "=?"
 			parameters = append(parameters, *entry.value)
+		}
+		if filter.Outcome != nil {
+			outcome := *filter.Outcome
+			switch outcome {
+			case "no_change":
+				outcome = "report_stored"
+				where += " AND " + tx.verifiedNoChange("execution.state_json")
+			case "report_stored":
+				where += " AND NOT " + tx.verifiedNoChange("execution.state_json")
+			}
+			where += " AND execution.outcome=?"
+			parameters = append(parameters, outcome)
 		}
 	}
 	if filter.ClosedAfter != nil {
