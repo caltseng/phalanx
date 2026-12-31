@@ -1,16 +1,13 @@
 # API reference
 
-Queue state is HTTP-only. See `/openapi.json` ([source](../server/internal/httpapi/contract-docs/openapi.json)),
-[`/docs`](https://phalanx.main-branch.com/docs), and `/redoc` for paths, fields and schemas.
-Validation lives in [`server/internal/contract`](../server/internal/contract).
+Queue state is HTTP-only. Contract: [`/openapi.json`](../server/internal/httpapi/contract-docs/openapi.json),
+[`/docs`](https://phalanx.main-branch.com/docs), `/redoc`. [Validation](../server/internal/contract).
 
-Outside the JSON contract:
-`GET`/`HEAD /` (landing page), the Scribe shell pages (`/operator/`, `/operator/queue`,
-`/operator/history`, `/operator/items/{item_id}`, `/operator/executions/{execution_id}`),
-`/operator/assets/*`, `/favicon.ico` (the bundled Phalanx SVG, also available at
-`/operator/assets/landing/favicon.svg`), [`/mcp`](chatgpt-dispatch.md) and `/.well-known/oauth-protected-resource[/mcp]`,
-and `/openapi.json`, `/docs`, `/docs/oauth2-redirect` and `/redoc`
-themselves. A route test fails if any other route is missing from the spec.
+Exempt routes: `GET`/`HEAD /`, Scribe (`/operator/`, `/operator/queue`, `/operator/history`,
+`/operator/items/{item_id}`, `/operator/executions/{execution_id}`, `/operator/assets/*`),
+`/favicon.ico` (alias of `/operator/assets/landing/favicon.svg`), [`/mcp`](chatgpt-dispatch.md),
+`/.well-known/oauth-protected-resource[/mcp]`, and contract pages (including `/docs/oauth2-redirect`).
+Tests require all other routes in the spec.
 
 ## Roles and authentication
 
@@ -22,12 +19,11 @@ themselves. A route test fails if any other route is missing from the spec.
 | Viewer | Google session for an email in `PHALANX_GOOGLE_VIEWER_EMAILS` | Board reads only; other routes return 403 `Read-only viewer access` |
 | Intake | Google access token ([ChatGPT dispatch](chatgpt-dispatch.md)) | Repositories, item create/read, owner inbox and replies only |
 
-`GET /v1/writer` (`phx work status`) includes `check_in_receipts` for the writer's own item's
-direct `checked_in` dependencies. Each entry identifies the upstream item, known PR URL,
-merged head and merge commit, and the latest recorded independent verdict and reviewer for
-that PR and head. Missing evidence is `null`. `verified` is false unless the dependency has
-a recorded merge and its latest exact-head verdict is `APPROVE`. This informational receipt
-does not prove pre-merge review timing, change dependency eligibility, or expose upstream timelines.
+`GET /v1/writer` (`phx work status`) lists only the writer's direct `checked_in` dependencies in
+`check_in_receipts`: upstream ID, PR URL, merged head, merge commit, and latest independent
+verdict/reviewer for that PR and head. Unknown evidence is `null`. `verified` requires a
+recorded merge and exact-head `APPROVE`. Receipts neither prove review timing nor change
+eligibility or grant upstream timeline access.
 
 Successful owner/runner bearer calls refresh the acting Captain's `heartbeat_at`
 once it is a minute old, renewing liveness without changing the declared stale window.
@@ -80,13 +76,10 @@ Unsupported methods return 405 with `Allow` listing that path's methods.
 
 ## Idempotency, conflicts and retries
 
-Send an `Idempotency-Key` header with any mutation you may retry. The same validated
-request under the same key and operation scope returns the original response bytes, not a
-re-encoding. A different request under that key returns 409. Historical receipts keep
-their original canonical form, so old keys still replay after upgrades. When a mutation
-finalizes a report inline, the receipt holds the finalized response. If inline
-finalization could not reach the store, the receipt holds the committed pending snapshot;
-read the execution to observe later finalization.
+Send `Idempotency-Key` with retryable mutations. The same validated request, key and
+operation scope replay the original bytes, even after upgrades; a changed request returns 409.
+Report receipts hold the finalized response or, if inline finalization couldn't reach storage,
+the committed pending snapshot. Read the execution for later finalization.
 
 Storage contention returns 503 with `Retry-After: 1`; retry with the same key. After an
 unknown commit outcome, reconcile the original receipt or current state before retrying.
