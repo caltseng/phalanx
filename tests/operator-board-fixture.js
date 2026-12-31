@@ -185,6 +185,7 @@
   let openReady = false;
   let retainSnapshots = false;
   let closedBetweenReads = false;
+  let noHandoffs = false;
   const snapshots = new Map();
   const newItemRequests = [];
   function snapshot(key, data) {
@@ -205,6 +206,7 @@
         return snapshot("open:" + cursor, { items: cursor ? [queued] : [waitingRow, running, ...layoutRows, queued, blocked, external, resumed], nextCursor: cursor ? null : "more-open" });
       }
       if (kind === "awaiting") {
+        if (noHandoffs) return { items: [], nextCursor: null };
         return snapshot("awaiting:" + cursor, { items: cursor ? [laterReady] : [ready, short],
           nextCursor: cursor ? null : "more-handoffs" });
       }
@@ -1226,8 +1228,17 @@
       item("ready").closest(".line").querySelector(".stage").textContent === "PR closed unmerged",
     "A handoff that closes between reads appears only in Recently closed and counts once");
     closedBetweenReads = false;
+    noHandoffs = true;
     refresh();
     await tick();
+    assert(!root.querySelector(".sec-awaiting") && !root.textContent.includes("No open ready handoffs") &&
+      root.querySelector(".sec-recently-closed"),
+    "Awaiting merge is hidden when there are no open ready handoffs");
+    noHandoffs = false;
+    refresh();
+    await tick();
+    assert(root.querySelector(".sec-awaiting h2 .count")?.textContent === "2+",
+    "Awaiting merge reappears with its count once a handoff exists");
     const failedPrRow = item("fail-pr").closest("li");
     const failedOutputs = failedPrRow.querySelector(".line > .pr.outputs");
     assert(failedPrRow.querySelector(".stage").textContent === "failed" &&
