@@ -124,8 +124,80 @@ class Socket:
         self.sock.close()
 
 
-def run_fixture(port, origin, name, width=800, height=600, *, header_only=False):
-    target_url = f"{origin}/tests/{name}" if width == 800 and not header_only else "about:blank"
+def check_board_selection(page, origin):
+    def evaluate(expression):
+        response = page.call("Runtime.evaluate", expression=expression, returnByValue=True, awaitPromise=True)
+        if "exceptionDetails" in response:
+            raise RuntimeError(response["result"].get("description", expression))
+        return response["result"].get("value")
+
+    def mouse(event, x, y, count=1, buttons=1):
+        page.call("Input.dispatchMouseEvent", type=event, x=x, y=y, clickCount=count,
+                  button="none" if not buttons else "left",
+                  buttons=0 if event == "mouseReleased" else buttons)
+
+    def copy():
+        return evaluate("""(async () => {
+          if (getSelection().isCollapsed || !document.execCommand("copy")) throw Error("Nothing copied");
+          const [item] = await navigator.clipboard.read();
+          const read = async type => item.types.includes(type) ? (await item.getType(type)).text() : null;
+          return [await read("text/plain"), await read("text/html")];
+        })()""")
+
+    page.call("Page.bringToFront")
+    page.call("Browser.grantPermissions", origin=origin, permissions=["clipboardReadWrite"])
+    checks = (
+        (".goal", "Explain how to run the dashboard locally.", "triple-click"),
+        (".goal", "Explain how to run the dashboard locally.", "drag"),
+        (".goal", "Explain how to run", "partial drag"),
+        ("div.work-brief li", "Keep the setup steps short.", "drag"),
+        (".timeline tbody tr td:last-child", "Review loop", "drag"),
+        (".facts code[title^='item ']", "item-que / queue", "drag"),
+    )
+    failures = []
+    for selector, expected, gesture in checks:
+        left, right, y = evaluate(f"""(() => {{
+          getSelection().removeAllRanges();
+          const element = document.querySelector({json.dumps("#detail-queue " + selector)});
+          element.scrollIntoView({{block: "center", behavior: "instant"}});
+          const range = document.createRange();
+          const text = element.firstChild;
+          range.setStart(text, 0);
+          range.setEnd(text, {len(expected)});
+          const rect = range.getBoundingClientRect();
+          return [rect.left, rect.right, rect.y + rect.height / 2];
+        }})()""")
+        if gesture == "triple-click":
+            for count in (1, 2, 3):
+                mouse("mousePressed", left + 12, y, count)
+                mouse("mouseReleased", left + 12, y, count)
+        else:
+            mouse("mouseMoved", left + 1, y, count=0, buttons=0)
+            mouse("mousePressed", left + 1, y)
+            for fraction in (0.25, 0.5, 0.75, 1):
+                mouse("mouseMoved", left + (right - left) * fraction - 1, y, count=0)
+            mouse("mouseReleased", right - 1, y)
+        copied, html = copy()
+        goal_only = selector == ".goal"
+        if copied != expected or (html is None) != goal_only:
+            leaks = [label for label in ("Acceptance criteria", "Supporting context", "Observed usage",
+                      "Review loop", "Recently closed") if label in (html or "")]
+            failures.append(f"{selector} {gesture}: expected {expected!r}, copied {copied!r}, "
+                            f"rich HTML present: {html is not None}, extra fields in HTML: {leaks}")
+    evaluate("""(() => {
+      const detail = document.querySelector("#detail-queue");
+      const start = detail.querySelector(".goal").firstChild;
+      const end = detail.querySelector("div.work-brief li").firstChild;
+      getSelection().setBaseAndExtent(start, 0, end, end.length);
+    })()""")
+    copied, html = copy()
+    if "Keep the setup steps short." not in copied or html is None:
+        failures.append("Selection spanning the goal and context did not retain native copy")
+    return "FAIL: " + "; ".join(failures) if failures else "PASS"
+
+
+def run_fixture(port, origin, name, width=800, height=600, *, header_only=False, selection=False):
+    target_url = f"{origin}/tests/{name}" if width == 800 and not (header_only or selection) else "about:blank"
     request = urllib.request.Request(
         f"http://127.0.0.1:{port}/json/new?{urllib.parse.quote(target_url, safe=':/?=&')}", method="PUT")
     with urllib.request.urlopen(request, timeout=30) as response:
@@ -140,13 +212,15 @@ def run_fixture(port, origin, name, width=800, height=600, *, header_only=False)
                     {"name": "prefers-reduced-motion", "value": "reduce"}])
             page.call("Page.bringToFront")
             page.call("Page.navigate", url=f"{origin}/tests/{name}" +
-                      ("?header-only=1" if header_only else ""))
+                      ("?header-only=1" if header_only else "?selection=1" if selection else ""))
         deadline = time.monotonic() + TIMEOUT
         text = ""
         while time.monotonic() < deadline:
             value = page.call("Runtime.evaluate", expression="document.querySelector('#result')?.textContent || ''",
                               returnByValue=True)["result"].get("value", "")
             text = value.strip()
+            if selection and text == "READY":
+                return check_board_selection(page, origin)
             if text.startswith(("PASS", "FAIL")):
                 return text
             time.sleep(0.25)
@@ -199,6 +273,10 @@ def main(names):
             for width, header_only in viewports:
                 outcome = run_fixture(port, origin, name, width, header_only=header_only)
                 print(f"{name} ({width}px): {outcome}", flush=True)
+                failures += not outcome.startswith("PASS")
+            if name == "operator-board-fixture.html":
+                outcome = run_fixture(port, origin, name, selection=True)
+                print(f"{name} (native selection): {outcome}", flush=True)
                 failures += not outcome.startswith("PASS")
     finally:
         browser.terminate()

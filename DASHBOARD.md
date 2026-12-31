@@ -222,7 +222,8 @@ null if unknown. Open age still uses the per-execution `active_started_at`.
 ### Item detail
 
 Keep one row expanded in place across refreshes. Show complete goal, acceptance criteria
-and supporting context (**None provided** when absent). Render text safely; only accepted
+and supporting context (**None provided** when absent). Copying a selection within the goal
+box pastes only the selected goal text. Render text safely; only accepted
 HTTP(S) URLs link. Facts cover lifecycle, timing, wait/resume, writer/session, output,
 observed usage with explicit unknown gaps, flags, questions, prerequisites, stage path
 and paginated event history.
