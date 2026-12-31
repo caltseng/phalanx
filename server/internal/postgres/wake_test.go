@@ -140,8 +140,8 @@ func TestMaintenanceWakeReplicasAndCrashBoundaries(t *testing.T) {
 	if value != nil || !errors.As(err, &unknown) {
 		t.Fatalf("uncertain commit escaped to transport: %v %v", value, err)
 	}
-	if drain, err := second.ClaimMaintenanceTask(ctx, later.Generation); drain != nil || err != nil {
-		t.Fatalf("superseded task claimed the database: %v %v", drain, err)
+	if drain, create, err := second.ClaimMaintenanceTask(ctx, later.Generation); drain != nil || create != nil || err != nil {
+		t.Fatalf("superseded task acted on the database: %v %v %v", drain, create, err)
 	}
 	drain, handoff, err := second.ClaimMaintenanceSweep(ctx)
 	active := mustWake(t, drain, err)
@@ -174,23 +174,49 @@ func TestMaintenanceWakeReplicasAndCrashBoundaries(t *testing.T) {
 	if !successor.Deadline.Equal(now.Add(20 * time.Second)) {
 		t.Fatal("finish did not rescan newly committed work")
 	}
+	if drain, create, err := second.ClaimMaintenanceTask(ctx, successor.Generation); drain != nil || create != nil || !errors.Is(err, application.ErrWakeTaskRetry) {
+		t.Fatalf("early task did not retry without a successor: %v %v %v", drain, create, err)
+	}
 	now = successor.Deadline
-	drain, err = second.ClaimMaintenanceTask(ctx, successor.Generation)
+	drain, _, err = second.ClaimMaintenanceTask(ctx, successor.Generation)
 	task := mustWake(t, drain, err)
-	if duplicate, err := first.ClaimMaintenanceTask(ctx, successor.Generation); duplicate != nil || err != nil {
-		t.Fatalf("duplicate task claimed active wake: %v %v", duplicate, err)
+	if duplicate, create, err := first.ClaimMaintenanceTask(ctx, successor.Generation); duplicate != nil || create != nil || err != nil {
+		t.Fatalf("duplicate task acted on active wake: %v %v %v", duplicate, create, err)
 	}
 	if err := second.ReleaseMaintenanceDrain(ctx, *task); err != nil {
 		t.Fatal(err)
 	}
-	drain, err = first.ClaimMaintenanceTask(ctx, successor.Generation)
+	drain, _, err = first.ClaimMaintenanceTask(ctx, successor.Generation)
 	replay := mustWake(t, drain, err)
+	setDue(ptr(now.Add(time.Minute).Unix()))
+	value, err = first.FinishMaintenanceDrain(ctx, *replay)
+	future := mustWake(t, value, err)
+	if drain, create, err := second.ClaimMaintenanceTask(ctx, successor.Generation); drain != nil || create != nil || !errors.Is(err, application.ErrWakeTaskRetry) {
+		t.Fatalf("predecessor bypassed the creator lease: %v %v %v", drain, create, err)
+	}
+	if err := first.CompleteWakeCreation(ctx, *future, false); err != nil {
+		t.Fatal(err)
+	}
+	drain, value, err = second.ClaimMaintenanceTask(ctx, successor.Generation)
+	retried := mustWake(t, value, err)
+	if drain != nil || retried.Generation != future.Generation || !retried.Deadline.Equal(future.Deadline) {
+		t.Fatal("predecessor did not retry the same successor without claiming a drain")
+	}
+	if err := second.CompleteWakeCreation(ctx, *retried, true); err != nil {
+		t.Fatal(err)
+	}
+	if drain, create, err := first.ClaimMaintenanceTask(ctx, successor.Generation); drain != nil || create != nil || err != nil {
+		t.Fatalf("predecessor acted after confirmed handoff: %v %v %v", drain, create, err)
+	}
+	now = future.Deadline
+	drain, _, err = first.ClaimMaintenanceTask(ctx, future.Generation)
+	replay = mustWake(t, drain, err)
 	setDue(nil) // Stalls must not keep the wake chain alive.
 	if next, err := first.FinishMaintenanceDrain(ctx, *replay); next != nil || err != nil {
 		t.Fatalf("stalled job spawned a successor: %v %v", next, err)
 	}
-	if stale, err := second.ClaimMaintenanceTask(ctx, successor.Generation); stale != nil || err != nil {
-		t.Fatalf("finished generation was accepted: %v %v", stale, err)
+	if stale, create, err := second.ClaimMaintenanceTask(ctx, future.Generation); stale != nil || create != nil || err != nil {
+		t.Fatalf("finished generation acted: %v %v %v", stale, create, err)
 	}
 
 	setDue(ptr(now.Unix()))
@@ -274,7 +300,7 @@ func TestMaintenanceAuditEpochsPreserveCursorAndRotateRestore(t *testing.T) {
 	check(10, "wait-030")
 	value, err := first.ReserveMaintenanceWake(ctx)
 	old := mustWake(t, value, err)
-	drain, err := first.ClaimMaintenanceTask(ctx, old.Generation)
+	drain, _, err := first.ClaimMaintenanceTask(ctx, old.Generation)
 	oldDrain := mustWake(t, drain, err)
 	// Simulate restoring an older snapshot whose wait behind the cursor needs repair.
 	exec(t, db, "UPDATE phalanx.executions SET dependency_wait_json=NULL WHERE id=phalanx.bytes('wait-000')")
@@ -282,8 +308,8 @@ func TestMaintenanceAuditEpochsPreserveCursorAndRotateRestore(t *testing.T) {
 	start(first, 12)
 	start(first, 10)
 	check(10, "wait-030")
-	if stale, err := first.ClaimMaintenanceTask(ctx, old.Generation); stale != nil || err != nil {
-		t.Fatalf("pre-restore delivery accepted: %v %v", stale, err)
+	if stale, create, err := first.ClaimMaintenanceTask(ctx, old.Generation); stale != nil || create != nil || err != nil {
+		t.Fatalf("pre-restore delivery acted: %v %v %v", stale, create, err)
 	}
 	if err := first.ProcessMaintenanceAudit(ctx, *oldDrain); !errors.Is(err, application.ErrWakeDrainLost) {
 		t.Fatalf("pre-restore claim could write: %v", err)

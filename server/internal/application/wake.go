@@ -17,6 +17,8 @@ const (
 
 var ErrWakeDrainLost = errors.New("maintenance drain fence lost")
 
+var ErrWakeTaskRetry = errors.New("maintenance task delivery must retry")
+
 // WakeCreation may be sent to the dispatcher only after its reservation commits.
 type WakeCreation struct {
 	Generation string
@@ -90,6 +92,10 @@ func scheduleWake(tx storage.Tx, w *storage.MaintenanceWake, now int64, at *int6
 	if w.Confirmed || liveWake(w.CreatorUntilMS, now) {
 		return nil, nil
 	}
+	return claimWakeCreator(tx, w, now)
+}
+
+func claimWakeCreator(tx storage.Tx, w *storage.MaintenanceWake, now int64) (*WakeCreation, error) {
 	creator, err := randomID()
 	if err != nil {
 		return nil, err
@@ -140,13 +146,35 @@ func claimWake(tx storage.Tx, w *storage.MaintenanceWake, now int64) (*WakeDrain
 	return &WakeDrain{*w.Generation, attempt}, tx.SaveMaintenanceWake(*w)
 }
 
-// ClaimMaintenanceTask is for a transport-authenticated task. A nil claim
-// means stale or overlapping delivery, not permission to schedule a successor.
-func (a *App) ClaimMaintenanceTask(ctx context.Context, generation string) (*WakeDrain, error) {
+// ClaimMaintenanceTask is for a transport-authenticated task. A direct
+// predecessor can retry creation of the reserved successor, but cannot drain it.
+// Two nil results without error mean the delivery can be acknowledged as a no-op.
+func (a *App) ClaimMaintenanceTask(ctx context.Context, generation string) (*WakeDrain, *WakeCreation, error) {
 	var drain *WakeDrain
+	var creation *WakeCreation
 	err := a.writeWake(ctx, func(tx storage.Tx, w *storage.MaintenanceWake, now int64) error {
-		if !matchesWake(w.Generation, generation) || liveWake(w.DrainUntilMS, now) {
+		if !matchesWake(w.Generation, generation) {
+			if !matchesWake(w.Predecessor, generation) || w.Confirmed || w.Drain != nil {
+				return nil
+			}
+			if liveWake(w.CreatorUntilMS, now) {
+				return ErrWakeTaskRetry
+			}
+			var err error
+			creation, err = claimWakeCreator(tx, w, now)
+			return err
+		}
+		if liveWake(w.DrainUntilMS, now) {
 			return nil
+		}
+		if *w.DeadlineMS > now {
+			at, err := desiredWake(tx, w, now)
+			if err != nil {
+				return err
+			}
+			if at == nil || *at > now {
+				return ErrWakeTaskRetry
+			}
 		}
 		w.Confirmed = true // The task itself is evidence of delivery.
 		var err error
@@ -154,9 +182,9 @@ func (a *App) ClaimMaintenanceTask(ctx context.Context, generation string) (*Wak
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return drain, nil
+	return drain, creation, nil
 }
 
 // ClaimMaintenanceSweep is for a transport-authenticated scheduler. A sweep
@@ -216,8 +244,11 @@ func (a *App) FinishMaintenanceDrain(ctx context.Context, drain WakeDrain) (*Wak
 			clearWake(w)
 			return tx.SaveMaintenanceWake(*w)
 		}
-		clearWake(w)
-		creation, err = scheduleWake(tx, w, now, at)
+		if err := reserveWake(w, *at); err != nil {
+			return err
+		}
+		w.Predecessor = &drain.generation
+		creation, err = claimWakeCreator(tx, w, now)
 		return err
 	})
 	if err != nil {

@@ -19,9 +19,9 @@ func (tx *Tx) MaintenanceWake() (storage.MaintenanceWake, error) {
 		return wake, errors.New("maintenance wake requires PostgreSQL")
 	}
 	var pending []byte
-	err := tx.conn.QueryRowContext(tx.ctx, `SELECT requested_epoch, started_epoch, array_to_json(pending_epochs), generation, deadline_ms,
+	err := tx.conn.QueryRowContext(tx.ctx, `SELECT requested_epoch, started_epoch, array_to_json(pending_epochs), generation, predecessor, deadline_ms,
 		confirmed, creator, creator_until_ms, drain, drain_until_ms FROM maintenance_wake WHERE id=1`).
-		Scan(&wake.RequestedEpoch, &wake.StartedEpoch, &pending, &wake.Generation, &wake.DeadlineMS,
+		Scan(&wake.RequestedEpoch, &wake.StartedEpoch, &pending, &wake.Generation, &wake.Predecessor, &wake.DeadlineMS,
 			&wake.Confirmed, &wake.Creator, &wake.CreatorUntilMS, &wake.Drain, &wake.DrainUntilMS)
 	if err == nil {
 		err = json.Unmarshal(pending, &wake.PendingEpochs)
@@ -40,7 +40,7 @@ func (tx *Tx) SaveMaintenanceWake(wake storage.MaintenanceWake) error {
 	var id int
 	return tx.conn.QueryRowContext(tx.ctx, `UPDATE maintenance_wake SET requested_epoch=?, started_epoch=?,
 		pending_epochs=ARRAY(SELECT value::bigint FROM json_array_elements_text(convert_from(?, 'UTF8')::json)),
-		generation=?, deadline_ms=?, confirmed=(?::bigint=1), creator=?, creator_until_ms=?, drain=?, drain_until_ms=?
-		WHERE id=1 RETURNING id`, wake.RequestedEpoch, wake.StartedEpoch, pending, wake.Generation, wake.DeadlineMS,
+		generation=?, predecessor=?, deadline_ms=?, confirmed=(?::bigint=1), creator=?, creator_until_ms=?, drain=?, drain_until_ms=?
+		WHERE id=1 RETURNING id`, wake.RequestedEpoch, wake.StartedEpoch, pending, wake.Generation, wake.Predecessor, wake.DeadlineMS,
 		wake.Confirmed, wake.Creator, wake.CreatorUntilMS, wake.Drain, wake.DrainUntilMS).Scan(&id)
 }
