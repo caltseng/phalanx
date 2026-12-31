@@ -13,7 +13,8 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import uuid4
 
-from phalanx.api_client import APIClient, APIError
+from phalanx.api_client import APIClient, APIError, ExecutionPaginationError, iter_executions
+from phalanx.flaky import WINDOW, Ledger, flag_kind
 from phalanx.local_checks import run_check
 from phalanx.github import DEPLOYMENT_WINDOW, CommitChecks, GitHubClient, GitHubError, HTTPResponse
 from phalanx.github_checks import CheckCollection
@@ -209,6 +210,19 @@ class ObservationRouteTest(SharedServerFixture, unittest.TestCase):
 
 
 class APITest(unittest.TestCase):
+    def test_date_bounded_search_can_cross_empty_cursor_pages(self):
+        def api(path):
+            query = parse_qs(urlsplit(path).query)
+            page = int(query.get("cursor", ["0"])[0])
+            return {"items": ["candidate"] if page == 100 else [],
+                    "next_cursor": str(page + 1) if page < 100 else None}
+
+        with self.assertRaisesRegex(ExecutionPaginationError, "100-page reconciliation bound"):
+            list(iter_executions(api, "closed"))
+        self.assertEqual(list(iter_executions(api, "closed", page_limit=None,
+                                             closed_after="2026-01-01T00:00:00+00:00")),
+                         ["candidate"])
+
     def test_a_dropped_connection_is_an_api_error(self):
         api = APIClient("http://localhost:1", "token")
         for error in (ConnectionResetError("reset"), RemoteDisconnected("closed"), IncompleteRead(b"")):
@@ -1509,6 +1523,93 @@ class ReconcilerPassTest(unittest.TestCase):
         api.checked = True
         self.assertEqual(reconciler.run_pass()["checked"], 0)
         self.assertEqual((len(api.posts), len(api.local_checks)), (2, 1))
+
+
+class FlakyResolutionCandidatesTest(SharedServerFixture, unittest.TestCase):
+    def test_filtered_pass_matches_full_history_and_finds_new_closures_after_restart(self):
+        api = APIClient(self.url, RUNNER)
+        self.assertEqual(self.request("/v1/repositories", OWNER, {
+            "id": "repo", "remote": "https://github.com/example/repo"})[0], 200)
+        now = datetime.now(UTC)
+        cutoff = now - WINDOW
+        merge_flag = flag_kind("repo", "merge")
+        report_flag = flag_kind("repo", "report")
+        edge_flag = flag_kind("repo", "edge")
+        primary = "https://github.com/example/repo/pull/7"
+
+        def completed(goal, stamp, *, merged=False, flag=None):
+            code, item = self.request("/v1/items", OWNER, {
+                "repository_id": "repo", "goal": goal, "target": "checked_in" if merged else "report"})
+            self.assertEqual(code, 201, item)
+            row = item["execution"]
+            output = {"reference": "/v1/report", "draft_revision": None}
+            if flag:
+                output["resolved_flaky_flag"] = flag
+            if merged:
+                output = {"url": primary, "revision": {"head": HEAD, "base": BASE},
+                          "merge_commit": OTHER, "merged_at": stamp.isoformat()}
+            state = dict(row["state"], stage="delivery" if merged else "report_storage",
+                         status="completed", final_output=output)
+            if merged:
+                state["primary_pr"] = primary
+            with write_transaction(self.path) as db:
+                db.execute("UPDATE executions SET state_json=?,updated_at=? WHERE id=?",
+                           (json.dumps(state), stamp.isoformat(timespec="microseconds"), row["id"]))
+            return row["id"]
+
+        merged_at = now - timedelta(hours=3)
+        report_at = now - timedelta(hours=2)
+        completed(f"Fix {merge_flag}", merged_at, merged=True)
+        completed(f"Resolve {report_flag}", report_at, flag=report_flag)
+        completed(f"Resolve {edge_flag}", cutoff, flag=edge_flag)
+        completed(f"Ignore a nonmatching goal even with {report_flag}x", now)
+        source = completed("Unrelated closed work", now)
+        with write_transaction(self.path) as db:
+            db.executemany("""INSERT INTO executions(id,item_id,version,state_json,created_at,updated_at,queue_repository)
+                SELECT ?,item_id,version,state_json,created_at,updated_at,queue_repository FROM executions WHERE id=?""",
+                           [(f"{index:032x}", source) for index in range(400)])
+
+        sizes = []
+
+        def read_body(response):
+            data = response.read()
+            sizes.append(len(data))
+            return data
+
+        def unfiltered(call, kind, **filters):
+            for row in iter_executions(call, kind):
+                if datetime.fromisoformat(row["closed_at"]) <= cutoff:
+                    break
+                yield row
+
+        with TemporaryDirectory() as root:
+            config = {"reconciler_id": "r", "repositories": {"repo": {"base_branch": "main"}}}
+            reconciler = Reconciler(config, root, api, github_token="t")
+            for test in ("merge", "report", "edge"):
+                reconciler.ledger.record("repo", test, "writer_signal", primary, "failed", merged_at)
+            reconciler.ledger.save()
+            with patch("phalanx.reconciler.datetime", wraps=datetime) as clock, \
+                    patch("phalanx.api_client._read_body", side_effect=read_body):
+                clock.now.return_value = now
+                with patch("phalanx.reconciler.iter_executions", side_effect=unfiltered):
+                    baseline = reconciler.flaky_resolutions({})
+                before = len(sizes), sum(sizes)
+                sizes.clear()
+                filtered = reconciler.flaky_resolutions({})
+                after = len(sizes), sum(sizes)
+                self.assertEqual(baseline, {("repo", merge_flag): (merged_at.isoformat(), False),
+                                            ("repo", report_flag): (report_at.isoformat(), True)})
+                self.assertEqual(filtered, baseline)
+                self.assertEqual((before[0], after[0]), (5, 1))
+                self.assertLess(after[1], before[1] // 10)
+                print(f"Flaky-resolution discovery: {before[0]} GETs / {before[1]} bytes before; "
+                      f"{after[0]} GETs / {after[1]} bytes after")
+
+                completed(f"Resolve {edge_flag}", now, flag=edge_flag)
+                restarted = Reconciler(config, root, api, github_token="t")
+                restarted.ledger = Ledger.load(restarted.ledger.path)
+                self.assertEqual(restarted.flaky_resolutions({}),
+                                 {**baseline, ("repo", edge_flag): (now.isoformat(), True)})
 
 
 class DeploymentCandidatesTest(SharedServerFixture, unittest.TestCase):
