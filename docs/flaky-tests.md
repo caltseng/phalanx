@@ -38,6 +38,9 @@ managed repository adopts.
   records a no-change disposition, or when the reconciler observes two fresh passes for the
   test on distinct base commits containing a linked, verified merge, without an intervening
   attributed failure. This does not replace the stricter quarantine re-enable criteria below.
+  Each pass with suspects searches only closed history within the evidence window for the
+  flag prefix, then checks the exact flag in each candidate's goal. The search requires
+  no saved cursor and still finds recent resolutions after a restart.
   Flaky evidence errors do not invalidate ordinary GitHub observations.
 
 ## Quarantine convention

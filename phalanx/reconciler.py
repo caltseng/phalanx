@@ -29,7 +29,7 @@ from .git import run_git
 from .github import DEPLOYMENT_WINDOW, GitHubClient, GitHubError, github_repository, merge_method
 from .github_checks import collect_github_checks
 from .issue_closure import close_delivered_issue
-from .flaky import LEDGER, WINDOW, Ledger, evidence_time, execution_signals, flag_kind, quarantine_flags, run_evidence, sync_flags
+from .flaky import FLAG_PREFIX, LEDGER, WINDOW, Ledger, evidence_time, execution_signals, flag_kind, quarantine_flags, run_evidence, sync_flags
 from .local_checks import CheckCommandError, run_check
 from .muster import direct_config
 from .json_utils import print_json, unique_object
@@ -542,10 +542,10 @@ class Reconciler:
         if not suspects:
             return {}
         resolutions = {}
-        for execution in iter_executions(self.api.call, "closed"):
+        # Both resolution paths require a flag in the goal; search is a superset of the exact match below.
+        for execution in iter_executions(self.api.call, "closed", page_limit=None,
+                                         closed_after=(now - WINDOW).isoformat(), q=FLAG_PREFIX):
             closed = evidence_time(execution.get("closed_at"))
-            if closed and closed <= now - WINDOW:
-                break
             repo = execution["repository_id"]
             mapping = self.config.get("repositories", {}).get(repo)
             if not mapping:
