@@ -39,11 +39,13 @@ mappings, should be absolute.
 Set `writer_stall_seconds` in `shift.json` to a positive integer to override the
 default of 1800 seconds (30 minutes). `shift wake` flags bound, runnable writers
 whose latest binding, queue eligibility, stage advancement, or recorded progress is older than that
-threshold. It also checks PR references in external resume triggers against
+threshold. Queued writers with pending Building requests are not runnable stalls.
+The wake also checks PR references in external resume triggers against
 registered GitHub repositories using `PHALANX_GITHUB_TOKEN`. Prefer full
 `https://github.com/OWNER/REPO/pull/NUMBER` URLs; registered `repo #NUMBER` and
-`OWNER/REPO#NUMBER` references also work; grouped numbers inherit the last
-repository. These are observations, not state transitions.
+`OWNER/REPO#NUMBER` references also work. Bare `#NUMBER` references use the most
+recent explicit repository, or the item's repository if none precedes them.
+These are observations, not state transitions.
 
 ### Private environment file
 

@@ -304,7 +304,8 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
             "attempt_id": binding["writer"]["attempt_id"], "stage": "development",
             "expected_version": binding["version"], "outcome": "external_wait",
             "wait": {"reason": "Wait for prerequisites",
-                     "trigger": "[PR #27](https://github.com/e/o/pull/27) and other #28, #30/#31"}})
+                     "trigger": "[PR #27](https://github.com/e/o/pull/27), other #28, "
+                                "#30/#31; wait for #32 and https://github.com/e/o/pull/33/files"}})
 
         def wake():
             return shift.wake(self.api, self.charter, captain, config=self.config)
@@ -314,13 +315,13 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
             lookup = github.return_value.get_pull_request
             merged = SimpleNamespace(state="closed", merged=True)
             closed = SimpleNamespace(state="closed", merged=False)
-            lookup.side_effect = [merged, closed, SimpleNamespace(state="open", merged=False), merged]
+            lookup.side_effect = [merged, closed, merged, merged, merged, SimpleNamespace(state="open", merged=False)]
             self.assertEqual(wake()["resume_trigger_met"], [])
-            lookup.side_effect = [merged, closed, GitHubError("get pull request", "unavailable"), merged]
+            lookup.side_effect = [merged, closed, GitHubError("get pull request", "unavailable"), merged, merged, merged]
             uncertain = wake()
             self.assertEqual(uncertain["resume_trigger_met"], [])
             self.assertIn("https://github.com/e/o/pull/30", uncertain["resume_trigger_observation_errors"])
-            lookup.side_effect = [merged, closed, merged, merged]
+            lookup.side_effect = [merged, closed, merged, merged, merged, merged]
             observed = wake()
             entry, = observed["resume_trigger_met"]
             self.assertEqual(entry["session_id"], "parked-writer")
@@ -328,7 +329,9 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
             self.assertEqual(entry["pull_requests"], {"https://github.com/e/o/pull/27": "merged",
                                                       "https://github.com/e/o/pull/28": "closed",
                                                       "https://github.com/e/o/pull/30": "merged",
-                                                      "https://github.com/e/o/pull/31": "merged"})
+                                                      "https://github.com/e/o/pull/31": "merged",
+                                                      "https://github.com/e/o/pull/32": "merged",
+                                                      "https://github.com/e/o/pull/33": "merged"})
             self.assertEqual(observed["status"]["items"][0]["status"], "waiting_for_external")
 
     def test_wake_flags_old_binding_without_progress_but_respects_threshold_and_recent_progress(self):
@@ -372,6 +375,13 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         pause_dispatch(True)
         self.assertEqual(shift.wake(self.api, self.charter, captain, config=self.config)["writer_stalled"], [])
         pause_dispatch(False)
+        with write_transaction(self.database) as db:
+            db.execute("UPDATE writers SET building=0, building_requested_at=? WHERE id=?",
+                       (old, writer["writer"]["id"]))
+        self.assertEqual(shift.wake(self.api, self.charter, captain, config=self.config)["writer_stalled"], [])
+        with write_transaction(self.database) as db:
+            db.execute("UPDATE writers SET building=1, building_requested_at=NULL WHERE id=?",
+                       (writer["writer"]["id"],))
         writer_api("/v1/writer/progress", body={"note": "Unblocked"})
         self.assertEqual(shift.wake(self.api, self.charter, captain, config=self.config)["writer_stalled"], [])
 

@@ -38,7 +38,7 @@ from .transitions import item_branch
 # Owner-set idle wake backoff (decisions.md); actionable signals return to the first step.
 WAKE_STEPS_SECONDS = (300, 600, 1800, 3600)
 TRIGGER_PR = re.compile(
-    rf"(?:\[[^]\n]*\]\()?{PULL_URL.pattern}(?![\w/-])|"
+    rf"(?:\[[^]\n]*\]\()?{PULL_URL.pattern}(?![\w-])|"
     r"(?<![\w/])([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?)\s*#([1-9][0-9]{0,9})\b"
     r"|#([1-9][0-9]{0,9})\b")
 PERIODIC_AUDIT_SECONDS = 30 * 60
@@ -206,9 +206,10 @@ def _summary(item):
         "last_advanced_at": item.get("last_advanced_at"),
         "blocked_prerequisites": item["blocked_prerequisite_count"], "blocked_by": item["blocked_by"],
         "primary_pr_url": item["primary_pr_url"],
-        "writer": writer and {key: writer[key] for key in ("id", "state", "captain_id", "session_id",
-                                                             "nonce", "created_at", "confirmed_at", "abandoned_at",
-                                                             "last_progress_at", "progress_note")},
+        "writer": writer and {key: writer.get(key) for key in ("id", "state", "captain_id", "session_id",
+                                                               "nonce", "created_at", "confirmed_at", "abandoned_at",
+                                                               "last_progress_at", "progress_note",
+                                                               "building_requested_at")},
     }
 
 
@@ -301,9 +302,10 @@ def _progress_actions(observed, captain_id, remotes, now, stall_seconds):
             repository = repositories.get(item["repository_id"])
             urls = {}
             for match in TRIGGER_PR.finditer(trigger or ""):
-                reference = match[1] or match[3]
-                if reference and (match[1] or reference in repositories
-                                  or reference.lower() not in ("and", "or", "pr", "prs")):
+                reference = match[3]
+                if match[1]:
+                    repository = match[1].lower()
+                elif reference and ("/" in reference or reference in repositories):
                     repository = repositories.get(reference, reference.lower())
                 if repository not in registered:
                     errors[match[0]] = "PR reference could not be resolved to a registered GitHub repository"
@@ -330,6 +332,7 @@ def _progress_actions(observed, captain_id, remotes, now, stall_seconds):
         elif not item["blocked_prerequisites"] and (
             item["status"] == "running" or (
                 item["status"] == "queued" and item["eligible_since"] and not observed["dispatch_paused"]
+                and not writer["building_requested_at"]
             )
         ):
             retry_at = item["retry_at_ms"]
