@@ -65,6 +65,7 @@ type Tx interface {
 	OverdueQueue(cutoffMS int64) ([]QueueProjection, error)
 	VisitOverdueQueue(cutoffMS int64, visit func(QueueProjection) (bool, error)) error
 	VisitOperatorReadyQueue(cutoffMS int64, after *OperatorCursor, visit func(QueueProjection) (bool, error)) error
+	VisitDispatchQueue(cutoffMS int64, visit func(QueueProjection) (bool, error)) error
 	ActiveCaptainHolds() ([]CaptainHold, error)
 	OldestOpenWork() (*string, error)
 	RegisteredSessionReferences() ([]SessionReference, error)

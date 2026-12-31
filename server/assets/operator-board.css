@@ -413,6 +413,14 @@ body { margin: 0; }
 .facts > div { display: grid; grid-template-columns: 6.5rem 1fr; gap: .5rem; min-width: 0; }
 .facts dt { color: var(--faint); }
 .facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.fact-groups { display: grid; gap: .5rem; }
+.fact-group h4, .diagnostics h4 {
+  margin: 0 0 .15rem; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--faint);
+}
+.next-step > p { margin: 0 0 .2rem; }
+.diagnostics > summary, .repeats > summary { cursor: pointer; color: var(--muted); }
+.diagnostics > div { margin-top: .35rem; }
+.repeats { display: inline-block; margin-left: .35rem; }
 .block h4 {
   margin: 0 0 .25rem; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--faint);
 }

@@ -256,11 +256,15 @@ func TestOperatorDependencyWaitNamesPrerequisites(t *testing.T) {
 			{single, "Waiting for Add the host-configurable motion contract. to merge"},
 			{multiple, "Waiting for Add the host-configurable motion contract. to merge; Ship the report to store its report " +
 				"(Prerequisite status is failed. Rerun or replace the prerequisite.)"},
-			{absent, "Waiting for item 725408f4 to reach its milestone (Prerequisite execution is missing. Repair or replace it.)"},
+			{absent, "Waiting for an unavailable prerequisite to reach its milestone (Prerequisite execution is missing. Repair or replace it.)"},
 		} {
 			item, err := operatorSummary(test.row, time.Now(), operatorContext{Titles: titles}, nil)
 			if err != nil || item.WaitReason == nil || *item.WaitReason != test.want {
 				t.Fatalf("wait reason = %v, want %q (err %v)", item.WaitReason, test.want, err)
+			}
+			if item.NextStep == nil || item.NextStep.Actor.Kind != "prerequisite" || item.NextAction == nil ||
+				*item.NextAction != item.NextStep.Action || strings.Contains(item.NextStep.Summary, missing) {
+				t.Fatalf("dependency next step = %+v", item.NextStep)
 			}
 			if strings.Contains(*item.WaitReason, missing) || item.Pickup == nil || item.Pickup.Code != "dependency" ||
 				!strings.HasPrefix(*item.Pickup.Reason, "Waiting on dependency ") {

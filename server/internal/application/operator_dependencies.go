@@ -14,6 +14,8 @@ type operatorDependency struct {
 	Milestone string `json:"milestone"`
 	Phrase    string `json:"phrase"`
 	Reason    string `json:"reason"`
+	// Chain follows this prerequisite's own unmet prerequisites to the root blocker, starting with itself.
+	Chain []operatorChainLink `json:"chain"`
 }
 
 func operatorStrandedDependencies(tx storage.Tx, rows []storage.OperatorRow) (map[string][]unmet, error) {
@@ -50,34 +52,68 @@ func operatorStrandedDependencies(tx storage.Tx, rows []storage.OperatorRow) (ma
 	return result, nil
 }
 
-// operatorDependencyTitles loads display titles for every prerequisite on a page in one query.
-func operatorDependencyTitles(tx storage.Tx, rows []storage.OperatorRow) (map[string]string, error) {
-	titles := map[string]string{}
-	var ids []string
+type operatorChainLink struct {
+	ItemID string  `json:"item_id"`
+	Title  string  `json:"title"`
+	PRURL  *string `json:"pr_url"`
+}
+
+// operatorUpstream is a prerequisite item's title and its current execution's own blockers.
+type operatorUpstream struct {
+	Title    string
+	PRURL    *string
+	Upstream []string
+}
+
+const (
+	missingPrerequisite = "an unavailable prerequisite"
+	blockerChainDepth   = 8
+)
+
+// operatorDependencyTitles loads every prerequisite on a page and their transitive blockers, one level per query.
+func operatorDependencyTitles(tx storage.Tx, rows []storage.OperatorRow) (map[string]operatorUpstream, error) {
+	result := map[string]operatorUpstream{}
+	var pending []string
 	seen := map[string]bool{}
+	queue := func(ids []string) {
+		for _, id := range ids {
+			if !seen[id] {
+				seen[id] = true
+				pending = append(pending, id)
+			}
+		}
+	}
 	for _, row := range rows {
 		upstream, err := blockingItems(row.DependencyWait)
 		if err != nil {
 			return nil, err
 		}
-		for _, id := range upstream {
-			if !seen[id] {
-				seen[id] = true
-				ids = append(ids, id)
+		queue(upstream)
+	}
+	for depth := 0; depth < blockerChainDepth && len(pending) > 0; depth++ {
+		items, err := tx.OperatorItemTitles(pending)
+		if err != nil {
+			return nil, err
+		}
+		pending = nil
+		for _, item := range items {
+			upstream, err := blockingItems(item.DependencyWait)
+			if err != nil {
+				return nil, err
 			}
+			result[item.ItemID] = operatorUpstream{fullTitle(item.DisplayTitle, textValue(item.Goal)), item.PRURL, upstream}
+			queue(upstream)
 		}
 	}
-	if len(ids) == 0 {
-		return titles, nil
+	return result, nil
+}
+
+// fullTitle is the display title, else the goal's first sentence without truncation.
+func fullTitle(display *string, goal string) string {
+	if present(display) {
+		return strings.TrimSpace(*display)
 	}
-	items, err := tx.OperatorItemTitles(ids)
-	if err != nil {
-		return nil, err
-	}
-	for _, item := range items {
-		titles[item.ItemID] = itemTitle(item.DisplayTitle, textValue(item.Goal))
-	}
-	return titles, nil
+	return shortTitle(goal, len(goal)+1)
 }
 
 func milestonePhrase(milestone string) string {
@@ -94,7 +130,27 @@ func milestonePhrase(milestone string) string {
 	return "to reach " + strings.ReplaceAll(milestone, "_", " ")
 }
 
-func operatorDependencies(wait *string, titles map[string]string) ([]operatorDependency, error) {
+// blockerChain follows each upstream's first unmet prerequisite until one is not blocked.
+func blockerChain(id string, titles map[string]operatorUpstream) []operatorChainLink {
+	chain := []operatorChainLink{}
+	visited := map[string]bool{}
+	for len(chain) < blockerChainDepth && !visited[id] {
+		visited[id] = true
+		upstream, known := titles[id]
+		title := upstream.Title
+		if !known || title == "" {
+			title = missingPrerequisite
+		}
+		chain = append(chain, operatorChainLink{id, title, upstream.PRURL})
+		if len(upstream.Upstream) == 0 {
+			break
+		}
+		id = upstream.Upstream[0]
+	}
+	return chain
+}
+
+func operatorDependencies(wait *string, titles map[string]operatorUpstream) ([]operatorDependency, error) {
 	result := []operatorDependency{}
 	if wait == nil {
 		return result, nil
@@ -104,16 +160,13 @@ func operatorDependencies(wait *string, titles map[string]string) ([]operatorDep
 		return nil, err
 	}
 	for _, link := range links {
-		title := strings.TrimSpace(titles[link.UpstreamID])
-		if title == "" {
-			title = "item " + link.UpstreamID[:min(8, len(link.UpstreamID))]
-		}
+		chain := blockerChain(link.UpstreamID, titles)
 		phrase := milestonePhrase(link.Milestone)
 		// Standard waits restate the milestone; anything else is a problem worth keeping visible.
 		if link.Reason != "" && !strings.HasPrefix(link.Reason, "Waiting for prerequisite") {
 			phrase += " (" + link.Reason + ")"
 		}
-		result = append(result, operatorDependency{link.UpstreamID, title, link.Milestone, phrase, link.Reason})
+		result = append(result, operatorDependency{link.UpstreamID, chain[0].Title, link.Milestone, phrase, link.Reason, chain})
 	}
 	return result, nil
 }
