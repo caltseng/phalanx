@@ -665,6 +665,7 @@ func TestNoneMatchParsesEntityTagLists(t *testing.T) {
 	for header, want := range map[string]bool{
 		`"abc"`: true, `W/"abc"`: true, `*`: true, ` "x", W/"abc"`: true, `"a,b", "abc"`: true,
 		`"a,b"`: false, `W/*`: false, `abc`: false, `"abc`: false, `"x" "abc"`: false, ``: false,
+		`"abc"junk`: false, `*, "x"`: false, `"abc", *`: false, `"abc",`: true,
 	} {
 		if got := noneMatch(header, tag); got != want {
 			t.Errorf("noneMatch(%q) = %v, want %v", header, got, want)

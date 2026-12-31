@@ -354,18 +354,21 @@ func operatorSummary(row storage.OperatorRow, now time.Time, current operatorCon
 }
 
 // noneMatch reports whether an If-None-Match value matches tag by weak comparison (RFC 9110
-// section 13.1.2): "*" or any listed entity tag with the same opaque value. Parsing stops at
-// the first malformed member, so it never matches on a guess.
+// section 13.1.2): a lone "*" or any listed entity tag with the same opaque value. A value that
+// is not entirely valid syntax never matches.
 func noneMatch(header, tag string) bool {
-	opaque := strings.TrimPrefix(tag, "W/")
-	rest := header
+	rest := strings.Trim(header, " \t")
+	if rest == "*" {
+		return true
+	}
+	opaque, matched, members := strings.TrimPrefix(tag, "W/"), false, 0
 	for {
-		rest = strings.TrimLeft(rest, " \t,")
-		if rest == "" {
-			return false
+		rest = strings.TrimLeft(rest, " \t")
+		for rest != "" && rest[0] == ',' {
+			rest = strings.TrimLeft(rest[1:], " \t")
 		}
-		if rest[0] == '*' {
-			return true
+		if rest == "" {
+			return matched && members > 0
 		}
 		rest = strings.TrimPrefix(rest, "W/")
 		if rest == "" || rest[0] != '"' {
@@ -375,11 +378,9 @@ func noneMatch(header, tag string) bool {
 		if end < 0 {
 			return false
 		}
-		if rest[:end+2] == opaque {
-			return true
-		}
-		rest = rest[end+2:]
-		if trimmed := strings.TrimLeft(rest, " \t"); trimmed != "" && trimmed[0] != ',' {
+		matched, members = matched || rest[:end+2] == opaque, members+1
+		rest = strings.TrimLeft(rest[end+2:], " \t")
+		if rest != "" && rest[0] != ',' {
 			return false
 		}
 	}

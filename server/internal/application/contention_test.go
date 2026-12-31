@@ -394,6 +394,42 @@ func TestCaptainSummaryListCutsRepeatedTransfer(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// A read that observed write state before a heartbeat but started after it committed,
+	// with an unchanged store version (a same-microsecond heartbeat), must not reuse its entry.
+	cachedReports := func(before map[string]inventoryWrites) map[sessionKey]string {
+		var cached map[sessionKey]string
+		if err := app.Store.Read(context.Background(), func(tx storage.Tx) (err error) {
+			cached, err = app.inventories.reports(tx, before)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return cached
+	}
+	cachedReports(app.inventories.snapshot())
+	queued := app.inventories.snapshot()
+	end := app.inventories.begin("synthetic-captain-099")
+	if _, err := db.Exec(`UPDATE captains SET sessions_json=(SELECT json_group_array(CASE
+		WHEN json_extract(value,'$.id')='synthetic-session-007' THEN json_set(value,'$.availability','deleted')
+		ELSE json(value) END) FROM json_each(captains.sessions_json))
+		WHERE id='synthetic-captain-099'`); err != nil {
+		t.Fatal(err)
+	}
+	end()
+	store.fetched = 0
+	if got := cachedReports(queued)[reported]; got != "deleted" || store.fetched != 1 {
+		t.Fatalf("queued read reported %q after %d fetches; want the committed deleted report", got, store.fetched)
+	}
+	// Reports read while a write is in flight are used but never cached.
+	end = app.inventories.begin("synthetic-captain-099")
+	cachedReports(app.inventories.snapshot())
+	end()
+	store.fetched = 0
+	cachedReports(app.inventories.snapshot())
+	cachedReports(app.inventories.snapshot())
+	if store.fetched != 1 {
+		t.Fatalf("reads after an in-flight write fetched %d inventories, want 1", store.fetched)
+	}
 	tagged, _, _ := read(25, true, ConditionalRead{})
 	app.Clock = func() time.Time { return now.Add(24 * time.Hour) }
 	stale, body, _ := read(25, true, ConditionalRead{IfNoneMatch: tagged.ETag})
