@@ -126,6 +126,25 @@ class DependencyDispatchTests(ServerFixture, unittest.TestCase):
         row = next(row for row in page["items"] if row["item_id"] == middle["id"])
         self.assertNotIn("stranded_dependencies", row)
 
+    def test_stranded_dependency_action_only_blocks_queued_work(self):
+        db = self.dependency_fixture()
+        root = self.add_report_item("Rerun prerequisite")
+        running = self.add_report_item("Attempt with pinned inputs", root)
+        queued = self.add_report_item("Waiting for new inputs", root)
+        with closing(sqlite3.connect(db)) as connection, connection:
+            connection.execute("UPDATE executions SET state_json=json_set(state_json, '$.status', 'running') WHERE id=?",
+                               (running["execution"]["id"],))
+        status, body = self.request(self.execution_path(root) + "/close-failure", OWNER, {
+            "expected_version": root["execution"]["version"], "reason": "Rerun failed"})
+        self.assertEqual(status, 200, body)
+
+        status, page = self.get("/v1/operator/executions?kind=open", OWNER)
+        self.assertEqual(status, 200, page)
+        rows = {row["item_id"]: row for row in page["items"]}
+        self.assertNotIn("stranded_dependencies", rows[running["id"]])
+        edge, = rows[queued["id"]]["stranded_dependencies"]
+        self.assertEqual(edge["upstream_id"], root["id"])
+
     def test_drop_does_not_overwrite_a_dependents_in_flight_stop_intent(self):
         db = self.dependency_fixture()
         root = self.add_report_item("Rerun prerequisite")

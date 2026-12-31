@@ -34,7 +34,7 @@ func operatorStrandedDependencies(tx storage.Tx, rows []storage.OperatorRow) (ma
 		if err != nil {
 			return nil, err
 		}
-		if Terminal(state.Status) || state.Stopping != nil || state.PendingOutput != nil {
+		if state.Status != Queued || state.Stopping != nil || state.PendingOutput != nil {
 			continue
 		}
 		_, waits, err := resolveLinks(tx, byItem[row.ItemID])

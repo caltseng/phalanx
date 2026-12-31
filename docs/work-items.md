@@ -39,9 +39,10 @@ retarget do not rewrite dependents already stopping or finalizing. Cascade uses 
 stop confirmation and finalization, preserving existing stop intents and pending outputs
 while continuing through their open dependents.
 
-The open operator list reports `stranded_dependencies` when a prerequisite cannot reach
-the requested milestone, such as a primary PR merged into the wrong branch. It excludes
-dependents already stopping or finalizing. Act on the Captain's `required_dependency_actions`
+The open operator list reports `stranded_dependencies` for queued work when a prerequisite
+cannot reach the requested milestone, such as a primary PR merged into the wrong branch.
+Running attempts use their pinned inputs; stopping or finalizing work is also excluded.
+Act on the Captain's `required_dependency_actions`
 by rerunning the prerequisite, removing or replacing the edge, or cancelling the dependent
 with its own disposition. Verify the action clears.
 
