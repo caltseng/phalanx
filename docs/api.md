@@ -212,7 +212,9 @@ Board lists, overview and groups are read-only projections of persisted state. T
 support the ETag reads above. Pages default to 25 entries; `limit` accepts 1-100. Follow
 `next_cursor` with the same route and filters until it is null. Pages read live state, so
 rows can cross a cursor; refresh from the first page for current order. Filtered pages
-inspect at most 2,000 candidates and may return an empty page with a cursor. Group
+inspect at most 2,000 candidates and may return an empty page with a cursor, except for
+the closed `pending_ready_pr` and `pending_terminal_pr` filters, which page over
+matching executions directly. Group
 rollups cover only the returned page (`scope: "page"`).
 
 With `kind=closed`, `closed_view=awaiting_merge` selects ready handoffs with an
@@ -228,6 +230,13 @@ page `GET /v1/operator/executions/{execution_id}/timeline`. Board UI semantics a
 [DASHBOARD.md](../DASHBOARD.md).
 
 ## GitHub observations
+
+The reconciler uses `GET /v1/operator/deployment-candidates` with `repository`,
+`base_branch`, `check_name`, and an exclusive `closed_after` timestamp. It returns
+checked-in executions on the configured branch whose latest observation does not
+record success for that exact check name. Use the same filters with each cursor.
+This read uses the operator board's permissions. A reconciler using an older server
+falls back to the recent closed-execution listing if the new endpoint is absent.
 
 Only the trusted runner token can post GitHub observations, local-check facts and
 reconciler heartbeats. The result API rejects writer-supplied provider facts. See

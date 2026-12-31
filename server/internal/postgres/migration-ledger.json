@@ -8,5 +8,6 @@
   ["007_dispatch_pause_resume.sql", true],
   ["008_provider_quotas.sql", true],
   ["009_captain_briefings.sql", true],
-  ["010_maintenance_wake.sql", true]
+  ["010_maintenance_wake.sql", true],
+  ["011_reconciler_candidates.sql", true]
 ]

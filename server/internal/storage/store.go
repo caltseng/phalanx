@@ -235,4 +235,5 @@ type OperatorFilter struct {
 	Repository, Label, Status, Stage, Outcome, ClosedAfter, Query *string
 	ClosedView                                                    string
 	PendingTerminalPR, PendingReadyPR                             bool
+	DeploymentCheck, DeploymentBranch                             *string
 }

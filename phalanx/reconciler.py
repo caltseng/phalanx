@@ -321,18 +321,45 @@ class Reconciler:
         for execution in scan("Stopped executions with pending PRs", "closed", pending_terminal_pr="true"):
             if execution.get("outcome") in ("cancelled", "failed") and execution.get("primary_pr_url"):
                 yield execution
-        if any(mapping.get("post_merge_check") for mapping in self.config.get("repositories", {}).values()):
-            cutoff = datetime.now(UTC) - DEPLOYMENT_WINDOW
-            for execution in scan("Recent deployments", "closed"):
-                # Closed pages are newest first; don't walk historical pages.
-                if datetime.fromisoformat(execution["closed_at"]) <= cutoff:
+        mappings = {repo: mapping for repo, mapping in self.config.get("repositories", {}).items()
+                    if mapping.get("post_merge_check")}
+        if not mappings:
+            return
+        cutoff = datetime.now(UTC) - DEPLOYMENT_WINDOW
+        supported = False
+
+        def deployment_page(path):
+            nonlocal supported
+            page = self.api.call(path)
+            supported = True
+            return page
+
+        for repo, mapping in mappings.items():
+            try:
+                yield from iter_executions(
+                    deployment_page, "closed", endpoint="/v1/operator/deployment-candidates",
+                    repository=repo, base_branch=mapping["base_branch"],
+                    check_name=mapping["post_merge_check"], closed_after=cutoff.isoformat(),
+                )
+            except APIError as error:
+                if not supported and error.status == 404:
                     break
-                mapping = self.config["repositories"].get(execution["repository_id"], {})
-                deployment = execution.get("deployment") or {}
-                if (execution.get("outcome") == "checked_in" and mapping.get("post_merge_check")
-                        and not (deployment.get("state") == "deployed"
-                                 and deployment.get("check_name") == mapping["post_merge_check"])):
-                    yield execution
+                supported = True
+                errors.append(f"Recent deployments ({repo}): {error}")
+        else:
+            return
+
+        for execution in scan("Recent deployments", "closed"):
+            # Closed pages are newest first; don't walk historical pages.
+            if datetime.fromisoformat(execution["closed_at"]) <= cutoff:
+                break
+            mapping = mappings.get(execution["repository_id"])
+            deployment = execution.get("deployment") or {}
+            if (execution.get("outcome") == "checked_in" and mapping
+                    and (execution.get("target_branch") or mapping["base_branch"]) == mapping["base_branch"]
+                    and not (deployment.get("state") == "deployed"
+                             and deployment.get("check_name") == mapping["post_merge_check"])):
+                yield execution
 
     def observe(self, execution, remote, fetched, policies):
         """Post what GitHub and git show for one execution. Return (posted, local check job or None)."""

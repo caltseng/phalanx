@@ -17,6 +17,10 @@ func (tx *Tx) terminalStatuses() string {
 const operatorFinalizationStalled = `EXISTS (SELECT 1 FROM report_finalizations AS finalization
 	WHERE finalization.execution_id=execution.id AND finalization.due_at IS NULL)`
 
+const latestOperatorObservation = ` FROM github_observations observation
+	WHERE observation.execution_id=execution.id ORDER BY observation.last_observed_at DESC,observation.observed_at DESC,
+		observation.pr_url,observation.head_sha,observation.digest LIMIT 1`
+
 func (tx *Tx) operatorSummary() string {
 	return `SELECT execution.id,execution.item_id,execution.version,execution.created_at,execution.updated_at,
 	execution.stage,execution.status,execution.state_json,execution.retry_at,execution.handoff_head,execution.ready_since,
@@ -36,9 +40,7 @@ func (tx *Tx) operatorSummary() string {
 	writer.id,writer.state,writer.runtime,writer.captain_id,writer.session_id,writer.session_url,writer.last_progress_at,
 	writer.progress_note,writer.ended_at,writer.nonce,writer.created_at,writer.confirmed_at,writer.abandoned_at,
 	writer.building,writer.building_requested_at,
-	(SELECT ` + tx.json("observation.observation_json", "deployment") + ` FROM github_observations observation
-		WHERE observation.execution_id=execution.id ORDER BY observation.last_observed_at DESC,observation.observed_at DESC,
-			observation.pr_url,observation.head_sha,observation.digest LIMIT 1),
+	(SELECT ` + tx.json("observation.observation_json", "deployment") + latestOperatorObservation + `),
 	(SELECT attempt.id FROM attempts attempt WHERE attempt.execution_id=execution.id AND attempt.ended_at IS NULL),
 	CASE WHEN execution.status=` + tx.text("cancelled") + ` THEN
 		(SELECT stop.details_json FROM transition_history stop WHERE stop.execution_id=execution.id
@@ -186,17 +188,31 @@ func (tx *Tx) OperatorOpenCandidates(after *storage.OperatorCursor, size int) ([
 func (tx *Tx) OperatorClosedPage(after, through *storage.OperatorCursor, size int, filter storage.OperatorFilter) ([]storage.OperatorRow, error) {
 	where, parameters := tx.operatorFilterSQL(filter)
 
-	query := tx.operatorSummary() + " WHERE execution.status IN " + tx.terminalStatuses()
+	condition := " WHERE execution.status IN " + tx.terminalStatuses()
 	values := []any{}
 	if after != nil {
-		query += " AND(execution.updated_at,execution.id)<(?,?)"
+		condition += " AND(execution.updated_at,execution.id)<(?,?)"
 		values = append(values, after.Stamp, after.ID)
 	}
 	if through != nil {
-		query += " AND(execution.updated_at,execution.id)>=(?,?)"
+		condition += " AND(execution.updated_at,execution.id)>=(?,?)"
 		values = append(values, through.Stamp, through.ID)
 	}
-	query += where + " ORDER BY execution.updated_at DESC,execution.id DESC LIMIT ?"
+	const order = " ORDER BY execution.updated_at DESC,execution.id DESC"
+	query := tx.operatorSummary() + condition + where + order + " LIMIT ?"
+	if filter.PendingReadyPR || filter.PendingTerminalPR || filter.DeploymentCheck != nil {
+		candidates := `WITH candidates AS MATERIALIZED (
+			SELECT execution.id FROM executions execution
+			JOIN work_items item ON item.id=execution.item_id`
+		if filter.PendingReadyPR || filter.ClosedView != "" || filter.Query != nil {
+			candidates += " LEFT JOIN operator_pr pr ON pr.execution_id=execution.id"
+		}
+		if filter.Query != nil {
+			candidates += " LEFT JOIN item_titles title ON title.item_id=item.id AND title.revision=(SELECT max(revision) FROM item_titles WHERE item_id=item.id)"
+		}
+		query = candidates + condition + where + order + " LIMIT ?) " + tx.operatorSummary() +
+			" JOIN candidates ON candidates.id=execution.id" + order
+	}
 	values = append(values, parameters...)
 	values = append(values, size)
 	return tx.operatorRows(query, values)
@@ -524,9 +540,17 @@ func (tx *Tx) operatorFilterSQL(filter storage.OperatorFilter) (string, []any) {
 		where += " AND execution.updated_at>?"
 		parameters = append(parameters, *filter.ClosedAfter)
 	}
+	if filter.DeploymentCheck != nil {
+		branch := tx.json("item.request_json", "target_branch")
+		where += ` AND coalesce(nullif(` + branch + `,` + tx.text("") + `),?)=?
+			AND NOT coalesce((SELECT ` + tx.json("observation.observation_json", "deployment", "state") +
+			`=` + tx.text("deployed") + ` AND ` + tx.json("observation.observation_json", "deployment", "check_name") +
+			`=?` + latestOperatorObservation + `),false)`
+		parameters = append(parameters, *filter.DeploymentBranch, *filter.DeploymentBranch, *filter.DeploymentCheck)
+	}
 	if filter.PendingTerminalPR {
 		primary := tx.json("execution.state_json", "primary_pr")
-		where += ` AND execution.status IN (` + tx.text("cancelled") + `,` + tx.text("failed") + `)
+		where += ` AND execution.status IN (` + tx.text("failed") + `,` + tx.text("cancelled") + `)
 			AND ` + primary + ` IS NOT NULL
 			AND NOT EXISTS (` + tx.closedPRObservations("execution.id", primary) + `)`
 	}

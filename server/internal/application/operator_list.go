@@ -95,12 +95,17 @@ func operatorFilters(request contract.OperatorQuery) (map[string]string, storage
 	if request.ClosedView != "" {
 		filters["closed_view"] = request.ClosedView
 	}
+	if request.DeploymentCheck != nil {
+		filters["check_name"] = *request.DeploymentCheck
+		filters["base_branch"] = *request.DeploymentBranch
+	}
 
 	return filters, storage.OperatorFilter{
 		Repository: request.Repository, Label: request.Label, Status: request.Status,
 		Stage: request.Stage, Outcome: request.Outcome, Query: request.Query,
 		ClosedAfter: closedAfter, PendingTerminalPR: request.PendingTerminalPR,
 		PendingReadyPR: request.PendingReadyPR, ClosedView: request.ClosedView,
+		DeploymentCheck: request.DeploymentCheck, DeploymentBranch: request.DeploymentBranch,
 	}, nil
 }
 
@@ -151,7 +156,7 @@ func operatorPage(tx storage.Tx, request contract.OperatorQuery, after *storage.
 	}
 	var last *storage.OperatorCursor
 	fullWindow := false
-	if len(filters) > 0 {
+	if len(filters) > 0 && !filter.PendingReadyPR && !filter.PendingTerminalPR && filter.DeploymentCheck == nil {
 		var keys []storage.OperatorCursor
 		var err error
 		if request.Kind == "open" {
