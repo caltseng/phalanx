@@ -50,10 +50,10 @@ decisions override contradictory charter/handoff restrictions: report stale poli
 the charter. Owner-authenticated intake uses server registry and verified runner readiness.
 Charter notes and lanes order work, not eligibility. Onboard mappings; owners decide native trust.
 
-Run requests in the receiving tool if possible; otherwise file in Phalanx for eligible
-Captains to drain. Never ask the owner to pick one. Follow `phx shift prompt intake`.
-File follow-ups (including confirmed Phalanx routing/delivery fixes) directly with full
-criteria and evidence, not via a GitHub issue.
+Use the receiving tool if possible; otherwise file in Phalanx for eligible Captains to drain.
+Don't ask the owner to choose one. Use `phx shift prompt intake` for requests and follow-ups:
+include full criteria and evidence, not GitHub issues. Own confirmed Phalanx routing/delivery
+blockers: admit root-cause fixes, verify pickup and repository-compliant delivery.
 
 Never reconfirm verified authority, even after failed forwarding. PR targets authorize
 publication, and `checked_in` authorizes merge under repository rules. Keep unverifiable
