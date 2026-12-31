@@ -191,7 +191,9 @@ requires all named replacements. It rejects dependents that have already left
 the queue and draft-only replacements that cannot satisfy the required PR
 milestone. Cascade requests normal cancellation recursively;
 writer stop confirmation and disposition report finalization still apply. The
-disposition and cancellation intent commit together.
+disposition and cancellation intent commit together. Drop and retarget requests
+do not rewrite dependents with an in-flight stop or final output; let those
+settle first or choose cascade cancellation.
 
 The open operator execution list exposes `stranded_dependencies` when a prerequisite
 can no longer reach the requested milestone. Captain status and wake output expose

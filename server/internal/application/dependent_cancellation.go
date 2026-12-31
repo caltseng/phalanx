@@ -110,8 +110,10 @@ func (a *App) cascadeCancellation(tx storage.Tx, upstream string, queue []openDe
 }
 
 func (a *App) rewriteCancelledEdge(tx storage.Tx, dependent openDependent, upstream string, replacements []string) error {
-	if len(replacements) > 0 && (dependent.state.Status != Queued ||
-		dependent.state.Stopping != nil || dependent.state.PendingOutput != nil) {
+	if dependent.state.Stopping != nil || dependent.state.PendingOutput != nil {
+		return &Conflict{"Cannot rewrite dependencies for " + dependent.id + " while a stop or final output is pending; wait for it to settle or cascade-cancel"}
+	}
+	if len(replacements) > 0 && dependent.state.Status != Queued {
 		return &Conflict{"Cannot retarget dependent " + dependent.id + " after it has left the dependency gate; drop the edge or resolve the dependent first"}
 	}
 	before, err := tx.Links(dependent.id)

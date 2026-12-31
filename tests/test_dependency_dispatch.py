@@ -104,6 +104,26 @@ class DependencyDispatchTests(ServerFixture, unittest.TestCase):
         self.assertEqual(self.read_item(root)["execution"]["version"], root["execution"]["version"])
         self.assertEqual(self.read_item(dependent)["execution"]["unmet_dependencies"][0]["upstream_id"], root["id"])
 
+    def test_drop_does_not_overwrite_a_dependents_in_flight_stop_intent(self):
+        db = self.dependency_fixture()
+        root = self.add_report_item("Rerun prerequisite")
+        dependent = self.add_report_item("Already active dependent", root)
+        with closing(sqlite3.connect(db)) as connection, connection:
+            connection.execute("UPDATE executions SET state_json=json_set(state_json, '$.status', 'running') WHERE id=?",
+                               (dependent["execution"]["id"],))
+        status, stopped = self.cancel_item(dependent)
+        self.assertEqual(status, 200, stopped)
+        self.assertEqual(stopped["state"]["stopping"], "cancelled")
+
+        status, error = self.cancel_item(root, drop_dependent_edges=True)
+        self.assertEqual(status, 409, error)
+        self.assertIn(dependent["id"], str(error))
+        self.assertEqual(self.read_item(root)["execution"]["version"], root["execution"]["version"])
+        self.assertEqual(self.cancel_item(root, cascade_cancel=True)[0], 200)
+        status, history = self.get(self.execution_path(dependent) + "/timeline", OWNER)
+        self.assertEqual(status, 200, history)
+        self.assertEqual((history[-1]["event"], history[-1]["details"]["reason"]), ("cancel", "Withdraw work"))
+
     def test_cancel_supersession_rejects_unmet_draft_only_pr_replacement(self):
         self.dependency_fixture()
 
