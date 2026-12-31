@@ -200,6 +200,43 @@ func TestScoutSingleClaimHandoffAndSettingsSupersedeFenceOldPages(t *testing.T) 
 	}
 }
 
+func TestScoutClaimExpiresAcrossAppReplacement(t *testing.T) {
+	app, _ := scoutStore(t)
+	ctx := context.Background()
+	start := app.Clock().UTC().Truncate(time.Microsecond).Add(time.Second)
+	now := start
+	app.Clock = func() time.Time { return now }
+	request := contract.ScoutClaim{CaptainID: "captain"}
+	claim := func(replica *App) *storage.ScoutPass {
+		t.Helper()
+		result, err := replica.ClaimScout(ctx, request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return decodeScoutClaim(t, result)
+	}
+	original := claim(app)
+	if original == nil || original.ClaimID == nil {
+		t.Fatal("expected an initial scout claim")
+	}
+	cold := New(app.Store)
+	cold.Clock = app.Clock
+	now = start.Add(10*time.Minute - time.Microsecond)
+	if got := claim(cold); got != nil {
+		t.Fatal("cold app reclaimed a live scout page", got)
+	}
+	now = start.Add(10 * time.Minute)
+	recovered := claim(cold)
+	if recovered == nil || recovered.ID != original.ID || recovered.ClaimID == nil ||
+		sameText(recovered.ClaimID, original.ClaimID) {
+		t.Fatal("expiry did not restore the same scout pass with a fresh claim", recovered)
+	}
+	var conflict *Conflict
+	if _, err := cold.ScoutPage(ctx, original.ID, nativeScoutPage(original)); !errors.As(err, &conflict) {
+		t.Fatal("expired scout claim was not fenced", err)
+	}
+}
+
 func TestScoutCadenceOnlyChangesPreserveActivePassAndScheduleSavedCadence(t *testing.T) {
 	app, db := scoutStore(t)
 	ctx := context.Background()

@@ -1272,6 +1272,23 @@ class ReconcilerPassTest(unittest.TestCase):
         reconciler.run_pass()
         self.assertEqual(sent, [{"event": "flag", **flag}])
 
+    def test_owner_cleanup_refusals_are_left_to_the_digest(self):
+        api = FakeAPI([], {})
+        refusal = {"kind": "orphan_session", "item_id": "", "execution_id": "", "captain_id": "",
+                   "session_id": "retired", "reason": "Session retired archive refused: Creator only",
+                   "recovery": "Ask the owner", "first_seen": "t", "notify_owner": True, "source": "server"}
+        blocked = dict(refusal, session_id="blocked", reason="Session blocked archive refused: Worktree is dirty",
+                       first_seen="later")
+        api.flags = [refusal, blocked]
+        sent = []
+        reconciler = self.reconciler(api, notify=sent.append)
+
+        reconciler.notify_owner()
+        reconciler.notify_owner()
+
+        self.assertEqual(sent, [{"event": "flag", **blocked}])
+        self.assertEqual(api.flags, [refusal, blocked])
+
     def test_a_failing_owner_notification_does_not_block_later_flags(self):
         api = FakeAPI([], {})
         first = {"kind": "no_live_captain", "item_id": "", "execution_id": "", "captain_id": "",

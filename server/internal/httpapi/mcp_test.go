@@ -7,7 +7,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/caltseng/phalanx/server/internal/application"
+	"github.com/caltseng/phalanx/server/internal/sqlite"
 	"github.com/caltseng/phalanx/server/internal/storage"
 	"github.com/caltseng/phalanx/server/internal/testdb"
 )
@@ -81,6 +84,38 @@ func (s *countingMCPStore) Writer(string) (storage.Writer, error) {
 
 func (*countingMCPStore) Repositories() ([]storage.Repository, error) {
 	return []storage.Repository{}, nil
+}
+
+func TestMCPCreateItemReplaysReceiptOnColdHandler(t *testing.T) {
+	f := newIntakeFixture(t)
+	const token = "ya29.synthetic-access-token"
+	create := map[string]any{"repository_id": "fixture", "goal": "Cold receipt", "idempotency_key": "cold-receipt"}
+	first := f.tool(token, "createItem", create)
+	if first.Result.IsError || first.Result.StructuredContent["id"] == nil {
+		t.Fatalf("createItem: %s", first.text())
+	}
+
+	store, err := sqlite.Open(f.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	f.handler = &Handler{App: application.New(store), Owner: f.handler.Owner, Runner: f.handler.Runner,
+		GoogleIntake: &GoogleIntake{ClientID: intakeClient, Allowed: f.intake.Allowed,
+			TokenInfoURL: f.server.URL, Client: f.server.Client(), Now: func() time.Time { return f.now }}}
+	replayed := f.tool(token, "createItem", create)
+	if replayed.Result.IsError || replayed.text() != first.text() || f.verifications() != 2 {
+		t.Fatalf("cold replay differed from the first receipt: %s", replayed.text())
+	}
+	db := testdb.Open(t, f.path)
+	var count int
+	if err := db.QueryRow("SELECT count(*) FROM transition_history WHERE event='intake'").Scan(&count); err != nil || count != 1 {
+		t.Fatalf("intake history count = %d, want 1 (error %v)", count, err)
+	}
 }
 
 func TestMCPToolWriterLookupPrecedence(t *testing.T) {

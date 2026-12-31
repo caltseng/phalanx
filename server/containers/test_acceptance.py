@@ -121,6 +121,25 @@ class ContainerAcceptance(unittest.TestCase):
             h.call("run", "--rm", "--no-deps", "api", timeout=30)
         self.assertEqual(h.sql("SELECT count(*) FROM pg_namespace WHERE nspname='phalanx'"), "0")
         h.initialize()
+        h.call("stop", "api")
+        # Recreate schema 9 on the disposable database: migration 010 only
+        # added this table and its singleton row.
+        h.sql("""
+            BEGIN;
+            DROP TABLE phalanx.maintenance_wake;
+            DELETE FROM phalanx.schema_migrations WHERE version=10;
+            COMMIT;""")
+        self.assertEqual(h.sql("SELECT max(version) FROM phalanx.schema_migrations"), "9")
+        with self.assertRaisesRegex(RuntimeError, "PostgreSQL schema is incompatible; run explicit offline migration"):
+            h.call("run", "-T", "--rm", "--no-deps", "-e", "PORT=8080", "-e", "PHALANX_MAINTENANCE_RECEIVER=0",
+                   "api", timeout=30)
+        h.call("run", "--rm", "--no-deps", "-e", "PHALANX_POSTGRES_RUNTIME_ROLE=phalanx_runtime",
+               "migrator", "migrate")
+        self.replace()
+        self.assertEqual(h.sql("SELECT max(version) FROM phalanx.schema_migrations"), "10")
+        self.assertEqual(h.sql("SELECT bool_and(has_table_privilege("
+                               "'phalanx_runtime','phalanx.maintenance_wake',privilege)) "
+                               "FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE']) AS privilege"), "t")
         h.smoke()
         admin_identity = json.loads(h.call("run", "--rm", "migrator", "--build-info"))
         self.assertEqual(admin_identity["revision"], h.tokens["SOURCE_REVISION"])
@@ -183,12 +202,30 @@ class ContainerAcceptance(unittest.TestCase):
         self.unblock()
         self.replace()
         self.verify_idle(fixture)
+        self.assertEqual(h.request("/internal/maintenance", {}, token=False)[0], 404)
 
         fixture = self.seed_pending("forced")
         self.stop("KILL")
         self.unblock()
-        self.replace()
-        self.verify_idle(fixture)
+        with self.assertRaisesRegex(RuntimeError, "The maintenance receiver requires all of"):
+            h.call("run", "-T", "--rm", "--no-deps", "-e", "PHALANX_MAINTENANCE_RECEIVER=1",
+                   "-e", "PHALANX_MAINTENANCE_MODE=external", "-e", "PHALANX_MAINTENANCE_AUDIT_EPOCH=1",
+                   "api", timeout=30)
+        self.assertEqual(h.sql("SELECT count(*) FROM phalanx.report_finalizations"), "1")
+
+        receiver = h.call(
+            "run", "-d", "--rm", "--no-deps", "-e", "PHALANX_MAINTENANCE_RECEIVER=1",
+            "-e", "PHALANX_MAINTENANCE_MODE=receiver-only",
+            "-e", "PHALANX_MAINTENANCE_AUDIENCE=https://phalanx-fixture-uc.a.run.app",
+            "-e", "PHALANX_MAINTENANCE_QUEUE=projects/phalanx-fixture/locations/us-central1/queues/maintenance",
+            "-e", "PHALANX_MAINTENANCE_TASK_IDENTITY=fixture-wake@phalanx-fixture.iam.gserviceaccount.com=111",
+            "-e", "PHALANX_MAINTENANCE_SCHEDULER_IDENTITY=fixture-sweep@phalanx-fixture.iam.gserviceaccount.com=222",
+            "api", timeout=30)
+        try:
+            self.verify_idle(fixture)
+            self.assertEqual(h.request("/internal/maintenance", {}, token=False)[0], 401)
+        finally:
+            h.run(h.docker + ["stop", receiver], timeout=15)
 
         tables = ("reports", "request_receipts", "transition_history", "executions")
         def snapshot():

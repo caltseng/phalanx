@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from http.client import RemoteDisconnected
 from urllib.error import HTTPError
 from unittest.mock import Mock, patch
 
@@ -198,6 +199,29 @@ class DiscoveryTests(unittest.TestCase):
                 APIClient("http://localhost:8000", "token").call("/v1/items")
         opener.return_value.open.assert_called_once()
         sleep.assert_not_called()
+
+    def test_cold_transport_failures_do_not_replay_keyed_writes(self):
+        url = "http://localhost:8000/v1/items"
+        failures = [
+            (HTTPError(url, status, "Unavailable", {"Retry-After": "1"},
+                       io.BytesIO(b'{"detail":"upstream unavailable"}')), f"HTTP {status}")
+            for status in (429, 503, 504)
+        ] + [
+            (RemoteDisconnected("before response"), "acceptance is unknown"),
+            (TimeoutError("caller deadline"), "acceptance is unknown"),
+        ]
+        for failure, message in failures:
+            with self.subTest(failure=failure), patch("phalanx.api_client.build_opener") as opener, \
+                    patch("phalanx.api_client.time.sleep") as sleep:
+                send = opener.return_value.open
+                send.side_effect = failure
+                with self.assertRaisesRegex(APIError, message):
+                    APIClient("http://localhost:8000", "token", timeout=10).call(
+                        "/v1/items", {"goal": "report"}, method="POST", key="cold-write")
+                send.assert_called_once()
+                self.assertEqual(send.call_args.kwargs["timeout"], 10)
+                self.assertEqual(send.call_args.args[0].get_header("Idempotency-key"), "cold-write")
+                sleep.assert_not_called()
 
     def test_transport_preserves_unicode_and_reports_invalid_responses(self):
         payload = {"note": "\u6f22\u5b57 \U0001f6e1"}

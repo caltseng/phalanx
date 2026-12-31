@@ -57,7 +57,6 @@ jobs:
     runs-on: windows-latest
     continue-on-error: true
     timeout-minutes: 10
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -224,7 +223,12 @@ jobs:
       - name: Exercise read-only PID 1, idle work, termination and replacement
         env:
           PHALANX_CONTAINER_STATE: ${{ runner.temp }}/phalanx-pg05
-        run: python -m unittest discover -s server/containers -p 'test_*.py' -v
+        run: python -m unittest discover -s server/containers -p 'test_acceptance.py' -v
+
+      - name: Prove external maintenance recovery across PID 1 termination
+        env:
+          PHALANX_CONTAINER_STATE: ${{ runner.temp }}/phalanx-pg05
+        run: python -m unittest discover -s server/containers -p 'test_external_maintenance.py' -v
 
       - name: Preserve credential-free container measurements
         if: always()

@@ -11,9 +11,20 @@ Pin the review start as a UTC instant before inspecting the comparison.
 
 ## Pin the exact comparison
 
-Read `.base.repo.full_name`, `.base.ref`, `.base.sha`, and `.head.sha` together from `gh api repos/<owner>/<repo>/pulls/<n>`. From the base repository's remote, fetch `refs/heads/<base-ref>` and `refs/pull/<n>/head`; verify the fetched tips match the recorded SHAs before reviewing `git diff <base-sha>...<head-sha>`. If they don't match, refresh the PR metadata and fetch again; do not fall back to `main`.
+Read `.base.repo.full_name`, `.base.ref`, `.base.sha`, and `.head.sha` together from `gh api repos/<owner>/<repo>/pulls/<n>`. From the base repository's remote, fetch `refs/heads/<base-ref>` and `refs/pull/<n>/head`. The fetched head must match `.head.sha`; otherwise refresh the PR metadata and fetch again. Do not fall back to `main`.
 
-Re-read the same fields before delivering findings or making a merge decision. If any changed, restart against the new comparison. Bind findings and the decision to that comparison; all required CI jobs must still pass on the exact head SHA.
+GitHub's `.base.sha` can lag the live base tip until the head is pushed again. If only the base
+SHA differs, fetch the recorded base object and run the trusted
+[base-advance comparison](../../../docs/writer-operations.md#target-branch-advances) from the
+recorded base to the fetched tip. If it proves a disjoint forward advance, pin the fetched tip
+and review `git diff <tip>...<head-sha>`. Any overlap, rewritten or non-ancestor base, changed
+merge base, or unverifiable comparison is `INCONCLUSIVE`: report it so the writer re-syncs.
+
+Re-read the same fields before delivering findings or making a merge decision. Restart if
+the head, base repository or base ref changes. If only the base SHA advances, fetch and verify
+the new tip and follow [Target branch advances](../../../docs/writer-operations.md#target-branch-advances).
+Do not update the PR branch merely to finish a review. Bind findings to the pinned comparison
+and exact head.
 
 Reviewer eligibility and approval reuse follow the worker's
 [Merge decision](../../../phalanx/prompts/worker.md#merge-decision-publication-and-delivery).

@@ -52,7 +52,9 @@ or other runtimes; their native end/stop rules still apply.
 It changes no execution state, writer release, authorization, preservation or refusal guard.
 
 1. Verify the session's state and workspace scope, then immediately run
-   `phx shift archive-check --session <ID> --by <your native session ID> --item <item>`.
+   `phx shift archive-check --session <ID> --by <your native session ID>`.
+   A registered writer supplies its item and exact execution, even if the item was rerun.
+   For other sessions, pass `--worktree <absolute path>` or `--no-worktree` as verified.
    For helpers and Captains use `--worktree <actual Git worktree>`, or `--no-worktree` only after
    native inspection proves there is no Git worktree or persistent work. The check fetches the
    origin branch by default. Append `--read-only` when you can read the worktree but cannot
@@ -65,7 +67,8 @@ It changes no execution state, writer release, authorization, preservation or re
    its recorded delivered head can pass when the exact merge is still on the registered
    origin target. Otherwise the checked branch must contain all local commits. Never reset,
    delete or discard work to pass the check. If `can_archive` is false, keep the session;
-   local-work failures keep `orphan_session`.
+   local-work failures keep `orphan_session`. The runner retries workspace lock timeouts and
+   Git timeouts twice with backoff before recording a blocker; other failures aren't retried.
 2. If true and still eligible, call the runtime archive-session tool once. If the native
    operation also removes the direct Git worktree and cannot be scoped to the session alone,
    skip it and record that capability gap. Verify the returned session and outcome. On a missing
@@ -74,9 +77,36 @@ It changes no execution state, writer release, authorization, preservation or re
    repair only the missing receipt against native evidence, never repeat a native effect to get a receipt.
    Only on native confirmation record
    `phx shift archive-result --session <ID> --by <your native session ID> --outcome archived --reason "<native confirmation>"`.
-   If refused or still uncertain, leave the session, record `--outcome refused` with the
-   exact reason and notify the owner once; the `orphan_session` flag remains and the refusal is
-   final. Record `archived` later only on native proof that someone archived it.
+   If refused or still uncertain, leave the session and record `--outcome refused` with the
+   exact reason; the refusal remains final and never authorizes a retry. Group creator-only
+   refusals using the digest below. If native inspection later proves the exact session is
+   already archived, run `phx shift archive-check --session <ID> --by <your native session ID>
+   --native-archived "<native confirmation>"` to reconcile the receipt without checking Git
+   or repeating the archive operation.
+
+### Owner cleanup digest
+
+Creator-only archive refusals appear together in `owner_cleanup_sessions` rather than as
+individual `required_flag_actions` or `notify_command` alerts. On adoption, reconcile existing
+`orphan_session` flags against fresh native inventory, including sessions already archived. Recheck on new native,
+writer, PR or preservation evidence; don't retry an unchanged native refusal.
+
+Run `phx shift owner-cleanup-digest --by <your native session ID> --inventory <file>`.
+The file is a JSON list of exact `session_id`, `state` (`archived`, `eligible` or `held`) and
+stable `evidence` for each inspected session. Use `eligible` only when the native session
+meets the end/stop and persistent-work guards above, with `open_pr: false` after verifying
+there is no open PR, and include the exact native `session_url`. Registered writers use their
+bound worktree; for Captains and helpers, include `worktree` (absolute path) or
+`no_worktree: true` only after verifying there is no local workspace to preserve.
+Do not guess links, mark inaccessible sessions eligible, or include inspection timestamps
+in the evidence. The command checks Phalanx state and Git separately and acknowledges native
+archives only through the existing receipt fence.
+
+Send one digest with the exact eligible session links so the owner can open and archive them
+in the runtime. List held sessions separately with reasons, never as archive actions. Preserve
+the last **sent** revision in handoff evidence and pass it as `--previous-revision`; a null
+`digest` means nothing new to send. Immediately revalidate native state and preservation
+before acting on any link; the digest grants no archive authority.
 
 ### Retirement sweep
 
