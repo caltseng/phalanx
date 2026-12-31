@@ -150,6 +150,42 @@ func TestGoogleSignInIssuesSecureOwnerSession(t *testing.T) {
 	}
 }
 
+func TestGoogleSignInSurvivesRevisionSwitchAndRollback(t *testing.T) {
+	before := newGoogleFixture(t)
+	after := newGoogleFixture(t)
+	rollback := newGoogleFixture(t)
+	for _, revision := range []*googleFixture{before, after, rollback} {
+		revision.google.Subjects = map[string]string{"owner@example.com": before.subject}
+	}
+
+	cookie, authorization := before.start()
+	after.claims = before.claims
+	callback := url.Values{"state": {authorization.Get("state")}, "code": {"code"}}
+	response, outcome := after.callback(cookie, callback.Encode())
+	session := cookieNamed(response, sessionCookie)
+	if outcome != "ok" || session == nil || after.calls != 1 || before.calls != 0 {
+		t.Fatalf("new revision did not complete the pending sign-in: %q", outcome)
+	}
+	status := rollback.serve("GET", "/v1/owner/status", []*http.Cookie{session}, nil)
+	if status.Code != http.StatusOK || status.Body.String() != `{"role":"owner"}` {
+		t.Fatalf("rolled-back revision rejected the session: %d %s", status.Code, status.Body)
+	}
+
+	cookie, authorization = before.start()
+	after.claims = before.claims
+	callback.Set("state", "unrelated-state")
+	response, outcome = after.callback(cookie, callback.Encode())
+	if outcome != "expired" || after.calls != 1 || cookieNamed(response, sessionCookie) != nil {
+		t.Fatalf("cross-revision callback did not reject unrelated state: %q", outcome)
+	}
+	callback.Set("state", authorization.Get("state"))
+	after.claims["email"] = "unlisted@example.com"
+	response, outcome = after.callback(cookie, callback.Encode())
+	if outcome != "refused" || after.calls != 2 || cookieNamed(response, sessionCookie) != nil {
+		t.Fatalf("cross-revision callback did not refuse an unlisted identity: %q", outcome)
+	}
+}
+
 func TestGoogleSignInRefusesUnlistedAndInvalidCallbacks(t *testing.T) {
 	tests := []struct {
 		name, want string

@@ -429,7 +429,7 @@ func main() {
 	if err == nil {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		err = serve(ctx, config)
+		err = serve(ctx, config, maintenanceDependencies{})
 	}
 	if err != nil {
 		slog.Error("Phalanx server failed", "error", err)
@@ -437,7 +437,24 @@ func main() {
 	}
 }
 
-func serve(ctx context.Context, config configuration) (result error) {
+type maintenanceDependencies struct {
+	clock      func() time.Time
+	keyClient  *http.Client
+	dispatcher application.WakeDispatcher
+}
+
+func (d maintenanceDependencies) receiver(settings *maintenanceSettings) *httpapi.MaintenanceReceiver {
+	dispatcher := d.dispatcher
+	if dispatcher == nil {
+		dispatcher = &cloudtasks.Dispatcher{Queue: settings.queue, Audience: settings.audience,
+			Target: settings.audience + httpapi.MaintenancePath, ServiceAccount: settings.task.Email}
+	}
+	return &httpapi.MaintenanceReceiver{Audience: settings.audience, Queue: settings.queue,
+		Task: settings.task, Scheduler: settings.scheduler, Keys: &httpapi.GoogleKeys{Client: d.keyClient, Now: d.clock},
+		External: settings.auditEpoch > 0, Dispatcher: dispatcher}
+}
+
+func serve(ctx context.Context, config configuration, deps maintenanceDependencies) (result error) {
 	var store interface {
 		storage.Store
 		Close() error
@@ -478,6 +495,9 @@ func serve(ctx context.Context, config configuration) (result error) {
 	settings := config.maintenance
 	external := settings != nil && settings.auditEpoch > 0
 	if external {
+		if deps.clock != nil {
+			app.Clock = deps.clock
+		}
 		err = app.StartMaintenanceReconciliation(ctx, settings.auditEpoch)
 	} else {
 		err = app.StartReconciliation(ctx)
@@ -493,11 +513,7 @@ func serve(ctx context.Context, config configuration) (result error) {
 		Logger: slog.Default(), Home: config.home, LocalBoard: config.localBoard, AssetsDirectory: config.assets, Google: config.google,
 		GoogleIntake: config.googleIntake}
 	if settings != nil {
-		handler.Maintenance = &httpapi.MaintenanceReceiver{Audience: settings.audience, Queue: settings.queue,
-			Task: settings.task, Scheduler: settings.scheduler, Keys: &httpapi.GoogleKeys{},
-			External: external,
-			Dispatcher: &cloudtasks.Dispatcher{Queue: settings.queue, Audience: settings.audience,
-				Target: settings.audience + httpapi.MaintenancePath, ServiceAccount: settings.task.Email}}
+		handler.Maintenance = deps.receiver(settings)
 		if external {
 			handler.Maintenance.HintStartup()
 		}

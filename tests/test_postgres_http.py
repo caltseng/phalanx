@@ -731,6 +731,10 @@ class PostgresHTTPDeliveryTest(PostgresHTTPFixture, unittest.TestCase):
         for server in self.servers:
             self.stop_server(server)
         self.start_pair()
+        replay = cli("intake", "repo", "PG07 actual clients report", "--target", "report",
+                     "--key", "pg07-client-report")
+        self.assertEqual(replay, report)
+        self.assertEqual(self.sql("SELECT count(*) FROM phalanx.transition_history WHERE event='intake'"), "1")
         config["base_url"] = self.urls[0]
         runner = APIClient(self.urls[0], RUNNER, timeout=WAIT_SECONDS)
         path = shift.credential_path(worktree)
@@ -779,7 +783,7 @@ class PostgresHTTPDeliveryTest(PostgresHTTPFixture, unittest.TestCase):
             clients=["unchanged CLI entrypoint", "shift start/heartbeat/status/launch",
                      "scoped work CLI", "Reconciler.run_pass"],
             provider="synthetic FakeGitHub; no GitHub request or native session launched",
-            report_after_restart=True, stale_attempt_rejected=True, question_reply=True,
+            report_after_restart=True, cold_cli_receipt_replayed=True, stale_attempt_rejected=True, question_reply=True,
             simulated_merge_releases_dependency=True)
 
     def test_two_process_receipts_capacity_fences_and_restart_finalization(self):
