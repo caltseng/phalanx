@@ -87,8 +87,8 @@ It changes no execution state, writer release, authorization, preservation or re
 ### Owner cleanup digest
 
 Creator-only archive refusals appear together in `owner_cleanup_sessions` rather than as
-individual `required_flag_actions`. On adoption, reconcile existing `orphan_session` flags
-against fresh native inventory, including sessions already archived. Recheck on new native,
+individual `required_flag_actions` or `notify_command` alerts. On adoption, reconcile existing
+`orphan_session` flags against fresh native inventory, including sessions already archived. Recheck on new native,
 writer, PR or preservation evidence; don't retry an unchanged native refusal.
 
 Run `phx shift owner-cleanup-digest --by <your native session ID> --inventory <file>`.
