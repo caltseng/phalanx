@@ -1,15 +1,12 @@
 # Observed writer usage
 
-Scribe shows a compact execution subtotal, a distinct item subtotal when other executions
-contribute sessions, and expandable per-session details. Observed duration measures the
-collection window, not active model time; subtotals add the included session windows.
-Credits appear on a subtotal when every included session reports credits in the same
-provider and unit. Estimates are labelled as such, and totals are provisional until the
-included snapshots reach the ownership boundary without a later acquisition failure.
-Credits are never derived from tokens. Scribe only shows a total token count when supplied
-by the source for every included session; it never adds cache or reasoning counters to
-input/output, which may already include them. Missing values are shown as not reported.
-Writer self-review is included. Captain and shared reviewer time is unallocated.
+Scribe shows execution subtotals, an item subtotal when other executions contribute sessions,
+and expandable session details. Observed duration sums collection windows, not active model time.
+Credit subtotals require compatible provider and unit across all sessions. Estimates are labelled;
+totals stay provisional until all snapshots reach ownership end without a later acquisition failure.
+Credits never derive from tokens. Token totals require source-reported totals for every session;
+adding cache or reasoning counters could double-count them. Missing values are not reported.
+Writer self-review counts; Captain and shared reviewer time does not.
 [Provider quota monitoring](work-items.md#provider-quota-monitoring) is separate.
 
 ## Closed executions
@@ -22,13 +19,12 @@ authorized for the item's repository.
 Captain's configured runtime (`shift usage`). Pass a row file only if that source needs one.
 If the runtime has no native collector, submit a verified snapshot with `--file` instead.
 
-**Codex Desktop.** Writers submit nothing; completed Codex writers appear in `usage_backfill`
-until the Captain collects them. Use a local App Server that supports `account/usage/read` with `threadId`.
-
 ```text
-phx shift usage --captain CAPTAIN --item ITEM --execution EXECUTION --writer WRITER --native
+phx shift usage --captain CAPTAIN --item ITEM --execution EXECUTION --writer WRITER --native [ROW.json]
 ```
 
+**Codex Desktop.** Writers submit nothing; ended Codex writers on closed executions appear in
+`usage_backfill` until collected. Use an App Server supporting `account/usage/read` with `threadId`.
 Phalanx reads exact-thread totals and metadata with turn contents omitted. It labels the
 provider's credit estimate. It records unavailable if the provider omits thread usage or
 metadata cannot prove the last activity fits within writer ownership. Retry at an ordinary
@@ -50,27 +46,19 @@ Captain wake and status surface up to 100 outstanding `usage_backfill` entries p
 including already archived writers. Use the returned `ended_at` and original `usage_series`
 attribution (especially `window_start`), or the writer's `created_at` when there is no series.
 If final acquisition is impossible, submit `--unavailable "REASON"`; it preserves any earlier
-measured subtotal. Usage never gates archival or delivery.
+measured subtotal.
 
 The local query reports provider credits only when every event in the window has a credit
 measurement. If a later observation has incomplete credit coverage, the session retains
 the earlier quantity with its original cutoff, but it is not counted as a final total.
 Scribe shows missing credits as unavailable, not zero.
 
-```text
-phx shift usage --captain CAPTAIN --item ITEM --execution EXECUTION --writer WRITER --native ROW.json
-```
-
 **Claude Code.** Writers run `phx work usage --native` from the worktree at publication or
 delivery. Phalanx reads the confirmed session's local transcript under `CLAUDE_CONFIG_DIR` (or
 `~/.claude`), counts each assistant message's input, output and cache tokens once, and keeps
 only events inside writer ownership. It reports no credits. Separate subagent transcripts are
 excluded. These snapshots are provisional like Copilot's and appear in `usage_backfill`; the
-Captain finalizes them through `ended_at` with:
-
-```text
-phx shift usage --captain CAPTAIN --item ITEM --execution EXECUTION --writer WRITER --native
-```
+Captain finalizes them through `ended_at` without a row file.
 
 If the transcript is missing or not unique, the snapshot records that reason as unavailable.
 Use `--unavailable "REASON"` when final acquisition is impossible.

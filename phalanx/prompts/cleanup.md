@@ -132,10 +132,11 @@ delete files or impersonate the creator to clear a blocker. An unchanged blocker
 
 ### Non-blocking usage backfill
 
-Usage backfill never delays archival (including `archive-check`) or delivery and holds no
-capacity. Process it on close when observed, or as part of the next Captain wake, before
-or after archiving. For each `usage_backfill` entry, use its `runtime` to select the native
-source and verify the exact native writer. Use `session_id`,
+On close when observed, or on each wake after dispatch, reconciliation and eligible archival,
+process `usage_backfill` for your Captain record and its ended predecessor, including archived
+writers. Backfill holds no capacity, needs no owner decision, and never delays delivery,
+archival (including `archive-check`) or shift handoff. For each entry, use its `runtime` to
+select the native source and verify the exact native writer. Use `session_id`,
 `usage_series.window_start` (or `created_at` when there is no series), and `ended_at` as the
 cutoff, not the current time. Never broaden the window or start a different series.
 
