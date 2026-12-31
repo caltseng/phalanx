@@ -7,6 +7,8 @@ description: Review a Phalanx pull request at its exact head, putting simplicity
 
 Review every PR this way, including docs and tests. [AGENTS.md](../../../AGENTS.md) is the source of the principles; [SPEC.md](../../../SPEC.md), [STATE_MACHINE.md](../../../STATE_MACHINE.md), and [IMPLEMENTATION_PLAN.md](../../../IMPLEMENTATION_PLAN.md) are the contracts. Don't restate them in findings; cite them.
 
+Pin the review start as a UTC instant before inspecting the comparison.
+
 ## Pin the exact comparison
 
 Read `.base.repo.full_name`, `.base.ref`, `.base.sha`, and `.head.sha` together from `gh api repos/<owner>/<repo>/pulls/<n>`. From the base repository's remote, fetch `refs/heads/<base-ref>` and `refs/pull/<n>/head`; verify the fetched tips match the recorded SHAs before reviewing `git diff <base-sha>...<head-sha>`. If they don't match, refresh the PR metadata and fetch again; do not fall back to `main`.
@@ -25,6 +27,8 @@ Reviewer eligibility and approval reuse follow the worker's
 Apply the [AGENTS.md](../../../AGENTS.md) priorities, simplicity and reliability first, and cite the principle each finding breaks.
 
 Apply the [complexity-killer](../complexity-killer/SKILL.md) method at the pinned head, proportionate to the PR's scope. Fold supported findings into the output below; it adds no approval gate.
+
+Apply its [migration and compatibility check](../complexity-killer/SKILL.md#migration-and-compatibility) only to touched or behaviorally affected paths. Use the pinned comparison to separate issues introduced or made obsolete by this PR from inherited cleanup. Report inherited cleanup as a follow-up, not a merge blocker.
 
 ## Scope and tests
 

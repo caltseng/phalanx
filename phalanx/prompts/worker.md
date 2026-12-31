@@ -1,6 +1,6 @@
 # Phalanx work item $item_id
 
-Work here yourself. For [Keep work moving](captain.md#keep-work-moving) or [check failures](flaky-tests.md),
+Execute your assigned item here. For [Keep work moving](captain.md#keep-work-moving) or [check failures](flaky-tests.md),
 run `$shift_prompt captain` or `$shift_prompt flaky-tests`.
 
 - Worktree: `$worktree`
