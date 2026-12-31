@@ -217,6 +217,8 @@ class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
         committed = []
 
         def lose_reply(route, **options):
+            if route == "/v1/issue-scout":
+                raise APIError("Scout status unavailable", 503)
             response = self.api(route, **options)
             if route.startswith(f"/v1/items/{item['id']}/") and route.endswith("/writer") and "body" in options:
                 committed.append(response)

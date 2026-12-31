@@ -24,6 +24,7 @@ from .work_cli import CREDENTIAL, KICKOFF
 from .flag_actions import required_flag_actions
 from .file_lock import wait_file_lock
 from .git import run_git
+from .issue_scout_client import read_scout_status
 from .json_utils import write_json
 from .json_utils import write_json as _write_credential
 from .prepared_checks import install_npm, refresh_prepared_checks
@@ -232,7 +233,7 @@ def status(api, charter, captain_id=None, captain=None, *, issue_scout=None):
     summaries = sorted(map(_summary, items), key=lambda item: item["execution_id"])
     created_at = {item["id"]: item["created_at"] for item in items}
     result = {
-        "issue_scout": api("/v1/issue-scout") if issue_scout is None else issue_scout,
+        "issue_scout": read_scout_status(api) if issue_scout is None else issue_scout,
         "flags": api("/v1/flags")["flags"],
         "captains": api("/v1/captains?limit=100")["captains"],
         "items": summaries,
@@ -747,9 +748,11 @@ def launch_fill(api, config, charter, captain_id, *, independent_final_head_revi
                 break
             errors.append({"item_id": item_id, "reason": f"Not reserved: {error}",
                            "recovery": "Resolve this item's preparation blocker before retrying it."})
+    scout_status = observed["issue_scout"]
     return {"outcome": "partial" if errors else "succeeded",
             "launches": launches, "errors": errors, "reserved_count": len(launches),
             "initial_launch_deficit": deficit,
+            **({"issue_scout": scout_status} if "observation_error" in scout_status else {}),
             "next_action": "Create/confirm returned sessions by full nonce, then re-read status and fill remaining "
                            "capacity without retrying items whose errors are unresolved."}
 
@@ -779,12 +782,9 @@ def wake(api, charter, captain_id, *, config):
     scout_status = scout(api, captain_id)
     result["issue_scout"] = scout_status
     latest_captain = api(f"/v1/captains/{_q(captain_id)}")
-    # Successful scout writes return the same status view, plus claim-only metadata.
-    if "observation_error" in scout_status:
-        scout_status = None
-    else:
-        scout_status = {key: value for key, value in scout_status.items() if key not in ("claim", "blocked_reason")}
-    observed = status(api, charter, captain_id, captain=latest_captain, issue_scout=scout_status)
+    # The Scout result already includes its recovery observation; omit only claim metadata.
+    scout_view = {key: value for key, value in scout_status.items() if key not in ("claim", "blocked_reason")}
+    observed = status(api, charter, captain_id, captain=latest_captain, issue_scout=scout_view)
     result["status"] = observed
     result.update({key: observed[key] for key in ("launch_deficit", "required_fill_action")})
     read_only = latest_captain["pickup"].get("workspace_read_only")
