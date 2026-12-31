@@ -463,6 +463,8 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
     def test_exact_head_decision_can_be_retired_for_rework_without_owner_approval(self):
         publication, token = self.publish("checked_in")
         delivery = self.submit(token, publication, pr_url=PR_URL)
+        self.capacity(token, "building")
+        delivery = {**self.capacity(token, "delivering"), "version": self.observe(delivery)["version"]}
         route = f"/v1/items/{delivery['item_id']}/executions/{delivery['id']}"
         question = {"prompt": "Release this exact candidate?", "handoff": "Keep CI and review gates intact"}
         result = {"stage": "delivery", "outcome": "needs_input", "question": question,
@@ -472,8 +474,11 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
                           "--decision-head", HEAD)
         self.assertEqual(len(self.ok("/v1/owner/inbox", OWNER)), 1)
         current = self.steer(asked, "ready_for_check_in")["execution"]
+        revoked = self.observe(asked, head_sha=OTHER)
+        self.assertEqual((revoked["state"]["status"], revoked["state"]["ready_revision"]),
+                         ("waiting_for_input", None))
         review = self.record_review(token)
-        self.assertGreater(review["version"], current["version"])
+        self.assertGreater(review["version"], revoked["version"])
         current = self.ok("/v1/writer", token)
         self.assertEqual(current["version"], review["version"])
         board = self.ok(f"/v1/operator/executions/{asked['id']}/timeline", OWNER)
@@ -642,6 +647,11 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
         publication, token = self.publish(
             "checked_in", acceptance_criteria=["Explicit hard resource contract: peak memory <= 1 GiB"])
         delivery = self.submit(token, publication, pr_url=PR_URL)
+        self.capacity(token, "building")
+        delivery = self.capacity(token, "delivering")
+        ready = self.observe(delivery)
+        self.assertEqual(ready["state"]["ready_revision"], {"head": HEAD, "base": BASE})
+        delivery = {**delivery, "version": ready["version"], "state": ready["state"]}
         route = f"/v1/items/{delivery['item_id']}/executions/{delivery['id']}"
         parser = ArgumentParser()
         work_cli.configure_work_parser(parser.add_subparsers().add_parser("work"))
@@ -696,6 +706,11 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
         audit = self.ok("/v1/owner/inbox", OWNER)[0]
         self.assertGreater(audit["version"], steered["version"])
         self.assertEqual(audit["question"], inbox[0]["question"])
+        revoked = self.observe(delivery, head_sha=OTHER)
+        self.assertEqual((revoked["state"]["status"], revoked["state"]["ready_revision"]),
+                         ("waiting_for_input", None))
+        self.assertEqual(self.ok(route + "/timeline", OWNER)[-1]["event"], "ready_revoked")
+        self.assertEqual(self.ok("/v1/owner/inbox", OWNER)[0]["question"], inbox[0]["question"])
         review = self.record_review(token)
         current = self.ok("/v1/owner/inbox", OWNER)[0]
         self.assertEqual(current["version"], review["version"])
