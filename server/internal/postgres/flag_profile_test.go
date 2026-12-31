@@ -1,3 +1,5 @@
+//go:build flagprofile
+
 package postgres
 
 import (
@@ -16,7 +18,7 @@ import (
 func TestFlagHistoryProfile(t *testing.T) {
 	bin := os.Getenv("PHALANX_FLAG_PROFILE_PG_BIN")
 	if bin == "" {
-		t.Skip("set PHALANX_FLAG_PROFILE_PG_BIN to profile against a disposable PostgreSQL cluster")
+		t.Fatal("set PHALANX_FLAG_PROFILE_PG_BIN to profile against a disposable PostgreSQL cluster")
 	}
 	cluster := pgtest.StartCluster(t, bin, "flag_fixture", 24, "", func(string) string {
 		return "\nshared_preload_libraries='pg_stat_statements'\n"

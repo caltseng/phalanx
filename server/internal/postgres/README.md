@@ -272,7 +272,7 @@ tests need the tools but not a DSN; tests that create a database still require a
 
 To profile flag evaluation, set `PHALANX_FLAG_PROFILE_PG_BIN` to a PostgreSQL
 17 bin directory with `pg_stat_statements` installed, then run
-`go -C server test ./internal/postgres -run '^TestFlagHistoryProfile$' -v -count=1`.
+`go -C server test -tags flagprofile ./internal/postgres -run '^TestFlagHistoryProfile$' -v -count=1`.
 The test starts its own loopback cluster and reports application-level p95,
 peak latency, throughput, and SQL time and rows per request for quiet and
 concurrent workloads. It does not measure HTTP or Cloud Run latency.
