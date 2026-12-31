@@ -199,7 +199,7 @@ through their open dependents.
 
 The open operator execution list exposes `stranded_dependencies` when a prerequisite
 can no longer reach the requested milestone, including when its primary PR merged
-without qualifying for check-in. Executions already stopping or finalizing do not
+into the wrong branch for check-in. Executions already stopping or finalizing do not
 report stranded edges of their own. Captain status and wake output expose these as
 `required_dependency_actions`, which clear when the live edge is repaired.
 

@@ -130,18 +130,24 @@ func resolveLinks(tx storage.Tx, links []storage.Dependency) ([]resolved, []unme
 			}
 			if state.Status == Completed {
 				if state.Stage == Delivery && state.ReadyRevision != nil && pr != nil && !pr.Draft {
-					merged, err := tx.HasObservedPRMerge(*link.ExecutionID, pr.URL)
-					if err != nil {
-						return nil, nil, err
-					}
-					stranded = merged
-					if merged {
-						reason = "Prerequisite's primary PR merged without qualifying for check-in. Rerun or replace the prerequisite."
-					} else {
-						reason = "Waiting for prerequisite's primary PR to merge at its verified head or a descendant"
-					}
+					stranded = false
+					reason = "Waiting for prerequisite's primary PR to merge at its verified head or a descendant"
 				} else {
 					reason = "Prerequisite completed without check-in. Rerun it with check-in or replace it."
+				}
+			}
+			prURL := state.PrimaryPR
+			if pr != nil {
+				prURL = &pr.URL
+			}
+			if !stranded && present(prURL) {
+				offBase, err := tx.HasObservedOffBasePRMerge(*link.ExecutionID, *prURL)
+				if err != nil {
+					return nil, nil, err
+				}
+				if offBase {
+					stranded = true
+					reason = "Prerequisite's primary PR merged into the wrong branch. Rerun or replace the prerequisite."
 				}
 			}
 		} else if state.Status == Completed && pr != nil && !pr.Draft {
