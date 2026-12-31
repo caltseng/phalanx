@@ -526,6 +526,7 @@ class ChecksWrapperTest(unittest.TestCase):
             script = Path(__file__).resolve().parents[1] / "scripts" / "checks.ps1"
             command = ["powershell", "-NoProfile", "-File", str(script),
                        "-EnvironmentRoot", str(environment), sys.executable, str(probe), "two words"]
+            git(tree, "init")
             subprocess.run(
                 ["powershell", "-NoProfile", "-Command",
                  "New-Item -ItemType Junction -Path node_modules -Target $env:PREPARED_MODULES | Out-Null"],
@@ -574,10 +575,68 @@ class ChecksWrapperTest(unittest.TestCase):
             (tree / "package-lock.json").write_text(lock)
             (tree / "node_modules").mkdir()
             (tree / "node_modules" / "preserve").write_text("local state")
+            git(tree, "add", "-f", "node_modules/preserve")
             result = subprocess.run(command, cwd=tree, capture_output=True, text=True)
             self.assertEqual(result.returncode, 1)
-            self.assertIn("refusing to replace", result.stderr)
+            self.assertIn("Git tracks node_modules", result.stderr)
             self.assertEqual((tree / "node_modules" / "preserve").read_text(), "local state")
+
+    def test_moves_untracked_modules_and_refuses_a_concurrent_copy(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            environment, tree = root / "checks", root / "worktree"
+            (environment / "node_modules").mkdir(parents=True)
+            (environment / "node_modules" / "prepared").write_text("prepared")
+            modules = tree / "node_modules"
+            modules.mkdir(parents=True)
+            (modules / "stale").write_text("keep")
+            (tree / ".gitignore").write_text("node_modules/\n")
+            git(tree, "init")
+            lock = '{"lockfileVersion":3}\n'
+            (tree / "package-lock.json").write_text(lock)
+            (environment / "lock.sha256").write_text(hashlib.sha256(lock.encode()).hexdigest())
+            script = Path(__file__).resolve().parents[1] / "scripts" / "checks.ps1"
+            command = ["powershell", "-NoProfile", "-File", str(script),
+                       "-EnvironmentRoot", str(environment), sys.executable]
+            probe = root / "probe.py"
+            probe.write_text(
+                "from pathlib import Path\nimport time\n"
+                "assert Path('node_modules/prepared').read_text() == 'prepared'\n"
+                "assert not Path('node_modules/stale').exists()\n"
+                "Path('ready').touch()\n"
+                "while not Path('release').exists(): time.sleep(0.02)\n"
+                "assert Path('node_modules/prepared').read_text() == 'prepared'\n")
+            with subprocess.Popen(command + [str(probe)], cwd=tree, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True) as first:
+                try:
+                    deadline = time.monotonic() + WAIT_SECONDS
+                    while not (tree / "ready").exists() and first.poll() is None and time.monotonic() < deadline:
+                        time.sleep(0.02)
+                    self.assertTrue((tree / "ready").exists(), "First check did not stage its copy")
+                    second = subprocess.run(command + ["-c", "raise SystemExit(77)"], cwd=tree,
+                                            capture_output=True, text=True, timeout=WAIT_SECONDS)
+                    self.assertEqual(second.returncode, 1, second.stdout + second.stderr)
+                    self.assertIn("another check may be running", second.stderr)
+                    self.assertTrue((modules / "prepared").is_file())
+                finally:
+                    (tree / "release").touch()
+                    try:
+                        stdout, stderr = first.communicate(timeout=WAIT_SECONDS)
+                    except subprocess.TimeoutExpired:
+                        first.kill()
+                        first.communicate()
+                        raise
+            self.assertEqual(first.returncode, 0, stdout + stderr)
+            backup, = tree.glob(".phalanx-stale-node-modules-*")
+            self.assertIn(str(backup), stderr)
+            self.assertEqual((backup / "stale").read_text(), "keep")
+            self.assertFalse(modules.exists())
+            modules.write_text("unsafe file")
+            result = subprocess.run(command + ["-c", "raise SystemExit(77)"], cwd=tree,
+                                    capture_output=True, text=True, timeout=WAIT_SECONDS)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("Unsafe node_modules", result.stderr)
+            self.assertEqual(modules.read_text(), "unsafe file")
 
     def test_documented_shim_forwards_arguments_and_exact_exit_code(self):
         root_path = Path(__file__).resolve().parents[1]
@@ -722,14 +781,14 @@ class ChecksWrapperTest(unittest.TestCase):
             local = project / "node_modules" / "keep"
             local.parent.mkdir()
             local.write_text("local")
+            git(tree, "add", "-f", "trainyobrain/make-10/node_modules/keep")
             result = run()
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("refusing to replace", result.stderr)
+            self.assertIn("Git tracks node_modules", result.stderr)
             self.assertEqual(local.read_text(), "local")
             self.assertFalse((tree / "node_modules").exists())
             self.assertEqual(list(tree.rglob(".phalanx-checks-*")), [])
-            local.unlink()
-            local.parent.rmdir()
+            git(tree, "rm", "-f", "--", "trainyobrain/make-10/node_modules/keep")
 
             driver = root / "lock-root.ps1"
             driver.write_text(

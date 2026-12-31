@@ -15,17 +15,23 @@ $managed = $envRoot + '.phalanx-npm'
 $candidate = $managed + '-candidate'
 $browserCache = Join-Path $envRoot 'ms-playwright'
 $stamp = $null
+$worktreeLock = $null
 $scratchDirectories = [Collections.Generic.List[string]]::new()
 $ownedModules = [Collections.Generic.List[string]]::new()
 $boundNode = $null
 $configuredNode = $null
 $originalPath = $env:Path
 
-function Get-LockDigest($directory) {
+function Get-RegularLockfile($directory) {
     $item = Get-Item -LiteralPath (Join-Path $directory 'package-lock.json') -Force -ErrorAction SilentlyContinue
     if (-not $item -or $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw "checks env stale: a regular package-lock.json is required in $directory"
     }
+    $item
+}
+
+function Get-LockDigest($directory) {
+    $item = Get-RegularLockfile $directory
     $text = [IO.File]::ReadAllText($item.FullName).Replace("`r`n", "`n")
     $sha = [Security.Cryptography.SHA256]::Create()
     try {
@@ -52,11 +58,24 @@ function Copy-PreparedModules($source, $projectDirectory, $preparedJunctions) {
     $modules = Join-Path $projectDirectory 'node_modules'
     $item = Get-Item -LiteralPath $modules -Force -ErrorAction SilentlyContinue
     if ($item) {
-        if ($item.LinkType -ne 'Junction' -or
-            [IO.Path]::GetFullPath([string]$item.Target) -notin $preparedJunctions) {
-            throw 'existing node_modules does not point to the prepared environment; refusing to replace it'
+        if (-not $item.PSIsContainer -or
+            (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+             ($item.LinkType -ne 'Junction' -or
+              [IO.Path]::GetFullPath([string]$item.Target) -notin $preparedJunctions))) {
+            throw "Unsafe node_modules; refusing to replace $modules"
         }
-        [IO.Directory]::Delete($modules)
+        $prefix = & git -C $worktree rev-parse --show-prefix
+        if ($global:LASTEXITCODE -ne 0 -or $prefix) {
+            throw "Cannot verify the worktree's Git index; refusing to replace $modules"
+        }
+        $relative = $modules.Substring($worktree.TrimEnd('\').Length + 1).Replace('\', '/')
+        $tracked = & git -C $worktree ls-files --cached -- ":(top,icase,literal)$relative"
+        if ($global:LASTEXITCODE -ne 0) {
+            throw "Cannot verify the worktree's Git index; refusing to replace $modules"
+        }
+        if ($tracked) {
+            throw "Git tracks node_modules or its contents; refusing to replace $modules"
+        }
     }
     # Reject linked packages rather than silently omit them or copy outside the prepared tree.
     $pending = [Collections.Generic.Stack[string]]::new()
@@ -74,7 +93,7 @@ function Copy-PreparedModules($source, $projectDirectory, $preparedJunctions) {
             if ($attributes -band [IO.FileAttributes]::Directory) { $pending.Push($entry) }
         }
     }
-    # Stage a physical copy, then claim node_modules without replacing another check's copy.
+    # Finish copying before moving any existing dependencies out of the way.
     $scratch = Join-Path $projectDirectory ('.phalanx-checks-' + [guid]::NewGuid().ToString('N'))
     $null = [IO.Directory]::CreateDirectory($scratch)
     $scratchDirectories.Add($scratch)
@@ -84,6 +103,15 @@ function Copy-PreparedModules($source, $projectDirectory, $preparedJunctions) {
     $robocopyExit = $global:LASTEXITCODE
     if ($robocopyExit -ge 8) {
         throw "Cannot copy prepared node_modules (robocopy exit $robocopyExit); use CI"
+    }
+    if ($item) {
+        if ($item.LinkType -eq 'Junction') {
+            [IO.Directory]::Delete($modules)
+        } else {
+            $backup = Join-Path $projectDirectory ('.phalanx-stale-node-modules-' + [guid]::NewGuid().ToString('N'))
+            [IO.Directory]::Move($modules, $backup)
+            [Console]::Error.WriteLine("Moved untracked node_modules to $backup")
+        }
     }
     [IO.Directory]::Move($scratch, $modules)
     $ownedModules.Add($modules)
@@ -137,6 +165,14 @@ function Assert-PreparedBrowsers($browsers) {
 }
 
 try {
+    # Use a byte beyond EOF as the worktree mutex without creating a lock file.
+    $lockPath = (Get-RegularLockfile $worktree).FullName
+    try {
+        $worktreeLock = [IO.File]::Open($lockPath, 'Open', 'Read', 'Read')
+        $worktreeLock.Lock([long]::MaxValue - 1, 1)
+    } catch [IO.IOException], [UnauthorizedAccessException] {
+        throw "Cannot lock managed checks for this worktree (another check may be running): $($_.Exception.Message)"
+    }
     $actual = Get-LockDigest $worktree
     $runtimeFile = Get-Item -LiteralPath (Join-Path $envRoot 'node-runtime.txt') -Force -ErrorAction SilentlyContinue
     if ($runtimeFile) {
@@ -308,5 +344,6 @@ try {
             $cleanupErrors.Add("${path}: $($_.Exception.Message)")
         }
     }
+    if ($worktreeLock) { $worktreeLock.Dispose() }
     if ($cleanupErrors.Count) { throw ('Could not clean up prepared npm copies: ' + ($cleanupErrors -join '; ')) }
 }
