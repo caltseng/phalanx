@@ -326,7 +326,7 @@ def _heartbeat_command(api, config, charter, args):
 
 
 def _usage_command(api, args, config=None):
-    from .usage_collection import finished_snapshot, read_snapshot, submit_finished
+    from .usage_collection import finished_snapshot, read_snapshot
 
     if args.file is not None:
         snapshot = read_snapshot(args.file)
@@ -335,7 +335,9 @@ def _usage_command(api, args, config=None):
                                      config=config, native_file=args.native, unavailable=args.unavailable)
         if snapshot is None:
             return {"accepted": False, "reason": "Completed writer usage is already observed"}
-    return submit_finished(api, args.captain, args.item, args.execution, args.writer, snapshot)
+    route = (f"/v1/items/{_q(args.item)}/executions/{_q(args.execution)}"
+             f"/writers/{_q(args.writer)}/usage")
+    return api(route, body={"captain_id": args.captain, "snapshot": snapshot})
 
 
 def _withdraw_command(api, args):

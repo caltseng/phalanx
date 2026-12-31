@@ -8,7 +8,7 @@ from functools import partial
 import json
 from pathlib import Path
 
-from .api_client import APIError, quote_segment
+from .api_client import quote_segment
 from .codex_rpc import codex_read
 from .quota import CODEX_PROVIDER, COPILOT_PROVIDER, _count
 
@@ -82,8 +82,8 @@ def _codex(session, started, cutoff, *, command):
             ("thread/turns/list", {**params, "limit": 1, "sortDirection": "desc", "itemsView": "notLoaded"}),
         ], command=command)
         version = version or "app-server"
-    except (OSError, TimeoutError, LookupError):
-        return {}, None, "app-server", "Codex app-server could not read usage for the bound thread"
+    except (OSError, LookupError) as error:
+        raise ValueError("Codex app-server could not read usage for the bound thread; retry on the next wake") from error
     thread = metadata.get("thread") if isinstance(metadata, dict) else None
     if not isinstance(thread, dict) or thread.get("id") != session:
         return {}, None, version, "Codex did not return the confirmed thread"
@@ -307,33 +307,3 @@ def finished_snapshot(api, *, item, execution, writer, config, native_file=None,
         raise ValueError(f"Native usage collection needs a unique session bound to this Captain's runtime {runtime!r}")
     previous = binding.get("acquisition_error") or binding.get("snapshot")
     return _collect(source, binding, previous, config=config, native_file=native_file, unavailable=unavailable)
-
-
-def submit_finished(api, captain, item, execution, writer, snapshot):
-    route = (f"/v1/items/{quote_segment(item)}/executions/{quote_segment(execution)}"
-             f"/writers/{quote_segment(writer)}/usage")
-    return api(route, body={"captain_id": captain, "snapshot": snapshot})
-
-
-def backfill_on_wake(api, captain, config):
-    source = SOURCES.get(config.get("runtime"))
-    if source is None or source.requires_file:
-        return None
-    # Bound wake latency; the runtime handles remaining entries after core wake work.
-    row = next((row for row in captain.get("usage_backfill", []) if row.get("runtime") == config["runtime"]), None)
-    if row is None:
-        return None
-    item, execution, writer = (row[key] for key in ("item_id", "execution_id", "writer_id"))
-    try:
-        snapshot = finished_snapshot(api, item=item, execution=execution, writer=writer, config=config)
-        if snapshot is None:
-            return {"writer_id": writer, "status": "already_final"}
-        result = submit_finished(api, captain["id"], item, execution, writer, snapshot)
-        return {"writer_id": writer, **result}
-    except APIError as exc:
-        return {"writer_id": writer, "status": "retry", "reason": f"Usage API request failed (HTTP {exc.status})"
-                if exc.status else "Usage API was unreachable"}
-    except (ValueError, OSError):
-        return {"writer_id": writer, "status": "needs_runtime_observation",
-                "reason": "Automatic native collection could not verify the closed writer's usage; "
-                          "follow the runtime backfill instructions"}

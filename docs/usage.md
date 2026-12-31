@@ -44,8 +44,8 @@ clock, so hosts whose clocks run a few seconds fast still submit; later observat
 Writers' snapshots are provisional. At close or on the next wake, the Captain runs the
 native App query through `ended_at` following `phx shift prompt cleanup` and submits the
 final snapshot without an owner action.
-When dispatch has no capacity to fill, the wake command attempts one eligible native Codex
-or Claude Code collection before returning; the Captain processes remaining entries afterward.
+The Captain runs native collection after dispatch, reconciliation, and eligible archival;
+a transient native RPC or API failure leaves the entry pending for the next wake.
 Captain wake and status surface up to 100 outstanding `usage_backfill` entries per Captain,
 including already archived writers. Use the returned `ended_at` and original `usage_series`
 attribution (especially `window_start`), or the writer's `created_at` when there is no series.

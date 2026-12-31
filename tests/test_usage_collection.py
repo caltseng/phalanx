@@ -82,28 +82,19 @@ class NativeUsageTest(unittest.TestCase):
         self.assertEqual((snapshot["status"], snapshot["tokens"], snapshot["credits"]["amount"]),
                          ("observed", {}, "0"))
 
-    def test_wake_collects_exact_thread_through_cancelled_writers_end(self):
+    def test_closed_writer_collection_can_retry_after_codex_timeout(self):
         self.detail["item"]["status"] = "cancelled"
-        captain = {"id": "captain", "usage_backfill": [
-            {"runtime": "copilot-app", "writer_id": "other"},
-            {"runtime": "codex", "item_id": "item", "execution_id": "execution", "writer_id": "writer"},
-        ]}
+        config = {"runtime": "codex"}
+        self.api.side_effect = [self.detail, self.detail, {"accepted": True}]
+        with patch.object(usage_collection, "codex_read", side_effect=TimeoutError):
+            with self.assertRaisesRegex(ValueError, "retry on the next wake"):
+                shift_cli._usage_command(self.api, self.args, config)
+        self.assertEqual(self.api.call_count, 1)
         with patch.object(usage_collection, "codex_read",
                           return_value=([self.codex_usage, self.codex_metadata, self.codex_history], "fixture")):
-            result = usage_collection.backfill_on_wake(self.api, captain, {"runtime": "codex"})
-        self.assertEqual(result, {"writer_id": "writer", "accepted": True})
+            self.assertTrue(shift_cli._usage_command(self.api, self.args, config)["accepted"])
         snapshot = self.api.call_args.kwargs["body"]["snapshot"]
         self.assertEqual((snapshot["cutoff"], snapshot["status"]), (END, "observed"))
-
-    def test_wake_records_native_source_unavailable_through_ownership_end(self):
-        captain = {"id": "captain", "usage_backfill": [
-            {"runtime": "codex", "item_id": "item", "execution_id": "execution", "writer_id": "writer"},
-        ]}
-        with patch.object(usage_collection, "codex_read", side_effect=TimeoutError):
-            usage_collection.backfill_on_wake(self.api, captain, {"runtime": "codex"})
-        snapshot = self.api.call_args.kwargs["body"]["snapshot"]
-        self.assertEqual((snapshot["cutoff"], snapshot["status"]), (END, "unavailable"))
-        self.assertIn("could not read usage for the bound thread", snapshot["reason"])
 
     def test_registered_source_is_used_by_both_clis_without_runtime_flags(self):
         runtime = "test-runtime"

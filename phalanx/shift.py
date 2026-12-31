@@ -759,7 +759,6 @@ def launch_fill(api, config, charter, captain_id, *, independent_final_head_revi
 
 def wake(api, charter, captain_id, *, config):
     from .issue_scout_client import scout
-    from .usage_collection import backfill_on_wake
 
     workflow = prompt("captain")
     instructions = prompt("wake")
@@ -805,10 +804,6 @@ def wake(api, charter, captain_id, *, config):
         config["worktrees"], captain_id, current.get("wake_at"), captain.get("wake_at"),
         capacity_eligible(observed), now)
     result["launch_stalls"] = launch_stalls(observed, captain_id, current.get("wake_at"), now, previously_eligible)
-    if not observed["launch_deficit"]:
-        usage = backfill_on_wake(api, latest_captain, config)
-        if usage is not None:
-            result["usage_backfill_result"] = usage
     return result
 
 

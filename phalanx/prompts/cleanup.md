@@ -154,4 +154,5 @@ native source applies, use a verified `--file` snapshot when available. If the q
 row, the session was reused, the history is inaccessible, or the series has an irrecoverable
 coverage gap, record the specific sanitized reason with `--unavailable "REASON"` (matching
 runtime) or an attributable `--file` unavailable snapshot preserving the existing series.
-Report transient API failures and retry on the next wake rather than declaring the source lost.
+If a native collector or the Phalanx API fails to respond, leave the writer pending and retry
+on the next wake rather than recording terminal unavailability.
