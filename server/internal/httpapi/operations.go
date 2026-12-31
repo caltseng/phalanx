@@ -170,6 +170,11 @@ var serveGithubObservation = withBody(contract.ValidateObservation,
 		return h.App.RecordObservation(q.ctx, q.route.itemID, q.route.executionID, request)
 	})
 
+var serveQuarantineSoak = withBody(contract.ValidateSoakObservation,
+	func(h *Handler, q *requestState, request contract.SoakObservation) (any, error) {
+		return h.App.RecordSoak(q.ctx, q.route.itemID, q.route.executionID, request)
+	})
+
 func (h *Handler) serveIssueClosures(w http.ResponseWriter, r *http.Request, q *requestState) {
 	after := r.URL.Query().Get("after")
 	var issues []contract.Issue

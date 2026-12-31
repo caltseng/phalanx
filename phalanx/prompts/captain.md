@@ -143,6 +143,7 @@ Retired: skip. Cleanup-only: follow *Retirement sweep* (`phx shift prompt cleanu
    [`owner_cleanup_sessions`: cleanup digest](cleanup.md#owner-cleanup-digest).
    [Act on every wake signal](../../SPEC.md#wake-signal-recovery):
    resolve `resume_trigger_met`, `writer_stalled` and observation errors.
+   For `quarantine_soak_overdue`, follow [shared quarantine soak](flaky-tests.md#captain-shared-quarantine-soak).
    Refresh capacity after handoffs; server admission governs. Relay changed worker-policy
    sections verbatim to retained writers.
 

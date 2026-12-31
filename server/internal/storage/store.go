@@ -62,6 +62,7 @@ type Tx interface {
 	RaiseFlag(row FlagRecord) (FlagRecord, error)
 	ClearFlag(kind, itemID, executionID, captainID string) (bool, error)
 	FlagWriters(executionID string) ([]FlagWriter, error)
+	QuarantineWaits(executionID string) ([]QuarantineWait, error)
 	OverdueQueue(cutoffMS int64) ([]QueueProjection, error)
 	VisitOverdueQueue(cutoffMS int64, visit func(QueueProjection) (bool, error)) error
 	VisitOperatorReadyQueue(cutoffMS int64, after *OperatorCursor, visit func(QueueProjection) (bool, error)) error
@@ -189,6 +190,7 @@ type Tx interface {
 	ScoutNeedsOwner(repositories string, limit int) ([]ScoutNeed, error)
 	ReplaceLinks(itemID string, links []Link) error
 	SteerItem(itemID, request string, executionID string, version int64, state, now string, priority int) error
+	UpdateItemRequest(itemID, request string) error
 	UsageRecord(writerID string) (*UsageRecord, error)
 	SaveUsage(writerID string, sequence int64, observedAt string, snapshot, failure *string) error
 	UsageProjection(itemID string) ([]UsageProjectionRow, error)

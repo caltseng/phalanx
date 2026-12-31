@@ -7,6 +7,7 @@ import (
 )
 
 type OperatorSummary struct {
+	Soak                     *Soak                `json:"quarantine_soak,omitempty"`
 	ID                       string               `json:"id"`
 	ItemID                   string               `json:"item_id"`
 	Version                  int64                `json:"version"`
