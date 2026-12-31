@@ -65,6 +65,7 @@ type Tx interface {
 	OverdueQueue(cutoffMS int64) ([]QueueProjection, error)
 	VisitOverdueQueue(cutoffMS int64, visit func(QueueProjection) (bool, error)) error
 	VisitOperatorReadyQueue(cutoffMS int64, after *OperatorCursor, visit func(QueueProjection) (bool, error)) error
+	VisitDispatchQueue(cutoffMS int64, visit func(QueueProjection) (bool, error)) error
 	ActiveCaptainHolds() ([]CaptainHold, error)
 	OldestOpenWork() (*string, error)
 	RegisteredSessionReferences() ([]SessionReference, error)
@@ -97,6 +98,7 @@ type Tx interface {
 	EnqueueFinalization(executionID string, version int64) error
 	DueFinalization(executionID string, now int64) (FinalizationJob, error)
 	DueFinalizations(now int64, limit int) ([]string, error)
+	NextMaintenanceDue() (*int64, error)
 	ExecutionItem(executionID string) (string, error)
 	RecordFinalizationFailure(executionID string, failures int64, due *int64) error
 	RetryFinalization(executionID string) (bool, error)
@@ -117,7 +119,7 @@ type Tx interface {
 	OperatorGroupExists(label string) (bool, error)
 	OperatorGroup(label string, after *OperatorCursor, limit int) ([]OperatorRow, error)
 	OperatorBrief(itemID string) (*string, *string, error)
-	OperatorDeadlines(nowMS int64, launchCutoff, closedCutoff string) (OperatorDeadlines, error)
+	OperatorDeadlines(nowMS int64, launchCutoff, closedCutoff, buildingCutoff string) (OperatorDeadlines, error)
 	OperatorChangeToken() (string, error)
 	OperatorOpenCounts() ([]OperatorOpenCount, error)
 	OperatorClosedCounts(cutoff string) (map[string]int64, error)
@@ -213,7 +215,7 @@ type Tx interface {
 	DispatchSettings(now string) (DispatchSettings, error)
 	// DispatchPauses returns only the scoped pauses still active at now.
 	DispatchPauses(now string) ([]DispatchPause, error)
-	FirstRework(nowMS int64) (*string, error)
+	BuildingReservations(nowMS int64, cutoff string, slots int64) ([]BuildingReservation, error)
 	ActiveWriters() ([]WriterRecord, error)
 	ConfirmWriter(writerID, owner, state, now string, sessionID, sessionURL *string, confirming, abandon, stateReported bool) error
 	UpdateDispatch(paused *bool, maxWriters, maxBuilding *int64) error

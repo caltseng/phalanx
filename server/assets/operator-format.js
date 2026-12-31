@@ -2,7 +2,7 @@
   "use strict";
 
   const GLYPH = { attn: "!", ok: "✓", fail: "✕", muted: "–" };
-  const DISPLAY_LABEL = { checked_in: "Merged", queue_backlogged: "Queue backlogged",
+  const DISPLAY_LABEL = { checked_in: "Merged", no_change: "Verified no change", queue_backlogged: "Queue backlogged",
     captain_idle_with_work: "Dispatch overdue",
     idle_capacity_with_queued_work: "Idle capacity with queued work" };
   const RUNTIME_NAMES = new Map([
@@ -119,7 +119,7 @@
 
   function shortfall(item) {
     const outcome = outcomeKey(item);
-    if (!item.target || !outcome || outcome === "cancelled" || outcome === item.target ||
+    if (!item.target || !outcome || outcome === "cancelled" || outcome === "no_change" || outcome === item.target ||
         (item.target === "report" && outcome === "report_stored")) return "";
     const rank = { draft_published: 1, ready_for_check_in: 2, checked_in: 3 };
     if (rank[outcome] && rank[item.target] && rank[outcome] >= rank[item.target]) return "";

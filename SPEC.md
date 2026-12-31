@@ -64,6 +64,9 @@ Operational detail lives in its canonical home:
   ready/check-in dependency and ends the writer. A changed head queues self-review.
 - Closed executions follow the [final output guard](STATE_MACHINE.md#final-output-guard);
   open executions may have intermediate evidence without a final output.
+- An owner or Captain may explicitly allow audit, already-fixed, or deferred PR work to
+  close without a change by including `Verified no-change is acceptable.` in the acceptance
+  criteria. The evidence report is a successful no-change outcome, not a PR milestone.
 - GitHub issue intake is explicit `ingest-issue` for a registered github.com repo and issue
   number. The local client reads the issue/comments with its credential, then posts an
   owner-authenticated snapshot with the canonical repository and number in immutable
@@ -246,7 +249,11 @@ when the server updates that binding or registers a replacement writer.
 - Successful self-review releases Building in the stage-result transaction while the writer
   retains Total; publication and external CI/review consume only Total. Publication/delivery
   rework reacquires Building first: a full request persists and waits without preemption, and
-  eligible waiting PR fixes precede new development. Fenced `capacity delivering` releases
+  eligible waiting PR fixes reserve one free slot each in request order. New Building work
+  can use any unreserved slot. An unclaimed request expires two minutes after it was made;
+  status reports expiry and the next acquisition attempt reports that it rejoined at the
+  end of the queue. Captain status and Scribe list active reservations with writer, request
+  age and reserved slots. Fenced `capacity delivering` releases
   Building and records the reviewed handoff head; a mismatched open head waits visibly, and
   ending, withdrawing or replacing the writer clears the handoff. See the
   [writer commands](docs/writer-operations.md#writers).
@@ -261,7 +268,7 @@ when the server updates that binding or registers a replacement writer.
   but is not eligible for pickup or new writer reservations. Writable Captains dispatch
   under their own registration; a native wake hint grants no authority.
 - Every Captain heartbeat/status/wake computes `launch_deficit` as the nonnegative minimum
-  of free Building slots, free Total slots and eligible scoped pickup count, with a required
+  of unreserved free Building slots, free Total slots and eligible scoped pickup count, with a required
   fill action when positive. Filling it is the first operational obligation of each wake,
   before reactive blocker coordination; see the canonical Captain prompt for recovery and authority.
   `shift launch --fill` reserves up to that deficit through existing fenced per-item admission,

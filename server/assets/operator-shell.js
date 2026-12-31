@@ -5,7 +5,7 @@
   const ITEM_ID = /^(?=.{32,74}$)[0-9a-f]{32}(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?$/;
   const CURSOR = /^[A-Za-z0-9_-]{1,512}$/;
   const EXECUTIONS = "/v1/operator/executions";
-  const { h, safeUrl, readSignal, quotaRows } = window.PhalanxOperatorHelpers;
+  const { h, safeUrl, readSignal, quotaRows, relativeAge } = window.PhalanxOperatorHelpers;
 
   const filters = new URLSearchParams(location.search);
   // The board applies the saved theme once mounted; apply it earlier so sign-in matches.
@@ -61,6 +61,33 @@
       return value;
     }
 
+    const ACTOR_KINDS = new Set(["writer", "captain", "owner", "server", "github", "prerequisite"]);
+
+    // Only same-origin item paths or https links are followable; anything else is shown as text.
+    function actorUrl(actor) {
+      if (actor.kind === "prerequisite") {
+        const path = typeof actor.url === "string" && /^\/operator\/items\/(.+)$/.exec(actor.url);
+        return path && ITEM_ID.test(path[1]) ? actor.url : null;
+      }
+      return safeUrl(actor.url, { httpsOnly: true });
+    }
+
+    function nextStep(step) {
+      if (!step || typeof step.summary !== "string" || typeof step.action !== "string" ||
+          !ACTOR_KINDS.has(step.actor?.kind)) return null;
+      const actor = step.actor;
+      return {
+        summary: step.summary, action: step.action,
+        since: typeof step.since === "string" ? step.since : null,
+        actor: {
+          kind: actor.kind, name: typeof actor.name === "string" ? actor.name : "",
+          url: actorUrl(actor),
+          sessionLink: actor.session_link || null,
+          captainId: typeof actor.captain_id === "string" ? actor.captain_id : null
+        }
+      };
+    }
+
     function item(row) {
       const id = identifier(row.id);
       const itemId = identifier(row.item_id, ITEM_ID);
@@ -102,9 +129,18 @@
           .filter(dependency => typeof dependency?.item_id === "string" && ITEM_ID.test(dependency.item_id))
           .map(dependency => ({
             itemId: dependency.item_id, title: dependency.title, milestone: dependency.milestone,
-            phrase: dependency.phrase, reason: dependency.reason
+            phrase: dependency.phrase, reason: dependency.reason,
+            chain: (Array.isArray(dependency.chain) ? dependency.chain : [])
+              .filter(link => typeof link?.item_id === "string" && ITEM_ID.test(link.item_id))
+              .map(link => ({ itemId: link.item_id, title: link.title,
+                prUrl: safeUrl(link.pr_url, { httpsOnly: true }) }))
           })),
         nextAction: row.next_action,
+        nextStep: nextStep(row.next_step),
+        dispatch: Number.isSafeInteger(row.dispatch?.position) && Number.isSafeInteger(row.dispatch?.of)
+          ? { position: row.dispatch.position, of: row.dispatch.of } : null,
+        pickup: row.pickup && typeof row.pickup.code === "string"
+          ? { code: row.pickup.code, reason: row.pickup.reason, trigger: row.pickup.trigger } : null,
         resumeTrigger: row.resume_trigger,
         finalizationStalled: row.finalization_stalled === true,
         retryAt: epochMs(row.retry_at_ms),
@@ -114,6 +150,7 @@
         outcome: row.outcome,
         cancellation: row.cancellation,
         writer: row.writer ? {
+          name: typeof row.writer.name === "string" ? row.writer.name : null,
           state: row.writer.state,
           runtime: row.writer.runtime,
           captainId: row.writer.captain_id,
@@ -406,6 +443,8 @@
           scope.runtime + (scope.account ? " (" + scope.account + ")" : ""));
         const rows = [
           "Building " + value.building_writers + "/" + value.max_building_writers,
+          ...(value.building_reservations || []).map(({ writer_id, age_seconds, slots }) =>
+            `Building reserved: ${writer_id}, ${slots} ${slots === 1 ? "slot" : "slots"}, requested ${relativeAge(-age_seconds * 1000, "elapsed")}`),
           "Delivering " + value.delivering_writers,
           "Total " + value.active_writers + "/" + value.max_writers,
           value.paused ? "Global dispatch: paused" : "Global dispatch: not paused",
