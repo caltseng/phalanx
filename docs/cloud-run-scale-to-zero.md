@@ -3,8 +3,19 @@
 Proposal, not deployment instructions. Today the [bootstrap](cloud-run-bootstrap.md)
 requires always-allocated CPU and a warm revision. Keep one public Go service,
 Cloud SQL PostgreSQL 17, the current API and local execution model. Change **how
-durable work wakes up**, not who owns it. No schema migration or new worker
-service is proposed. Cloud SQL, backups and other fixed costs remain.
+durable work wakes up**, not who owns it. No new worker service. The gates
+below do not authorize infrastructure, IAM, schema or production changes.
+
+## Baseline first
+
+Before building, measure representative warm operation and define the minimum
+worthwhile net saving and maximum latency regressions. Repeat for equal time
+and equal useful work with real polling cadences, normal board usage, idle
+periods and bursts. Include five-minute sweeps (288/day), cold-start audits,
+startup/shutdown and request CPU/memory, Tasks attempts, Scheduler, logs and
+egress. Show gross and incremental billed costs after shared free-tier usage;
+report fixed Cloud SQL and backup costs separately and include them in totals.
+Require meaningful net savings in normal use, not just a synthetic zero.
 
 ## Implementation slices
 
@@ -45,9 +56,19 @@ or connection while contacting Google. Preserve workspace and actor attribution.
   finalization), `Rerun` in `steering.go` and the `WriterCapacity` handoff
   in `writers.go`. Keep the first 32 and the 33rd-row
   lookahead; preserve upstream cursor replacement/deletion, nanosecond ordering
-  and queued-only updates. Keep `StartReconciliation` cancellation backfill,
-  resume-or-start audit and first page before serving. Empty cursor means
-  start, NULL means complete. A cold start may itself leave an audit pending.
+  and queued-only updates. Keep `StartReconciliation` cancellation backfill
+  before serving. Empty audit cursor means start, NULL means complete.
+  Preserve local startup behavior. In external mode resume existing pages,
+  but initiate a full audit once per **logical rollout or restore**, not
+  per replica. Supply a monotonic rollout epoch through reviewed deployment
+  automation (including subsequent upgrades), not a manual step per boot.
+  Record the epoch in the control row atomically with
+  starting the first page; never rewind an active cursor or let an older
+  revision reset the epoch. If a newer epoch arrives mid-audit, finish and
+  then scan from the beginning for that epoch. Require a fresh epoch on
+  restore/repair and test detection of stale waits behind the old cursor.
+  Confirm this covers all supported repair events before dropping per-boot
+  rescans; ordinary mutations still refresh transactionally.
 - Collect a request-scoped dirty hint at SQL writes to enqueue, retry, record
   a future failure or leave a refresh/audit cursor. After transactions and
   inline work, **before the first response write**, re-read committed work if hinted, even on a
@@ -64,17 +85,53 @@ or connection while contacting Google. Preserve workspace and actor attribution.
 - A pass runs up to 32 due attempts and one upstream and one audit page,
   checking its time budget between units. Recheck eligibility inside each
   write. Always re-read remaining work, even after an apparently empty pass.
-  Queue one immediate successor for any cursor or due work, otherwise one
-  scheduled at the earliest future due time, otherwise stop. Never sleep
-  until due. Use generated task IDs; duplicates, overlap, early or late
-  delivery and response loss must be harmless. Do not coalesce by permanent
-  item/task names. Suppress ordinary producer hooks inside the drain.
+  Request immediate delivery for any cursor or due work, otherwise the
+  earliest future due time, otherwise stop. Never sleep until due.
+  Suppress ordinary producer hooks inside the drain.
 - Return 204 only on successful processing and successful required handoff
   (including a persisted domain retry or stall); return non-2xx for transient
   store or handoff failures so transport retries apply. Bound queue dispatch,
   concurrency and backoff; do not fork immediate retries on errors. Alert on
   repeated failures, oldest overdue work, stuck cursors and missed sweeps.
   Operators can run the Scheduler job on demand; inspect backlog before replay.
+
+### One outstanding wake per maintenance scope
+
+Use minimal persisted coordination alongside the existing SQL jobs, not
+one chain per producer. For the current database-wide drain, add one control
+row in a rollback-safe additive PostgreSQL migration and append the migration
+ledger entry. Keep per-workspace work and attribution scoped; if drains are
+partitioned, partition coordination identically. No local cloud dependency.
+
+1. Under existing write admission, recompute the desired time from SQL.
+   Keep an equal/earlier outstanding wake or an unexpired in-flight drain.
+   Otherwise reserve a fresh random generation and deadline in the row,
+   commit, then `CreateTask` using that generation as task ID and an opaque
+   correlation header. An earlier deadline supersedes a later pending wake;
+   tasks are immutable. Never reuse names across generations or restores.
+2. After OIDC validation, only the task identity with the current generation
+   may claim it. Atomically mark running with a fresh attempt fence and a
+   45s expiry beyond the 30s handler budget. Stale tasks and overlapping
+   duplicates return 204 without spawning successors. On retryable failure
+   release the matching claim back to pending before returning non-2xx;
+   recover abandoned claims by expiry. Check the fence in each write.
+3. Finish by checking the attempt fence, rescanning **and** clearing or
+   reserving the successor in one write transaction. Thus racing producer
+   commits are seen by the drain or by their own subsequent hint. A late
+   response cannot clear newer state. Retry ambiguous creates with the same
+   generation; [ALREADY_EXISTS](https://docs.cloud.google.com/tasks/docs/reference/rest/v2/projects.locations.queues.tasks/create)
+   can mean a deleted task, not proof of delivery. On failed handoff keep
+   the reservation recoverable: record creation as unconfirmed until a
+   matching acknowledgement. Allow one creator at a time with a short
+   expiring claim; a later hint or redelivery can retry that unconfirmed
+   create, but a predecessor must not drain a newer generation.
+4. The Scheduler identity bypasses pending reservations, **not** live claims:
+   on due work take a fresh fenced claim and drain directly, even after lost
+   creates or exhausted retries. Repair expired claims and rearm missing
+   future work; an empty sweep clears obsolete state and creates nothing.
+   Producers can supersede an overdue lost reservation after a bounded grace
+   (start at 60s). Rotate generation on recovery, including restore before
+   accepting old deliveries. The generation is correlation, never authority.
 
 ### Failure and timing gates
 
@@ -173,27 +230,44 @@ startup by serving before reconciliation or by blindly retrying mutations.
   mode drive only maintenance HTTP with an independent fake clock/dispatcher;
   inspect SQL without waking the API. Verify no early retry, stale dependency
   release at claim, starvation, or unbounded duplicate chains.
+- Burst 1,000 concurrent hints for one future deadline, advance it once,
+  duplicate deliveries and delay one drain. With successful creates require
+  one live reservation, at most two initial queued tasks (one superseded),
+  one successor per productive page, zero successors from stale/empty
+  deliveries and zero queue depth after quiescence and the last deadline.
+  Record retries separately under lost responses and killed claimants.
+  Force cold replicas between pages on a large quiet database; count rows
+  scanned, SQL time and wakes across repeated sweeps. Require convergence,
+  one full scan per epoch, no scan restart on an empty sweep and no self-wake.
 - In isolated staging with real IAM, Tasks, Scheduler and Cloud SQL, compare
   with warm baseline. Exercise denial cases, cold authenticated and public
   paths, Scribe sign-in, CLI, Captain, writer and reconciler, scout expiry,
-  recovery and deploy probes. Measure startup, latency, DB connections,
-  dispatch lag, oldest work, request sources and billed time. Disable fast
+  recovery and deploy probes. Test sign-in started on revision A, callback on B and session reuse
+  after rollback on the same origin with unchanged client, redirect and
+  session secret. Verify invalid state and disallowed identities still fail.
+  Measure startup, latency, DB connections, dispatch lag, oldest work,
+  request sources and billed time. Disable fast
   delivery and demonstrate recovery by the next successful sweep plus drain
   time. A five-minute fallback is degraded service, not a hard deadline.
   Require zero lost/duplicate effects, no false takeovers or client timeouts
   across repeated cold-start trials, and compare p95 due-to-start and
   dependency convergence to today's 1s report and 50ms busy/500ms idle
   refresh loops. Set acceptable regression limits from baseline **before**
-  cutover. Reject rollout if observed billing including wake costs does not
-  improve. Isolate a staging-only no-poller/no-sweep window to observe zero
+  cutover. Isolate a staging-only no-poller/no-sweep window to observe zero
   total instances, then re-enable the sweep and measure realistic residency.
 - Under separately authorized change control, pause automatic deploys, record
   previous digest, revision, service settings, traffic, tags and backup.
   The current workflow only declares Google sign-in changes. Use a reviewed
   one-time configuration change while paused, not an ordinary image push.
-  Test `tests/test_cloud_run_deploy.py` for subsequent drift rejection and
-  unchanged-config upgrades. Stage a compatible warm release, provision
-  paused wake resources, then external mode while warm (activate both wake
+  Extend the deployment declaration narrowly for the audit epoch and test
+  rejection of unrelated drift in `tests/test_cloud_run_deploy.py`.
+  Apply and verify the additive migration through
+  the [upgrade procedure](deployment.md#standing-authority-for-compatible-upgrades).
+  First serve a compatible warm revision with loops and protected receiver
+  enabled but producers off. Prove both senders against that stable route
+  before any producer-enabled tagged revision starts. Support this explicit
+  transition mode; reject producer-only configuration. Provision paused
+  wake resources before testing, then external mode while warm (activate both wake
   sources at traffic switch and force an initial sweep), then
   request-based billing (`--cpu-throttling`) with automatic scaling, service
   minimum zero and no positive revision minimum. Preserve max instances,
