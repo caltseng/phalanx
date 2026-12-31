@@ -177,6 +177,22 @@ class ShiftPromptTest(unittest.TestCase):
         self.assertIn("Target: ready_for_check_in", prompt)
         self.assertNotIn("Target: checked_in", prompt)
 
+    def test_pr_kickoff_separates_hosted_diagnostics_from_delivery_handoff(self):
+        item = {"id": "item", "repository_id": "repo", "goal": "Deliver",
+                "execution": {"id": "execution", "state": {
+                    "publication_mode": "ready", "target": "checked_in"}}}
+        prompt = shift.kickoff(item, "worktree", "nonce", "phx work", "release")
+        loop, diagnostic = prompt.split("## Hosted CI diagnostics during development\n", 1)
+        diagnostic = " ".join(diagnostic.split("## Control-plane outages", 1)[0].split())
+        self.assertIn("For delivery, after fixes and checks, commit; pin HEAD with "
+                      "`phx work capacity delivering` before pushing a delivery head", " ".join(loop.split()))
+        self.assertIn("the prepared branch or the primary PR branch", diagnostic)
+        self.assertIn("`writer.building=true`", diagnostic)
+        self.assertIn("Do not call `phx work capacity delivering` or submit a stage result", diagnostic)
+        self.assertIn("gh run list --workflow CI_WORKFLOW --branch DIAGNOSTIC_BRANCH --commit DIAGNOSTIC_SHA",
+                      diagnostic)
+        self.assertIn("Do not register the branch or count its checks as delivery evidence", diagnostic)
+
     def test_draft_kickoff_never_instructs_promotion_or_auto_merge(self):
         item = {"id": "item", "repository_id": "repo", "target": "checked_in", "goal": "Review only",
                 "execution": {"id": "execution", "state": {"publication_mode": "draft", "target": "checked_in"}}}

@@ -75,7 +75,8 @@ substantial tests and validation fixes require confirmed `writer.building=true`;
 self-review releases Building. Before delivery/publication rework, run `$work capacity building`.
 PR fixes outrank new builds; if full, retain session and slot and retry every ~30 seconds.
 Never preempt, replace yourself to evade limits or infer Building from spare Total.
-After fixes and checks, commit; pin HEAD with `$work capacity delivering` before pushing or observing GitHub.
+For delivery, after fixes and checks, commit; pin HEAD with `$work capacity delivering` before
+pushing a delivery head or observing the delivery PR on GitHub.
 Review superseding heads or request stop.
 
 On a known stop or cancel, `state.stopping`, an ended binding or HTTP 401: start no new work,
@@ -84,6 +85,36 @@ reconcile in-flight effects, ask the Captain to stop this exact session and with
 observed before stop confirmation still counts as delivered.
 
 $report_probe
+
+## Hosted CI diagnostics during development
+
+For a PR item in `development`, use this path when local checks cannot answer a diagnostic
+question. Confirm with `$work status` that your development attempt is active, `writer.building=true`,
+and nothing is stopping or on hold. Keep Building and Total throughout. Do not call
+`$work capacity delivering` or submit a stage result for the diagnostic commit.
+
+Keep the diagnostic commit separate from the prepared delivery branch. Review the exact commit
+and follow the item's restrictions and the repository's checks, review, workflow and data rules.
+Do not push secrets or private data outside its authorized scope. Choose an approved CI workflow
+that can run without a PR and a unique, unused temporary branch (for example,
+`phalanx-diagnostics/ITEM-RUN`) on the verified `origin`. Never use the base, the prepared
+branch or the primary PR branch, or trigger release or deployment workflows.
+
+Replace `DIAGNOSTIC_SHA` with the full commit SHA and `DIAGNOSTIC_BRANCH` with the chosen branch.
+The empty lease requires the destination ref to be absent; never weaken it to overwrite a ref.
+
+```text
+git push --force-with-lease=refs/heads/DIAGNOSTIC_BRANCH: origin DIAGNOSTIC_SHA:refs/heads/DIAGNOSTIC_BRANCH
+gh run list --workflow CI_WORKFLOW --branch DIAGNOSTIC_BRANCH --commit DIAGNOSTIC_SHA
+gh run watch RUN_ID --exit-status
+```
+
+If the workflow is manual-only, dispatch it on that branch only when permitted. Verify the run's
+workflow, branch and full head SHA before using its logs. If no permitted workflow runs there,
+report that limitation rather than opening a diagnostic PR. Reconcile uncertain pushes or
+dispatches before retrying. Record the SHA, branch, run URL and result via `$work progress`.
+Do not register the branch or count its checks as delivery evidence. Continue the same development
+attempt on the prepared branch; the actual candidate still requires normal self-review and handoff.
 
 ## Control-plane outages
 
