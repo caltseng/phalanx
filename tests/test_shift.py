@@ -103,11 +103,13 @@ class ShiftPromptTest(unittest.TestCase):
         item = {"id": "item", "repository_id": "repo", "goal": "Deliver",
                 "execution": {"id": "execution", "state": {
                     "publication_mode": "ready", "target": "checked_in"}}}
-        for rendered in (shift.kickoff(item, "worktree", "nonce", "phx work", "main"),
-                         shift.prompt("cleanup")):
+        worker = shift.kickoff(item, "worktree", "nonce", "python -m phalanx work", "main")
+        cleanup = shift.prompt("cleanup")
+        for rendered in (worker, cleanup):
             self.assertNotIn("```sql", rendered)
             self.assertNotIn("session_store_sql", rendered)
-            self.assertIn("phx shift prompt copilot-usage-query", rendered)
+        self.assertIn("`python -m phalanx shift prompt copilot-usage-query`", worker)
+        self.assertIn("`phx shift prompt copilot-usage-query`", cleanup)
 
     def test_intake_and_writer_prompts_keep_fixture_restrictions_separate_from_delivery(self):
         intake = " ".join(shift.prompt("intake").split())
