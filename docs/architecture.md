@@ -58,7 +58,7 @@ reconciler does not launch sessions or merge PRs. Its only GitHub writes are
 | Writer runtime | Implement, run repository checks, self-review, commit, publish, and fix its primary PR through delivery | [native writer binding](../server/internal/application/writers.go), [work CLI](../phalanx/work_cli.py), [worker prompt](../phalanx/prompts/worker.md) |
 | Execution host | Mapped checkouts, isolated item worktrees, Git credentials, prepared checks environments, scoped credential files and artifacts | [workspaces](../phalanx/workspaces.py), [configuration](configuration.md) |
 | Direct maintenance and handoff | Local cadence and exact worktree receipts; durable Captain lineage carries native cleanup obligations without granting native authority | [batch client](../phalanx/maintenance.py), [removal fence](../phalanx/reclaim_fence.py), [archive checks](../phalanx/shift_archive.py), [operator guide](worktree-inventory.md) |
-| PostgreSQL wake coordination | Dormant database-wide reservation, creator and drain fences, and ordered rollout audits. The normal startup path and maintenance loops do not use this row. | [application](../server/internal/application/wake.go), [additive schema](../server/internal/postgres/migrations/010_maintenance_wake.sql), [rollout proposal](cloud-run-scale-to-zero.md) |
+| PostgreSQL wake coordination | Database-wide reservation, creator and drain fences, and ordered rollout audits; only the opt-in receiver uses this row. | [application](../server/internal/application/wake.go), [additive schema](../server/internal/postgres/migrations/010_maintenance_wake.sql), [rollout proposal](cloud-run-scale-to-zero.md) |
 | Reconciler | Post independent provider observations, reconcile source issues after check-in, run trusted local checks serially, keep [flaky-test](flaky-tests.md) suspicion flags and notify on owner-needed flags | [reconciler](../phalanx/reconciler.py), [issue closure client](../phalanx/issue_closure.py), [server claims and outcomes](../server/internal/application/issue_closure.go), [validation policy](validation-policy.md) |
 | Observed usage | Optional allowlisted native writer measurements, separate from lifecycle state | [contract](usage.md), [native projection](../server/internal/application/usage.go) |
 | Provider quota | Captain-reported quota from verified provider sources per runtime/account, with an optional owner threshold that applies scoped pauses | [contract](work-items.md#provider-quota-monitoring), [collectors](../phalanx/quota.py), [native projection](../server/internal/application/quota.go) |
@@ -72,6 +72,7 @@ Startup and maintenance loops are unchanged. The [bounded maintenance pass](../s
 reuses existing transactions, processes one page per refresh class before the
 report batch, and budgets time for independent work and a final scan. It returns
 an error if the scan runs into the handoff window. The caller schedules wakes.
+The opt-in [maintenance receiver](../server/README.md#maintenance-receiver) runs fenced passes.
 
 ## One writer, separately fenced stages
 
