@@ -76,8 +76,7 @@ every ~30 seconds. Never preempt, replace yourself to evade limits or infer Buil
 For delivery, after fixes and checks, commit; pin HEAD with `$work capacity delivering` before
 pushing a delivery head or observing the delivery PR on GitHub.
 Review superseding heads or request stop.
-[Hosted CI diagnostics](../../docs/writer-operations.md#hosted-ci-diagnostics-during-development):
-retain Building and Total; do not pin or register the diagnostic head.
+Hosted CI diagnostics: `$shift_prompt hosted-ci-diagnostics`. Keep Building and Total; never pin/register its head.
 
 On a known stop or cancel, `state.stopping`, an ended binding or HTTP 401: start no new work,
 reconcile in-flight effects, ask the Captain to stop this exact session and withdraw with

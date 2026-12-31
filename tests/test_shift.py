@@ -185,9 +185,16 @@ class ShiftPromptTest(unittest.TestCase):
         kickoff = " ".join(prompt.split())
         self.assertIn("For delivery, after fixes and checks, commit; pin HEAD with "
                       "`phx work capacity delivering` before pushing a delivery head", kickoff)
-        self.assertIn("[Hosted CI diagnostics](../../docs/writer-operations.md"
-                      "#hosted-ci-diagnostics-during-development): "
-                      "retain Building and Total; do not pin or register the diagnostic head.", kickoff)
+        self.assertIn("`phx shift prompt hosted-ci-diagnostics`. Keep Building and Total; "
+                      "never pin/register its head.", kickoff)
+        with TemporaryDirectory() as other_worktree:
+            policy = run_cli(["shift", "prompt", "hosted-ci-diagnostics"], cwd=other_worktree)
+        self.assertEqual(policy.returncode, 0, policy.stderr)
+        self.assertIn("git push --no-follow-tags --recurse-submodules=no "
+                      "--force-with-lease=refs/heads/DIAGNOSTIC_BRANCH: origin "
+                      "DIAGNOSTIC_SHA:refs/heads/DIAGNOSTIC_BRANCH", policy.stdout)
+        self.assertIn("gh workflow run CI_WORKFLOW --ref DIAGNOSTIC_BRANCH", policy.stdout)
+        self.assertIn("Do not register the branch or count its checks as delivery evidence", policy.stdout)
 
     def test_draft_kickoff_never_instructs_promotion_or_auto_merge(self):
         item = {"id": "item", "repository_id": "repo", "target": "checked_in", "goal": "Review only",
