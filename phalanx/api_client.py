@@ -1,6 +1,7 @@
 """Authenticated Phalanx HTTP primitives shared by direct clients."""
 
 from http.client import HTTPException
+from itertools import count
 import json
 import logging
 import time
@@ -66,10 +67,12 @@ def resolve_repository(api, reference):
     return matches[0], remotes[matches[0]]
 
 
-def iter_executions(api, kind, *, endpoint="/v1/operator/executions", **filters):
+def iter_executions(api, kind, *, endpoint="/v1/operator/executions", page_limit=100, **filters):
     query = {"kind": kind, "limit": 100, **filters}
     seen = set()
-    for _ in range(100):
+    for page_number in count():
+        if page_limit is not None and page_number >= page_limit:
+            raise ExecutionPaginationError(f"observation exceeded the {page_limit}-page reconciliation bound")
         page = api(endpoint + "?" + urlencode(query))
         if (not isinstance(page, dict) or not isinstance(page.get("items"), list)
                 or "next_cursor" not in page or not isinstance(page["next_cursor"], (str, type(None)))):
@@ -82,7 +85,6 @@ def iter_executions(api, kind, *, endpoint="/v1/operator/executions", **filters)
             raise RepeatedExecutionCursor("pagination cursor repeated")
         seen.add(cursor)
         query["cursor"] = cursor
-    raise ExecutionPaginationError("observation exceeded the 100-page reconciliation bound")
 
 
 def quote_segment(value, safe=""):

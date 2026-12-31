@@ -31,12 +31,77 @@ planner do not provision resources, enable senders or authorize live changes.
   headers, URL or authentication at queue level. Verify invocation works
   through the public ingress; invocation IAM does not protect a single path
   on a public service.
-- Before raising a limit, budget concurrent instances across serving,
-  candidate and tagged revisions, times the per-process DB pool cap (default
-  eight), plus admin/backup traffic and reserve. Watch connection utilization,
+- Apply the [SQL overlap gate](#sql-overlap-gate). Watch connection utilization,
   acquisition and lock delays, cold-start time and request latency. Do not
   change max instances, concurrency, authentication or SQL attachment with
   this rollout.
+
+## SQL overlap gate
+
+This is an operator check using existing read-only observations, not a request
+for the deploy identity to connect to PostgreSQL. Before creating a candidate,
+budget all potentially live instances: the serving revision, the tagged
+candidate, and any older or tagged revisions with running instances. A
+zero-traffic revision can still hold connections while idle. For each revision
+use its maximum simultaneous instance count times its per-process
+`PHALANX_PG_MAX_CONNECTIONS` (default eight), including health and background
+work on the same pool. Do not assume a traffic limit applies to tagged
+revisions. Include any allowed temporary instances above the configured scale
+limit; if a bound cannot be established, hold the rollout.
+
+Add the operator-approved concurrent admin budget, one sampler connection
+(omit this separate slot only if included in the admin budget), and capacity
+for all other client sessions on the instance, including Cloud SQL management
+clients. Add both PostgreSQL reserves (`superuser_reserved_connections` and
+`reserved_connections`) and leave positive headroom under `max_connections`.
+For example, two one-instance revisions with six slots each, two admin slots
+excluding the sampler, one sampler, two other client slots and three reserved
+slots budget 20 of 25 slots. These are example inputs, not hosting defaults.
+
+Use a fresh, bounded read-only sample on the primary with the existing
+observer. Capture the three connection settings and group `pg_stat_activity`
+by database, role and `backend_type`, across the whole instance. Identify the
+sampler by `pid = pg_backend_pid()` so it is counted only once. Count ordinary
+`client backend` rows regardless of state or database. Count Cloud SQL
+management or admin sessions if they are client backends, not merely because of
+the role or database name. Autovacuum, background workers, auxiliary processes
+and WAL senders do not draw from PostgreSQL 17's ordinary client slots.
+`backend_type` can be hidden for other roles; charge unclassified rows
+conservatively instead of discarding them. Do not grant more access for this check.
+
+```sql
+BEGIN READ ONLY;
+SET LOCAL statement_timeout = '5s';
+SELECT name, setting FROM pg_settings
+WHERE name IN ('max_connections', 'superuser_reserved_connections',
+               'reserved_connections');
+SELECT datname, usename, backend_type, pid = pg_backend_pid() AS sampler,
+       count(*) AS connections
+FROM pg_stat_activity
+GROUP BY 1, 2, 3, 4;
+COMMIT;
+```
+
+Neither unfiltered `count(*)` from `pg_stat_activity` nor the per-database
+Cloud SQL `num_backends` gauge is a client-slot count. Use the gauge to
+corroborate the trend, not to establish available slots. Subtract only counted
+client slots (including unresolved rows charged conservatively) and both
+reserves from `max_connections` for observed headroom. In the projected budget,
+replace observed runtime and admin counts with their capacity bounds rather
+than adding them twice. Hold before candidate creation or promotion if
+observations are missing, the projection has no spare slot, or the live sample
+is already at its safe limit. Investigate confirmed client pressure or
+connection-limit errors before proposing a pool or tier change.
+
+After the traffic switch, confirm 100% traffic on the candidate and use fresh
+Cloud Monitoring `run.googleapis.com/container/instance_count` observations
+for the old revision to verify that both active and idle instances have gone.
+Wait for the metric's publication lag; missing data alone isn't a zero. Take a
+fresh SQL sample and verify that the remaining runtime connections fit the
+surviving revision's budget and that SQL headroom has recovered. If drain or
+headroom cannot be confirmed, report the promotion as unverified and stop
+further promotions; use the existing rollback criteria if service health
+regresses.
 
 ## Guarded phases
 
@@ -55,6 +120,11 @@ actual ledger, and make no schema changes. In either path, require a
 successful backup, deploy a no-traffic tagged candidate, compare its
 recorded digest to the pinned digest, run the guarded probes, and remove the
 candidate tag after success or failure.
+
+Apply the [SQL overlap gate](#sql-overlap-gate) before starting the tagged
+candidate and again before moving traffic. After switching traffic, do not
+record the promotion as healthy until the gate confirms drain and recovered
+headroom.
 
 Write a reviewed JSON file containing exactly `phase`, `queue`, `task_identity`
 and `scheduler_identity`; the sender fields are `email=numeric-subject` and the
