@@ -347,8 +347,9 @@ The runtime's session tools, not Phalanx, archive sessions. The canonical
 [cleanup policy](../phalanx/prompts/cleanup.md#creator-owned-cleanup) defines eligibility,
 including the narrowly scoped Copilot App completed-idle-writer exception to a separate native
 end/stop. Idle alone, waiting, staleness or a trust block never proves a session finished.
-`shift status` lists each Captain's `cleanup_pending` count; `shift status --captain <id>`
-adds that Captain's `ended_writers` (including closed items). Retirement automatically drains the rolling 100-writer window
+`shift status` reads `/v1/captains?view=summary`, which lists each Captain's `cleanup_pending` count but omits
+`pickup`, `sessions`, `ended_writers` and `usage_backfill`; `shift status --captain <id>` adds that Captain's
+`ended_writers` (including closed items). Retirement automatically drains the rolling 100-writer window
 against complete native inventory under the [retirement sweep](../phalanx/prompts/cleanup.md#retirement-sweep).
 `shift retirement-batch` combines a fresh native inventory projection with exact backend
 bindings and receipts; it selects work without archiving anything.

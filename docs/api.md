@@ -164,8 +164,6 @@ exact provider-scoped `session_ref` query. Verify the destination natively; the 
 not proof or a lease. Stale registrations are diagnostic only. Invalid queries never
 fall back to global lookup.
 
-`/v1/captains?view=summary` omits `pickup`, `sessions`, `ended_writers` and `usage_backfill`.
-
 Owner-authenticated `POST /v1/items` needs no Captain binding. Reuse one key and payload
 for [local pickup and shared-queue fallback](direct-path.md#captain-and-delegated-intake).
 
