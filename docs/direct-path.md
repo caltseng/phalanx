@@ -71,15 +71,12 @@ Use the actual authenticated login and numeric ID. Afterwards, Scribe's **Settin
 issue scout frequency** changes only the cadence. Scheduled Captain wakes run the passes;
 there is no separate scout session or **Run now**.
 
-Each wake advances as many pages as fit in a 90-second budget, finishing its current page
-before yielding. The next wake resumes the durable cursor without waiting for the next
-pass to become due. Wake output marks an unfinished pass `overdue` once it reaches the
-configured cadence since starting, and `last_completed_at` keeps the last successful
-completion time visible while a newer pass runs or retries.
+Each wake advances pages within a 90-second budget, finishing its current page.
+The next wake resumes the cursor regardless of cadence. An unfinished pass becomes
+`overdue` after one cadence; `last_completed_at` tracks the last successful pass.
 
-If the Scout status read fails, retry the read when the API is available. If a wake
-loses the response to a Scout claim or page update, the next wake reconciles the
-durable claim and cursor. Neither failure requires replacing the Captain.
+Retry failed Scout status reads; the next wake reconciles uncertain claims or page
+updates. Neither failure requires replacing the Captain.
 
 To avoid duplicates, add issue URLs to historical goal/context links before the first
 sighting. Other-author issues appear in Scribe **Needs you** for approval or decline.
