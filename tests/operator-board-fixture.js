@@ -38,6 +38,9 @@
   ] : [];
   const queued = {
     id: "queue", itemId: "item-queue", title: "Tidy docs", repo: "example/docs",
+    goal: "Explain how to run the dashboard locally.",
+    acceptanceCriteria: Array.from({ length: 6 }, (_, index) => "Criterion " + (index + 1)),
+    contextLinks: ["Keep the setup steps short."],
     stage: "development", status: "queued", lastAdvancedAt: hourAgo, createdAt: hourAgo, publicationMode: "draft",
     nextAction: "Waiting on a prerequisite with a very long explanation that must stay discoverable without stacking desktop metadata. " +
       "The prerequisite has not cleared and the next writer will resume this work after the dependency is ready."
@@ -231,7 +234,7 @@
         return new Promise(resolve => { pending = resolve; });
       }
       return snapshot("detail:" + id + ":" + cursor,
-        detailData([running, success, observed, ready, short, failure, draft, blocked, failedWithPr, cancelledWithPr, superseded]
+        detailData([running, success, observed, ready, short, failure, draft, queued, blocked, failedWithPr, cancelledWithPr, superseded]
           .find(row => row.id === id), cursor));
     }
   };
@@ -587,6 +590,18 @@
   let unmount = window.PhalanxOperatorBoard.mount(root, source, { endpoint });
 
   try {
+    if (new URLSearchParams(location.search).has("selection")) {
+      openReady = overviewReady = true;
+      retainSnapshots = true;
+      releaseOpen();
+      releaseOverview();
+      await tick();
+      item("queue").click();
+      await tick();
+      assert(root.querySelector("#detail-queue .goal"), "Queued item detail loaded");
+      result.textContent = "READY";
+      return;
+    }
     await tick();
     const lockup = root.querySelector(".brand-lockup");
     const header = root.querySelector(".bar");
@@ -1539,7 +1554,7 @@
     EventTarget.prototype.addEventListener = addListener;
     EventTarget.prototype.removeEventListener = removeListener;
     const preview = new URLSearchParams(location.search);
-    if (!preview.has("preview")) unmount();
+    if (!preview.has("preview") && !preview.has("selection")) unmount();
     else {
       document.documentElement.dataset.theme = preview.get("theme") || "light";
       document.documentElement.dataset.viewport = innerWidth;
