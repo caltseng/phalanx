@@ -426,8 +426,6 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
     def test_captain_records_externally_merged_work_and_repairs_a_cancelled_execution(self):
         from phalanx.external_delivery import ExternalDeliveryError, record_external_delivery
         item_id, execution_id = self.pr_item("checked_in")
-        dependent = self.ok("/v1/items", OWNER, {"repository_id": "repo", "goal": "After it", "target": "report",
-                                                  "dependencies": [{"upstream_id": item_id, "milestone": "checked_in"}]}, 201)
         api, captain = self.external_api(), self.captain["id"]
         record = lambda pr=PR_URL, **options: record_external_delivery(
             api, item_id, pr, "Owner merged it by hand", base_branch="main", captain_id=captain,
@@ -442,6 +440,9 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
         inspected = self.version(item_id)
         self.ok(f"/v1/items/{item_id}/executions/{execution_id}/cancel", OWNER,
                 {"expected_version": inspected, "reason": "Obsolete"}, headers={"Idempotency-Key": "obsolete"})
+        dependent = self.ok("/v1/items", OWNER, {"repository_id": "repo", "goal": "After it", "target": "report",
+                                                  "dependencies": [{"upstream_id": item_id, "milestone": "checked_in"}]}, 201)
+        self.assertTrue(dependent["execution"]["unmet_dependencies"][0]["stranded"])
         with self.assertRaisesRegex(APIError, "explicit repair"):
             record()
         cancelled = self.version(item_id)
@@ -451,7 +452,9 @@ class WriterDeliverySteeringTest(WriterBase, unittest.TestCase):
         self.assertEqual(record(repair=True, execution_id=execution_id, version=cancelled), repaired)
         with self.assertRaisesRegex(APIError, "only to a cancelled execution"):
             record(repair=True)
-        self.assertEqual(self.ok(f"/v1/items/{dependent['id']}", OWNER)["execution"]["state"]["status"], "queued")
+        downstream = self.ok(f"/v1/items/{dependent['id']}", OWNER)["execution"]
+        self.assertEqual(downstream["state"]["status"], "queued")
+        self.assertEqual(downstream["unmet_dependencies"], [])
         timeline = self.ok(f"/v1/items/{item_id}/executions/{execution_id}/timeline", OWNER)
         details = next(event["details"] for event in timeline if event["event"] == "external_delivery")
         self.assertEqual((details["repair"], details["previous_status"], details["captain_id"]),
@@ -909,7 +912,7 @@ class WriterDeliveryTest(WriterBase, unittest.TestCase):
                 ended = self.ok(route + "/writer/withdraw", RUNNER, dict(withdrawal, stopped=True))
                 self.assertEqual((ended["state"]["stopping"], ended["state"]["pending_output"],
                                   ended["writer"]["state"]), (None, disposition, "ended"))
-                closed = self.wait_execution(binding["item_id"], disposition)
+                closed = self.wait_execution(binding["item_id"], disposition, retry_store_busy=True)
                 self.assertEqual(closed["state"]["status"], disposition)
                 markdown = self.ok(route + "/report", OWNER)
                 self.assertIn("Stop delivery", markdown)
@@ -1172,6 +1175,48 @@ class WriterDeliveryTest(WriterBase, unittest.TestCase):
                          ("waiting_for_input", "owner reply"))
 
 
+    def test_off_base_merge_strands_unmet_pr_dependencies(self):
+        for target, milestone in (("ready_for_check_in", "checked_in"),
+                                  ("checked_in", "checked_in"),
+                                  ("checked_in", "ready_for_check_in")):
+            with self.subTest(target=target, milestone=milestone):
+                self.assert_off_base_merge_strands_pr_dependency(target, milestone)
+
+    def assert_off_base_merge_strands_pr_dependency(self, target, milestone):
+        replacement, token = self.publish(target)
+        self.submit(token, replacement, pr_url=PR_URL)
+        ready = self.observe(replacement)
+        completed = target == "ready_for_check_in"
+        self.assertEqual(ready["state"]["status"], "completed" if completed else "waiting_for_external")
+        root, execution_id = self.pr_item("checked_in")
+        dependent, _ = self.pr_item("report", dependencies=[
+            {"upstream_id": root, "milestone": milestone}])
+        waiting, _ = self.pr_item("report", dependencies=[
+            {"upstream_id": replacement["item_id"], "milestone": milestone}])
+
+        def open_dependent():
+            page = self.ok("/v1/operator/executions?kind=open", OWNER)
+            return next(row for row in page["items"] if row["item_id"] == waiting)
+
+        self.assertNotIn("stranded_dependencies", open_dependent())
+        merged = self.observe(replacement, base_ref="dev", state="closed", merged=True,
+                              merge_commit=MERGE, merged_at="2026-11-24T06:33:57Z",
+                              merge_method="squash_or_rebase")
+        self.assertEqual(merged["state"]["status"], "completed" if completed else "waiting_for_input")
+        edge, = open_dependent()["stranded_dependencies"]
+        self.assertEqual((edge["upstream_id"], edge["milestone"]), (replacement["item_id"], milestone))
+        self.assertIn("merged into the wrong branch", edge["reason"])
+
+        route = f"/v1/items/{root}/executions/{execution_id}"
+        before = self.ok(f"/v1/items/{root}", OWNER)["execution"]
+        self.ok(route + "/cancel", OWNER, {
+            "expected_version": before["version"], "reason": "Withdraw work",
+            "superseded_by": [replacement["item_id"]],
+        }, method="POST", code=409)
+        self.assertEqual(self.ok(f"/v1/items/{root}", OWNER)["execution"]["version"], before["version"])
+        original, = self.ok(f"/v1/items/{dependent}", OWNER)["execution"]["unmet_dependencies"]
+        self.assertEqual(original["upstream_id"], root)
+
     def test_completed_ready_merge_advances_once_and_releases_check_in_dependency(self):
         for head, ancestry in ((HEAD, {}), (OTHER, {"merged_head_ancestor": HEAD})):
             with self.subTest(head=head):
@@ -1188,6 +1233,11 @@ class WriterDeliveryTest(WriterBase, unittest.TestCase):
                                           method="POST")["writer"]["attempt_id"])
                 merge = dict(state="closed", merged=True, head_sha=head, merge_commit=MERGE,
                              merged_at="2026-11-24T06:33:57Z", merge_method="squash_or_rebase", **ancestry)
+                incomplete = self.observe(binding, **(merge | {"merged_at": None}))
+                self.assertEqual(incomplete["version"], ready["version"])
+                page = self.ok("/v1/operator/executions?kind=open", OWNER)
+                row = next(row for row in page["items"] if row["item_id"] == dependent)
+                self.assertNotIn("stranded_dependencies", row)
                 done = self.observe(binding, **merge)
                 self.assertEqual((done["state"]["status"], done["version"]),
                                  ("completed", ready["version"] + 1))

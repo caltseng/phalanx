@@ -494,6 +494,23 @@ class WakeBackoffTest(unittest.TestCase):
                       wait_age=shift.QUESTION_ESCALATION_SECONDS - 5 * 60)])
         self.assertEqual(due_question_deadline["seconds"], 5 * 60)
 
+    def test_stranded_dependency_is_actionable_until_repaired(self):
+        item = self.item()
+        item.update(item_id="dependent", id="dependent-execution", version=2)
+        item["stranded_dependencies"] = [
+            {"upstream_id": "cancelled-root", "milestone": "checked_in", "reason": "Prerequisite was cancelled"}]
+        wake = self.recommend(items=[item])
+        self.assertTrue(wake["actionable"])
+        action, = wake["required_dependency_actions"]
+        self.assertEqual((action["item_id"], action["prerequisite_id"], action["milestone"]),
+                         (item["item_id"], "cancelled-root", "checked_in"))
+        self.assertTrue(action["repair_options"])
+
+        del item["stranded_dependencies"]
+        wake = self.recommend(items=[item])
+        self.assertFalse(wake["actionable"])
+        self.assertEqual(wake["required_dependency_actions"], [])
+
     def test_next_wake_never_passes_reinforcement_or_rotation(self):
         self.assertEqual(self.recommend(3600, age=timedelta(minutes=80))["seconds"], 600)
         self.assertEqual(self.recommend(3600, age=timedelta(minutes=180, seconds=30),

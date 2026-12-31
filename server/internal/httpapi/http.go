@@ -29,19 +29,28 @@ type Handler struct {
 	GoogleIntake    *GoogleIntake   // nil disables Google access-token intake
 	Operations      context.Context // nil preserves the local unbounded drain
 	Admission       context.Context
-	dispatch        func() // test-only barrier at mutation dispatch, never wire/config input
+	Maintenance     *MaintenanceReceiver // nil disables the protected maintenance receiver
+	dispatch        func()               // test-only barrier at mutation dispatch, never wire/config input
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Only the top-level pipeline reaches the receiver: MCP re-enters serveHTTP.
+	if h.Maintenance != nil && r.URL.Path == MaintenancePath {
+		h.serveMaintenance(w, r)
+		return
+	}
+	if !h.admit(w) {
+		return
+	}
+	if h.Maintenance != nil && h.Maintenance.External {
+		r, w = h.maintenanceProducer(r, w)
+	}
 	h.serveHTTP(w, r, match, false)
 }
 
 // Pass the matcher through to MCP so tool calls can re-enter this pipeline without a
 // dependency from the route table's handlers back to the table initializer.
 func (h *Handler) serveHTTP(w http.ResponseWriter, r *http.Request, match routeMatcher, recheckIntake bool) {
-	if !h.admit(w) {
-		return
-	}
 	route, allowed := match(r.URL.Path, r.Method)
 	if route.routeSpec == nil {
 		writeJSON(w, http.StatusNotFound, map[string]any{"detail": "Not Found"})

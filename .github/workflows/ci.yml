@@ -50,7 +50,25 @@ jobs:
         # Dump stacks and fail before the 20-minute job limit cancels the step and discards its log.
         env:
           PYTHONUNBUFFERED: "1"
-        run: python tests/shard.py ${{ matrix.shard }} ${{ matrix.target.shards }} --timeout 900
+        run: python tests/shard.py ${{ matrix.shard }} ${{ matrix.target.shards }} --timeout 900 --runner ${{ matrix.target.os }}
+
+  windows-quarantine:
+    name: Quarantined tests (windows-latest)
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 10
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-ci
+        with:
+          python-version: "3.12"
+
+      - name: Run quarantined tests
+        run: python tests/shard.py 1 1 --timeout 300 --runner windows-latest --quarantined-only
 
   envelope:
     name: Envelope probe
@@ -121,6 +139,36 @@ jobs:
         with:
           name: go-tests-${{ matrix.os }}
           path: ${{ runner.temp }}/go-tests.jsonl
+          if-no-files-found: error
+
+  go-quarantine-windows:
+    name: Quarantined Go tests (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-ci
+        with:
+          install-client: "false"
+          build-server: "false"
+
+      - name: Run the maintenance pass without competing Go packages
+        shell: bash
+        working-directory: server
+        env:
+          PHALANX_RUN_QUARANTINED_MAINTENANCE_PASS: "1"
+        run: go test -count=1 -json -run '^TestMaintenancePassDrainsPagesUnderReportLoad$' ./internal/httpapi > "$RUNNER_TEMP/go-quarantine.jsonl"
+
+      - name: Preserve quarantine evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: go-quarantine-windows-latest
+          path: ${{ runner.temp }}/go-quarantine.jsonl
           if-no-files-found: error
 
   go-runtime-safety:

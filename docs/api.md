@@ -127,6 +127,7 @@ Prerequisites name an upstream item and a milestone. A successful claim returns 
 `dependencies` snapshot with each upstream's exact revision, stored on the claim event and
 returned on claim replay even if the upstream is later rerun. Large fan-outs refresh in
 batches, so later dependents can become eligible after the upstream commits.
+See [prerequisite cancellation](work-items.md#cancelling-prerequisites).
 
 See [delivery results](writer-operations.md#delivery-results).
 
@@ -182,7 +183,7 @@ A wake returns the canonical workflow when an interval is due. Acknowledgement
 (409), and late or duplicate acknowledgements cannot undo progress. Heartbeats never
 acknowledge reminders, and missed intervals coalesce on the next wake.
 
-### Removing obsolete Captain registrations
+## Removing obsolete Captain registrations
 
 Removal hides an ended registration from lists, routing and Scribe, retaining its row,
 history, successors and archive-safety evidence. The owner attests that an exact-identity

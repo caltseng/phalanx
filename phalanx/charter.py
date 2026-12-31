@@ -16,6 +16,7 @@ from .session_links import PREFIX, captain_lookup_route, session_reference
 CHARTER_LISTS = ("repositories", "allowed_actions", "escalate", "stop_when")
 # Elapsed-time rotation. Actual degradation remains an independent reason to hand off.
 SHIFT_DEFAULTS = {"max_hours": 24}
+WRITER_STALL_DEFAULT_SECONDS = 1800
 
 
 class ShiftError(ValueError):
@@ -47,6 +48,9 @@ def load_config(path, *, home=None):
         raise ShiftError("Shift config repositories must map repository IDs to checkout settings")
     if "workspace_read_only" in config and type(config["workspace_read_only"]) is not bool:
         raise ShiftError("Shift config workspace_read_only must be a boolean")
+    stall_seconds = config.get("writer_stall_seconds", WRITER_STALL_DEFAULT_SECONDS)
+    if type(stall_seconds) is not int or stall_seconds < 1:
+        raise ShiftError("Shift config writer_stall_seconds must be a positive integer")
     for repository, mapping in config["repositories"].items():
         if "checks_environment" in mapping:
             environment = mapping["checks_environment"]

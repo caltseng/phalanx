@@ -228,12 +228,20 @@ func (a *App) OperatorList(ctx context.Context, request contract.OperatorQuery, 
 		if current.Titles, err = operatorDependencyTitles(tx, rows); err != nil {
 			return err
 		}
+		var stranded map[string][]unmet
+		if request.Kind == "open" && len(rows) > 0 {
+			stranded, err = operatorStrandedDependencies(tx, rows)
+			if err != nil {
+				return err
+			}
+		}
 		items := []OperatorSummary{}
 		for _, row := range rows {
 			item, err := operatorSummary(row, now, current, cancellations[row.ID])
 			if err != nil {
 				return err
 			}
+			item.StrandedDependencies = stranded[row.ItemID]
 			items = append(items, item)
 		}
 		var cursor *string

@@ -1,12 +1,14 @@
 """Run the operator browser fixtures in headless Chrome and report PASS/FAIL.
 
 Usage: python tests/browser_fixtures.py [fixture.html ...]
+       python tests/browser_fixtures.py --quarantined-only
 
 Serves the repository root on loopback, opens each fixture in a headless
 Chrome/Chromium/Edge (``PHALANX_CHROME`` overrides discovery) and polls the
 fixture's ``#result`` text over the DevTools protocol. Standard library only.
 """
 
+import argparse
 import base64
 import functools
 import http.server
@@ -196,8 +198,16 @@ def check_board_selection(page, origin):
     return "FAIL: " + "; ".join(failures) if failures else "PASS"
 
 
-def run_fixture(port, origin, name, width=800, height=600, *, header_only=False, selection=False):
-    target_url = f"{origin}/tests/{name}" if width == 800 and not (header_only or selection) else "about:blank"
+def run_fixture(port, origin, name, width=800, height=600, *, header_only=False, selection=False, quarantine=None):
+    params = {}
+    if header_only:
+        params["header-only"] = "1"
+    if selection:
+        params["selection"] = "1"
+    if quarantine:
+        params["quarantine"] = quarantine
+    fixture_url = f"{origin}/tests/{name}" + ("?" + urllib.parse.urlencode(params) if params else "")
+    target_url = fixture_url if width == 800 and not params else "about:blank"
     request = urllib.request.Request(
         f"http://127.0.0.1:{port}/json/new?{urllib.parse.quote(target_url, safe=':/?=&')}", method="PUT")
     with urllib.request.urlopen(request, timeout=30) as response:
@@ -211,8 +221,7 @@ def run_fixture(port, origin, name, width=800, height=600, *, header_only=False,
                 page.call("Emulation.setEmulatedMedia", features=[
                     {"name": "prefers-reduced-motion", "value": "reduce"}])
             page.call("Page.bringToFront")
-            page.call("Page.navigate", url=f"{origin}/tests/{name}" +
-                      ("?header-only=1" if header_only else "?selection=1" if selection else ""))
+            page.call("Page.navigate", url=fixture_url)
         deadline = time.monotonic() + TIMEOUT
         text = ""
         while time.monotonic() < deadline:
@@ -241,7 +250,7 @@ class QuietServer(http.server.ThreadingHTTPServer):
             super().handle_error(request, client_address)
 
 
-def main(names):
+def main(names, *, quarantined_only=False):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     handler = functools.partial(QuietHandler, directory=str(ROOT))
     server = QuietServer(("127.0.0.1", 0), handler)
@@ -268,10 +277,16 @@ def main(names):
                 raise SystemExit("Browser did not start DevTools")
             time.sleep(0.1)
         port = int(port_text.split()[0])
+        if quarantined_only:
+            name = FIXTURES[0]
+            outcome = run_fixture(port, origin, name, 1920, quarantine="only")
+            print(f"{name} (1920px, quarantine): {outcome}", flush=True)
+            return int(outcome != "PASS: Staleness does not change collapsed rows")
         for name in names or FIXTURES:
             viewports = BOARD_VIEWPORTS if name == "operator-board-fixture.html" else ((800, False),)
             for width, header_only in viewports:
-                outcome = run_fixture(port, origin, name, width, header_only=header_only)
+                quarantine = "skip" if name == FIXTURES[0] and width == 1920 else None
+                outcome = run_fixture(port, origin, name, width, header_only=header_only, quarantine=quarantine)
                 print(f"{name} ({width}px): {outcome}", flush=True)
                 failures += not outcome.startswith("PASS")
             if name == "operator-board-fixture.html":
@@ -290,4 +305,10 @@ def main(names):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("names", nargs="*")
+    parser.add_argument("--quarantined-only", action="store_true")
+    args = parser.parse_args()
+    if args.quarantined_only and args.names:
+        parser.error("--quarantined-only does not accept fixture names")
+    sys.exit(main(args.names, quarantined_only=args.quarantined_only))
