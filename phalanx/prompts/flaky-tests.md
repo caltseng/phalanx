@@ -58,6 +58,17 @@ same test within 7 days. Aggregate check conclusions are not test evidence.
   with no intervening attributed failure, after a verified no-change disposition, or when
   evidence expires. Clearing the flag does not relax quarantine or merge requirements.
 
+## Captain: shared quarantine soak
+
+After the fix merges on `main`, enroll the re-enable item with
+`target_branch: main`, verified merge SHA, merge time, and exact registry test/runner pairs as
+`quarantine_monitor`. Passive monitors consume no writer slot. If the server
+flags `quarantine_soak_overdue`, inspect the shared workflow and restore missing
+evidence or dispatch one shared batch; do not dispatch work just to watch it.
+Only pick up the item after the server queues re-enablement or investigation.
+Investigation keeps the quarantine in place; arrange fresh writerless enrollment
+after the corrected fix merges.
+
 ## Quarantine writer: close without a PR
 
 If the named test did not fail in the cited attempts, use `not_flaky`. If the root cause was

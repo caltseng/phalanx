@@ -49,17 +49,18 @@ type SourceIssue struct {
 }
 
 type Intake struct {
-	RepositoryID       string         `json:"repository_id"`
-	Goal               string         `json:"goal"`
-	Target             string         `json:"target"`
-	ContextLinks       []string       `json:"context_links"`
-	AcceptanceCriteria []string       `json:"acceptance_criteria"`
-	TargetBranch       *string        `json:"target_branch"`
-	Priority           string         `json:"priority"`
-	Label              *string        `json:"label"`
-	Dependencies       []Prerequisite `json:"dependencies"`
-	PublicationMode    string         `json:"publication_mode"`
-	SourceIssue        *SourceIssue   `json:"source_issue,omitempty"`
+	RepositoryID       string             `json:"repository_id"`
+	Goal               string             `json:"goal"`
+	Target             string             `json:"target"`
+	ContextLinks       []string           `json:"context_links"`
+	AcceptanceCriteria []string           `json:"acceptance_criteria"`
+	TargetBranch       *string            `json:"target_branch"`
+	Priority           string             `json:"priority"`
+	Label              *string            `json:"label"`
+	Dependencies       []Prerequisite     `json:"dependencies"`
+	PublicationMode    string             `json:"publication_mode"`
+	SourceIssue        *SourceIssue       `json:"source_issue,omitempty"`
+	QuarantineMonitor  *QuarantineMonitor `json:"quarantine_monitor,omitempty"`
 	// Actor is the authenticated principal set by the HTTP layer, never the request body.
 	Actor string `json:"-"`
 }
@@ -271,7 +272,16 @@ func ValidateIntake(value any, keys []string) (Intake, []Issue) {
 			v.issue("Input should be a valid object", at)
 		}
 	}
-	v.extras(keys, []string{"repository_id", "goal", "target", "context_links", "acceptance_criteria", "target_branch", "priority", "label", "dependencies", "publication_mode", "source_issue"}, prefix)
+	if x, ok := body["quarantine_monitor"]; ok {
+		result.QuarantineMonitor = v.quarantineMonitor(x, location(prefix, "quarantine_monitor"))
+		if result.Target != "checked_in" || result.PublicationMode != "ready" {
+			v.issue("Quarantine monitors require ready checked_in work", location(prefix, "quarantine_monitor"))
+		}
+		if result.TargetBranch != nil && *result.TargetBranch != "main" {
+			v.issue("Quarantine monitors require the main branch", location(prefix, "target_branch"))
+		}
+	}
+	v.extras(keys, []string{"repository_id", "goal", "target", "context_links", "acceptance_criteria", "target_branch", "priority", "label", "dependencies", "publication_mode", "source_issue", "quarantine_monitor"}, prefix)
 	if len(v.issues) == 0 && result.Target == "report" && result.PublicationMode == "draft" {
 		v.issue("Value error, Draft publication requires a PR target", prefix)
 	}
@@ -327,6 +337,9 @@ func (request Intake) Material() map[string]any {
 	}
 	if request.SourceIssue != nil {
 		result["source_issue"] = request.SourceIssue
+	}
+	if request.QuarantineMonitor != nil {
+		result["quarantine_monitor"] = request.QuarantineMonitor
 	}
 	return result
 }

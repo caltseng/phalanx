@@ -16,8 +16,13 @@ func (tx *Tx) ReplaceLinks(itemID string, links []storage.Link) error {
 	return nil
 }
 
+func (tx *Tx) UpdateItemRequest(itemID, request string) error {
+	_, err := tx.conn.ExecContext(tx.ctx, "UPDATE work_items SET request_json=? WHERE id=?", request, itemID)
+	return err
+}
+
 func (tx *Tx) SteerItem(itemID, request string, executionID string, version int64, state, now string, priority int) error {
-	if _, err := tx.conn.ExecContext(tx.ctx, "UPDATE work_items SET request_json=? WHERE id=?", request, itemID); err != nil {
+	if err := tx.UpdateItemRequest(itemID, request); err != nil {
 		return err
 	}
 	_, err := tx.conn.ExecContext(tx.ctx, "UPDATE executions SET version=?,state_json=?,updated_at=?,queue_priority=? WHERE id=?",

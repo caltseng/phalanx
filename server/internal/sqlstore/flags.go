@@ -270,6 +270,31 @@ func (tx *Tx) ActiveOverdue(cutoff, executionID string, limit int) ([]storage.Ac
 	return result, rows.Err()
 }
 
+func (tx *Tx) QuarantineWaits(executionID string) ([]storage.QuarantineWait, error) {
+	query := `SELECT item_id,id,state_json FROM executions WHERE stage=` + tx.text("development") +
+		` AND status=` + tx.text("waiting_for_external") +
+		` AND ` + tx.json("state_json", "quarantine_soak", "merged_at") + ` IS NOT NULL`
+	var parameters []any
+	if executionID != "" {
+		query += " AND id=?"
+		parameters = append(parameters, executionID)
+	}
+	rows, err := tx.conn.QueryContext(tx.ctx, query, parameters...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []storage.QuarantineWait
+	for rows.Next() {
+		var row storage.QuarantineWait
+		if err := rows.Scan(&row.ItemID, &row.ExecutionID, &row.StateJSON); err != nil {
+			return nil, err
+		}
+		result = append(result, row)
+	}
+	return result, rows.Err()
+}
+
 func (tx *Tx) ObservationProjections(executionID string) ([]storage.ObservationProjection, error) {
 	query := `WITH latest AS (
 		SELECT o.*,e.item_id,e.state_json,e.handoff_head,e.updated_at AS closed_at,

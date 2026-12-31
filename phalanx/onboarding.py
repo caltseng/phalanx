@@ -29,10 +29,13 @@ def discover_ready_checks(remote: str, base_branch: str, token: str | None) -> t
     checks, seen = [], set()
     for run in evidence.check_runs:
         app = (run.get("app") or {}).get("id")
-        identity = ("check_run", run.get("name"), app)
-        if isinstance(run.get("name"), str) and identity not in seen:
+        name = run.get("name")
+        if not isinstance(name, str) or name.startswith("Quarantine soak / "):
+            continue
+        identity = ("check_run", name, app)
+        if identity not in seen:
             seen.add(identity)
-            checks.append({"name": run["name"], "kind": "check_run", **({"app_id": app} if app else {})})
+            checks.append({"name": name, "kind": "check_run", **({"app_id": app} if app else {})})
     for status in evidence.statuses:
         identity = ("status", status.get("context"), None)
         if isinstance(status.get("context"), str) and identity not in seen:

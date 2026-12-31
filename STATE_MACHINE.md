@@ -16,6 +16,8 @@ flowchart TD
     accDescr: One writer develops, self-reviews and publishes a primary PR. Reconciler observations verify delivery. Reports use drafting, exact-revision review and server storage. Findings loop back without a separate PR executor.
     Start([New execution]) --> Kind{Output type}
     Kind -->|Pull request| Dev[Development]
+    Kind -->|Quarantine monitor| Soak[Writerless development wait]
+    Soak -->|Threshold reached or failure attributed| Dev
     Kind -->|Field report| Draft[Report drafting]
     Dev -->|Candidate commit| Self[Self review]
     Dev -->|Linked flaky flag resolved; evidence report stored| Done
@@ -165,6 +167,7 @@ stateDiagram-v2
 | External delivery | Owner or acting Captain, version-checked, with no active writer or open attempt, records a verified merge of a `checked_in` item's work made outside Phalanx. Completes as delivery would, with actor, reason and merge evidence in the timeline, and releases dependents. Repairs a `cancelled` execution only with explicit `repair`. |
 | Finalize report | Persist terminal intent, then store/reuse exact artifact and close atomically. Retry independently of pause. |
 | Rerun | New linked execution with explicit target; preserve old history and reconcile existing outputs before repeating effects. |
+| Quarantine soak | Ready `checked_in` intake or a closed item's rerun may start writerless in Development / Waiting for external. Versioned first-attempt batch observations advance exact test/runner streaks. An attributed failure or completion of every streak queues Development for investigation or re-enablement, respectively. |
 
 Delivery retains a live writer even without an open attempt, including in `waiting_for_input`
 and after its reply. A stopping writer can confirm after reconciling effects; otherwise the

@@ -446,6 +446,9 @@ func (a *App) RegisterWriter(ctx context.Context, itemID, executionID string, re
 		if err != nil {
 			return err
 		}
+		if monitoringQuarantine(state) {
+			return &Conflict{"Quarantine soak is monitoring without a writer"}
+		}
 		current, err := tx.OpenWriterRecord(executionID)
 		if err != nil {
 			return err
