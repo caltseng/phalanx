@@ -304,6 +304,15 @@ class MaintenanceRolloutTest(unittest.TestCase):
         with self.assertRaisesRegex(Refusal, "maxScale"):
             deploy["verify_service"](self.service, after, cutover)
 
+    def test_ordinary_deploy_preserves_unmanaged_sidecars(self):
+        self.before["spec"]["containers"].append({"name": "sidecar", "image": "registry/sidecar"})
+        template = json.loads(json.dumps(self.before))
+        self.service["spec"] = {"template": template}
+        self.assertEqual(deploy["ordinary_epoch"](self.service, self.before, None), {})
+        template["spec"]["containers"][1]["env"] = [{"name": deploy["EPOCH"], "value": "42"}]
+        with self.assertRaisesRegex(Refusal, "exactly one container"):
+            deploy["ordinary_epoch"](self.service, self.before, None)
+
     def test_regular_deploy_advances_epoch_without_switching_modes(self):
         receiver = deploy["declared_revision"](self.before, self.declare("receiver-only"))
         with mock.patch.object(cloud_run_deploy.time, "time_ns", return_value=0):

@@ -213,8 +213,14 @@ def next_epoch(service: dict, env: dict, floor: int | str = 0) -> str:
 
 
 def ordinary_epoch(service: dict, before: dict, floor: str | None) -> dict:
-    env = revision_env(before)
     template = service.get("spec", {}).get("template", before)
+    if floor is None and not any(
+            entry["name"].startswith(MAINTENANCE)
+            for revision in (before, template)
+            for container in revision.get("spec", {}).get("containers", [])
+            for entry in container.get("env", [])):
+        return {}
+    env = revision_env(before)
     latest = revision_env(template)
     # Traffic rollback does not reset the template used by gcloud deploy.
     settings = {key for key in env.keys() | latest.keys() if key.startswith(MAINTENANCE) and key != EPOCH}

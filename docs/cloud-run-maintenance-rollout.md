@@ -46,8 +46,15 @@ deployments and wait for active runs to finish. Save the service and its
 Keep a known-good **loop-enabled** rollback snapshot from before external
 mode; the immediate predecessor of request billing also uses external
 maintenance and is not the fallback to use if maintenance itself fails.
-Keep snapshots private. Reuse the guarded workflow's schema/commit plan, pinned
-digest verification, successful backup, no-traffic candidate and probe steps.
+Keep snapshots private. Use the guarded workflow's schema/commit plan for
+an image change. A configuration-only phase can reuse the currently serving
+image: the automatic plan intentionally skips that commit. For that path,
+pin the serving revision's recorded immutable digest, confirm its build
+identity and that both it and the rollback image support the database's
+actual ledger, and make no schema changes. In either path, require a
+successful backup, deploy a no-traffic tagged candidate, compare its
+recorded digest to the pinned digest, run the guarded probes, and remove the
+candidate tag after success or failure.
 
 Write a reviewed JSON file containing exactly `phase`, `queue`, `task_identity`
 and `scheduler_identity`; the sender fields are `email=numeric-subject` and the
