@@ -55,6 +55,9 @@ type Tx interface {
 	SetDependencyAuditCursor(cursor *string) error
 	HasDependencyJobs() (bool, bool, error)
 	FirstDependencyJob() (string, string, error)
+	EarliestFinalization() (*int64, error)
+	MaintenanceWake() (MaintenanceWake, error)
+	SaveMaintenanceWake(MaintenanceWake) error
 	StoredFlags(executionID string) ([]FlagRecord, error)
 	RaiseFlag(row FlagRecord) (FlagRecord, error)
 	ClearFlag(kind, itemID, executionID, captainID string) (bool, error)
