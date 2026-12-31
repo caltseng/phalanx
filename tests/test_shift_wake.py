@@ -16,6 +16,7 @@ from unittest import mock
 from phalanx import prepared_checks, prepared_native, shift, shift_cli, workspaces
 from phalanx.api_client import APIClient, APIError
 from phalanx.charter import load_charter
+from phalanx.github import GitHubError
 from phalanx.issue_scout_client import scout as shift_scout
 from phalanx.work_cli import credential
 
@@ -285,6 +286,67 @@ class PreparedChecksTest(unittest.TestCase):
 
 
 class ShiftWakeTest(ShiftFixture, unittest.TestCase):
+    def _bound_writer(self, captain, session):
+        item = self.item(target="checked_in")
+        launched = shift.launch(self.api, self.config, self.charter, captain, item["id"])
+        route = f"/v1/items/{item['id']}/executions/{launched['execution_id']}"
+        self.api(route + "/writer", method="PATCH", body={
+            "captain_id": captain, "writer_id": launched["writer"]["id"], "session_id": session})
+        return launched, route
+
+    def test_wake_surfaces_external_wait_only_when_all_referenced_prs_are_terminal(self):
+        captain = shift.start(self.api, self.charter, "resume-captain", config=self.config)["captain"]["id"]
+        writer, route = self._bound_writer(captain, "parked-writer")
+        base_url, token = credential(Path(writer["worktree"]))
+        writer_api = APIClient(base_url, token).call
+        binding = writer_api("/v1/writer")
+        writer_api(route + "/result", body={
+            "attempt_id": binding["writer"]["attempt_id"], "stage": "development",
+            "expected_version": binding["version"], "outcome": "external_wait",
+            "wait": {"reason": "Wait for prerequisites",
+                     "trigger": "https://github.com/e/o/pull/27 and other #28/#30"}})
+
+        def wake():
+            return shift.wake(self.api, self.charter, captain, config=self.config)
+
+        with mock.patch.dict(os.environ, {"PHALANX_GITHUB_TOKEN": "fixture"}), \
+                mock.patch.object(shift, "GitHubClient") as github:
+            lookup = github.return_value.get_pull_request
+            merged = SimpleNamespace(state="closed", merged=True)
+            closed = SimpleNamespace(state="closed", merged=False)
+            lookup.side_effect = [merged, closed, SimpleNamespace(state="open", merged=False)]
+            self.assertEqual(wake()["resume_trigger_met"], [])
+            lookup.side_effect = [merged, closed, GitHubError("get pull request", "unavailable")]
+            uncertain = wake()
+            self.assertEqual(uncertain["resume_trigger_met"], [])
+            self.assertIn("https://github.com/e/o/pull/30", uncertain["resume_trigger_observation_errors"])
+            lookup.side_effect = [merged, closed, merged]
+            observed = wake()
+            entry, = observed["resume_trigger_met"]
+            self.assertEqual(entry["session_id"], "parked-writer")
+            self.assertEqual(entry["execution_id"], writer["execution_id"])
+            self.assertEqual(entry["pull_requests"], {"https://github.com/e/o/pull/27": "merged",
+                                                      "https://github.com/e/o/pull/28": "closed",
+                                                      "https://github.com/e/o/pull/30": "merged"})
+            self.assertEqual(observed["status"]["items"][0]["status"], "waiting_for_external")
+
+    def test_wake_flags_old_binding_without_progress_but_respects_threshold_and_recent_progress(self):
+        captain = shift.start(self.api, self.charter, "stall-captain", config=self.config)["captain"]["id"]
+        writer, _ = self._bound_writer(captain, "stalled-writer")
+        old = (datetime.now(UTC) - timedelta(minutes=35)).isoformat()
+        with write_transaction(self.database) as db:
+            db.execute("UPDATE writers SET confirmed_at=? WHERE id=?", (old, writer["writer"]["id"]))
+        observed = shift.wake(self.api, self.charter, captain, config=self.config)
+        entry, = observed["writer_stalled"]
+        self.assertEqual(entry["session_id"], "stalled-writer")
+        self.assertIsNone(entry["last_progress_at"])
+        relaxed = shift.wake(self.api, self.charter, captain,
+                             config={**self.config, "writer_stall_seconds": 3600})
+        self.assertEqual(relaxed["writer_stalled"], [])
+        base_url, token = credential(Path(writer["worktree"]))
+        APIClient(base_url, token).call("/v1/writer/progress", body={"note": "Unblocked"})
+        self.assertEqual(shift.wake(self.api, self.charter, captain, config=self.config)["writer_stalled"], [])
+
     def test_wake_requires_quarantine_intake_until_an_open_item_names_the_flag(self):
         captain = shift.start(self.api, self.charter, "flaky-action", config=self.config)["captain"]["id"]
         kind = "flaky_test_suspected_" + "a" * 24

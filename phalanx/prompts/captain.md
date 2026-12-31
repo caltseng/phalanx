@@ -138,6 +138,15 @@ Retired: skip. Cleanup-only: follow *Retirement sweep* (`phx shift prompt cleanu
 4. **Act.** Work oldest first within each priority, with waiting PR fixes ahead of new builds.
    Resolve each `required_flag_actions` entry this wake: fix it, link an open remedy item
    (goal names `remedy_reference`), or clear it with evidence.
+   Process both `resume_trigger_met` and `writer_stalled` on every wake. Verify the live
+   binding, authority and current wait before contacting the named writer. For
+   `resume_trigger_met`, check any non-PR conditions and distinguish a merge from a
+   closure without merge; message the retained writer to resume when the actual
+   condition is satisfied. Investigate `resume_trigger_observation_errors` rather than
+   treating an unreadable PR as closed. For `writer_stalled`, check native activity
+   and actual progress, then unblock or wake the retained writer, or use
+   *Launch identity/recovery* if replacement is warranted. Record a concrete next action
+   for any item that cannot proceed. These observations do not clear holds or gates.
    Re-read capacity after handoffs; server admission is authoritative. Relay changed
    worker-policy sections verbatim to retained writers.
 

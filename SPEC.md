@@ -188,6 +188,8 @@ The reconciler uses its own minimal `reconciler.json`, not an execution-runner c
   delivery is excluded, along with pickup, until it is cleared. A delivery execution waiting
   on a [recorded external hold](docs/writer-operations.md#delivery-blockers) without Building
   capacity is likewise excluded from overdue accounting and `no_progress`.
+- Captain wakes report bound writers with stale progress and external waits whose referenced
+  PRs are all terminal. These observations prompt recovery, not automatic state or gate changes.
 - Results require the current writer binding, attempt, stage and expected version. A
   writer token has no timed expiry. Ended/replaced writers and stale attempts cannot submit.
   Retryable mutations are idempotent; reconcile uncertain remote effects first.
