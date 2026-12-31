@@ -44,6 +44,7 @@ CLI Python selections fail with migration guidance; there is no fallback.
 | `PHALANX_GOOGLE_CLIENT_ID`, `PHALANX_GOOGLE_CLIENT_SECRET`, `PHALANX_GOOGLE_REDIRECT_URL`, `PHALANX_GOOGLE_ALLOWED_EMAILS`, `PHALANX_SESSION_SECRET` | Optional Scribe Google sign-in; all five or none, or startup fails. See [Google sign-in for Scribe](../docs/google-sign-in.md). |
 | `PHALANX_GOOGLE_VIEWER_EMAILS` | Optional read-only Scribe viewers; requires Google sign-in. See [read-only viewers](../docs/google-sign-in.md#read-only-viewers). |
 | `PHALANX_GOOGLE_INTAKE_CLIENT_ID`, `PHALANX_GOOGLE_INTAKE_EMAILS` | Optional Google access-token intake (intake routes only); both or neither, or startup fails. See [ChatGPT dispatch](../docs/chatgpt-dispatch.md). |
+| `PHALANX_MAINTENANCE_*` | Opt-in protected maintenance receiver; all or none, or startup fails. See [maintenance receiver](#maintenance-receiver). |
 | `PHALANX_HOME` | Existing muster location for client identity. Expanded absolute paths are filesystem-resolved; unset or relative values report no home. |
 | `PHALANX_LOCAL_BOARD` | Unset or `0` by default. `1` enables the directly accessed loopback-only board; never enable behind a proxy or tunnel. |
 | `FORWARDED_ALLOW_IPS` | Trusted proxy peers, default `127.0.0.1`; an explicit empty value trusts none. Forwarding never grants anonymous board access or bearer authority. |
@@ -110,6 +111,32 @@ with `PHALANX_STORAGE=postgres`, `PHALANX_POSTGRES_DSN` and `PHALANX_DB` unset;
 schema administration, roles and grants are in the
 [PostgreSQL reference](internal/postgres/README.md), and disposable local
 containers in the [container workflow](containers/README.md).
+
+### Maintenance receiver
+
+The opt-in protected `POST /internal/maintenance` receiver is the transition mode of
+the [scale-to-zero proposal](../docs/cloud-run-scale-to-zero.md): maintenance loops
+keep running and no producer creates wakes yet, so there is no producer-only mode.
+`PHALANX_MAINTENANCE_RECEIVER=1` requires container mode and all of
+`PHALANX_MAINTENANCE_AUDIENCE` (the canonical `https://<service>.run.app` origin),
+`PHALANX_MAINTENANCE_QUEUE` (`projects/<p>/locations/<l>/queues/<q>`), and
+`PHALANX_MAINTENANCE_TASK_IDENTITY` and `PHALANX_MAINTENANCE_SCHEDULER_IDENTITY`: two
+distinct service accounts in the queue's project as `email=google-subject`. Any
+setting without the switch fails startup. When off, the path is an ordinary 404.
+
+The path sits outside the route table, so MCP, owner and runner credentials cannot
+reach it. It accepts only an RS256 Google-signed ID token for exactly the configured
+origin from the pinned Cloud Tasks identity, with one 32-hex task name and the
+configured queue, or from the pinned Cloud Scheduler identity without task headers.
+Bodies, queries and `X-Serverless-Authorization` are refused. Signing keys are
+cached from Google's JWKS and fail closed when they cannot be refreshed.
+
+A wake carries no data. It claims the fenced drain, runs the bounded maintenance
+units under the fence, finishes, and creates any successor through Cloud Tasks
+under the reserved name with the runtime's metadata credentials. It answers 204 only
+after processing and a confirmed handoff, or for a stale or overlapping delivery;
+failures release the drain and answer a retryable 503 without tokens in logs.
+Shutdown stops starting units but still finishes and hands off.
 
 ## Contribute
 
