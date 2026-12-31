@@ -78,10 +78,7 @@ func operatorWait(row storage.OperatorRow, state State, now time.Time, current o
 	}
 	if present(row.BuildingRequestedAt) && !boolValue(row.WriterBuilding) && row.BlockedCount == 0 &&
 		(row.Status == "running" || row.Status == "queued" || row.Status == "waiting_for_external") {
-		reason := "Building capacity available; retry acquisition"
-		if wait := buildingReason(current.Pickup.Capacity, current.Pickup.Rework, textValue(row.WriterID)); wait != nil {
-			reason = *wait
-		}
+		reason := current.Pickup.buildingWait(*row.BuildingRequestedAt, textValue(row.WriterID))
 		return &Wait{reason, "The same writer retries `work capacity building` before any rework"}, since, nil, nil
 	}
 	if row.Stage == "delivery" && row.Status == "waiting_for_external" {

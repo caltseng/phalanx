@@ -441,17 +441,25 @@ type LatestUsage struct {
 }
 
 type DispatchSettings struct {
-	Paused             bool            `json:"paused"`
-	PausedScopes       []DispatchPause `json:"paused_scopes"`
-	MaxWriters         int64           `json:"max_writers"`
-	ActiveWriters      int64           `json:"active_writers"`
-	MaxBuildingWriters int64           `json:"max_building_writers"`
-	BuildingWriters    int64           `json:"building_writers"`
-	DeliveringWriters  int64           `json:"delivering_writers"`
+	Paused               bool                  `json:"paused"`
+	PausedScopes         []DispatchPause       `json:"paused_scopes"`
+	MaxWriters           int64                 `json:"max_writers"`
+	ActiveWriters        int64                 `json:"active_writers"`
+	MaxBuildingWriters   int64                 `json:"max_building_writers"`
+	BuildingWriters      int64                 `json:"building_writers"`
+	DeliveringWriters    int64                 `json:"delivering_writers"`
+	BuildingReservations []BuildingReservation `json:"building_reservations"`
 	// QuotaPausePercent is the owner threshold of remaining quota at or below which a
 	// fresh observation pauses its scope; nil disables proactive quota pauses.
 	QuotaPausePercent *int64          `json:"quota_pause_percent"`
 	Quotas            []ProviderQuota `json:"quotas"`
+}
+
+type BuildingReservation struct {
+	WriterID    string `json:"writer_id"`
+	RequestedAt string `json:"requested_at"`
+	AgeSeconds  int64  `json:"age_seconds"`
+	Slots       int64  `json:"slots"`
 }
 
 // ProviderQuota is the latest quota observation a Captain reported for its runtime

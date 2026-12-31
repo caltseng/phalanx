@@ -95,6 +95,10 @@ Every execution carries a `version`, starting at 1. Cancel, rerun, steering, rep
 writer registration name the expected version; a stale version returns 409. Writer results
 also name the current `attempt_id` and `stage` and must carry the current writer token.
 Writer capacity requests name `expected_revision` from `writer.capacity_revision`.
+An expired Building request appears in `writer.capacity_wait`. Retrying with `phase: "building"`
+rejoins the queue and returns a `writer.capacity_notice` explaining the expiry, whether or not
+the retry acquires a slot. Dispatch settings list active `building_reservations` with
+`writer_id`, `requested_at`, `age_seconds`, and `slots`.
 Display titles have their own `expected_revision`, independent of execution versions.
 The server enforces one open writer per execution. See the
 [fencing and evidence contract](direct-sessions.md#writer-registration-and-fencing).

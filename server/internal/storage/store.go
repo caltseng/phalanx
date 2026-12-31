@@ -213,7 +213,7 @@ type Tx interface {
 	DispatchSettings(now string) (DispatchSettings, error)
 	// DispatchPauses returns only the scoped pauses still active at now.
 	DispatchPauses(now string) ([]DispatchPause, error)
-	FirstRework(nowMS int64) (*string, error)
+	BuildingReservations(nowMS int64, cutoff string, slots int64) ([]BuildingReservation, error)
 	ActiveWriters() ([]WriterRecord, error)
 	ConfirmWriter(writerID, owner, state, now string, sessionID, sessionURL *string, confirming, abandon, stateReported bool) error
 	UpdateDispatch(paused *bool, maxWriters, maxBuilding *int64) error
