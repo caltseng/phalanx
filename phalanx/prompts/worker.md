@@ -128,6 +128,29 @@ Hold and escalate if unverified or a queue is required. Never use `gh pr merge` 
 Guard the exact head where supported; never bypass protections as admin.
 Reconcile uncertain merges; record verified target merges.
 
+### Target branch advances
+
+For the same PR, head, base repository and base ref, compare the pinned and freshly verified
+base SHAs with `python -I -m phalanx.review_base <old-base> <new-base> <head>` (run from the
+comparison checkout with the trusted installed Phalanx package, never candidate code). Reuse
+exact-head review and existing green checks for a disjoint advance when GitHub confirms
+mergeability, accepts those checks for the PR, and permits a behind head. Do not rebase, merge
+the base into the head, or rerun CI for that advance. Do not substitute checks for a different
+revision when policy specifically requires checks on the current test-merge commit.
+
+Overlap or conflict requires revalidation against the new base. A rewrite, ambiguous or missing
+comparison, or unknown mergeability/policy is not proof of a safe advance. Immediately before
+merging, refresh GitHub's PR identity, target tip, mergeability and applicable branch rules
+(active rulesets and legacy protection); if the tip moved again, compare the latest verified tip
+without changing the head unnecessarily. The head guard does not lock the base; GitHub still
+enforces its live protections.
+
+If rules require an up-to-date head, use the repository's merge queue where permitted. Otherwise,
+when all other gates are ready, refresh the head once at merge time and obtain green required CI
+and independent approval again where required. If strict protection rejects the refreshed head
+after another advance, coordinate a stable merge window rather than repeatedly refreshing it.
+Escalate a required queue that existing delivery policy prohibits; never bypass it.
+
 ## Bounded optimization and decisions
 
 Give optimization two rounds. Record baseline, changes and matched workload/environment/test
