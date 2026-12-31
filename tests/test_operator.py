@@ -2,6 +2,7 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 import json
 import unittest
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from phalanx.transitions import item_branch
@@ -652,6 +653,56 @@ class DashboardTest(SharedServerFixture, unittest.TestCase):
                                       headers={"If-None-Match": "*"})[0], 400)
         self.assertEqual(self.request("/v1/operator/groups/missing", OWNER,
                                       headers={"If-None-Match": "*"})[0], 404)
+
+    def test_bundled_first_pages_keep_list_bodies_validators_and_cursors(self):
+        with write_transaction(self.path) as db:
+            for number in (10, 11):
+                insert(db, number, {"status": Status.COMPLETED, "target": Target.READY,
+                                    "stage": Stage.DELIVERY, "final_output": {
+                                        "url": f"https://github.com/a/b/pull/{number}",
+                                        "revision": {"head": "a" * 40, "base": "b" * 40},
+                                        "draft": True,
+                                    }})
+        queries = {"open": "limit=1&kind=open&repository=repo",
+                   "awaiting": "limit=1&kind=closed&closed_view=awaiting_merge&repository=repo",
+                   "closed": "limit=1&kind=closed&closed_view=recent&repository=repo"}
+        route = "/v1/operator/execution-pages?"
+        headers = {"Authorization": f"Bearer {OWNER}"}
+
+        def batch(params):
+            with urlopen(Request(self.url + route + urlencode(params), headers=headers)) as response:
+                self.assertEqual(response.headers.get_content_type(), "application/x-ndjson")
+                return [json.loads(line) for line in response]
+
+        first = batch(queries)
+        self.assertEqual([part["section"] for part in first], list(queries))
+        self.assertEqual(self.get(route + urlencode(queries))[0], 401)
+        tags = {}
+        for part in first:
+            section = part["section"]
+            path = BOARD + "?" + queries[section]
+            self.assertEqual(part["status"], 200)
+            with urlopen(Request(self.url + path, headers=headers)) as response:
+                self.assertEqual(part["body"], json.load(response))
+                self.assertEqual(part["etag"], response.headers["ETag"])
+            tags[section + "_etag"] = part["etag"]
+            if cursor := part["body"]["next_cursor"]:
+                next_page = self.page(path + "&" + urlencode({"cursor": cursor}))
+                self.assertTrue(next_page["items"])
+                self.assertNotIn(next_page["items"][0]["id"], {row["id"] for row in part["body"]["items"]})
+        self.assertTrue(first[0]["body"]["next_cursor"])
+        self.assertTrue(first[2]["body"]["next_cursor"])
+        self.assertEqual(batch(queries | tags), [
+            {"section": section, "status": 304, "etag": tags[section + "_etag"]}
+            for section in queries
+        ])
+
+        mixed = batch(queries | tags | {
+            "awaiting": queries["awaiting"] + "&cursor=bogus",
+            "closed_etag": first[0]["etag"],
+        })
+        self.assertEqual([part["status"] for part in mixed], [304, 422, 200])
+        self.assertEqual(mixed[2], first[2])
 
 
     def test_overview_lists_captainless_pickup_beyond_current_page(self):

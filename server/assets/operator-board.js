@@ -103,6 +103,7 @@
       if (options.cursors?.[kind]) state[kind].cursors = [options.cursors[kind]];
     }
     let disposed = false;
+    let listBatch = null;
     let readFrame = null;
     let clearConcurrency;
     const reportOutputs = new WeakMap();
@@ -295,12 +296,15 @@
       }
     }
 
-    async function loadList(kind) {
-      const target = state[kind];
+    function listOptions(kind) {
       const limit = kind === "open" ? OPEN_PAGE : CLOSED_PAGE;
       const closedView = kind === "awaiting" ? "awaiting_merge" : kind === "closed" && page === "home" ? "recent" : null;
-      const data = await guarded(target, signal =>
-        source.list({ kind, closedView, cursor: target.cursors.at(-1), limit, signal }));
+      return { kind, closedView, cursor: state[kind].cursors.at(-1), limit };
+    }
+
+    async function loadList(kind, bundled) {
+      const target = state[kind];
+      const data = await guarded(target, signal => bundled ?? source.list({ ...listOptions(kind), signal }));
       if (data) {
         target.rows = data.items;
         target.next = data.nextCursor ?? null;
@@ -813,14 +817,22 @@
     }
 
     function refreshAll() {
-      if (document.hidden) return;
-      for (const kind of lists) if (enabled[kind]) loadList(kind);
+      if (disposed || document.hidden) return;
       if (routed) loadRoute();
       if (enabled.flags) loadFlags();
       if (enabled.captains) loadCaptains();
       if (enabled.overview) loadOverview();
       loadPickup();
       if (state.expanded) loadDetail(state.expanded);
+      const ready = lists.filter(kind => enabled[kind] && !state[kind].request);
+      const first = ready.filter(kind => state[kind].cursors.at(-1) === null);
+      if (!listBatch && source.listBatch && first.length > 1) {
+        listBatch = new AbortController();
+        const pages = source.listBatch(first.map(listOptions), readSignal(listBatch.signal));
+        const reads = first.map((kind, index) => loadList(kind, pages[index]));
+        Promise.all(reads).finally(() => { listBatch = null; });
+      } else first.length = 0;
+      for (const kind of ready) if (!first.includes(kind)) loadList(kind);
     }
 
     function onKey(event) {
@@ -1029,6 +1041,7 @@
 
     return () => {
       disposed = true;
+      listBatch?.abort();
       if (readFrame !== null) cancelAnimationFrame(readFrame);
       clearConcurrency?.();
       clearInterval(interval);

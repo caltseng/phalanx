@@ -49,6 +49,88 @@ class EndpointIndicatorTest(unittest.TestCase):
 @unittest.skipUnless(shutil.which("node"), "Node.js runs the browser helper")
 class RememberedTokenTest(unittest.TestCase):
 
+    def test_execution_refresh_streams_independent_snapshots_and_falls_back_on_older_servers(self):
+        script = r"""
+globalThis.window = globalThis;
+window.PhalanxOperatorHelpers = {};
+require('vm').runInThisContext(require('fs').readFileSync(process.argv[1], 'utf8'));
+const assert = require('node:assert/strict');
+const entries = [
+  {kind: 'open', query: 'limit=100&kind=open'},
+  {kind: 'awaiting', query: 'limit=25&kind=closed&closed_view=awaiting_merge'},
+  {kind: 'closed', query: 'limit=25&kind=closed&closed_view=recent'}
+];
+const calls = [];
+const streams = [];
+let older = false;
+globalThis.fetch = async (path, options) => {
+  calls.push({path, options});
+  if (!path.startsWith('/v1/operator/execution-pages?')) return Response.json({items: []});
+  if (older) return new Response(null, {status: 404});
+  return new Response(new ReadableStream({start(controller) { streams.push(controller); }}),
+    {headers: {'Content-Type': 'application/x-ndjson'}});
+};
+const send = (stream, ...parts) => stream.enqueue(new TextEncoder().encode(parts.map(part =>
+  JSON.stringify(part) + '\n').join('')));
+const part = (section, status, etag, body) => ({section, status, etag, body});
+const params = i => new URLSearchParams(calls[i].path.split('?')[1]);
+const signal = AbortSignal.timeout(3000);
+(async () => {
+  const client = window.PhalanxOperatorHttp.client(null);
+  const pages = client.executionPages(entries, signal);
+  assert.equal(calls.length, 1);
+  assert.equal(params(0).get('awaiting'), entries[1].query);
+  const open = part('open', 200, 'open1', {items: ['first'], next_cursor: 'next'});
+  send(streams[0], open);
+  const snapshot = await pages[0];
+  assert.deepEqual(snapshot, open.body);
+  const later = '/v1/operator/executions?' + entries[0].query + '&cursor=' + snapshot.next_cursor;
+  await client.read(later, signal);
+  assert.equal(calls[1].path, later);
+  send(streams[0], part('awaiting', 200, 'waiting1', {items: []}), part('closed', 200, 'recent1', {items: ['old']}));
+  streams[0].close();
+  await Promise.all(pages);
+
+  const unchanged = client.executionPages(entries, signal);
+  assert.equal(calls.length, 3);
+  assert.deepEqual(entries.map(({kind}) => params(2).get(kind + '_etag')), ['open1', 'waiting1', 'recent1']);
+  send(streams[1], part('open', 304, 'open1'), part('awaiting', 304, 'waiting1'), part('closed', 304, 'recent1'));
+  streams[1].close();
+  const originals = await Promise.all(pages);
+  (await Promise.all(unchanged)).forEach((value, i) => assert.strictEqual(value, originals[i]));
+
+  const mixed = client.executionPages(entries, signal);
+  const mixedResults = Promise.allSettled(mixed);
+  send(streams[2], part('open', 304, 'open1'), part('awaiting', 500),
+    part('closed', 200, 'recent2', {items: ['new']}));
+  streams[2].close();
+  const [same, failed, changed] = await mixedResults;
+  assert.strictEqual(same.value, snapshot);
+  assert.equal(failed.status, 'rejected');
+  assert.deepEqual(changed.value, {items: ['new']});
+  assert.equal(calls.length, 4);
+
+  const disconnected = client.executionPages(entries, signal);
+  const disconnectedResults = Promise.allSettled(disconnected);
+  assert.equal(params(4).get('awaiting_etag'), 'waiting1');
+  assert.equal(params(4).get('closed_etag'), 'recent2');
+  send(streams[3], part('open', 304, 'open1'));
+  streams[3].close();
+  assert.deepEqual((await disconnectedResults).map(result => result.status), ['fulfilled', 'rejected', 'rejected']);
+
+  older = true;
+  await Promise.all(client.executionPages(entries, signal));
+  assert.equal(calls.length, 9);
+  assert.deepEqual(calls.slice(6).map(call => call.options.headers['If-None-Match']), ['open1', 'waiting1', 'recent2']);
+  await Promise.all(client.executionPages(entries, signal));
+  assert.equal(calls.length, 12);
+})().then(() => console.log('ok')).catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        result = subprocess.run(["node", "-e", script, str(STATIC / "operator-http.js")],
+                                capture_output=True, text=True, timeout=REQUEST_TIMEOUT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "ok")
+
     def test_remembered_token_survives_reload_and_clears_on_sign_out_or_rejection(self):
         script = r"""
 globalThis.window = globalThis; globalThis.document = {};

@@ -265,6 +265,8 @@ authorizes service activation.
 
 Server projects bounded rows. Client renders only the visible page; poll 15s, pause
 hidden tabs, reuse 304 snapshots. Unchanged responses cause no DOM writes.
+Home bundles simultaneous execution first-page reads and applies each as it arrives.
+Overview and cursor pages refresh separately; older servers use separate list requests.
 Learn GitHub facts only through reconciler observations; unobserved means unknown.
 
 ## API additions

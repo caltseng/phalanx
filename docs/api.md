@@ -219,6 +219,15 @@ With `kind=closed`, `closed_view=awaiting_merge` selects ready handoffs with an
 observed open primary PR; `closed_view=recent` selects the rest. Cursors are
 view-specific. Omit `closed_view` for full history.
 
+`GET /v1/operator/execution-pages` bundles two or three simultaneous Home first-page
+reads under the same board-reader permissions. Set `open`, `awaiting`, and/or `closed`
+to the corresponding URL-encoded execution-list query without a `cursor`. Optional
+`<section>_etag` values revalidate each section independently against its list ETag.
+The response streams one newline-delimited JSON record per requested section (Open first),
+each with `section`, `status`, and, on success, `etag`; `body` contains the normal list
+page only on `200`. A `304` or section failure does not replace other sections' snapshots.
+Follow returned cursors through the existing execution-list endpoint.
+
 PR fields and duplicate counts come only from the latest reconciler GitHub observation,
 never from a writer's claim. `active_started_at` is the first attempt start; queue time
 never counts as active work. Timeline result reasons are derived only from persisted
