@@ -979,6 +979,24 @@
       if (tool && !tool.contains(event.relatedTarget)) tool.classList.remove("tooltip-dismissed");
     }
 
+    function copyGoal(event) {
+      const goal = event.target.closest?.(".detail > .goal");
+      const selection = window.getSelection();
+      if (!goal || !event.clipboardData || selection?.rangeCount !== 1 || selection.isCollapsed) return;
+      const range = selection.getRangeAt(0);
+      if (!goal.contains(range.startContainer)) return;
+      const text = range.toString();
+      if (!text) return;
+      if (!goal.contains(range.endContainer)) {
+        // Chromium can end a paragraph selection at the next field without selecting any of its text.
+        const withinGoal = range.cloneRange();
+        withinGoal.setEnd(goal, goal.childNodes.length);
+        if (text !== withinGoal.toString()) return;
+      }
+      event.clipboardData.setData("text/plain", text);
+      event.preventDefault();
+    }
+
     function tick() {
       if (document.hidden) return;
       const now = Date.now();
@@ -993,6 +1011,7 @@
     }
 
     root.addEventListener("click", onRowClick);
+    root.addEventListener("copy", copyGoal);
     root.addEventListener("keydown", onKey);
     root.addEventListener("toggle", onToggle, true);
     root.addEventListener("input", onInput);
@@ -1015,6 +1034,7 @@
       clearInterval(ticker);
       document.removeEventListener("visibilitychange", refreshAll);
       root.removeEventListener("click", onRowClick);
+      root.removeEventListener("copy", copyGoal);
       root.removeEventListener("keydown", onKey);
       root.removeEventListener("toggle", onToggle, true);
       root.removeEventListener("input", onInput);
