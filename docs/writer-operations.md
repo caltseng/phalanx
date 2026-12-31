@@ -157,8 +157,6 @@ For a governed PR, use the direct request shown in the kickoff after a successfu
 and verification that the credential cannot bypass any applicable protection. The request
 fails instead of enqueueing. Substitute the verified PR, exact full head SHA and an allowed
 merge method.
-Hold if credentials are unverified or a queue is required for a governed PR.
-Never bypass protections as admin.
 
 The reconciler records verified merges, including merges made or directed by the owner.
 It raises `independent_review_gate_violation` for the Captain if required approval cannot
