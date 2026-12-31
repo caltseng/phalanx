@@ -208,31 +208,24 @@ See [creator-owned cleanup](direct-path.md#creator-owned-session-cleanup).
 
 ## Operator board data
 
-Board lists, overview and groups are read-only projections of persisted state. They
-support the ETag reads above. Pages default to 25 entries; `limit` accepts 1-100. Follow
-`next_cursor` with the same route and filters until it is null. Pages read live state, so
-rows can cross a cursor; refresh from the first page for current order. Filtered pages
-inspect at most 2,000 candidates and may return an empty page with a cursor. Group
+Board lists, overview and groups are read-only projections of persisted state supporting
+the ETag reads above. Pages default to 25 entries; `limit` accepts 1-100. Follow
+`next_cursor` with the same route and filters until null. Rows can cross a live cursor;
+restart at the first page. Filtered pages inspect at most 2,000
+candidates and may be empty with a cursor. Group
 rollups cover only the returned page (`scope: "page"`).
 
 With `kind=closed`, `closed_view=awaiting_merge` selects ready handoffs with an
 observed open primary PR; `closed_view=recent` selects the rest. Cursors are
 view-specific. Omit `closed_view` for full history.
 
-`GET /v1/operator/execution-pages` bundles two or three simultaneous Home first-page
-reads under the same board-reader permissions. Set `open`, `awaiting`, and/or `closed`
-to the corresponding URL-encoded execution-list query without a `cursor`. Optional
-`<section>_etag` values revalidate each section independently against its list ETag.
-The response streams one newline-delimited JSON record per requested section (Open first),
-each with `section`, `status`, and, on success, `etag`; `body` contains the normal list
-page only on `200`. Each list read has its own three-second deadline; a timed-out section
-returns `503` and the remaining sections are still attempted unless the request is canceled.
-A `304` or section failure does not replace other sections' snapshots.
-Follow returned cursors through the existing execution-list endpoint.
+`GET /v1/operator/execution-pages` streams 2-3 uncursored first pages as NDJSON
+(`section`, `status`, `etag`, `body` on `200`), Open first; pass queries as `open`,
+`awaiting`, `closed`, with optional `<section>_etag`.
 
-PR fields and duplicate counts come only from the latest reconciler GitHub observation,
-never from a writer's claim. `active_started_at` is the first attempt start; queue time
-never counts as active work. Timeline result reasons are derived only from persisted
+PR fields and duplicate counts come only from the latest reconciler GitHub observation.
+`active_started_at` is the first attempt start; queue time
+never counts as active work. Timeline result reasons derive only from persisted
 outcome, check and failure fields, redact credentials and are at most 400 characters. To
 correlate an item, read `GET /v1/items/{item_id}` for its current `execution.id`, then
 page `GET /v1/operator/executions/{execution_id}/timeline`. Board UI semantics are in

@@ -136,6 +136,13 @@
   let holdRoutedTimeline = false;
   let releaseRoutedTimeline;
   let calls = [];
+  // Expand bundled first-page reads into the standalone list queries they carry.
+  const listReads = () => calls.flatMap(path => path.startsWith("/v1/operator/execution-pages?")
+    ? ["open", "awaiting", "closed"].flatMap(section => {
+      const query = new URL(path, location.origin).searchParams.get(section);
+      return query === null ? [] : ["/v1/operator/executions?" + query];
+    })
+    : path.startsWith("/v1/operator/executions?") ? [path] : []);
   let conditionalReads = 0;
   let allNotModified = false;
   let pollFailure = false;
@@ -185,6 +192,22 @@
     win.fetch = async (path, options = {}) => {
       calls.push(String(path));
       if (pollFailure) throw new Error("Fixture poll disconnected");
+      if (!path.startsWith("/v1/operator/execution-pages?")) return serve(path, options);
+      // Compose the bundle from the same standalone list responses the server reuses.
+      const params = new URL(path, location.origin).searchParams;
+      let records = "";
+      for (const section of ["open", "awaiting", "closed"]) {
+        if (!params.has(section)) continue;
+        const tag = params.get(section + "_etag");
+        const response = await serve("/v1/operator/executions?" + params.get(section),
+          { headers: tag ? { "If-None-Match": tag } : {} });
+        const etag = response.headers.get("etag") ?? undefined;
+        records += JSON.stringify({ section, status: response.status, etag,
+          body: response.status === 200 ? await response.json() : undefined }) + "\n";
+      }
+      return new win.Response(records, { headers: { "content-type": "application/x-ndjson" } });
+    };
+    async function serve(path, options) {
       const json = (body, status = 200) => new win.Response(JSON.stringify(body), {
         status, headers: { "content-type": "application/json" }
       });
@@ -278,7 +301,7 @@
       }
       if (path.endsWith("/report")) return new win.Response(report, { headers: { "content-type": "text/plain" } });
       throw new Error("Unexpected request: " + path);
-    };
+    }
     doc.write(shell.replace("<head>", "<head><script>history.replaceState(null, '', " +
       JSON.stringify(path) + ");</script>"));
     doc.close();
@@ -329,7 +352,7 @@
       "Real HTTP adapter preserves a native session and honest availability on item details");
     assert(app.doc.querySelector('a[href="/operator/executions/' + previous + '"]'), "Previous execution is one click away");
     assert(!app.doc.querySelector(".sec-queued"), "Detail route does not fetch or display backlog");
-    assert(!calls.some(path => path.includes("limit=100")), "Detail reads are bounded independently of list pages");
+    assert(![...calls, ...listReads()].some(path => path.includes("limit=100")), "Detail reads are bounded independently of list pages");
     app.doc.querySelector('button[aria-label="Next history page"]').click();
     await until(() => calls.some(path => path.includes("cursor=history_cursor")));
 
@@ -968,7 +991,7 @@
       app = await load("/operator/?q=" + encodeURIComponent(query));
       await until(() => app.doc.querySelector(".sec-closed [data-item]"));
       for (const kind of ["open", "closed"]) {
-        assert(calls.some(path => path.startsWith("/v1/operator/executions?") &&
+        assert(listReads().some(path =>
           new URL(path, location.origin).searchParams.get("q") === query && path.includes("kind=" + kind)),
         "Global search spans both lists for " + query);
       }
@@ -983,7 +1006,7 @@
     for (const [status, kind] of [["running", "open"], ["completed", "closed"]]) {
       app = await load("/operator/?status=" + status);
       await until(() => app.doc.querySelector("[data-item]"));
-      const lists = calls.map(path => new URL(path, location.origin).searchParams).filter(params => params.has("kind"));
+      const lists = listReads().map(path => new URL(path, location.origin).searchParams).filter(params => params.has("kind"));
       const views = kind === "closed" ? ["awaiting_merge", "recent"] : [null];
       assert(lists.length === views.length &&
         lists.every(params => params.get("kind") === kind && params.get("status") === status) &&
