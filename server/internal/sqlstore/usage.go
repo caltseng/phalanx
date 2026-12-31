@@ -30,15 +30,16 @@ func (tx *Tx) usageBackfill(group, selector string, filter storage.UsageBackfill
 	for _, runtime := range filter.Runtimes {
 		args = append(args, runtime)
 	}
-	args = append(append(args, filter.EndReason), parameters...)
+	args = append(args, parameters...)
 	args = append(args, filter.PendingStatus, filter.Limit)
 	rows, err := tx.conn.QueryContext(tx.ctx, `WITH candidates AS (
 		SELECT `+group+` AS group_id,w.id,w.item_id,w.execution_id,w.session_id,
-		w.created_at,w.ended_at,COALESCE(u.failure_json,u.snapshot_json) AS observation,a.outcome
-		FROM writers w LEFT JOIN writer_usage u ON u.writer_id=w.id
+		w.created_at,w.ended_at,w.runtime,COALESCE(u.failure_json,u.snapshot_json) AS observation,a.outcome
+		FROM writers w JOIN executions e ON e.id=w.execution_id
+		LEFT JOIN writer_usage u ON u.writer_id=w.id
 		LEFT JOIN session_archives a ON a.session_id=w.session_id
 		WHERE (w.runtime IN (`+strings.TrimSuffix(strings.Repeat("?,", len(filter.Runtimes)), ",")+`) OR u.writer_id IS NOT NULL)
-		AND w.end_reason=?
+		AND e.status IN (`+tx.text("completed")+`,`+tx.text("failed")+`,`+tx.text("cancelled")+`)
 		AND w.session_id IS NOT NULL AND w.confirmed_at IS NOT NULL AND w.ended_at IS NOT NULL
 		AND `+selector+`
 	), ranked AS (
@@ -47,7 +48,7 @@ func (tx *Tx) usageBackfill(group, selector string, filter storage.UsageBackfill
 		FROM candidates
 		WHERE (`+status+` <> ? AND (`+cutoff+`) = (`+ended+`)) IS NOT TRUE
 	)
-	SELECT group_id,id,item_id,execution_id,session_id,created_at,ended_at,observation,outcome
+	SELECT group_id,id,item_id,execution_id,session_id,created_at,ended_at,runtime,observation,outcome
 	FROM ranked WHERE position <= ? ORDER BY group_id,position`, args...)
 	if err != nil {
 		return nil, err
@@ -58,7 +59,7 @@ func (tx *Tx) usageBackfill(group, selector string, filter storage.UsageBackfill
 		var key string
 		var row storage.UsageBackfillRow
 		if err := rows.Scan(&key, &row.WriterID, &row.ItemID, &row.ExecutionID, &row.SessionID,
-			&row.CreatedAt, &row.EndedAt, &row.Observation, &row.ArchiveOutcome); err != nil {
+			&row.CreatedAt, &row.EndedAt, &row.Runtime, &row.Observation, &row.ArchiveOutcome); err != nil {
 			return nil, err
 		}
 		result[key] = append(result[key], row)

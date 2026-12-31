@@ -235,6 +235,7 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
                     self.assertEqual(usage[view]["status"], "observed")
                     self.assertEqual(usage[view]["tokens"]["input"], 100)
                     self.assertEqual(usage[view]["tokens"]["output"], 12)
+                    self.assertEqual(usage[view]["credits_status"], "final")
                 credits = usage["sessions"][0]["snapshot"]["credits"]
                 self.assertEqual(credits["basis"], "estimated" if runtime == "codex" else "provider_reported")
                 self.assertEqual(float(credits["amount"]), 1.245)
@@ -417,7 +418,8 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
             self.assertEqual([row["writer_id"] for row in rows], [f"cap-{n:03}" for n in range(1, 101)])
 
     def test_rerun_rollup_separates_current_and_all_executions(self):
-        snapshot = self.snapshot()
+        credit = {"amount": "1.000000001", "unit": "credits", "basis": "provider_reported", "source": "native UI"}
+        snapshot = self.snapshot(credits=credit)
         self.ok("/v1/writer/usage", self.token, snapshot)
         self.finish()
         closed = self.ok(f"/v1/items/{self.item}")["execution"]
@@ -427,7 +429,7 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
         current = self.ok("/v1/writer", token)
         newer = dict(snapshot, session_id="new-native", scope="item_exclusive",
                      window_start=current["writer"]["confirmed_at"], cutoff=datetime.now(UTC).isoformat(),
-                     observed_at=datetime.now(UTC).isoformat())
+                     observed_at=datetime.now(UTC).isoformat(), credits={**credit, "amount": "2.000000002"})
         self.ok("/v1/writer/usage", token, newer)
         usage = self.detail(execution)["usage"]
         self.assertEqual(usage["execution"]["tokens"]["input"], 10)
@@ -435,6 +437,9 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual(usage["item"]["covered_sessions"], 2)
         self.assertEqual(usage["item"]["bound_sessions"], 2)
         self.assertEqual(usage["item"]["status"], "pending_final")
+        self.assertEqual(usage["item"]["credits"]["amount"], "3.000000003")
+        self.assertEqual(usage["item"]["credits_status"], "provisional")
+        self.assertIsNone(usage["item"]["tokens"]["total"])
 
     def test_replacement_retains_prior_usage_once_and_revokes_old_transport(self):
         snapshot = self.snapshot(tokens={"input": 9007199254740991})
@@ -479,7 +484,8 @@ class UsageTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual(usage["sessions"][0]["snapshot"]["credits"]["basis"], "estimated")
         self.assertEqual(usage["execution"]["tokens"]["total"], 99)
         self.assertEqual(usage["execution"]["tokens"]["reasoning"], 3)
-        self.assertNotIn("credits", usage["item"])
+        self.assertEqual(usage["item"]["credits"], snapshot["credits"])
+        self.assertEqual(usage["item"]["credits_status"], "provisional")
         self.ok("/v1/writer/usage", self.token, dict(snapshot, sequence=2, credits={
             **snapshot["credits"], "unit": "other credit"}), code=409)
 
