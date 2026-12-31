@@ -177,17 +177,11 @@ leading tags (case-insensitive) and whitespace. Retry failed edits next pass.
 
 ## Usage at publication or delivery
 
-At publication or delivery (reports: before storage), use only the path matching
-`writer.runtime` in `$work status`. Never delay delivery for usage.
+At publication/delivery (reports: before storage), match `writer.runtime` in `$work status`:
 
-- `claude-code`: run `$work usage --native` with no row file. This is provisional.
-- `copilot-app`: follow `phx shift prompt copilot-usage-query` for the exact `writer.session_id`.
-  Take `window_start` from `usage.acquisition_error` or `usage.snapshot` (else `writer.created_at`)
-  and use current UTC as the cutoff. Submit the provisional row with `$work usage --native <row.json>`.
-- `codex`: do not submit usage while active. The Captain collects native usage only after the
-  writer ends and its execution completes.
-- Runtime without a native source: submit a verified snapshot with `$work usage --file <snapshot.json>`
-  ([usage](../../docs/usage.md)).
+- `claude-code`: `$work usage --native` (provisional).
+- `copilot-app`: `phx shift prompt copilot-usage-query`, then `$work usage --native <row.json>` (provisional).
+- `codex`: Captain only, after completion.
+- No native source: verified `$work usage --file <snapshot.json>`.
 
-The Captain uses [cleanup](cleanup.md#non-blocking-usage-backfill) for ended-writer collection,
-including finalizing provisional Copilot App and Claude Code usage through `ended_at`.
+The Captain [collects ended-writer usage](cleanup.md#non-blocking-usage-backfill). Never delay delivery for usage.
