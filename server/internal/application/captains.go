@@ -478,6 +478,7 @@ func (a *App) CaptainActivity(ctx context.Context, id, sessionRef string) error 
 }
 
 func (a *App) CaptainHeartbeat(ctx context.Context, id string, request contract.CaptainHeartbeat) (any, error) {
+	defer a.inventories.begin(id)()
 	var result any
 	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		row, err := captainRow(tx, id)

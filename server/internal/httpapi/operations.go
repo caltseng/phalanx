@@ -3,6 +3,7 @@ package httpapi
 import (
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/caltseng/phalanx/server/internal/application"
 	"github.com/caltseng/phalanx/server/internal/contract"
@@ -39,7 +40,7 @@ func operatorQuery(w http.ResponseWriter, r *http.Request, q *requestState,
 
 func (h *Handler) serveConditional(w http.ResponseWriter, r *http.Request,
 	read func(application.ConditionalRead) (application.OperatorResponse, error)) {
-	condition := application.ConditionalRead{Path: r.URL.Path, Query: r.URL.RawQuery, IfNoneMatch: r.Header.Get("If-None-Match")}
+	condition := application.ConditionalRead{Path: r.URL.Path, Query: r.URL.RawQuery, IfNoneMatch: strings.Join(r.Header.Values("If-None-Match"), ",")}
 	response, err := read(condition)
 	if err != nil {
 		h.failure(w, err)
@@ -430,8 +431,14 @@ var serveWriterStop = withBody(contract.ValidateAttemptEvent,
 	})
 
 func (h *Handler) serveCaptains(w http.ResponseWriter, r *http.Request, q *requestState) {
-	limit, issues := contract.ValidateLimit(r.URL.Query(), 25)
-	h.respondValid(w, q, issues, func() (any, error) { return h.App.Captains(q.ctx, limit) })
+	limit, summary, issues := contract.ValidateCaptainList(r.URL.RawQuery)
+	if issues = append(q.pathIssues, issues...); len(issues) > 0 {
+		writeValidationError(w, issues)
+		return
+	}
+	h.serveConditional(w, r, func(c application.ConditionalRead) (application.OperatorResponse, error) {
+		return h.App.CaptainList(q.ctx, limit, summary, c)
+	})
 }
 
 func (h *Handler) serveCaptain(w http.ResponseWriter, r *http.Request, q *requestState) {

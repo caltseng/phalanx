@@ -85,7 +85,7 @@ Storage contention returns 503 with `Retry-After: 1`; retry with the same key. A
 unknown commit outcome, reconcile the original receipt or current state before retrying.
 Never replay with a fresh key or version.
 
-Conditional board reads return a weak `ETag` with `Cache-Control: private, no-cache`;
+Conditional board/Captain-list reads return a weak `ETag` with `Cache-Control: private, no-cache`;
 `If-None-Match` with an unchanged token returns 304. Tokens and pagination cursors are
 opaque. If a retained cursor is rejected after an upgrade, restart from the first page.
 

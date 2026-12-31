@@ -623,9 +623,12 @@ class ShiftArchiveTest(ShiftRepositoryFixture, SharedServerFixture, unittest.Tes
 
     def test_ended_writer_is_discovered_after_item_closes_and_archived_by_creator(self):
         captain, item, _ = self.ended_writer()
-        status = shift.status(self.api, self.charter)
+        status = shift.status(self.api, self.charter, captain)
         self.assertEqual(status["items"], [])
-        owned = next(entry for entry in status["captains"] if entry["id"] == captain)
+        listed = next(entry for entry in status["captains"] if entry["id"] == captain)
+        self.assertEqual(listed["cleanup_pending"], 1)
+        self.assertNotIn("ended_writers", listed)
+        owned = status["captain"]
         self.assertEqual([writer["session_id"] for writer in owned["ended_writers"]], ["worker"])
         self.assertEqual(owned["cleanup_pending"], 1)
         checked = self.check_archive(item)

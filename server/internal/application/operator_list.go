@@ -8,7 +8,6 @@ import (
 	"github.com/caltseng/phalanx/server/internal/storage"
 	"net/url"
 	"sort"
-	"strings"
 	"time"
 )
 
@@ -46,14 +45,7 @@ func operatorValidator(tx storage.Tx, now time.Time, current operatorContext, re
 		return "", false, err
 	}
 	tag := `W/"` + contract.Digest(string(material)) + `"`
-	expected := strings.TrimPrefix(tag, "W/")
-	for _, value := range strings.Split(request.IfNoneMatch, ",") {
-		value = strings.TrimPrefix(strings.TrimSpace(value), "W/")
-		if value == "*" || value == expected {
-			return tag, true, nil
-		}
-	}
-	return tag, false, nil
+	return tag, noneMatch(request.IfNoneMatch, tag), nil
 }
 
 func operatorFilters(request contract.OperatorQuery) (map[string]string, storage.OperatorFilter, error) {
