@@ -114,10 +114,24 @@ class ShiftPromptTest(unittest.TestCase):
         self.assertIn("including Captain-generated follow-ups, default to `checked_in`", intake)
         self.assertIn("Do not add an owner-review or no-automatic-merge stop to generated "
                       "acceptance criteria unless the owner explicitly requested it.", intake)
-        self.assertIn("Keep test fixtures and evidence local; do not upload them", intake)
-        worker = " ".join(shift.prompt("worker").split())
-        self.assertIn("Fixture/evidence restrictions do not block code PR publication, "
-                      "merge, or normal merge-triggered deployment.", worker)
+        self.assertIn("Tests and evidence must use synthetic, isolated fixtures. For that work, "
+                      "do not use live services, accounts, real personal data, or sensitive logs.", intake)
+        self.assertIn("do not upload them or publish the app as part of testing or evidence collection", intake)
+
+    def test_fixture_only_context_does_not_override_pr_delivery(self):
+        item = {"id": "item", "repository_id": "repo", "goal": "Deliver",
+                "context_links": ["Use only synthetic, isolated fixtures. No live services, "
+                                  "publication, accounts, real personal data, or sensitive logs."],
+                "execution": {"id": "execution", "state": {
+                    "target": "ready_for_check_in", "publication_mode": "ready"}}}
+        prompt = shift.kickoff(item, "worktree", "nonce", "phx work", "main")
+        context = " ".join(prompt.split("## Task context", 1)[1].split("## Work loop", 1)[0].split())
+        self.assertIn("Context restrictions on fixtures, evidence or live services still apply "
+                      "to that work; they do not override this execution's target or publication mode.", context)
+        self.assertIn("For `ready_for_check_in` or `checked_in`, push the code and publish the PR "
+                      "in the configured mode without including restricted material.", context)
+        self.assertIn("only an explicit item criterion forbidding the code push or PR changes that "
+                      "instruction: pause the prohibited action and ask the Captain", context)
 
     def test_kickoff_names_the_shift_prompt_command_for_its_work_command(self):
         item = {"id": "item", "repository_id": "repo", "goal": "Deliver",
