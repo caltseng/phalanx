@@ -121,6 +121,10 @@ class DependencyDispatchTests(ServerFixture, unittest.TestCase):
         self.assertEqual(finalizing["version"], middle["execution"]["version"])
         downstream = self.read_item(last)["execution"]["state"]
         self.assertTrue(downstream["status"] == "cancelled" or downstream["pending_output"] == "cancelled", downstream)
+        status, page = self.get("/v1/operator/executions?kind=open", OWNER)
+        self.assertEqual(status, 200, page)
+        row = next(row for row in page["items"] if row["item_id"] == middle["id"])
+        self.assertNotIn("stranded_dependencies", row)
 
     def test_drop_does_not_overwrite_a_dependents_in_flight_stop_intent(self):
         db = self.dependency_fixture()

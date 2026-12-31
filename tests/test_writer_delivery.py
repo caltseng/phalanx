@@ -1175,6 +1175,40 @@ class WriterDeliveryTest(WriterBase, unittest.TestCase):
                          ("waiting_for_input", "owner reply"))
 
 
+    def test_completed_ready_off_base_merge_strands_check_in_dependency(self):
+        replacement, token = self.publish("ready_for_check_in")
+        self.submit(token, replacement, pr_url=PR_URL)
+        ready = self.observe(replacement)
+        self.assertEqual(ready["state"]["status"], "completed")
+        root, execution_id = self.pr_item("checked_in")
+        dependent, _ = self.pr_item("report", dependencies=[
+            {"upstream_id": root, "milestone": "checked_in"}])
+        waiting, _ = self.pr_item("report", dependencies=[
+            {"upstream_id": replacement["item_id"], "milestone": "checked_in"}])
+
+        def open_dependent():
+            page = self.ok("/v1/operator/executions?kind=open", OWNER)
+            return next(row for row in page["items"] if row["item_id"] == waiting)
+
+        self.assertNotIn("stranded_dependencies", open_dependent())
+        merged = self.observe(replacement, base_ref="dev", state="closed", merged=True,
+                              merge_commit=MERGE, merged_at="2026-11-24T06:33:57Z",
+                              merge_method="squash_or_rebase")
+        self.assertEqual(merged["version"], ready["version"])
+        edge, = open_dependent()["stranded_dependencies"]
+        self.assertEqual(edge["upstream_id"], replacement["item_id"])
+        self.assertIn("merged without qualifying", edge["reason"])
+
+        route = f"/v1/items/{root}/executions/{execution_id}"
+        before = self.ok(f"/v1/items/{root}", OWNER)["execution"]
+        self.ok(route + "/cancel", OWNER, {
+            "expected_version": before["version"], "reason": "Withdraw work",
+            "superseded_by": [replacement["item_id"]],
+        }, method="POST", code=409)
+        self.assertEqual(self.ok(f"/v1/items/{root}", OWNER)["execution"]["version"], before["version"])
+        original, = self.ok(f"/v1/items/{dependent}", OWNER)["execution"]["unmet_dependencies"]
+        self.assertEqual(original["upstream_id"], root)
+
     def test_completed_ready_merge_advances_once_and_releases_check_in_dependency(self):
         for head, ancestry in ((HEAD, {}), (OTHER, {"merged_head_ancestor": HEAD})):
             with self.subTest(head=head):
