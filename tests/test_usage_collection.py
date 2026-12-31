@@ -100,7 +100,7 @@ class NativeUsageTest(unittest.TestCase):
         runtime = "test-runtime"
         self.row["runtime"] = runtime
         read = Mock(side_effect=lambda session, started, window, ended, path: (
-            {"input": 7, "output": 3}, None, "fixture", "bounded usage", ended or CREATED
+            {"input": 7, "output": 3}, None, "fixture", "bounded usage", ended or CREATED, {}
         ))
         source = usage_collection.UsageSource("test-provider", "local", "test-source",
                                               partial(usage_collection._window_snapshot, read=read))
@@ -247,6 +247,9 @@ class NativeUsageTest(unittest.TestCase):
             self.assertEqual(snapshot["tokens"], {
                 "input": 51, "output": 7, "cache_read": None, "cache_write": 4, "reasoning": 6,
             })
+            self.assertEqual(snapshot["token_coverage"]["cache_read"],
+                             {"events": 3, "measured": 2, "subtotal": 5})
+            self.assertEqual(snapshot["token_coverage"]["reasoning"], {"events": 3, "measured": 3})
             self.assertEqual((snapshot["sequence"], snapshot["window_start"], snapshot["account"]),
                              (5, inside, "original-account"))
             self.assertEqual(snapshot["credits"], {

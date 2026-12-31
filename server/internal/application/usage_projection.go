@@ -24,6 +24,7 @@ type usageSession struct {
 	Reason           string                  `json:"reason"`
 	Snapshot         *contract.UsageSnapshot `json:"snapshot"`
 	PriorCredits     *priorUsageCredits      `json:"prior_credits,omitempty"`
+	Reconciliation   *usageReconciliation    `json:"reconciliation,omitempty"`
 	AcquisitionError *contract.UsageSnapshot `json:"acquisition_error"`
 	Final            bool                    `json:"final"`
 }
@@ -46,6 +47,7 @@ func projectedUsage(row storage.UsageProjectionRow) (usageSession, error) {
 	if stored != nil {
 		snapshot = &stored.UsageSnapshot
 		result.Snapshot, result.PriorCredits = snapshot, stored.PriorCredits
+		result.Reconciliation = stored.Reconciliation
 		result.Included = snapshot.Scope == "item_exclusive" && row.Bindings == 1
 		result.Status, result.Reason = snapshot.Status, snapshot.Reason
 	} else if failure != nil {
@@ -75,6 +77,7 @@ func projectedUsage(row storage.UsageProjectionRow) (usageSession, error) {
 
 func usageSubtotal(sessions []usageSession) (map[string]any, error) {
 	fields, covered, statuses := map[string][]json.Number{}, map[string]int{}, map[string]bool{}
+	incomplete := map[string]int{}
 	included := 0
 	final := true
 	creditCount := 0
@@ -118,6 +121,11 @@ func usageSubtotal(sessions []usageSession) (map[string]any, error) {
 				fields[name] = append(fields[name], *value)
 			}
 		}
+		for name, coverage := range row.Snapshot.TokenCoverage {
+			if coverage.Measured < coverage.Events {
+				incomplete[name]++
+			}
+		}
 	}
 	tokens := map[string]any{}
 	for _, name := range contract.TokenFields {
@@ -137,6 +145,9 @@ func usageSubtotal(sessions []usageSession) (map[string]any, error) {
 	}
 	result := map[string]any{"tokens": tokens, "field_sessions": covered, "covered_sessions": included,
 		"bound_sessions": len(sessions), "status": status}
+	if len(incomplete) != 0 {
+		result["incomplete_token_sessions"] = incomplete
+	}
 	if credit != nil && compatibleCredits && creditCount == included {
 		if creditCount > 1 {
 			credit.Amount = strings.TrimRight(strings.TrimRight(creditTotal.FloatString(9), "0"), ".")

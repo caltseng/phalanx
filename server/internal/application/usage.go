@@ -30,7 +30,15 @@ type priorUsageCredits struct {
 
 type storedUsageSnapshot struct {
 	contract.UsageSnapshot
-	PriorCredits *priorUsageCredits `json:"prior_credits,omitempty"`
+	PriorCredits   *priorUsageCredits   `json:"prior_credits,omitempty"`
+	Reconciliation *usageReconciliation `json:"reconciliation,omitempty"`
+}
+
+type usageReconciliation struct {
+	CaptainID  string                  `json:"captain_id"`
+	RecordedAt string                  `json:"recorded_at"`
+	Sequence   json.Number             `json:"sequence"`
+	Superseded *contract.UsageSnapshot `json:"superseded"`
 }
 
 func storedUsageJSON(raw *string) (*storedUsageSnapshot, error) {
@@ -82,20 +90,40 @@ func sameUsageSeries(first, second contract.UsageSnapshot) bool {
 			second.WindowStart.Truncate(time.Microsecond).Format(time.RFC3339Nano)
 }
 
-func usageCountersDecreased(previous, current contract.Tokens) (bool, error) {
-	next := current.Fields()
-	for name, old := range previous.Fields() {
+func nativeCopilotUsage(snapshot contract.UsageSnapshot) bool {
+	return snapshot.Runtime == copilotAppRuntime && snapshot.Provider == "github-copilot" &&
+		snapshot.Epoch == "session-created" && snapshot.Origin == "app-local-history" &&
+		snapshot.Source == "app_session_metadata" && snapshot.Scope == "item_exclusive"
+}
+
+func usageCountersDecreased(previous, current contract.UsageSnapshot) (bool, error) {
+	next := current.Tokens.Fields()
+	for name, old := range previous.Tokens.Fields() {
+		wasComplete := old != nil
+		before, beforeKnown := previous.TokenCoverage[name]
+		after, afterKnown := current.TokenCoverage[name]
+		if beforeKnown && afterKnown && (after.Events < before.Events || after.Measured < before.Measured) {
+			return true, nil
+		}
+		if old == nil {
+			old = before.Subtotal
+		}
 		if old == nil {
 			continue
 		}
-		if next[name] == nil {
+		value := next[name]
+		if value == nil && nativeCopilotUsage(current) && name != "input" && name != "output" &&
+			(!wasComplete || current.Cutoff.After(previous.Cutoff.Time)) {
+			value = after.Subtotal
+		}
+		if value == nil {
 			return true, nil
 		}
 		first, err := old.Int64()
 		if err != nil {
 			return false, err
 		}
-		second, err := next[name].Int64()
+		second, err := value.Int64()
 		if err != nil {
 			return false, err
 		}
@@ -121,7 +149,7 @@ func usageQuantityDecreased(previous, current *contract.Quantity) (bool, error) 
 	return second.Cmp(first) < 0, nil
 }
 
-func (a *App) observeUsage(tx storage.Tx, writer storage.WriterRecord, snapshot contract.UsageSnapshot) (any, error) {
+func (a *App) observeUsage(tx storage.Tx, writer storage.WriterRecord, snapshot contract.UsageSnapshot, reconcileCaptain string) (any, error) {
 	if !present(writer.ConfirmedAt) || writer.Runtime != snapshot.Runtime ||
 		writer.SessionID == nil || *writer.SessionID != snapshot.SessionID {
 		return nil, &Conflict{"Usage requires this writer's confirmed runtime and native session"}
@@ -135,8 +163,10 @@ func (a *App) observeUsage(tx storage.Tx, writer storage.WriterRecord, snapshot 
 			return nil, &Conflict{"Item-exclusive window cannot predate writer allocation"}
 		}
 	}
+	var ended time.Time
 	if present(writer.EndedAt) {
-		ended, err := time.Parse(time.RFC3339Nano, *writer.EndedAt)
+		var err error
+		ended, err = time.Parse(time.RFC3339Nano, *writer.EndedAt)
 		if err != nil {
 			return nil, err
 		}
@@ -153,6 +183,8 @@ func (a *App) observeUsage(tx storage.Tx, writer storage.WriterRecord, snapshot 
 		return nil, err
 	}
 	var previous *storedUsageSnapshot
+	var failure *contract.UsageSnapshot
+	var reconciliation *usageReconciliation
 	sequence, err := snapshot.Sequence.Int64()
 	if err != nil {
 		return nil, err
@@ -162,9 +194,13 @@ func (a *App) observeUsage(tx storage.Tx, writer storage.WriterRecord, snapshot 
 		if err != nil {
 			return nil, err
 		}
-		latest, err := usageJSON(existing.FailureJSON)
+		failure, err = usageJSON(existing.FailureJSON)
 		if err != nil {
 			return nil, err
+		}
+		latest := failure
+		if previous != nil {
+			reconciliation = previous.Reconciliation
 		}
 		if latest == nil && previous != nil {
 			latest = &previous.UsageSnapshot
@@ -179,7 +215,7 @@ func (a *App) observeUsage(tx storage.Tx, writer storage.WriterRecord, snapshot 
 				if err != nil {
 					return nil, err
 				}
-				if first == second {
+				if first == second && (reconcileCaptain == "" || reconciliation != nil && reconciliation.Sequence == snapshot.Sequence) {
 					return map[string]any{"accepted": false, "reason": "Identical cumulative snapshot already observed"}, nil
 				}
 				return nil, &Conflict{"Stale or conflicting usage sequence; read the latest observation"}
@@ -196,13 +232,32 @@ func (a *App) observeUsage(tx storage.Tx, writer storage.WriterRecord, snapshot 
 			}
 		}
 	}
+	finalFailure := failure != nil && !ended.IsZero() && failure.Cutoff.Equal(ended)
+	if reconcileCaptain != "" {
+		credits := snapshot.Credits
+		if reconciliation != nil || !finalFailure || !nativeCopilotUsage(snapshot) ||
+			snapshot.Status != "observed" || credits == nil ||
+			credits.Unit != "GitHub AI credits" || credits.Basis != "provider_reported" ||
+			credits.Source != "Copilot assistant_usage_events.total_nano_aiu" ||
+			snapshot.Tokens.Input == nil || snapshot.Tokens.Output == nil ||
+			snapshot.TokenCoverage["input"].Events == 0 || snapshot.TokenCoverage["output"].Events == 0 {
+			return nil, &Conflict{"Reconciliation requires an unreconciled final unavailable record and a complete native credit and input/output measurement"}
+		}
+		if !snapshot.Cutoff.Equal(ended) || !snapshot.WindowStart.Equal(failure.WindowStart.Time) {
+			return nil, &Conflict{"Reconciliation must use the recorded window start and exact ownership cutoff"}
+		}
+		reconciliation = &usageReconciliation{CaptainID: reconcileCaptain, RecordedAt: timestamp(a.Clock()),
+			Sequence: snapshot.Sequence, Superseded: failure}
+	} else if finalFailure && nativeCopilotUsage(snapshot) && snapshot.Status != "unavailable" {
+		return nil, &Conflict{"Use explicit reconciliation to replace final unavailable native Copilot usage"}
+	}
 	var priorCredits *priorUsageCredits
 	if previous != nil {
 		if snapshot.Cutoff.Before(previous.Cutoff.Time) {
 			return nil, &Conflict{"Usage cutoff moved backwards"}
 		}
 		if snapshot.Status != "unavailable" {
-			decreased, err := usageCountersDecreased(previous.Tokens, snapshot.Tokens)
+			decreased, err := usageCountersDecreased(previous.UsageSnapshot, snapshot)
 			if err != nil {
 				return nil, err
 			}
@@ -243,8 +298,9 @@ func (a *App) observeUsage(tx storage.Tx, writer storage.WriterRecord, snapshot 
 			snapshotJSON = existing.SnapshotJSON
 		}
 	} else {
-		if priorCredits != nil {
-			raw, err = contract.Canonical(storedUsageSnapshot{UsageSnapshot: snapshot, PriorCredits: priorCredits})
+		if priorCredits != nil || reconciliation != nil {
+			raw, err = contract.Canonical(storedUsageSnapshot{UsageSnapshot: snapshot, PriorCredits: priorCredits,
+				Reconciliation: reconciliation})
 			if err != nil {
 				return nil, err
 			}
@@ -271,7 +327,7 @@ func (a *App) OwnUsage(ctx context.Context, writerID string, snapshot contract.U
 		if present(writer.EndedAt) {
 			return &Conflict{"The writer has ended"}
 		}
-		result, err = a.observeUsage(tx, writer, snapshot)
+		result, err = a.observeUsage(tx, writer, snapshot, "")
 		return err
 	})
 	return result, err
@@ -302,7 +358,33 @@ func (a *App) CaptainUsage(ctx context.Context, itemID, executionID, writerID st
 		if _, allowed := scope[item.RepositoryID]; !allowed {
 			return &Forbidden{"Usage observation is outside this Captain's repository scope"}
 		}
-		result, err = a.observeUsage(tx, writer, request.Snapshot)
+		reconcileCaptain := ""
+		if request.ReconcileUnavailable {
+			row, err := executionRow(tx, itemID, executionID)
+			if err != nil {
+				return err
+			}
+			state, err := readState(row.State)
+			if err != nil {
+				return err
+			}
+			if !Terminal(state.Status) {
+				return &Conflict{"Usage reconciliation requires a closed execution"}
+			}
+			rows, err := tx.UsageProjection(itemID)
+			if err != nil {
+				return err
+			}
+			unique := false
+			for _, row := range rows {
+				unique = unique || row.WriterID == writerID && row.Bindings == 1
+			}
+			if !unique {
+				return &Conflict{"Usage reconciliation requires a uniquely bound native session"}
+			}
+			reconcileCaptain = request.CaptainID
+		}
+		result, err = a.observeUsage(tx, writer, request.Snapshot, reconcileCaptain)
 		return err
 	})
 	return result, err
