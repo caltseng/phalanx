@@ -1,28 +1,50 @@
 package sqlstore
 
 import (
+	"encoding/json"
+
 	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 func (tx *Tx) Dependencies(itemID string) ([]storage.Dependency, error) {
-	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT link.upstream_id, link.milestone,
+	result, err := tx.readDependencies("link.item_id=?", itemID)
+	if err != nil {
+		return nil, err
+	}
+	if result[itemID] == nil {
+		return []storage.Dependency{}, nil
+	}
+	return result[itemID], nil
+}
+
+func (tx *Tx) DependenciesByItem(itemIDs []string) (map[string][]storage.Dependency, error) {
+	keys, err := json.Marshal(itemIDs)
+	if err != nil {
+		return nil, err
+	}
+	return tx.readDependencies("link.item_id IN ("+tx.jsonStrings()+")", string(keys))
+}
+
+func (tx *Tx) readDependencies(where, argument string) (map[string][]storage.Dependency, error) {
+	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT link.item_id, link.upstream_id, link.milestone,
 		current.id, current.state_json,
 		EXISTS (SELECT 1 FROM reports WHERE execution_id=current.id)
 		FROM work_dependencies AS link
 		LEFT JOIN executions AS current ON current.item_id=link.upstream_id
 			AND NOT EXISTS (SELECT 1 FROM executions WHERE previous_id=current.id)
-		WHERE link.item_id=? ORDER BY link.upstream_id`, itemID)
+		WHERE `+where+` ORDER BY link.upstream_id`, argument)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	result := []storage.Dependency{}
+	result := map[string][]storage.Dependency{}
 	for rows.Next() {
 		var row storage.Dependency
-		if err := rows.Scan(&row.UpstreamID, &row.Milestone, &row.ExecutionID, &row.State, &row.ReportExists); err != nil {
+		var itemID string
+		if err := rows.Scan(&itemID, &row.UpstreamID, &row.Milestone, &row.ExecutionID, &row.State, &row.ReportExists); err != nil {
 			return nil, err
 		}
-		result = append(result, row)
+		result[itemID] = append(result[itemID], row)
 	}
 	return result, rows.Err()
 }

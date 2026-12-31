@@ -235,6 +235,17 @@ def _open_executions(api):
     return list(items.values()), warnings
 
 
+def required_dependency_actions(items):
+    return [
+        {"item_id": item["item_id"], "execution_id": item["id"], "version": item["version"],
+         "prerequisite_id": edge["upstream_id"], "milestone": edge["milestone"], "reason": edge["reason"],
+         "repair_options": ["Rerun the prerequisite for the required milestone",
+                            "Remove or replace the edge with phx edit",
+                            "Cancel the dependent with a disposition for its own dependents"]}
+        for item in items for edge in item.get("stranded_dependencies", ())
+    ]
+
+
 def status(api, charter, captain_id=None, captain=None, *, issue_scout=None):
     """Flags, Captains and registered open items: what a wake reconciles."""
     capacity = api("/v1/dispatch/settings")
@@ -268,6 +279,7 @@ def status(api, charter, captain_id=None, captain=None, *, issue_scout=None):
     }
     result.update(_launch_obligation(result, captain_id))
     result["required_flag_actions"] = required_flag_actions(result["flags"], items, captain_id or "<id>")
+    result["required_dependency_actions"] = required_dependency_actions(items)
     return result
 
 
@@ -731,6 +743,9 @@ def next_wake(api, charter, captain, now=None, *, items=None, flags=None):
          "recovery": overdue[item["id"]]["recovery"]}
         for item in items if item.get("stage") == "development" and item.get("id") in overdue
     ]
+    dependency_actions = required_dependency_actions(items)
+    if dependency_actions:
+        signals.append("stranded prerequisites require repair")
     if captain["state"] != "active":
         signals.append(f"Captain is {captain['state']}")
     open_writers = [item["writer"] for item in items
@@ -786,6 +801,7 @@ def next_wake(api, charter, captain, now=None, *, items=None, flags=None):
     return {"seconds": seconds, "minutes": seconds // 60, "step_seconds": step, "idle": not signals,
             "actionable": bool(signals), "periodic_audit_due": periodic_audit_due,
             "overdue_development_investigations": investigations,
+            "required_dependency_actions": dependency_actions,
             "audit_interval_seconds": PERIODIC_AUDIT_SECONDS,
             "reason": ", ".join(signals) or (
                 "periodic progress/stall audit" if items or flags
@@ -870,6 +886,7 @@ def wake(api, charter, captain_id, *, config):
             items, _ = _open_executions(api)
             observed["required_flag_actions"] = required_flag_actions(refreshed, items, captain_id)
     result["required_flag_actions"] = observed["required_flag_actions"]
+    result["required_dependency_actions"] = observed["required_dependency_actions"]
     now = datetime.fromisoformat(captain["heartbeat_at"])
     result.update(_progress_actions(observed, captain_id, remotes, now,
                                     config.get("writer_stall_seconds", WRITER_STALL_DEFAULT_SECONDS)))

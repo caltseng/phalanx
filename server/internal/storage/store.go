@@ -133,6 +133,7 @@ type Tx interface {
 	MusterWriters() ([]MusterWriter, error)
 	LatestObservationTime(executionID string) (*string, error)
 	HasObservedPRMerge(executionID, prURL string) (bool, error)
+	HasObservedOffBasePRMerge(executionID, prURL string) (bool, error)
 	HasObservedExactPRMerge(executionID, prURL, head, mergeCommit string) (bool, error)
 	RecordObservation(executionID, url, head, digest string, version int64, stamp, payload string) (bool, error)
 	HasObservedHead(executionID, head string) (bool, error)
@@ -157,6 +158,7 @@ type Tx interface {
 	InsertExecution(id, itemID, state, details, now, repository string, priority int, readySince int64, previousID *string) error
 	Links(itemID string) ([]Link, error)
 	InsertLink(itemID string, link Link) error
+	DependenciesByItem(itemIDs []string) (map[string][]Dependency, error)
 	Cycle(upstream, itemID string) (bool, error)
 	LatestReply(executionID string) (*Reply, error)
 	Writer(tokenDigest string) (Writer, error)
