@@ -27,7 +27,7 @@ type Tx interface {
 	Captain(id string) (Captain, error)
 	CaptainBriefing(id string) (CaptainBriefing, error)
 	SaveCaptainBriefing(briefing CaptainBriefing) error
-	Captains(limit int) ([]Captain, error)
+	Captains(limit int, inventories bool) ([]Captain, error)
 	AllCaptains() ([]Captain, error)
 	OpenCaptainsBySession(sessionRef string) ([]Captain, error)
 	InsertCaptain(id, reference, revision, pickup, now string, parentID *string) error
@@ -43,6 +43,8 @@ type Tx interface {
 	InsertCaptainAction(id, executionID, captainID string, version int64, action, reason, now string) error
 	CaptainDetailsBatch(captainIDs []string, endedWriters bool) (map[string]CaptainDetails, error)
 	CaptainInventories() ([]CaptainInventory, error)
+	CaptainInventoryVersions() ([]CaptainInventoryVersion, error)
+	CaptainInventoriesByID(ids []string) (map[string]string, error)
 	Dependencies(itemID string) ([]Dependency, error)
 	UpdateDependencyWait(executionID string, wait *string, nowMS int64) error
 	DependencyWaitPresent(executionID string) (bool, error)

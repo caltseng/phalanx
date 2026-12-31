@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/caltseng/phalanx/server/internal/storage"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -350,4 +351,36 @@ func operatorSummary(row storage.OperatorRow, now time.Time, current operatorCon
 		Outcome: outcomeValue, Cancellation: cancelled, Output: output, OutputRevision: revision, ResolvedFlakyFlag: resolvedFlakyFlag,
 		Delivery: delivery, Deployment: deployment, Writer: writer, Soak: activeQuarantine(state),
 	}, nil
+}
+
+// noneMatch reports whether an If-None-Match value matches tag by weak comparison (RFC 9110
+// section 13.1.2): "*" or any listed entity tag with the same opaque value. Parsing stops at
+// the first malformed member, so it never matches on a guess.
+func noneMatch(header, tag string) bool {
+	opaque := strings.TrimPrefix(tag, "W/")
+	rest := header
+	for {
+		rest = strings.TrimLeft(rest, " \t,")
+		if rest == "" {
+			return false
+		}
+		if rest[0] == '*' {
+			return true
+		}
+		rest = strings.TrimPrefix(rest, "W/")
+		if rest == "" || rest[0] != '"' {
+			return false
+		}
+		end := strings.IndexByte(rest[1:], '"')
+		if end < 0 {
+			return false
+		}
+		if rest[:end+2] == opaque {
+			return true
+		}
+		rest = rest[end+2:]
+		if trimmed := strings.TrimLeft(rest, " \t"); trimmed != "" && trimmed[0] != ',' {
+			return false
+		}
+	}
 }

@@ -22,7 +22,11 @@ func ValidateLimit(values url.Values, fallback int) (int, []Issue) {
 }
 
 // ValidateCaptainList reads the list limit and whether the caller asked for summaries.
-func ValidateCaptainList(values url.Values) (int, bool, []Issue) {
+func ValidateCaptainList(raw string) (int, bool, []Issue) {
+	values, err := url.ParseQuery(raw)
+	if err != nil {
+		return 0, false, []Issue{{Msg: "Malformed query", Loc: []any{"query"}}}
+	}
 	limit, issues := ValidateLimit(values, 25)
 	view, exists := lastQuery(values, "view")
 	if exists && view != "summary" && view != "full" {

@@ -1,14 +1,20 @@
 package sqlstore
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 func (tx *Tx) captainColumns() string {
+	return tx.captainColumnsWith("sessions_json")
+}
+
+// captainColumnsWith substitutes the stored inventory column, so summaries can skip its transfer.
+func (tx *Tx) captainColumnsWith(sessions string) string {
 	return `id,session_ref,charter_revision,state,created_at,heartbeat_at,
-	pickup_json,focus_json,sessions_json,parent_id,handoff_note,ending_at,wake_count,reinforced_interval,compaction_count,
+	pickup_json,focus_json,` + sessions + `,parent_id,handoff_note,ending_at,wake_count,reinforced_interval,compaction_count,
 	(SELECT response_json FROM request_receipts WHERE scope=` + tx.text("captain-removal") + ` AND idempotency_key=captains.id),
 	(SELECT response_json FROM request_receipts WHERE scope=` + tx.text(storage.CaptainWakeScope) + ` AND idempotency_key=captains.id||` + tx.text("@") + `||captains.heartbeat_at),
 	(SELECT response_json FROM request_receipts WHERE scope=` + tx.text(storage.CaptainWakeWatermarkScope) + ` AND idempotency_key=captains.id)`
@@ -66,8 +72,13 @@ func (tx *Tx) SaveCaptainBriefing(briefing storage.CaptainBriefing) error {
 	return err
 }
 
-func (tx *Tx) Captains(limit int) ([]storage.Captain, error) {
-	return tx.captains("WHERE "+tx.registeredCaptain()+` ORDER BY state=`+tx.text("ended")+`,heartbeat_at DESC,id LIMIT ?`, limit)
+// Captains returns rows without their session inventories unless inventories is set.
+func (tx *Tx) Captains(limit int, inventories bool) ([]storage.Captain, error) {
+	columns := tx.captainColumns()
+	if !inventories {
+		columns = tx.captainColumnsWith(tx.text("[]"))
+	}
+	return tx.selectCaptains(columns, "WHERE "+tx.registeredCaptain()+` ORDER BY state=`+tx.text("ended")+`,heartbeat_at DESC,id LIMIT ?`, limit)
 }
 
 func (tx *Tx) AllCaptains() ([]storage.Captain, error) {
@@ -79,7 +90,11 @@ func (tx *Tx) OpenCaptainsBySession(sessionRef string) ([]storage.Captain, error
 }
 
 func (tx *Tx) captains(clause string, args ...any) ([]storage.Captain, error) {
-	rows, err := tx.conn.QueryContext(tx.ctx, "SELECT "+tx.captainColumns()+" FROM captains "+clause, args...)
+	return tx.selectCaptains(tx.captainColumns(), clause, args...)
+}
+
+func (tx *Tx) selectCaptains(columns, clause string, args ...any) ([]storage.Captain, error) {
+	rows, err := tx.conn.QueryContext(tx.ctx, "SELECT "+columns+" FROM captains "+clause, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -293,6 +308,59 @@ func (tx *Tx) CaptainInventories() ([]storage.CaptainInventory, error) {
 	if err != nil {
 		return nil, err
 	}
+	return scanInventories(rows)
+}
+
+// CaptainInventoryVersions lists registered Captains in inventory order without reading their
+// inventories. Each heartbeat rewrites heartbeat_at; PostgreSQL adds xmin, which every
+// rewrite changes, so other instances' writes are seen. SQLite has a single serving process,
+// whose writes the application tracks itself.
+func (tx *Tx) CaptainInventoryVersions() ([]storage.CaptainInventoryVersion, error) {
+	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT id,session_ref,heartbeat_at,`+tx.sql("0", "xmin::text::bigint")+`
+		FROM captains WHERE `+tx.registeredCaptain()+` ORDER BY heartbeat_at,`+tx.ordinal())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []storage.CaptainInventoryVersion{}
+	for rows.Next() {
+		var row storage.CaptainInventoryVersion
+		var heartbeat string
+		var xmin int64
+		if err := rows.Scan(&row.ID, &row.Session, &heartbeat, &xmin); err != nil {
+			return nil, err
+		}
+		row.Version = fmt.Sprintf("%s|%d", heartbeat, xmin)
+		result = append(result, row)
+	}
+	return result, rows.Err()
+}
+
+func (tx *Tx) CaptainInventoriesByID(ids []string) (map[string]string, error) {
+	result := map[string]string{}
+	if len(ids) == 0 {
+		return result, nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT id,sessions_json FROM captains WHERE id IN (`+
+		strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, sessions string
+		if err := rows.Scan(&id, &sessions); err != nil {
+			return nil, err
+		}
+		result[id] = sessions
+	}
+	return result, rows.Err()
+}
+func scanInventories(rows *rows) ([]storage.CaptainInventory, error) {
 	defer rows.Close()
 	result := []storage.CaptainInventory{}
 	for rows.Next() {

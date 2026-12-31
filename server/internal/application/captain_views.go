@@ -3,7 +3,6 @@ package application
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"time"
 
 	"github.com/caltseng/phalanx/server/internal/contract"
@@ -38,7 +37,7 @@ func captainView(tx storage.Tx, row storage.Captain, now time.Time) (any, error)
 }
 
 func captainViews(tx storage.Tx, rows []storage.Captain, now time.Time) ([]CaptainView, error) {
-	snapshot, err := captainViewSnapshot(tx, rows, true)
+	snapshot, err := captainViewSnapshot(tx, rows, true, sessionReportsSnapshot)
 	if err != nil {
 		return nil, err
 	}
@@ -46,17 +45,18 @@ func captainViews(tx storage.Tx, rows []storage.Captain, now time.Time) ([]Capta
 }
 
 type captainProjection struct {
-	rows        []storage.Captain
-	inventories []storage.CaptainInventory
-	details     map[string]storage.CaptainDetails
-	backfill    map[string][]storage.UsageBackfillRow
+	rows     []storage.Captain
+	reports  map[sessionKey]string
+	details  map[string]storage.CaptainDetails
+	backfill map[string][]storage.UsageBackfillRow
 }
 
 // captainViewSnapshot skips the ended-writer window and usage backfill reads for summaries.
-func captainViewSnapshot(tx storage.Tx, rows []storage.Captain, full bool) (captainProjection, error) {
+func captainViewSnapshot(tx storage.Tx, rows []storage.Captain, full bool,
+	reports func(storage.Tx) (map[sessionKey]string, error)) (captainProjection, error) {
 	snapshot := captainProjection{rows: rows}
 	var err error
-	snapshot.inventories, err = tx.CaptainInventories()
+	snapshot.reports, err = reports(tx)
 	if err != nil {
 		return snapshot, err
 	}
@@ -73,10 +73,7 @@ func captainViewSnapshot(tx storage.Tx, rows []storage.Captain, full bool) (capt
 }
 
 func (snapshot captainProjection) views(now time.Time) ([]CaptainView, error) {
-	reports, err := sessionReports(snapshot.inventories)
-	if err != nil {
-		return nil, err
-	}
+	reports := snapshot.reports
 	views := make([]CaptainView, 0, len(snapshot.rows))
 	for _, row := range snapshot.rows {
 		isLive := false
@@ -120,22 +117,12 @@ func sessionReportsSnapshot(tx storage.Tx) (map[sessionKey]string, error) {
 func sessionReports(inventories []storage.CaptainInventory) (map[sessionKey]string, error) {
 	reports := map[sessionKey]string{}
 	for _, inventory := range inventories {
-		sessions, err := storedSessions(inventory.SessionsJSON)
+		entries, err := inventoryReports(inventory)
 		if err != nil {
 			return nil, err
 		}
-		for _, report := range sessions {
-			availability := textValue(report.Availability)
-			if availability != "present" && availability != "missing" && availability != "deleted" {
-				continue
-			}
-			runtime := ""
-			if present(report.Runtime) {
-				runtime = *report.Runtime
-			} else {
-				runtime = recordedSessionKey(inventory.Session, "").runtime
-			}
-			reports[recordedSessionKey(report.ID, runtime)] = availability
+		for _, report := range entries {
+			reports[report.key] = report.availability
 		}
 	}
 	return reports, nil
@@ -249,13 +236,16 @@ func (a *App) Captains(ctx context.Context, limit int) (any, error) {
 func (a *App) CaptainList(ctx context.Context, limit int, summary bool, condition ConditionalRead) (OperatorResponse, error) {
 	var snapshot captainProjection
 	var now time.Time
+	generations := a.inventories.snapshot()
 	err := a.Store.Read(ctx, func(tx storage.Tx) error {
-		rows, err := tx.Captains(limit)
+		rows, err := tx.Captains(limit, !summary)
 		if err != nil {
 			return err
 		}
 		now = a.Clock().UTC()
-		snapshot, err = captainViewSnapshot(tx, rows, !summary)
+		snapshot, err = captainViewSnapshot(tx, rows, !summary, func(tx storage.Tx) (map[sessionKey]string, error) {
+			return a.inventories.reports(tx, generations)
+		})
 		return err
 	})
 	if err != nil {
@@ -275,11 +265,8 @@ func (a *App) CaptainList(ctx context.Context, limit int, summary bool, conditio
 		return OperatorResponse{}, err
 	}
 	tag := `W/"` + contract.Digest(string(encoded.JSON)) + `"`
-	expected := strings.TrimPrefix(tag, "W/")
-	for _, value := range strings.Split(condition.IfNoneMatch, ",") {
-		if value = strings.TrimPrefix(strings.TrimSpace(value), "W/"); value == expected || value == "*" {
-			return OperatorResponse{ETag: tag, NotModified: true}, nil
-		}
+	if noneMatch(condition.IfNoneMatch, tag) {
+		return OperatorResponse{ETag: tag, NotModified: true}, nil
 	}
 	return OperatorResponse{Body: encoded, ETag: tag}, nil
 }

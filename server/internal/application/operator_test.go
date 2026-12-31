@@ -659,3 +659,15 @@ func TestOperatorPickupRefreshesWhenEndingCaptainBecomesStale(t *testing.T) {
 		t.Fatal("stale ending Captain did not explain how to restore pickup", after)
 	}
 }
+
+func TestNoneMatchParsesEntityTagLists(t *testing.T) {
+	tag := `W/"abc"`
+	for header, want := range map[string]bool{
+		`"abc"`: true, `W/"abc"`: true, `*`: true, ` "x", W/"abc"`: true, `"a,b", "abc"`: true,
+		`"a,b"`: false, `W/*`: false, `abc`: false, `"abc`: false, `"x" "abc"`: false, ``: false,
+	} {
+		if got := noneMatch(header, tag); got != want {
+			t.Errorf("noneMatch(%q) = %v, want %v", header, got, want)
+		}
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -192,11 +193,11 @@ func TestCaptainProjectionKeepsSnapshotAndLatestAvailabilityIdentity(t *testing.
 	}
 	var snapshot captainProjection
 	if err := app.Store.Read(context.Background(), func(tx storage.Tx) error {
-		rows, err := tx.Captains(100)
+		rows, err := tx.Captains(100, true)
 		if err != nil {
 			return err
 		}
-		snapshot, err = captainViewSnapshot(tx, rows, true)
+		snapshot, err = captainViewSnapshot(tx, rows, true, sessionReportsSnapshot)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -313,10 +314,110 @@ func TestCaptainSummaryListCutsRepeatedTransfer(t *testing.T) {
 			t.Fatal("unmatched tag returned 304")
 		}
 	}
+	// The list projection before summaries: full rows and every inventory decoded per read.
+	previous := func(limit int) time.Duration {
+		start := time.Now()
+		if err := app.Store.Read(context.Background(), func(tx storage.Tx) error {
+			rows, err := tx.Captains(limit, true)
+			if err != nil {
+				return err
+			}
+			snapshot, err := captainViewSnapshot(tx, rows, true, sessionReportsSnapshot)
+			if err != nil {
+				return err
+			}
+			views, err := snapshot.views(now)
+			if err != nil {
+				return err
+			}
+			_, err = encodeResponse(map[string]any{"captains": views})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return time.Since(start)
+	}
+	median := func(measure func() time.Duration) time.Duration {
+		samples := make([]time.Duration, 7)
+		for i := range samples {
+			samples[i] = measure()
+		}
+		slices.Sort(samples)
+		return samples[len(samples)/2]
+	}
+	store := &countingStore{Store: app.Store}
+	app.Store = store
+	for _, limit := range []int{100, 25} {
+		before := median(func() time.Duration { return previous(limit) })
+		store.fetched = 0
+		summary := median(func() time.Duration { _, _, elapsed := read(limit, true, ConditionalRead{}); return elapsed })
+		t.Logf("limit=%d warm median projection: previous full %s, summary %s (%.1f%% of previous)",
+			limit, before, summary, 100*float64(summary)/float64(before))
+		if store.fetched != 0 {
+			t.Fatalf("warm summary reads fetched %d unchanged inventories", store.fetched)
+		}
+	}
+	reported := recordedSessionKey("synthetic-session-007", "synthetic-runtime")
+	sessions[7]["availability"] = "missing"
+	heartbeat := contract.CaptainHeartbeat{CharterRevision: "synthetic-charter", WakeCount: "1", State: "active"}
+	for _, session := range sessions {
+		raw, err := json.Marshal(session)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var native contract.NativeSession
+		if err := json.Unmarshal(raw, &native); err != nil {
+			t.Fatal(err)
+		}
+		heartbeat.Sessions = append(heartbeat.Sessions, native)
+	}
+	if _, err := app.CaptainHeartbeat(context.Background(), "synthetic-captain-099", heartbeat); err != nil {
+		t.Fatal(err)
+	}
+	read(25, true, ConditionalRead{})
+	if store.fetched != 1 {
+		t.Fatalf("read after one heartbeat fetched %d inventories, want 1", store.fetched)
+	}
+	if err := app.Store.Read(context.Background(), func(tx storage.Tx) error {
+		cached, err := app.inventories.reports(tx, app.inventories.snapshot())
+		if err != nil {
+			return err
+		}
+		scanned, err := sessionReportsSnapshot(tx)
+		if err != nil {
+			return err
+		}
+		if cached[reported] != "missing" || !reflect.DeepEqual(cached, scanned) {
+			t.Fatalf("cached reports %s diverged from a full scan %s", cached[reported], scanned[reported])
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	tagged, _, _ := read(25, true, ConditionalRead{})
 	app.Clock = func() time.Time { return now.Add(24 * time.Hour) }
 	stale, body, _ := read(25, true, ConditionalRead{IfNoneMatch: tagged.ETag})
 	if stale.NotModified || stale.ETag == tagged.ETag || rows(body)[0]["live"] != false {
 		t.Fatal("time-only liveness change kept the old list tag")
 	}
+}
+
+// countingStore counts inventory bodies fetched by reads.
+type countingStore struct {
+	storage.Store
+	fetched int
+}
+
+func (s *countingStore) Read(ctx context.Context, read func(storage.Tx) error) error {
+	return s.Store.Read(ctx, func(tx storage.Tx) error { return read(countingTx{tx, s}) })
+}
+
+type countingTx struct {
+	storage.Tx
+	store *countingStore
+}
+
+func (tx countingTx) CaptainInventoriesByID(ids []string) (map[string]string, error) {
+	tx.store.fetched += len(ids)
+	return tx.Tx.CaptainInventoriesByID(ids)
 }

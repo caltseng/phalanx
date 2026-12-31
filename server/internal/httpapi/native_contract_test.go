@@ -37,6 +37,7 @@ func TestNativeValidationDetailsAndIntakeReplay(t *testing.T) {
 		{"GET", "/v1/owner/inbox?limit=invalid", "", []string{"query", "limit"}},
 		{"GET", "/v1/operator/executions?limit=0", "", []string{"query", "limit"}},
 		{"GET", "/v1/captains?view=compact", "", []string{"query", "view"}},
+		{"GET", "/v1/captains?view=summary&limit=%zz", "", []string{"query"}},
 	} {
 		t.Run(tt.path+tt.body, func(t *testing.T) {
 			w := nativeRequest(h, tt.method, tt.path, "owner", tt.body, "")
