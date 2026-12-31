@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -11,6 +12,79 @@ import (
 	"github.com/caltseng/phalanx/server/internal/contract"
 	"github.com/caltseng/phalanx/server/internal/storage"
 )
+
+func TestReconcilerExpiryOnColdAppDoesNotReleaseWriter(t *testing.T) {
+	first, db := writerStore(t, 2, 1)
+	ctx := context.Background()
+	start := time.Now().UTC().Truncate(time.Microsecond)
+	first.Clock = func() time.Time { return start }
+	registration := contract.WriterRegistration{
+		ExpectedVersion: "1", CaptainID: "captain", Runtime: "synthetic-runtime",
+		Nonce: "synthetic-reconciler-0001", TokenDigest: contract.Digest("first-writer"),
+	}
+	raw, err := first.RegisterWriter(ctx, "up", "execution", registration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execution, writerID, _ := decodeBinding(t, raw)
+	if _, err := first.ReconcilerHeartbeat(ctx, "reconciler", nil); err != nil {
+		t.Fatal(err)
+	}
+
+	cold := New(first.Store)
+	boundary := start.Add(15 * time.Minute)
+	now := boundary.Add(-time.Microsecond)
+	cold.Clock = func() time.Time { return now }
+	staleFlags := func() []FlagView {
+		t.Helper()
+		var stale []FlagView
+		if err := cold.Store.Read(ctx, func(tx storage.Tx) error {
+			var err error
+			stale, err = reconcilerStaleFlags(tx, cold.Clock())
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return stale
+	}
+	if stale := staleFlags(); len(stale) != 0 {
+		t.Fatalf("reconciler flagged before expiry: %+v", stale)
+	}
+	now = boundary
+	if stale := staleFlags(); len(stale) != 1 || stale[0].FirstSeen != timestamp(boundary) {
+		t.Fatalf("reconciler not flagged at expiry: %+v", stale)
+	}
+	if _, err := db.Exec("UPDATE captains SET heartbeat_at=? WHERE id='captain'", timestamp(now)); err != nil {
+		t.Fatal(err)
+	}
+	registration.ExpectedVersion = json.Number(fmt.Sprint(execution.Version))
+	registration.Nonce = "synthetic-reconciler-0002"
+	registration.TokenDigest = contract.Digest("replacement-writer")
+	registration.Replaces = &writerID
+	_, err = cold.RegisterWriter(ctx, "up", "execution", registration)
+	var conflict *Conflict
+	if !errors.As(err, &conflict) || !strings.Contains(err.Error(), "session is stopped") {
+		t.Fatalf("expected the stopped-session fence, got %v", err)
+	}
+	if err := cold.Store.Read(ctx, func(tx storage.Tx) error {
+		writer, err := tx.OpenWriterRecord("execution")
+		if err != nil {
+			return err
+		}
+		if writer == nil || writer.ID != writerID || !writer.Building {
+			return fmt.Errorf("original writer lost its Building allocation")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cold.ReconcilerHeartbeat(ctx, "reconciler", nil); err != nil {
+		t.Fatal(err)
+	}
+	if stale := staleFlags(); len(stale) != 0 {
+		t.Fatalf("heartbeat did not clear staleness: %+v", stale)
+	}
+}
 
 func TestFlagDerivationsRespectPerFamilyBoundWithoutLifecycleEffects(t *testing.T) {
 	app, db := writerStore(t, 2, 1)

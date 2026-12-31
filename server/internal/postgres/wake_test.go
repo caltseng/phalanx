@@ -15,6 +15,7 @@ import (
 	"github.com/caltseng/phalanx/server/internal/application"
 	"github.com/caltseng/phalanx/server/internal/httpapi"
 	"github.com/caltseng/phalanx/server/internal/storage"
+	"github.com/jackc/pgx/v5"
 )
 
 func TestMaintenanceWakeOfflineUpgradeAndRollback(t *testing.T) {
@@ -173,17 +174,22 @@ func TestMaintenanceProducerBurstAndStartup(t *testing.T) {
 	if len(created) != 1 {
 		t.Fatalf("burst queued %d tasks; want one", len(created))
 	}
-	later := <-created
 	earlier := now.Add(time.Minute)
 	exec(t, db, "UPDATE phalanx.report_finalizations SET due_at=$1", earlier.Unix())
-	if err := app.PublishMaintenanceHint(ctx, sink); err != nil || len(created) != 1 {
-		t.Fatalf("earlier deadline: %v, queued %d successors", err, len(created))
+	if err := app.PublishMaintenanceHint(ctx, sink); err != nil || len(created) != 2 {
+		t.Fatalf("earlier deadline: %v, queued %d tasks including superseded wake, want two", err, len(created))
 	}
+	later := <-created
 	next := <-created
-	if next.Generation == later.Generation || !next.Deadline.Equal(earlier) {
+	if !later.Deadline.Equal(now.Add(time.Hour)) || next.Generation == later.Generation || !next.Deadline.Equal(earlier) {
 		t.Fatalf("earlier wake did not supersede deadline: %+v", next)
 	}
+	var live int
+	if err := db.QueryRow("SELECT count(*) FROM phalanx.maintenance_wake WHERE generation=$1 AND confirmed", next.Generation).Scan(&live); err != nil || live != 1 {
+		t.Fatalf("expected one confirmed reservation for the earlier deadline: got %d, err=%v", live, err)
+	}
 	exec(t, db, "UPDATE phalanx.report_finalizations SET due_at=NULL")
+	now = later.Deadline
 	for _, generation := range []string{later.Generation, "", next.Generation} {
 		if err := app.ServeMaintenanceWake(ctx, application.MaintenanceWake{Generation: generation}, sink); err != nil || len(created) != 0 {
 			t.Fatalf("stale/empty wake: %v, queued %d successors", err, len(created))
@@ -355,12 +361,58 @@ func TestMaintenanceWakeReplicasAndCrashBoundaries(t *testing.T) {
 	}
 }
 
+type auditQueryStart struct{}
+
+type auditQueryTrace struct {
+	mu      sync.Mutex
+	rows    []int64
+	elapsed time.Duration
+}
+
+func (*auditQueryTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.HasPrefix(data.SQL, "SELECT DISTINCT item_id FROM work_dependencies") {
+		return context.WithValue(ctx, auditQueryStart{}, time.Now())
+	}
+	return ctx
+}
+
+func (trace *auditQueryTrace) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+	if started, ok := ctx.Value(auditQueryStart{}).(time.Time); ok {
+		trace.mu.Lock()
+		defer trace.mu.Unlock()
+		trace.rows = append(trace.rows, data.CommandTag.RowsAffected())
+		trace.elapsed += time.Since(started)
+	}
+}
+
 func TestMaintenanceAuditEpochsPreserveCursorAndRotateRestore(t *testing.T) {
 	ctx := context.Background()
 	db, dsn := fixture(t)
 	initialize(t, db)
 	store := openWakeStore(t, dsn)
-	first, second := application.New(store), application.New(openWakeStore(t, dsn))
+	trace := &auditQueryTrace{}
+	now := time.Unix(1_800_000_000, 0)
+	queue := make(chan application.WakeCreation, 16)
+	handler, deliver := maintenanceHTTPFixture(t, now, wakeSink(func(_ context.Context, task application.WakeCreation) error {
+		queue <- task
+		return nil
+	}))
+	replica := func() *application.App {
+		t.Helper()
+		store, err := open(ctx, dsn, 1, true, trace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := store.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		app := application.New(store)
+		app.Clock = func() time.Time { return now }
+		return app
+	}
+	first, second := replica(), replica()
 	if err := store.Write(ctx, func(tx storage.Tx) error {
 		if err := seedQueries(tx); err != nil {
 			return err
@@ -433,31 +485,65 @@ func TestMaintenanceAuditEpochsPreserveCursorAndRotateRestore(t *testing.T) {
 	if err := first.ProcessMaintenanceAudit(ctx, *oldDrain); !errors.Is(err, application.ErrWakeDrainLost) {
 		t.Fatalf("pre-restore claim could write: %v", err)
 	}
-	for _, page := range []struct {
+	pages := []struct {
 		epoch  int64
 		cursor string
 	}{
 		{10, "wait-062"}, {10, ""},
 		{11, "wait-030"}, {11, "wait-062"}, {11, ""},
 		{12, "wait-030"}, {12, "wait-062"}, {12, ""},
-	} {
-		drain, _, err := second.ClaimMaintenanceSweep(ctx)
-		claim := mustWake(t, drain, err)
-		if err := second.ProcessMaintenanceAudit(ctx, *claim); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := second.FinishMaintenanceDrain(ctx, *claim); err != nil {
-			t.Fatal(err)
-		}
+	}
+	generation := ""
+	for i, page := range pages {
+		cold := replica()
+		start(cold, 12)
+		receiver := handler(cold)
+		deliver(receiver, generation, http.StatusNoContent)
 		check(page.epoch, page.cursor)
-		start(first, 12)
-		check(page.epoch, page.cursor)
+		if generation != "" {
+			deliver(receiver, generation, http.StatusNoContent)
+			check(page.epoch, page.cursor)
+		}
+		want := 1
+		if i == len(pages)-1 {
+			want = 0
+		}
+		if len(queue) != want {
+			t.Fatalf("audit page %d left %d queued tasks, want %d", i+1, len(queue), want)
+		}
+		if want == 1 {
+			next := <-queue
+			if next.Generation == generation || !next.Deadline.Equal(now) {
+				t.Fatalf("audit page %d did not queue a fresh immediate successor: %+v", i+1, next)
+			}
+			generation = next.Generation
+		}
 	}
 	var repaired bool
 	if err := db.QueryRow("SELECT dependency_wait_json IS NOT NULL FROM phalanx.executions WHERE id=phalanx.bytes('wait-000')").Scan(&repaired); err != nil || !repaired {
 		t.Fatalf("stale wait behind the restored cursor not repaired: %v %v", repaired, err)
 	}
-	if drain, creation, err := first.ClaimMaintenanceSweep(ctx); drain != nil || creation != nil || err != nil {
-		t.Fatalf("empty sweep restarted the audit: %v %v %v", drain, creation, err)
+	for range 3 {
+		cold := replica()
+		start(cold, 12)
+		deliver(handler(cold), "", http.StatusNoContent)
+		check(12, "")
+		if len(queue) != 0 {
+			t.Fatalf("empty sweep queued %d tasks", len(queue))
+		}
 	}
+	var distinct int64
+	if err := db.QueryRow("SELECT count(DISTINCT item_id) FROM phalanx.work_dependencies").Scan(&distinct); err != nil {
+		t.Fatal(err)
+	}
+	if len(trace.rows) != 9 {
+		t.Fatalf("got %d audit scans, want three pages per epoch: %v", len(trace.rows), trace.rows)
+	}
+	for epoch, pages := range [][]int64{trace.rows[:3], trace.rows[3:6], trace.rows[6:]} {
+		// Each non-final page returns one lookahead row that the next page revisits.
+		if pages[0] != 33 || pages[1] != 33 || pages[2] != distinct-64 {
+			t.Fatalf("epoch %d did not scan exactly one pass over %d items: %v", 10+epoch, distinct, pages)
+		}
+	}
+	t.Logf("audit query rows by page: %v; total query time: %s", trace.rows, trace.elapsed)
 }

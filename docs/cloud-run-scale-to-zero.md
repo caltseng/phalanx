@@ -223,6 +223,15 @@ startup by serving before reconciliation or by blindly retrying mutations.
 
 ## Rollout and acceptance
 
+The Linux **Container lifecycle** CI job runs external maintenance in the
+read-only API image with a test-only PID 1 executable, clock, signing keys,
+and queue. Its logs report Compose-to-listener and TERM/KILL timings. The
+test checks graceful handoff during an interrupted commit, rollback after
+KILL before commit, and sweep recovery after KILL between commit and queue
+confirmation. It observes report and history effects in disposable PostgreSQL
+without ordinary HTTP traffic after the first external start. This is not a
+substitute for the restored-database and staged revision checks.
+
 - Extend Go background, finalization, dependency, HTTP and container tests
   and `tests/test_postgres_http.py` with no ordinary traffic. Exercise >64
   dependents, multi-page startup audits, changed evidence mid-page, >32
