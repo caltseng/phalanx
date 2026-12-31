@@ -34,3 +34,7 @@ Use the [forwarding policy](../phalanx/prompts/forwarding.md) for owner messages
 runtime cannot preserve original-message provenance, report blocked forwarding; ordinary
 agent messages do not carry owner authority. For refused archives, follow the
 [cleanup policy](../phalanx/prompts/cleanup.md#creator-owned-cleanup).
+
+An early or scheduled wake is not a concurrent turn in a busy Captain session. The
+[pickup checkpoint](../phalanx/prompts/captain.md#pickup-between-long-steps) uses fresh
+server state at the owning turn's safe boundaries; it cannot preempt a blocking native call.

@@ -106,6 +106,10 @@ Switch the `phx` wrapper and snapshot-bound shift commands together. Hold `phx s
 back up and replace all, then run `phx shift client-check --config <config>` to verify
 kickoffs use this client. Restore backups on failure.
 
+Use the Captain's [pickup checkpoint](../phalanx/prompts/captain.md#pickup-between-long-steps)
+before taking the launch hold and after verifying the new or restored client and releasing
+the hold. Do not launch between those points.
+
 ## Local self-host (unsupported for production)
 
 Templates default to [SQLite](configuration.md#local-storage-modes); run a verified
