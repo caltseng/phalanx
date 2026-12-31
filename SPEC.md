@@ -81,6 +81,8 @@ Operational detail lives in its canonical home:
   identity enter intake automatically;
   other authors need Scribe **Needs you** approval bound to the content fingerprint. Issue
   content never grants authority. See [safe scouting activation](docs/direct-path.md#periodic-github-issue-scouting).
+  A Scout status read failure is reported without the upstream error body and does not
+  block pickup of existing eligible work. Required status and writer admission checks still apply.
 - Optional `post_merge_check` observes deployment on the delivered merge commit for up to
   24 hours, stopping on success. Pending/failed/deployed/missing are flags, not stages or
   delivery gates. Rechecks replace the latest signal; changed/removed config retires old
@@ -135,7 +137,9 @@ unavailable resolved model without guessing. Keep the footer exactly once and la
    After a reply or satisfied prerequisite, `work next` resumes when eligible. Keep working until a real
    blocker or verified completion, not merely a stage boundary.
 5. The reconciler independently observes GitHub and posts timestamped facts/flags. It
-   does not launch/stop sessions, mutate GitHub, or require a worker attempt.
+   does not launch/stop sessions or require a worker attempt. Its only GitHub writes are
+   the [source issue closure](docs/work-items.md#source-issue-closure) comment and close
+   for a qualifying verified merge; changed, reopened or uncertain cases follow that contract.
 
 During an attempt-free delivery external wait the bound writer may still ask a versioned
 question; see [delivery blockers](docs/writer-operations.md#delivery-blockers).
@@ -187,9 +191,11 @@ The reconciler uses its own minimal `reconciler.json`, not an execution-runner c
 - Results require the current writer binding, attempt, stage and expected version. A
   writer token has no timed expiry. Ended/replaced writers and stale attempts cannot submit.
   Retryable mutations are idempotent; reconcile uncertain remote effects first.
-- Questions save prompt/options/default/handoff. A versioned reply records its author and
-  queues the same stage. Captains answer routine questions from scope/repo evidence and
-  record `answered_by: captain`; owner is the default. Blocking owner questions follow the
+- Questions save prompt/options/default/handoff. Steering and independent-review events
+  preserve the active question and any decision head while advancing the execution version.
+  Replies and head-bound retirements still require the current version and close the wait.
+  A reply records its author and queues the same stage. Captains answer routine questions
+  from scope/repo evidence and record `answered_by: captain`; owner is the default. Blocking owner questions follow the
   [Captain's child-session policy](phalanx/prompts/captain.md#owner-decisions); an item's
   input wait does not pause Captain coordination.
 - A lost launch response is recovered through the same reservation by full-nonce native

@@ -1,6 +1,6 @@
 # Install Phalanx
 
-This guide sets up a **new** install: it creates tokens, a database, client configuration and repository trust. To restart or resume an install that already exists, follow [Resume an existing install](resume.md) instead. Running these steps again against an existing install would replace its credentials or database.
+This guide sets up a **new** install: it creates tokens, a database, client configuration and repository trust. To restart or resume an install that already exists, follow [Resume an existing install](resume.md) instead. Keep its files and credentials unchanged.
 
 [Run your own Phalanx](self-host.md) lists every per-owner value this setup asks you to supply.
 
@@ -21,9 +21,8 @@ these in a private local runbook outside the repository:
 - the validation policy path, if any;
 - the shift config, charter, Captain wake schedule and keeper schedule.
 
-New installations default to `~/.phalanx_muster`. The [tracked deployment setup](deployment.md)
-generates consistent absolute paths, a five-writer charter template and configurable service
-entrypoints without starting anything. Keep the database, client configs, reconciler scratch
+New installations default to `~/.phalanx_muster`. Choose a path that does not exist yet;
+do not create it until you choose a setup path below. Keep the database, client configs, reconciler scratch
 directory and validation policy there, outside every mapped checkout. Explicit existing
 locations, including existing `phalanx-muster` homes, are honored and must not be renamed
 under running workers. [Resume an existing install](resume.md) uses the recorded runbook.
@@ -53,6 +52,20 @@ The `python -m phalanx` commands in these docs are the same in either shell once
 
 If the machine cannot reach PyPI, install from a local wheel directory with `python -m pip install --no-index --find-links <wheel-dir> -r requirements.lock -e .`. The lock file pins client/admin runtime dependencies; package metadata keeps compatible ranges. There is no Python `server` extra or conformance lock. Retain a verified previous Go package for current-data rollback.
 
+## Choose standalone or managed setup
+
+In either PowerShell or a POSIX shell, choose **one** path before creating the muster
+directory or initializing a database:
+
+- **Standalone foreground server:** Continue with [Create credentials and start the server](#create-credentials-and-start-the-server).
+  `phalanx-server initialize` creates the SQLite database and its parent directories.
+- **Managed local installation:** Skip the standalone commands. Follow
+  [New installation](deployment.md#new-installation): run `deploy init` first, then
+  configure the generated files, initialize the database and start the managed server.
+  Return here to [check health and credentials](#check-health-and-credentials).
+
+Never delete or empty an existing muster directory to switch paths.
+
 ## Create credentials and start the server
 
 The following installation uses the default **SQLite** mode. For an isolated
@@ -68,34 +81,41 @@ instead. Deployment templates default to SQLite; select PostgreSQL explicitly in
 Generate the owner and runner tokens **once** and store them privately where your runbook says. In PowerShell:
 
 ```powershell
+$musterHome = Join-Path $HOME ".phalanx_muster"
+if (Test-Path -LiteralPath $musterHome) { throw "Muster home already exists: $musterHome" }
 $env:PHALANX_OWNER_TOKEN = python -c "import secrets; print(secrets.token_urlsafe(32))"
 $env:PHALANX_RUNNER_TOKEN = python -c "import secrets; print(secrets.token_urlsafe(32))"
-$env:PHALANX_DB = Join-Path $HOME ".phalanx_muster\db\phalanx.sqlite3"
+$env:PHALANX_DB = Join-Path $musterHome "db\phalanx.sqlite3"
 $env:PHALANX_LOCAL_BOARD = "1"
 & "C:\packages\reviewed\phalanx-server.exe" initialize
-& "C:\packages\reviewed\phalanx-server.exe" --host 127.0.0.1 --port 8000 --assets "C:\packages\reviewed\assets"
+if ($LASTEXITCODE -eq 0) {
+    & "C:\packages\reviewed\phalanx-server.exe" --host 127.0.0.1 --port 8000 --assets "C:\packages\reviewed\assets"
+}
 ```
 
 In a POSIX shell:
 
 ```sh
-export PHALANX_OWNER_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
-export PHALANX_RUNNER_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
-export PHALANX_DB="$HOME/.phalanx_muster/db/phalanx.sqlite3"
-export PHALANX_LOCAL_BOARD=1
-/opt/phalanx/reviewed/phalanx-server initialize
-/opt/phalanx/reviewed/phalanx-server --host 127.0.0.1 --port 8000 --assets /opt/phalanx/reviewed/assets
+muster_home="$HOME/.phalanx_muster"
+if [ -e "$muster_home" ] || [ -L "$muster_home" ]; then
+    printf 'Muster home already exists: %s\n' "$muster_home" >&2
+else
+    export PHALANX_OWNER_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+    export PHALANX_RUNNER_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+    export PHALANX_DB="$muster_home/db/phalanx.sqlite3"
+    export PHALANX_LOCAL_BOARD=1
+    /opt/phalanx/reviewed/phalanx-server initialize &&
+        /opt/phalanx/reviewed/phalanx-server --host 127.0.0.1 --port 8000 --assets /opt/phalanx/reviewed/assets
+fi
 ```
 
-Replace example package paths with the verified extracted package. `phalanx-server initialize`
+Replace the example muster and package paths with your recorded paths. If initialization
+fails, stop and inspect the error; do not delete existing state to retry. `phalanx-server initialize`
 is offline new-store administration: it requires an absolute `PHALANX_DB`, creates
 the binary's current schema under the shared service lock and refuses every existing file.
 The server requires an existing supported database and never creates, migrates or restores one;
 convert a supported older canonical store offline with `phalanx-server upgrade` (see
 [SQLite offline administration](development.md#sqlite-offline-administration)).
-For managed setup use [deployment templates and foreground entrypoints](deployment.md#new-installation)
-with an absolute `server.go_binary`. An explicit `--go-binary` overrides that saved
-path without rewriting configuration; missing packages fail visibly.
 Use one authoritative server per database and local storage.
 Arrange HTTPS before exposing the API beyond loopback. See [Configuration](configuration.md)
 for settings, including local-only `PHALANX_LOCAL_BOARD`. Direct writers have no timed lease expiry.

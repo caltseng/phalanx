@@ -391,8 +391,8 @@ func (tx *Tx) OperatorPrerequisites(executionID string) ([]storage.OperatorPrere
 func (tx *Tx) OperatorQuestion(executionID string, version int64) (*string, error) {
 	var question *string
 	err := tx.conn.QueryRowContext(tx.ctx,
-		`SELECT `+tx.json("details_json", "question")+` FROM transition_history WHERE execution_id=? AND version=?`,
-		executionID, version).Scan(&question)
+		`SELECT `+tx.json("details_json", "question")+` FROM transition_history WHERE execution_id=? AND version=`+
+			tx.inputWaitVersion("?", "?"), executionID, executionID, version).Scan(&question)
 	if err == storage.ErrNotFound {
 		return nil, nil
 	}
@@ -512,6 +512,16 @@ func (tx *Tx) operatorFilterSQL(filter storage.OperatorFilter) (string, []any) {
 			AND ` + primary + ` IS NOT NULL
 			AND NOT coalesce(pr.url=` + primary + ` AND (pr.state=` + tx.text("closed") +
 			` OR pr.merged=` + tx.sql("1", tx.text("true")) + `), false)`
+	}
+	if filter.ClosedView != "" {
+		openHandoff := `coalesce(execution.outcome=` + tx.text("ready_for_check_in") + `
+			AND pr.url=` + tx.json("execution.state_json", "primary_pr") + `
+			AND pr.state=` + tx.text("open") + ` AND pr.merged=` + tx.sql("0", tx.text("false")) + `, false)`
+		if filter.ClosedView == "recent" {
+			where += " AND NOT " + openHandoff
+		} else {
+			where += " AND " + openHandoff
+		}
 	}
 	if filter.Query != nil {
 		query := *filter.Query

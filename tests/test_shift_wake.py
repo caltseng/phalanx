@@ -674,6 +674,62 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM captain_briefings WHERE captain_id=?", (captain,))
                              .fetchone()[0], 0)
 
+    def test_scout_status_outage_does_not_block_eligible_pickup(self):
+        captain = shift.start(self.api, self.charter, "scout-outage", config=self.config)["captain"]["id"]
+        item = self.item()
+        private_error = "synthetic private Scout response body"
+
+        def unavailable(route, **options):
+            if route == "/v1/issue-scout":
+                raise APIError(private_error, 503, private_error)
+            return self.api(route, **options)
+
+        api = mock.Mock(side_effect=unavailable)
+        for operation in ("wake", "status", "fill"):
+            with self.subTest(operation=operation), mock.patch.object(
+                    shift, "launch", return_value={"item_id": item["id"]}) as launch:
+                api.reset_mock()
+                if operation == "wake":
+                    result = shift.wake(api, self.charter, captain, config=self.config)
+                    observed = result["status"]
+                    self.assertEqual(result["issue_scout"], observed["issue_scout"])
+                    self.assertEqual(api.call_args_list.count(mock.call("/v1/issue-scout")), 2)
+                elif operation == "status":
+                    result = observed = shift.status(api, self.charter, captain)
+                    self.assertEqual(api.call_args_list.count(mock.call("/v1/issue-scout")), 1)
+                else:
+                    result = shift.launch_fill(api, self.config, self.charter, captain)
+                    self.assertEqual(result["launches"], [{"item_id": item["id"]}])
+                    launch.assert_called_once()
+                    self.assertEqual(launch.call_args.args[:5],
+                                     (api, self.config, self.charter, captain, item["id"]))
+                    self.assertEqual(api.call_args_list.count(mock.call("/v1/issue-scout")), 1)
+                    self.assertEqual(result["issue_scout"]["observation_error"], "api")
+                    self.assertNotIn(private_error, json.dumps(result))
+                    continue
+                launch.assert_not_called()
+                self.assertEqual(observed["pickup_candidates"], [item["id"]])
+                self.assertEqual(observed["launch_deficit"], 1)
+                self.assertEqual(observed["issue_scout"]["state"], "failed")
+                self.assertEqual(observed["issue_scout"]["observation_error"], "api")
+                self.assertNotIn(private_error, json.dumps(result))
+                self.assertFalse(any(call.args[0].endswith(("/writer", "/claim"))
+                                     for call in api.call_args_list))
+
+    def test_fill_does_not_pick_up_work_when_required_status_fails(self):
+        captain = shift.start(self.api, self.charter, "capacity-outage", config=self.config)["captain"]["id"]
+        self.item()
+
+        def unavailable(route, **options):
+            if route == "/v1/dispatch/settings":
+                raise APIError("capacity unavailable", 503)
+            return self.api(route, **options)
+
+        with mock.patch.object(shift, "launch") as launch:
+            with self.assertRaisesRegex(APIError, "capacity unavailable"):
+                shift.launch_fill(unavailable, self.config, self.charter, captain)
+            launch.assert_not_called()
+
     def test_read_only_wake_scouts_and_reports_no_writable_pickup_without_worktree_writes(self):
         self.config["workspace_read_only"] = True
         self.config.pop("session_workspace", None)

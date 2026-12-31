@@ -59,14 +59,11 @@ any disposition. Do not retry under a different Captain identity.
    repository's prepared checks prefix. When the checks environment is missing or stale,
    the writer keeps working, relies on repository CI and tells the Captain, which refreshes
    it; writers never borrow environments or install packages.
-3. Launch one native session and confirm its ID and returned link. Complete
-   reserve/create/confirm before reserving another item. A reservation's `running` state
-   does not prove a native session ran. After interruption, inspect **all** native inventory,
-   including renamed sessions, and verify the full nonce in kickoff/metadata. Confirm a
-   match. Only after proving absence and no create in flight may the owning Captain replay
-   the same reservation, verify unchanged writer ID/nonce and create/confirm once.
-   Inconclusive inventory or missing replay credentials retain the intent with an explicit
-   recovery blocker. The ten-minute alert is notification, not permission to delay recovery.
+3. Launch and confirm one native session per reservation. A reservation's `running` state
+   does not prove a native session ran. Follow **Launch identity/recovery** in the
+   [Captain workflow](../phalanx/prompts/captain.md#every-wake) to reconcile an uncertain
+   reservation by full nonce before retrying that item. Other eligible items can proceed
+   within current capacity.
 4. Replacement names the current writer and attests its exact session stopped after local
    work is preserved. The server ends the old attempt and revokes its token atomically.
    Only the owning Captain handles an unconfirmed intent until it ends, goes stale or
@@ -75,6 +72,21 @@ any disposition. Do not retry under a different Captain identity.
 Tokens have no timed expiry; ended/replaced writers cannot submit. `work next` resumes
 eligible work. The canonical worker [work loop](../phalanx/prompts/worker.md#work-loop)
 and [outage protocol](../phalanx/prompts/worker.md#control-plane-outages) govern continuation.
+
+### Per-writer launch files
+
+For launchers that take `--launch <file>`, save one complete, unchanged reservation object
+per JSON file, in a private directory outside the checkout. With `shift launch --item`,
+save the returned object as-is. With `shift launch --fill`, save each successful element
+of `launches` to its own file, including when `outcome` is `partial`. Keep all fields and
+values, including `writer`, `session_identity` and `kickoff`. Do not save the batch envelope
+or entries from `errors` as launch files.
+
+For example, if a batch returns `launches` for A and B and an `errors` entry for C, save A
+and B separately and pass only the corresponding file to each writer's launcher. C gets
+no launch file. If C may have been reserved, reconcile it using the full nonce from the
+recorded intent and native inventory under **Launch identity/recovery** in the
+[Captain workflow](../phalanx/prompts/captain.md#every-wake). Never blindly reserve C again.
 
 ## Evidence submission
 

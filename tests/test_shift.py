@@ -103,11 +103,37 @@ class ShiftPromptTest(unittest.TestCase):
         item = {"id": "item", "repository_id": "repo", "goal": "Deliver",
                 "execution": {"id": "execution", "state": {
                     "publication_mode": "ready", "target": "checked_in"}}}
-        for rendered in (shift.kickoff(item, "worktree", "nonce", "phx work", "main"),
-                         shift.prompt("cleanup")):
+        worker = shift.kickoff(item, "worktree", "nonce", "python -m phalanx work", "main")
+        cleanup = shift.prompt("cleanup")
+        for rendered in (worker, cleanup):
             self.assertNotIn("```sql", rendered)
             self.assertNotIn("session_store_sql", rendered)
-            self.assertIn("phx shift prompt copilot-usage-query", rendered)
+        self.assertIn("`python -m phalanx shift prompt copilot-usage-query`", worker)
+        self.assertIn("`phx shift prompt copilot-usage-query`", cleanup)
+
+    def test_intake_and_writer_prompts_keep_fixture_restrictions_separate_from_delivery(self):
+        intake = " ".join(shift.prompt("intake").split())
+        self.assertIn("including Captain-generated follow-ups, default to `checked_in`", intake)
+        self.assertIn("Do not add an owner-review or no-automatic-merge stop to generated "
+                      "acceptance criteria unless the owner explicitly requested it.", intake)
+        self.assertIn("Tests and evidence must use synthetic, isolated fixtures. For that work, "
+                      "do not use live services, accounts, real personal data, or sensitive logs.", intake)
+        self.assertIn("do not upload them or publish the app as part of testing or evidence collection", intake)
+
+    def test_fixture_only_context_does_not_override_pr_delivery(self):
+        item = {"id": "item", "repository_id": "repo", "goal": "Deliver",
+                "context_links": ["Use only synthetic, isolated fixtures. No live services, "
+                                  "publication, accounts, real personal data, or sensitive logs."],
+                "execution": {"id": "execution", "state": {
+                    "target": "ready_for_check_in", "publication_mode": "ready"}}}
+        prompt = shift.kickoff(item, "worktree", "nonce", "phx work", "main")
+        context = " ".join(prompt.split("## Task context", 1)[1].split("## Work loop", 1)[0].split())
+        self.assertIn("Fixture, evidence and live-service restrictions still apply but don't "
+                      "override target or publication mode.", context)
+        self.assertIn("For `ready_for_check_in` or `checked_in`, push code and publish the PR "
+                      "in the configured mode, excluding restricted material.", context)
+        self.assertIn("If an explicit item criterion forbids the push or PR, pause that action "
+                      "and ask the Captain", context)
 
     def test_kickoff_names_the_shift_prompt_command_for_its_work_command(self):
         item = {"id": "item", "repository_id": "repo", "goal": "Deliver",

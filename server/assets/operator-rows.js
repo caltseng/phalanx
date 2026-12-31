@@ -130,20 +130,26 @@
   }
 
   function itemRow(item, kind, flags, now, { expanded, changedAt, captains, recordReport }) {
-    const closed = kind === "closed";
-    const cancelled = closed && outcomeKey(item) === "cancelled";
+    const awaiting = kind === "awaiting";
+    const closed = kind === "closed" || awaiting;
+    const outcome = outcomeKey(item);
+    const cancelled = closed && outcome === "cancelled";
     const itemTone = tone(item);
     const title = h("button", { type: "button", class: "title", "data-item": item.id, "data-focus": "item:" + item.id,
       "aria-expanded": String(expanded), "aria-controls": "detail-" + item.id, title: item.title, text: item.title });
-    const stateText = closed ? label(outcomeKey(item)) : label(item.status);
+    const stateText = closed ? label(outcome) : label(item.status);
+    const prStatus = outcome === "ready_for_check_in" && item.prState !== "open" ? ({
+      closed: "PR closed unmerged", merged: "Merge not verified"
+    }[item.prState] ?? "PR state unknown") : null;
+    const timingLabel = awaiting ? "handed off" : "closed";
     const cancellation = cancelled ? item.cancellation : null;
     const superseded = cancellation?.reason_category === "superseded" || legacySupersedingItem(cancellation);
     const cancellationSummary = superseded ? "Superseded" : firstLine(cancellation?.reason);
     const wanted = closed ? shortfall(item) : "";
     const cells = closed ? [
-      h("span", { class: "stage", text: cancellationSummary ? "" : stateText }),
-      h("span", { class: "age" }, h("span", { class: "closed-prefix", text: "closed " }),
-        ago(item.closedAt, now, { "aria-label": "Closed" })),
+      h("span", { class: "stage", title: prStatus ? stateText : null, text: cancellationSummary ? "" : prStatus || stateText }),
+      h("span", { class: "age" }, h("span", { class: "closed-prefix", text: timingLabel + " " }),
+        ago(item.closedAt, now, { "aria-label": awaiting ? "Handed off" : "Closed" })),
       prCell(item, recordReport),
       closedTiming(item),
       h("span", { class: cancellationSummary ? "reason reason-summary" : "reason faint",

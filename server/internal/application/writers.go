@@ -205,6 +205,13 @@ func (a *App) claimNext(tx storage.Tx, writer storage.WriterRecord, continuedFro
 	nowMS := a.Clock().UnixMilli()
 	if state.Status == Queued && state.Stopping == nil && state.PendingOutput == nil &&
 		row.ReadySince != nil && *row.ReadySince <= nowMS {
+		if capacity == nil {
+			settings, err := tx.DispatchSettings(timestamp(a.Clock()))
+			if err != nil {
+				return nil, err
+			}
+			capacity = &settings
+		}
 		acquired := true
 		if needsBuilding(state.Stage) {
 			acquired, current, err = a.acquireBuilding(tx, writer, capacity)
@@ -212,7 +219,7 @@ func (a *App) claimNext(tx storage.Tx, writer storage.WriterRecord, continuedFro
 				return nil, err
 			}
 		}
-		if acquired {
+		if acquired && !capacity.Paused {
 			pins, unmet, err := resolveDependencies(tx, writer.ItemID)
 			if err != nil {
 				return nil, err

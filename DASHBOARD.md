@@ -107,7 +107,8 @@ this browser's storage, or [Google sign-in](docs/google-sign-in.md) when configu
 Remember a token only on a trusted device; anyone with access to that browser profile
 can read it.
 
-Sections are Needs you, Flags, Captains, Active, Queued and waiting, Recently closed.
+Sections are Needs you, Flags, Captains, Active, Queued and waiting, Awaiting merge,
+and Recently closed.
 Each heading describes its page count; empty sections do not claim the whole queue empty.
 The top bar retains rows when reads fail and shows Live/Partial/Stale/Disconnected with
 age of oldest displayed read. Live requires every enabled initial read to succeed.
@@ -148,7 +149,12 @@ Issue scouting sits in a collapsed disclosure whose heading keeps scan status, f
 with recovery and the owner-approval count visible; approvals stay in Needs you.
 
 Active means running or writer-bound; other open work is queued/waiting.
-Recently closed is newest first with output links and its own pager. Cancelled rows are
+Awaiting merge lists completed ready handoffs whose primary PR was observed open,
+with exact PR links and its own pager. Those handoffs are not counted in Recently
+closed. Recently closed lists the remaining terminal executions newest first and
+labels closed-unmerged, unknown PR state and unverified merges separately from
+**Merged**, which requires verified delivery. History still includes all executions
+that have ended, including open PR handoffs. Cancelled rows are
 muted and show **Superseded** or a single-line reason in the final column, truncated as needed.
 Open the item details for the full recorded reason and linked replacements when available,
 or use **why** to open the cancellation report. Cancelled rows do not show a wanted target or timing for an

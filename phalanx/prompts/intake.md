@@ -40,6 +40,18 @@ needed for direct owner requests or authorized follow-ups. Honor existing charte
 targets, branches, publication modes, actions and stops. Intake grants no service, trust,
 credential, privacy, merge-gate or scope authority.
 
+For PR intake, including Captain-generated follow-ups, default to `checked_in`. Use
+`ready_for_check_in` when explicitly requested by an authorized source. Do not add an
+owner-review or no-automatic-merge stop to generated acceptance criteria unless the owner
+explicitly requested it. Keep existing charter stops and repository-required delivery gates.
+When fixtures or evidence need restrictions, name the affected activity and artifacts.
+For fixture-only work, use wording such as: "Tests and evidence must use synthetic,
+isolated fixtures. For that work, do not use live services, accounts, real personal data,
+or sensitive logs. Keep fixtures and evidence local; do not upload them or publish the
+app as part of testing or evidence collection."
+Do not phrase those restrictions as stops on publishing or merging the code PR or on the
+repository's normal merge-triggered deployment.
+
 ## Delegated dispatch from other sessions
 
 The owner-controlled charter may explicitly delegate intake for relays from named native

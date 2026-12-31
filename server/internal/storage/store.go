@@ -85,6 +85,7 @@ type Tx interface {
 	IndependentReviewReceipt(executionID, prURL, head, reviewerType, reviewerID, source string) (*ReviewReceipt, error)
 	IndependentReviewChanged(executionID, prURL, head, start, end string, approved bool) (bool, error)
 	HistoryDetails(id string, version int64) (string, error)
+	InputWaitDetails(id string, version int64) (string, error)
 	CancellationEvents(after CancellationEvent, limit int) ([]CancellationEvent, error)
 	BackfillCancellation(event CancellationEvent, details string) error
 	HasOutstandingWork(executionID string) (bool, error)
@@ -156,6 +157,7 @@ type Tx interface {
 	DraftExists(executionID, revision string) (bool, error)
 	PreviousMergedPR(itemID, executionID, url string) (bool, error)
 	ReworkCounts(executionID, findings string) (int64, int64, error)
+	RepeatedReportRework(executionID, revision string, findings *string, rounds int) (bool, error)
 	ScoutConfiguration() (ScoutConfiguration, error)
 	LatestScoutPass() (*ScoutPass, error)
 	LastCompletedScoutAt() (*string, error)
@@ -222,5 +224,6 @@ type Tx interface {
 // matching expressions and parameter binding, including literal text/PR search.
 type OperatorFilter struct {
 	Repository, Label, Status, Stage, Outcome, ClosedAfter, Query *string
+	ClosedView                                                    string
 	PendingTerminalPR, PendingReadyPR                             bool
 }

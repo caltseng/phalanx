@@ -41,12 +41,16 @@ flowchart TD
 | `publication` | Writer pushes the prepared branch and opens or reuses one PR with the explicit target base. Honor publication mode and current target. Report its URL; it must belong to the registered repo and not be a PR merged by an earlier execution. | `delivery`, waiting for trusted reconciler observations. No `changes_required` here: fix the same PR during delivery. |
 | `delivery` | Trusted timestamped GitHub observation of the recorded primary PR and exact head. GitHub wins over cached facts. | Verified requested target completes. Failed/pending checks, feedback, conflict, changed head or wrong base remain visible waits/flags for the writer. Closed without merge asks for input; a reply queues delivery. |
 | `report_drafting` | Submit recoverable Markdown; server stores a content-addressed draft. | `report_review`. |
-| `report_review` | Check exact draft against the request, evidence and links; submit its revision. | `report_storage` on success; `report_drafting` with findings otherwise. |
+| `report_review` | Check exact draft against the request, evidence and links; submit its revision. | `report_storage` on success; `report_drafting` with findings otherwise. After two revision rounds that return the same draft and findings, pause drafting for an owner reply. |
 | `report_storage` | Submit the reviewed revision; store it idempotently. | Complete atomically with the report. Retry storage without redrafting. |
 
 Report stages retain Building. An explicitly authorized isolated
 [evidence probe](phalanx/prompts/report-probe.md) is not a
 publication transition and does not change the report output or delivery ceiling.
+
+The report-review guard compares consecutive returns by content-addressed draft revision
+and exact findings. A changed revision or findings starts a new streak. An owner reply
+also resets the streak and resumes drafting with the latest findings.
 
 ### Publication and delivery targets
 
@@ -140,7 +144,7 @@ stateDiagram-v2
 | --- | --- |
 | Registration and attempts | Check expected version, eligibility, dispatch pause and prerequisites; verify the scoped token and pin exact upstream outputs. Building and Total are enforced per [SPEC settings](SPEC.md#settings-and-dispatch-gates); capacity never changes lifecycle stage or merge policy. |
 | Valid result | Check attempt, writer binding, version, stage and evidence. Record outcome and history atomically; end that attempt. Open the next runnable attempt for the same writer or retain the writer through the wait. Old attempts/tokens cannot advance state. Attempt-free controls are limited to delivery waits and questions and pre-delivery work holds, never successful stage results. |
-| Paused dispatch | Refuse new registrations and attempts. Existing attempts can post progress/results. Resume makes runnable work available again. |
+| Paused dispatch | A global pause blocks new registrations and attempts, including explicit next requests and automatic continuation by an already bound writer. Existing attempts can post progress/results; the same writer can claim the next runnable attempt after resume. A scoped pause blocks only new registrations in that scope. |
 | Provider exhaustion | Only a stopped-session Captain withdrawal carrying a verbatim provider quota/rate-limit signal qualifies. Atomically requeue the open attempt at its stage without counting a retry, record the signal and checkpoint, pause only that runtime/account until the reported reset, and end the writer so an unpaused Captain registers the next one. See [provider exhaustion](docs/work-items.md#report-provider-exhaustion). |
 | Prerequisite satisfied | Re-evaluate durable milestones in bounded batches and at claim time. Unrelated items remain runnable. Failed/cancelled upstream work never qualifies through its disposition report. |
 | Human judgment | Save question/options/default/handoff and notify. A bound writer in attempt-free `delivery`/`waiting_for_external` may submit versioned `needs_input` through the same result route without an attempt, transitioning to `waiting_for_input` and Needs-you without changing allocations. Refuse stale versions, stops/finalization and open attempts; do not renew an already-open question. Captain replies record `answered_by: captain`; owner is the default. Reply queues the same stage, retaining its writer and context; `work next` opens the fresh attempt. An obsolete, explicitly head-bound ready-delivery release question can instead be retired with that head, exact question version and evidence; rework still requires Building and retirement does not record a reply. |

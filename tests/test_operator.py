@@ -570,6 +570,63 @@ class DashboardTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual(group["rollup"]["outcomes"]["ready_for_check_in"], 0)
         self.assertEqual(group["items"][0]["outcome"], "draft_published")
 
+    def test_closed_views_page_open_ready_handoffs_separately_from_history(self):
+        closed = BOARD + "?kind=closed"
+        awaiting = closed + "&closed_view=awaiting_merge"
+        recent = closed + "&closed_view=recent"
+        revision = {"head": "a" * 40, "base": "b" * 40}
+
+        def ready(number):
+            url = f"https://github.com/a/b/pull/{number}"
+            return {"status": Status.COMPLETED, "target": Target.READY, "stage": Stage.DELIVERY,
+                    "primary_pr": url, "final_output": {"url": url, "revision": revision}}
+
+        def observation(db, number, state, *, observed_number=None, merged=False, at=LATER):
+            record_observation(db, identifier(number + 100000), identifier(number), {
+                "observed_at": datetime.fromisoformat(at),
+                "pr": {"number": observed_number or number, "state": state,
+                       "merged": merged, "draft": False, "head_sha": revision["head"]},
+            })
+
+        with write_transaction(self.path) as db:
+            for number in range(10, 17):
+                state = ready(number)
+                if number == 16:
+                    state["final_output"]["draft"] = True
+                insert(db, number, state)
+            observation(db, 10, "open")
+            observation(db, 11, "open")
+            observation(db, 12, "closed")
+            observation(db, 13, "open", observed_number=99)
+            observation(db, 15, "closed", merged=True)
+            observation(db, 16, "open")
+
+        first = self.page(awaiting + "&limit=1")
+        self.assertEqual([(row["id"], row["output"]["url"]) for row in first["items"]],
+                         [(identifier(11), ready(11)["primary_pr"])])
+        cursor = first["next_cursor"]
+        self.assertIsNotNone(cursor)
+        second = self.page(awaiting + "&limit=1&cursor=" + cursor)
+        self.assertEqual([row["id"] for row in second["items"]], [identifier(10)])
+        self.assertIsNone(second["next_cursor"])
+        self.page(recent + "&cursor=" + cursor, status=400)
+        self.page(BOARD + "?closed_view=recent", status=400)
+        recent_rows = self.page(recent)["items"]
+        self.assertEqual([row["id"] for row in recent_rows], [identifier(i) for i in range(16, 11, -1)])
+        self.assertEqual([row["outcome"] for row in recent_rows],
+                         ["draft_published"] + ["ready_for_check_in"] * 4)
+        self.assertEqual(len(self.page(closed)["items"]), 7)
+
+        completed = ready(11)
+        completed["final_output"].update(merge_commit="c" * 40, merged_at=LATEST)
+        with write_transaction(self.path) as db:
+            observation(db, 11, "closed", merged=True, at=LATEST)
+            transition(db, 11, 2, completed, LATEST)
+        self.assertEqual([row["id"] for row in self.page(awaiting)["items"]], [identifier(10)])
+        merged = self.page(recent)["items"][0]
+        self.assertEqual((merged["id"], merged["outcome"], merged["delivery"]["merge_commit"]),
+                         (identifier(11), "checked_in", "c" * 40))
+
     def test_conditional_reads_are_authenticated_scoped_and_invalidated_by_writes(self):
         routes = (BOARD, "/v1/operator/overview", "/v1/operator/groups/wave-1",
                   f"/v1/operator/items/{self.row(BOARD)['item_id']}")

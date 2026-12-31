@@ -1,5 +1,12 @@
+- Active writer: from `work status`, use `writer.session_id` and the `window_start`
+  of `usage.acquisition_error` or `usage.snapshot`, in that order. If neither
+  exists, use `writer.created_at`. Use current UTC as the cutoff.
+- Captain: use the ownership values from [usage backfill](cleanup.md#non-blocking-usage-backfill),
+  including the recorded `ended_at` cutoff.
+
 Run this exact `session_store_sql` query with `source: "local"`. Replace
-`<session-id>`, `<window-start>` and `<cutoff>` with the values specified above.
+`<session-id>`, `<window-start>` and `<cutoff>` with those verified values.
+Keep the exact session ID and event window even for sessions older than seven days.
 Format both timestamps in UTC with six fractional digits (for example,
 `2026-01-01T00:00:00.123456Z`); preserve the instant exactly.
 
@@ -23,7 +30,6 @@ LEFT JOIN assistant_usage_events e
              THEN rtrim(substr(e.created_at, 21), 'Z') ELSE '' END || '000000', 1, 6)
       BETWEEN substr('<window-start>', 1, 26) AND substr('<cutoff>', 1, 26)
 WHERE s.id = '<session-id>'
-  AND substr(s.created_at, 1, 10) >= date('now', '-7 days')
 GROUP BY s.id, s.created_at
 ```
 

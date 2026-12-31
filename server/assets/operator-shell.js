@@ -109,7 +109,7 @@
         finalizationStalled: row.finalization_stalled === true,
         retryAt: epochMs(row.retry_at_ms),
         primaryPrUrl: safeUrl(row.primary_pr_url, { httpsOnly: true }),
-        prState: row.pr?.state,
+        prState: row.outcome === "ready_for_check_in" && row.pr?.url !== row.primary_pr_url ? null : row.pr?.state,
         closedAt: row.closed_at,
         outcome: row.outcome,
         cancellation: row.cancellation,
@@ -228,10 +228,11 @@
           createdAt: row.execution.created_at, lastAdvancedAt: row.execution.updated_at
         };
       },
-      async list({ kind, cursor, limit, signal }) {
-        if (kind !== "open" && kind !== "closed") throw new Error("Invalid work list.");
+      async list({ kind, closedView, cursor, limit, signal }) {
+        if (!["open", "awaiting", "closed"].includes(kind)) throw new Error("Invalid work list.");
         const params = query(limit, cursor);
-        params.set("kind", kind);
+        params.set("kind", kind === "awaiting" ? "closed" : kind);
+        if (closedView) params.set("closed_view", closedView);
         for (const name of FILTERS) {
           const value = filters.get(name);
           if (!value) continue;
@@ -680,14 +681,14 @@
     // Viewers get a read-only board without intake or settings.
     clearCreate = source.readOnly ? undefined : newItem(source);
     clearSettings = source.readOnly ? undefined : settings(source);
-    const cursorName = kind => page === "home" ? kind + "_cursor" : "cursor";
+    const cursorName = kind => page === "home" ? (kind === "closed" ? "recent" : kind) + "_cursor" : "cursor";
     unmount = window.PhalanxOperatorBoard.mount(board, source, {
       page,
       endpoint,
       itemId: route?.[1] === "items" ? route[2] : null,
       executionId: route?.[1] === "executions" ? route[2] : null,
       filters: Object.fromEntries(filters),
-      cursors: Object.fromEntries(["open", "closed"].map(kind => [kind,
+      cursors: Object.fromEntries(["open", "awaiting", "closed"].map(kind => [kind,
         page === "home" || (page === "queue" ? kind === "open" : kind === "closed") ? filters.get(cursorName(kind)) : null])),
       pageChanged(kind, cursor) {
         const url = new URL(location.href);
