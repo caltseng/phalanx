@@ -21,6 +21,7 @@ const (
 	defaultTokenURL = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
 	// Cloud Tasks waits this long for the receiver before retrying a delivery.
 	dispatchDeadline = "60s"
+	createTimeout    = 3 * time.Second
 )
 
 // Dispatcher implements application.WakeDispatcher for one pinned queue,
@@ -50,10 +51,12 @@ func (d *Dispatcher) client() *http.Client {
 
 func (d *Dispatcher) accessToken(ctx context.Context) (string, error) {
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	if d.token != "" && time.Now().Before(d.expires) {
-		return d.token, nil
+		token := d.token
+		d.mu.Unlock()
+		return token, nil
 	}
+	d.mu.Unlock()
 	endpoint := d.TokenURL
 	if endpoint == "" {
 		endpoint = defaultTokenURL
@@ -79,13 +82,17 @@ func (d *Dispatcher) accessToken(ctx context.Context) (string, error) {
 	if json.Unmarshal(data, &body) != nil || body.AccessToken == "" {
 		return "", errors.New("invalid runtime credentials")
 	}
+	d.mu.Lock()
 	d.token, d.expires = body.AccessToken, time.Now().Add(time.Duration(body.ExpiresIn)*time.Second-time.Minute)
-	return d.token, nil
+	d.mu.Unlock()
+	return body.AccessToken, nil
 }
 
 // CreateWake creates the task named by the reserved generation. Only HTTP 200
 // confirms creation; ALREADY_EXISTS can mean a deleted task and is a failure.
 func (d *Dispatcher) CreateWake(ctx context.Context, creation application.WakeCreation) error {
+	ctx, cancel := context.WithTimeout(ctx, createTimeout)
+	defer cancel()
 	token, err := d.accessToken(ctx)
 	if err != nil {
 		return err
@@ -121,7 +128,9 @@ func (d *Dispatcher) CreateWake(ctx context.Context, creation application.WakeCr
 	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
 	if response.StatusCode == http.StatusUnauthorized {
 		d.mu.Lock()
-		d.token = ""
+		if d.token == token {
+			d.token = ""
+		}
 		d.mu.Unlock()
 	}
 	if response.StatusCode != http.StatusOK {

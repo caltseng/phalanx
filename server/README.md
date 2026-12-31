@@ -114,15 +114,27 @@ containers in the [container workflow](containers/README.md).
 
 ### Maintenance receiver
 
-The opt-in protected `POST /internal/maintenance` receiver is the transition mode of
-the [scale-to-zero proposal](../docs/cloud-run-scale-to-zero.md): maintenance loops
-keep running and no producer creates wakes yet, so there is no producer-only mode.
+The protected `POST /internal/maintenance` receiver is opt-in. With the receiver
+enabled, `PHALANX_MAINTENANCE_MODE=receiver-only` (also the default when the mode
+is unset) keeps both background loops and disables ordinary request producers.
+Use this mode to establish that both senders can reach the stable receiver.
 `PHALANX_MAINTENANCE_RECEIVER=1` requires container mode and all of
 `PHALANX_MAINTENANCE_AUDIENCE` (the canonical `https://<service>.run.app` origin),
 `PHALANX_MAINTENANCE_QUEUE` (`projects/<p>/locations/<l>/queues/<q>`), and
 `PHALANX_MAINTENANCE_TASK_IDENTITY` and `PHALANX_MAINTENANCE_SCHEDULER_IDENTITY`: two
 distinct service accounts in the queue's project as `email=google-subject`. Any
 setting without the switch fails startup. When off, the path is an ordinary 404.
+
+`PHALANX_MAINTENANCE_MODE=external` also requires a positive
+`PHALANX_MAINTENANCE_AUDIT_EPOCH`, set once per logical rollout and advanced on
+restore. External mode skips both loops and coalesces durable writes into
+post-commit wakes before the first response write, including through MCP and
+operator routes. The first admitted response (including `/health`) also offers
+startup work, unless an authenticated maintenance request takes that hint first.
+Ordinary wake failures are logged without changing API results; the independent
+five-minute Scheduler sweep recovers missed handoffs. See the
+[scale-to-zero plan](../docs/cloud-run-scale-to-zero.md) for rollout gates.
+Do not enable external mode before the sweep and stable task target are working.
 
 The path sits outside the route table, so MCP, owner and runner credentials cannot
 reach it. It accepts only an RS256 Google-signed ID token for exactly the configured

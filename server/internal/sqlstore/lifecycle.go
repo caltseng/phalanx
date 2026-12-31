@@ -138,6 +138,9 @@ func (tx *Tx) EndWriters(executionID, reason, now string) error {
 func (tx *Tx) EnqueueFinalization(executionID string, version int64) error {
 	_, err := tx.conn.ExecContext(tx.ctx,
 		"INSERT INTO report_finalizations(execution_id, intent_version, due_at) VALUES (?, ?, 0)", executionID, version)
+	if err == nil {
+		storage.HintMaintenance(tx.ctx)
+	}
 	return err
 }
 
@@ -186,6 +189,9 @@ func (tx *Tx) ExecutionItem(executionID string) (string, error) {
 func (tx *Tx) RecordFinalizationFailure(executionID string, failures int64, due *int64) error {
 	_, err := tx.conn.ExecContext(tx.ctx, "UPDATE report_finalizations SET failures=?, due_at=? WHERE execution_id=?",
 		failures, due, executionID)
+	if err == nil && due != nil {
+		storage.HintMaintenance(tx.ctx)
+	}
 	return err
 }
 
@@ -196,6 +202,9 @@ func (tx *Tx) RetryFinalization(executionID string) (bool, error) {
 		return false, err
 	}
 	count, err := result.RowsAffected()
+	if err == nil && count != 0 {
+		storage.HintMaintenance(tx.ctx)
+	}
 	return count != 0, err
 }
 

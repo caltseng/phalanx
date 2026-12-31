@@ -5,11 +5,15 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/caltseng/phalanx/server/internal/application"
+	"github.com/caltseng/phalanx/server/internal/httpapi"
 	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
@@ -70,6 +74,121 @@ func mustWake[T any](t *testing.T, value *T, err error) *T {
 		t.Fatalf("expected committed wake result: %v", err)
 	}
 	return value
+}
+
+type wakeSink func(context.Context, application.WakeCreation) error
+
+func (sink wakeSink) CreateWake(ctx context.Context, creation application.WakeCreation) error {
+	return sink(ctx, creation)
+}
+
+type firstHeaderRecorder struct {
+	*httptest.ResponseRecorder
+	beforeHeader func()
+}
+
+func (r firstHeaderRecorder) WriteHeader(status int) {
+	r.beforeHeader()
+	r.ResponseRecorder.WriteHeader(status)
+}
+
+func TestMaintenanceProducerPublishesCommittedOperatorRetryBeforeResponse(t *testing.T) {
+	db, dsn := fixture(t)
+	initialize(t, db)
+	store := openWakeStore(t, dsn)
+	app := application.New(store)
+	now := time.Unix(1_800_000_000, 0)
+	app.Clock = func() time.Time { return now }
+	if err := store.Write(context.Background(), seedQueries); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, db, "UPDATE phalanx.executions SET state_json=$1 WHERE id='execution'",
+		`{"stage":"development","status":"waiting_for_external","target":"checked_in","publication_mode":"ready","pending_output":"failed","final_output":null}`)
+	exec(t, db, "UPDATE phalanx.report_finalizations SET failures=5, due_at=NULL")
+	exec(t, db, "INSERT INTO phalanx.reports (execution_id, markdown) VALUES ('execution', '# Conflicting report')")
+
+	calls := 0
+	sink := wakeSink(func(ctx context.Context, wake application.WakeCreation) error {
+		calls++
+		var due int64
+		err := db.QueryRowContext(ctx, "SELECT due_at FROM phalanx.report_finalizations WHERE execution_id='execution'").Scan(&due)
+		if err != nil || due <= now.Unix() || wake.Deadline.Unix() != due {
+			t.Errorf("wake does not match the committed retry deadline: %v, due %d, wake %+v", err, due, wake)
+		}
+		return errors.New("synthetic task creation failure")
+	})
+	handler := &httpapi.Handler{App: app, Owner: "test-owner", Maintenance: &httpapi.MaintenanceReceiver{External: true, Dispatcher: sink}}
+	r := httptest.NewRequest(http.MethodPost, "http://localhost/operator/api/items/item/executions/execution/retry-finalization",
+		strings.NewReader(`{"expected_version":1}`))
+	r.Header.Set("Authorization", "Bearer test-owner")
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Origin", "http://localhost")
+	response := firstHeaderRecorder{httptest.NewRecorder(), func() {
+		if calls != 1 {
+			t.Errorf("wrote the response before the wake handoff: got %d creates", calls)
+		}
+	}}
+	handler.ServeHTTP(response, r)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "waiting_for_external") {
+		t.Fatalf("wake failure changed operator response: %d %s", response.Code, response.Body)
+	}
+}
+
+func TestMaintenanceProducerBurstAndStartup(t *testing.T) {
+	ctx := context.Background()
+	db, dsn := fixture(t)
+	initialize(t, db)
+	store := openWakeStore(t, dsn)
+	app := application.New(store)
+	now := time.Unix(1_800_000_000, 0)
+	app.Clock = func() time.Time { return now }
+	if err := store.Write(ctx, seedQueries); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, db, "UPDATE phalanx.report_finalizations SET due_at=$1", now.Add(time.Hour).Unix())
+
+	created := make(chan application.WakeCreation, 1002)
+	sink := wakeSink(func(_ context.Context, creation application.WakeCreation) error {
+		created <- creation
+		return nil
+	})
+	receiver := &httpapi.MaintenanceReceiver{External: true, Dispatcher: sink}
+	receiver.HintStartup()
+	handler := &httpapi.Handler{App: app, Maintenance: receiver}
+	health := httptest.NewRecorder()
+	handler.ServeHTTP(health, httptest.NewRequest(http.MethodGet, "/health", nil))
+	if health.Code != http.StatusOK || len(created) != 1 {
+		t.Fatalf("first health response did not publish startup work: status %d, tasks %d", health.Code, len(created))
+	}
+
+	var burst sync.WaitGroup
+	for range 1000 {
+		burst.Go(func() {
+			if err := app.PublishMaintenanceHint(ctx, sink); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	burst.Wait()
+	if len(created) != 1 {
+		t.Fatalf("burst queued %d tasks; want one", len(created))
+	}
+	later := <-created
+	earlier := now.Add(time.Minute)
+	exec(t, db, "UPDATE phalanx.report_finalizations SET due_at=$1", earlier.Unix())
+	if err := app.PublishMaintenanceHint(ctx, sink); err != nil || len(created) != 1 {
+		t.Fatalf("earlier deadline: %v, queued %d successors", err, len(created))
+	}
+	next := <-created
+	if next.Generation == later.Generation || !next.Deadline.Equal(earlier) {
+		t.Fatalf("earlier wake did not supersede deadline: %+v", next)
+	}
+	exec(t, db, "UPDATE phalanx.report_finalizations SET due_at=NULL")
+	for _, generation := range []string{later.Generation, "", next.Generation} {
+		if err := app.ServeMaintenanceWake(ctx, application.MaintenanceWake{Generation: generation}, sink); err != nil || len(created) != 0 {
+			t.Fatalf("stale/empty wake: %v, queued %d successors", err, len(created))
+		}
+	}
 }
 
 func TestMaintenanceWakeReplicasAndCrashBoundaries(t *testing.T) {

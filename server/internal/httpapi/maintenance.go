@@ -7,9 +7,11 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/caltseng/phalanx/server/internal/application"
+	"github.com/caltseng/phalanx/server/internal/storage"
 )
 
 // MaintenancePath is the protected request-driven maintenance receiver. It is
@@ -35,7 +37,64 @@ type MaintenanceReceiver struct {
 	Keys       *GoogleKeys
 	Dispatcher application.WakeDispatcher
 	Budget     time.Duration // zero uses the 30-second handler budget
+	External   bool          // enable ordinary request producers
+	startup    atomic.Bool
 }
+
+func (m *MaintenanceReceiver) HintStartup() { m.startup.Store(true) }
+
+func (h *Handler) maintenanceProducer(r *http.Request, w http.ResponseWriter) (*http.Request, http.ResponseWriter) {
+	ctx, hint := storage.CollectMaintenanceHint(r.Context())
+	m := h.Maintenance
+	return r.WithContext(ctx), &maintenanceResponse{ResponseWriter: w, before: func() {
+		if !m.startup.Swap(false) && !hint.Load() {
+			return
+		}
+		wake, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer cancel()
+		if h.Operations != nil {
+			defer context.AfterFunc(h.Operations, cancel)()
+			if h.Operations.Err() != nil {
+				return
+			}
+		}
+		if err := h.App.PublishMaintenanceHint(wake, m.Dispatcher); err != nil && h.Logger != nil {
+			h.Logger.Error("Maintenance producer handoff failed", "error", err)
+		}
+	}}
+}
+
+// Delay only the first response write, not the body or its streaming flushes.
+type maintenanceResponse struct {
+	http.ResponseWriter
+	before func()
+}
+
+func (w *maintenanceResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *maintenanceResponse) start() {
+	if before := w.before; before != nil {
+		w.before = nil
+		before()
+	}
+}
+
+func (w *maintenanceResponse) WriteHeader(status int) {
+	w.start()
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *maintenanceResponse) Write(data []byte) (int, error) {
+	w.start()
+	return w.ResponseWriter.Write(data)
+}
+
+func (w *maintenanceResponse) FlushError() error {
+	w.start()
+	return http.NewResponseController(w.ResponseWriter).Flush()
+}
+
+func (w *maintenanceResponse) Flush() { _ = w.FlushError() }
 
 func (m *MaintenanceReceiver) budget() time.Duration {
 	if m.Budget > 0 {
@@ -82,6 +141,7 @@ func (h *Handler) serveMaintenance(w http.ResponseWriter, r *http.Request) {
 	if !h.admit(w) {
 		return
 	}
+	m.startup.Swap(false)
 	err := h.App.ServeMaintenanceWake(ctx, application.MaintenanceWake{Generation: generation,
 		Admission: h.Admission, Reserve: maintenanceReserve, UnitTimeout: maintenanceUnitTimeout}, m.Dispatcher)
 	if err != nil {

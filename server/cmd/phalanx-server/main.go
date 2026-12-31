@@ -45,11 +45,10 @@ type configuration struct {
 	maintenance                           *maintenanceSettings
 }
 
-// maintenanceSettings enables the protected receiver. Request-driven producers
-// are not configurable, so there is no producer-only mode; the loops keep running.
 type maintenanceSettings struct {
 	audience, queue string
 	task, scheduler httpapi.GoogleIdentity
+	auditEpoch      int64 // positive enables external maintenance instead of local loops
 }
 
 var maintenanceNames = []string{"PHALANX_MAINTENANCE_AUDIENCE", "PHALANX_MAINTENANCE_QUEUE",
@@ -64,8 +63,23 @@ var (
 // configureMaintenance is off unless PHALANX_MAINTENANCE_RECEIVER=1, and then
 // requires every setting; any setting without the switch is a partial configuration.
 func configureMaintenance(getenv func(string) string, container bool) (*maintenanceSettings, error) {
+	var external bool
+	switch getenv("PHALANX_MAINTENANCE_MODE") {
+	case "", "receiver-only":
+	case "external":
+		external = true
+	default:
+		return nil, errors.New("PHALANX_MAINTENANCE_MODE must be receiver-only or external")
+	}
+	epoch := getenv("PHALANX_MAINTENANCE_AUDIT_EPOCH")
+	if !external && epoch != "" {
+		return nil, errors.New("PHALANX_MAINTENANCE_AUDIT_EPOCH requires external maintenance mode")
+	}
 	switch getenv("PHALANX_MAINTENANCE_RECEIVER") {
 	case "", "0":
+		if getenv("PHALANX_MAINTENANCE_MODE") != "" {
+			return nil, errors.New("PHALANX_MAINTENANCE_MODE requires PHALANX_MAINTENANCE_RECEIVER=1")
+		}
 		for _, name := range maintenanceNames {
 			if getenv(name) != "" {
 				return nil, errors.New(name + " requires PHALANX_MAINTENANCE_RECEIVER=1")
@@ -94,6 +108,12 @@ func configureMaintenance(getenv func(string) string, container bool) (*maintena
 		return nil, errors.New("PHALANX_MAINTENANCE_QUEUE must be projects/<project>/locations/<location>/queues/<queue>")
 	}
 	settings := &maintenanceSettings{audience: audience, queue: queue[0]}
+	if external {
+		settings.auditEpoch, err = strconv.ParseInt(epoch, 10, 64)
+		if err != nil || settings.auditEpoch <= 0 {
+			return nil, errors.New("External maintenance requires a positive PHALANX_MAINTENANCE_AUDIT_EPOCH")
+		}
+	}
 	for _, identity := range []struct {
 		name   string
 		target *httpapi.GoogleIdentity
@@ -455,7 +475,14 @@ func serve(ctx context.Context, config configuration) (result error) {
 		}
 	}()
 	app := application.New(store)
-	if err := app.StartReconciliation(ctx); err != nil {
+	settings := config.maintenance
+	external := settings != nil && settings.auditEpoch > 0
+	if external {
+		err = app.StartMaintenanceReconciliation(ctx, settings.auditEpoch)
+	} else {
+		err = app.StartReconciliation(ctx)
+	}
+	if err != nil {
 		return err
 	}
 	listener, err := net.Listen("tcp", net.JoinHostPort(config.host, strconv.Itoa(config.port)))
@@ -465,11 +492,15 @@ func serve(ctx context.Context, config configuration) (result error) {
 	handler := &httpapi.Handler{App: app, Owner: config.owner, Runner: config.runner,
 		Logger: slog.Default(), Home: config.home, LocalBoard: config.localBoard, AssetsDirectory: config.assets, Google: config.google,
 		GoogleIntake: config.googleIntake}
-	if settings := config.maintenance; settings != nil {
+	if settings != nil {
 		handler.Maintenance = &httpapi.MaintenanceReceiver{Audience: settings.audience, Queue: settings.queue,
 			Task: settings.task, Scheduler: settings.scheduler, Keys: &httpapi.GoogleKeys{},
+			External: external,
 			Dispatcher: &cloudtasks.Dispatcher{Queue: settings.queue, Audience: settings.audience,
 				Target: settings.audience + httpapi.MaintenancePath, ServiceAccount: settings.task.Email}}
+		if external {
+			handler.Maintenance.HintStartup()
+		}
 	}
 	server := &http.Server{
 		Handler:           httpapi.ProxyHeaders(handler, config.forwardedAllowIPs),
@@ -485,6 +516,9 @@ func serve(ctx context.Context, config configuration) (result error) {
 	jobsDone := make(chan struct{})
 	go func() {
 		defer close(jobsDone)
+		if external {
+			return
+		}
 		if config.container {
 			app.RunBackgroundOperations(jobsContext, operations, slog.Default())
 		} else {
