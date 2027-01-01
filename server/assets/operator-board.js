@@ -762,7 +762,7 @@
         content.append(h("details", { class: "identity-legend", open: state.legendOpen },
           h("summary", { "data-focus": "identity-legend", text: "Icon legend" }),
           h("div", {}, runtimeIcon("copilot-app"), " GitHub Copilot app · ", runtimeIcon("codex"), " Codex · ",
-            runtimeIcon(null, "Other runtimes"), " Other runtimes"),
+            runtimeIcon("claude-code"), " Claude Code · ", runtimeIcon(null, "Other runtimes"), " Other runtimes"),
           machines.map(name => h("div", {}, machineMarker(name), " " + name)),
           h("p", { class: "faint", text: "Helmet colors identify Captains; names are available on hover or focus. " +
             "Machine markers appear only for reported identities. Older clients and historical records may not report a machine." })));
