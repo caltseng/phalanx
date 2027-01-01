@@ -24,6 +24,15 @@ import test_writers
 
 RUNTIME = "claude-code"
 CAPTAIN = "claude-code://sessions/0123abcd-0123-4567-89ab-0123456789ab"
+# Synthetic app session: its transcript ID and the app's own local ID differ.
+APP_TRANSCRIPT = "44ef2d3c-0000-4000-8000-000000000001"
+APP_LOCAL = "local_9cb3eae0-0000-4000-8000-000000000002"
+APP_LINK = f"claude://claude.ai/epitaxy/{APP_LOCAL}"
+
+
+def writer_args(captain, launch, **options):
+    return Namespace(**{"captain": captain, "launch": launch, "restart": False, "refused": None,
+                        "app_session": None, "app_link": None, **options})
 
 
 # The shared writer stage, delivery and recovery suites, rerun under the Claude Code adapter.
@@ -58,9 +67,16 @@ def write_transcript(path, session_id, cwd, records):
     path.write_text("\n".join(lines) + "\n{partial", encoding="utf-8")
 
 
-def kickoff_records(nonce, start, *, tokens=(10, 4), step=timedelta(seconds=1)):
+def app_message(nonce):
+    # The app puts the background first and adds its own notes after the task.
+    return (f"Background (from the session that started this one):\n{claude_code.APP_BACKGROUND}\n\n"
+            f"Task:\n{claude_code.prompt(nonce)}\n\nShared notes folder for this group of sessions: notes")
+
+
+def kickoff_records(nonce, start, *, tokens=(10, 4), step=timedelta(seconds=1), message=None):
     return [
-        {"type": "user", "timestamp": stamp(start), "message": {"role": "user", "content": claude_code.prompt(nonce)}},
+        {"type": "user", "timestamp": stamp(start),
+         "message": {"role": "user", "content": message or claude_code.prompt(nonce)}},
         # Streaming writes one line per content block; usage is counted once per message.
         *({"type": "assistant", "timestamp": stamp(start + step), "requestId": "req-1",
            "message": {"id": "msg-1", "usage": {"input_tokens": tokens[0], "output_tokens": tokens[1],
@@ -152,6 +168,25 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
             "worktrees": str(self.home), "runtime": RUNTIME, **settings}), encoding="utf-8")
         return load_config(path)
 
+    def test_launch_mode_is_owner_selected_and_validated(self):
+        self.assertNotIn("claude_code_launch", self.load_launcher())
+        self.assertEqual(self.load_launcher(claude_code_launch="app")["claude_code_launch"], "app")
+        for invalid in ("desktop", None, True, ["app"]):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ShiftError, "claude_code_launch must be one of"):
+                self.load_launcher(claude_code_launch=invalid)
+        with self.assertRaisesRegex(ShiftError, "needs claude_code_terminal"):
+            self.load_launcher(claude_code_launch="app-or-terminal")
+        self.load_launcher(claude_code_launch="app-or-terminal", claude_code_terminal=["term"])
+
+    def test_app_values_must_match_each_other(self):
+        self.assertIsNone(claude_code.app_link(None, None))
+        self.assertIsNone(claude_code.app_link(APP_LOCAL, None))
+        self.assertEqual(claude_code.app_link(APP_LOCAL, APP_LINK), APP_LINK)
+        for session, link in ((None, APP_LINK), (APP_TRANSCRIPT, None), (APP_LOCAL, APP_LINK[:-1] + "3"),
+                              (APP_LOCAL, f"https://claude.ai/epitaxy/{APP_LOCAL}"), (APP_LOCAL, "")):
+            with self.subTest(session=session, link=link), self.assertRaises(ShiftError):
+                claude_code.app_link(session, link)
+
     def documented_terminals(self):
         docs = Path(__file__).resolve().parents[1] / "docs"
         for name in ("claude-code.md", "pilots/claude-code-audit.md"):
@@ -174,7 +209,7 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
     def test_writer_environment_drops_session_markers_and_adds_installed_tools(self):
         inherited, installed = str(self.home / "old"), str(self.home / "new")
         environment = {"PATH": inherited, "CLAUDE_CONFIG_DIR": "kept", "CLAUDECODE": "1",
-                       "CLAUDE_CODE_SESSION_ID": "captain", "CLAUDE_CODE_MESSAGING_TOKEN": "captain"}
+                       "CLAUDE_CODE_SESSION_ID": "captain", "CLAUDE_CODE_HOST_SESSION_ID": "local_captain", "CLAUDE_CODE_MESSAGING_TOKEN": "captain"}
         with (mock.patch.dict(os.environ, environment, clear=True),
               mock.patch.object(claude_code, "_installed_path",
                                 return_value=[inherited + os.sep, "", installed, installed])):
@@ -273,7 +308,7 @@ class ClaudeCodeCaptainTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(launch["writer"]["runtime"], RUNTIME)
         launch_file = self.home / "launch.json"
         launch_file.write_text(json.dumps(launch), encoding="utf-8")
-        args = Namespace(captain=captain["id"], launch=launch_file, restart=False)
+        args = writer_args(captain["id"], launch_file)
         nonce = launch["session_identity"]["writer_nonce"]
         session_id = claude_code.session_id_for(nonce)
 
@@ -330,6 +365,181 @@ class ClaudeCodeCaptainTest(ShiftFixture, unittest.TestCase):
                           captain=captain["id"], native=None, unavailable=None)
         self.assertTrue(shift_cli._usage_command(self.api, final, self.config)["accepted"])
         self.assertEqual(self.api(f"/v1/captains/{captain['id']}")["usage_backfill"], [])
+
+    def reserve(self, mode, **settings):
+        """Register a Captain, reserve one writer and return a runner for `shift claude-writer`."""
+        config = {**self.config, "claude_code_launch": mode, **settings}
+        captain = shift.start(self.api, self.charter, CAPTAIN, runtime=RUNTIME, config=config)["captain"]
+        item = self.item()
+        launch = shift.launch(self.api, config, self.charter, captain["id"], item["id"])
+        path = self.home / "launch.json"
+        path.write_text(json.dumps(launch), encoding="utf-8")
+
+        def run(**options):
+            return shift_cli._claude_writer_command(self.api, {**config, **options.pop("config", {})},
+                                                    writer_args(captain["id"], path, **options))
+        return config, captain, item, launch, run
+
+    def record(self, launch, session_id, **options):
+        worktree = Path(launch["worktree"]).resolve()
+        nonce = launch["session_identity"]["writer_nonce"]
+        write_transcript(claude_code.transcript_path(worktree, session_id), session_id, worktree,
+                         kickoff_records(nonce, datetime.now(UTC), **options))
+
+    def test_app_writer_starts_once_and_is_confirmed_by_nonce_with_both_ids(self):
+        _, _, _, launch, run = self.reserve("app")
+        nonce = launch["session_identity"]["writer_nonce"]
+        worktree = str(Path(launch["worktree"]).resolve())
+        first = run()
+        self.assertEqual(first["status"], "not_started")
+        arguments = first["start_session"]
+        self.assertEqual({key: arguments[key] for key in ("initiation", "context", "cwd", "use_worktree")},
+                         {"initiation": "user_asked", "context": "fresh", "cwd": worktree, "use_worktree": False})
+        self.assertEqual(claude_code.NONCE.findall(arguments["prompt"]), [nonce])
+        self.assertLess(len(arguments["title"]), 60)
+        self.assertGreaterEqual(len(arguments["background"]), 80)
+        self.assertNotIn(nonce, arguments["background"])
+        self.assertEqual(claude_code.kickoff_path(worktree).read_text(encoding="utf-8"), launch["kickoff"])
+        # A lost reply or restarted Captain gets a reason to inspect, never a second set of arguments.
+        pending = run()
+        self.assertEqual(pending["status"], "pending")
+        self.assertIn("list_sessions", pending["reason"])
+        self.assertNotIn("start_session", pending)
+        self.assertEqual(run(restart=True)["start_session"], arguments)
+
+        # Other sessions at the worktree are not this writer.
+        self.record(launch, "44ef2d3c-0000-4000-8000-00000000000f", message=app_message(nonce + "x"))
+        self.assertEqual(run()["status"], "pending")
+        self.record(launch, APP_TRANSCRIPT, message=app_message(nonce))
+        confirmed = run()
+        self.assertEqual((confirmed["status"], confirmed["session_id"]), ("confirmed", APP_TRANSCRIPT))
+        linked = run(app_session=APP_LOCAL, app_link=APP_LINK)
+        self.assertEqual(linked["app_session_id"], APP_LOCAL)
+        self.assertEqual((linked["writer"]["session_id"], linked["writer"]["session_url"]), (APP_TRANSCRIPT, APP_LINK))
+        # A replay without the app values keeps them, and a later mode change finds the same session.
+        self.assertEqual(run(config={"claude_code_launch": "terminal"})["writer"]["session_url"], APP_LINK)
+        entry = next(entry for entry in claude_code.inventory([worktree]) if entry["id"] == APP_TRANSCRIPT)
+        self.assertEqual(entry["writer_nonce"], nonce)
+        observed = self.api(f"/v1/operator/items/{launch['item_id']}")["item"]["writer"]["session_link"]
+        self.assertEqual(observed["url"], APP_LINK)
+
+    def test_replayed_launch_with_another_kickoff_never_starts_twice(self):
+        for mode, settings in (("app", {}), ("app-or-terminal", {
+                "claude_code": [sys.executable], "claude_code_terminal": [sys.executable]})):
+            with self.subTest(mode=mode), mock.patch.object(claude_code, "subprocess") as process:
+                _, _, _, launch, run = self.reserve(mode, **settings)
+                self.assertEqual(run(app_session=APP_LOCAL)["status"], "pending")
+                self.assertEqual(run()["status"], "not_started")
+                path = self.home / "launch.json"
+                # Same nonce, other text: a new charter revision, or a goal with Windows line endings.
+                launch["kickoff"] += "\r\nAnother charter revision\r\n"
+                path.write_text(json.dumps(launch), encoding="utf-8")
+                self.assertEqual(run()["status"], "pending")
+                self.assertEqual(run(restart=True)["status"], "not_started")
+                self.assertEqual(run()["status"], "pending")
+                self.assertEqual(run(refused="refused")["status"], "waiting" if mode == "app" else "starting")
+                if mode == "app":
+                    continue
+                launch["kickoff"] += "changed again"
+                path.write_text(json.dumps(launch), encoding="utf-8")
+                for options in ({}, {"refused": "refused"}):
+                    self.assertEqual(run(**options)["status"], "pending")
+                process.Popen.assert_called_once()
+
+    def test_unreadable_transcript_never_allows_a_start(self):
+        _, _, _, launch, run = self.reserve("app")
+        other = claude_code.transcript_path(Path(launch["worktree"]).resolve(), APP_TRANSCRIPT)
+        other.mkdir(parents=True)
+        with self.assertRaisesRegex(ShiftError, "Cannot read the Claude Code transcript"):
+            run()
+
+    def test_unrecorded_and_duplicate_app_sessions_stay_pending(self):
+        _, _, _, launch, run = self.reserve("app")
+        nonce = launch["session_identity"]["writer_nonce"]
+        worktree = Path(launch["worktree"]).resolve()
+        write_transcript(claude_code.transcript_path(worktree, APP_TRANSCRIPT), APP_TRANSCRIPT, worktree,
+                         [{"type": "queue-operation", "operation": "enqueue", "content": app_message(nonce)}])
+        for options in ({}, {"restart": True}, {"refused": "no"}):
+            with self.subTest(options=options):
+                starting = run(**options)
+                self.assertEqual(starting["status"], "pending")
+                self.assertIn("has not recorded", starting["reason"])
+        self.record(launch, APP_TRANSCRIPT, message=app_message(nonce))
+        self.record(launch, claude_code.session_id_for(nonce))
+        duplicate = run()
+        self.assertEqual(duplicate["status"], "pending")
+        self.assertIn(APP_TRANSCRIPT, duplicate["reason"])
+        self.assertIsNone(self.api(f"/v1/operator/items/{launch['item_id']}")["item"]["writer"]["session_id"])
+
+    def test_refused_app_start_waits_and_can_start_on_an_owner_turn(self):
+        config, captain, item, launch, run = self.reserve("app")
+        run()
+        with self.assertRaisesRegex(ShiftError, "exact refusal"):
+            run(refused=" ")
+        run(restart=True)
+        with mock.patch.object(claude_code, "subprocess") as process:
+            waiting = run(refused="this turn was started by an automated event")
+            process.Popen.assert_not_called()
+        self.assertEqual(waiting["status"], "waiting")
+        self.assertFalse(claude_code.kickoff_path(launch["worktree"]).exists())
+        observed = self.api(f"/v1/operator/items/{item['id']}")["item"]
+        self.assertEqual(observed["pickup"]["code"], "held")
+        self.assertIn("automated event", observed["pickup"]["reason"])
+        self.assertEqual(shift.status(self.api, self.charter, captain["id"])["launch_deficit"], 0)
+        self.api(f"/v1/items/{item['id']}/captain-actions", body={
+            "captain_id": captain["id"], "action": "released", "reason": "The owner began this turn"})
+        again = shift.launch(self.api, config, self.charter, captain["id"], item["id"])
+        # Replaying the old refusal cannot hold the relaunched item.
+        with self.assertRaisesRegex(ShiftError, "no requested app start"):
+            run(refused="this turn was started by an automated event")
+        self.assertEqual(again["worktree"], launch["worktree"])
+        self.assertNotEqual(again["writer"]["id"], launch["writer"]["id"])
+
+    def test_refused_app_start_uses_only_the_configured_terminal_fallback(self):
+        _, _, _, launch, run = self.reserve("app-or-terminal", claude_code=[sys.executable],
+                                            claude_code_terminal=[sys.executable, ""])
+        session_id = claude_code.session_id_for(launch["session_identity"]["writer_nonce"])
+        with mock.patch.object(claude_code, "subprocess") as process:
+            popen = process.Popen
+            self.assertEqual(run()["status"], "not_started")
+            popen.assert_not_called()
+            # A fallback that could not start stays retryable.
+            with self.assertRaisesRegex(ShiftError, "not found"):
+                run(refused="refused", config={"claude_code_terminal": ["missing-terminal"]})
+            fallback = run(refused="refused")
+            self.assertEqual((fallback["status"], fallback["session_id"]), ("starting", session_id))
+            # A lost reply must not open a second terminal.
+            for options in ({}, {"refused": "refused"}):
+                self.assertEqual(run(**options)["status"], "pending")
+            popen.assert_called_once()
+            self.record(launch, session_id)
+            # A late refusal report confirms the session that exists instead of starting another.
+            self.assertEqual(run(refused="refused")["session_id"], session_id)
+            popen.assert_called_once()
+        with self.assertRaisesRegex(ShiftError, "runs in a terminal"):
+            run(app_session=APP_LOCAL)
+
+    def test_terminal_mode_rejects_app_options(self):
+        _, _, _, _, run = self.reserve("terminal")
+        for options in ({"refused": "x"}, {"app_session": APP_LOCAL}):
+            with self.subTest(options=options), self.assertRaisesRegex(ShiftError, "claude_code_launch"):
+                run(**options)
+
+    def test_app_captain_takes_over_a_terminal_captain_with_its_writer(self):
+        config, terminal, item, launch, run = self.reserve("terminal")
+        with mock.patch.object(claude_code, "subprocess"):
+            run()
+        self.record(launch, claude_code.session_id_for(launch["session_identity"]["writer_nonce"]))
+        writer = run()["writer"]
+        shift.handoff(self.api, self.charter, terminal["id"], "moving to the app", "phx shift")
+        app = shift.start(self.api, self.charter, APP_TRANSCRIPT, terminal["id"], runtime=RUNTIME,
+                          config={**config, "claude_code_launch": "app"})["captain"]
+        self.assertEqual((app["session_ref"], app["parent_id"]),
+                         (f"claude-code://sessions/{APP_TRANSCRIPT}", terminal["id"]))
+        kept = self.api(f"/v1/items/{item['id']}/executions/{launch['execution_id']}/writer", method="PATCH", body={
+            "captain_id": app["id"], "writer_id": writer["id"], "state": "busy"})["writer"]
+        self.assertEqual((kept["session_id"], kept["ended_at"]), (writer["session_id"], None))
+        self.assertTrue(Path(launch["worktree"]).is_dir())
 
     def ok(self, route, token, body=None):
         status, response = self.request(route, token, body)

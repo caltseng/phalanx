@@ -96,16 +96,21 @@ def readiness(config, *, timeout=PROBE_TIMEOUT_SECONDS):
     # Writers start with this environment, so a tool installed after the Captain started counts as found.
     environment = claude_code.writer_environment()
     path = environment.get("PATH")
+    app = config.get("claude_code_launch") == "app"
     claude = shutil.which((config.get("claude_code") or ["claude"])[0], path=path)
     gh = shutil.which("gh", path=path)
     checks = {
         "claude_cli": "found" if claude else "missing",
-        "claude_login": _claude_login(claude, environment, timeout) if claude else "unknown",
+        "claude_login": _claude_login(claude, environment, timeout) if claude and not app else "unknown",
         "gh_cli": "found" if gh else "missing",
         "gh_login": _gh_login(gh, environment, timeout) if gh else "unknown",
         "claude_code_terminal": "configured" if config.get("claude_code_terminal") else "not_configured",
         "worktrees_trust": _trust(config),
     }
+    if app:
+        # The desktop app runs its own client and sign-in, and no terminal is opened.
+        for name in ("claude_cli", "claude_login", "claude_code_terminal"):
+            del checks[name]
     remedies = {
         "claude_cli": ("agent", INSTALL_CLAUDE),
         "claude_login": ("owner", "run `claude auth login`"),
