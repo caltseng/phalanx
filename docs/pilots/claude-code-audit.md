@@ -156,11 +156,11 @@ implemented from assumptions.
    [documented](../claude-code.md#scheduled-wakes) and its interval
    [measured](#live-captain-wakes-2027-01-01), with no headless runs. Remaining: observe a wake
    after closing and resuming the Captain session, and a missed-wake recovery.
-3. **Keeper and successor launch.** [`shift claude-captain`](../claude-code.md#start-a-captain)
-   starts or finds a Captain by a fixed UUID. Remaining acceptance: a keeper starts
-   `claude --session-id <new UUID>` in a visible terminal with the keeper or `shift handoff`
-   kickoff. It registers that UUID without duplicating a live Captain, and the
-   creation-recovery rules hold after a restart.
+3. **Keeper and successor launch.** [Implemented](../claude-code.md#keep-it-running) and covered by
+   synthetic tests only. Remaining: on a live host, observe one shift handoff that reaches `ready`,
+   one keeper resume after closing the Captain's terminal, and the schedule on each supported OS.
+   On Windows with Claude Code 2.1.356, each open client had a `sessions/<PID>.json` record with
+   `sessionId`, `pid` and `procStart`. What a crash or a normal exit leaves behind wasn't observed.
 4. **Transcript format guard.** Acceptance: pin the Claude Code version observed in the pilot.
    Fail closed with an actionable reason when the `projects/` layout, `sessionId`, `cwd`,
    `message.usage` or `compact_boundary` fields change. Add fixtures from real (redacted)

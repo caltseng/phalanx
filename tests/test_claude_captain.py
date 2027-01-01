@@ -1,5 +1,6 @@
 """`shift claude-captain`: config setup, one visible session, exact resume and owner-only trust."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 import json
 import os
@@ -10,6 +11,7 @@ import unittest
 from unittest import mock
 
 from phalanx import claude_captain, claude_code, shift
+from phalanx.api_client import APIError
 from phalanx.charter import ShiftError, load_config
 
 from fixtures import run_cli
@@ -89,6 +91,10 @@ class ClaudeCaptainSessionTest(ShiftFixture, unittest.TestCase):
         self.addCleanup(process.stop)
         self.config.update(claude_code=[sys.executable], claude_code_terminal=[sys.executable, "term"])
         self.path = self.home / "captain-claude.json"
+        self.alive, self.process_check = set(), claude_captain._claude_process
+        check = mock.patch.object(claude_captain, "_claude_process", side_effect=lambda pid: pid in self.alive)
+        check.start()
+        self.addCleanup(check.stop)
 
     def open(self, **options):
         return claude_captain.open_captain(self.api, self.config, self.path, "phx-command",
@@ -105,7 +111,7 @@ class ClaudeCaptainSessionTest(ShiftFixture, unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({
             "sessionId": session_id, "cwd": str(cwd or self.cwd), "type": "user",
-            "timestamp": (at or datetime.now(UTC) + timedelta(seconds=1)).isoformat(),
+            "timestamp": (at or datetime.now(UTC)).isoformat(),
             "message": {"content": "kickoff"}}) + "\n", encoding="utf-8")
 
     def register(self, session_id, **options):
@@ -161,7 +167,7 @@ class ClaudeCaptainSessionTest(ShiftFixture, unittest.TestCase):
         elsewhere = self.home / "elsewhere"
         elsewhere.mkdir()
         record = self.home / "captain-claude.claude-captain.json"
-        with mock.patch.object(claude_captain, "_running", return_value=True):
+        with mock.patch.object(claude_captain, "_client", return_value=("running", None)):
             self.assertEqual(self.open(resume=True)["status"], "registered")
         self.popen.assert_not_called()
 
@@ -219,8 +225,8 @@ class ClaudeCaptainSessionTest(ShiftFixture, unittest.TestCase):
         self.assertEqual((self.open()["status"], self.open()["session_id"]), ("registered", OTHER))
         self.popen.assert_not_called()
 
-    def hand_off(self, captain):
-        shift.handoff(self.api, self.charter, captain["id"], "note", "phx-command")
+    def hand_off(self, captain, note="note"):
+        shift.handoff(self.api, self.charter, captain["id"], note, "phx-command")
         shift.heartbeat(self.api, self.charter, captain["id"], state="ended")
 
     def assert_waits_for_successor_of(self, captain):
@@ -285,17 +291,291 @@ class ClaudeCaptainSessionTest(ShiftFixture, unittest.TestCase):
         self.assertIn("<your native session ID>", Path(result["kickoff"]).read_text(encoding="utf-8"))
         self.popen.assert_not_called()
 
-    def test_open_client_is_recognized_by_session_and_process(self):
+    def client(self, session_id, pid=4242, start="1", *, alive=True):
+        """Synthetic Claude Code client record, and which process IDs are running."""
         folder = self.home / "sessions"
-        folder.mkdir()
-        (folder / "1.json").write_text("{partial", encoding="utf-8")
-        (folder / "2.json").write_text(json.dumps({"sessionId": OTHER, "pid": 4242}), encoding="utf-8")
-        for output, running in (('"claude.exe","4242"', True), ("INFO: No tasks are running", False)):
-            with mock.patch.object(claude_captain.subprocess, "run", return_value=mock.Mock(stdout=output)):
-                self.assertEqual(claude_captain._running(OTHER), running)
+        folder.mkdir(exist_ok=True)
+        (folder / f"{pid}.json").write_text(json.dumps({"sessionId": session_id, "pid": pid, "procStart": start}),
+                                            encoding="utf-8")
+        self.alive.add(pid) if alive else self.alive.discard(pid)
+
+    def crash(self, pid=4242, *, record_left=True):
+        self.alive.discard(pid)
+        if not record_left:
+            (self.home / "sessions" / f"{pid}.json").unlink()
+
+    def keep(self, **options):
+        return self.open(cwd=None, keeper=True, **options)
+
+    def later(self):
+        """Let the keeper's ten minutes pass without waiting."""
+        return mock.patch.object(claude_captain, "HANDOFF_SECONDS", 0)
+
+    def started_captain(self, **options):
+        """A registered Captain whose open client the keeper has seen."""
+        session_id = self.open()["session_id"]
+        self.launched()
+        self.transcript(session_id)
+        captain = self.register(session_id, **options)
+        self.client(session_id)
+        self.assertEqual(self.keep()["status"], "registered")
+        return session_id, captain
+
+    def kickoff(self):
+        return (self.home / "captain-claude.claude-captain.md").read_text(encoding="utf-8")
+
+    def test_process_check_treats_an_unanswered_lookup_as_running(self):
+        for code, output, running in ((0, '"claude.exe","4242"', True), (0, "INFO: No tasks are running", False),
+                                      (2, "", True)):
+            with self.subTest(code=code, output=output), mock.patch.object(
+                    claude_captain.subprocess, "run", return_value=mock.Mock(stdout=output, returncode=code)):
+                self.assertEqual(self.process_check(4242), running)
         with mock.patch.object(claude_captain.subprocess, "run", side_effect=OSError):
-            self.assertTrue(claude_captain._running(OTHER))
-            self.assertFalse(claude_captain._running("another"))
+            self.assertTrue(self.process_check(4242))
+
+    def test_stop_needs_a_known_client_whose_process_is_gone(self):
+        seen = {"pid": 4242, "start": "1"}
+        self.assertEqual(claude_captain._client(OTHER)[0], "unknown")
+        self.client(OTHER)
+        self.assertEqual(claude_captain._client(OTHER), ("running", seen))
+        self.crash()
+        self.assertEqual(claude_captain._client(OTHER)[0], "stopped")
+        self.crash(record_left=False)
+        self.assertEqual((claude_captain._client(OTHER)[0], claude_captain._client(OTHER, seen)[0]),
+                         ("unknown", "stopped"))
+        # The same client moved to another session; another client reusing its process ID did not.
+        self.client("another")
+        self.assertEqual(claude_captain._client(OTHER, seen)[0], "unknown")
+        self.client("another", start="2")
+        self.assertEqual(claude_captain._client(OTHER, seen)[0], "stopped")
+        # A record being rewritten may be this session's new client.
+        (self.home / "sessions" / "77.json").write_text("{partial", encoding="utf-8")
+        self.assertEqual(claude_captain._client(OTHER, seen)[0], "stopped")
+        self.alive.add(77)
+        self.assertEqual(claude_captain._client(OTHER, seen)[0], "unknown")
+
+    def test_keeper_resumes_the_same_session_and_registration_after_a_crash(self):
+        codex = {**self.config, "runtime": "codex"}
+        other = shift.start(self.api, self.charter, OTHER, runtime="codex", config=codex)["captain"]
+        item = self.item()
+        reserved = shift.launch(self.api, codex, self.charter, other["id"], item["id"])
+        before = self.api(f"/v1/captains/{other['id']}")
+        session_id, captain = self.started_captain()
+        self.crash(record_left=False)
+        self.assertEqual(self.keep()["status"], "registered")  # It may be reopened by hand right now.
+        self.popen.assert_not_called()
+        with self.later():
+            self.assertEqual(self.keep()["status"], "resuming")
+        arguments, cwd = self.launched()
+        self.assertEqual((arguments[1:3], cwd), (["--resume", session_id], str(self.cwd)))
+        self.assertFalse(claude_captain.HEADLESS & set(arguments))
+        # A second keeper, before the session records anything, opens nothing.
+        self.assertEqual(self.keep()["status"], "pending")
+        self.popen.assert_not_called()
+        self.assertEqual(self.api(f"/v1/captains/{captain['id']}")["successors"], [])
+        # Another runtime's Captain, writer and worktree are untouched.
+        after = self.api(f"/v1/captains/{other['id']}")
+        self.assertEqual([after[key] for key in ("state", "heartbeat_at", "successors", "open_intents")],
+                         [before[key] for key in ("state", "heartbeat_at", "successors", "open_intents")])
+        writer = self.api(f"/v1/operator/items/{item['id']}")["item"]["writer"]
+        self.assertEqual((writer["id"], writer["captain_id"]), (reserved["writer"]["id"], other["id"]))
+        self.assertTrue(Path(reserved["worktree"]).is_dir())
+
+    def assert_one_successor(self, captain, session_id):
+        with self.later():
+            replacement = self.keep()
+            self.assertEqual(replacement["status"], "starting")
+            arguments, cwd = self.launched()
+            self.assertEqual((arguments[1], cwd), ("--session-id", str(self.cwd)))
+            self.assertNotEqual(replacement["session_id"], session_id)
+            self.assertIn(f"--parent {captain['id']}", self.kickoff())
+            for _ in range(2):
+                self.assertEqual(self.keep()["status"], "pending")
+        self.popen.assert_not_called()
+        return replacement["session_id"]
+
+    def test_keeper_starts_one_successor_when_a_resume_never_comes_back(self):
+        session_id, captain = self.started_captain()
+        self.crash()
+        with self.later():
+            self.assertEqual(self.keep()["status"], "resuming")
+        self.launched()
+        self.assertEqual(self.keep()["status"], "pending")
+        self.assert_one_successor(captain, session_id)
+
+    def test_replaced_stale_captain_is_never_offered_for_resume(self):
+        session_id, captain = self.started_captain()
+        claude_code.transcript_path(self.cwd, session_id).unlink()
+        self.crash()
+        replacement = self.assert_one_successor(captain, session_id)
+        self.transcript(session_id)
+        self.transcript(replacement)
+        successor = self.register(replacement, parent_id=captain["id"])
+        record = self.home / "captain-claude.claude-captain.json"
+        for recorded in (json.dumps({"session_id": session_id, "cwd": str(self.cwd)}), None):
+            # The replaced Captain never ended; it is skipped whether or not it is the recorded one.
+            record.write_text(recorded, encoding="utf-8") if recorded else record.unlink()
+            found = self.open()
+            self.assertEqual((found["status"], found["captain_id"]), ("registered", successor["id"]))
+        self.open(resume=True)
+        self.assertEqual(self.launched()[0][1:3], ["--resume", replacement])
+
+    def test_missed_heartbeat_or_outage_alone_starts_nothing(self):
+        session_id, _ = self.started_captain()
+        api = self.api
+
+        def stale(route, *arguments, **options):
+            result = api(route, *arguments, **options)
+            for row in result["captains"]:
+                row.update(live=False, stale=True, heartbeat_at="2020-01-01T00:00:00+00:00")
+            return result
+
+        def unavailable(*arguments, **options):
+            raise APIError("Phalanx API unavailable")
+
+        with self.later(), mock.patch.object(self, "api", stale):
+            self.assertEqual(self.keep()["status"], "registered")  # Its client is still open.
+            path = self.home / "captain-claude.claude-captain.json"
+            path.write_text(json.dumps({"session_id": session_id, "cwd": str(self.cwd)}), encoding="utf-8")
+            self.crash(record_left=False)
+            self.assertIn("can't prove", self.keep()["next"])  # Nobody saw its client.
+            self.client(session_id, alive=False)
+        with self.later(), mock.patch.object(self, "api", unavailable), self.assertRaises(APIError):
+            self.keep()  # Even a stopped session waits for the API.
+        self.popen.assert_not_called()
+
+    def test_two_keepers_together_open_one_terminal(self):
+        session_id, _ = self.started_captain()
+        self.crash()
+        path = self.home / "captain-claude.claude-captain.json"
+        path.write_text(json.dumps({"session_id": session_id, "cwd": str(self.cwd)}), encoding="utf-8")
+        self.transcript(session_id, at=datetime.now(UTC) - timedelta(hours=1))
+        with ThreadPoolExecutor(2) as pool:
+            # The lock orders them; the later one sees the first one's request.
+            statuses = sorted(result["status"] for result in pool.map(lambda _: self.keep(), range(2)))
+        self.assertEqual(statuses, ["pending", "resuming"])
+        self.launched()
+
+    def test_keeper_leaves_finished_shifts_alone_and_replaces_a_lost_successor(self):
+        self.assertEqual(self.keep()["status"], "nothing_to_keep")  # It never makes a first start.
+        session_id, captain = self.started_captain()
+        self.hand_off(captain, "Stop condition met: the owner ended the run")
+        self.crash()
+        self.assertEqual(self.keep()["status"], "pending")
+        with self.later():
+            self.assertEqual(self.keep(charter_revision=self.charter["revision"])["status"], "nothing_to_keep")
+            other = shift.start(self.api, self.charter, OTHER, runtime="codex")["captain"]
+            self.assertEqual(self.keep(charter_revision="changed")["status"], "nothing_to_keep")  # Another one is live.
+            self.popen.assert_not_called()
+            shift.heartbeat(self.api, self.charter, other["id"], state="ended")
+            self.assertEqual(self.keep(charter_revision="changed")["status"], "starting")
+        self.launched()
+        self.assertIn(f"--parent {captain['id']}", self.kickoff())
+
+    def test_keeper_recovers_an_unregistered_successor_with_its_parent(self):
+        _, captain = self.started_captain()
+        handoff = self.ending(captain)
+        successor = self.open(handoff=handoff)["session_id"]
+        self.launched()
+        self.client(successor, pid=5)
+        self.assertEqual(self.keep()["status"], "running")
+        self.crash(5)
+        self.assertEqual(self.keep()["session_id"], successor)  # It closed before recording anything.
+        self.assertEqual(self.launched()[0][1:3], ["--session-id", successor])
+        self.transcript(successor)
+        with self.later():
+            self.assertEqual(self.keep()["status"], "resuming")
+        self.assertEqual(self.launched()[0][1:3], ["--resume", successor])
+        self.assertIn(f"register with `--parent {captain['id']}`", self.kickoff())
+
+    def ending(self, captain):
+        return shift.handoff(self.api, self.charter, captain["id"], "note", "phx-command")
+
+    def test_handoff_starts_one_successor_and_waits_for_its_own_wakes(self):
+        session_id, captain = self.started_captain()
+        with self.assertRaisesRegex(ShiftError, "still active"):
+            self.open(handoff={"captain": {"id": captain["id"]}, "kickoff": "k", "session_name": "n"})
+        handoff = self.ending(captain)
+        started = self.open(cwd=None, handoff=handoff)
+        arguments, cwd = self.launched()
+        self.assertEqual((started["status"], cwd), ("starting", str(self.cwd)))
+        self.assertEqual(arguments[1:3], ["--session-id", started["session_id"]])
+        self.assertNotEqual(started["session_id"], session_id)
+        self.assertIn(f"--session-ref {started['session_id']} --parent {captain['id']}", self.kickoff())
+        self.assertIn("# Phalanx Captain", self.kickoff())
+        # Retries and the keeper find that start.
+        self.assertEqual([self.open(handoff=handoff)["status"], self.open()["status"], self.keep()["status"]],
+                         ["pending"] * 3)
+        self.transcript(started["session_id"])
+        successor = self.register(started["session_id"], parent_id=captain["id"])
+        for wakes, status in ((0, "registered"), (1, "registered"), (2, "ready")):
+            if wakes:
+                shift.heartbeat(self.api, self.charter, successor["id"], wake=True)
+            checked = self.open(handoff=handoff)
+            self.assertEqual((checked["status"], checked["captain_id"], checked["wake_count"]),
+                             (status, successor["id"], wakes))
+        self.popen.assert_not_called()
+        self.assertEqual(self.api(f"/v1/captains/{captain['id']}")["state"], "ending")
+        self.assertEqual(self.api(f"/v1/captains/{successor['id']}")["parent_id"], captain["id"])
+
+    def test_app_handoff_returns_one_start_and_falls_back_only_when_refused(self):
+        _, captain = self.started_captain()
+        handoff = self.ending(captain)
+        self.config["claude_code_launch"] = "app"
+        offered = self.open(handoff=handoff)
+        start = offered["start_session"]
+        self.assertEqual((offered["status"], start["cwd"], start["use_worktree"]), ("not_started", str(self.cwd), False))
+        self.assertIn("CLAUDE_CODE_SESSION_ID", self.kickoff())
+        self.assertEqual(self.open(handoff=handoff)["status"], "pending")
+        self.assertEqual(self.open(handoff=handoff, refused="no")["status"], "waiting")
+        self.assertIn("start_session", self.open(handoff=handoff, restart=True))
+        self.popen.assert_not_called()
+        self.config["claude_code_launch"] = "app-or-terminal"
+        self.assertEqual(self.open(handoff=handoff, refused="no")["status"], "starting")
+        self.assertEqual(self.launched()[0][1], "--session-id")
+        self.assertEqual(self.open(handoff=handoff, refused="no")["status"], "pending")
+        # The app chose its own session ID; its registration names the predecessor.
+        self.register(OTHER, parent_id=captain["id"])
+        self.assertEqual(self.open(handoff=handoff)["status"], "registered")
+        self.popen.assert_not_called()
+
+    def test_keeper_opens_a_terminal_for_the_app_only_with_the_fallback(self):
+        session_id, _ = self.started_captain()
+        self.crash()
+        for mode, status in (("app", "not_started"), ("app-or-terminal", "resuming")):
+            self.config["claude_code_launch"] = mode
+            with self.later():
+                result = self.keep()
+            self.assertEqual((result["status"], result["session_id"]), (status, session_id))
+        self.launched()
+
+    def test_restart_of_an_abandoned_start_finds_a_captain_registered_by_hand(self):
+        abandoned = self.open()["session_id"]
+        self.launched()
+        self.transcript(OTHER)
+        captain = self.register(OTHER)
+        for options in ({"restart": True}, {}):
+            found = self.open(**options)
+            self.assertEqual((found["status"], found["captain_id"]), ("registered", captain["id"]))
+        self.popen.assert_not_called()
+        # While the recorded session is open, it is the one reported.
+        self.client(abandoned)
+        self.assertEqual(self.open()["session_id"], abandoned)
+
+    def test_command_checks_the_new_options(self):
+        handoff = self.home / "handoff.json"
+        handoff.write_text(json.dumps({"captain": {"id": "x"}, "kickoff": "k"}), encoding="utf-8")
+        self.path.write_text(json.dumps(self.config), encoding="utf-8")
+        for options, reason in ((["--keeper", "--handoff", str(handoff)], "without it"),
+                                (["--refused", "no", "--handoff", str(handoff)], "uses the app"),
+                                (["--handoff", str(handoff)], "no session_name")):
+            with self.subTest(reason):
+                result = run_cli(["shift", "--config", str(self.path), "claude-captain", *options])
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(reason, result.stderr)
+        kept = run_cli(["shift", "--config", str(self.path), "claude-captain", "--keeper"])
+        self.assertEqual(json.loads(kept.stdout)["captain"]["status"], "nothing_to_keep", kept.stderr)
+        self.popen.assert_not_called()
 
     def test_command_creates_the_config_lists_trust_and_opens_only_the_prompts_asked_for(self):
         checkout = self.config["repositories"]["repo"]["checkout"]
