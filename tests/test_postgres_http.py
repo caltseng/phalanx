@@ -17,6 +17,7 @@ import subprocess
 import threading
 import time
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import urlsplit, urlunsplit
 from urllib.request import Request, urlopen
@@ -25,7 +26,7 @@ from phalanx import shift
 from phalanx.api_client import APIClient
 from phalanx.reconciler import Reconciler
 from phalanx.transitions import item_branch
-from fixtures import OWNER, RUNNER, WAIT_SECONDS, WriterFixture, digest, git, run_cli
+from fixtures import OWNER, RUNNER, WAIT_SECONDS, WriterFixture, digest, git, run_cli, serve_origin_locally
 from postgres_fixture import PostgresFixture
 from postgres_faults import CommitAckProxy
 from reconciler_fixtures import FakeGitHub, pull_request
@@ -678,7 +679,7 @@ class PostgresHTTPDeliveryTest(PostgresHTTPFixture, unittest.TestCase):
         git(self.root, "clone", "-q", str(source), str(checkout))
         remote = "https://github.com/e/r.git"
         git(checkout, "remote", "set-url", "origin", remote)
-        git(checkout, "config", f"url.{source.as_uri()}.insteadOf", remote)
+        serve_origin_locally(self, remote, source.as_uri())
         config = {"base_url": self.urls[0], "runtime": "native", "session_workspace": "synthetic",
                   "worktrees": str(self.root / "worktrees"),
                   "repositories": {"repo": {"checkout": str(checkout), "base_branch": "main"}}}
@@ -696,7 +697,9 @@ class PostgresHTTPDeliveryTest(PostgresHTTPFixture, unittest.TestCase):
             return json.loads(result.stdout) if code == 0 else result.stderr
 
         def launch(item):
-            reservation = shift.launch(runner.call, config, charter, captain, item["id"])
+            # The synthetic GitHub remote must not reach github.com.
+            with patch("phalanx.publication.check_access", return_value={"status": "verified"}):
+                reservation = shift.launch(runner.call, config, charter, captain, item["id"])
             route = self.route(item)
             runner.call(route + "/writer", {
                 "captain_id": captain, "writer_id": reservation["writer"]["id"],

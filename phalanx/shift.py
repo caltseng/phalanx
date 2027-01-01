@@ -18,11 +18,12 @@ import socket
 import stat
 from string import Template
 
+from . import publication
 from .api_client import APIError, quote_segment as _q
 from .api_client import ExecutionPaginationError, RepeatedExecutionCursor, iter_executions, repository_remotes
 from .charter import ShiftError, WRITER_STALL_DEFAULT_SECONDS
+from . import claude_code, claude_readiness, codex_threads
 from .codex_rpc import endpoint as codex_endpoint
-from . import codex_threads
 from .work_cli import CREDENTIAL, KICKOFF
 from .external_delivery import PULL_URL
 from .flag_actions import owner_cleanup_flag, required_flag_actions
@@ -69,7 +70,11 @@ def shift_bounds(captain, charter, now=None):
 
 
 def runtime_readiness(config):
-    if config and config.get("runtime") == "codex" and not config.get("workspace_read_only"):
+    if not config or config.get("workspace_read_only"):
+        return {}
+    if config.get("runtime") == claude_code.RUNTIME:
+        return claude_readiness.readiness(config)
+    if config.get("runtime") == "codex":
         return codex_threads.readiness(**codex_endpoint(config))
     return {}
 
@@ -77,8 +82,6 @@ def runtime_readiness(config):
 def pickup_scope(api, charter, config=None, *, remotes=None, readiness=None):
     repositories = {}
     if config is not None:
-        if readiness and readiness["blocker"]:
-            scope["launch_blocker"] = readiness["blocker"]
         registered = repository_remotes(api) if remotes is None else remotes
         for repository, mapping in config["repositories"].items():
             if repository not in registered:
@@ -92,6 +95,8 @@ def pickup_scope(api, charter, config=None, *, remotes=None, readiness=None):
                     manager.resolve_origin_base(base)
                 except WorkspaceError as error:
                     reason = f"Checkout blocked: {repository} on origin/{base}: {error}"
+            if reason is None and readiness:
+                reason = readiness.get("repository_blocks", {}).get(repository)
             repositories[repository] = reason
     scope = {"repositories": repositories, "charter_repositories": charter["repositories"]}
     # Provider scope for owner-set scoped dispatch pauses; account is optional operator config.
@@ -101,6 +106,8 @@ def pickup_scope(api, charter, config=None, *, remotes=None, readiness=None):
         for key in ("runtime", "account"):
             if config.get(key):
                 scope[key] = config[key]
+        if readiness and readiness["blocker"]:
+            scope["launch_blocker"] = readiness["blocker"]
     return scope
 
 
@@ -119,14 +126,16 @@ def _mapping_block(config, repository, mapping):
 
 def start(api, charter, session_ref, parent_id=None, *, runtime=None, config=None):
     session_ref = session_reference(session_ref, runtime)
+    readiness = runtime_readiness(config)
     body = {"session_ref": session_ref, "charter_revision": charter["revision"],
-            "pickup": pickup_scope(api, charter, config)}
+            "pickup": pickup_scope(api, charter, config, readiness=readiness)}
     if parent_id:
         body["parent_id"] = parent_id
     # A lost reply replays the same registration instead of leaving a stale twin.
     key = "captain-" + hashlib.sha256(f"{session_ref}\0{parent_id or ''}".encode()).hexdigest()
     captain = api("/v1/captains", body=body, key=key)
-    return {"captain": captain, "charter": charter, "shift": shift_bounds(captain, charter)}
+    return {"captain": captain, "charter": charter, "shift": shift_bounds(captain, charter),
+            **({"runtime_readiness": readiness} if readiness else {})}
 
 
 def heartbeat(api, charter, captain_id, *, wake=False, state=None, focus=None, sessions=None,
@@ -656,6 +665,12 @@ def launch(api, config, charter, captain_id, item_id, *, replaces=None,
         if not path.exists() and not pending.exists():
             _prepare_npm(workspace.path, mapping)
         saved = next((data for data in map(_read_credential, (pending, path)) if matches(data)), None)
+        access = None
+        if saved is None and execution["state"]["target"] != "report" and github_repository(remote):
+            # Refuse before reserving: a writer that cannot publish would fail only after development.
+            objects = run_git(workspace.path, "rev-parse", "--path-format=absolute", "--git-path", "objects",
+                              error=ShiftError).stdout.decode("utf-8", errors="surrogateescape").strip()
+            access = publication.check_access(remote, objects, workspace.head)
         # Another intent's staged credential, kept for its lost-reply replay if this launch is refused.
         prior = pending.read_bytes() if saved is None and pending.exists() else None
         try:
@@ -704,6 +719,7 @@ def launch(api, config, charter, captain_id, item_id, *, replaces=None,
         "session_name": session_name,
         "session_identity": {"item_id": item_id, "writer_id": binding["writer"]["id"], "writer_nonce": nonce},
         "writer_authority": writer_authority,
+        **({"publication_access": access} if access else {}),
         "kickoff_sha256": digest,
         "launch_prompt": launch_prompt(nonce, item_id, workspace.path, work_command, digest),
         "kickoff": text,
@@ -930,6 +946,8 @@ def wake(api, charter, captain_id, *, config):
         result["workspace_blocker"] = READ_ONLY_WORKSPACE
         result["launch_stalls"] = []
         return result
+    result["required_publication_actions"] = publication.required_actions(
+        config, observed["items"], captain_id, remotes)
     previously_eligible = observe_launch_eligibility(
         config["worktrees"], captain_id, current.get("wake_at"), captain.get("wake_at"),
         capacity_eligible(observed), now)

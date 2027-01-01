@@ -499,7 +499,7 @@ def _check_preserved(manager, common, admin, row, history, mapping, heads):
 def _safe_status_flags(path):
     # Preserve raw content rather than running user-configured filter programs during deletion.
     result = run_git(path, "config", "--null", "--name-only", "--get-regexp",
-                     r"^filter\..*\.(clean|process|required)$",
+                     r"^filter\..*\.(clean|smudge|process|required)$",
                      check=False, allowed_returncodes={0, 1}, error=WorkspaceError)
     flags = ["-c", "core.ignoreStat=false", "-c", "core.untrackedCache=false",
              "-c", "core.trustctime=true", "-c", "core.checkStat=default"]

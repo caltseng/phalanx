@@ -29,7 +29,7 @@ and optional `notify_command`. It never reads an execution-runner config.
 
 - With a validation policy, it reports each open PR's configured GitHub checks and runs the trusted local checks once per PR head, one at a time, in a scratch worktree under `--state`, heartbeating while they run. Results go to their own `local-checks` route, so they never re-assert an older PR snapshot. Failures raise a flag; they never gate the item.
 - Only one reconciler can use a `--state` directory at a time.
-- A checkout whose configured `origin` URL isn't the registered remote is refused.
+- A checkout whose `origin` URL isn't the registered remote, or with [unsafe Git settings](repository-git-settings.md), is refused.
 - Owner-notify flags go once each to `notify_command`.
 - Each pass prints one JSON line; `--once` runs one pass and exits nonzero on any error.
 
@@ -154,7 +154,7 @@ macOS/Linux use POSIX paths, like `/srv/phalanx/shift.json` and
 - `work_command` is how a worker session runs `phx work` from its worktree. Default: `python -m phalanx work`.
 - `shift_command` is the concrete `phx shift` command, including its config and anything that loads the runner token, which `shift handoff` names in the successor's kickoff. Default: `python -m phalanx shift --config <this config's path>`.
 - `session_workspace` is the runtime's workspace for the `worktrees` folder, where every worker session opens. Phalanx treats it as an opaque string; `codex`/`claude-code` don't need it. See [Runtime capabilities](#runtime-capabilities) for what to use in each runtime.
-- Optional `codex_app_server` and `claude_code`/`claude_code_terminal` configure the [Codex](codex-launch.md) and [Claude Code](claude-code.md) launchers.
+- Optional `codex_app_server` and `claude_code`/`claude_code_terminal`/`claude_code_launch` configure the [Codex](codex-launch.md) and [Claude Code](claude-code.md) launchers.
 
 For `copilot-app`/`codex`/`claude-code`, `shift start` records a UUID native session reference as
 `ghapp://sessions/<UUID>`, `codex://threads/<UUID>` or `claude-code://sessions/<UUID>` so Scribe can link supported apps;
@@ -322,8 +322,8 @@ Start and heartbeat publish runner readiness in `pickup.repositories`, separatel
 `charter_repositories`. `shift status --captain ID` lists urgent/normal/low FIFO
 `pickup_candidates`. Status, launch, Scribe and the operator API share the unbound
 execution's `pickup` decision and `wait_reason`.
-The [Codex readiness probe](codex-launch.md#readiness-and-recovery) also reports a Captain-local
-`launch_blocker` in pickup and in the Captain summary when that native launcher is blocked.
+They include Captain-local launch blockers from [Claude Code](claude-code.md#check-readiness)
+and [Codex](codex-launch.md#readiness-and-recovery).
 
 Lane order and mutual exclusion belong to the charter and the Captain's selection, not a
 server setting. The Captain records `held` actions for deliberately deferred runnable work as

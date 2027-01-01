@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import zipfile
 
 if __package__:
@@ -17,6 +18,12 @@ else:
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from phalanx.git import git_text, run_git
+
+
+def git(*args, **options):
+    return git_text(ROOT, *args, error=ValueError, **options)
 
 
 def sha256(data):
@@ -33,26 +40,20 @@ def package(binary, output):
             or identity["application_id"] != 0x50484C58
             or identity["os"] not in ("windows", "linux", "darwin")):
         raise ValueError("Binary needs a pinned supported build identity")
-    actual = subprocess.check_output(
-        ["git", "rev-parse", revision + "^{commit}"], cwd=ROOT, timeout=10).decode().strip()
+    actual = git("rev-parse", revision + "^{commit}").strip()
     if actual != revision:
         raise ValueError("Binary revision is not a local immutable commit")
     if (identity["go"] != go_version(read_source(ROOT, revision, "server/go.mod"))
             or identity["schema"] != sqlite_version(read_source(ROOT, revision, SQLITE_SCHEMA))):
         raise ValueError("Binary Go or schema version does not match its source revision")
-    subprocess.run(["git", "diff", "--exit-code", revision, "--", "server",
-                    "phalanx/deployment.py", "requirements.lock"],
-                   cwd=ROOT, check=True, timeout=10,
-                   stdout=subprocess.DEVNULL)
-    if subprocess.check_output(
-            ["git", "ls-files", "--others", "--exclude-standard", "--", "server",
-             "phalanx/deployment.py", "requirements.lock"],
-            cwd=ROOT, timeout=10).strip():
+    git("diff", "--exit-code", "--no-ext-diff", "--no-textconv", revision, "--", "server",
+        "phalanx/deployment.py", "requirements.lock")
+    if git("ls-files", "--others", "--exclude-standard", "--", "server",
+           "phalanx/deployment.py", "requirements.lock").strip():
         raise ValueError("Untracked release sources cannot be packaged as a pinned revision")
-    archive = subprocess.check_output(
-        ["git", "-c", "core.autocrlf=false", "archive", "--format=zip", revision,
-         "server/assets", "server/go.mod", "server/go.sum", "requirements.lock"],
-        cwd=ROOT, timeout=30)
+    archive = run_git(
+        ROOT, "-c", "core.autocrlf=false", "archive", "--format=zip", revision,
+        "server/assets", "server/go.mod", "server/go.sum", "requirements.lock", error=ValueError).stdout
     files = {}
     with zipfile.ZipFile(io.BytesIO(archive)) as source:
         for name in sorted(source.namelist()):

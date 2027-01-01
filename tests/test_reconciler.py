@@ -2,12 +2,12 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from http.client import IncompleteRead, RemoteDisconnected
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from threading import Event
-from time import monotonic, sleep
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -27,8 +27,8 @@ from phalanx.file_lock import try_file_lock
 from phalanx.transitions import item_branch
 
 from fixtures import (
-    OWNER, RUNNER, WAIT_SECONDS, SharedServerFixture, claim_stage, connect, digest, git, initialize,
-    write_transaction,
+    OWNER, RUNNER, WAIT_SECONDS, SharedServerFixture, claim_stage, connect, digest, git, global_git_config,
+    initialize, write_transaction,
 )
 from reconciler_fixtures import BASE, FakeGitHub, pull_request
 
@@ -893,7 +893,7 @@ class ReconcilerPassTest(unittest.TestCase):
             heads[branch] = git(source, "rev-parse", "HEAD")
         git(self.root, "clone", bare.as_uri(), str(checkout))
         git(checkout, "remote", "set-url", "origin", "https://github.com/example/repo.git")
-        git(checkout, "config", f"url.{bare.as_uri()}.insteadOf", "https://github.com/example/repo.git")
+        global_git_config(self, (f"url.{bare.as_uri()}.insteadOf", "https://github.com/example/repo.git"))
         self.config["repositories"]["repo"] = {"checkout": str(checkout), "base_branch": "main"}
         return checkout, heads
 
@@ -1429,25 +1429,25 @@ class ReconcilerPassTest(unittest.TestCase):
         reconciler = self.reconciler(FakeAPI([], {}))
         reconciler.state.mkdir()
         lock = reconciler.state / "reconciler.lock"
-        script = ("import sys; from pathlib import Path; from phalanx.file_lock import try_file_lock\n"
+        script = ("import os, sys, time; from pathlib import Path; from phalanx.file_lock import try_file_lock\n"
                   "with try_file_lock(Path(sys.argv[1])) as held:\n"
                   "    assert held\n"
-                  "    Path(sys.argv[2]).touch()\n"
-                  "    import time; time.sleep(120)\n")
-        ready = self.root / "child-ready"
-        with subprocess.Popen([sys.executable, "-c", script, str(lock), str(ready)]) as child:
+                  "    print(os.getpid(), flush=True)\n"
+                  "    time.sleep(600)\n")
+        with subprocess.Popen([sys.executable, "-c", script, str(lock)],
+                              stdout=subprocess.PIPE, text=True) as child:
             try:
-                deadline = monotonic() + WAIT_SECONDS
-                while not ready.exists() and child.poll() is None and monotonic() < deadline:
-                    sleep(0.02)
-                self.assertTrue(ready.exists())
+                owner = int(child.stdout.readline())
                 with self.assertRaisesRegex(ReconcilerError, "Another reconciler"):
                     reconciler.run(Event(), once=True)
                 self.assertIn("state lock is held without a live receipt",
                               reconcile_status(reconciler.state)["errors"][0])
+                # In a Windows virtual environment `child` is a launcher that can exit before the
+                # interpreter holding the lock. Kill the owner itself; the launcher exits after it.
+                os.kill(owner, 9)
+                child.wait(timeout=WAIT_SECONDS)
             finally:
                 child.kill()
-                child.wait(timeout=WAIT_SECONDS)
         self.assertTrue(lock.exists())
         self.assertEqual(reconciler.run(Event(), once=True)["errors"], [])
 
@@ -1540,6 +1540,17 @@ class ReconcilerPassTest(unittest.TestCase):
         result = self.reconciler(api).run_pass()
         self.assertEqual(api.posts, [])
         self.assertIn("is not a checkout of the registered remote", result["errors"][0])
+
+    def test_local_checks_verify_the_origin_again_before_preparing_files(self):
+        branch = item_branch("one")
+        checkout, heads = self.repository({branch: True})
+        remote = "https://github.com/example/repo"
+        reconciler = self.reconciler(FakeAPI([], {}))
+        reconciler.checkout("repo", remote, {})
+        git(checkout, "remote", "set-url", "origin", "https://github.com/example/other")
+        with self.assertRaisesRegex(ReconcilerError, "does not match the registered remote"):
+            reconciler.run_checks(checkout.resolve(), heads[branch], [])
+        self.assertEqual(len(git(checkout, "worktree", "list").splitlines()), 1)
 
     def test_local_checks_run_once_per_head_and_report_failures(self):
         branch = item_branch("one")
