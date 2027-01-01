@@ -238,9 +238,9 @@ cleanup* in `phx shift prompt cleanup` for eligibility, preservation, checks, re
    It marks you `ending`; settle your remaining `open_intents`.
 2. If there are no `successors`, [create a session](../../docs/direct-path.md#runtime-capabilities)
    with the returned `session_name`, `kickoff` and the shift's wake schedule unless one already exists.
-3. Once you own no intents, run `phx shift heartbeat --captain <id> --state ended` without
-   waiting for the successor and stop coordinating. Finish
-   within 30 minutes of `ending`; after that any live Captain or keeper may recover your intents.
+3. Once you own no intents, run `phx shift heartbeat --captain <id> --state ended` and stop
+   coordinating. Await the successor only if its launch step says so.
+   After 30 minutes `ending`, any live Captain or keeper may recover your intents.
 4. Immediately run *Retirement sweep* in `phx shift prompt cleanup` before dropping cleanup
    continuity. Never delay handoff or successor startup for cleanup.
 5. After the handoff completes, apply *Retirement display title*, tell the owner you are off
