@@ -144,6 +144,9 @@ class PublicationTest(ShiftFixture, unittest.TestCase):
         self.request_publication()
         actions = shift.wake(self.api, self.charter, self.captain, config=self.config)["required_publication_actions"]
         self.assertEqual([row["item_id"] for row in actions], [self.item_id])
+        # A successor Captain on this host still sees the request.
+        observed = shift.status(self.api, self.charter)["items"]
+        self.assertEqual(len(publication.required_actions(self.config, observed, "successor", {"repo": REMOTE})), 1)
         self.assertIsNone(self.receipt())
         result = self.publish()
         self.assertEqual((result["outcome"], result["pushed"], result["pr_head_matches"]), ("published", True, True))
@@ -191,7 +194,8 @@ class PublicationTest(ShiftFixture, unittest.TestCase):
     def test_missing_or_rejected_access_stays_pending_and_recovers(self):
         self.reviewed()
         self.request_publication()
-        for detail, cause in ((ANONYMOUS, "no readable credential"), (REJECTED, "rejected the stored gh credential")):
+        for detail, cause in ((ANONYMOUS, "no readable credential"), (REJECTED, "rejected the stored gh credential"),
+                              ("x" * 600 + " HTTP 404", "cannot access the repository")):
             with self.subTest(detail=detail):
                 self.gh.error = detail
                 result = self.publish()

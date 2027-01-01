@@ -364,7 +364,7 @@ def publish(api, config, item_id, *, gh=run_gh, client=APIClient):
             result = {"outcome": "refused", "reason": str(error)}
         except (ShiftError, APIError, KeyError, TypeError, ValueError) as error:
             # Anything else may be transient or partly applied. The same request replays safely.
-            result = {"outcome": "retry", "reason": _clean(str(error) or type(error).__name__),
+            result = {"outcome": "retry", "reason": _TOKEN.sub("[redacted]", str(error) or type(error).__name__),
                       "retry_trigger": RETRY_TRIGGER}
         _write(git_dir / RECEIPT, {"request_id": current.get("id"), **result,
                                    "at": datetime.now(UTC).isoformat(timespec="seconds")})
@@ -372,12 +372,12 @@ def publish(api, config, item_id, *, gh=run_gh, client=APIClient):
 
 
 def required_actions(config, items, captain_id, remotes):
-    """Pending requests from this Captain's live writers, from a cheap local scan."""
+    """Pending requests in this host's worktrees, whichever Captain launched the writer."""
     actions, roots = [], {}
     for item in items:
         writer, repository = item["writer"], item["repository_id"]
         mapping = config["repositories"].get(repository)
-        if not writer or writer["captain_id"] != captain_id or item["stage"] not in STAGES or not mapping:
+        if not writer or item["stage"] not in STAGES or not mapping:
             continue
         try:
             if repository not in roots:
