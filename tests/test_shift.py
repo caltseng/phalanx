@@ -228,7 +228,8 @@ class ShiftPromptTest(unittest.TestCase):
                     "never app-native PR tools",
                     "`gh auth status` confirms the host's owner account and `repo` scope",
                     "ignore app relink errors",
-                    "If `gh` is unauthenticated, record a `gh auth` blocker, not an app relink",
+                    "If sandboxed `gh` or Git lacks credentials, use [`phx work publish`]"
+                    "(../../docs/sandboxed-publication.md), not an app relink",
                 ):
                     self.assertIn(guidance, publication)
 
@@ -321,7 +322,7 @@ class ShiftPromptTest(unittest.TestCase):
             "Continue through runnable stages without another prompt until done or genuinely blocked.",
             "Keep partial progress toward numeric targets if safeguards hold; "
             "don't block on the exact number or waive hard gates",
-            'Writers publish PRs via the `gh` CLI per kickoff; app-native "account must be relinked" '
+            'Writers publish via `gh`; run `required_publication_actions` on the host. App-native "account must be relinked" '
             "errors aren't blockers and never go to the owner.",
             "Archive verified finished or obsolete writer and decision sessions without asking the owner: "
             "require a passing `archive-check` and no live or unfinished work.",

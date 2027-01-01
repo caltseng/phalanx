@@ -2,8 +2,10 @@
 
 Claude Code keeps each session as `<config dir>/projects/<encoded cwd>/<session ID>.jsonl`.
 A writer's session ID is derived from its writer nonce, so a launch can be recovered by
-reading that one transcript instead of guessing. Phalanx never runs a headless Claude Code
-process; it starts the visible terminal only through an operator-configured launcher.
+reading that one transcript instead of guessing. The desktop app assigns its own session IDs, so
+an app writer is found by its exact nonce among the transcripts at the item worktree. Phalanx never
+runs a headless Claude Code process; it starts the visible terminal only through an
+operator-configured launcher, and returns the arguments of the app's session tool to the Captain.
 """
 
 from datetime import datetime
@@ -11,15 +13,37 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import uuid
 
 from .charter import ShiftError
+from .session_links import NATIVE_ID
 
 RUNTIME = "claude-code"
 # Fixed namespace so the same nonce always maps to the same session ID.
 _NAMESPACE = uuid.UUID("6f0f3f5e-8a7c-4d0a-9f55-2b3c4d5e6f70")
 KICKOFF_FILE = "phalanx-kickoff.md"
+# Holds the nonce whose terminal fallback was started after the app refused it.
+FALLBACK_FILE = "phalanx-terminal-fallback"
+NONCE = re.compile(r"Phalanx writer nonce ([A-Za-z0-9_-]+)")
+# The desktop app's own session ID and the link its session list reports. Neither is the transcript ID.
+APP_SESSION = re.compile(f"local_{NATIVE_ID}")
+APP_LINK = re.compile(rf"claude://claude\.ai/(?:[A-Za-z0-9_-]+/)*(local_{NATIVE_ID})")
+APP_TITLE_LIMIT = 59
+APP_BACKGROUND = (
+    "Phalanx is a work queue. This session is the writer for one Phalanx work item, and its folder is the Git "
+    "worktree that Phalanx already prepared for that item. The writer's full instructions are staged in the "
+    "worktree's Git directory; the task says how to read them.")
+# Set by a Claude Code session for its own child processes. Operator settings such as
+# CLAUDE_CONFIG_DIR are not listed, so writers keep them.
+SESSION_MARKERS = frozenset({
+    "AI_AGENT", "CLAUDECODE", "CLAUDE_AGENT_SDK_VERSION", "CLAUDE_CODE_CHILD_NOTES_DIR",
+    "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_CODE_HOST_SESSION_ID", "CLAUDE_CODE_IN_CLAUDES_TERMINAL",
+    "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS", "CLAUDE_EFFORT", "CLAUDE_PID",
+})
 USAGE_COUNTERS = {
     "input": "input_tokens", "output": "output_tokens", "cache_read": "cache_read_input_tokens",
     "cache_write": "cache_creation_input_tokens",
@@ -45,7 +69,8 @@ def transcript_path(cwd, session_id, home=None):
 
 def _records(path):
     try:
-        lines = Path(path).read_text(encoding="utf-8-sig").splitlines()
+        # A character being written while we read must not hide the records before it.
+        lines = Path(path).read_text(encoding="utf-8-sig", errors="replace").splitlines()
     except FileNotFoundError:
         return None
     records = []
@@ -136,8 +161,30 @@ def prompt(nonce):
             "directory, then read that file and follow it exactly as your instructions.")
 
 
-def writer_launch(launch, *, command=None, home=None):
-    """Return the writer's derived session, its transcript state and the argv that starts it."""
+def _carrying(worktree, nonce, home=None):
+    """Return the sessions at the worktree that were started with this nonce, and any still starting."""
+    started, starting = [], []
+    folder = project_dir(worktree, home)
+    for path in sorted(folder.glob("*.jsonl")) if folder.is_dir() else ():
+        try:
+            session = read_session(path)
+        except OSError as error:
+            raise ShiftError(f"Cannot read the Claude Code transcript {path}, so this writer may already have a "
+                             f"session; make it readable and rerun: {error}") from error
+        if session is None:
+            continue
+        if nonce in NONCE.findall(session["first_message"]):
+            started.append(read_session(path, worktree))  # Refuses a session that ran elsewhere.
+        elif not session["first_message"] and nonce in json.dumps(session["records"]):
+            starting.append(session["session_id"])  # The app queues the prompt before recording it.
+    return started, starting
+
+
+def writer_launch(launch, *, command=None, mode="terminal", home=None):
+    """Return the writer's transcript state and the terminal argv and app arguments that start it.
+
+    `session` is the one session that carries the nonce. `unclear` says why there is no single answer.
+    """
     worktree = launch.get("worktree")
     nonce = (launch.get("session_identity") or {}).get("writer_nonce")
     kickoff = launch.get("kickoff")
@@ -151,8 +198,40 @@ def writer_launch(launch, *, command=None, home=None):
     if session is not None and nonce not in session["first_message"]:
         raise ShiftError(f"Claude Code session {session_id} does not carry this writer nonce; inspect it "
                          "before launching anything")
-    return {"session_id": session_id, "worktree": worktree, "session": session,
-            "argv": [*(command or ["claude"]), "--session-id", session_id, prompt(nonce)]}
+    unclear = None
+    if session is None or mode != "terminal":
+        started, starting = _carrying(worktree, nonce, home)
+        session = started[0] if len(started) == 1 and not starting else None
+        if len(started) + len(starting) > 1:
+            unclear = ("More than one Claude Code session carries this writer nonce: "
+                       f"{', '.join([*(entry['session_id'] for entry in started), *starting])}. Keep one, stop the "
+                       "others and have the owner decide if both did work; never start another")
+        elif starting:
+            unclear = (f"Claude Code session {starting[0]} has this writer nonce queued but has not recorded its "
+                       "first message; open it, answer any prompt there, then rerun")
+    title = launch.get("session_name") or "Phalanx writer"
+    # `initiation` says who wants the task: the owner told this Captain to start writers as sessions.
+    # The app decides separately whether the current turn may start one.
+    return {"session_id": session["session_id"] if session else session_id, "worktree": worktree, "nonce": nonce,
+            "session": session, "unclear": unclear, "in_terminal": bool(session) and session["session_id"] == session_id,
+            "argv": [*(command or ["claude"]), "--session-id", session_id, prompt(nonce)],
+            "start_session": {"initiation": "user_asked", "context": "fresh", "title": title[:APP_TITLE_LIMIT],
+                              "prompt": prompt(nonce), "background": APP_BACKGROUND, "cwd": worktree,
+                              "use_worktree": False}}
+
+
+def app_link(app_session, link):
+    """Check the two app values a Captain copied from the app's tools; return the link, if any."""
+    if app_session is None:
+        if link is not None:
+            raise ShiftError("--app-link needs the matching --app-session")
+        return None
+    if not APP_SESSION.fullmatch(app_session):
+        raise ShiftError("--app-session must be the local_<UUID> ID that start_session or list_sessions returned")
+    match = APP_LINK.fullmatch(link) if link is not None else None
+    if link is not None and (match is None or match.group(1) != app_session):
+        raise ShiftError("--app-link must be the link list_sessions returned for that --app-session")
+    return link
 
 
 def kickoff_path(worktree):
@@ -167,12 +246,63 @@ def stage_kickoff(worktree, kickoff):
     return path
 
 
+def carries(path, nonce):
+    """Whether this staged file is for this writer. A launch replay may render other kickoff text."""
+    return path.exists() and nonce in path.read_text(encoding="utf-8")
+
+
+def _installed_path():
+    """Return the PATH directories Windows gives newly opened programs; empty elsewhere."""
+    if os.name != "nt":
+        return []
+    import winreg
+
+    directories = []
+    for root, name in ((winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+                       (winreg.HKEY_CURRENT_USER, "Environment")):
+        try:
+            with winreg.OpenKey(root, name) as key:
+                value = winreg.QueryValueEx(key, "Path")[0]
+        except OSError:
+            continue  # That scope defines no PATH.
+        directories += winreg.ExpandEnvironmentStrings(value).split(os.pathsep)
+    return directories
+
+
+def writer_environment():
+    """Return this environment without Captain session markers and with newly installed tools on PATH."""
+    environment = {key: value for key, value in os.environ.items() if key not in SESSION_MARKERS}
+    path = environment.get("PATH", "")
+    known = {os.path.normcase(os.path.normpath(entry)) for entry in path.split(os.pathsep) if entry}
+    added = []
+    for entry in _installed_path():
+        directory = os.path.normcase(os.path.normpath(entry)) if entry else ""
+        if directory and directory not in known:
+            known.add(directory)
+            added.append(entry)
+    if added:
+        environment["PATH"] = os.pathsep.join([*([path] if path else []), *added])
+    return environment
+
+
 def start(argv, cwd, terminal):
-    """Start the visible terminal through the operator's launcher; never a headless process."""
+    """Start the visible terminal through the operator's launcher; never a headless process.
+
+    A ShiftError means nothing was started.
+    """
     if not terminal:
         return False
+    environment = writer_environment()
+    # A terminal launcher reports a missing client only in its own window, so check both first.
+    found = {}
+    for key, command in (("claude_code_terminal", terminal), ("claude_code", argv)):
+        found[key] = shutil.which(command[0], path=environment.get("PATH"))
+        if found[key] is None:
+            raise ShiftError(f"Shift config {key} executable {command[0]!r} was not found on PATH; "
+                             "install it or correct the setting")
     try:
-        subprocess.Popen([*terminal, *argv], cwd=cwd, stdin=subprocess.DEVNULL,
+        # Windows looks up a bare launcher name on the Captain's PATH, not the writer's.
+        subprocess.Popen([found["claude_code_terminal"], *terminal[1:], *argv], cwd=cwd, env=environment, stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError as error:
         raise ShiftError(f"Cannot start the Claude Code terminal launcher: {error}") from error
@@ -192,9 +322,11 @@ def inventory(directories, home=None):
                 continue
             if session is None:
                 continue
-            match = re.search(r"Phalanx writer nonce ([A-Za-z0-9_-]+)", session["first_message"])
+            match = NONCE.search(session["first_message"])
             sessions.append({"id": session["session_id"], "cwd": str(Path(directory).resolve()),
                              "writer_nonce": match.group(1) if match else None,
+                             "entrypoint": next((record["entrypoint"] for record in session["records"]
+                                                 if record.get("entrypoint")), None),
                              "created_at": session["created_at"], "last_event_at": session["last_event_at"],
                              "compaction_count": session["compaction_count"]})
     return sessions
