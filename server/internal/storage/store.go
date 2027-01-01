@@ -176,11 +176,18 @@ type Tx interface {
 	LastCompletedScoutAt() (*string, error)
 	OpenScoutPass() (*ScoutPass, error)
 	ScoutPass(id string) (*ScoutPass, error)
-	ConfigureScout(enabled bool, cadence int64, author string, authorID int64, repositories, changedBy, now string, preservePass bool) error
+	ConfigureScout(enabled bool, cadence int64, author string, authorID int64, repositories, changedBy, now string, preservePass, resetCursors bool) error
 	ScoutSourceCounts(repositories string) (map[string]int64, error)
 	InsertScoutPass(id string, revision int64, now string) error
 	ExpiredScoutPage(id string) error
-	ClaimScoutPage(id, claimID, captainID, lease string) error
+	ClaimScoutPage(id string, page int64, claimID, captainID, lease string) error
+	// ScoutCursor is nil until a repository's first page is recorded.
+	ScoutCursor(repositoryID string) (*string, error)
+	SetScoutCursor(repositoryID, since string) error
+	// ScoutApproved lists owner-approved issues awaiting a fresh observation.
+	ScoutApproved(repositoryID string, limit int) ([]int64, error)
+	// ScoutUnlinked lists open, undeclined issues without a work item.
+	ScoutUnlinked(repositoryID string) ([]int64, error)
 	ScoutSource(repositoryID string, number int64) (*ScoutSource, error)
 	ScoutIntakeItem(key, repositoryID string) (*string, error)
 	HistoricalIssueItems(repositoryID, url string) ([]HistoricalIssueItem, error)

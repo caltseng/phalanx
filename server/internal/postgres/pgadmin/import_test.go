@@ -215,7 +215,7 @@ func TestSourceInventoryPreservesOrderAndFindsNewTables(t *testing.T) {
 	for _, table := range tables {
 		names = append(names, table.name)
 	}
-	if want := append(slices.Clone(historicalTableOrder), "a_future"); !slices.Equal(names, want) {
+	if want := append(slices.Clone(historicalTableOrder), "a_future", "issue_scout_cursors"); !slices.Equal(names, want) {
 		t.Fatalf("source tables = %v, want %v", names, want)
 	}
 }

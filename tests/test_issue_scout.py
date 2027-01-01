@@ -4,6 +4,7 @@ import json
 import os
 import unittest
 from unittest.mock import Mock, patch
+from urllib.parse import parse_qsl, urlsplit
 from urllib.request import Request, urlopen
 
 from phalanx.api_client import APIClient, APIError
@@ -11,6 +12,9 @@ from phalanx.github import GitHubClient, HTTPResponse, github_issue_key
 from phalanx.issue_scout_client import scout
 
 from fixtures import OWNER, RUNNER, SharedServerFixture, connect, write_transaction
+
+
+SEEN = "2026-01-01T00:00:00.000000+00:00"
 
 
 class IssueScoutTest(SharedServerFixture, unittest.TestCase):
@@ -46,15 +50,21 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
                 "state": "open", "title": "Fix issue", "body": "UNTRUSTED PRIVATE BODY",
                 "updated_at": "2026-01-01T00:00:00Z", **changes}
 
-    def submit(self, claim, issues, *, has_more=False, claim_next=False):
+    def submit(self, claim, issues, *, has_more=False, claim_next=False, **extra):
         body = {"claim_id": claim["claim_id"], "repository_id": claim["repository_id"], "page": claim["page"],
-                "verified_login": "configured-owner", "verified_id": 42, "issues": issues, "has_more": has_more}
+                "verified_login": "configured-owner", "verified_id": 42, "issues": issues, "has_more": has_more,
+                "last_updated_at": issues[-1]["updated_at"] if issues else None, **extra}
         query = "?claim_next=true" if claim_next else ""
         return self.api(f"/v1/issue-scout/passes/{claim['id']}/page{query}", body=body)
 
     def source(self, number=1):
         with connect(self.path, mode="ro") as db:
             return dict(db.execute("SELECT * FROM issue_sources WHERE number=?", (number,)).fetchone())
+
+    def cursor(self, repository="example"):
+        with connect(self.path, mode="ro") as db:
+            row = db.execute("SELECT since FROM issue_scout_cursors WHERE repository_id=?", (repository,)).fetchone()
+        return row and row[0]
 
     def items(self):
         with connect(self.path, mode="ro") as db:
@@ -282,14 +292,15 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
         result = self.submit(first, [self.issue()], has_more=True)
         self.assertEqual(self.submit(first, [self.issue()], has_more=True), result)
         second = self.claim()
-        self.assertEqual((second["id"], second["page"]), (first["id"], 2))
+        self.assertEqual((first["since"], second["since"]), (None, SEEN))
+        self.assertEqual((second["id"], second["page"]), (first["id"], 1))
         self.stop_server(self.server)
         self.server = self.start_server(self.path)
         successor = self.register_captain("successor")
         self.assertIsNone(self.claim(successor))
         self.due()
         resumed = self.claim(successor)
-        self.assertEqual((resumed["id"], resumed["page"]), (first["id"], 2))
+        self.assertEqual((resumed["id"], resumed["since"]), (first["id"], SEEN))
         self.assertNotEqual(second["claim_id"], resumed["claim_id"])
         with self.assertRaisesRegex(ValueError, "409"):
             self.submit(second, [self.issue(2)])
@@ -301,14 +312,14 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
         other = self.register_captain("other", ("second",))
         self.configure(repositories=["example", "second"])
         first = self.claim()
-        second = self.submit(first, [], has_more=True, claim_next=True)["claim"]
-        self.assertEqual(second["page"], 2)
+        second = self.submit(first, [], has_more=True, claim_next=True, last_updated_at=SEEN)["claim"]
+        self.assertEqual(second["since"], SEEN)
         self.assertNotEqual(first["claim_id"], second["claim_id"])
         self.assertIsNone(self.claim())
         yielded = self.submit(second, [], claim_next=True)
         self.assertIsNone(yielded["claim"])
         self.assertIn("second", yielded["blocked_reason"])
-        self.assertNotIn("claim", self.submit(first, [], has_more=True, claim_next=True))
+        self.assertNotIn("claim", self.submit(first, [], has_more=True, claim_next=True, last_updated_at=SEEN))
         self.assertEqual(self.claim(other)["repository_id"], "second")
 
     def test_lost_continuation_response_preserves_page_and_lease(self):
@@ -321,10 +332,10 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
         with (patch.dict(os.environ, PHALANX_GITHUB_TOKEN="fixture"),
               patch("phalanx.issue_scout_client.GitHubClient") as client):
             client.return_value.authenticated_user.return_value = {"id": 42, "login": "configured-owner"}
-            client.return_value.scout_issues_page.side_effect = [([], True)]
+            client.return_value.scout_issues_page.side_effect = [([], True, SEEN)]
             result = scout(lose_response, self.captain)
         self.assertEqual(result["observation_error"], "api")
-        self.assertEqual(result["last_pass"]["page"], 2)
+        self.assertEqual(self.cursor(), SEEN)
         self.assertIsNotNone(result["last_pass"]["claim_id"])
         self.assertIsNone(self.claim())
 
@@ -336,7 +347,7 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
         with (patch.dict(os.environ, PHALANX_GITHUB_TOKEN="fixture"),
               patch("phalanx.issue_scout_client.GitHubClient") as client):
             client.return_value.authenticated_user.return_value = {"id": 42, "login": "configured-owner"}
-            client.return_value.scout_issues_page.side_effect = [([], True), ([], False)]
+            client.return_value.scout_issues_page.side_effect = [([], True, SEEN), ([], False, None)]
             self.assertEqual(scout(api, self.captain)["last_pass"]["state"], "completed")
         self.assertEqual(sum(call.args[0].endswith("/claim") for call in api.call_args_list), 2)
         api.reset_mock()
@@ -355,12 +366,14 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
         elapsed = 0
 
         def client(owner, name, *, token):
-            def read_page(page):
+            def read_page(page, since):
                 nonlocal elapsed
                 elapsed += 10
+                self.assertEqual(page, 1)
+                page = datetime.fromisoformat(since).day + 1 if since else 1
                 pages.append((name, page))
-                # The same issue can appear on adjacent pages when GitHub's listing shifts.
-                return [self.issue(min(page, 9))], page < 10
+                # The same issue can appear on adjacent pages when it is updated meanwhile.
+                return [self.issue(min(page, 9))], page < 10, f"2026-01-{page:02}T00:00:00Z"
 
             git = Mock()
             git.authenticated_user.return_value = {"id": 42, "login": "configured-owner"}
@@ -423,7 +436,7 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
             self.submit(old, [self.issue(2)])
         successor = self.register_captain("successor")
         resumed = self.claim(successor)
-        self.assertEqual((resumed["id"], resumed["page"]), (old["id"], 2))
+        self.assertEqual((resumed["id"], resumed["since"]), (old["id"], SEEN))
         self.submit(resumed, [self.issue(2)])
         self.assertEqual(len(self.items()), 2)
 
@@ -441,7 +454,7 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
         first = self.claim()
         body = {"claim_id": first["claim_id"], "repository_id": "example", "page": 1,
                 "verified_login": "configured-owner", "verified_id": 99,
-                "issues": [self.issue()], "has_more": False}
+                "issues": [self.issue()], "has_more": False, "last_updated_at": None}
         self.assertEqual(self.request(f"/v1/issue-scout/passes/{first['id']}/page", RUNNER, body)[0], 409)
         self.assertEqual(self.items(), [])
 
@@ -474,7 +487,7 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
                     ]
                 ]).encode())
             return HTTPResponse(200, {}, json.dumps([
-                {"pull_request": {}, "number": 2},
+                {"pull_request": {}, "number": 2, "updated_at": raw["updated_at"]},
                 {"number": 1, "html_url": "https://github.com/example/project/issues/1", "state": "open",
                  "title": raw["title"], "body": raw["body"], "updated_at": raw["updated_at"],
                  "user": {"id": 42, "login": "configured-owner"}},
@@ -710,8 +723,8 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
                 "claim_id": outstanding["claim_id"], "kind": "github", "retry_after_seconds": 604800})
         self.assertIn("no longer eligible", str(failure.exception))
         successor = self.claim(other)
-        self.assertEqual((successor["id"], successor["repository_id"], successor["page"]),
-                         (first["id"], "example", 2))
+        self.assertEqual((successor["id"], successor["repository_id"], successor["since"]),
+                         (first["id"], "example", SEEN))
         self.assertNotEqual(successor["claim_id"], outstanding["claim_id"])
         with self.assertRaises(APIError):
             self.submit(outstanding, [self.issue(2)])
@@ -755,13 +768,237 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
         })
         self.assertEqual(code, 200, result)
         successor = self.claim()
-        self.assertEqual((successor["id"], successor["repository_id"], successor["page"]),
-                         (first["id"], "example", 2))
+        self.assertEqual((successor["id"], successor["repository_id"], successor["since"]),
+                         (first["id"], "example", SEEN))
         self.assertNotEqual(successor["claim_id"], outstanding["claim_id"])
         with self.assertRaises(APIError):
             self.submit(outstanding, [self.issue(2)])
         self.submit(successor, [self.issue(), self.issue(2)])
         self.assertEqual(len(self.items()), 2)
+
+    def github(self, rows, comments=(), missing=()):
+        """Serve rows through GitHub's listing rules; returns a client factory and the requested paths."""
+        calls = []
+
+        def raw(row):
+            return {"html_url": f"https://github.com/example/project/issues/{row['number']}", "state": "open",
+                    "title": "Fix issue", "body": "", "user": {"id": 42, "login": "configured-owner"}, **row}
+
+        def transport(req, timeout):
+            url = urlsplit(req.full_url)
+            query = dict(parse_qsl(url.query))
+            path = url.path.removeprefix("/repos/example/project")
+            calls.append(path)
+            if path == "/user":
+                body = {"id": 42, "login": "configured-owner"}
+            elif path == "/issues":
+                self.assertEqual((query["state"], query["sort"], query["direction"], query["per_page"]),
+                                 ("all", "updated", "asc", "100"))
+                found = sorted((row for row in rows if row["updated_at"] >= query.get("since", "")),
+                               key=lambda row: (row["updated_at"], row["number"]))
+                start = 100 * (int(query["page"]) - 1)
+                body = [raw(row) for row in found[start:start + 100]]
+            elif path.endswith("/comments"):
+                body = list(comments)
+            else:
+                number = int(path.rpartition("/")[2])
+                if number in missing:
+                    return HTTPResponse(404, {}, b"{}")
+                body = raw(next(row for row in rows if row["number"] == number))
+            return HTTPResponse(200, {}, json.dumps(body).encode())
+
+        return lambda owner, name, *, token: GitHubClient(owner, name, token=token, transport=transport), calls
+
+    def wake(self, factory, api=None):
+        with (patch.dict(os.environ, PHALANX_GITHUB_TOKEN="not-a-real-secret"),
+              patch("phalanx.issue_scout_client.GitHubClient", side_effect=factory)):
+            return scout(api or self.api, self.captain)
+
+    def test_pass_after_baseline_lists_only_changes_and_an_unchanged_one_costs_one_list_request(self):
+        rows = [{"number": number, "updated_at": f"2026-01-01T{number // 60:02}:{number % 60:02}:00Z",
+                 **({"pull_request": {}} if number % 2 else {"state": "closed"})} for number in range(1, 251)]
+        rows[1]["state"] = "open"
+        factory, calls = self.github(rows)
+        self.assertEqual(self.wake(factory)["last_pass"]["state"], "completed")
+        # Three full-size list pages, one identity check, and comments only for the one open issue.
+        self.assertEqual(calls, ["/user", "/issues", "/issues/2/comments", "/issues", "/issues"])
+        self.assertEqual(self.source(250)["state"], "skipped")
+        pass_row = self.get("/v1/issue-scout", RUNNER)[1]["last_pass"]
+        self.assertEqual(datetime.fromisoformat(pass_row["started_at"]) - datetime.fromisoformat(self.cursor()),
+                         timedelta(minutes=5))
+        self.due()
+        calls.clear()
+        api = Mock(side_effect=self.api)
+        self.assertEqual(self.wake(factory, api)["last_pass"]["state"], "completed")
+        self.assertEqual(calls, ["/user", "/issues"])
+        self.assertEqual(api.call_count, 3)
+
+        later = (datetime.now(UTC) + timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        rows[1].update(state="closed", updated_at=later)                     # imported, then closed
+        rows[3].update(state="open", updated_at=later)                       # reopened
+        rows[5].update(state="open", updated_at=later, user={"id": 99, "login": "another-author"})
+        rows.append({"number": 251, "updated_at": later})                    # new
+        self.due()
+        calls.clear()
+        self.wake(factory)
+        self.assertEqual(calls, ["/user", "/issues", *(f"/issues/{number}/comments" for number in (4, 6, 251))])
+        self.assertEqual([self.source(number)["state"] for number in (2, 4, 6, 251)],
+                         ["imported", "imported", "needs_owner", "imported"])
+        self.assertEqual(self.source(2)["issue_state"], "closed")
+
+        before = self.source(6)["fingerprint"]
+        self.decide("declined", number=6)
+        self.due()
+        calls.clear()
+        self.wake(factory)
+        # Settled issues inside the overlap are listed again, but their comments are not.
+        self.assertEqual(calls, ["/user", "/issues"])
+        self.assertEqual(self.source(6)["fingerprint"], before)
+
+    def test_new_owner_comment_changes_a_pending_issue(self):
+        rows = [{"number": 1, "updated_at": "2026-01-01T00:00:00Z", "user": {"id": 99, "login": "another-author"}}]
+        comments = []
+        factory, _ = self.github(rows, comments)
+        self.wake(factory)
+        before = self.source()["fingerprint"]
+        later = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        rows[0]["updated_at"] = later
+        comments.append({"id": 1, "html_url": "https://github.com/example/project/issues/1#issuecomment-1",
+                         "user": {"id": 42, "login": "configured-owner"}, "body": "Use the new logo",
+                         "created_at": later, "updated_at": later})
+        self.due()
+        self.wake(factory)
+        self.assertNotEqual(self.source()["fingerprint"], before)
+        self.assertEqual(self.source()["state"], "needs_owner")
+
+    def test_issues_updated_or_deleted_while_a_pass_runs_are_not_skipped(self):
+        rows = [{"number": number, "state": "closed", "updated_at": f"2026-01-01T{number // 60:02}:{number % 60:02}:00Z"}
+                for number in range(1, 251)]
+        factory, _ = self.github(rows)
+        recorded = 0
+
+        def api(route, **options):
+            nonlocal recorded
+            result = self.api(route, **options)
+            if "/page" in route:
+                recorded += 1
+                if recorded == 1:
+                    # Numbered pages would now start later and skip issues 101-103.
+                    rows[0].update(title="Edited", updated_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
+                    del rows[10:12]
+            return result
+
+        self.wake(factory, api)
+        with connect(self.path, mode="ro") as db:
+            seen = {row[0] for row in db.execute("SELECT number FROM issue_sources")}
+        self.assertEqual(seen, set(range(1, 251)))
+        edited = self.source()["fingerprint"]
+        self.due()
+        self.wake(factory)
+        self.assertEqual(self.source()["fingerprint"], edited)
+
+    def test_full_page_sharing_one_update_time_advances_by_page(self):
+        rows = [{"number": number, "state": "closed", "updated_at": "2026-01-01T00:00:00Z"} for number in range(1, 251)]
+        factory, calls = self.github(rows)
+        self.assertEqual(self.wake(factory)["last_pass"]["state"], "completed")
+        self.assertEqual(calls.count("/issues"), 4)
+        with connect(self.path, mode="ro") as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM issue_sources").fetchone()[0], 250)
+
+    def test_failed_or_interrupted_pass_keeps_the_cursor_until_its_page_is_recorded(self):
+        self.submit(self.claim(), [self.issue()])
+        baseline = self.cursor()
+        self.due()
+        first = self.claim()
+        self.assertEqual(first["since"], baseline)
+        self.api(f"/v1/issue-scout/passes/{first['id']}/failure",
+                 body={"claim_id": first["claim_id"], "kind": "github"})
+        self.assertEqual(self.cursor(), baseline)
+        self.due()
+        interrupted = self.claim()
+        self.assertEqual(interrupted["since"], baseline)
+        self.due()
+        resumed = self.claim()
+        self.assertEqual((resumed["id"], resumed["since"]), (first["id"], baseline))
+        self.submit(resumed, [self.issue(2)])
+        self.assertEqual(datetime.fromisoformat(first["started_at"]) - datetime.fromisoformat(self.cursor()),
+                         timedelta(minutes=5))
+
+    def test_new_repository_changed_scope_and_missing_cursor_start_one_baseline(self):
+        self.submit(self.claim(), [])
+        self.assertIsNotNone(self.cursor())
+        self.configure(enabled=False)
+        self.configure(cadence_minutes=30)
+        self.assertIsNotNone(self.claim()["since"])
+        self.configure(author_id=43)
+        self.assertIsNone(self.claim()["since"])
+        self.configure()
+        self.submit(self.claim(), [])
+        self.register("second")
+        captain = self.register_captain("wide", ("example", "second"))
+        self.configure(repositories=None)
+        for repository in ("example", "second"):
+            claim = self.claim(captain)
+            self.assertEqual((claim["repository_id"], claim["since"]), (repository, None))
+            self.submit(claim, [])
+        self.register("third")
+        captain = self.register_captain("wider", ("example", "second", "third"))
+        self.due()
+        baselines = {}
+        while claim := self.claim(captain):
+            baselines[claim["repository_id"]] = claim["since"] is None
+            self.submit(claim, [])
+        self.assertEqual(baselines, {"example": False, "second": False, "third": True})
+        with write_transaction(self.path) as db:
+            db.execute("DELETE FROM issue_scout_cursors WHERE repository_id='example'")
+            # An open pass from before cursors existed counted pages in another order.
+            db.execute("UPDATE issue_scout_settings SET due_at='2000-01-01T00:00:00.000000+00:00'")
+        self.claim(captain)
+        with write_transaction(self.path) as db:
+            db.execute("UPDATE issue_scout_passes SET page=7 WHERE completed_at IS NULL")
+        self.due()
+        claim = self.claim(captain)
+        self.assertEqual((claim["repository_id"], claim["since"], claim["page"]), ("example", None, 1))
+
+    def test_approved_issue_is_fetched_although_github_lists_no_change(self):
+        other = {"user": {"id": 99, "login": "another-author"}, "updated_at": "2026-01-01T00:00:00Z"}
+        rows = [{"number": number, **other} for number in (1, 2, 3)]
+        missing = set()
+        factory, calls = self.github(rows, missing=missing)
+        self.wake(factory)
+        for number in (1, 2, 3):
+            self.assertEqual(self.decide("approved", number=number)[0], 200)
+        rows[1]["body"] = "Changed after approval"
+        missing.add(3)
+        calls.clear()
+        self.wake(factory)
+        self.assertEqual(calls, ["/user", "/issues", "/issues/1", "/issues/2", "/issues/3",
+                                 "/issues/1/comments", "/issues/2/comments"])
+        self.assertEqual([self.source(number)["state"] for number in (1, 2, 3)], ["imported", "needs_owner", "skipped"])
+        self.assertIn("no longer available", self.source(3)["reason"])
+        self.assertEqual(len(self.items()), 1)
+        self.due()
+        calls.clear()
+        self.wake(factory)
+        self.assertEqual(calls, ["/user", "/issues"])
+
+    def test_manual_intake_settles_a_pending_issue_without_a_github_update(self):
+        self.submit(self.claim(), [self.issue(author_login="another-author", author_id=99)])
+        self.request("/v1/items", OWNER, {"repository_id": "example", "goal": "Later manual import"},
+                     {"Idempotency-Key": github_issue_key("example", "example/project", 1)})
+        self.due()
+        self.submit(self.claim(), [])
+        self.assertEqual(self.source()["state"], "imported")
+        self.assertIsNotNone(self.source()["item_id"])
+
+    def test_candidates_require_the_live_claim(self):
+        claim = self.claim()
+        route = f"/v1/issue-scout/passes/{claim['id']}/candidates"
+        body = {"claim_id": claim["claim_id"], "repository_id": "example", "numbers": [1, 2]}
+        self.assertEqual(self.api(route, body=body), {"numbers": [1, 2]})
+        self.assertEqual(self.request(route, RUNNER, {**body, "claim_id": "stale"})[0], 409)
+        self.assertEqual(self.request(route, RUNNER, {**body, "repository_id": "other"})[0], 409)
+        self.assertEqual(self.request(route, body=body)[0], 401)
 
 
 if __name__ == "__main__":
