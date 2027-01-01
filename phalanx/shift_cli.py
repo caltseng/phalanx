@@ -466,18 +466,18 @@ def _claude_writer_command(api, config, args):
             result["app_session_id"] = args.app_session
         return result
     staged = claude_code.kickoff_path(worktree)
-    marked = staged.exists() and staged.read_text(encoding="utf-8") == launch["kickoff"]
+    marked = claude_code.carries(staged, plan["nonce"])
     fallback = staged.with_name(claude_code.FALLBACK_FILE)
     if args.refused is not None:
         if not marked:
             raise ShiftError("This launch has no requested app start to refuse; run the command without --refused")
-        if fallback.exists() and fallback.read_text(encoding="utf-8") == launch["kickoff"]:
+        if claude_code.carries(fallback, plan["nonce"]):
             return {"status": "pending", "session_id": session_id, "cwd": worktree,
                     "reason": "The terminal fallback was already started. Rerun without --refused once that "
                               "terminal records its first message."}
     elif mode != "terminal":
-        if marked and not args.restart:
-            reason = ("A start was already requested, and no transcript at cwd carries this writer nonce yet. Look "
+        if (marked or args.app_session) and not args.restart:
+            reason = ("A start was already requested or reported, and no transcript at cwd carries this writer nonce yet. Look "
                       "for a session at cwd in list_sessions, including archived ones, and in any fallback "
                       "terminal. If one exists, open it and rerun this command. Use --restart only after "
                       "verifying that none exists and no start_session call is in flight.")
@@ -499,7 +499,7 @@ def _claude_writer_command(api, config, args):
                         "records its first message; use --restart only after verifying it never ran."}
     staged = claude_code.stage_kickoff(worktree, launch["kickoff"])
     if args.refused is not None:
-        fallback.write_text(launch["kickoff"], encoding="utf-8")
+        fallback.write_text(plan["nonce"], encoding="utf-8")
     try:
         started = claude_code.start(plan["argv"], worktree, config.get("claude_code_terminal"))
     except ShiftError:

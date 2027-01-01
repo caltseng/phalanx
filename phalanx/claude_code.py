@@ -24,8 +24,8 @@ RUNTIME = "claude-code"
 # Fixed namespace so the same nonce always maps to the same session ID.
 _NAMESPACE = uuid.UUID("6f0f3f5e-8a7c-4d0a-9f55-2b3c4d5e6f70")
 KICKOFF_FILE = "phalanx-kickoff.md"
-# Holds the kickoff whose terminal fallback was started after the app refused it.
-FALLBACK_FILE = "phalanx-terminal-fallback.md"
+# Holds the nonce whose terminal fallback was started after the app refused it.
+FALLBACK_FILE = "phalanx-terminal-fallback"
 NONCE = re.compile(r"Phalanx writer nonce ([A-Za-z0-9_-]+)")
 # The desktop app's own session ID and the link its session list reports. Neither is the transcript ID.
 APP_SESSION = re.compile(f"local_{NATIVE_ID}")
@@ -69,7 +69,8 @@ def transcript_path(cwd, session_id, home=None):
 
 def _records(path):
     try:
-        lines = Path(path).read_text(encoding="utf-8-sig").splitlines()
+        # A character being written while we read must not hide the records before it.
+        lines = Path(path).read_text(encoding="utf-8-sig", errors="replace").splitlines()
     except FileNotFoundError:
         return None
     records = []
@@ -165,7 +166,11 @@ def _carrying(worktree, nonce, home=None):
     started, starting = [], []
     folder = project_dir(worktree, home)
     for path in sorted(folder.glob("*.jsonl")) if folder.is_dir() else ():
-        session = read_session(path)
+        try:
+            session = read_session(path)
+        except OSError as error:
+            raise ShiftError(f"Cannot read the Claude Code transcript {path}, so this writer may already have a "
+                             f"session; make it readable and rerun: {error}") from error
         if session is None:
             continue
         if nonce in NONCE.findall(session["first_message"]):
@@ -205,7 +210,9 @@ def writer_launch(launch, *, command=None, mode="terminal", home=None):
             unclear = (f"Claude Code session {starting[0]} has this writer nonce queued but has not recorded its "
                        "first message; open it, answer any prompt there, then rerun")
     title = launch.get("session_name") or "Phalanx writer"
-    return {"session_id": session["session_id"] if session else session_id, "worktree": worktree,
+    # `initiation` says who wants the task: the owner told this Captain to start writers as sessions.
+    # The app decides separately whether the current turn may start one.
+    return {"session_id": session["session_id"] if session else session_id, "worktree": worktree, "nonce": nonce,
             "session": session, "unclear": unclear, "in_terminal": bool(session) and session["session_id"] == session_id,
             "argv": [*(command or ["claude"]), "--session-id", session_id, prompt(nonce)],
             "start_session": {"initiation": "user_asked", "context": "fresh", "title": title[:APP_TITLE_LIMIT],
@@ -237,6 +244,11 @@ def stage_kickoff(worktree, kickoff):
     path = kickoff_path(worktree)
     path.write_text(kickoff, encoding="utf-8")
     return path
+
+
+def carries(path, nonce):
+    """Whether this staged file is for this writer. A launch replay may render other kickoff text."""
+    return path.exists() and nonce in path.read_text(encoding="utf-8")
 
 
 def _installed_path():

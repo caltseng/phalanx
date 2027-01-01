@@ -423,6 +423,36 @@ class ClaudeCodeCaptainTest(ShiftFixture, unittest.TestCase):
         observed = self.api(f"/v1/operator/items/{launch['item_id']}")["item"]["writer"]["session_link"]
         self.assertEqual(observed["url"], APP_LINK)
 
+    def test_replayed_launch_with_another_kickoff_never_starts_twice(self):
+        for mode, settings in (("app", {}), ("app-or-terminal", {
+                "claude_code": [sys.executable], "claude_code_terminal": [sys.executable]})):
+            with self.subTest(mode=mode), mock.patch.object(claude_code, "subprocess") as process:
+                _, _, _, launch, run = self.reserve(mode, **settings)
+                self.assertEqual(run(app_session=APP_LOCAL)["status"], "pending")
+                self.assertEqual(run()["status"], "not_started")
+                path = self.home / "launch.json"
+                # Same nonce, other text: a new charter revision, or a goal with Windows line endings.
+                launch["kickoff"] += "\r\nAnother charter revision\r\n"
+                path.write_text(json.dumps(launch), encoding="utf-8")
+                self.assertEqual(run()["status"], "pending")
+                self.assertEqual(run(restart=True)["status"], "not_started")
+                self.assertEqual(run()["status"], "pending")
+                self.assertEqual(run(refused="refused")["status"], "waiting" if mode == "app" else "starting")
+                if mode == "app":
+                    continue
+                launch["kickoff"] += "changed again"
+                path.write_text(json.dumps(launch), encoding="utf-8")
+                for options in ({}, {"refused": "refused"}):
+                    self.assertEqual(run(**options)["status"], "pending")
+                process.Popen.assert_called_once()
+
+    def test_unreadable_transcript_never_allows_a_start(self):
+        _, _, _, launch, run = self.reserve("app")
+        other = claude_code.transcript_path(Path(launch["worktree"]).resolve(), APP_TRANSCRIPT)
+        other.mkdir(parents=True)
+        with self.assertRaisesRegex(ShiftError, "Cannot read the Claude Code transcript"):
+            run()
+
     def test_unrecorded_and_duplicate_app_sessions_stay_pending(self):
         _, _, _, launch, run = self.reserve("app")
         nonce = launch["session_identity"]["writer_nonce"]
