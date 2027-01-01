@@ -361,6 +361,11 @@ def configure_work_parser(work):
     failure.add_argument("--rerun", choices=("passed", "failed"), help="the single same-head diagnostic rerun")
     failure.add_argument("--runner", help="runner class or CPU, if known")
     failure.add_argument("--quarantine-item", help="the quarantine item, once the Captain names it")
+    publish = actions.add_parser("publish", help="ask the host to push the reviewed head and open or update its PR, "
+                                                 "when this sandbox has no GitHub access")
+    publish.add_argument("--title", help="complete PR title; omit to keep the previous request's")
+    publish.add_argument("--body-file", type=Path, help="complete PR body; omit to keep the previous request's")
+    publish.add_argument("--show", action="store_true", help="show the request and the host's receipt")
     actions.add_parser("client", help="show the Phalanx client this command runs; needs no credential")
     return actions
 
@@ -402,6 +407,11 @@ def run_work(args):
         sys.stdout.flush()
         sys.stdout.buffer.write(text.encode("utf-8"))
         sys.stdout.buffer.flush()
+        return
+    if args.work_command == "publish" and args.show:
+        from . import publication
+
+        print_json(publication.show(lambda name: git_path(None, name)))
         return
     base_url, token = credential()
     api = guarded(APIClient(base_url, token).call, token)
@@ -452,6 +462,11 @@ def run_work(args):
                 raise ValueError(f"PR head {args.head} must contain exactly one Phalanx-Full-Delivery: "
                                  f"{repository}#{number} and one Phalanx-Issue-Snapshot: <64-hex fingerprint>. "
                                  "Refresh the issue snapshot, fix the head commit trailers, and repeat exact-head checks.")
+    elif args.work_command == "publish":
+        from . import publication
+
+        body = None if args.body_file is None else args.body_file.read_text(encoding="utf-8-sig")
+        result = publication.request(api, lambda name: git_path(None, name), title=args.title, body=body)
     elif args.work_command == "progress":
         result = api("/v1/writer/progress", body={"note": args.note})
     elif args.work_command == "usage":

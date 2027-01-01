@@ -66,6 +66,10 @@ class ShiftRepositoryFixture:
         patch = mock.patch.dict(os.environ, {"PHALANX_RUNNER_TOKEN": RUNNER})
         patch.start()
         self.addCleanup(patch.stop)
+        # Synthetic GitHub remotes must never reach github.com through the launch access check.
+        access = mock.patch("phalanx.publication.check_access", return_value={"status": "verified"})
+        access.start()
+        self.addCleanup(access.stop)
         # Never probe the developer's real Claude Code or GitHub sign-in.
         probe = mock.patch.object(claude_readiness, "readiness", return_value={"blocker": None})
         self.claude_readiness = probe.start()

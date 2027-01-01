@@ -18,6 +18,7 @@ import socket
 import stat
 from string import Template
 
+from . import publication
 from .api_client import APIError, quote_segment as _q
 from .api_client import ExecutionPaginationError, RepeatedExecutionCursor, iter_executions, repository_remotes
 from .charter import ShiftError, WRITER_STALL_DEFAULT_SECONDS
@@ -657,6 +658,12 @@ def launch(api, config, charter, captain_id, item_id, *, replaces=None,
         if not path.exists() and not pending.exists():
             _prepare_npm(workspace.path, mapping)
         saved = next((data for data in map(_read_credential, (pending, path)) if matches(data)), None)
+        access = None
+        if saved is None and execution["state"]["target"] != "report" and github_repository(remote):
+            # Refuse before reserving: a writer that cannot publish would fail only after development.
+            objects = run_git(workspace.path, "rev-parse", "--path-format=absolute", "--git-path", "objects",
+                              error=ShiftError).stdout.decode("utf-8", errors="surrogateescape").strip()
+            access = publication.check_access(remote, objects, workspace.head)
         # Another intent's staged credential, kept for its lost-reply replay if this launch is refused.
         prior = pending.read_bytes() if saved is None and pending.exists() else None
         try:
@@ -705,6 +712,7 @@ def launch(api, config, charter, captain_id, item_id, *, replaces=None,
         "session_name": session_name,
         "session_identity": {"item_id": item_id, "writer_id": binding["writer"]["id"], "writer_nonce": nonce},
         "writer_authority": writer_authority,
+        **({"publication_access": access} if access else {}),
         "kickoff_sha256": digest,
         "launch_prompt": launch_prompt(nonce, item_id, workspace.path, work_command, digest),
         "kickoff": text,
@@ -931,6 +939,8 @@ def wake(api, charter, captain_id, *, config):
         result["workspace_blocker"] = READ_ONLY_WORKSPACE
         result["launch_stalls"] = []
         return result
+    result["required_publication_actions"] = publication.required_actions(
+        config, observed["items"], captain_id, remotes)
     previously_eligible = observe_launch_eligibility(
         config["worktrees"], captain_id, current.get("wake_at"), captain.get("wake_at"),
         capacity_eligible(observed), now)

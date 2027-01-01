@@ -17,6 +17,7 @@ import subprocess
 import threading
 import time
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import urlsplit, urlunsplit
 from urllib.request import Request, urlopen
@@ -696,7 +697,9 @@ class PostgresHTTPDeliveryTest(PostgresHTTPFixture, unittest.TestCase):
             return json.loads(result.stdout) if code == 0 else result.stderr
 
         def launch(item):
-            reservation = shift.launch(runner.call, config, charter, captain, item["id"])
+            # The synthetic GitHub remote must not reach github.com.
+            with patch("phalanx.publication.check_access", return_value={"status": "verified"}):
+                reservation = shift.launch(runner.call, config, charter, captain, item["id"])
             route = self.route(item)
             runner.call(route + "/writer", {
                 "captain_id": captain, "writer_id": reservation["writer"]["id"],
