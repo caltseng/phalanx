@@ -16,6 +16,8 @@
     waitReason: "Two targets match the work request.", primaryPrUrl: "javascript:alert(1)",
     writer: { state: "idle", runtime: "codex", captainId: "cap-2", sessionLink: sessionLink(codexUrl) }
   };
+  const waitingSecond = { ...waiting, id: "wait-second", itemId: "item-wait-second",
+    title: "Choose the retention period for the next release", waitReason: "Owner input required to continue." };
   const running = {
     id: "run", itemId: "item-run", title: "Update telemetry", goal: "Update telemetry", target: "checked_in",
     repo: "example/service", stage: "self_review", status: "running", lastAdvancedAt: now, createdAt: hourAgo,
@@ -27,7 +29,7 @@
   };
   const headerOnly = new URLSearchParams(location.search).has("header-only");
   const checkActiveLayout = headerOnly && innerWidth > 480;
-  const layoutRows = checkActiveLayout ? [
+  const layoutRows = headerOnly ? [
     { ...running, id: "layout-delivery", itemId: "item-layout-delivery", stage: "delivery",
       title: "Check the release with a long title and two flags", activeStartedAt: hourAgo,
       writer: { ...running.writer, state: "idle" } },
@@ -45,7 +47,8 @@
     nextAction: "Waiting on a prerequisite with a very long explanation that must stay discoverable without stacking desktop metadata. " +
       "The prerequisite has not cleared and the next writer will resume this work after the dependency is ready."
   };
-  const external = { ...queued, id: "external", title: "Await CI", status: "waiting_for_external" };
+  const external = { ...queued, id: "external", title: "Await CI before releasing the next dashboard update",
+    repo: "example/dashboard-release-monitor", status: "waiting_for_external" };
   const upstreamIds = ["a1".repeat(16), "725408f472f0484e90cc9af8fd3774d6"];
   const blocked = { ...queued, id: "blocked", itemId: "item-blocked", title: "Animate the motion surface",
     publicationMode: "ready", nextAction: null,
@@ -125,6 +128,10 @@
       kind, executionId: "layout-delivery", reason: kind, recovery: "Reconcile", firstSeen: now, notifyOwner: false
     })).filter(() => checkActiveLayout),
     { kind: "no_live_captain", reason: "No Captain heartbeat", recovery: "Start a Captain", firstSeen: now, notifyOwner: true, source: "server" },
+    ...Array.from({ length: 67 }, (_, index) => ({
+      kind: "orphan_session", reason: "Unregistered session " + (index + 1),
+      recovery: "Inspect the session handoff", firstSeen: now, notifyOwner: true, source: "server"
+    })),
     { kind: "captain_session", captainId: "cap-ended", reason: "Ended session", recovery: "Review handoff", firstSeen: now, notifyOwner: false }
   ];
   const captains = [
@@ -172,7 +179,8 @@
     item: item.id === "wait" ? { ...item, acceptanceCriteria: ["Confirm the deployment region."] } : item,
     attempt: "att2",
     usage: item.id === "run" ? usageFixture : undefined,
-    question: item.id === "wait" ? { prompt: "Which target?", options: ["staging", "prod"], proposedDefault: "staging" } : null,
+    question: item.id === "wait" ? { prompt: "Which target?", options: ["staging", "prod"], proposedDefault: "staging" } :
+      item.id === waitingSecond.id ? { prompt: "How long should we retain releases?", options: ["30 days", "90 days"] } : null,
     dependencies: item.waitDependencies || [{ title: "Build", milestone: "verified", status: "satisfied" }],
     events: [{
       at: now, event: "result", fromStage: cursor ? "development" : "self_review",
@@ -203,7 +211,9 @@
       if (offline) throw new Error("API offline");
       if (kind === "open") {
         if (!openReady) await firstOpen;
-        return snapshot("open:" + cursor, { items: cursor ? [queued] : [waitingRow, running, ...layoutRows, queued, blocked, external, resumed], nextCursor: cursor ? null : "more-open" });
+        return snapshot("open:" + cursor, { items: cursor ? [queued] :
+          [waitingRow, waitingSecond, running, ...layoutRows, queued, blocked, external, resumed],
+        nextCursor: cursor ? null : "more-open" });
       }
       if (kind === "awaiting") {
         if (noHandoffs) return { items: [], nextCursor: null };
@@ -236,7 +246,8 @@
         return new Promise(resolve => { pending = resolve; });
       }
       return snapshot("detail:" + id + ":" + cursor,
-        detailData([running, success, observed, ready, short, failure, draft, queued, blocked, failedWithPr, cancelledWithPr, superseded]
+        detailData([running, waitingSecond, success, observed, ready, short, failure, draft, queued, blocked, failedWithPr,
+          cancelledWithPr, superseded]
           .find(row => row.id === id), cursor));
     }
   };
@@ -386,7 +397,7 @@
       assigned.getBoundingClientRect().right <= item("run").getBoundingClientRect().left,
     "Assigned Captain and runtime remain visible before the title, with a focusable Captain control");
     priorFocus.focus({ preventScroll: true });
-    const workRows = ["wait", "run", "done", "long", ...layoutRows.map(row => row.id)].map(line);
+    const workRows = ["run", "done", "long", ...layoutRows.map(row => row.id)].map(line);
     for (const selector of [".item-captain .mark-captain", ".item-captain .runtime-icon"]) {
       const offsets = workRows.map(row => row.querySelector(selector).getBoundingClientRect().left);
       assert(Math.max(...offsets) - Math.min(...offsets) < 1,
@@ -449,15 +460,29 @@
     assert(line("resumed").querySelector(".writer").textContent === "session",
       "Historical session links do not repeat meaningless ended labels");
     const blockedReason = line("blocked").querySelector(".reason");
-    const queueReason = line("queue").lastElementChild;
+    const queueReason = line("queue").querySelector(".reason");
     const queueStyle = getComputedStyle(queueReason);
     assert(queueReason.textContent === queued.nextAction && queueReason.title === queued.nextAction &&
       queueReason.clientWidth > 0 && queueReason.scrollWidth > queueReason.clientWidth &&
       queueStyle.whiteSpace === "nowrap" && queueStyle.textOverflow === "ellipsis" &&
       line("queue").querySelector(".repo").clientWidth > 0,
     "Long queue reason truncates in the final cell without hiding the repository at " + innerWidth + "px");
-    assert(line("resumed").lastElementChild.textContent === "queued" &&
+    assert(line("resumed").querySelector(".reason").textContent === "queued" &&
       line("done").querySelector(".stage").textContent === "Merged", "Rows without a reason keep their status labels");
+    for (const row of [running, ...layoutRows, queued, external]) {
+      const summary = line(row.id);
+      const repo = summary.querySelector(".repo");
+      const title = item(row.id);
+      const titleBox = title.getBoundingClientRect();
+      const repoBox = repo.getBoundingClientRect();
+      assert(repo.textContent === row.repo && repo.title === row.repo && repo.clientWidth > 0 &&
+        title.clientWidth > 0 && titleBox.right <= repoBox.left && titleBox.top < repoBox.bottom &&
+        repoBox.top < titleBox.bottom && getComputedStyle(title).textOverflow === "ellipsis" &&
+        getComputedStyle(repo).textOverflow === "ellipsis" &&
+        repoBox.right <= summary.getBoundingClientRect().right &&
+        repoBox.top <= summary.querySelector(".stage").getBoundingClientRect().top,
+      "Title and repository share the first line ahead of metadata at " + innerWidth + "px: " + row.id);
+    }
     const dependencyLinks = [...blockedReason.querySelectorAll("a.dependency")];
     assert(blockedReason.innerText === blocked.waitReason && !/[0-9a-f]{32}/.test(blockedReason.innerText) &&
       dependencyLinks.length === 2 && dependencyLinks[0].getAttribute("href") === "/operator/items/" + upstreamIds[0] &&
@@ -491,6 +516,33 @@
       assert(getComputedStyle(line("run").querySelector(".reason")).whiteSpace === "normal",
         "Mobile explanations can wrap rather than disappear");
     }
+  }
+  function checkNeedsRows() {
+    const needs = section("needs");
+    const group = needs.querySelector('[data-kind="orphan_session"]');
+    assert(needs.querySelector("h2 .count").textContent === "4 items on this page" &&
+      !group.open && group.querySelector("summary").textContent.includes("×67") &&
+      group.querySelector(".flist").children.length === 67,
+    "Four owner items and 67 folded operational notices have separate counts");
+    for (const row of [waiting, waitingSecond]) {
+      const title = item(row.id);
+      const line = title.closest(".line");
+      const action = document.getElementById(title.getAttribute("aria-describedby"));
+      assert(title.textContent === row.title && action?.textContent === "Review and reply" &&
+        !line.querySelector(".reason, .stage, .age, .writer, .chip") &&
+        Boolean(line.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+        title.clientWidth > 0 && action.getBoundingClientRect().right <= line.getBoundingClientRect().right,
+      "A collapsed request shows its title and action ahead of notices at " + innerWidth + "px");
+    }
+    const approval = needs.querySelector('[data-scout="approved"]');
+    assert(Boolean(approval.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+      !calls.some(([id]) => id === waiting.id || id === waitingSecond.id),
+    "Approval controls stay above notices and collapsed requests use only list data");
+    const summary = group.querySelector("summary");
+    summary.click();
+    assert(group.open && group.querySelector(".flist").textContent.includes("Inspect the session handoff"),
+      "Expanded notices retain recovery evidence");
+    summary.click();
   }
   const status = () => root.querySelector('[role="status"]').textContent;
   const refresh = () => root.querySelector('[data-action="refresh"]').click();
@@ -700,6 +752,7 @@
         JSON.stringify({ health: health.textContent, counts: summary.querySelector(".counts").textContent }));
       checkClosedTiming();
       checkCompactRows();
+      checkNeedsRows();
       if (innerWidth <= 760) {
         item("blocked").closest(".line").lastElementChild.click();
         await tick();
@@ -789,6 +842,7 @@
     const listCalls = () => calls.filter(call => call[0] === "open" || call[0] === "closed");
     assert(listCalls().length === 2 && listCalls().every(call => call[2] > 0 && call[2] <= 100),
       "Initial reads are two bounded lists");
+    checkNeedsRows();
     const scoutTiming = window.PhalanxOperatorHelpers.scoutTiming;
     const clock = Date.parse("2026-11-30T19:00:00Z");
     const future = "2026-11-30T19:30:00Z";
@@ -903,8 +957,8 @@
     assert(item("run").closest("li").querySelector(".reason").textContent === running.nextAction,
       "Running rows retain the server's next action");
     const manager = id => item(id).closest("li").querySelector(".item-captain");
-    assert(manager("run").title === "cap-1" && manager("wait").title === "cap-2",
-      "Running and waiting rows identify distinct Captains without repeating their machine");
+    assert(manager("run").title === "cap-1" && !manager("wait"),
+      "The running summary identifies its Captain while the collapsed question prioritizes the owner action");
     assert(manager("queue").title === "Captain unassigned" && manager("resumed").title === "Captain unassigned",
       "A never-assigned item and an item with an ended writer both show as unassigned");
     const target = window.PhalanxOperatorBoard.sessionTarget;
@@ -1012,7 +1066,8 @@
     assert(!concurrency.open && settingsInput.value === "7",
       "Outside click closes the shared settings popover without clearing its form");
     assert(listCalls().every(call => call[2] > 0 && call[2] <= 100), "Refreshed reads remain bounded lists");
-    assert(section("needs").contains(item("wait")) && section("needs").textContent.includes(waiting.waitReason), "Input wait needs the owner");
+    assert(section("needs").contains(item("wait")) && !section("needs").textContent.includes(waiting.waitReason),
+      "The input wait stays discoverable without repeating its detail");
     assert(section("needs").textContent.includes("no live captain"), "Owner-notify flag without an item needs the owner");
     assert(section("active").contains(item("run")) && section("queued").contains(item("queue")), "Active and queued split");
     assert(item("queue").closest("li").textContent.includes("draft only"), "Open draft-only policy is visible");
@@ -1045,7 +1100,7 @@
       "One collapsed entry counts every affected execution, including off-page work");
     assert(!pickupReads.length && !pickupDisclosure.querySelector("a"),
       "Closed disclosure neither fetches nor renders pickup links");
-    assert(section("needs").querySelector("h2 .count").textContent === "5 on this page" &&
+    assert(section("needs").querySelector("h2 .count").textContent === "3 items on this page" &&
       section("needs").textContent.includes(storedPickup.recovery) &&
       section("needs").textContent.includes(storedHeartbeat.recovery) &&
       section("needs").contains(item("wait")) && section("needs").contains(item("blocked")) &&

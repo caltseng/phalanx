@@ -114,7 +114,10 @@ The top bar retains rows when reads fail and shows Live/Partial/Stale/Disconnect
 age of oldest displayed read. Live requires every enabled initial read to succeed.
 
 Needs you contains questions, failures and owner-notify flags, including those without
-visible items. Question expansion shows prompt/options/default and the exact reply command.
+visible items. Collapsed work rows show the title and an action such as **Review and reply**.
+Work rows and issue approvals come before operational disclosures. The section heading counts
+visible work rows and issue approvals. Operational disclosures show their own counts.
+Question expansion shows prompt/options/default and the exact reply command.
 If the expanded detail read fails, disagrees with the displayed list row, or falls behind
 a newer version already seen in either list, the freshness chip and panel flag the stale
 details and hide the reply command. Paging away from a newer row won't restore an old
@@ -149,6 +152,8 @@ Issue scouting sits in a collapsed disclosure whose heading keeps scan status, f
 with recovery and the owner-approval count visible; approvals stay in Needs you.
 
 Active means running or writer-bound; other open work is queued/waiting.
+Collapsed Active and Queued rows place the repository beside the title, including at narrow
+widths. Hover or expand to read a truncated title or repository.
 Awaiting merge lists completed ready handoffs whose primary PR was observed open,
 with exact PR links and its own pager. The section is hidden while there are none to
 show (and its read has not failed); it appears as soon as one exists. Those handoffs are not counted in Recently
@@ -158,6 +163,9 @@ labels closed-unmerged, unknown PR state and unverified merges separately from
 **Merged**, which requires verified delivery. History still includes all executions
 that have ended, including open PR handoffs. Cancelled rows are
 muted and show **Superseded** or a single-line reason in the final column, truncated as needed.
+
+Fixture checks verify the board at the source revision. Live Scribe uses the assets in
+the serving Cloud Run revision. See the [deployment guide](docs/deployment.md#automatic-cloud-run-deployment).
 Open the item details for the full recorded reason and linked replacements when available,
 or use **why** to open the cancellation report. Cancelled rows do not show a wanted target or timing for an
 execution that never started. Consecutive supersessions with the same reason share a

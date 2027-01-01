@@ -265,6 +265,7 @@ body { margin: 0; }
 .count.t-attn { background: var(--attn); border-color: var(--attn); color: light-dark(#fffdf9, #1a1917); }
 .count.t-wait { color: var(--wait); border-color: color-mix(in srgb, var(--wait) 40%, transparent); }
 .sec-needs .rows.items { border-color: color-mix(in srgb, var(--attn) 35%, var(--line)); }
+.sec-needs .rows + * { margin-top: .35rem; }
 .empty { margin: 0; padding: .4rem .75rem; color: var(--faint); border: 1px dashed var(--line); border-radius: 8px; }
 .warn { margin: .25rem .25rem 0; color: var(--wait); }
 .scout-details > summary { cursor: pointer; color: var(--muted); }
@@ -292,6 +293,16 @@ body { margin: 0; }
 .line > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .items .line { cursor: pointer; }
 .items .line:hover, .fgroup > summary:hover { background: var(--hover); }
+.items .needs-line { grid-template-columns: 1rem minmax(0, max-content) max-content; }
+.owner-action { color: var(--muted); font-weight: 600; }
+.queue-line {
+  grid-template-columns: 1rem minmax(9rem, 3fr) minmax(6rem, 1.25fr) 7.5rem 6.25rem 2.6rem 5rem minmax(0, 2fr);
+}
+.queue-line > .repo { color: var(--ink); font-weight: 600; }
+.row-notes, .row-flags { display: flex; align-items: center; gap: .35rem; }
+.row-notes > .reason, .row-flags, .row-flags > .chip { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.row-flags { flex: 0 1 auto; max-width: 50%; }
+.row-flags > .chip { flex-shrink: 1; }
 @media (width > 760px) {
   .rows.closed {
     display: grid; column-gap: .75rem;
@@ -479,7 +490,8 @@ body { margin: 0; }
   .captains .line > .stat:first-of-type { margin-left: 1.55rem; }
   /*
    * Item rows: the title shares its line with the PR and session targets, so each 44px target
-   * costs one line; repository, stage and age follow as one compact line, then the reason.
+   * costs one line. Queue summaries use that first line for title and repository,
+   * with links and other metadata below.
    */
   .items .line { padding: 0 .6rem .45rem 2.15rem; }
   .items .line > .glyph { margin-left: -1.55rem; }
@@ -491,10 +503,20 @@ body { margin: 0; }
   .items .line > :is(.repo, .stage, .age, .dur) { order: 2; flex: 0 1 auto; font-size: 12px; color: var(--muted); }
   .items .line > :is(.stage, .age)::before { content: "·"; margin-right: .55rem; color: var(--faint); }
   .items .line > .repo { margin-left: 0; }
-  .items .line > .reason {
+  .items .line > .reason, .items .line > .row-notes {
     order: 3; flex: 1 1 100%; padding-left: 0; white-space: normal; overflow-wrap: anywhere;
   }
   .items .line > .reason-summary { white-space: nowrap; overflow-wrap: normal; }
+  .items .queue-line > .repo { order: 0; flex: 0 1 auto; max-width: 44%; color: var(--ink); }
+  .items .queue-line > :is(.pr, .writer) { order: 2; }
+  .items .queue-line > .stage::before { content: none; }
+  .row-notes > .reason { white-space: normal; overflow-wrap: anywhere; }
+  .row-notes > .reason-summary { white-space: nowrap; }
+  .items .needs-line { padding-block: .1rem; }
+  .items .needs-line > .glyph { margin-left: 0; }
+  .items .needs-line > .name { flex: 0 1 auto; }
+  .items .needs-line > .owner-action { order: 0; flex: none; max-width: 45%; white-space: normal; }
+  .items .needs-line::after { content: none; }
   /* Keep clipped links out of the narrow row's tab order; the row opens the full list. */
   .reason-links { display: none; }
   .reason-label { display: inline; }
