@@ -16,19 +16,19 @@ PROBE_TIMEOUT_SECONDS = 10
 BLOCKER_LIMIT = 512
 BLOCKING = {"missing", "signed_out", "untrusted"}
 INSTALL_CLAUDE = ("install Claude Code (https://code.claude.com/docs/en/setup) or set claude_code in the shift "
-                  "config to its path, then restart the Captain's terminal")
-INSTALL_GH = "install GitHub CLI (https://cli.github.com), then restart the Captain's terminal"
+                  "config to its path; restart the Captain if it stays missing")
+INSTALL_GH = "install GitHub CLI (https://cli.github.com); restart the Captain if it stays missing"
 
 
-def _run(argv, timeout):
-    """Return (exit code, output), or None when the tool cannot run or answer in time."""
+def _run(argv, environment, timeout):
+    """Return (exit code, stdout, stderr), or None when the tool cannot run or answer in time."""
     try:
-        process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                   stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+        process = subprocess.Popen(argv, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     except OSError:
         return None
     try:
-        output, _ = process.communicate(timeout=timeout)
+        stdout, stderr = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         # Don't drain the pipe again: a surviving grandchild of a .cmd shim could hold it open.
         process.kill()
@@ -37,7 +37,7 @@ def _run(argv, timeout):
         except subprocess.TimeoutExpired:
             pass
         return None
-    return process.returncode, output
+    return process.returncode, stdout, stderr
 
 
 def _state_file():
@@ -45,12 +45,12 @@ def _state_file():
     return (Path(configured) if configured else Path.home()) / ".claude.json"
 
 
-def _claude_login(executable, timeout):
+def _claude_login(executable, environment, timeout):
     # `claude auth status` creates a missing state file, so it only runs once one exists.
     # A configured wrapper may not accept the subcommand at all.
     if Path(executable).stem.lower() != "claude" or not _state_file().is_file():
         return "unknown"
-    result = _run([executable, "auth", "status"], timeout)
+    result = _run([executable, "auth", "status"], environment, timeout)
     try:
         logged_in = json.loads(result[1]).get("loggedIn") if result else None
     except (ValueError, AttributeError):
@@ -58,14 +58,14 @@ def _claude_login(executable, timeout):
     return "signed_in" if logged_in is True else "signed_out" if logged_in is False else "unknown"
 
 
-def _gh_login(executable, timeout):
-    result = _run([executable, "auth", "status", "--hostname", "github.com"], timeout)
+def _gh_login(executable, environment, timeout):
+    result = _run([executable, "auth", "status", "--hostname", "github.com"], environment, timeout)
     if result is None:
         return "unknown"
     if result[0] == 0:
         return "signed_in"
     # gh also exits nonzero when it cannot reach GitHub to verify a stored login.
-    return "signed_out" if "not logged into any" in result[1].lower() else "unknown"
+    return "signed_out" if "not logged into any" in "".join(result[1:]).lower() else "unknown"
 
 
 def _trust(config):
@@ -93,13 +93,16 @@ def _trust(config):
 
 
 def readiness(config, *, timeout=PROBE_TIMEOUT_SECONDS):
-    claude = shutil.which((config.get("claude_code") or ["claude"])[0])
-    gh = shutil.which("gh")
+    # Writers start with this environment, so a tool installed after the Captain started counts as found.
+    environment = claude_code.writer_environment()
+    path = environment.get("PATH")
+    claude = shutil.which((config.get("claude_code") or ["claude"])[0], path=path)
+    gh = shutil.which("gh", path=path)
     checks = {
         "claude_cli": "found" if claude else "missing",
-        "claude_login": _claude_login(claude, timeout) if claude else "unknown",
+        "claude_login": _claude_login(claude, environment, timeout) if claude else "unknown",
         "gh_cli": "found" if gh else "missing",
-        "gh_login": _gh_login(gh, timeout) if gh else "unknown",
+        "gh_login": _gh_login(gh, environment, timeout) if gh else "unknown",
         "claude_code_terminal": "configured" if config.get("claude_code_terminal") else "not_configured",
         "worktrees_trust": _trust(config),
     }

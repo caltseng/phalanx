@@ -32,7 +32,7 @@ class ClaudeReadinessTest(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
         self.installed = {"claude", "gh"}
-        self.replies = {"claude": (0, SIGNED_IN), "gh": (0, GH_SIGNED_IN)}
+        self.replies = {"claude": (0, SIGNED_IN, "warning: synthetic"), "gh": (0, GH_SIGNED_IN, "")}
         self.trust({self.worktrees: True})
 
     def trust(self, answers):
@@ -41,13 +41,18 @@ class ClaudeReadinessTest(unittest.TestCase):
             encoding="utf-8")
 
     def check(self):
-        def run(argv, timeout):
+        environment = {"PATH": "/installed-later"}
+
+        def run(argv, env, timeout):
+            self.assertEqual(env, environment)
             self.calls.append(argv)
             return self.replies[Path(argv[0]).stem]
 
         self.calls = []
-        with (mock.patch.object(claude_readiness.shutil, "which",
-                                side_effect=lambda name: f"/bin/{name}" if name in self.installed else None),
+        # Tools resolve only on the writer's PATH, as when installed after the Captain started.
+        with (mock.patch.object(claude_readiness.claude_code, "writer_environment", return_value=environment),
+              mock.patch.object(claude_readiness.shutil, "which", side_effect=lambda name, path: (
+                  f"/bin/{name}" if name in self.installed and path == environment["PATH"] else None)),
               mock.patch.object(claude_readiness, "_run", side_effect=run)):
             result = claude_readiness.readiness(self.config)
         for secret in SECRETS:
@@ -84,22 +89,22 @@ class ClaudeReadinessTest(unittest.TestCase):
                 self.assertEqual(result["checks"][f"{prefix}_login"], "unknown")
 
     def test_signed_out_is_an_owner_fix(self):
-        self.replies["claude"] = (1, json.dumps({"loggedIn": False}))
+        self.replies["claude"] = (1, json.dumps({"loggedIn": False}), "")
         self.assert_action(self.check(), "claude_login", "signed_out", "owner", "claude auth login", blocking=True)
-        self.replies["claude"] = (0, SIGNED_IN)
+        self.replies["claude"] = (0, SIGNED_IN, "")
         for text in ("You are not logged into any GitHub hosts. To log in, run: gh auth login",
                      "You are not logged into any accounts on github.com"):
-            self.replies["gh"] = (1, text)
+            self.replies["gh"] = (1, "", text)
             self.assert_action(self.check(), "gh_login", "signed_out", "owner", "gh auth login", blocking=True)
 
     def test_unverifiable_sign_in_is_unknown_and_does_not_block(self):
-        for reply in (None, (1, "error: unknown command"), (0, "[]"), (0, json.dumps({"loggedIn": "yes"}))):
+        for reply in (None, (1, "", "error: unknown command"), (0, "[]", ""), (0, json.dumps({"loggedIn": "yes"}), "")):
             with self.subTest(claude=reply):
                 self.replies["claude"] = reply
                 self.assert_action(self.check(), "claude_login", "unknown", "owner", "claude auth login",
                                    blocking=False)
-        self.replies["claude"] = (0, SIGNED_IN)
-        for reply in (None, (1, f"Failed to log in to github.com account {SECRETS[0]}: the token is invalid")):
+        self.replies["claude"] = (0, SIGNED_IN, "")
+        for reply in (None, (1, "", f"Failed to log in to github.com account {SECRETS[0]}: the token is invalid")):
             with self.subTest(gh=reply):
                 self.replies["gh"] = reply
                 self.assert_action(self.check(), "gh_login", "unknown", "owner", "gh auth login", blocking=False)
@@ -148,11 +153,11 @@ class ClaudeReadinessTest(unittest.TestCase):
         self.assertEqual(len(result["blocker"]), claude_readiness.BLOCKER_LIMIT)
 
     def test_probe_is_bounded_and_tolerates_unrunnable_tools(self):
-        self.assertEqual(claude_readiness._run([sys.executable, "-c", "print('ok'); raise SystemExit(3)"], 30),
-                         (3, "ok\n"))
-        self.assertIsNone(claude_readiness._run([str(self.home / "absent")], 30))
+        self.assertEqual(claude_readiness._run([sys.executable, "-c", "print('ok'); raise SystemExit(3)"],
+                                               None, 30), (3, "ok\n", ""))
+        self.assertIsNone(claude_readiness._run([str(self.home / "absent")], None, 30))
         started = time.monotonic()
-        self.assertIsNone(claude_readiness._run([sys.executable, "-c", "import time; time.sleep(30)"], 0.5))
+        self.assertIsNone(claude_readiness._run([sys.executable, "-c", "import time; time.sleep(30)"], None, 0.5))
         self.assertLess(time.monotonic() - started, 15)
 
 

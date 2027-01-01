@@ -33,8 +33,10 @@ See the Claude Code column in [runtime capabilities](runtime-capabilities.md).
 
 ## Check readiness
 
-Before registering a Captain, run `phx shift claude-readiness`. It needs no Phalanx token,
-changes nothing and reports every prerequisite at once, without account details:
+Before registering a Captain, run `phx shift claude-readiness`. It needs no Phalanx token and
+reports every prerequisite at once, without account details. Phalanx changes nothing, though
+Claude Code may update its own startup bookkeeping when asked for its sign-in status. Tools are
+looked up on the `PATH` that writers start with:
 
 | Check | States | Who fixes it |
 | --- | --- | --- |
@@ -51,9 +53,10 @@ trust answer is recorded. `trusted` describes the `worktrees` folder itself; Cla
 document whether Git worktrees inside it inherit that answer, so a writer may still prompt.
 
 `shift start`, every heartbeat or wake, and `shift launch` repeat the check as
-`runtime_readiness`. A blocker appears on that Captain in Scribe and stops its new
-reservations, including for report items; its existing writers and other eligible Captains
-continue. It clears on the next check after the fix. Phalanx never signs in, answers trust
+`runtime_readiness`. A blocker appears on that Captain in Scribe and stops it from running
+`shift launch`, including for report items, replays and replacements; its running writers and
+other eligible Captains continue. After a fix, run `shift heartbeat` or wait for the next wake
+to clear it; don't rerun `shift start`. Phalanx never signs in, answers trust
 prompts or edits permission settings.
 
 ## Start a Captain
