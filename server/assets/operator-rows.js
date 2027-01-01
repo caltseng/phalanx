@@ -129,9 +129,18 @@
       runtimeIcon(captain?.runtime || item.writer?.runtime));
   }
 
+  function needsLabel(item) {
+    if (item.status === "waiting_for_input") return "Review and reply";
+    if (item.finalizationStalled) return "Review stalled finalization";
+    if (item.status === "failed") return "Review failure";
+    return "Review alert";
+  }
+
   function itemRow(item, kind, flags, now, { expanded, changedAt, captains, recordReport }) {
     const awaiting = kind === "awaiting";
     const closed = kind === "closed" || awaiting;
+    const needsAction = kind === "needs" && !expanded;
+    const queueSummary = kind === "open" && !expanded;
     const outcome = outcomeKey(item);
     const cancelled = closed && outcome === "cancelled";
     const itemTone = tone(item);
@@ -146,7 +155,10 @@
     const superseded = cancellation?.reason_category === "superseded" || legacySupersedingItem(cancellation);
     const cancellationSummary = superseded ? "Superseded" : firstLine(cancellation?.reason);
     const wanted = closed ? shortfall(item) : "";
-    const cells = closed ? [
+    const actionId = "action-" + item.id;
+    if (needsAction) title.setAttribute("aria-describedby", actionId);
+    const reason = !closed && !needsAction && reasonCell(item, flags);
+    const cells = needsAction ? [h("span", { class: "owner-action", id: actionId, text: needsLabel(item) })] : closed ? [
       h("span", { class: "stage", title: prStatus ? stateText : null, text: cancellationSummary ? "" : prStatus || stateText }),
       h("span", { class: "age" }, h("span", { class: "closed-prefix", text: timingLabel + " " }),
         ago(item.closedAt, now, { "aria-label": awaiting ? "Handed off" : "Closed" })),
@@ -162,12 +174,14 @@
           { "aria-label": item.activeStartedAt ? "Active since" : "Queued since" })),
       prCell(item, recordReport),
       writerCell(item),
-      reasonCell(item, flags)
+      queueSummary ? h("span", { class: "row-notes" },
+        reason, flags.length ? h("span", { class: "row-flags" }, chips(flags)) : null) : reason
     ];
-    const line = h("div", { class: "line" },
+    const line = h("div", { class: "line" + (needsAction ? " needs-line" : queueSummary ? " queue-line" : "") },
       glyph(itemTone, stateText),
-      h("span", { class: "name" }, itemCaptain(item, captains), title, chips(flags)),
-      h("span", { class: "repo", title: item.repo, text: item.repo }),
+      h("span", { class: "name" }, !needsAction && itemCaptain(item, captains), title,
+        !needsAction && !queueSummary && chips(flags)),
+      !needsAction && h("span", { class: "repo", title: item.repo, text: item.repo }),
       cells);
     const row = h("li", { class: "row t-" + itemTone + (cancelled ? " cancelled" : "") + (expanded ? " open" : "") +
       (changedAt != null ? " changed" : ""), "data-id": item.id }, line);
