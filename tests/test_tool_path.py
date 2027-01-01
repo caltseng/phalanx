@@ -128,6 +128,20 @@ class ToolPathTest(unittest.TestCase):
                                 capture_output=True, text=True, check=True)
         self.assertEqual(result.stdout.strip(), "host")
 
+    @unittest.skipUnless(os.name == "nt", "only Windows stops a process tree with another program")
+    def test_git_timeout_cleanup_ignores_a_planted_program(self):
+        self.plant(self.current, "taskkill")
+        commands, run = [], subprocess.run
+
+        def record(command, **kwargs):
+            commands.append(command[0])
+            return run(command, **kwargs)
+
+        with mock.patch("phalanx.local_checks.subprocess.run", side_effect=record), \
+                self.assertRaisesRegex(RuntimeError, "timed out"):
+            run_git(None, "-c", "alias.wait=!sleep 60;:", "wait", timeout=1)
+        self.assertEqual([Path(command).parent.name.lower() for command in commands], ["system32"])
+
     def test_loading_a_config_distrusts_its_worktrees_and_checkouts(self):
         path = self.root / "config.json"
         mapping = {"repo": {"checkout": str(self.checkout), "base_branch": "main"}}

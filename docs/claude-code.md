@@ -14,7 +14,7 @@ Set the shift config's `runtime` to `claude-code`. `session_workspace` is not ne
 - Optional `claude_code` is the Claude Code client argv that `shift claude-writer` starts.
   Default: `["claude"]`. Writer permission flags, such as `--permission-mode`, are the owner's
   trust decision. Name either client by its bare name on `PATH` or an absolute path; see
-  [host tools](configuration.md#host-tools). On Windows, name a `.cmd` client by its bare name on `PATH`; `start` cannot run
+  [host tools](host-tools.md). On Windows, name a `.cmd` client by its bare name on `PATH`; `start` cannot run
   one from a full path that contains spaces.
 - Optional `claude_code_terminal` is an argv prefix that opens a new visible terminal and runs
   the rest of its arguments in the current directory, such as `["cmd", "/c", "start", ""]` on
@@ -27,7 +27,8 @@ Set the shift config's `runtime` to `claude-code`. `session_workspace` is not ne
 
 Phalanx starts that terminal without the Captain's Claude Code session markers. On Windows it
 also adds `PATH` directories installed since the Captain started, so no wrapper script is needed.
-`PATH` leaves out the directories that [host tools](configuration.md#host-tools) never come from.
+`PATH` leaves out the directories that [host tools](host-tools.md) never come from.
+On Windows, `cmd` in that terminal runs a program in the current directory only as `.\name`.
 A launcher that hands off to an already running terminal program may not pass this environment on.
 On macOS and Linux, restart the Captain if its `PATH` predates a new tool directory.
 
