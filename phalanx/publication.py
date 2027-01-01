@@ -69,7 +69,11 @@ def _clean(text):
 def _private_root():
     """A directory in the host user's home; sandboxes commonly let writers write the shared temp directory."""
     root = Path.home() / ".phalanx" / "publish"
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    except OSError as error:
+        raise PublicationBlocked(f"this process cannot create {root}.", "run this command in the host user's own "
+                                 "session, outside an agent sandbox, with a writable home directory.") from error
     return root
 
 
@@ -120,8 +124,8 @@ def _git_failure(detail):
         return PublicationBlocked(f"the Git account cannot push to the registered repository ({detail}).",
                                   "use a host account with push access.")
     if "rejected]" in detail:
-        return PublicationRefused(f"GitHub refused the push; history is never forced. Integrate the remote "
-                                  f"branch or fix the reported rule, then review the new head: {detail}")
+        return PublicationRefused(f"The push was rejected, and this command never uses force. Integrate the "
+                                  f"remote branch or fix the reported rule, then review the new head: {detail}")
     return PublicationUnavailable(f"Git push failed: {detail}")
 
 
@@ -403,7 +407,9 @@ def publish(api, config, captain_id, item_id, *, gh=run_gh, client=APIClient):
         try:
             api(f"/v1/items/{_q(item_id)}/captain-actions", body={
                 "captain_id": captain_id, "action": "Published for a sandboxed writer",
-                "reason": f"Reviewed head {result['head']} on {branch}: {result['pr']['url']}"})
+                "reason": f"Reviewed head {result['head']} on {branch}: {result['pr']['url']}"},
+                # Refreshing checks for the same head replays this record instead of adding another.
+                key=f"host-publication-{item['execution']['id']}-{result['head']}")
         except APIError as error:
             result = {**result, "attribution_error": _clean(str(error))}
     return {"item_id": item_id, **result}

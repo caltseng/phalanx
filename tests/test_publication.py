@@ -332,7 +332,9 @@ class PublicationTest(ShiftFixture, unittest.TestCase):
         with self.assertRaisesRegex(shift.ShiftError, "has ended"):
             publication.publish(self.api, self.config, ended, self.item_id, gh=self.gh)
         self.assertNotIn("attribution_error", self.publish())
-        self.assertIn(f"Reviewed head {self.head}", json.dumps(self.api(self.route + "/timeline")))
+        self.request_publication()
+        self.assertNotIn("attribution_error", self.publish())
+        self.assertEqual(json.dumps(self.api(self.route + "/timeline")).count(f"Reviewed head {self.head}"), 1)
 
     def test_never_forces_diverged_history(self):
         self.reviewed()
@@ -342,7 +344,7 @@ class PublicationTest(ShiftFixture, unittest.TestCase):
         self.request_publication()
         result = self.publish()
         self.assertEqual(result["outcome"], "refused", result)
-        self.assertIn("never forced", result["reason"])
+        self.assertIn("never uses force", result["reason"])
         self.assertEqual(git(self.bare, "rev-parse", self.branch), other)
 
     def test_updates_an_existing_draft_and_refuses_a_closed_or_foreign_primary(self):
@@ -435,6 +437,12 @@ class AccessCheckTest(unittest.TestCase):
     def test_push_repository_is_private_to_the_host_user(self):
         with publication._borrowed_objects(self.objects) as scratch:
             self.assertEqual(Path(scratch).parent, self.home / ".phalanx" / "publish")
+
+    def test_unwritable_home_is_missing_access_not_an_outage(self):
+        self.home.write_text("not a directory", encoding="utf-8")
+        with mock.patch("phalanx.publication.shutil.which", return_value="gh"), \
+                self.assertRaisesRegex(publication.PublicationBlocked, "outside an agent sandbox"):
+            publication.check_access(REMOTE, self.objects, self.commit)
 
     def test_missing_gh_and_redaction(self):
         with mock.patch("phalanx.publication.shutil.which", return_value=None), \
