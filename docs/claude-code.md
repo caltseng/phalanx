@@ -113,11 +113,15 @@ Rerun the same command at any time; it never opens a second session for a Captai
 | --- | --- | --- |
 | `starting`, `resuming` | A terminal was opened | Answer any prompt there |
 | `not_started` | No terminal is configured, or `claude_code_launch` uses the desktop app | Follow `next` |
-| `pending` | A terminal was requested but has recorded nothing, or a Claude Code Captain on this host ended under ten minutes ago and its successor may be starting | Find it. Use `--restart` only after verifying that none is open |
+| `pending` | A start was requested but has recorded nothing, or a Claude Code Captain on this host ended under ten minutes ago and its successor may be starting | Find it. Use `--restart` only after verifying that none is open |
 | `running`, `unregistered` | The session exists but hasn't registered | Let it finish its first wake |
 | `registered` | The Captain is registered | None. If its terminal closed, add `--resume` |
 | `ambiguous` | Several Claude Code Captains are registered from this host | Hand off or retire all but one |
 | `blocked` | A [readiness](#check-readiness) blocker stops launches | Apply the fix |
+
+If an abandoned start never registered and the owner started and registered a Captain by hand, the
+command reports that Captain instead, even with `--restart`. A stale Captain that already has a
+successor is never reported or resumed.
 
 `--resume` reopens the same session in its original directory, including one started by hand or by a
 handoff. It refuses while Claude Code lists that session as open. That list is undocumented, so check
@@ -169,8 +173,109 @@ terminal:
 - **Terminal closed:** rerun the [start command](#start-a-captain) with `--resume`. It reopens the
   same session and tells it to keep its registration, check `CronList`, recreate the wake only if it
   is missing and wake now. Restart a sleep loop the same way.
-- **Session can't be resumed:** follow the [keeper](../phalanx/prompts/keeper.md) recovery steps.
-  Never start a second Captain while the first may still be running.
+- **Session can't be resumed:** let the [scheduled keeper](#keep-it-running) start one successor, or
+  follow the [keeper](../phalanx/prompts/keeper.md) recovery steps. Never start a second Captain while
+  the first may still be running.
+
+## Start the successor at shift end
+
+The ending Captain saves its `shift handoff` result outside any repository, then runs this from its
+own session:
+
+```text
+phx shift --config captain-claude.json claude-captain --handoff <file>
+```
+
+It opens one visible terminal with a new session UUID and the handoff's kickoff. The successor
+schedules its own wakes, then registers that UUID with the ending Captain as its parent. Rerun the
+same command on each wake; reruns find that start and never open another.
+
+| `captain.status` | What the ending Captain does |
+| --- | --- |
+| `starting`, `pending`, `running`, `unregistered` | Keep its own wakes and stay `ending`. Answer any prompt in the new terminal |
+| `registered` | The successor is registered but hasn't recorded two wakes. Keep waiting |
+| `ready` | The successor is live and has recorded two wakes. End the shift |
+| `ambiguous` | More than one successor is open, or the only one ended. Reconcile before ending |
+
+Two wakes show that the schedule repeats. Don't end before `ready`, even after the usual 30 minutes;
+ask the owner to look at the new session instead.
+
+**Desktop app.** With `claude_code_launch` set to `app` or `app-or-terminal`, the first run returns
+`start_session`. Call that tool once with the arguments unchanged, then rerun. If the app refuses
+([unattended starts](#unattended-starts)), rerun with `--refused "<exact text>"`:
+
+- **`app`:** the result is `waiting`. The Captain stays on shift until the owner next messages it,
+  then reruns with `--restart` and calls `start_session` during that turn.
+- **`app-or-terminal`:** the successor opens in the configured terminal.
+
+## Keep it running
+
+The keeper is one short command that an OS scheduler runs every 10 minutes. It isn't a Claude
+session and uses no tokens:
+
+```text
+phx shift --config captain-claude.json claude-captain --keeper
+```
+
+It acts only when it can prove that the Captain's session stopped:
+
+1. Claude Code listed a client process for that exact session, and that process is gone. The keeper
+   remembers the process while it is open, so it must have run at least once before the crash unless
+   Claude Code left its own record behind.
+2. The session has recorded nothing for ten minutes, so the keeper doesn't race someone reopening it.
+3. The Phalanx API answers. During an outage the command fails and starts nothing.
+
+If another Claude or Node process reuses a closed client's process ID, the session looks open until that
+process exits. Missed heartbeats alone never count. Without proof it reports that and starts nothing; check the
+terminal and use `--resume`. Claude Code's process list is undocumented, so a future version could
+make the keeper stop recovering until Phalanx is updated.
+
+| Situation | What the keeper does |
+| --- | --- |
+| Session stopped | Resumes the same session and registration in a visible terminal |
+| The resumed session shows no activity for ten minutes, or its transcript or directory is gone | Starts one successor with the lost Captain as its parent |
+| Captain ended over ten minutes ago without a successor | Starts one, unless any Captain is live or it ended with `Stop condition met:` under the current charter |
+| A new session closed before recording anything | Repeats that start once |
+| A requested start is still waiting, for example at a prompt | Nothing; the owner answers it, or uses `--restart` after verifying that it closed |
+| The Captain being replaced came back or already has a successor | Drops the replacement that never registered |
+| No Claude Code Captain has run on this host | Nothing; [start the first one](#start-a-captain) yourself |
+
+A lock and the session record beside the config make overlapping keepers, retries and restarts find
+the same start. Use one config and one keeper per host. A late session that finds it was replaced
+stops instead of registering. Other Captains, writers, bindings and worktrees are never changed.
+
+**Schedule it** in the signed-in user's desktop session, so its terminals are visible. Use the
+config's `shift_command`, including whatever loads `PHALANX_RUNNER_TOKEN`; don't put the token in the
+schedule. Set `claude_code_terminal` first. These schedules haven't been run in a live pilot:
+
+- **Windows:** save the command in a script and run
+  `schtasks /Create /TN "Phalanx Captain keeper" /SC MINUTE /MO 10 /IT /TR "<script>"`. `/IT` runs it
+  only while that user is signed in. By default, Task Scheduler skips tasks on battery power.
+- **macOS:** use a LaunchAgent with `StartInterval` 600 and `AbandonProcessGroup` true, so the
+  terminal outlives the pass.
+- **Linux:** use a systemd user timer whose service sets `KillMode=process`, with the desktop
+  session's display variables. Plain `cron` has no display.
+
+**To stop a Captain on purpose,** disable the schedule first, or let the Captain end its shift with a
+note that starts `Stop condition met:`. Otherwise the keeper reopens it.
+
+With `claude_code_launch` set to `app`, only the owner can open a session, so the keeper writes the
+kickoff file and returns `not_started`. With `app-or-terminal` it opens the session in the terminal;
+don't also open it in the app.
+
+### What stops when something closes
+
+| What closes | What stops | What brings it back |
+| --- | --- | --- |
+| Captain's terminal window or tab | That Captain and its wakes. Writers in other terminals continue | Keeper, within about 20 minutes |
+| A terminal program holding several tabs | Every Captain and writer session in it | Keeper for the Captain; the Captain then [recovers its writers](direct-sessions.md#failure-and-recovery) |
+| Claude desktop app | Captains and writers that run in the app, and their wakes | Owner reopens the app and session. The keeper does so only with `app-or-terminal`, in a terminal |
+| Sign-out, restart or shutdown | Every session and the keeper | Keeper, once the owner signs in again |
+| Sleep | Everything pauses | Resumes on wake; the keeper sees the same process |
+
+The Phalanx server, queue and worktrees aren't affected, unless the server runs on that computer.
+The keeper never signs in, answers trust or permission prompts, or changes permission settings. A
+session waiting at a prompt counts as open and needs the owner.
 
 ## Launch a writer in a terminal
 
