@@ -1,13 +1,16 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
+import importlib.util
+import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
-from threading import Barrier
+from threading import Barrier, Thread
 import unittest
 
-from phalanx import codex_threads, shift, shift_cli
+from phalanx import codex_socket, codex_threads, shift, shift_cli
 from phalanx.charter import ShiftError
 
 
@@ -29,11 +32,17 @@ for line in sys.stdin:
     result = {}
     if method == "initialize":
         experimental = params.get("capabilities", {}).get("experimentalApi") is True
+        result = {"platformOs": "windows"}
+    elif method == "windowsSandbox/readiness":
+        if "readiness" not in state:
+            print(json.dumps({"id": message["id"], "error": {"code": -32601}}), flush=True)
+            continue
+        result = {"status": state["readiness"]}
     elif method == "thread/list":
         result = {"data": [{"id": t["id"], "cwd": t["cwd"]} for t in state["threads"]
                            if t["cwd"] in params["cwd"] and t["turns"]],
                   "nextCursor": None}
-    elif method == "thread/read":
+    elif method in ("thread/read", "thread/resume"):
         result = {"thread": next(t for t in state["threads"] if t["id"] == params["threadId"])}
     elif method == "thread/turns/list":
         error = state.get("turn_list_error")
@@ -52,10 +61,113 @@ for line in sys.stdin:
         result = {"thread": thread}
     elif method == "turn/start":
         thread = next(t for t in state["threads"] if t["id"] == params["threadId"])
-        thread["turns"].append({"items": [{"type": "userMessage", "content": params["input"]}]}); save()
-        result = {"turn": {"id": "turn-1", "status": "inProgress"}}
+        turn_id = f"turn-{len(thread['turns']) + 1}"
+        thread["turns"].append({"id": turn_id, "status": "completed", "items": [
+            {"type": "userMessage", "content": params["input"]}]}); save()
+        result = {"turn": {"id": turn_id, "status": "inProgress"}}
     print(json.dumps({"id": message["id"], "result": result}), flush=True)
 """
+
+
+def unix_listener(path):
+    if not hasattr(socket, "AF_UNIX"):
+        return windows_unix_listener(path)
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        listener.bind(os.fspath(path))
+        listener.listen()
+    except BaseException:
+        listener.close()
+        raise
+    return listener
+
+
+def windows_unix_listener(path):
+    import ctypes
+    from select import select
+    import struct
+
+    winsock = ctypes.WinDLL("Ws2_32.dll")
+    bind = winsock.bind
+    bind.argtypes = [ctypes.c_size_t, ctypes.c_char_p, ctypes.c_int]
+    accept = winsock.accept
+    accept.argtypes = [ctypes.c_size_t, ctypes.c_void_p, ctypes.c_void_p]
+    accept.restype = ctypes.c_size_t
+
+    class Listener(socket.socket):
+        def accept(self):
+            # Windows CPython cannot decode an AF_UNIX peer address. The fixture doesn't need it.
+            if self.gettimeout() is not None and not select([self], [], [], self.gettimeout())[0]:
+                raise TimeoutError("Unix fixture accept timed out")
+            descriptor = accept(self.fileno(), None, None)
+            if descriptor == ctypes.c_size_t(-1).value:
+                raise ctypes.WinError(winsock.WSAGetLastError())
+            return socket.socket(1, socket.SOCK_STREAM, fileno=descriptor), None
+
+    listener = Listener(1, socket.SOCK_STREAM)
+    try:
+        address = struct.pack("=H108s", 1, str(path).encode("utf-8"))
+        if bind(listener.fileno(), address, len(address)):
+            raise ctypes.WinError(winsock.WSAGetLastError())
+        listener.listen()
+    except BaseException:
+        listener.close()
+        raise
+    return listener
+
+
+class CodexSocketTest(unittest.TestCase):
+    def listener(self, path):
+        try:
+            return unix_listener(path)
+        except PermissionError as error:
+            if getattr(error, "winerror", None) != 10013 or os.getenv("GITHUB_ACTIONS"):
+                raise
+            self.skipTest("local Windows sandbox denies binding a synthetic Unix socket")
+
+    def test_connects_to_a_private_unix_socket(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "codex.sock"
+            with self.listener(path) as listener, codex_socket.connect(path, 2) as client:
+                listener.settimeout(2)
+                peer, _ = listener.accept()
+                with peer:
+                    peer.settimeout(2)
+                    client.sendall(b"ready")
+                    self.assertEqual(peer.recv(5), b"ready")
+
+    @unittest.skipUnless(importlib.util.find_spec("websockets"), "runtime dependency unavailable in local checks")
+    def test_readiness_uses_websocket_handshake_and_reconnects(self):
+        from websockets.sync.server import unix_serve
+
+        calls = []
+
+        def handle(conn):
+            for raw in conn:
+                msg = json.loads(raw)
+                method = msg["method"]
+                calls.append(method)
+                if method == "initialize":
+                    reply = {"platformOs": "windows"}
+                elif method == "windowsSandbox/readiness":
+                    reply = {"status": "ready"}
+                else:
+                    continue
+                conn.send(json.dumps({"id": msg["id"], "result": reply}))
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "codex.sock"
+            with self.listener(path) as listener, unix_serve(handle, sock=listener) as server:
+                thread = Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    for _ in range(2):
+                        self.assertEqual(codex_threads.readiness(socket_path=path), {
+                            "app_server": "reachable", "windows_sandbox": "ready", "blocker": None})
+                finally:
+                    server.shutdown()
+                    thread.join(2)
+        self.assertEqual(calls, ["initialize", "initialized", "windowsSandbox/readiness"] * 2)
 
 
 class CodexThreadTest(unittest.TestCase):
@@ -81,8 +193,9 @@ class CodexThreadTest(unittest.TestCase):
     def seed(self, thread_id, *messages):
         state = self.recorded()
         state["threads"].append({"id": thread_id, "cwd": self.worktree, "turns": [
-            {"items": [{"type": "userMessage", "content": [{"type": "text", "text": text}]}]}
-            for text in messages]})
+            {"id": f"turn-{index}", "status": "failed",
+             "items": [{"type": "userMessage", "content": [{"type": "text", "text": text}]}]}
+            for index, text in enumerate(messages, 1)]})
         self.state.write_text(json.dumps(state), encoding="utf-8")
 
     def open(self):
@@ -160,20 +273,82 @@ class CodexThreadTest(unittest.TestCase):
                         self.open()
                     self.assertNotIn("thread/read", [m for m, _ in self.recorded()["calls"]])
 
-    def test_cli_confirms_the_reserved_writer_with_the_thread(self):
+    def cli_fixture(self, *, session=None):
         from argparse import Namespace
-        launch = {**self.launch, "item_id": "item-1", "execution_id": "exec-1", "writer": {"id": "writer-1"}}
+        writer = {"id": "writer-1", "runtime": "codex", "nonce": "nonce-1", "captain_id": "captain-1",
+                  "state": "busy" if session else "launching", "session_id": session}
+        launch = {**self.launch, "item_id": "item-1", "execution_id": "exec-1", "writer": writer}
         launch_file = self.root / "launch.json"
         launch_file.write_text(json.dumps(launch), encoding="utf-8")
+        shift.credential_path(self.worktree).write_text(json.dumps({"nonce": "nonce-1", "token": "fake"}),
+                                                        encoding="utf-8")
         calls = []
-        api = lambda route, **kwargs: calls.append((route, kwargs)) or {"writer": {"id": "writer-1"}}
-        args = Namespace(captain="captain-1", launch=launch_file, timeout=30)
+
+        def api(route, **kwargs):
+            calls.append((route, kwargs))
+            if route.startswith("/v1/operator/"):
+                return {"item": {"id": "exec-1", "writer": writer}}
+            if route == "/v1/items/item-1":
+                return {"execution": {"id": "exec-1", "state": {}}}
+            return {"writer": writer}
+
+        args = Namespace(captain="captain-1", launch=launch_file)
         config = {"runtime": "codex", "codex_app_server": self.command}
+        return api, config, args, calls
+
+    def test_cli_confirms_the_reserved_writer_with_the_thread(self):
+        api, config, args, calls = self.cli_fixture()
         result = shift_cli._codex_thread_command(api, config, args)
-        self.assertEqual(calls, [("/v1/items/item-1/executions/exec-1/writer", {"method": "PATCH", "body": {
-            "captain_id": "captain-1", "writer_id": "writer-1", "session_id": result["thread"]["session_id"]}})])
+        self.assertEqual(calls[-1], ("/v1/items/item-1/executions/exec-1/writer", {"method": "PATCH", "body": {
+            "captain_id": "captain-1", "writer_id": "writer-1", "session_id": result["thread"]["session_id"]}}))
+        self.assertEqual(result["runtime_readiness"]["windows_sandbox"], "unsupported")
         with self.assertRaisesRegex(ShiftError, "runtime is codex"):
             shift_cli._codex_thread_command(api, {"runtime": "copilot-app"}, args)
+
+    def test_confirmed_thread_recovers_in_place_after_native_readiness_returns(self):
+        self.seed("bound-thread", self.launch["kickoff"])
+        api, config, args, calls = self.cli_fixture(session="bound-thread")
+        args.resume_after = "turn-1"
+        credential = shift.credential_path(self.worktree)
+        original = credential.read_bytes()
+        state = dict(self.recorded(), readiness="updateRequired")
+        self.state.write_text(json.dumps(state), encoding="utf-8")
+        with self.assertRaisesRegex(ShiftError, "updateRequired"):
+            shift_cli._codex_thread_command(api, config, args)
+        self.assertEqual(calls[-1][1]["body"]["action"], "runtime_failed")
+        self.assertEqual([method for method, _ in self.recorded()["calls"]],
+                         ["initialize", "windowsSandbox/readiness"])
+        state = dict(self.recorded(), readiness="ready")
+        self.state.write_text(json.dumps(state), encoding="utf-8")
+        args.captain = "successor-captain"
+        for outcome in ("started", "already_sent"):
+            result = shift_cli._codex_thread_command(api, config, args)
+            self.assertEqual(result["thread"]["recovery"], outcome)
+            self.assertEqual(result["writer"]["session_id"], "bound-thread")
+        methods = [method for method, _ in self.recorded()["calls"]]
+        self.assertNotIn("thread/start", methods)
+        self.assertEqual(methods.count("turn/start"), 1)
+        self.assertFalse(any(call.get("method") == "PATCH" for _, call in calls))
+        self.assertEqual(credential.read_bytes(), original)
+        self.assertEqual(calls[-1][1]["body"]["action"], "runtime_recovered")
+        self.assertEqual(calls[-1][1]["body"]["captain_id"], "successor-captain")
+
+    def test_missing_confirmed_thread_cannot_be_replaced_by_nonce_search(self):
+        self.seed("other-thread", self.launch["kickoff"])
+        with self.assertRaises(ShiftError):
+            codex_threads.open_worker_thread(self.launch, command=self.command, bound_session="missing-thread")
+        self.assertEqual([method for method, _ in self.recorded()["calls"]], ["initialize", "thread/read"])
+
+    def test_unavailable_socket_or_incompatible_explicit_stdio_is_actionable(self):
+        missing = codex_threads.readiness(socket_path=self.root / "missing.sock", timeout=1)
+        self.assertEqual(missing["app_server"], "unavailable")
+        self.assertIn("private Unix socket", missing["blocker"])
+        mismatch = [sys.executable, "-c", "import sys; sys.stdin.readline(); print('HTTP/1.1 400 Bad Request')"]
+        fault = codex_threads.readiness(command=mismatch, timeout=2)
+        self.assertEqual(fault["app_server"], "protocol_mismatch")
+        self.assertIn("JSONL", fault["blocker"])
+        with self.assertRaisesRegex(ShiftError, "returned HTTP on the JSONL transport"):
+            codex_threads.open_worker_thread(self.launch, command=mismatch, timeout=2)
 
     def test_captain_cli_starts_and_names_keeper_and_successor_threads(self):
         from argparse import Namespace

@@ -706,8 +706,9 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
         charter = load_charter(self.config)
         binding = "ghapp://sessions/11111111-2222-3333-4444-555555555555"
         captain = shift.start(self.api, charter, binding, config=self.config)["captain"]["id"]
-        other = shift.start(self.api, charter, "codex://threads/11111111-2222-3333-4444-555555555555",
-                            config=dict(self.config, runtime="codex"))["captain"]["id"]
+        with mock.patch.object(shift.codex_threads, "readiness", return_value={"blocker": None}):
+            other = shift.start(self.api, charter, "codex://threads/11111111-2222-3333-4444-555555555555",
+                                config=dict(self.config, runtime="codex"))["captain"]["id"]
         root = Path(self.config["charter"]).parent
         config = root / "shift.json"
         config.write_text(json.dumps(self.config), encoding="utf-8")
@@ -1321,8 +1322,9 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
             self.assertEqual(receipt.returncode, 0, receipt.stderr)
             receipts.append(json.loads(receipt.stdout))
         self.assertEqual(*receipts)
-        launch = shift.launch(self.api, dict(self.config, runtime="codex"), self.charter,
-                              codex, receipts[0]["id"])
+        with mock.patch.object(shift.codex_threads, "readiness", return_value={"blocker": None}):
+            launch = shift.launch(self.api, dict(self.config, runtime="codex"), self.charter,
+                                  codex, receipts[0]["id"])
         self.assertEqual(launch["writer"]["captain_id"], codex)
         with closing(sqlite3.connect(self.database)) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM work_items").fetchone()[0], 2)

@@ -58,30 +58,67 @@ checks preservation and queue ownership, not native session authority. Do not us
 RPC to bypass creator-only cleanup. Record `refused` after the preservation check and notify
 the owner once; record `archived` only after native proof of the owner's archive.
 
-## Host boundary
+## Durable local transport
 
-The thread must keep running after the launcher exits, so the default client
-`codex app-server proxy` connects to Codex's durable local app-server daemon. Install the
-packaged Codex CLI, start the daemon with `codex app-server daemon start`, and confirm that
-`codex app-server daemon version` reports it running. To use another endpoint, set
-`codex_app_server` in the shift config to the client argv. This setting also applies to
-Codex quota and usage collection, which default to plain `codex app-server` when it is
-unset. For example, to use a specific daemon socket, set it to
-`["C:\\path\\to\\codex.exe", "app-server", "proxy", "--sock", "<socket>"]`.
+Install a complete Codex CLI package. Start the native daemon with `codex app-server daemon start`
+where supported, or run `codex app-server --listen unix://` as a persistent process under the same user.
+Both must offer the [documented WebSocket Unix socket](https://learn.chatgpt.com/docs/app-server).
+The default path is `$CODEX_HOME/app-server-control/app-server-control.sock` (`~/.codex` if
+`CODEX_HOME` is unset). For a custom socket, run `codex app-server --listen unix://ABSOLUTE_PATH`
+and set `codex_app_server_socket` to the absolute filesystem path in the shift config. Keep the socket
+in a user-private directory and use the app-server that owns the native sessions on that host.
+
+Phalanx opens a fresh connection per invocation. Reconnect after an operator-managed restart using
+the same socket, Codex home and account. Existing threads can be read or resumed from that home.
+Keep the service running for in-flight turns to continue.
+
+`codex_app_server` retains precedence and uses the exact configured argv with JSONL on stdin/stdout.
+That command must connect to a persistent server and bridge its selected transport. A raw
+`app-server proxy` does not convert JSONL into WebSocket frames. Explicit plain stdio
+`codex app-server` is useful in an isolated fixture. It exits after the launcher finishes and interrupts
+the first turn. `codex_app_server_socket` applies to launch, rename and readiness. Quota and usage
+keep their separate read path, using explicit `codex_app_server` argv or plain stdio by default.
 
 On supporting app-server versions, kickoff lookup uses `thread/turns/list` with a one-turn
 limit. Older endpoints that do not recognize the method still use `thread/read`.
 
-A plain `codex app-server` (stdio) server stops when the launcher exits: the thread and its
-kickoff persist, but its first turn is interrupted. Use it only for verification, or have the
-owner continue that thread in the Codex app.
+## Readiness and recovery
+
+`phx shift codex-readiness` checks JSON-RPC initialization and `windowsSandbox/readiness` on the launch
+connection. The Captain performs that bounded read on wake and before reserving new writers. Endpoint
+reachability, quota, native workspace trust and Windows sandbox readiness are separate signals.
+An older app-server that rejects the method as unknown can still dispatch. Its sandbox status is
+`unsupported`, and a real native command in the item worktree is needed to verify execution.
+`notConfigured` on a non-Windows app-server is expected. On Windows, `notConfigured` or `updateRequired`
+requires the operator to restore the native sandbox through their supported Codex setup path.
+
+A failed check appears on that Captain in Scribe and excludes the Captain from new reservations.
+The next heartbeat rechecks and clears a resolved blocker. Other eligible Captains retain pickup.
+An unavailable socket calls for checking the configured path, installed CLI and persistent server.
+A handshake error calls for checking the configured JSONL or WebSocket transport.
+Phalanx leaves Windows provisioning and security settings with the operator.
+
+Keep the launch file locally. A normal rerun checks only the bound thread if the writer is confirmed.
+When a confirmed writer reports native execution failure, verify the affected turn in the visible thread
+and rerun the original `codex-thread` command with `--resume-after TURN_ID`. This records the failure
+in the item timeline even if readiness is still blocked. Retry the same command after readiness returns.
+It verifies the current binding and local nonce, resumes the same thread and sends one continuation
+after the named finished turn. If a newer turn is present, reconcile it in the native app. On older
+app-servers without paginated turns, continue the verified bound thread in the native app and record
+the recovery with `shift action`. Keep the writer, credential and worktree throughout.
 
 ## Owner verification before Codex intake
 
-Before enabling Codex intake, the owner verifies one completed launch:
+After adopting the server and client builds, verify one authorized launch on a healthy runner.
 
-1. Run `codex-thread` for a prepared item.
-2. Open the returned thread in the Codex app and confirm that it runs at the item worktree (not
-   a project or the base checkout) and shows the kickoff with its nonce.
-3. Confirm `work status` shows the writer confirmed with that thread ID, and that a rerun
-   reports `"reused": true` with the same ID.
+1. Run `codex-readiness`, then `shift wake` and `shift launch` for an isolated item. Confirm the
+   target Captain is eligible and the app-server reports `ready` on Windows.
+2. Run `codex-thread` for the prepared item. Open the returned thread in the Codex app, verify
+   the kickoff nonce and item worktree, and observe the writer run `work status` after the launcher exits.
+3. Rerun `codex-thread` and confirm `"reused": true`, the same confirmed writer and thread IDs and
+   continued work through a client reconnect. If verifying restart, use this isolated run and resume
+   an interrupted turn in place.
+
+Record the runtime version, transport, sandbox status and redacted launch evidence separately from
+merge verification. A Windows runner whose native sandbox reports `updateRequired` still needs a
+healthy live verification after the operator restores readiness.
