@@ -203,6 +203,8 @@ Retired: skip. Cleanup-only: follow *Retirement sweep* (`phx shift prompt cleanu
    - Apply *Creator-owned cleanup* to `orphan_session`, `duplicate_writer` and `ended_writers`,
      including those absent from open-item discovery. `phx shift retire-captain` retires
      verified-lost `captain_stale` registrations.
+     For an unavailable stale Captain without native retirement evidence, see
+     [owner-directed transfer](../../docs/direct-sessions.md#owner-directed-captain-transfer).
 
    Record launches, replacements, withdrawals, answers and escalations with
    `phx shift action --captain <id> --item <item> --action <action> --reason "<why>"`.

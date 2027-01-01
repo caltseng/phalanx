@@ -175,6 +175,45 @@ func ValidateCaptainRetirement(value any, keys []string) (CaptainRetirement, []I
 	return result, v.issues
 }
 
+type CaptainTransfer struct {
+	SourceSessionRef      string `json:"source_session_ref"`
+	ExpectedHeartbeatAt   string `json:"expected_heartbeat_at"`
+	DestinationCaptainID  string `json:"destination_captain_id"`
+	DestinationSessionRef string `json:"destination_session_ref"`
+	Reason                string `json:"reason"`
+}
+
+func ValidateCaptainTransfer(value any, keys []string) (CaptainTransfer, []Issue) {
+	body, ok := object(value)
+	prefix := []any{"body"}
+	if !ok {
+		return CaptainTransfer{}, modelIssue(prefix)
+	}
+	v := validator{}
+	var result CaptainTransfer
+	fields := []struct {
+		name string
+		dest *string
+		max  int
+	}{
+		{"source_session_ref", &result.SourceSessionRef, 200},
+		{"expected_heartbeat_at", &result.ExpectedHeartbeatAt, 100},
+		{"destination_session_ref", &result.DestinationSessionRef, 200},
+		{"reason", &result.Reason, 16000},
+	}
+	for _, field := range fields {
+		if value, exists := v.required(body, field.name, prefix); exists {
+			*field.dest = v.text(value, location(prefix, field.name), true, 1, field.max, nil)
+		}
+	}
+	if value, exists := v.required(body, "destination_captain_id", prefix); exists {
+		result.DestinationCaptainID = v.text(value, location(prefix, "destination_captain_id"), false, 0, 0, identifier)
+	}
+	v.extras(keys, []string{"source_session_ref", "expected_heartbeat_at", "destination_captain_id",
+		"destination_session_ref", "reason"}, prefix)
+	return result, v.issues
+}
+
 func (v *validator) pickup(value any, prefix []any) Pickup {
 	result := Pickup{Repositories: map[string]*string{}}
 	body, ok := object(value)
