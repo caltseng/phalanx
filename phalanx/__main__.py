@@ -71,6 +71,8 @@ def build_parser():
                         help="context link or note; repeatable")
     intake.add_argument("--accept", action="append", default=[],
                         help="acceptance criterion; repeatable")
+    intake.add_argument("--quarantine-monitor", type=Path, metavar="FILE",
+                        help="monitor JSON; enroll a passive quarantine soak on main that needs no writer")
     issue = commands.add_parser("ingest-issue", help="file a registered repository's GitHub issue")
     issue.add_argument("repository", help="registered repository ID or its GitHub owner/name")
     issue.add_argument("number", type=int, help="GitHub issue number in that repository")
@@ -121,6 +123,12 @@ def build_parser():
     cancel.add_argument("--version", type=int, help="pin cancellation to this inspected execution version")
     cancel.add_argument("--repair-retirement", action="store_true",
                         help="retire verified redundant intake only if no writer or attempt is active")
+    rerun = commands.add_parser("rerun", help="rerun a closed item as a passive quarantine monitor")
+    rerun.add_argument("item_id")
+    rerun.add_argument("--quarantine-monitor", type=Path, metavar="FILE", required=True,
+                       help="monitor JSON: fix, merged_at, tests and optional required")
+    rerun.add_argument("--execution", help="pin to this inspected execution ID; requires --version")
+    rerun.add_argument("--version", type=int, help="pin to this inspected execution version")
     delivered = commands.add_parser(
         "record-delivery", help="record checked_in for an item whose PR was verified merged outside a Phalanx writer")
     delivered.add_argument("item_id")
@@ -174,8 +182,8 @@ def _run_onboard(args):
     return {**result, "registries": check_registries()}
 
 
-OWNER_COMMANDS = ("register", "intake", "ingest-issue", "inbox", "reply", "cancel", "record-delivery", "inspect", "edit",
-                  "dispatch", "merge")
+OWNER_COMMANDS = ("register", "intake", "ingest-issue", "inbox", "reply", "cancel", "rerun", "record-delivery", "inspect",
+                  "edit", "dispatch", "merge")
 
 
 def _dispatch(api, args):
@@ -224,6 +232,9 @@ def _run_owner(args):
             body["dependencies"] = args.after
         if args.label is not None:
             body["label"] = args.label
+        if args.quarantine_monitor is not None:
+            from .quarantine import enroll
+            return enroll(api, "/v1/items", {**body, "target_branch": "main"}, args.quarantine_monitor, key=args.key)
         return api("/v1/items", key=args.key, body=body)
     if args.command == "ingest-issue":
         from .issue_intake import ingest_issue
@@ -245,6 +256,19 @@ def _run_owner(args):
                                         execution_id=args.execution, version=args.version, repair=args.repair)
     if args.command == "edit":
         return edit_item(api, item, args)
+    if args.command == "rerun":
+        from .quarantine import enroll
+        if (args.execution is None) != (args.version is None):
+            raise ValueError("Specify both --execution and --version to rerun an inspected execution")
+        execution = api(f"/v1/items/{item}")["execution"]
+        target = execution["state"]["target"]
+        execution_id, version = execution["id"], execution["version"]
+        if args.execution is not None:
+            # The server checks the pin, so a retry after a lost response replays the saved receipt.
+            execution_id, version = args.execution, args.version
+        return enroll(api, f"/v1/items/{item}/executions/{quote_segment(execution_id)}/rerun",
+                      {"expected_version": version, "target": target},
+                      args.quarantine_monitor, key=f"rerun-{execution_id}-{version}")
     if args.command == "reply":
         return api(f"/v1/items/{item}/executions/{quote_segment(args.execution_id)}/reply", key=args.key,
                    body={"expected_version": args.version, "answer": args.answer, "answered_by": args.answered_by})
