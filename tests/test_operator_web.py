@@ -48,6 +48,36 @@ class EndpointIndicatorTest(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("node"), "Node.js runs the browser helper")
+class ScriptLoadErrorTest(unittest.TestCase):
+
+    def test_a_script_that_fails_to_load_shows_the_reload_notice(self):
+        script = r"""
+const assert = require('node:assert/strict');
+let listener;
+globalThis.window = globalThis;
+globalThis.addEventListener = (type, run, capture) => {
+  assert.equal(type, 'error');
+  assert.equal(capture, true, 'resource errors do not bubble');
+  listener = run;
+};
+const notice = {hidden: true};
+globalThis.document = {querySelector: selector => selector === '#operator-load-error' ? notice : null};
+require(process.argv[1]);
+listener({target: window});
+listener({target: {tagName: 'IMG'}});
+assert(notice.hidden);
+listener({target: {tagName: 'SCRIPT'}});
+assert(!notice.hidden);
+"""
+        result = subprocess.run(["node", "-e", script, str(STATIC / "operator-helpers.js")],
+                                capture_output=True, text=True, timeout=REQUEST_TIMEOUT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        scripts = [line for line in (STATIC / "operator-board.html").read_text(encoding="utf-8").splitlines()
+                   if "<script" in line]
+        self.assertIn("operator-helpers.js", scripts[0], "The listener must run before the scripts it watches")
+
+
+@unittest.skipUnless(shutil.which("node"), "Node.js runs the browser helper")
 class RememberedTokenTest(unittest.TestCase):
 
     def test_revision_waits_for_safe_reload_and_does_not_loop(self):
