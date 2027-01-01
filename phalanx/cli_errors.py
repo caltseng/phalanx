@@ -18,3 +18,7 @@ class ReconcilerError(RuntimeError):
 
 class WorkspaceError(RuntimeError):
     """Workspace preparation, verification, or cleanup could not proceed."""
+
+
+class WorkspaceGitError(WorkspaceError):
+    """Git itself failed, so nothing was established about the workspace."""
