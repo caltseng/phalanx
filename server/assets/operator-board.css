@@ -296,7 +296,7 @@ body { margin: 0; }
 .items .needs-line { grid-template-columns: 1rem minmax(0, max-content) max-content; }
 .owner-action { color: var(--muted); font-weight: 600; }
 .queue-line {
-  grid-template-columns: 1rem minmax(9rem, 3fr) minmax(6rem, 1.25fr) 7.5rem 6.25rem 2.6rem 5rem minmax(0, 2fr);
+  grid-template-columns: 1rem minmax(9rem, 3fr) minmax(6rem, 1.25fr) 7.5rem 7rem 2.6rem 5rem minmax(0, 2fr);
 }
 .queue-line > .repo { color: var(--ink); font-weight: 600; }
 .row-notes, .row-flags { display: flex; align-items: center; gap: .35rem; }

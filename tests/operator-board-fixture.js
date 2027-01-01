@@ -29,15 +29,16 @@
   };
   const headerOnly = new URLSearchParams(location.search).has("header-only");
   const checkActiveLayout = headerOnly && innerWidth > 480;
-  const layoutRows = headerOnly ? [
-    { ...running, id: "layout-delivery", itemId: "item-layout-delivery", stage: "delivery",
+  const layoutRows = [
+    ...(headerOnly ? [{ ...running, id: "layout-delivery", itemId: "item-layout-delivery", stage: "delivery",
       title: "Check the release with a long title and two flags", activeStartedAt: hourAgo,
-      writer: { ...running.writer, state: "idle" } },
+      writer: { ...running.writer, state: "idle" } }] : []),
     { ...running, id: "layout-development", itemId: "item-layout-development", stage: "development",
       title: "Verify development with a longer relative age and no pull request",
       activeStartedAt: new Date(Date.now() - (2 * 60 + 13) * 60000).toISOString(),
-      primaryPrUrl: null, writer: { ...running.writer, state: "busy" } }
-  ] : [];
+      primaryPrUrl: null, writer: { state: "busy", captainId: "cap-2", runtime: "codex",
+        sessionLink: sessionLink(codexUrl) } }
+  ];
   const queued = {
     id: "queue", itemId: "item-queue", title: "Tidy docs", repo: "example/docs",
     goal: "Explain how to run the dashboard locally.",
