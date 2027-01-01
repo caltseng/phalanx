@@ -9,6 +9,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from .tool_path import find_tool
 from .validation import PreCheck, PreOutcome
 
 OUTPUT_TAIL_BYTES = 4096
@@ -78,7 +79,10 @@ def kill_tree(process: subprocess.Popen) -> None:
     """Bound cleanup of a child started in its own POSIX session or Windows process tree."""
     if os.name == "nt":
         try:
-            result = subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)],
+            taskkill = find_tool("taskkill.exe")
+            if taskkill is None:
+                raise OSError(f"Cannot stop owned process tree {process.pid}: taskkill was not found on PATH")
+            result = subprocess.run([taskkill, "/T", "/F", "/PID", str(process.pid)],
                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                     stderr=subprocess.DEVNULL, check=False,
                                     timeout=CLEANUP_TIMEOUT_SECONDS)

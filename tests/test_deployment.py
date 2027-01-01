@@ -894,9 +894,9 @@ class ChecksWrapperTest(unittest.TestCase):
     def test_native_checks_invoke_npm_with_the_node_that_was_probed(self):
         with TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
-            environment, tree, toolchain = root / "heartbeat", root / "worktree", root / "npm"
+            environment, tree, decoy = root / "heartbeat", root / "worktree", root / "other-node"
             managed = root / "heartbeat.phalanx-npm"
-            for directory in (environment, tree, toolchain, managed):
+            for directory in (environment, tree, decoy, managed):
                 directory.mkdir()
             (managed / "node_modules").mkdir()
             owner = '"' + "a" * 32 + '"'
@@ -907,29 +907,36 @@ class ChecksWrapperTest(unittest.TestCase):
             (managed / "lock.sha256").write_text(hashlib.sha256(lock).hexdigest())
             node = shutil.which("node.exe")
             self.assertIsNotNone(node, "a Node runtime is required for native npm check tests")
-            npm_node = toolchain / "node.exe"
-            shutil.copyfile(node, npm_node)
+            # Use the installed toolchain: on CI, another process sometimes still had a copied
+            # node.exe open at cleanup (docs/flaky-tests.md). An empty node.exe comes first on
+            # PATH, so the checks fail unless they pick the Node beside npm.
+            node = Path(node)
+            npm = node.with_name("npm.cmd")
+            self.assertTrue(npm.is_file(), "npm must be installed beside node.exe")
+            (decoy / "node.exe").touch()
             runtime = subprocess.check_output(
-                [node, "-p", "[process.platform,process.arch,process.versions.modules].join('-')"], text=True).strip()
+                [str(node), "-p", "[process.platform,process.arch,process.versions.modules].join('-')"], text=True).strip()
             (managed / "managed-checks.json").write_text(
                 json.dumps({"runtime": runtime, "review": None, "playwright": None}))
-            npm = toolchain / "npm.cmd"
-            npm.write_text("@exit /b 86\n")
-            cli = toolchain / "node_modules" / "npm" / "bin" / "npm-cli.js"
-            cli.parent.mkdir(parents=True)
-            cli.write_text("console.log(process.execPath, process.argv.slice(2).join(' '));")
             trace = root / "node-trace.txt"
             preload = root / "trace-node.cjs"
             preload.write_text(
-                f"require('node:fs').appendFileSync({json.dumps(str(trace))}, process.execPath + '\\n');")
+                f"require('node:fs').appendFileSync({json.dumps(str(trace))}, "
+                "JSON.stringify([process.execPath, ...process.argv.slice(1)]) + '\\n');")
             script = Path(__file__).resolve().parents[1] / "scripts" / "checks.ps1"
             result = subprocess.run(["powershell", "-NoProfile", "-File", str(script),
-                                     "-EnvironmentRoot", str(environment), str(npm), "run", "ci"],
-                                    cwd=tree, env={**os.environ, "NODE_OPTIONS": f"--require {json.dumps(str(preload))}"},
+                                     "-EnvironmentRoot", str(environment), str(npm), "--version"],
+                                    cwd=tree, env={**os.environ, "NODE_OPTIONS": f"--require {json.dumps(str(preload))}",
+                                                   "PATH": str(decoy) + os.pathsep + os.environ["PATH"]},
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertIn(f"{npm_node} run ci", result.stdout)
-            self.assertEqual(trace.read_text().splitlines(), [str(npm_node), str(npm_node)])
+            self.assertRegex(result.stdout.strip(), r"^\d+\.\d+\.\d+")
+            # Two launches: the probe, then npm's CLI directly. The npm.cmd shim would add another.
+            probe, launch = [json.loads(line) for line in trace.read_text(encoding="utf-8").splitlines()]
+            cli = node.parent / "node_modules" / "npm" / "bin" / "npm-cli.js"
+            self.assertEqual([Path(part) for part in probe], [node])
+            self.assertEqual([Path(part) for part in launch[:2]], [node, cli])
+            self.assertEqual(launch[2:], ["--version"])
             self.assertFalse((tree / "node_modules").exists())
 
 

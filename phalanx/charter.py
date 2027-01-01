@@ -12,6 +12,7 @@ import tomllib
 from .api_client import quote_segment as _q
 from .git import run_git
 from .session_links import PREFIX, captain_lookup_route, session_reference
+from .tool_path import distrust_writer_directories
 
 CHARTER_LISTS = ("repositories", "allowed_actions", "escalate", "stop_when")
 # Elapsed-time rotation. Actual degradation remains an independent reason to hand off.
@@ -80,6 +81,7 @@ def load_config(path, *, home=None):
         path = config["codex_app_server_socket"]
         if not isinstance(path, str) or not Path(path).is_absolute() or "\0" in path:
             raise ShiftError("Shift config codex_app_server_socket must be an absolute Unix socket path")
+    distrust_writer_directories(config)
     return config
 
 

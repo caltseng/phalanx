@@ -666,9 +666,10 @@
         sections.push(section("detail", item?.title || "Work detail", "", "", content));
       }
       if (page === "home" && enabled.open) {
-        const needRows = needs.map(item => renderRow(item, "open"));
+        const needRows = needs.map(item => renderRow(item, "needs"));
         const needContent = h("div", {});
         const scoutNeeds = state.overview.scoutNeeds || [];
+        if (needRows.length) needContent.append(list(needRows, "", "items"));
         for (const issue of scoutNeeds) {
           const row = h("div", { class: "block" },
             h("a", { href: safeUrl(issue.url, { httpsOnly: true }), text: issue.repository_id + " #" + issue.number }),
@@ -704,10 +705,12 @@
         }
         if (looseNotify.length) needContent.append(h("div", { class: "rows flags" },
           flagGroups(looseNotify, titles, now, state.flagGroups, view.captains)));
-        const needCount = needs.length + looseNotify.length + scoutNeeds.length + Number(captainlessCount > 0);
-        needContent.append(needRows.length || (!looseNotify.length && !captainlessCount)
-          ? list(needRows, state.open.updated ? "No work needing you on this page." : "Loading…", "items") : "");
-        sections.push(section("needs", "Needs you", pageCount(needCount), needCount ? "attn" : "", needContent));
+        const needCount = needs.length + scoutNeeds.length;
+        if (!needCount && !looseNotify.length && !showPickupGroup) {
+          needContent.append(list([], state.open.updated ? "No work needing you on this page." : "Loading…", "items"));
+        }
+        sections.push(section("needs", "Needs you", pageCount(needCount + (needCount === 1 ? " item" : " items")),
+          needCount ? "attn" : "", needContent));
       }
       const scout = state.overview.scout;
       if (page === "home" && scout) {
