@@ -320,6 +320,20 @@ session and let it register with `--parent`. Set `claude_code_launch` once the a
 registered. Confirmed terminal writers keep their sessions, bindings and worktrees. Settle
 unconfirmed launches before the handoff; if one remains, either mode finds its session by nonce.
 
+### Open the dashboard
+
+On its first wake, including as a handoff successor, an app Captain shows Scribe in the app's
+browser pane without being asked:
+
+1. List the pane's open tabs (`tabs_context`). Reuse one already showing the dashboard or its
+   sign-in page; otherwise open status's `dashboard_url` unchanged with `preview_start`.
+2. Bring that tab forward with `show_pane`, if the app offers it.
+3. If the page asks for sign-in, tell the owner once and continue the wake. Never enter credentials,
+   sign in for the owner or put a token in the URL. The owner signs in directly in the pane.
+
+If the browser tools are missing, fail or are refused, give the owner the link and continue the wake;
+don't retry. A terminal Captain always gives the link.
+
 ### Launch an app writer
 
 1. Run `shift claude-writer --captain <ID> --launch <file>`. The first run stages the kickoff and

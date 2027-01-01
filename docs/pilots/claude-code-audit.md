@@ -123,6 +123,9 @@ probe was started from an app session on Windows with Claude Code 2.1.355.
 **Observed from a terminal writer session:** `ListAgents` listed both terminal sessions and a
 session marked as Claude Desktop. No message was sent.
 
+**Observed in another app session:** `preview_start` opened the hosted dashboard in the browser pane
+and `show_pane` brought it forward. The page then asked for sign-in.
+
 **Stated by the app's own instructions, not exercised:** a start is refused on a turn begun by
 another session's message or an automated event.
 
@@ -134,6 +137,7 @@ the terminal fallback and a terminal-to-app Captain handoff.
 | Check | Result |
 | --- | --- |
 | Captain registers and wakes every 5 minutes from `CronCreate` | Not run |
+| First wake and handoff successor each show the dashboard in the browser pane, reusing an open tab | Not run |
 | Owner-begun turn starts a writer that reaches a merged PR, and Scribe's link opens it | Not run |
 | Scheduled wake calls `start_session`: exact outcome | Not run |
 | `app-or-terminal` starts the terminal writer after a refusal | Not run |
