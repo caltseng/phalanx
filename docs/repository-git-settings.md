@@ -9,7 +9,8 @@ requires the effective `origin` to be the registered repository before it fetche
 fetch missing objects only during those steps, and partially cloned submodules are refused.
 
 This is a check before each command, not isolation from a process that edits the settings at the
-same moment.
+same moment. It also doesn't cover tracked content: a committed `.lfsconfig` can still choose the
+Git LFS server.
 
 Phalanx never edits these settings. Review the named one, then remove it or, if you trust it,
 move it to your global Git configuration, which keeps working as usual. For example, install

@@ -76,7 +76,7 @@ def _config_files(path):
     marker = root / ".git"
     try:
         # Git uses the directory itself as the repository when its .git is invalid.
-        if (root / "HEAD").exists():
+        if os.path.lexists(root / "HEAD"):
             return None
         git_dir = marker
         if not marker.is_dir():
@@ -151,17 +151,16 @@ def _check_settings(path, options, command, converts, submodule, **execution):
 
 
 def _pin_lfs_remote(path, options, **execution):
-    """Return options that make Git LFS use origin, the verified remote, whatever a branch tracks."""
+    """Return the environment that makes Git LFS use origin, the verified remote, whatever a branch tracks."""
     result = _execute(path, *options, "config", "--null", "--get-regexp", r"^branch\..*\.remote$", **execution)
-    pins = []
-    for setting in result.stdout.decode("utf-8", errors="surrogateescape").split("\0"):
-        key, _, remote = setting.partition("\n")
-        if key and remote != "origin":
-            if "=" in key:
-                raise execution["error"](f"Refusing to run Git worktree in {path}: cannot override {key!r}, which "
-                                         "can choose another Git LFS host. Rename the branch or track origin")
-            pins += ["-c", f"{key}=origin"]
-    return pins
+    settings = (setting.partition("\n") for setting in
+                result.stdout.decode("utf-8", errors="surrogateescape").split("\0") if setting)
+    keys = sorted({key for key, _, remote in settings if remote != "origin"})
+    # Unlike command-line options, these allow any branch name and any number of branches.
+    env = {"GIT_CONFIG_COUNT": str(len(keys))}
+    for index, key in enumerate(keys):
+        env |= {f"GIT_CONFIG_KEY_{index}": key, f"GIT_CONFIG_VALUE_{index}": "origin"}
+    return env
 
 
 def run_git(path, *args, check=True, stdin=None, error=RuntimeError,
@@ -173,9 +172,9 @@ def run_git(path, *args, check=True, stdin=None, error=RuntimeError,
         if command[:1] == ("fetch",):
             command = ("fetch", "--no-recurse-submodules", *command[1:])
         elif command[:2] == ("worktree", "add"):
-            options = (*options, *_pin_lfs_remote(path, options, **execution))
+            extra_env = {**_pin_lfs_remote(path, options, **execution), **(extra_env or {})}
         if command[:1] == ("fetch",) or command[:2] == ("worktree", "add"):
-            # Callers verify origin first, so a partial clone may get its missing objects from it.
+            # Callers verify origin just before these, so a partial clone may get its missing objects from it.
             extra_env = {"GIT_NO_LAZY_FETCH": "0", **(extra_env or {})}
         result = _execute(path, *options, *command, stdin=stdin, extra_env=extra_env, **execution)
     if (result.returncode < 0 or (check and result.returncode)

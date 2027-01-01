@@ -129,7 +129,7 @@ def _remote_identity(remote: str, checkout: Path) -> tuple:
 
 def verify_registered_origin(path: Path, remotes) -> None:
     """Verify that a worktree's effective origin is one of the registered remotes."""
-    origin = git(path, "remote", "get-url", "origin").rstrip("\n")
+    origin = git(path, "remote", "get-url", "--all", "origin").rstrip("\n")
     if _remote_identity(origin, path) not in {_remote_identity(remote, path) for remote in remotes}:
         raise WorkspaceError(f"Origin of {path} is not a registered repository")
 
@@ -174,7 +174,7 @@ class WorkspaceManager:
 
     def verify_origin_transport(self) -> None:
         """Verify that the effective origin URL still matches after Git URL rewrites."""
-        origin = git(self.checkout, "remote", "get-url", "origin").rstrip("\n")
+        origin = git(self.checkout, "remote", "get-url", "--all", "origin").rstrip("\n")
         if _remote_identity(origin, self.checkout) != self.expected_remote:
             raise WorkspaceError("Origin transport resolves to a different repository")
 
@@ -334,6 +334,8 @@ class WorkspaceManager:
             else:
                 commit = None
             if not registered:
+                # Waiting for the lock can take long, and adding a worktree may download files from origin.
+                self.verify_origin_transport()
                 try:
                     self.root.mkdir(parents=True, exist_ok=True)
                     if commit is not None:

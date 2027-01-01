@@ -413,6 +413,24 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(git(self.checkout, "for-each-ref"), before)
         self.assertFalse(self.root.exists())
 
+    def test_launch_verifies_the_origin_again_after_waiting_for_the_lock(self):
+        lock = workspaces._git_lock
+
+        def changed_while_waiting(common):
+            git(self.checkout, "remote", "set-url", "origin", str(self.directory / "elsewhere"))
+            return lock(common)
+
+        with patch.object(workspaces, "_git_lock", side_effect=changed_while_waiting), \
+                self.assertRaisesRegex(WorkspaceError, "transport resolves to a different repository"):
+            self.prepare()
+        self.assertFalse(self.root.exists())
+        git(self.checkout, "config", "--unset-all", "remote.origin.url")
+        for url in (self.origin, self.directory / "elsewhere"):
+            git(self.checkout, "config", "--add", "remote.origin.url", str(url))
+        with self.assertRaisesRegex(WorkspaceError, "single nonempty origin URL"):
+            self.manager.verify_origin_transport()
+        self.assertEqual(git(self.checkout, "for-each-ref", "refs/phalanx"), "")
+
     def test_concurrent_processes_reuse_one_registration_per_item(self):
         script = (
             "import sys; from pathlib import Path; "

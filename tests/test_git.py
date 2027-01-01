@@ -308,9 +308,11 @@ class RepositoryConfigurationTest(unittest.TestCase):
         git(self.repo, "config", "branch.main.remote", "other")
         run_git(self.repo, "worktree", "add", "--detach", str(self.root / "scratch"), "HEAD")
         self.assertEqual(seen.read_text().strip(), "origin")
-        git(self.repo, "config", "branch.a=b.remote", "other")
-        with self.assertRaisesRegex(WorkspaceError, "cannot override"):
-            run_git(self.repo, "worktree", "add", "--detach", str(self.root / "again"), "HEAD", error=WorkspaceError)
+        # Neither unusual names nor many branches stop preparation.
+        with open(self.repo / ".git" / "config", "a", encoding="utf-8") as config:
+            config.writelines(f'[branch "{"b" * 100}={index}"]\n\tremote = .\n' for index in range(500))
+        run_git(self.repo, "worktree", "add", "--detach", str(self.root / "again"), "HEAD")
+        self.assertEqual(seen.read_text().strip(), "origin")
 
     def test_reused_check_never_covers_a_directory_git_may_use_as_the_repository(self):
         run_git(self.repo, "status")
