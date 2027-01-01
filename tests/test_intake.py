@@ -1,5 +1,7 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 import unittest
 from urllib.error import HTTPError
@@ -610,6 +612,83 @@ class IntakeTest(SharedServerFixture, unittest.TestCase):
         following = claim_stage(self, item["id"], "y" * 32)
         self.assertEqual(following["execution"]["id"], replacement["id"])
         self.assertEqual(following["execution"]["state"]["stage"], "report_drafting")
+
+    def test_cli_enrolls_and_reruns_a_passive_quarantine_monitor(self):
+        self.assertEqual(self.submit("/v1/repositories", {"id": "example", "remote": REMOTE})[0], 200)
+        directory = self.enterContext(TemporaryDirectory())
+        path = Path(directory, "monitor.json")
+        monitor = {"fix": "a" * 40, "merged_at": "2027-01-01T21:13:57Z",
+                   "tests": [{"test": "suite.Test.exact", "runner": "windows-latest"}]}
+
+        def cli(*arguments, payload=monitor, encoding="utf-8"):
+            path.write_text(payload if isinstance(payload, str) else json.dumps(payload), encoding=encoding)
+            return run_cli(["--api-url", self.url, *arguments, "--quarantine-monitor", str(path)],
+                           env={"PHALANX_OWNER_TOKEN": OWNER})
+
+        def enrolled(result, required):
+            self.assertEqual(result.returncode, 0, result.stderr)
+            output = json.loads(result.stdout)
+            execution = output.get("execution", output)
+            state = execution["state"]
+            self.assertEqual((state["status"], state["stage"], state["target"]),
+                             ("waiting_for_external", "development", "checked_in"))
+            self.assertIn(f"suite.Test.exact (windows-latest): 0/{required}", state["wait"]["reason"])
+            with connect(self.path) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM writers").fetchone()[0], 0)
+            return output
+
+        intake = ("intake", "example", "Re-enable the test")
+        for arguments, payload, message in (
+            (intake, "{", "is not valid UTF-8 JSON"),
+            (intake, [], "quarantine_monitor: Input should be a valid object"),
+            (intake, {**monitor, "fix": "abc", "tests": []},
+             "quarantine_monitor.tests: Specify 1 to 50 test and runner pairs"),
+            (intake, {**monitor, "extra": 1}, "quarantine_monitor.extra:"),
+            ((*intake, "--target", "report"), monitor, "Quarantine monitors require ready checked_in work"),
+            ((*intake, "--publication-mode", "draft"), monitor, "Quarantine monitors require ready checked_in work"),
+        ):
+            with self.subTest(message=message, arguments=arguments):
+                refused = cli(*arguments, payload=payload)
+                self.assertEqual(refused.returncode, 1, refused.stdout)
+                self.assertIn(message, refused.stderr)
+        with connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM executions").fetchone()[0], 0)
+
+        item = enrolled(cli(*intake, "--key", "soak", encoding="utf-8-sig"), 20)
+        self.assertEqual(item["target_branch"], "main")
+        first = item["execution"]
+        rerun = ("rerun", item["id"])
+        still_open = cli(*rerun)
+        self.assertEqual(still_open.returncode, 1)
+        self.assertIn("Only closed executions can be rerun", still_open.stderr)
+
+        base = f"/v1/items/{item['id']}"
+        status, closed = self.submit(f"{base}/executions/{first['id']}/cancel",
+                                     {"expected_version": first["version"], "reason": "Re-enroll"})
+        self.assertEqual(status, 200, closed)
+        counted = {**monitor, "required": 5}
+        unpinned = cli(*rerun, "--version", "1")
+        self.assertIn("Specify both --execution and --version", unpinned.stderr)
+        stale = cli(*rerun, "--execution", first["id"], "--version", str(first["version"]), payload=counted)
+        self.assertEqual(stale.returncode, 1)
+        self.assertIn("HTTP 409", stale.stderr)
+        invalid = cli(*rerun, payload={**monitor, "required": 0})
+        self.assertEqual(invalid.returncode, 1)
+        self.assertIn("quarantine_monitor.required:", invalid.stderr)
+        self.assertEqual(self.get(base + "/executions", OWNER)[1], [closed])
+
+        pinned = (*rerun, "--execution", closed["id"], "--version", str(closed["version"]))
+        replacement = enrolled(cli(*pinned, payload=counted), 5)
+        self.assertEqual(replacement["previous_id"], closed["id"])
+        # A retry after a lost response returns the same execution instead of another rerun.
+        self.assertEqual(enrolled(cli(*pinned, payload=counted), 5), replacement)
+        self.assertEqual(self.get(base + "/executions", OWNER)[1], [closed, replacement])
+
+        current = f"{base}/executions/{replacement['id']}"
+        self.assertEqual(self.submit(current + "/cancel", {"expected_version": replacement["version"],
+                                                           "reason": "Re-enroll"})[0], 200)
+        latest = enrolled(cli(*rerun), 20)
+        self.assertEqual(latest["previous_id"], replacement["id"])
 
     def test_cancel_before_first_claim(self):
         item, _, _, route = self.create()
