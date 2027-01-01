@@ -2,12 +2,12 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from http.client import IncompleteRead, RemoteDisconnected
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from threading import Event
-from time import monotonic, sleep
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -1429,25 +1429,25 @@ class ReconcilerPassTest(unittest.TestCase):
         reconciler = self.reconciler(FakeAPI([], {}))
         reconciler.state.mkdir()
         lock = reconciler.state / "reconciler.lock"
-        script = ("import sys; from pathlib import Path; from phalanx.file_lock import try_file_lock\n"
+        script = ("import os, sys, time; from pathlib import Path; from phalanx.file_lock import try_file_lock\n"
                   "with try_file_lock(Path(sys.argv[1])) as held:\n"
                   "    assert held\n"
-                  "    Path(sys.argv[2]).touch()\n"
-                  "    import time; time.sleep(120)\n")
-        ready = self.root / "child-ready"
-        with subprocess.Popen([sys.executable, "-c", script, str(lock), str(ready)]) as child:
+                  "    print(os.getpid(), flush=True)\n"
+                  "    time.sleep(600)\n")
+        with subprocess.Popen([sys.executable, "-c", script, str(lock)],
+                              stdout=subprocess.PIPE, text=True) as child:
             try:
-                deadline = monotonic() + WAIT_SECONDS
-                while not ready.exists() and child.poll() is None and monotonic() < deadline:
-                    sleep(0.02)
-                self.assertTrue(ready.exists())
+                owner = int(child.stdout.readline())
                 with self.assertRaisesRegex(ReconcilerError, "Another reconciler"):
                     reconciler.run(Event(), once=True)
                 self.assertIn("state lock is held without a live receipt",
                               reconcile_status(reconciler.state)["errors"][0])
+                # In a Windows virtual environment `child` is a launcher that can exit before the
+                # interpreter holding the lock. Kill the owner itself; the launcher exits after it.
+                os.kill(owner, 9)
+                child.wait(timeout=WAIT_SECONDS)
             finally:
                 child.kill()
-                child.wait(timeout=WAIT_SECONDS)
         self.assertTrue(lock.exists())
         self.assertEqual(reconciler.run(Event(), once=True)["errors"], [])
 
