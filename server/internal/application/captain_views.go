@@ -136,6 +136,7 @@ type CaptainSummary struct {
 	CharterRevision     string                  `json:"charter_revision"`
 	Runtime             string                  `json:"runtime,omitempty"`
 	MachineName         *string                 `json:"machine_name,omitempty"`
+	LaunchBlocker       *string                 `json:"launch_blocker,omitempty"`
 	SessionAvailability string                  `json:"session_availability"`
 	SessionLink         SessionLink             `json:"session_link"`
 	ParentID            *string                 `json:"parent_id"`
@@ -201,7 +202,7 @@ func captainViewWithContext(row storage.Captain, now time.Time, live bool, repor
 	}
 	return CaptainView{CaptainSummary: CaptainSummary{
 		ID: row.ID, SessionRef: row.SessionRef, CharterRevision: row.CharterRevision,
-		Runtime: pickup.runtime, MachineName: pickup.MachineName,
+		Runtime: pickup.runtime, MachineName: pickup.MachineName, LaunchBlocker: pickup.LaunchBlocker,
 		SessionAvailability: observed, SessionLink: sessionTarget(row.SessionRef, "", "", observed, false),
 		ParentID: row.ParentID, State: row.State, WakeCount: row.WakeCount, CompactionCount: row.CompactionCount,
 		Reinforcement: reinforced, Focus: json.RawMessage(row.FocusJSON), HandoffNote: row.HandoffNote,

@@ -23,9 +23,34 @@ the identity but has no openable link, so Scribe shows it as a recorded session.
 
 See the Claude Code column in [runtime capabilities](runtime-capabilities.md).
 
+## Check readiness
+
+Before registering a Captain, run `phx shift claude-readiness`. It needs no Phalanx token,
+changes nothing and reports every prerequisite at once, without account details:
+
+| Check | States | Who fixes it |
+| --- | --- | --- |
+| `claude_cli`, `gh_cli` | `found`, **`missing`** | Agent installs it |
+| `claude_login`, `gh_login` | `signed_in`, **`signed_out`**, `unknown` | Owner runs `claude auth login` or `gh auth login` |
+| `claude_code_terminal` | `configured`, `not_configured` | Agent sets it; writers can still be started manually |
+| `worktrees_trust` | `trusted`, **`untrusted`**, `unknown` | Owner answers the prompt in the `worktrees` folder |
+
+`actions` lists the exact fix and its `actor` for each check that isn't ready. The Captain applies
+`agent` fixes within its authority and asks the owner for `owner` fixes. States in bold block launches.
+`unknown` never blocks: a tool timed out (10 seconds each), GitHub couldn't be reached,
+`claude_code` is a wrapper, Claude Code has never run with this configuration directory, or no
+trust answer is recorded. `trusted` describes the `worktrees` folder itself; Claude Code doesn't
+document whether Git worktrees inside it inherit that answer, so a writer may still prompt.
+
+`shift start`, every heartbeat or wake, and `shift launch` repeat the check as
+`runtime_readiness`. A blocker appears on that Captain in Scribe and stops its new
+reservations, including for report items; its existing writers and other eligible Captains
+continue. It clears on the next check after the fix. Phalanx never signs in, answers trust
+prompts or edits permission settings.
+
 ## Start a Captain
 
-1. Start the Captain in a visible terminal with a fresh UUID, for example
+1. After the [readiness check](#check-readiness), start the Captain in a visible terminal with a fresh UUID, for example
    `claude --session-id <UUID>`, and ask it to print `phx shift prompt captain` and follow it.
    Its first wake registers it with `shift start --session-ref <that UUID>`.
 2. Wake the Captain every 5 minutes from its own session: after each wake it waits within its

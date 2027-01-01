@@ -1,0 +1,124 @@
+"""Bounded, non-mutating check of the local prerequisites for Claude Code Captains and writers.
+
+Each check reports a fixed state and never relays tool output, which can name accounts. Anything
+it cannot establish is `unknown`. Sign-in and folder trust are only observed, never changed.
+"""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+
+from . import claude_code
+
+PROBE_TIMEOUT_SECONDS = 10
+BLOCKER_LIMIT = 512
+BLOCKING = {"missing", "signed_out", "untrusted"}
+INSTALL_CLAUDE = ("install Claude Code (https://code.claude.com/docs/en/setup) or set claude_code in the shift "
+                  "config to its path, then restart the Captain's terminal")
+INSTALL_GH = "install GitHub CLI (https://cli.github.com), then restart the Captain's terminal"
+
+
+def _run(argv, timeout):
+    """Return (exit code, output), or None when the tool cannot run or answer in time."""
+    try:
+        process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    try:
+        output, _ = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        # Don't drain the pipe again: a surviving grandchild of a .cmd shim could hold it open.
+        process.kill()
+        try:
+            process.wait(1)
+        except subprocess.TimeoutExpired:
+            pass
+        return None
+    return process.returncode, output
+
+
+def _state_file():
+    configured = os.environ.get("CLAUDE_CONFIG_DIR")
+    return (Path(configured) if configured else Path.home()) / ".claude.json"
+
+
+def _claude_login(executable, timeout):
+    # `claude auth status` creates a missing state file, so it only runs once one exists.
+    # A configured wrapper may not accept the subcommand at all.
+    if Path(executable).stem.lower() != "claude" or not _state_file().is_file():
+        return "unknown"
+    result = _run([executable, "auth", "status"], timeout)
+    try:
+        logged_in = json.loads(result[1]).get("loggedIn") if result else None
+    except (ValueError, AttributeError):
+        return "unknown"
+    return "signed_in" if logged_in is True else "signed_out" if logged_in is False else "unknown"
+
+
+def _gh_login(executable, timeout):
+    result = _run([executable, "auth", "status", "--hostname", "github.com"], timeout)
+    if result is None:
+        return "unknown"
+    if result[0] == 0:
+        return "signed_in"
+    # gh also exits nonzero when it cannot reach GitHub to verify a stored login.
+    return "signed_out" if "not logged into any" in result[1].lower() else "unknown"
+
+
+def _trust(config):
+    """Read recorded folder-trust answers. Claude Code documents the key but not worktree inheritance."""
+    try:
+        projects = json.loads(_state_file().read_text(encoding="utf-8-sig"))["projects"]
+        recorded = {}
+        for path, entry in projects.items():
+            key = os.path.normcase(os.path.normpath(path))
+            recorded[key] = recorded.get(key, False) or entry.get("hasTrustDialogAccepted") is True
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return "unknown"
+
+    def answer(path):
+        return recorded.get(os.path.normcase(os.path.abspath(path)))
+
+    worktrees = Path(config["worktrees"]).absolute()
+    if any(answer(path) for path in (worktrees, *worktrees.parents)):
+        return "trusted"
+    checkouts = [mapping["checkout"] for mapping in config["repositories"].values() if mapping.get("checkout")]
+    # Trust in a checkout may cover its worktrees, so a declined folder alone proves nothing then.
+    if answer(worktrees) is False and not any(answer(path) for path in checkouts):
+        return "untrusted"
+    return "unknown"
+
+
+def readiness(config, *, timeout=PROBE_TIMEOUT_SECONDS):
+    claude = shutil.which((config.get("claude_code") or ["claude"])[0])
+    gh = shutil.which("gh")
+    checks = {
+        "claude_cli": "found" if claude else "missing",
+        "claude_login": _claude_login(claude, timeout) if claude else "unknown",
+        "gh_cli": "found" if gh else "missing",
+        "gh_login": _gh_login(gh, timeout) if gh else "unknown",
+        "claude_code_terminal": "configured" if config.get("claude_code_terminal") else "not_configured",
+        "worktrees_trust": _trust(config),
+    }
+    remedies = {
+        "claude_cli": ("agent", INSTALL_CLAUDE),
+        "claude_login": ("owner", "run `claude auth login`"),
+        "gh_cli": ("agent", INSTALL_GH),
+        "gh_login": ("owner", "run `gh auth login`"),
+        "claude_code_terminal": ("agent", "set claude_code_terminal in the shift config "
+                                          "(docs/claude-code.md#configuration)"),
+        "worktrees_trust": ("owner", f"run `claude` in {config['worktrees']} and answer its folder trust prompt"),
+    }
+    ready = {"found", "signed_in", "configured", "trusted"}
+    actions = [{"check": name, "state": state, "blocking": state in BLOCKING,
+                "actor": remedies[name][0], "fix": remedies[name][1]}
+               for name, state in checks.items() if state not in ready]
+    blockers = [f"{action['check']} {action['state']} ({action['actor']}: {action['fix']})"
+                for action in actions if action["blocking"]]
+    blocker = "Claude Code launch blocked: " + "; ".join(blockers) if blockers else None
+    if blocker and len(blocker) > BLOCKER_LIMIT:
+        blocker = blocker[:BLOCKER_LIMIT - 3] + "..."
+    return {"runtime": claude_code.RUNTIME, "checks": checks, "actions": actions, "blocker": blocker}
