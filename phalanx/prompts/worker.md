@@ -51,7 +51,7 @@ not prefix; register their actual URL. Never substitute historical merges or fal
 
 Run `$work` here; never print, copy or commit its scoped Git-directory credential.
 
-Checks environment (interpreter or prefix): $checks_environment
+Checks environment (interpreter or command prefix): $checks_environment
 
 Append check arguments to that environment, not to Phalanx. Don't borrow environments or install packages
 (`npm ci`/`npm install` included), even via the shim. For stale/missing tools, use checks/CI; notify the Captain.
@@ -74,7 +74,7 @@ retain ownership and retry every ~30 seconds. Never preempt, evade limits by rep
 or infer Building from spare Total. After delivery fixes/checks, commit and pin HEAD with
 `$work capacity delivering` before pushing a delivery head or observing the PR. Review superseding heads
 or request stop.
-Hosted CI diagnostics: `$shift_prompt hosted-ci-diagnostics`. Keep Building and Total; never pin/register its head.
+CI diagnostics: `$shift_prompt hosted-ci-diagnostics`. Keep Building and Total; never pin/register its head.
 
 On stop/cancel, `state.stopping`, ended binding or HTTP 401, start no new work.
 Reconcile effects; with `state.stopping` and active credentials run

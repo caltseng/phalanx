@@ -87,7 +87,8 @@ merges only if all of these hold:
 A missing or unknown answer, including a PR with no checks, counts as a failure. The command then claims the
 request. In that one transaction the server reads the owner's permission again, along with the live writer,
 stops, holds, prerequisites, reviewed head and independent approval. A host merge always needs that
-approval, even if the writer never declared one required. Only then does the host send one
+approval, even if the writer never declared one required. A prerequisite that only has to be ready may
+still be unmerged, so the writer confirms dependencies are in the target first. Only then does the host send one
 merge pinned to that head. The writer receives the outcome, never a credential.
 
 The result is `merged`, `refused` (recorded for the writer), `needs_owner` or `retry`. After an outage
