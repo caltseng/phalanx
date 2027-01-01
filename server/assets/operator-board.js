@@ -869,7 +869,11 @@
     // The owner's one action for a PR whose writer cannot merge it.
     function mergeControl(item, flags) {
       const flag = flags.find(flag => flag.kind === "host_merge_authorization");
-      if (!flag) return null;
+      if (!flag) {
+        // A later withdrawal must offer the action again.
+        if (hostMerge?.id === item.id && !hostMerge.pending) hostMerge = undefined;
+        return null;
+      }
       if (!source.authorizeMerge) return h("p", { class: "block", text: flag.recovery });
       const mine = hostMerge?.id === item.id ? hostMerge : null;
       const button = h("button", { type: "button", text: "Allow host merge of this PR",

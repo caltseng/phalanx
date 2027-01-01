@@ -93,6 +93,8 @@ type Tx interface {
 	IndependentReviewReceipt(executionID, prURL, head, reviewerType, reviewerID, source string) (*ReviewReceipt, error)
 	IndependentReviewChanged(executionID, prURL, head, start, end string, approved bool) (bool, error)
 	HistoryDetails(id string, version int64) (string, error)
+	// StopIntentDetails returns the latest event's details, skipping a host merge recorded after the stop.
+	StopIntentDetails(id string) (string, error)
 	InputWaitDetails(id string, version int64) (string, error)
 	CancellationEvents(after CancellationEvent, limit int) ([]CancellationEvent, error)
 	BackfillCancellation(event CancellationEvent, details string) error

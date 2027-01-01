@@ -198,7 +198,7 @@ func TestHostMergeRereadsEveryPhalanxGate(t *testing.T) {
 		{"stop", `UPDATE executions SET state_json=json_set(state_json,'$.stopping','cancelled')`, "stopping"},
 		{"rework", "UPDATE writers SET building=1", "outstanding rework"},
 		{"writer", "UPDATE writers SET ended_at=created_at", "has ended"},
-		{"dependency", `UPDATE executions SET dependency_wait_json='[{"upstream_id":"x","milestone":"checked_in","reason":"pending"}]'`, "prerequisite"},
+		{"dependency", "INSERT INTO work_dependencies (item_id,upstream_id,milestone) VALUES ('up','down','checked_in')", "prerequisite"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			app, db, writer := mergeStore(t)
@@ -226,6 +226,41 @@ func TestHostMergeRereadsEveryPhalanxGate(t *testing.T) {
 				t.Fatal("asked the owner about a merge that cannot happen", flags)
 			}
 		})
+	}
+}
+
+func TestHostMergeRequiresAReviewTheWriterNeverDeclared(t *testing.T) {
+	app, db, writer := mergeStore(t)
+	request := requestMerge(t, app, db, writer, mergeHead)
+	if _, err := app.AuthorizeMerge(context.Background(), contract.MergeAuthorization{Runtime: pointer("codex")}, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`DELETE FROM transition_history WHERE event='independent_review'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Store.Read(context.Background(), func(tx storage.Tx) error {
+		required, err := tx.IndependentReviewRequired("execution")
+		if required {
+			t.Fatal("the fixture still declares a review requirement")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := hostMerge(app, request.ID, mergeStarted)
+	requireConflict(t, err, "No recorded independent APPROVE")
+	_, err = app.WriterMergeRequest(context.Background(), writer, reviewHead(t, db, mergeHead))
+	requireConflict(t, err, "No recorded independent APPROVE")
+}
+
+func TestARequestForAnotherPullRequestReplacesTheOpenOne(t *testing.T) {
+	app, db, writer := mergeStore(t)
+	first := requestMerge(t, app, db, writer, mergeHead)
+	if _, err := db.Exec("UPDATE merge_requests SET pr_url='https://github.com/example/fixture/pull/6'"); err != nil {
+		t.Fatal(err)
+	}
+	if second := requestMerge(t, app, db, writer, mergeHead); second.ID == first.ID || second.Status != mergeRequested {
+		t.Fatal("replacement request", second)
 	}
 }
 

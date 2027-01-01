@@ -158,16 +158,29 @@ func inspectMergeRequest(tx storage.Tx, request storage.MergeRequest) (openMerge
 	return blocked(hostMergeGate(tx, *writer, row, state, request.PRURL, request.Head))
 }
 
-// hostMergeGate applies the writer's own pre-merge check, plus the stops its CLI sees in status.
+// hostMergeGate applies the writer's own pre-merge check and the stops and prerequisites its status
+// shows, and always requires an independent approval of the exact head.
 func hostMergeGate(tx storage.Tx, writer storage.WriterRecord, row storage.Execution, state State, url, head string) error {
 	if Terminal(state.Status) || state.Stopping != nil || state.PendingOutput != nil || state.Stage != Delivery ||
 		!sameText(state.PrimaryPR, &url) {
 		return &Conflict{"The execution is stopping, finished or no longer delivering this PR"}
 	}
-	if pending := string(row.UnmetDependencies); pending != "" && pending != "[]" && pending != "null" {
-		return &Conflict{"A prerequisite of this item has not reached its milestone"}
+	pending, err := unmetDependencies(tx, writer.ItemID)
+	if err != nil {
+		return err
 	}
-	return preMergeGate(tx, writer, row, state, head, false)
+	if len(pending) != 0 {
+		return &Conflict{"A prerequisite of this item has not reached its milestone: " + pending[0].Reason}
+	}
+	if err := preMergeGate(tx, writer, row, state, head, false); err != nil {
+		return err
+	}
+	// The host acts for the writer, so a review the writer never declared must not be skipped.
+	approved, err := tx.IndependentReviewApproved(row.ID, url, head, nil)
+	if err == nil && !approved {
+		err = &Conflict{"No recorded independent APPROVE verdict for exact head " + head}
+	}
+	return err
 }
 
 // MergeAuthorizations lists the owner's choices and the requests still waiting for the host.
@@ -213,9 +226,9 @@ func (a *App) WriterMergeRequest(ctx context.Context, writerID string, request c
 			return err
 		}
 		now := timestamp(a.Clock())
-		if latest != nil && latest.PRURL == *state.PrimaryPR {
+		if latest != nil {
 			open := latest.Status == mergeRequested || latest.Status == mergeStarted
-			if latest.Head == request.Head && (open || latest.Status == mergeMerged) {
+			if latest.PRURL == *state.PrimaryPR && latest.Head == request.Head && (open || latest.Status == mergeMerged) {
 				result, err = inspectMergeRequest(tx, *latest)
 				return err
 			}

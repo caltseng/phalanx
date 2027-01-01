@@ -31,7 +31,7 @@ QUERY = """query($owner: String!, $name: String!, $number: Int!) {
       baseRef { target { oid } }
       commits(last: 1) { nodes { commit { oid message statusCheckRollup { state } } } }
       latestOpinionatedReviews(first: 100) { pageInfo { hasNextPage } nodes { state } }
-      reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { isResolved isOutdated } }
+      reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { isResolved } }
     }
   }
 }"""
@@ -76,7 +76,7 @@ def _verify(gh, repository, number, request, branch, base):
         (not reviews["pageInfo"]["hasNextPage"] and not threads["pageInfo"]["hasNextPage"],
          "there is more review feedback than this command can verify"),
         (all(row["state"] != "CHANGES_REQUESTED" for row in reviews["nodes"]), "a reviewer requested changes"),
-        (all(row["isResolved"] or row["isOutdated"] for row in threads["nodes"]), "a review thread is unresolved"),
+        (all(row["isResolved"] for row in threads["nodes"]), "a review thread is unresolved"),
         (pull["autoMergeRequest"] is None and pull["mergeQueueEntry"] is None,
          "auto-merge or a merge queue entry is active"),
         # A credential that can skip protection would turn a failed gate into a merge.

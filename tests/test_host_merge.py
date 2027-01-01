@@ -1,5 +1,6 @@
 """Host-side merges: real server authority and gates, synthetic GitHub."""
 
+from datetime import UTC, datetime
 from hashlib import sha256
 import json
 import unittest
@@ -166,7 +167,7 @@ class HostMergeTest(ShiftFixture, unittest.TestCase):
     def test_each_failed_or_unknown_github_gate_refuses(self):
         self.requested()
         page = {"pageInfo": {"hasNextPage": True}, "nodes": []}
-        thread = {"pageInfo": {"hasNextPage": False}, "nodes": [{"isResolved": False, "isOutdated": False}]}
+        thread = {"pageInfo": {"hasNextPage": False}, "nodes": [{"isResolved": False}]}
         rejected = {"pageInfo": {"hasNextPage": False}, "nodes": [{"state": "CHANGES_REQUESTED"}]}
         for change, reason in (
             ({"headRefOid": OTHER}, "the PR head is"), ({"isDraft": True}, "not open and ready"),
@@ -255,6 +256,41 @@ class HostMergeTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(len(self.actions()), 1)
         self.assertEqual(self.merge()["outcome"], "merged")
         self.assertEqual((len(self.gh.merges), len(self.merges_recorded())), (1, 1))
+
+    def test_a_merge_recorded_during_a_cancellation_keeps_the_owners_reason(self):
+        self.requested()
+
+        def landed_then_cancelled():
+            self.gh.land()
+            version = self.owner(f"/v1/items/{self.item_id}")["execution"]["version"]
+            self.owner(self.route + "/cancel", {"expected_version": version, "reason": "Owner says stop"})
+
+        self.gh.failure = landed_then_cancelled
+        self.assertEqual(self.merge()["outcome"], "merged")
+        binding = self.writer("/v1/writer")
+        self.writer(self.route + "/stop-confirmed", body={
+            "expected_version": binding["version"], "stage": binding["state"]["stage"],
+            "attempt_id": binding["writer"]["attempt_id"]})
+        stopped, = [event for event in self.owner(self.route + "/timeline") if event["event"] == "stop_confirmed"]
+        self.assertEqual(stopped["details"]["reason"], "Owner says stop")
+        self.assertNotIn("merge_commit", stopped["details"])
+
+    def test_a_merge_is_recorded_after_the_execution_completed(self):
+        self.requested()
+
+        def observed():
+            self.gh.land()
+            merged = datetime.now(UTC).isoformat()
+            self.api(self.route + "/github-observation", body={
+                "observed_at": merged, "target_base": "main", "pr": {
+                    "number": 7, "state": "closed", "merged": True, "draft": False, "mergeable": None,
+                    "head_ref": item_branch(self.item_id), "head_sha": HEAD, "base_ref": "main", "base_sha": BASE,
+                    "merge_commit": MERGE, "merged_at": merged, "merge_method": "squash_or_rebase"}})
+
+        self.gh.failure = observed
+        self.assertEqual(self.merge()["outcome"], "merged")
+        self.assertEqual(self.owner(f"/v1/items/{self.item_id}")["execution"]["state"]["status"], "completed")
+        self.assertEqual([record["merge_commit"] for record in self.merges_recorded()], [MERGE])
 
     def test_an_outage_keeps_the_request_and_github_refusals_answer_it(self):
         self.requested()

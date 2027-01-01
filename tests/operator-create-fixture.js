@@ -187,7 +187,7 @@
         }
         return json(authorizations.at(-1));
       }
-      if (path === "/v1/flags") return json({ flags: authorizations.length ? [] : [{
+      if (path === "/v1/flags") return json({ flags: authorizations.some(row => !row.withdrawn_at) ? [] : [{
         kind: "host_merge_authorization", source: "server", item_id: rows[0].item_id, execution_id: rows[0].id,
         reason: "Your permission is needed to merge <img src=x>", recovery: "Run `phx merge allow --item example`",
         first_seen: now, notify_owner: true
@@ -488,6 +488,10 @@
       grants.querySelector('button[aria-label="Withdraw Runtime codex"]').click();
       await until(() => grants.children.length === 1);
       assert(mergeWrites.at(-1)[1].id === "grant-1", "Withdrawal names the exact permission");
+      grants.querySelector("button").click();
+      await until(() => grants.textContent.includes("Nothing is allowed"));
+      doc.querySelector('[data-action="refresh"]').click();
+      await until(() => allow() && !allow().disabled);
     }
     if (ownerMode) {
       doc.querySelector("#operator-board").append(settings);
