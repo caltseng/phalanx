@@ -156,6 +156,12 @@ def _seconds_since(stamp):
     return (datetime.now(UTC) - datetime.fromisoformat(stamp)).total_seconds()
 
 
+def _stopped(row, charter_revision):
+    """Whether this Captain left on an owner stop that the current charter still upholds."""
+    return bool(row and row["state"] != "active" and row["charter_revision"] == charter_revision
+                and (row["handoff_note"] or "").startswith("Stop condition met:"))
+
+
 def _unless_parent_is_back(parent):
     # A crashed Captain can look live until its declared wake passes, so only a newer heartbeat counts.
     return (f"First run `phx shift status --captain {parent}`. If it already has a successor, or is `active` with a "
@@ -293,10 +299,15 @@ def _open_captain(api, config, config_path, command, cwd, resume, restart, keepe
     rows = api("/v1/captains?limit=100&view=summary")["captains"]
     registered = _registrations(rows)
 
+    def stopped(captain_id):
+        return _stopped(next((row for row in rows if row["id"] == captain_id), None), charter_revision)
+
     def begin(parent, directory, kickoff=None, title=None):
         """Start one new session. Its record makes every rerun find it instead of starting another."""
         new = {"session_id": str(uuid.uuid4()), "cwd": str(Path(directory).resolve()),
-               **({"parent": parent} if parent else {})}
+               **({"parent": parent} if parent else {}),
+               # The owner started this one after the stop, so the keeper recovers it like any other.
+               **({"after_stop": True} if not (keeper or handoff) and stopped(parent) else {})}
         if in_app:
             return _offer_app_start(config_path, new, _handoff_kickoff(kickoff, None), title)
         text = (_handoff_kickoff(kickoff, new["session_id"]) if kickoff
@@ -327,6 +338,22 @@ def _open_captain(api, config, config_path, command, cwd, resume, restart, keepe
         parent, handing_off, last = record.get("parent") if record else None, False, None
         if recorded and (recorded["state"] == "ended" or recorded["successors"]):
             record = parent = None
+        if keeper and record and not recorded and not record.get("after_stop") and stopped(parent):
+            predecessor = next(row for row in rows if row["id"] == parent)
+            held = {"session_id": record["session_id"], "cwd": record["cwd"], "captain_id": parent}
+            why = f"Captain {parent} left a `Stop condition met:` note, so its unregistered successor is not recovered."
+            if not predecessor["successors"]:
+                # The record is the only pointer to an open session, and an `ending` Captain may still
+                # check it, so dropping it then could let another terminal open.
+                if _client(record["session_id"], record.get("process"))[0] == "running":
+                    return {"status": "running", **held, "next": f"{why} Its session is still open; close it. The "
+                            "record is dropped once it closes."}
+                if predecessor["state"] != "ended":
+                    return {"status": "nothing_to_keep", **held,
+                            "next": f"{why} Its record is dropped once that Captain has ended."}
+                record_path.unlink()
+                return {"status": "nothing_to_keep", **held,
+                        "next": f"{why} Its record was dropped; close its terminal if one is still open."}
         # A Captain started by hand or by its predecessor counts once its transcript is on this host. One
         # that already has a successor was replaced, and so was the recorded start's own predecessor.
         if record is None or not recorded and _client(record["session_id"], record.get("process"))[0] != "running":
@@ -361,13 +388,13 @@ def _open_captain(api, config, config_path, command, cwd, resume, restart, keepe
                             "once it registers or ten minutes after the handoff. Use --restart only after verifying "
                             "that no successor was started."}
         if record is None and keeper:
-            stopped = parent and (last["handoff_note"] or "").startswith("Stop condition met:")
-            if (not parent or any(row["live"] for row in rows)
-                    or stopped and last["charter_revision"] == charter_revision):
+            if not parent or any(row["live"] for row in rows) or stopped(parent):
                 return {"status": "nothing_to_keep",
                         "next": "No Claude Code Captain on this host needs recovery; nothing was started."}
             session = _session(last["session_ref"].removeprefix(PREFIX[claude_code.RUNTIME]).lower())
             cwd = session and session["cwd"] or cwd
+        if record and (restart or resume) and stopped(parent):
+            record = {**record, "after_stop": True}
 
     def owner_opens(text, session_id=None):
         kickoff = config_path.with_name(f"{config_path.stem}.claude-captain.md")
@@ -414,6 +441,9 @@ def _open_captain(api, config, config_path, command, cwd, resume, restart, keepe
                             "closed, rerun with --resume."}
         elif row and (overdue and (session or client == "stopped")
                       or not waiting and (session is None or not Path(directory).is_dir())):
+            if stopped(row["id"]):
+                return {"status": "registered", **found,
+                        "next": "This Captain was ending on a `Stop condition met:` note, so it is not replaced."}
             if in_app:
                 return owner_opens(_kickoff(command, None, row["id"]))
             return begin(row["id"], directory if Path(directory).is_dir() else cwd or Path.cwd())
@@ -423,7 +453,7 @@ def _open_captain(api, config, config_path, command, cwd, resume, restart, keepe
         return {"status": "pending", **found,
                 "next": "A start was already requested. Look for it and answer any prompt there. Use --restart "
                         "only after verifying that no terminal or app session for it is open."}
-    if session and not (resume or restart):
+    if session and not (resume or restart and waiting):  # --restart repeats only a pending request.
         return {"status": "registered" if row else "unregistered", **found,
                 "next": "Nothing was started. If its terminal is closed, rerun with --resume."}
     if session is None and row:
@@ -433,12 +463,13 @@ def _open_captain(api, config, config_path, command, cwd, resume, restart, keepe
         return (owner_opens(_resume_text(command, None if row else parent), session_id) if session
                 else owner_opens(_kickoff(command, None, parent)))
     if session is None:
-        again = {key: record[key] for key in ("session_id", "cwd", "parent") if key in record}
+        again = {key: record[key] for key in ("session_id", "cwd", "parent", "after_stop") if key in record}
         return _open(config, config_path, {**again, **({"relaunched": True} if keeper else {})},
                      _handoff_kickoff(handoff["kickoff"], session_id) if handoff
                      else _kickoff(command, session_id, parent), resume=False)
     return _open(config, config_path, {"session_id": session_id, "cwd": session["cwd"] or record["cwd"],
-                                       **({"parent": parent} if parent and not row else {})},
+                                       **({"parent": parent} if parent and not row else {}),
+                                       **({"after_stop": True} if record.get("after_stop") and not row else {})},
                  _resume_text(command, None if row else parent), resume=True)
 
 
