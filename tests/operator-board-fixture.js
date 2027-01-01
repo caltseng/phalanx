@@ -14,7 +14,7 @@
     goal: "<img src=x> Choose deployment target.\nTwo targets match.", repo: "example/service",
     stage: "development", status: "waiting_for_input", lastAdvancedAt: hourAgo, createdAt: hourAgo,
     waitReason: "Two targets match the work request.", primaryPrUrl: "javascript:alert(1)",
-    writer: { state: "idle", runtime: "codex", captainId: "cap-2", sessionLink: sessionLink(codexUrl) }
+    writer: { state: "idle", runtime: "claude-code", captainId: "cap-2", sessionLink: sessionLink(null) }
   };
   const running = {
     id: "run", itemId: "item-run", title: "Update telemetry", goal: "Update telemetry", target: "checked_in",
@@ -76,6 +76,7 @@
   const longMerge = {
     ...success, id: "long", title: "Restore recently closed timing without hiding the outcome or age",
     closedAt: minutesBeforeClose(90), itemCreatedAt: minutesBeforeClose(8260), itemActiveStartedAt: minutesBeforeClose(751),
+    writer: { ...success.writer, captainId: "cap-stale" },
     delivery: { ...success.delivery, mergedAt: minutesBeforeClose(92) }
   };
   const combinedMerge = {
@@ -134,8 +135,8 @@
     { id: "cap-1", sessionRef: copilotUrl, state: "active", live: true, stale: false, heartbeatAt: now,
       sessionLink: sessionLink(copilotUrl), runtime: "copilot-app", machineName: "workstation",
       wakeCount: 3, compactionCount: 0, charterRevision: "abcdef1234", focus: ["item-run"] },
-    { id: "cap-2", state: "active", live: true, heartbeatAt: now, sessionLink: sessionLink(codexUrl),
-      runtime: "codex", machineName: "workstation" }
+    { id: "cap-2", state: "active", live: true, heartbeatAt: now, sessionLink: sessionLink(null),
+      runtime: "claude-code", machineName: "workstation" }
   ];
   if (checkActiveLayout) captains[2].handoffNote =
     "A long representative Captain handoff explains the next delivery action without creating a second desktop row";
@@ -414,11 +415,12 @@
     assert([...root.querySelectorAll(".captain-environment .runtime-icon")].every(node =>
       node.getAttribute("aria-label") && node.title && !node.textContent.trim()),
     "Tool icons retain accessible names without runtime text filler");
-    const appIcons = { "GitHub Copilot app": "github-copilot-app", Codex: "codex-app" };
+    const appIcons = { "GitHub Copilot app": "github-copilot-app", Codex: "codex-app",
+      "Claude Code": "claude-app" };
     const markers = [...root.querySelectorAll(".captains .runtime-icon, .items .runtime-icon, .identity-legend .runtime-icon")];
     for (const scope of [".captains", ".items", ".identity-legend"]) {
       const names = new Set(markers.filter(node => node.closest(scope)).map(node => node.getAttribute("aria-label")));
-      assert(names.has("GitHub Copilot app") && names.has("Codex"), "App icons cover " + scope);
+      assert(Object.keys(appIcons).every(name => names.has(name)), "App icons cover " + scope);
     }
     for (const node of markers) {
       const app = appIcons[node.getAttribute("aria-label")];
@@ -1148,7 +1150,7 @@
     captains[2].compactionCount = 1;
     assert(section("captains").querySelector(".captains li").textContent.includes("cap-1"), "Live Captains sort first");
     assert([...section("captains").querySelectorAll(".captain-environment")].map(node => node.title).join("|") ===
-      "GitHub Copilot app · workstation|Codex · workstation|Codex · laptop|Tooling unknown · Machine not reported by this Captain client",
+      "GitHub Copilot app · workstation|Claude Code · workstation|Codex · laptop|Tooling unknown · Machine not reported by this Captain client",
       "Captain icons expose tooling and honest unknown metadata in details");
     checkCompactRows();
     assert(/heartbeat \d+s ago/.test(section("captains").textContent), "Heartbeat age has context and ago");

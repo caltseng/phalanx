@@ -184,7 +184,8 @@
   }
 
   // Vendor app icons, bundled unmodified; see runtime-icons/SOURCES.md. Other runtimes keep the tooling glyph.
-  const RUNTIME_APP_ICONS = new Map([["copilot-app", "github-copilot-app"], ["codex", "codex-app"]]);
+  const RUNTIME_APP_ICONS = new Map([["copilot-app", "github-copilot-app"], ["codex", "codex-app"],
+    ["claude-code", "claude-app"]]);
   const RUNTIME_ICON_BASE = new URL("runtime-icons/", document.currentScript.src).href;
 
   function runtimeIcon(runtime, label) {
