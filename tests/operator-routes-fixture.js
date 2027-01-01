@@ -190,7 +190,7 @@
     doc.open();
     win.onerror = message => errors.push(message);
     win.addEventListener("error", ({ target }) => {
-      if (target !== win) errors.push("Failed to load " + (target.src || target.href));
+      if (target !== win) errors.push("Failed to load " + (target.src || target.href?.baseVal || target.href));
     }, true);
     win.fetch = async (path, options = {}) => {
       calls.push(String(path));
