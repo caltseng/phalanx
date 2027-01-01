@@ -111,18 +111,19 @@ func (tx *Tx) ClaimScoutPage(id string, page int64, claimID, captainID, lease st
 	return err
 }
 
-func (tx *Tx) ScoutCursor(repositoryID string) (*string, error) {
-	var since string
-	err := tx.conn.QueryRowContext(tx.ctx, "SELECT since FROM issue_scout_cursors WHERE repository_id=?", repositoryID).Scan(&since)
+func (tx *Tx) ScoutCursor(repositoryID string) (*storage.ScoutCursor, error) {
+	var result storage.ScoutCursor
+	err := tx.conn.QueryRowContext(tx.ctx, "SELECT since,page FROM issue_scout_cursors WHERE repository_id=?", repositoryID).
+		Scan(&result.Since, &result.Page)
 	if err == storage.ErrNotFound {
 		return nil, nil
 	}
-	return &since, err
+	return &result, err
 }
 
-func (tx *Tx) SetScoutCursor(repositoryID, since string) error {
-	_, err := tx.conn.ExecContext(tx.ctx, `INSERT INTO issue_scout_cursors (repository_id,since) VALUES (?,?)
-		ON CONFLICT(repository_id) DO UPDATE SET since=excluded.since`, repositoryID, since)
+func (tx *Tx) SetScoutCursor(repositoryID, since string, page int64) error {
+	_, err := tx.conn.ExecContext(tx.ctx, `INSERT INTO issue_scout_cursors (repository_id,since,page) VALUES (?,?,?)
+		ON CONFLICT(repository_id) DO UPDATE SET since=excluded.since,page=excluded.page`, repositoryID, since, page)
 	return err
 }
 
@@ -180,6 +181,26 @@ func (tx *Tx) ScoutIntakeItem(key, repositoryID string) (*string, error) {
 		return nil, nil
 	}
 	return &id, err
+}
+
+func (tx *Tx) ScoutIntakeItems(keys, repositoryID string) (map[string]string, error) {
+	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT receipt.idempotency_key,item.id
+		FROM request_receipts AS receipt JOIN work_items AS item ON item.id=`+tx.json("receipt.response_json", "id")+`
+		WHERE receipt.scope=`+tx.text("intake")+` AND receipt.idempotency_key IN (`+tx.jsonStrings()+`) AND item.repository_id=?`,
+		keys, repositoryID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := map[string]string{}
+	for rows.Next() {
+		var key, id string
+		if err := rows.Scan(&key, &id); err != nil {
+			return nil, err
+		}
+		result[key] = id
+	}
+	return result, rows.Err()
 }
 
 func (tx *Tx) HistoricalIssueItems(repositoryID, url string) ([]storage.HistoricalIssueItem, error) {

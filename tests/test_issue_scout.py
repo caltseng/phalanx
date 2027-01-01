@@ -959,22 +959,31 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
         self.due()
         claim = self.claim(captain)
         self.assertEqual((claim["repository_id"], claim["since"], claim["page"]), ("example", None, 1))
+        self.submit(claim, [])
+        self.assertEqual(self.claim(captain)["repository_id"], "second")
+        with write_transaction(self.path) as db:
+            db.execute("UPDATE issue_scout_passes SET page=7 WHERE completed_at IS NULL")
+        self.due()
+        claim = self.claim(captain)
+        self.assertEqual((claim["repository_id"], claim["since"], claim["page"]), ("second", self.cursor("second"), 1))
 
     def test_approved_issue_is_fetched_although_github_lists_no_change(self):
         other = {"user": {"id": 99, "login": "another-author"}, "updated_at": "2026-01-01T00:00:00Z"}
-        rows = [{"number": number, **other} for number in (1, 2, 3)]
+        rows = [{"number": number, **other} for number in (1, 2, 3, 4)]
         missing = set()
         factory, calls = self.github(rows, missing=missing)
         self.wake(factory)
-        for number in (1, 2, 3):
+        for number in (1, 2, 3, 4):
             self.assertEqual(self.decide("approved", number=number)[0], 200)
         rows[1]["body"] = "Changed after approval"
         missing.add(3)
+        rows[3]["pull_request"] = {}  # converted after it was scouted
         calls.clear()
         self.wake(factory)
-        self.assertEqual(calls, ["/user", "/issues", "/issues/1", "/issues/2", "/issues/3",
+        self.assertEqual(calls, ["/user", "/issues", "/issues/1", "/issues/2", "/issues/3", "/issues/4",
                                  "/issues/1/comments", "/issues/2/comments"])
-        self.assertEqual([self.source(number)["state"] for number in (1, 2, 3)], ["imported", "needs_owner", "skipped"])
+        self.assertEqual([self.source(number)["state"] for number in (1, 2, 3, 4)],
+                         ["imported", "needs_owner", "skipped", "skipped"])
         self.assertIn("no longer available", self.source(3)["reason"])
         self.assertEqual(len(self.items()), 1)
         self.due()

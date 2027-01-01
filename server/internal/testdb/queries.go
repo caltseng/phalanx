@@ -44,6 +44,7 @@ func SeedQueries(tx storage.Tx) error {
 		func() error { return tx.RecordArchive("session", "blocked", "reason", "owner", QueryTime) },
 		func() error { return tx.SaveUsage("writer", 1, QueryTime, ptr(`{"state":"partial"}`), nil) },
 		func() error { return tx.InsertScoutPass("pass", 1, QueryTime) },
+		func() error { return tx.SetScoutCursor("repo", QueryTime, 1) },
 		func() error {
 			return tx.RecordScoutSource(storage.ScoutSource{RepositoryID: "repo", Number: 1, URL: "https://github.com/example/repo/issues/1", Fingerprint: "fingerprint", IssueState: "open", State: "needs_owner", Reason: "reason", ObservedBy: "captain", ObservedAt: QueryTime, ResumeTrigger: "wake"})
 		},

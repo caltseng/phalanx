@@ -370,15 +370,17 @@ class GitHubClient:
         return issues, len(data) == SCOUT_PAGE_SIZE, last_updated_at
 
     def scout_issue(self, number: int) -> dict | None:
-        """Read one issue in scouting form; None when it was deleted or moved to another repository."""
+        """Read one issue in scouting form; None when it was deleted, moved or converted to a pull request."""
         operation = "get scouting issue"
         try:
-            data = self._issue_response(number, operation)
+            data, _ = self._request(operation, "GET", f"{self._repo_url}/issues/{number}")
         except GitHubError as error:
             if error.status in (301, 404, 410):
                 return None
             raise
-        return self._scout_issue(data, operation)
+        if not isinstance(data, dict) or data.get("number") != number:
+            raise GitHubError(operation, "invalid scouting issue response")
+        return None if "pull_request" in data else self._scout_issue(data, operation)
 
     def _scout_issue(self, row: dict, operation: str) -> dict:
         try:

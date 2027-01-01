@@ -182,12 +182,14 @@ type Tx interface {
 	ExpiredScoutPage(id string) error
 	ClaimScoutPage(id string, page int64, claimID, captainID, lease string) error
 	// ScoutCursor is nil until a repository's first page is recorded.
-	ScoutCursor(repositoryID string) (*string, error)
-	SetScoutCursor(repositoryID, since string) error
+	ScoutCursor(repositoryID string) (*ScoutCursor, error)
+	SetScoutCursor(repositoryID, since string, page int64) error
 	// ScoutApproved lists owner-approved issues awaiting a fresh observation.
 	ScoutApproved(repositoryID string, limit int) ([]int64, error)
 	// ScoutUnlinked lists open, undeclined issues without a work item.
 	ScoutUnlinked(repositoryID string) ([]int64, error)
+	// ScoutIntakeItems maps the given intake keys (a JSON list) to their existing items.
+	ScoutIntakeItems(keys, repositoryID string) (map[string]string, error)
 	ScoutSource(repositoryID string, number int64) (*ScoutSource, error)
 	ScoutIntakeItem(key, repositoryID string) (*string, error)
 	HistoricalIssueItems(repositoryID, url string) ([]HistoricalIssueItem, error)

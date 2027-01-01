@@ -150,7 +150,8 @@ CREATE TABLE github_observations (
 
 CREATE TABLE issue_scout_cursors (
         repository_id TEXT PRIMARY KEY NOT NULL REFERENCES repositories(id),
-        since TEXT NOT NULL
+        since TEXT NOT NULL,
+        page INTEGER NOT NULL
     );
 
 CREATE TABLE issue_scout_decisions (

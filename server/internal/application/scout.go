@@ -551,13 +551,16 @@ func (a *App) claimScout(ctx context.Context, request contract.ScoutClaim, conti
 			}
 		}
 		repositoryID := repositories[index]
-		since, err := tx.ScoutCursor(repositoryID)
+		// Page numbers only count within a cursor, so the cursor's own page replaces the pass's:
+		// an older server may have left one counted in another order.
+		cursor, err := tx.ScoutCursor(repositoryID)
 		if err != nil {
 			return err
 		}
-		if since == nil {
-			// Page numbers only count within a cursor, so a missing one restarts the baseline.
-			page = 1
+		var since *string
+		page = 1
+		if cursor != nil {
+			since, page = &cursor.Since, cursor.Page
 		}
 		approved, err := tx.ScoutApproved(repositoryID, contract.ScoutApprovedLimit)
 		if err != nil {
@@ -768,8 +771,9 @@ func (a *App) observeScout(tx storage.Tx, repositoryID, repository string, issue
 }
 
 // settleScout reconciles local changes that leave no GitHub update: approved issues
-// GitHub no longer serves, and later manual intake of an issue awaiting import.
-func (a *App) settleScout(tx storage.Tx, repositoryID, repository, captainID string, unavailable []json.Number) error {
+// GitHub no longer serves and, on a repository's final page, later manual intake of an
+// issue awaiting import.
+func (a *App) settleScout(tx storage.Tx, repositoryID, repository, captainID string, unavailable []json.Number, final bool) error {
 	record := func(source *storage.ScoutSource) error {
 		source.ResumeTrigger, source.ObservedBy, source.ObservedAt = scoutResumeTrigger, captainID, timestamp(a.Clock())
 		return tx.RecordScoutSource(*source)
@@ -790,23 +794,37 @@ func (a *App) settleScout(tx storage.Tx, repositoryID, repository, captainID str
 			}
 		}
 	}
+	if !final {
+		return nil
+	}
 	numbers, err := tx.ScoutUnlinked(repositoryID)
+	if err != nil || len(numbers) == 0 {
+		return err
+	}
+	keys := make([]string, len(numbers))
+	for i, number := range numbers {
+		keys[i] = githubIssueKey(repositoryID, repository, strconv.FormatInt(number, 10))
+	}
+	text, err := contract.Canonical(keys)
 	if err != nil {
 		return err
 	}
-	for _, number := range numbers {
+	items, err := tx.ScoutIntakeItems(text, repositoryID)
+	if err != nil {
+		return err
+	}
+	for i, number := range numbers {
+		id, found := items[keys[i]]
+		if !found {
+			continue
+		}
 		source, err := tx.ScoutSource(repositoryID, number)
 		if err != nil {
 			return err
 		}
-		if source.ItemID, err = scoutItem(tx, repositoryID, repository, number, source); err != nil {
+		source.ItemID, source.State, source.Reason = &id, "imported", scoutImportedReason
+		if err := record(source); err != nil {
 			return err
-		}
-		if source.ItemID != nil {
-			source.State, source.Reason = "imported", scoutImportedReason
-			if err := record(source); err != nil {
-				return err
-			}
 		}
 	}
 	return nil
@@ -817,28 +835,31 @@ func (a *App) settleScout(tx storage.Tx, repositoryID, repository, captainID str
 // updates or deletions during a pass can't shift an unread issue past it. Page numbers
 // advance only while a whole page shares the cursor's own timestamp.
 func moveScoutCursor(tx storage.Tx, row *storage.ScoutPass, request contract.ScoutPage) (int64, int64, error) {
+	cursor, err := tx.ScoutCursor(request.RepositoryID)
+	if err != nil {
+		return 0, 0, err
+	}
+	if cursor == nil && row.Page != 1 || cursor != nil && row.Page != cursor.Page {
+		return 0, 0, &Conflict{"Scout page does not match its cursor; the next claim restarts from the cursor"}
+	}
 	if !request.HasMore {
 		started, err := time.Parse(time.RFC3339Nano, row.StartedAt)
 		if err != nil {
 			return 0, 0, fmt.Errorf("Invalid scout start time: %w", err)
 		}
-		return row.RepositoryIndex + 1, 1, tx.SetScoutCursor(request.RepositoryID, timestamp(started.Add(-scoutOverlap)))
+		return row.RepositoryIndex + 1, 1, tx.SetScoutCursor(request.RepositoryID, timestamp(started.Add(-scoutOverlap)), 1)
 	}
 	if request.LastUpdatedAt == nil {
 		return 0, 0, &Conflict{"A full scout page requires last_updated_at"}
 	}
-	since, err := tx.ScoutCursor(request.RepositoryID)
-	if err != nil {
-		return 0, 0, err
-	}
 	next := timestamp(request.LastUpdatedAt.Time)
-	if since == nil || next > *since {
-		return row.RepositoryIndex, 1, tx.SetScoutCursor(request.RepositoryID, next)
+	if cursor == nil || next > cursor.Since {
+		return row.RepositoryIndex, 1, tx.SetScoutCursor(request.RepositoryID, next, 1)
 	}
 	if row.Page == math.MaxInt64 {
 		return 0, 0, errors.New("Scout page exceeds SQLite integer range")
 	}
-	return row.RepositoryIndex, row.Page + 1, nil
+	return row.RepositoryIndex, row.Page + 1, tx.SetScoutCursor(request.RepositoryID, cursor.Since, row.Page+1)
 }
 
 // ScoutCandidates returns the issues that could still be imported, so a claiming Captain
@@ -937,7 +958,7 @@ func (a *App) ScoutPage(ctx context.Context, passID string, request contract.Sco
 				}
 				counts[state]++
 			}
-			if err := a.settleScout(tx, request.RepositoryID, name, *row.CaptainID, request.Unavailable); err != nil {
+			if err := a.settleScout(tx, request.RepositoryID, name, *row.CaptainID, request.Unavailable, !request.HasMore); err != nil {
 				return nil, err
 			}
 			index, page, err := moveScoutCursor(tx, row, request)
