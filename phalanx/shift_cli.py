@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 
-from . import claude_code, codex_threads, quota as quota_source, shift
+from . import claude_captain, claude_code, claude_readiness, codex_threads, publication, quota as quota_source, shift
 from .api_client import APIClient, quote_segment as _q
 from .api_client import repository_remotes
 from .charter import ShiftError, delegated_intake, load_charter, load_config
@@ -246,6 +246,10 @@ def configure_shift_parser(shift):
         action = actions.add_parser(name, parents=[shared], help=help_text)
         for option in ("--captain", "--item", "--execution", "--writer"):
             action.add_argument(option, required=True)
+    publish = actions.add_parser("publish", parents=[shared],
+                                 help="publish a sandboxed writer's pending request with this host's GitHub access")
+    publish.add_argument("--captain", required=True)
+    publish.add_argument("--item", required=True)
     codex = actions.add_parser("codex-thread", parents=[shared],
                                help="open or recover a launch's Codex thread at its worktree and confirm the writer")
     codex.add_argument("--captain", required=True)
@@ -260,13 +264,41 @@ def configure_shift_parser(shift):
     rename = actions.add_parser("codex-rename", parents=[shared], help="rename an exact Codex thread")
     rename.add_argument("--session", required=True)
     rename.add_argument("--name", required=True)
+    actions.add_parser("claude-readiness", parents=[shared],
+                       help="check Claude Code launch prerequisites without changing anything")
+    claude_captain_parser = actions.add_parser(
+        "claude-captain", parents=[shared],
+        help="set up, start, find, resume, succeed or keep this host's visible Claude Code Captain")
+    claude_captain_parser.add_argument("--from", dest="source", type=Path, metavar="CONFIG",
+                                       help="existing Captain config to derive a missing --config from")
+    claude_captain_parser.add_argument("--cwd", type=Path,
+                                       help="Captain directory for a first start (default: this directory)")
+    claude_captain_parser.add_argument("--open-trust", action="store_true",
+                                       help="also open Claude Code at each checkout that still needs the owner's "
+                                            "folder trust answer")
+    again = claude_captain_parser.add_mutually_exclusive_group()
+    again.add_argument("--resume", action="store_true", help="reopen the same session after its terminal closed")
+    again.add_argument("--restart", action="store_true",
+                       help="repeat a pending start or resume after verifying no terminal or app session for it is open")
+    again.add_argument("--keeper", action="store_true",
+                       help="one scheduled pass: recover the Captain only if its session provably stopped")
+    again.add_argument("--refused", metavar="REASON",
+                       help="with --handoff: the desktop app refused start_session with this text and started nothing")
+    claude_captain_parser.add_argument("--handoff", type=Path, metavar="FILE",
+                                       help="start or check the successor for this saved `shift handoff` result; "
+                                            "rerun until it reports ready")
     claude = actions.add_parser("claude-writer", parents=[shared],
                                 help="start or recover a launch's Claude Code session at its worktree and "
                                      "confirm the writer")
     claude.add_argument("--captain", required=True)
     claude.add_argument("--launch", type=Path, required=True, help="the saved `shift launch` result JSON")
-    claude.add_argument("--restart", action="store_true",
-                        help="start again after verifying the earlier terminal never ran the session")
+    outcome = claude.add_mutually_exclusive_group()
+    outcome.add_argument("--restart", action="store_true",
+                         help="start again after verifying the earlier start never ran the session")
+    outcome.add_argument("--refused", metavar="REASON",
+                         help="the desktop app refused start_session with this text and started nothing")
+    claude.add_argument("--app-session", help="the local_<UUID> ID the desktop app returned for this writer")
+    claude.add_argument("--app-link", help="the link list_sessions returned for that app session")
     claude_sessions = actions.add_parser("claude-sessions", parents=[shared],
                                          help="list Claude Code sessions recorded at item worktrees or --cwd")
     claude_sessions.add_argument("--cwd", type=Path, action="append",
@@ -404,10 +436,11 @@ def _read_launch(path):
     return launch
 
 
-def _confirm_writer(api, captain, launch, session_id):
+def _confirm_writer(api, captain, launch, session_id, session_url=None):
     route = f"/v1/items/{_q(launch['item_id'])}/executions/{_q(launch['execution_id'])}/writer"
     confirmed = api(route, method="PATCH", body={
-        "captain_id": captain, "writer_id": launch["writer"]["id"], "session_id": session_id})
+        "captain_id": captain, "writer_id": launch["writer"]["id"], "session_id": session_id,
+        **({"session_url": session_url} if session_url else {})})
     return confirmed.get("writer", confirmed)
 
 
@@ -418,26 +451,131 @@ def _codex_thread_command(api, config, args):
     return {"thread": thread, "writer": _confirm_writer(api, args.captain, launch, thread["session_id"])}
 
 
+def _refused_app_start(api, captain, launch, reason):
+    """Release a reservation the app refused to start and show its item as waiting."""
+    route = f"/v1/items/{_q(launch['item_id'])}"
+    api(f"{route}/executions/{_q(launch['execution_id'])}/writer/withdraw", body={
+        "captain_id": captain, "writer_id": launch["writer"]["id"],
+        "reason": f"never launched: the Claude desktop app refused the session start: {reason}"})
+    api(f"{route}/captain-actions", body={
+        "captain_id": captain, "action": "held",
+        "reason": f"Waiting for the owner to message this Captain in the Claude desktop app, which refused an "
+                  f"unattended session start: {reason}"})
+    return {"status": "waiting", "reason": reason,
+            "next": "Never retry on a turn the owner did not begin. On the owner's next message here, record "
+                    "`shift action --action released` for this item and launch it again. For unattended "
+                    "starts the owner can set claude_code_launch to app-or-terminal."}
+
+
 def _claude_writer_command(api, config, args):
+    _require_claude_code(config)
+    mode = config.get("claude_code_launch", "terminal")
+    if mode == "terminal" and (args.refused is not None or args.app_session or args.app_link):
+        raise ShiftError("The app options need a shift config whose claude_code_launch uses the app")
+    if args.refused is not None and not args.refused.strip():
+        raise ShiftError("--refused needs the app's exact refusal")
+    link = claude_code.app_link(args.app_session, args.app_link)
+    launch = _read_launch(args.launch)
+    plan = claude_code.writer_launch(launch, command=config.get("claude_code"), mode=mode)
+    session_id, worktree = plan["session_id"], plan["worktree"]
+    if plan["unclear"]:
+        return {"status": "pending", "cwd": worktree, "reason": plan["unclear"]}
+    if plan["session"] is not None:
+        if args.app_session and plan["in_terminal"]:
+            raise ShiftError(f"Writer session {session_id} runs in a terminal, so it is not app session "
+                             f"{args.app_session}; inspect both before confirming")
+        result = {"status": "confirmed", "session_id": session_id,
+                  "writer": _confirm_writer(api, args.captain, launch, session_id, link)}
+        if args.app_session:
+            result["app_session_id"] = args.app_session
+        return result
+    staged = claude_code.kickoff_path(worktree)
+    marked = claude_code.carries(staged, plan["nonce"])
+    fallback = staged.with_name(claude_code.FALLBACK_FILE)
+    if args.refused is not None:
+        if not marked:
+            raise ShiftError("This launch has no requested app start to refuse; run the command without --refused")
+        if claude_code.carries(fallback, plan["nonce"]):
+            return {"status": "pending", "session_id": session_id, "cwd": worktree,
+                    "reason": "The terminal fallback was already started. Rerun without --refused once that "
+                              "terminal records its first message."}
+    elif mode != "terminal":
+        if (marked or args.app_session) and not args.restart:
+            reason = ("A start was already requested or reported, and no transcript at cwd carries this writer nonce yet. Look "
+                      "for a session at cwd in list_sessions, including archived ones, and in any fallback "
+                      "terminal. If one exists, open it and rerun this command. Use --restart only after "
+                      "verifying that none exists and no start_session call is in flight.")
+            return {"status": "pending", "cwd": worktree, "reason": reason}
+        claude_code.stage_kickoff(worktree, launch["kickoff"])
+        fallback.unlink(missing_ok=True)
+        return {"status": "not_started", "cwd": worktree, "start_session": plan["start_session"],
+                "next": "Call the app's start_session once with exactly these arguments, then rerun with "
+                        "--app-session and --app-link. If the app refuses, rerun with --refused and its exact "
+                        "text. If the outcome is unknown, rerun without options."}
+    if mode == "app":
+        result = _refused_app_start(api, args.captain, launch, args.refused.strip())
+        staged.unlink(missing_ok=True)
+        return result
+    # Terminal mode, or the owner's configured fallback after the app refused.
+    if marked and not args.restart and args.refused is None:
+        return {"status": "pending", "session_id": session_id, "cwd": worktree, "argv": plan["argv"],
+                "next": "The kickoff was already staged for a start. Rerun once the visible session "
+                        "records its first message; use --restart only after verifying it never ran."}
+    staged = claude_code.stage_kickoff(worktree, launch["kickoff"])
+    if args.refused is not None:
+        fallback.write_text(plan["nonce"], encoding="utf-8")
+    try:
+        started = claude_code.start(plan["argv"], worktree, config.get("claude_code_terminal"))
+    except ShiftError:
+        # Nothing started, so a rerun may start it without --restart.
+        if args.refused is None:
+            staged.unlink()
+        fallback.unlink(missing_ok=True)
+        raise
+    return {"status": "starting" if started else "not_started", "session_id": session_id, "cwd": worktree,
+            "argv": plan["argv"],
+            "next": ("Rerun once the visible session records its first message" if started else
+                     "Start argv unchanged in a new visible terminal at cwd, then rerun")}
+
+
+def _claude_captain_config(args):
+    """Create a missing Claude Code config from --from; an existing one is used unchanged."""
+    if args.config is None or args.home is not None:
+        raise ShiftError("Pass --config with the Claude Code Captain's own shift config path")
+    if args.config.exists():
+        return {"path": str(args.config.resolve()), "created": False}
+    if args.source is None:
+        raise ShiftError(f"{args.config} does not exist; pass --from with an existing Captain config to derive it")
+    dropped = claude_captain.create_config(args.config, args.source)
+    return {"path": str(args.config.resolve()), "created": True, "dropped": dropped}
+
+
+def _claude_captain_command(api, config, args, setup, charter):
+    _require_claude_code(config)
+    if args.handoff and (args.resume or args.keeper):
+        raise ShiftError("--handoff starts or checks a successor; run --resume or --keeper without it")
+    if args.refused is not None and (not args.refused.strip() or not args.handoff
+                                     or config.get("claude_code_launch", "terminal") == "terminal"):
+        raise ShiftError("--refused needs the app's exact text, --handoff and a claude_code_launch that uses the app")
+    handoff = _read_handoff(args.handoff) if args.handoff else None
+    readiness = claude_readiness.readiness(config)
+    result = {"config": setup, "runtime_readiness": readiness,
+              "missing_trust": claude_captain.missing_trust(config, readiness)}
+    if args.open_trust:
+        result["opened_trust_prompts"] = claude_captain.open_trust_prompts(config, readiness)
+        if result["missing_trust"] and not config.get("claude_code_terminal"):
+            result["trust_next"] = "Without claude_code_terminal, run `claude` in each missing_trust checkout"
+    if readiness["blocker"]:
+        return {**result, "captain": {"status": "blocked", "next": readiness["blocker"]}}
+    return {**result, "captain": claude_captain.open_captain(
+        api, config, args.config, _shift_command(config, args.config, None),
+        cwd=args.cwd, resume=args.resume, restart=args.restart, keeper=args.keeper, handoff=handoff,
+        refused=args.refused, charter_revision=charter["revision"])}
+
+
+def _require_claude_code(config):
     if config["runtime"] != claude_code.RUNTIME:
         raise ShiftError("This command needs a shift config whose runtime is claude-code")
-    launch = _read_launch(args.launch)
-    plan = claude_code.writer_launch(launch, command=config.get("claude_code"))
-    session_id, worktree = plan["session_id"], plan["worktree"]
-    if plan["session"] is None:
-        staged = claude_code.kickoff_path(worktree)
-        if staged.exists() and staged.read_text(encoding="utf-8") == launch["kickoff"] and not args.restart:
-            return {"status": "pending", "session_id": session_id, "cwd": worktree, "argv": plan["argv"],
-                    "next": "The kickoff was already staged for a start. Rerun once the visible session "
-                            "records its first message; use --restart only after verifying it never ran."}
-        claude_code.stage_kickoff(worktree, launch["kickoff"])
-        started = claude_code.start(plan["argv"], worktree, config.get("claude_code_terminal"))
-        return {"status": "starting" if started else "not_started", "session_id": session_id, "cwd": worktree,
-                "argv": plan["argv"],
-                "next": ("Rerun once the visible session records its first message" if started else
-                         "Start argv unchanged in a new visible terminal at cwd, then rerun")}
-    return {"status": "confirmed", "session_id": session_id,
-            "writer": _confirm_writer(api, args.captain, launch, session_id)}
 
 
 def _shift_command(config, config_path, home):
@@ -445,20 +583,28 @@ def _shift_command(config, config_path, home):
     return config.get("shift_command") or f"python -m phalanx shift {option}"
 
 
+def _read_handoff(path):
+    """Return one saved `shift handoff` result that names its predecessor Captain."""
+    handoff = json.loads(path.read_text(encoding="utf-8-sig"))
+    if not isinstance(handoff, dict) or not isinstance(handoff.get("captain"), dict):
+        raise ShiftError("The handoff file must hold one `shift handoff` result")
+    if not handoff["captain"].get("id"):
+        raise ShiftError("The handoff does not identify a predecessor Captain")
+    for key in ("kickoff", "session_name"):
+        if not isinstance(handoff.get(key), str) or not handoff[key].strip():
+            raise ShiftError(f"The handoff has no {key}")
+    return handoff
+
+
 def _codex_captain_command(config, args, home=None):
     command = _codex_command(config)
     if args.handoff:
         if args.parent:
             raise ShiftError("--parent applies only to a keeper launch")
-        handoff = json.loads(args.handoff.read_text(encoding="utf-8-sig"))
-        if not isinstance(handoff, dict) or not isinstance(handoff.get("captain"), dict):
-            raise ShiftError("The handoff file must hold one `shift handoff` result")
+        handoff = _read_handoff(args.handoff)
         if handoff.get("successors") != []:
             raise ShiftError("Reconcile the registered successors before launching a Captain")
-        parent = handoff["captain"].get("id")
-        if not parent:
-            raise ShiftError("The handoff does not identify a predecessor Captain")
-        kickoff, name = handoff.get("kickoff"), handoff.get("session_name")
+        parent, kickoff, name = handoff["captain"]["id"], handoff["kickoff"], handoff["session_name"]
     else:
         parent, name = args.parent, "phx captain keeper"
         shift_command = _shift_command(config, args.config, home)
@@ -487,8 +633,10 @@ def run_shift(args):
     if args.shift_command == "prompt":
         print(shift.prompt(args.name))
         return
-    home = None
-    if args.config is None or args.home is not None:
+    home = setup = None
+    if args.shift_command == "claude-captain":
+        setup = _claude_captain_config(args)
+    elif args.config is None or args.home is not None:
         home, args.config = direct_config("shift", args.home)
     config = load_config(args.config, home=home)
     charter = load_charter(config)
@@ -510,6 +658,9 @@ def run_shift(args):
         result = _codex_captain_command(config, args, home)
     elif args.shift_command == "codex-rename":
         result = _codex_rename_command(config, args)
+    elif args.shift_command == "claude-readiness":
+        _require_claude_code(config)
+        result = claude_readiness.readiness(config)
     elif args.shift_command == "claude-sessions":
         directories = args.cwd or [path for path in Path(config["worktrees"]).glob("*") if path.is_dir()]
         result = {"sessions": claude_code.inventory(directories)}
@@ -588,8 +739,10 @@ def run_shift(args):
             "quota": lambda: _quota_command(api, config, args),
             "writer": lambda: _writer_command(api, args),
             "codex-thread": lambda: _codex_thread_command(api, config, args),
+            "claude-captain": lambda: _claude_captain_command(api, config, args, setup, charter),
             "claude-writer": lambda: _claude_writer_command(api, config, args),
             "withdraw": lambda: _withdraw_command(api, args),
+            "publish": lambda: publication.publish(api, config, args.captain, args.item),
         }
         result = handlers[args.shift_command]()
         # Kickoffs embed work_command, so flag a partial client adoption before writers launch.

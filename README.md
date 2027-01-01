@@ -77,7 +77,7 @@ The stage and recovery contract is shared; integration status varies by runtime.
 | --- | --- | --- | --- |
 | GitHub Copilot app | `copilot-app` | Field-piloted | `ghapp://sessions/<UUID>` |
 | Codex app | `codex` | Field-piloted | `codex://threads/<UUID>` |
-| Claude Code | `claude-code` | [Adapter](docs/claude-code.md) and contract tests; live pilot pending ([audit](docs/pilots/claude-code-audit.md)) | `claude-code://sessions/<UUID>` |
+| Claude Code | `claude-code` | [Adapter](docs/claude-code.md) and contract tests; terminal or [desktop app](docs/claude-code.md#desktop-app-sessions) sessions; live Captain wakes observed, pilot open ([audit](docs/pilots/claude-code-audit.md)) | `claude-code://sessions/<UUID>` |
 | GitHub Copilot CLI | None | Not yet audited; no Phalanx adapter ([PH-23](IMPLEMENTATION_PLAN.md#remaining-roadmap-work)) | None |
 
 See the [runtime capabilities](docs/runtime-capabilities.md) for each native operation.

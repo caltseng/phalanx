@@ -1,9 +1,11 @@
 # Claude Code runtime
 
-Claude Code runs Phalanx Captains and writers as visible terminal sessions that open by
-worktree path, like the [Codex launcher](codex-launch.md). The shared stage and recovery
-contract is unchanged. The adapter is covered by contract tests, but no live Claude Code pilot
-has run yet; see the [Claude Code audit](pilots/claude-code-audit.md) for remaining gaps.
+Claude Code runs Phalanx Captains and writers as visible sessions that open by worktree path,
+like the [Codex launcher](codex-launch.md). They run in terminals by default, or in the
+[Claude desktop app](#desktop-app-sessions) if the owner selects it. The shared stage and recovery
+contract is unchanged. The adapter is covered by contract tests, and a live Captain has run
+scheduled wakes. The pilot stays open; see the [Claude Code audit](pilots/claude-code-audit.md)
+for measurements and remaining gaps.
 
 ## Configuration
 
@@ -11,29 +13,271 @@ Set the shift config's `runtime` to `claude-code`. `session_workspace` is not ne
 
 - Optional `claude_code` is the Claude Code client argv that `shift claude-writer` starts.
   Default: `["claude"]`. Writer permission flags, such as `--permission-mode`, are the owner's
-  trust decision.
+  trust decision. On Windows, name a `.cmd` client by its bare name on `PATH`; `start` cannot run
+  one from a full path that contains spaces.
 - Optional `claude_code_terminal` is an argv prefix that opens a new visible terminal and runs
   the rest of its arguments in the current directory, such as `["cmd", "/c", "start", ""]` on
-  Windows. Without it, `shift claude-writer` returns the command to start instead.
+  Windows. The empty argument is the window title that `start` expects; keep it. Without this
+  setting, `shift claude-writer` returns the command to start instead.
+
+- Optional `claude_code_launch` selects where writers start: `terminal` (default), `app`, or
+  `app-or-terminal`, which also needs `claude_code_terminal`. See
+  [Desktop app sessions](#desktop-app-sessions).
+
+Phalanx starts that terminal without the Captain's Claude Code session markers. On Windows it
+also adds `PATH` directories installed since the Captain started, so no wrapper script is needed.
+A launcher that hands off to an already running terminal program may not pass this environment on.
+On macOS and Linux, restart the Captain if its `PATH` predates a new tool directory.
 
 `shift start` records a UUID session reference as `claude-code://sessions/<UUID>`. It scopes
-the identity but has no openable link, so Scribe shows it as a recorded session.
+the identity but has no openable link, so Scribe shows it as a recorded session. Writers in the
+desktop app are the exception: Scribe opens them with the link the app reported.
 
 ## Runtime capabilities
 
 See the Claude Code column in [runtime capabilities](runtime-capabilities.md).
 
+## Check readiness
+
+Before registering a Captain, run `phx shift claude-readiness`. It needs no Phalanx token and
+reports every prerequisite at once, without account details. Phalanx changes nothing, though
+Claude Code may update its own startup bookkeeping when asked for its sign-in status. Tools are
+looked up on the `PATH` that writers start with:
+
+| Check | States | Who fixes it |
+| --- | --- | --- |
+| `claude_cli`, `gh_cli` | `found`, **`missing`** | Agent installs it |
+| `claude_login`, `gh_login` | `signed_in`, **`signed_out`**, `unknown` | Owner runs `claude auth login` or `gh auth login` |
+| `claude_code_terminal` | `configured`, `not_configured` | Agent sets it; writers can still be started manually |
+| `repository_trust`, per mapped repository | `trusted`, `untrusted` (holds back only that repository), `unknown` | Owner answers the prompt in that checkout; see [Folder trust](#folder-trust) |
+
+`actions` lists the exact fix and its `actor` for each check that isn't ready. The Captain applies
+`agent` fixes within its authority and asks the owner for `owner` fixes. States in bold block launches.
+`unknown` never blocks: a tool timed out (10 seconds each), GitHub couldn't be reached,
+`claude_code` is a wrapper, or Claude Code has never run with this configuration directory.
+With `claude_code_launch` set to `app`, only the `gh` and trust checks run; the app has its own
+client and sign-in.
+
+`shift start`, every heartbeat or wake, and `shift launch` repeat the check as
+`runtime_readiness`. A blocker appears on that Captain in Scribe and stops it from running
+`shift launch`, including for report items, replays and replacements; its running writers and
+other eligible Captains continue. After a fix, run `shift heartbeat` or wait for the next wake
+to clear it; don't rerun `shift start`. Phalanx never signs in, answers trust
+prompts or edits permission settings.
+
+### Folder trust
+
+Claude Code [documents](https://code.claude.com/docs/en/permissions#project-allow-rules-and-workspace-trust)
+(checked 2027-01-01) how it applies the folder trust answer:
+
+- In a Git repository, trust belongs to the repository root. A linked worktree uses its **main
+  checkout's** root, so one answer in the mapped checkout covers every item worktree.
+- Trusting a parent folder doesn't cover a repository inside it. Trusting `worktrees` or a folder
+  of checkouts therefore doesn't help writers.
+- Trust given in the home directory is never saved.
+
+Phalanx reads the recorded answers from Claude Code's `.claude.json` and never writes them. A
+repository without one is `untrusted`: its items wait with the fix as their pickup reason while the
+Captain launches other repositories. Once the owner answers, the next heartbeat or wake releases
+them. Trust is `unknown`, and never blocks, when that file can't be read, `claude_code` is a
+wrapper, writers run only in the desktop app, or the mapped path isn't a main checkout. If Claude
+Code doesn't ask in a checkout listed as `untrusted`, update it; older versions may apply trust
+differently.
+
 ## Start a Captain
 
-1. Start the Captain in a visible terminal with a fresh UUID, for example
-   `claude --session-id <UUID>`, and ask it to print `phx shift prompt captain` and follow it.
-   Its first wake registers it with `shift start --session-ref <that UUID>`.
-2. Wake the Captain every 5 minutes from its own session: after each wake it waits within its
-   shell timeout, for example `sleep 300` (PowerShell `Start-Sleep 300`), then runs the
-   wake prompt. Read `compaction_count` for its own ID from
+Run one command, from any terminal that has `PHALANX_RUNNER_TOKEN`:
+
+```text
+phx shift --config captain-claude.json claude-captain --from captain.json --cwd <Captain directory> --open-trust
+```
+
+1. **Config.** If `--config` doesn't exist, it is derived from the `--from` Captain config. Repository
+   mappings and shared settings are kept; `session_workspace`, `codex_app_server` and `account` are
+   dropped; `shift_command` is pointed at the new file. Windows gets the documented terminal
+   setting; on macOS and Linux set `claude_code_terminal` yourself. An existing file is used
+   unchanged, and the `--from` file is never changed.
+2. **Trust.** `missing_trust` lists every mapped repository without a confirmed answer.
+   `--open-trust` also opens Claude Code in each `untrusted` checkout, so the owner can answer them
+   all in one pass and close those windows. Without a configured terminal, run `claude` in each
+   listed checkout instead. Phalanx never answers.
+3. **Session.** It opens a visible terminal with a fixed session UUID and the standard Captain
+   kickoff. The Captain registers itself. It has no parent unless the last Claude Code Captain to
+   end on this host left no successor, which it then replaces. Captains on other runtimes, their writers and their worktrees are left alone.
+
+Rerun the same command at any time; it never opens a second session for a Captain it can find:
+
+| `captain.status` | Meaning | Next step |
+| --- | --- | --- |
+| `starting`, `resuming` | A terminal was opened | Answer any prompt there |
+| `not_started` | No terminal is configured, or `claude_code_launch` uses the desktop app | Follow `next` |
+| `pending` | A start was requested but has recorded nothing, or a Claude Code Captain on this host ended under ten minutes ago and its successor may be starting | Find it. Use `--restart` only after verifying that none is open |
+| `running`, `unregistered` | The session exists but hasn't registered | Let it finish its first wake |
+| `registered` | The Captain is registered | None. If its terminal closed, add `--resume` |
+| `ambiguous` | Several Claude Code Captains are registered from this host | Hand off or retire all but one |
+| `blocked` | A [readiness](#check-readiness) blocker stops launches | Apply the fix |
+
+If an abandoned start never registered and the owner started and registered a Captain by hand, the
+command reports that Captain instead, even with `--restart`. `--restart` repeats only a `pending`
+request; to reopen a session that has already recorded activity, use `--resume`. A stale Captain that
+already has a successor is never reported or resumed.
+
+`--resume` reopens the same session in its original directory, including one started by hand or by a
+handoff. It refuses while Claude Code lists that session as open. That list is undocumented, so check
+that the terminal is closed first. The session ID is kept beside the config in
+`<config name>.claude-captain.json`; don't delete it while that Captain is open. Delete it only if
+that Captain's registration was removed from Phalanx, which otherwise shows as `unregistered`.
+
+Then, in the Captain session:
+
+1. Wake the Captain every 5 minutes from its own session, using one of:
+   - **Scheduled task:** ask the Captain to create a recurring `CronCreate` task with schedule
+     `*/5 * * * *` and the wake prompt. See [Scheduled wakes](#scheduled-wakes).
+   - **Sleep loop:** after each wake the Captain waits within its shell timeout, for example
+     `sleep 300` (PowerShell `Start-Sleep 300`), then runs the wake prompt. Use this when
+     scheduled tasks are unavailable, such as with `CLAUDE_CODE_DISABLE_CRON=1`.
+2. Read `compaction_count` for the Captain's own ID from
    `shift claude-sessions --cwd <Captain directory>` when it heartbeats.
 
-## Launch a writer
+### Scheduled wakes
+
+The task belongs to the visible Captain session. Per the
+[Claude Code documentation](https://code.claude.com/docs/en/scheduled-tasks) (checked 2027-01-01):
+
+| Event | What happens to the wake |
+| --- | --- |
+| Session idle | `*/5 * * * *` runs 4 minutes 45 seconds after the previous run. |
+| Session busy | The wake waits for the current turn to end, then fires once, however many were due. |
+| Session closes | Wakes stop. |
+| `claude --resume` or `--continue` | Restores an unexpired recurring task, but not if the session was exited with **Exit and stop tasks**. Missed wakes aren't replayed; the next due one runs. |
+| 30 days after creation | The task runs one last time if the session is still running, then deletes itself. Tasks created before v2.1.330 expire after 7 days. |
+
+Captains normally [rotate](../phalanx/prompts/captain.md#authority-and-shift-lifetime) well before
+expiry, and each successor schedules its own wake. To keep a longer-lived session waking, cancel
+and recreate the task before it expires.
+
+### Recover missed wakes
+
+Scribe shows the Captain as stale and raises `captain_stale` or `no_live_captain` once its
+heartbeat passes the [stale window](direct-path.md#captain-shifts-and-handoff). First rule out a
+[shared outage](../phalanx/prompts/captain.md#shared-apicontrol-plane-outages). Then run
+`phx shift status`: if this Captain has ended, or a successor or another live Captain exists, don't
+resume or wake it; the live Captain [retires](direct-sessions.md#retiring-stale-captain-registrations)
+a stale registration. If status can't be read, retry before resuming. Otherwise find the Captain's
+terminal:
+
+- **Terminal open:** answer any waiting permission prompt or let the running turn finish; a due
+  wake then fires. If the session is idle and nothing fires, ask it to list its scheduled tasks
+  (`CronList`), recreate the wake if it is missing and run the wake prompt now.
+- **Terminal closed:** rerun the [start command](#start-a-captain) with `--resume`. It reopens the
+  same session and tells it to keep its registration, check `CronList`, recreate the wake only if it
+  is missing and wake now. Restart a sleep loop the same way.
+- **Session can't be resumed:** let the [scheduled keeper](#keep-it-running) start one successor, or
+  follow the [keeper](../phalanx/prompts/keeper.md) recovery steps. Never start a second Captain while
+  the first may still be running.
+
+## Start the successor at shift end
+
+The ending Captain saves its `shift handoff` result outside any repository, then runs this from its
+own session:
+
+```text
+phx shift --config captain-claude.json claude-captain --handoff <file>
+```
+
+It opens one visible terminal with a new session UUID and the handoff's kickoff. The successor
+schedules its own wakes, then registers that UUID with the ending Captain as its parent. Rerun the
+same command on each wake; reruns find that start and never open another.
+
+| `captain.status` | What the ending Captain does |
+| --- | --- |
+| `starting`, `pending`, `running`, `unregistered` | Keep its own wakes and stay `ending`. Answer any prompt in the new terminal |
+| `registered` | The successor is registered but hasn't recorded two wakes. Keep waiting |
+| `ready` | The successor is live and has recorded two wakes. End the shift |
+| `ambiguous` | More than one successor is open, or the only one ended. Reconcile before ending |
+
+Two wakes show that the schedule repeats. Don't end before `ready`, even after the usual 30 minutes;
+ask the owner to look at the new session instead.
+
+**Desktop app.** With `claude_code_launch` set to `app` or `app-or-terminal`, the first run returns
+`start_session`. Call that tool once with the arguments unchanged, then rerun. If the app refuses
+([unattended starts](#unattended-starts)), rerun with `--refused "<exact text>"`:
+
+- **`app`:** the result is `waiting`. The Captain stays on shift until the owner next messages it,
+  then reruns with `--restart` and calls `start_session` during that turn.
+- **`app-or-terminal`:** the successor opens in the configured terminal.
+
+## Keep it running
+
+The keeper is one short command that an OS scheduler runs every 10 minutes. It isn't a Claude
+session and uses no tokens:
+
+```text
+phx shift --config captain-claude.json claude-captain --keeper
+```
+
+It acts only when it can prove that the Captain's session stopped:
+
+1. Claude Code listed a client process for that exact session, and that process is gone. The keeper
+   remembers the process while it is open, so it must have run at least once before the crash unless
+   Claude Code left its own record behind.
+2. The session has recorded nothing for ten minutes, so the keeper doesn't race someone reopening it.
+3. The Phalanx API answers. During an outage the command fails and starts nothing.
+
+If another Claude or Node process reuses a closed client's process ID, the session looks open until that
+process exits. Missed heartbeats alone never count. Without proof it reports that and starts nothing; check the
+terminal and use `--resume`. Claude Code's process list is undocumented, so a future version could
+make the keeper stop recovering until Phalanx is updated.
+
+| Situation | What the keeper does |
+| --- | --- |
+| Session stopped | Resumes the same session and registration in a visible terminal |
+| The resumed session shows no activity for ten minutes, or its transcript or directory is gone | Starts one successor with the lost Captain as its parent |
+| Captain ended over ten minutes ago without a successor | Starts one, unless any Captain is live or it ended with `Stop condition met:` under the current charter |
+| Captain left a `Stop condition met:` note under the current charter, but a successor that never registered is still recorded | Opens nothing and says why. Drops the record once that Captain has ended and the session is closed. A successor the owner starts after the stop is kept as usual |
+| A new session closed before recording anything | Repeats that start once |
+| A requested start is still waiting, for example at a prompt | Nothing; the owner answers it, or uses `--restart` after verifying that it closed |
+| The Captain being replaced came back or already has a successor | Drops the replacement that never registered |
+| No Claude Code Captain has run on this host | Nothing; [start the first one](#start-a-captain) yourself |
+
+A lock and the session record beside the config make overlapping keepers, retries and restarts find
+the same start. Use one config and one keeper per host. A late session that finds it was replaced
+stops instead of registering. Other Captains, writers, bindings and worktrees are never changed.
+
+**Schedule it** in the signed-in user's desktop session, so its terminals are visible. Use the
+config's `shift_command`, including whatever loads `PHALANX_RUNNER_TOKEN`; don't put the token in the
+schedule. Set `claude_code_terminal` first. These schedules haven't been run in a live pilot:
+
+- **Windows:** save the command in a script and run
+  `schtasks /Create /TN "Phalanx Captain keeper" /SC MINUTE /MO 10 /IT /TR "<script>"`. `/IT` runs it
+  only while that user is signed in. By default, Task Scheduler skips tasks on battery power.
+- **macOS:** use a LaunchAgent with `StartInterval` 600 and `AbandonProcessGroup` true, so the
+  terminal outlives the pass.
+- **Linux:** use a systemd user timer whose service sets `KillMode=process`, with the desktop
+  session's display variables. Plain `cron` has no display.
+
+**To stop a Captain on purpose,** disable the schedule first, or let the Captain end its shift with a
+note that starts `Stop condition met:`. Otherwise the keeper reopens it.
+
+With `claude_code_launch` set to `app`, only the owner can open a session, so the keeper writes the
+kickoff file and returns `not_started`. With `app-or-terminal` it opens the session in the terminal;
+don't also open it in the app.
+
+### What stops when something closes
+
+| What closes | What stops | What brings it back |
+| --- | --- | --- |
+| Captain's terminal window or tab | That Captain and its wakes. Writers in other terminals continue | Keeper, within about 20 minutes |
+| A terminal program holding several tabs | Every Captain and writer session in it | Keeper for the Captain; the Captain then [recovers its writers](direct-sessions.md#failure-and-recovery) |
+| Claude desktop app | Captains and writers that run in the app, and their wakes | Owner reopens the app and session. The keeper does so only with `app-or-terminal`, in a terminal |
+| Sign-out, restart or shutdown | Every session and the keeper | Keeper, once the owner signs in again |
+| Sleep | Everything pauses | Resumes on wake; the keeper sees the same process |
+
+The Phalanx server, queue and worktrees aren't affected, unless the server runs on that computer.
+The keeper never signs in, answers trust or permission prompts, or changes permission settings. A
+session waiting at a prompt counts as open and needs the owner.
+
+## Launch a writer in a terminal
 
 1. The Captain saves a [per-writer launch file](direct-sessions.md#per-writer-launch-files) and runs
    `shift claude-writer --captain <ID> --launch <file>`.
@@ -42,9 +286,94 @@ See the Claude Code column in [runtime capabilities](runtime-capabilities.md).
    the session to read it.
 3. With `claude_code_terminal` set, Phalanx opens the terminal. Otherwise the result's `argv`
    must be started unchanged in a new visible terminal at its `cwd`, by the Captain or the owner.
+   If the launcher or client executable cannot be found or started, the command fails without
+   staging a start; fix the named setting and rerun.
 4. Rerun the command until it reports `confirmed`. A `pending` result means a start was already
    staged: verify that terminal before using `--restart`, and never start a second one.
 5. Report inventory from `shift claude-sessions` on every wake. Entries with an `error` were
    launched elsewhere; inspect them, never adopt them. Treat a missing transcript as
    absence only for the configured Claude Code directory (`CLAUDE_CONFIG_DIR` or `~/.claude`)
    on this host.
+
+## Desktop app sessions
+
+With `claude_code_launch` set to `app` or `app-or-terminal`, the Captain is itself a session in the
+Claude desktop app and starts each writer with the app's `start_session` tool. The Phalanx CLI
+can't call app tools, so a terminal Captain can't start app writers. The
+[audit](pilots/claude-code-audit.md#desktop-app-sessions-2027-01-01) separates what was observed
+from what still needs a live pilot.
+
+### Start or move the Captain
+
+1. In the app, open a session on the Captain directory. Tell it, in your own words, to act as the
+   Phalanx Captain and to start each writer as its own app session in the worktree Phalanx
+   prepared. The app allows starts in another folder only when you asked for them.
+2. Have it print `phx shift prompt captain` and follow it. It registers with the transcript UUID
+   from its `CLAUDE_CODE_SESSION_ID`. `CLAUDE_CODE_HOST_SESSION_ID` is the app's local ID; don't
+   register that one.
+3. It wakes itself every 5 minutes as described in [Scheduled wakes](#scheduled-wakes). Keep the
+   app running. Check `CronList` after reopening the app or the session.
+
+To move from a live terminal Captain, run the ordinary
+[handoff](../phalanx/prompts/captain.md#ending-a-shift) there, give its `kickoff` to the new app
+session and let it register with `--parent`. Set `claude_code_launch` once the app Captain is
+registered. Confirmed terminal writers keep their sessions, bindings and worktrees. Settle
+unconfirmed launches before the handoff; if one remains, either mode finds its session by nonce.
+
+### Launch an app writer
+
+1. Run `shift claude-writer --captain <ID> --launch <file>`. The first run stages the kickoff and
+   returns `not_started` with `start_session`: the exact arguments for the app tool. `cwd` is the
+   prepared worktree in the system's own spelling (the app refuses others) and `use_worktree` is
+   false, so the app creates no worktree.
+2. Call `start_session` once with those arguments unchanged.
+3. Read the session's `link` from `list_sessions`, then rerun the command with
+   `--app-session <local ID> --app-link <link>`. Repeat until it reports `confirmed`. Omit
+   `--app-link` if the app returns no link; never build one.
+
+| Result | Meaning | Next step |
+| --- | --- | --- |
+| `confirmed` | One transcript at the worktree carries the exact nonce, and the writer is bound to it | None |
+| `pending` | A start was requested but not recorded, or several sessions carry the nonce | Follow `reason`. Use `--restart` only after `list_sessions`, including archived sessions, shows none at `cwd` |
+| `waiting` | The app refused the start; the reservation is released and the item is held | See [Unattended starts](#unattended-starts) |
+
+### Two IDs, one session
+
+The writer's `session_id` is the transcript UUID. The app's `local_<UUID>` ID is kept in the
+writer's `session_url`, the `claude://` link that Scribe opens on the computer running the app.
+On heartbeats, report the UUID with `--session` and the local ID with
+`--session-alias <UUID> <local ID>`, so they count as one session. Without an app link, and for
+Captains, Scribe shows a recorded session that it can't open.
+
+### Unattended starts
+
+The app's instructions say it refuses `start_session` on turns begun by another session's message
+or an automated event. A scheduled wake is expected to count as one. Never work around a refusal,
+for example by relaying the request through another session. Rerun `shift claude-writer` with
+`--refused "<exact text>"`, only when the app said it started nothing. Then:
+
+- **`app`:** Phalanx withdraws the reservation and records a `held` action, so Scribe shows the item
+  as waiting for the owner. When the owner next messages the Captain, it records
+  `shift action --action released` for each such item and launches it during that turn.
+- **`app-or-terminal`:** Phalanx starts that writer in the configured terminal. Choose this to keep
+  unattended dispatch working.
+
+### Messages and permissions
+
+Message a writer with `SendMessage`, using its name from `ListAgents`. Terminal and app sessions on
+the same computer are both listed. A session in a different permission mode can hold or drop the
+message and nothing reports back from an app session, so check the writer's Phalanx progress rather
+than assuming delivery. The owner chooses the app's permission mode.
+
+### Archive
+
+Archiving stops the session, and the app may delete its worktree, including files Git ignores.
+Anthropic doesn't document what happens to a worktree the app didn't create. Until the pilot shows
+that the app keeps it, don't call `archive_session` for a session whose folder is a Phalanx worktree:
+record `archive-result --outcome blocked` with that reason. Turn off
+**Auto-archive sessions after PR merge or close** in the app's Code settings for the same reason.
+
+For a Captain or helper with no Git worktree, call `archive_session` once after the
+[creator-owned cleanup](../phalanx/prompts/cleanup.md#creator-owned-cleanup) checks pass and the
+owner has agreed to archive that session, which the tool requires. Pass its local ID, and record
+the result under the transcript UUID.

@@ -7,10 +7,9 @@ import hashlib
 import os
 from pathlib import Path
 import re
-import tempfile
 from urllib.parse import unquote, urlsplit
 
-from .cli_errors import WorkspaceError
+from .cli_errors import WorkspaceError, WorkspaceGitError
 from .file_lock import wait_file_lock
 from .git import git_text, run_git
 from .transitions import item_branch, item_digest
@@ -24,7 +23,7 @@ class Workspace:
     detached: bool = False
 
 
-git = partial(git_text, error=WorkspaceError)
+git = partial(git_text, error=WorkspaceGitError)
 READ_ONLY_GIT_FLAGS = ("--no-lazy-fetch", "--no-replace-objects")
 
 # Used only when Git resolves no identity at any level, so writer commits don't fail.
@@ -65,7 +64,7 @@ def read_only_status(path: Path) -> str:
         if any(entry.startswith("160000 ") for entry in entries.split("\0")):
             raise WorkspaceError(f"Read-only status cannot verify submodules: {path}")
     filters = run_git(path, "config", "--null", "--name-only", "--get-regexp",
-                      r"^filter\..*\.(clean|process)$", check=False,
+                      r"^filter\..*\.(clean|smudge|process)$", check=False,
                       allowed_returncodes=(0, 1), error=WorkspaceError)
     drivers = {key.rsplit(".", 1)[0] for key in
                filters.stdout.decode("utf-8", errors="surrogateescape").split("\0") if key}
@@ -73,17 +72,20 @@ def read_only_status(path: Path) -> str:
         raise WorkspaceError(f"Read-only status cannot disable a Git filter whose name contains '=': {path}")
     # Never run external converters or silently compare raw bytes in their place.
     overrides = tuple(arg for driver in sorted(drivers) for arg in (
-        "-c", f"{driver}.clean=", "-c", f"{driver}.process=", "-c", f"{driver}.required=true"))
+        "-c", f"{driver}.clean=", "-c", f"{driver}.smudge=", "-c", f"{driver}.process=",
+        "-c", f"{driver}.required=true"))
     return status(path, "--ignore-submodules=all", git_flags=(*READ_ONLY_GIT_FLAGS, *overrides))
 
 
 def symbolic_head(path: Path, *flags: str, allow_detached: bool = False) -> str | None:
     """Return HEAD's symbolic ref, or None for a detached HEAD when the caller allows it."""
-    if not allow_detached:
-        return git(path, "symbolic-ref", *flags, "HEAD").rstrip("\n")
-    result = run_git(path, "symbolic-ref", "-q", *flags, "HEAD", error=WorkspaceError,
+    result = run_git(path, "symbolic-ref", "-q", *flags, "HEAD", error=WorkspaceGitError,
                      check=False, allowed_returncodes=(0, 1))
-    return result.stdout.decode("utf-8", errors="surrogateescape").rstrip("\n") if not result.returncode else None
+    if not result.returncode:
+        return result.stdout.decode("utf-8", errors="surrogateescape").rstrip("\n")
+    if not allow_detached:
+        raise WorkspaceError(f"HEAD is detached in {path}")
+    return None
 
 
 def _remote_identity(remote: str, checkout: Path) -> tuple:
@@ -123,6 +125,13 @@ def _remote_identity(remote: str, checkout: Path) -> tuple:
             raise WorkspaceError("GitHub origin needs an owner and repository")
         return ("github", path)
     return (transport, host, port, path)
+
+
+def verify_registered_origin(path: Path, remotes) -> None:
+    """Verify that a worktree's effective origin is one of the registered remotes."""
+    origin = git(path, "remote", "get-url", "--all", "origin").rstrip("\n")
+    if _remote_identity(origin, path) not in {_remote_identity(remote, path) for remote in remotes}:
+        raise WorkspaceError(f"Origin of {path} is not a registered repository")
 
 
 def _item_branch(item_id: str) -> str:
@@ -165,7 +174,7 @@ class WorkspaceManager:
 
     def verify_origin_transport(self) -> None:
         """Verify that the effective origin URL still matches after Git URL rewrites."""
-        origin = git(self.checkout, "remote", "get-url", "origin").rstrip("\n")
+        origin = git(self.checkout, "remote", "get-url", "--all", "origin").rstrip("\n")
         if _remote_identity(origin, self.checkout) != self.expected_remote:
             raise WorkspaceError("Origin transport resolves to a different repository")
 
@@ -294,6 +303,7 @@ class WorkspaceManager:
             raise WorkspaceError("A development base branch is required")
         git(self.checkout, "check-ref-format", f"refs/heads/{branch}")
         if fetch:
+            self.verify_origin_transport()
             git(self.checkout, "-c", "credential.interactive=false", "fetch", "--quiet",
                 "origin", f"+refs/heads/{branch}:{ref}")
         sha = git(self.checkout, "show-ref", "--verify", "--hash", ref).strip()
@@ -324,16 +334,16 @@ class WorkspaceManager:
             else:
                 commit = None
             if not registered:
+                # Waiting for the lock can take long, and adding a worktree may download files from origin.
+                self.verify_origin_transport()
                 try:
                     self.root.mkdir(parents=True, exist_ok=True)
-                    with tempfile.TemporaryDirectory(prefix="phalanx-hooks-") as empty_hooks:
-                        hooks = f"core.hooksPath={Path(empty_hooks).as_posix()}"
-                        if commit is not None:
-                            # Reserve both refs together so retries can attach the
-                            # branch without resetting its tip.
-                            git(self.checkout, "-c", hooks, "update-ref", "--stdin",
-                                 stdin=f"create {branch_ref} {commit}\ncreate {owner_ref} {commit}\n")
-                        git(self.checkout, "-c", hooks, "worktree", "add", "--", str(path), branch)
+                    if commit is not None:
+                        # Reserve both refs together so retries can attach the
+                        # branch without resetting its tip.
+                        git(self.checkout, "update-ref", "--stdin",
+                            stdin=f"create {branch_ref} {commit}\ncreate {owner_ref} {commit}\n")
+                    git(self.checkout, "worktree", "add", "--", str(path), branch)
                 except OSError as exc:
                     raise WorkspaceError(f"Cannot prepare workspace at {path}: {exc}") from exc
             snapshot = self._snapshot(path, branch, common)

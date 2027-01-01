@@ -181,7 +181,7 @@
     function captain(row) {
       return {
         id: row.id, state: row.state, live: row.live === true,
-        runtime: row.runtime, machineName: row.machine_name,
+        runtime: row.runtime, machineName: row.machine_name, launchBlocker: row.launch_blocker,
         sessionLink: row.session_link,
         stale: row.stale === true, heartbeatAt: row.heartbeat_at, wakeCount: row.wake_count,
         compactionCount: Number.isSafeInteger(row.compaction_count) && row.compaction_count >= 0

@@ -18,9 +18,11 @@ import socket
 import stat
 from string import Template
 
+from . import publication
 from .api_client import APIError, quote_segment as _q
 from .api_client import ExecutionPaginationError, RepeatedExecutionCursor, iter_executions, repository_remotes
 from .charter import ShiftError, WRITER_STALL_DEFAULT_SECONDS
+from . import claude_code, claude_readiness
 from .work_cli import CREDENTIAL, KICKOFF
 from .external_delivery import PULL_URL
 from .flag_actions import owner_cleanup_flag, required_flag_actions
@@ -66,7 +68,13 @@ def shift_bounds(captain, charter, now=None):
             "compaction_count": compactions, "handoff_due": due}
 
 
-def pickup_scope(api, charter, config=None, *, remotes=None):
+def runtime_readiness(config):
+    if config and config.get("runtime") == claude_code.RUNTIME and not config.get("workspace_read_only"):
+        return claude_readiness.readiness(config)
+    return {}
+
+
+def pickup_scope(api, charter, config=None, *, remotes=None, readiness=None):
     repositories = {}
     if config is not None:
         registered = repository_remotes(api) if remotes is None else remotes
@@ -82,6 +90,8 @@ def pickup_scope(api, charter, config=None, *, remotes=None):
                     manager.resolve_origin_base(base)
                 except WorkspaceError as error:
                     reason = f"Checkout blocked: {repository} on origin/{base}: {error}"
+            if reason is None and readiness:
+                reason = readiness.get("repository_blocks", {}).get(repository)
             repositories[repository] = reason
     scope = {"repositories": repositories, "charter_repositories": charter["repositories"]}
     # Provider scope for owner-set scoped dispatch pauses; account is optional operator config.
@@ -91,6 +101,8 @@ def pickup_scope(api, charter, config=None, *, remotes=None):
         for key in ("runtime", "account"):
             if config.get(key):
                 scope[key] = config[key]
+        if readiness and readiness["blocker"]:
+            scope["launch_blocker"] = readiness["blocker"]
     return scope
 
 
@@ -109,19 +121,21 @@ def _mapping_block(config, repository, mapping):
 
 def start(api, charter, session_ref, parent_id=None, *, runtime=None, config=None):
     session_ref = session_reference(session_ref, runtime)
+    readiness = runtime_readiness(config)
     body = {"session_ref": session_ref, "charter_revision": charter["revision"],
-            "pickup": pickup_scope(api, charter, config)}
+            "pickup": pickup_scope(api, charter, config, readiness=readiness)}
     if parent_id:
         body["parent_id"] = parent_id
     # A lost reply replays the same registration instead of leaving a stale twin.
     key = "captain-" + hashlib.sha256(f"{session_ref}\0{parent_id or ''}".encode()).hexdigest()
     captain = api("/v1/captains", body=body, key=key)
-    return {"captain": captain, "charter": charter, "shift": shift_bounds(captain, charter)}
+    return {"captain": captain, "charter": charter, "shift": shift_bounds(captain, charter),
+            **({"runtime_readiness": readiness} if readiness else {})}
 
 
 def heartbeat(api, charter, captain_id, *, wake=False, state=None, focus=None, sessions=None,
               handoff_note=None, compaction_count=None, config=None, repository_blocks=(), repository_ready=(),
-              current=None, next_wake_seconds=None, include_launch=True, remotes=None):
+              current=None, next_wake_seconds=None, include_launch=True, remotes=None, readiness=None):
     """Post a heartbeat with the charter's current revision. Omitted fields keep their last value.
 
     That includes the declared `next_wake_seconds`, which extends the server's staleness window;
@@ -146,7 +160,11 @@ def heartbeat(api, charter, captain_id, *, wake=False, state=None, focus=None, s
         scope_config = config
         if config is not None and current["pickup"].get("workspace_read_only"):
             scope_config = {**config, "workspace_read_only": True}
-        scope = pickup_scope(api, charter, scope_config, remotes=remotes)
+        if readiness is None:
+            readiness = runtime_readiness(scope_config)
+        scope = pickup_scope(api, charter, scope_config, remotes=remotes, readiness=readiness)
+        if config is None and current["pickup"].get("launch_blocker"):
+            scope["launch_blocker"] = current["pickup"]["launch_blocker"]
         repositories = dict(scope["repositories"])
         # Native trust observations persist until the runtime explicitly confirms readiness.
         repositories.update({repository: reason for repository, reason in current["pickup"]["repositories"].items()
@@ -177,6 +195,8 @@ def heartbeat(api, charter, captain_id, *, wake=False, state=None, focus=None, s
         body["next_wake_seconds"] = next_wake_seconds
     captain = api(f"/v1/captains/{_q(captain_id)}", body=body, method="PUT")
     result = {"captain": captain, "charter": charter, "shift": shift_bounds(captain, charter)}
+    if readiness:
+        result["runtime_readiness"] = readiness
     if include_launch:
         observed = status(api, charter, captain_id, captain=captain)
         result.update(_launch_obligation(observed, captain_id))
@@ -562,8 +582,16 @@ def _read_only_receipt(api, config, captain_id, item_id, replaces):
             "writer": writer, "workspace_blocker": READ_ONLY_WORKSPACE}
 
 
+def _launch_readiness(api, config, charter, captain):
+    readiness = runtime_readiness(config)
+    if readiness and readiness["blocker"] != captain["pickup"].get("launch_blocker"):
+        heartbeat(api, charter, captain["id"], config=config, current=captain, include_launch=False,
+                  readiness=readiness)
+    return readiness
+
+
 def launch(api, config, charter, captain_id, item_id, *, replaces=None,
-           independent_final_head_review=False, charter_revision=None, _on_registration=None):
+           independent_final_head_review=False, charter_revision=None, _on_registration=None, _readiness=None):
     """Prepare the item's worktree and register a writer intent, ready for its session to launch.
 
     The nonce and token are staged in a pending file next to the worktree's credential before
@@ -575,9 +603,12 @@ def launch(api, config, charter, captain_id, item_id, *, replaces=None,
         raise ShiftError("Charter revision changed; re-read current requirements before launch")
     if independent_final_head_review and charter_revision is None:
         raise ShiftError("Independent final-head review projection requires --charter-revision")
-    if config.get("workspace_read_only") or api(f"/v1/captains/{_q(captain_id)}")["pickup"].get(
-            "workspace_read_only"):
+    captain = api(f"/v1/captains/{_q(captain_id)}") if not config.get("workspace_read_only") else None
+    if captain is None or captain["pickup"].get("workspace_read_only"):
         return _read_only_receipt(api, config, captain_id, item_id, replaces)
+    readiness = _launch_readiness(api, config, charter, captain) if _readiness is None else _readiness
+    if readiness.get("blocker"):
+        raise ShiftError(readiness["blocker"])
     item = api(f"/v1/items/{_q(item_id)}")
     repository = item["repository_id"]
     remote = repository_remotes(api).get(repository)
@@ -629,6 +660,12 @@ def launch(api, config, charter, captain_id, item_id, *, replaces=None,
         if not path.exists() and not pending.exists():
             _prepare_npm(workspace.path, mapping)
         saved = next((data for data in map(_read_credential, (pending, path)) if matches(data)), None)
+        access = None
+        if saved is None and execution["state"]["target"] != "report" and github_repository(remote):
+            # Refuse before reserving: a writer that cannot publish would fail only after development.
+            objects = run_git(workspace.path, "rev-parse", "--path-format=absolute", "--git-path", "objects",
+                              error=ShiftError).stdout.decode("utf-8", errors="surrogateescape").strip()
+            access = publication.check_access(remote, objects, workspace.head)
         # Another intent's staged credential, kept for its lost-reply replay if this launch is refused.
         prior = pending.read_bytes() if saved is None and pending.exists() else None
         try:
@@ -677,6 +714,7 @@ def launch(api, config, charter, captain_id, item_id, *, replaces=None,
         "session_name": session_name,
         "session_identity": {"item_id": item_id, "writer_id": binding["writer"]["id"], "writer_nonce": nonce},
         "writer_authority": writer_authority,
+        **({"publication_access": access} if access else {}),
         "kickoff_sha256": digest,
         "launch_prompt": launch_prompt(nonce, item_id, workspace.path, work_command, digest),
         "kickoff": text,
@@ -815,9 +853,13 @@ def launch_fill(api, config, charter, captain_id, *, independent_final_head_revi
     """Reserve a bounded batch through the same atomic, replayable per-item admission."""
     if config.get("workspace_read_only"):
         raise ShiftError(READ_ONLY_WORKSPACE)
-    observed = status(api, charter, captain_id)
-    if observed["captain"]["pickup"].get("workspace_read_only"):
+    captain = api(f"/v1/captains/{_q(captain_id)}")
+    if captain["pickup"].get("workspace_read_only"):
         raise ShiftError(READ_ONLY_WORKSPACE)
+    readiness = _launch_readiness(api, config, charter, captain)
+    if readiness.get("blocker"):
+        raise ShiftError(readiness["blocker"])
+    observed = status(api, charter, captain_id)
     launches, errors = [], []
 
     def mark_registration():
@@ -832,7 +874,8 @@ def launch_fill(api, config, charter, captain_id, *, independent_final_head_revi
         try:
             launches.append(launch(api, config, charter, captain_id, item_id,
                                    independent_final_head_review=independent_final_head_review,
-                                   charter_revision=charter_revision, _on_registration=mark_registration))
+                                   charter_revision=charter_revision, _on_registration=mark_registration,
+                                   _readiness=readiness))
         except (APIError, ShiftError, WorkspaceError, OSError) as error:
             if registration_started:
                 errors.append({"item_id": item_id, "reason": str(error),
@@ -845,6 +888,7 @@ def launch_fill(api, config, charter, captain_id, *, independent_final_head_revi
     return {"outcome": "partial" if errors else "succeeded",
             "launches": launches, "errors": errors, "reserved_count": len(launches),
             "initial_launch_deficit": deficit,
+            **({"runtime_readiness": readiness} if readiness else {}),
             **({"issue_scout": scout_status} if "observation_error" in scout_status else {}),
             "next_action": "Create/confirm returned sessions by full nonce, then re-read status and fill remaining "
                            "capacity without retrying items whose errors are unresolved."}
@@ -897,6 +941,8 @@ def wake(api, charter, captain_id, *, config):
         result["workspace_blocker"] = READ_ONLY_WORKSPACE
         result["launch_stalls"] = []
         return result
+    result["required_publication_actions"] = publication.required_actions(
+        config, observed["items"], captain_id, remotes)
     previously_eligible = observe_launch_eligibility(
         config["worktrees"], captain_id, current.get("wake_at"), captain.get("wake_at"),
         capacity_eligible(observed), now)
