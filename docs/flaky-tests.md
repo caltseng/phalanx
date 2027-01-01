@@ -94,8 +94,7 @@ replicas per class by default. Python matches blocking CI (3.12 on Windows,
 workflow runs quarantine diagnostics on `main` pushes. Legacy diagnostics remain
 available on PRs or by manual dispatch. The soak does not gate CI, deployment, or PRs.
 
-After verifying the fix merged, include `quarantine_monitor` on ready `checked_in`
-intake, or on an owner-authorized rerun of the same closed item:
+After verifying the fix merged, save the monitor as a JSON file outside the checkout:
 
 ```json
 {
@@ -106,6 +105,21 @@ intake, or on an owner-authorized rerun of the same closed item:
 }
 ```
 
+Enroll a new re-enable item, or rerun the same closed item when the owner has authorized it:
+
+```powershell
+phx intake REPOSITORY "Re-enable <test>" --quarantine-monitor monitor.json --key KEY
+phx rerun ITEM_ID --quarantine-monitor monitor.json --execution EXECUTION_ID --version N
+```
+
+Both need the owner token. `required` defaults to 20. Intake must keep the default `checked_in`
+target and `ready` publication mode, and always targets `main`. `rerun` keeps the item's target and
+links a new execution to the closed one, whose history is unchanged. Take `--execution` and
+`--version` from `phx inspect`; the server refuses a stale version or an open execution.
+After a lost response, repeat the same pinned command to get the saved result.
+The server validates the monitor, and the CLI lists each rejected field.
+
+The enrolled item waits passively and takes no writer slot.
 Do not assign a writer to watch the pipeline. The reconciler shares the same
 batch evidence across items, checks the fix is an ancestor of the run's head,
 and consumes first-attempt evidence in workflow order, waiting behind earlier
@@ -120,10 +134,10 @@ The board lists the counters, last counted run, and next scheduled batch. After
 shared workflow and its artifacts, not lifting the quarantine or assigning a monitor.
 
 An investigation PR must leave the quarantine in place. When it merges, the
-owner can rerun the closed investigation execution with `quarantine_monitor`
+owner can use `phx rerun` on the closed investigation item with a monitor
 pointing to that verified merge and reset counts. To migrate a held legacy item,
 first verify that the writer has no outstanding effects and finish the ordinary
-withdrawal and closure flow; then rerun that same item with the monitor payload.
+withdrawal and closure flow; then use `phx rerun` on that same item.
 Preserve the prior execution history; do not copy counters from legacy jobs.
 
 ### Windows SQLite admission
