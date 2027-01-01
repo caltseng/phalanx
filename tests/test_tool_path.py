@@ -87,6 +87,18 @@ class ToolPathTest(unittest.TestCase):
             with mock.patch.object(tool_path, "_temporary_roots", return_value={os.path.normcase(self.root)}):
                 self.assertIsNone(tool_path.find_tool("gh"))
 
+    @unittest.skipUnless(os.name == "nt", "drives, shares and case-insensitive paths are Windows forms")
+    def test_windows_spellings_of_an_excluded_root_are_refused(self):
+        share = "\\\\phalanx.invalid\\share"
+        # No such server exists, so keep Windows from looking for it.
+        with mock.patch.object(tool_path.os.path, "realpath", side_effect=os.path.normpath), \
+                mock.patch.object(tool_path.os.path, "isfile", return_value=False):
+            for root, entry in ((share, share + "\\bin"), (share + "\\", share), (share, share.upper() + "\\bin"),
+                                ("Q:\\", "q:\\bin"), ("Q:\\Trees", "q:/trees/item")):
+                with self.subTest(root=root, entry=entry):
+                    self.assertFalse(tool_path._trusted(entry, {tool_path._normalized(root)}))
+            self.assertTrue(tool_path._trusted("Q:\\TreesX", {tool_path._normalized("Q:\\Trees")}))
+
     @unittest.skipIf(os.name == "nt", "Windows links need extra privileges")
     def test_links_into_a_worktree_are_followed(self):
         self.plant(self.worktree, "gh")

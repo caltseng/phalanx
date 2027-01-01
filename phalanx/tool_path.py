@@ -34,7 +34,8 @@ def distrust_writer_directories(config):
 
 
 def _normalized(path):
-    return os.path.normcase(os.path.realpath(path))
+    # Path spells a network share root the same way as it does among a directory's parents.
+    return os.path.normcase(Path(os.path.realpath(path)))
 
 
 def _temporary_roots():
@@ -46,9 +47,9 @@ def _temporary_roots():
 @lru_cache(maxsize=1024)
 def _inspect(directory):
     """Return the real directory with its parents, and whether it is in a linked Git worktree, whose .git is a file."""
-    real = Path(_normalized(directory))
-    lineage = frozenset(map(str, (real, *real.parents)))
-    return lineage, any(os.path.isfile(os.path.join(parent, ".git")) for parent in lineage)
+    real = Path(os.path.realpath(directory))
+    lineage = (real, *real.parents)
+    return frozenset(map(os.path.normcase, lineage)), any(os.path.isfile(parent / ".git") for parent in lineage)
 
 
 def _trusted(directory, roots):
