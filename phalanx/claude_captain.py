@@ -199,10 +199,7 @@ def _open_captain(api, config, config_path, command, cwd, resume, restart):
     recorded = registered.get(record["session_id"]) if record else None
     parent, handing_off = record.get("parent") if record else None, False
     if recorded and recorded["state"] == "ended":
-        parent = None if recorded["successors"] else recorded["id"]
-        ended = datetime.now(UTC) - datetime.fromisoformat(recorded["heartbeat_at"])
-        handing_off = parent is not None and ended.total_seconds() < HANDOFF_SECONDS
-        record = None
+        record = parent = None
     if record is None:
         # A Captain started by hand or by its predecessor counts once its transcript is on this host.
         found = [(session_id, session) for session_id, row in registered.items() if row["state"] != "ended"
@@ -213,8 +210,17 @@ def _open_captain(api, config, config_path, command, cwd, resume, restart):
                             "but one; nothing was started."}
         if found:
             record = {"session_id": found[0][0], "cwd": found[0][1]["cwd"] or str(Path(cwd or Path.cwd()).resolve())}
+        else:
+            # The last Captain to end here may be a successor this command never opened, so the record
+            # can't name it. The server lists ended Captains by latest heartbeat.
+            last = next((row for session_id, row in registered.items()
+                         if row["state"] == "ended" and (row is recorded or _session(session_id))), None)
+            if last and not last["successors"]:
+                parent = last["id"]
+                ended = datetime.now(UTC) - datetime.fromisoformat(last["heartbeat_at"])
+                handing_off = ended.total_seconds() < HANDOFF_SECONDS
 
-    if record is None and handing_off and not (resume or restart):
+    if record is None and handing_off and not restart:
         return {"status": "pending", "captain_id": parent, "state": "ended",
                 "next": "This Captain just ended and its successor may still be starting. Look for it, then rerun "
                         "once it registers or ten minutes after the handoff. Use --restart only after verifying "

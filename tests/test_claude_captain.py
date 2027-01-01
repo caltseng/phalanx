@@ -219,6 +219,53 @@ class ClaudeCaptainSessionTest(ShiftFixture, unittest.TestCase):
         self.assertEqual((self.open()["status"], self.open()["session_id"]), ("registered", OTHER))
         self.popen.assert_not_called()
 
+    def hand_off(self, captain):
+        shift.handoff(self.api, self.charter, captain["id"], "note", "phx-command")
+        shift.heartbeat(self.api, self.charter, captain["id"], state="ended")
+
+    def assert_waits_for_successor_of(self, captain):
+        for options in ({}, {"resume": True}):
+            waiting = self.open(**options)
+            self.assertEqual((waiting["status"], waiting["captain_id"]), ("pending", captain["id"]))
+        self.popen.assert_not_called()
+        with mock.patch.object(claude_captain, "HANDOFF_SECONDS", 0):
+            self.assertEqual(self.open()["status"], "starting")
+        self.launched()
+        self.assertIn(f"--parent {captain['id']}",
+                      (self.home / "captain-claude.claude-captain.md").read_text(encoding="utf-8"))
+
+    def test_later_rotation_waits_for_a_successor_this_command_never_opened(self):
+        session_id = self.open()["session_id"]
+        self.launched()
+        self.transcript(session_id)
+        first = self.register(session_id)
+        self.hand_off(first)
+        self.transcript(OTHER)
+        second = self.register(OTHER, parent_id=first["id"])
+        self.hand_off(second)
+        self.assert_waits_for_successor_of(second)
+
+    def test_replacement_never_inherits_an_ended_records_own_predecessor(self):
+        session_id = self.open()["session_id"]
+        self.launched()
+        path = self.home / "captain-claude.claude-captain.json"
+        path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "parent": "stale"}), encoding="utf-8")
+        self.transcript(session_id)
+        captain = self.register(session_id)
+        self.hand_off(captain)
+        # Its successor runs on another runtime, so this is an ordinary parentless start.
+        shift.start(self.api, self.charter, OTHER, captain["id"], runtime="codex")
+        self.assertEqual(self.open()["status"], "starting")
+        self.launched()
+        self.assertIn("You have no predecessor",
+                      (self.home / "captain-claude.claude-captain.md").read_text(encoding="utf-8"))
+
+    def test_captain_registered_by_hand_gets_the_same_handoff_wait(self):
+        self.transcript(OTHER)
+        captain = self.register(OTHER)
+        self.hand_off(captain)
+        self.assert_waits_for_successor_of(captain)
+
     def test_failed_or_headless_start_records_nothing(self):
         record = self.home / "captain-claude.claude-captain.json"
         for settings, reason in (({"claude_code_terminal": ["missing-terminal"]}, "claude_code_terminal executable"),

@@ -102,8 +102,8 @@ phx shift --config captain-claude.json claude-captain --from captain.json --cwd 
    all in one pass and close those windows. Without a configured terminal, run `claude` in each
    listed checkout instead. Phalanx never answers.
 3. **Session.** It opens a visible terminal with a fixed session UUID and the standard Captain
-   kickoff. The Captain registers itself, without a parent unless it replaces this config's ended
-   Captain. Captains on other runtimes, their writers and their worktrees are left alone.
+   kickoff. The Captain registers itself. It has no parent unless the last Claude Code Captain to
+   end on this host left no successor, which it then replaces. Captains on other runtimes, their writers and their worktrees are left alone.
 
 Rerun the same command at any time; it never opens a second session for a Captain it can find:
 
@@ -111,7 +111,7 @@ Rerun the same command at any time; it never opens a second session for a Captai
 | --- | --- | --- |
 | `starting`, `resuming` | A terminal was opened | Answer any prompt there |
 | `not_started` | No terminal is configured, or `claude_code_launch` uses the desktop app | Follow `next` |
-| `pending` | A terminal was requested but has recorded nothing, or this Captain ended under ten minutes ago and its successor may be starting | Find it. Use `--restart` only after verifying that none is open |
+| `pending` | A terminal was requested but has recorded nothing, or a Claude Code Captain on this host ended under ten minutes ago and its successor may be starting | Find it. Use `--restart` only after verifying that none is open |
 | `running`, `unregistered` | The session exists but hasn't registered | Let it finish its first wake |
 | `registered` | The Captain is registered | None. If its terminal closed, add `--resume` |
 | `ambiguous` | Several Claude Code Captains are registered from this host | Hand off or retire all but one |
