@@ -209,10 +209,10 @@ run had all ten replicas.
 | --- | --- | --- | --- |
 | `test_writer_delivery` delivery-stop test | [`5198c1f`](https://github.com/caltseng/phalanx/commit/5198c1f1cbd1a08e698eb35545f4133ee8a13040) | [run 1](https://github.com/caltseng/phalanx/actions/runs/52974279027) | 360 |
 | `test_writers` simultaneous-builds capacity test | [`5198c1f`](https://github.com/caltseng/phalanx/commit/5198c1f1cbd1a08e698eb35545f4133ee8a13040) | [run 1](https://github.com/caltseng/phalanx/actions/runs/52974279027) | 360 |
-| 1920px operator-board staleness assertion | [PR 726](https://github.com/caltseng/phalanx/pull/726) | [run 1](https://github.com/caltseng/phalanx/actions/runs/52974279027) | 360 |
-| Go `TestMaintenancePassDrainsPagesUnderReportLoad` | [PR 749](https://github.com/caltseng/phalanx/pull/749) | [run 17](https://github.com/caltseng/phalanx/actions/runs/53051396354) | 200 |
+| 1920px operator-board staleness assertion | [`63a8d26`](https://github.com/caltseng/phalanx/commit/63a8d268e407278ef886e39e7441da34f543d165) | [run 1](https://github.com/caltseng/phalanx/actions/runs/52974279027) | 360 |
+| Go `TestMaintenancePassDrainsPagesUnderReportLoad` | [`9f25222`](https://github.com/caltseng/phalanx/commit/9f252229d67ae19dfa52367c22317ea4dfebe952) | [run 17](https://github.com/caltseng/phalanx/actions/runs/53051396354) | 200 |
 
-Before PR 749, the Go test failed in five of 160 replicas, last in
+Before `9f25222`, the Go test failed in five of 160 replicas, last in
 [run 16](https://github.com/caltseng/phalanx/actions/runs/53047436890).
 
 ## Phalanx stabilization register
