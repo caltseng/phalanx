@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 from urllib.parse import unquote, urlsplit
 
-from .cli_errors import WorkspaceError
+from .cli_errors import WorkspaceError, WorkspaceGitError
 from .file_lock import wait_file_lock
 from .git import git_text, run_git
 from .transitions import item_branch, item_digest
@@ -23,7 +23,7 @@ class Workspace:
     detached: bool = False
 
 
-git = partial(git_text, error=WorkspaceError)
+git = partial(git_text, error=WorkspaceGitError)
 READ_ONLY_GIT_FLAGS = ("--no-lazy-fetch", "--no-replace-objects")
 
 # Used only when Git resolves no identity at any level, so writer commits don't fail.
@@ -79,11 +79,13 @@ def read_only_status(path: Path) -> str:
 
 def symbolic_head(path: Path, *flags: str, allow_detached: bool = False) -> str | None:
     """Return HEAD's symbolic ref, or None for a detached HEAD when the caller allows it."""
-    if not allow_detached:
-        return git(path, "symbolic-ref", *flags, "HEAD").rstrip("\n")
-    result = run_git(path, "symbolic-ref", "-q", *flags, "HEAD", error=WorkspaceError,
+    result = run_git(path, "symbolic-ref", "-q", *flags, "HEAD", error=WorkspaceGitError,
                      check=False, allowed_returncodes=(0, 1))
-    return result.stdout.decode("utf-8", errors="surrogateescape").rstrip("\n") if not result.returncode else None
+    if not result.returncode:
+        return result.stdout.decode("utf-8", errors="surrogateescape").rstrip("\n")
+    if not allow_detached:
+        raise WorkspaceError(f"HEAD is detached in {path}")
+    return None
 
 
 def _remote_identity(remote: str, checkout: Path) -> tuple:

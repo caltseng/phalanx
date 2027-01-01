@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from phalanx import publication, shift
+from phalanx import publication, shift, tool_path
 from phalanx.api_client import APIClient
 from phalanx.transitions import item_branch
 from phalanx.work_cli import credential, git_path
@@ -234,6 +234,28 @@ class PublicationTest(ShiftFixture, unittest.TestCase):
             self.request_publication()
         self.assertEqual((self.remote_branches(), self.gh.writes), (["main"], []))
 
+    def test_refuses_a_detached_head(self):
+        self.reviewed()
+        self.request_publication()
+        git(self.worktree, "checkout", "-q", "--detach")
+        self.assert_refused("HEAD is detached")
+
+    def test_a_local_git_failure_is_retried_not_refused(self):
+        self.reviewed()
+        self.request_publication()
+        pointer = self.worktree / ".git"
+        # Renaming also works on Windows, where Git hides this file and it cannot be overwritten.
+        saved = pointer.rename(self.worktree / "saved-pointer")
+        pointer.write_text("damaged", encoding="utf-8")
+        result = self.publish()
+        saved.replace(pointer)
+        for answer in (result, self.receipt()):
+            self.assertEqual(answer["outcome"], "retry", answer)
+            self.assertIn("Local Git failed on this host", answer["reason"])
+            self.assertIn("local Git error is fixed", answer["retry_trigger"])
+        self.assertEqual((self.remote_branches(), self.gh.writes), (["main"], []))
+        self.assertEqual(self.publish()["outcome"], "published")
+
     def test_refuses_another_writer_or_execution(self):
         self.reviewed()
         for number, fields in enumerate(({"nonce": "other"}, {"execution_id": "other"})):
@@ -349,6 +371,8 @@ class PublicationTest(ShiftFixture, unittest.TestCase):
         self.request_publication()
         self.assertNotIn("attribution_error", publication.publish(
             self.api, self.config, successor, self.item_id, gh=self.gh))
+        # A successor that only refreshes checks adds no action of its own.
+        self.assertEqual(json.dumps(self.api(self.route + "/timeline")).count(f"Reviewed head {self.head}"), 1)
 
     def test_never_forces_diverged_history(self):
         self.reviewed()
@@ -458,9 +482,35 @@ class AccessCheckTest(unittest.TestCase):
                 self.assertRaisesRegex(publication.PublicationBlocked, "outside an agent sandbox"):
             publication.check_access(REMOTE, self.objects, self.commit)
 
+    def test_unwritable_existing_publication_directory_is_blocked(self):
+        (self.home / ".phalanx" / "publish").mkdir(parents=True)
+        with mock.patch.object(publication.Path, "mkdir", side_effect=[None, PermissionError(13, "denied")]), \
+                self.assertRaisesRegex(publication.PublicationBlocked, "cannot create directories.*Remedy:"):
+            self.check()
+
+    def test_local_git_failure_is_failed_not_unverified(self):
+        with mock.patch.object(publication, "run_git", side_effect=publication.PublicationFailed("init")):
+            result = self.check()
+        self.assertEqual((result["status"], result["reason"]), ("failed", "Local Git failed on this host: init"))
+        self.assertIn("local Git error is fixed", result["retry_trigger"])
+
+    def test_finds_gh_installed_after_this_process_started(self):
+        directory = self.home / "installed-later"
+        directory.mkdir(parents=True)
+        gh = directory / ("gh.exe" if os.name == "nt" else "gh")
+        gh.write_bytes(b"")
+        gh.chmod(0o755)
+        done = subprocess.CompletedProcess([], 0, b"ok", b"")
+        with mock.patch.dict(os.environ, {"PATH": str(self.home)}), \
+                mock.patch.object(tool_path, "_installed_path", return_value=[str(directory)]), \
+                mock.patch("phalanx.publication.subprocess.run", return_value=done) as run:
+            self.assertEqual(publication.run_gh("api", "user"), "ok")
+        self.assertEqual(Path(run.call_args.args[0][0]).parent, directory)
+        self.assertIn(str(directory), run.call_args.kwargs["env"]["PATH"].split(os.pathsep))
+
     def test_missing_gh_and_redaction(self):
         with mock.patch("phalanx.publication.shutil.which", return_value=None), \
-                self.assertRaisesRegex(publication.PublicationBlocked, "not on this process's PATH"):
+                self.assertRaisesRegex(publication.PublicationBlocked, "not found on this host's PATH"):
             publication.run_gh("api", "user")
         failed = subprocess.CompletedProcess([], 1, b"", b"HTTP 500 for gho_syntheticsecret")
         with mock.patch("phalanx.publication.shutil.which", return_value="gh"), \

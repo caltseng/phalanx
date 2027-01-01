@@ -353,7 +353,8 @@ def _tracked_blobs(checkout, head, paths):
                (line.split("\t", 1) for line in listing.splitlines())}
     return {
         path: run_git(checkout, "--no-replace-objects", "cat-file", "blob", entries[path][2],
-                      error=WorkspaceError).stdout
+                      # A partial clone may fetch these from origin, which the caller has verified.
+                      error=WorkspaceError, extra_env={"GIT_NO_LAZY_FETCH": "0"}).stdout
         for path in paths if entries.get(path, [])[:2] in (["100644", "blob"], ["100755", "blob"])
     }
 

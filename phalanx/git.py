@@ -3,6 +3,7 @@
 Writers can edit a shared repository's configuration, so `run_git` trusts only system, global and
 command-line settings to choose programs and hosts. It overrides hooks and the file monitor, and
 refuses repository settings that Git would otherwise act on. It never edits the configuration.
+This is a check before each command, not isolation: a change made in between can still take effect.
 """
 
 import os
@@ -22,7 +23,7 @@ _UNSAFE = {
     ("core", "sshcommand"), ("core", "gitproxy"), ("core", "askpass"),
     ("core", "alternaterefscommand"), ("core", "virtualfilesystem"),
     ("remote", "uploadpack"), ("remote", "receivepack"), ("remote", "vcs"), ("remote", "proxy"),
-    ("remote", "lfsurl"), ("remote", "lfspushurl"),
+    ("remote", "lfsurl"), ("remote", "lfspushurl"), ("remote", "lfsdefault"), ("remote", "lfspushdefault"),
     ("remotes", "origin"),  # A remote group named origin replaces the origin remote in a fetch.
     ("fetch", "bundleuri"), ("gc", "recentobjectshook"), ("hook", "command"), ("tar", "command"),
 }
@@ -34,6 +35,8 @@ _SAFE_VARIABLES = {
     "lfs": {"repositoryformatversion", "access", "locksverify", "fetchinclude", "fetchexclude",
             "concurrenttransfers"},
 }
+# Nothing can exist below a file, and only someone who can change this client can replace it.
+_NO_HOOKS = Path(__file__).resolve().as_posix()
 _verified = set()
 
 
@@ -45,7 +48,7 @@ def _subcommand(args):
     return args[:index], args[index:]
 
 
-def _is_unsafe(key, value):
+def _is_unsafe(key, value, *, submodule=False):
     section, _, rest = key.partition(".")
     subsection, _, variable = rest.rpartition(".")
     if (section, variable) in _UNSAFE:
@@ -57,11 +60,11 @@ def _is_unsafe(key, value):
     if (section, variable) == ("protocol", "allow"):
         return value != "never"
     if (section, variable) in (("remote", "promisor"), ("remote", "partialclonefilter")):
-        return subsection != "origin"
+        return submodule or subsection != "origin"
     if key == "extensions.partialclone":
-        return value != "origin"
-    # Opening a network path contacts its host. Callers verify the origin URL themselves.
-    return section not in ("remote", "branch", "submodule") and re.match(r"[\\/]{2}", value) is not None
+        return submodule or value != "origin"
+    # Opening a network path contacts its host. Callers verify the checkout's origin URL, not a submodule's.
+    return section not in ("remote", "branch", "submodule") and re.match(r"(:\(optional\))?[\\/]([\\/]|\?\?)", value) is not None
 
 
 def _config_files(path):
@@ -69,8 +72,12 @@ def _config_files(path):
 
     Includes are refused, so these files hold every repository setting.
     """
-    marker = Path(path or ".") / ".git"
+    root = Path(path or ".")
+    marker = root / ".git"
     try:
+        # Git uses the directory itself as the repository when its .git is invalid.
+        if (root / "HEAD").exists():
+            return None
         git_dir = marker
         if not marker.is_dir():
             prefix, _, target = os.fsdecode(marker.read_bytes()).rstrip("\r\n").partition("gitdir: ")
@@ -82,17 +89,17 @@ def _config_files(path):
             common = git_dir / os.fsdecode((git_dir / "commondir").read_bytes()).rstrip("\r\n")
         worktree = git_dir / "config.worktree"
         return (common / "config").read_bytes(), worktree.read_bytes() if worktree.exists() else b""
-    except OSError:
+    except (OSError, ValueError):
         return None
 
 
-def _verify_config(path, options, command, **execution):
+def _verify_config(path, options, command, *, submodule=False, **execution):
     """Refuse unsafe repository settings. Return Git's own failure when it cannot read them."""
     converts = command[0] in ("status", "diff", "archive") or command[:2] == ("worktree", "add")
     files = None if any(option.startswith("--git-dir") for option in options) else _config_files(path)
-    verified = (files, options, converts)
+    verified = (files, options, converts, submodule)
     if files is None or verified not in _verified:
-        failed = _check_settings(path, options, command, converts, **execution)
+        failed = _check_settings(path, options, command, converts, submodule, **execution)
         if failed is not None:
             return failed
         # Skip only a repeat of the same bytes, and only if they did not change during the check.
@@ -102,19 +109,26 @@ def _verify_config(path, options, command, **execution):
             _verified.add(verified)
     if command[0] in ("status", "diff") and "--ignore-submodules=all" not in command:
         # Git also runs status inside each populated submodule, under that repository's own configuration.
-        index = _execute(path, *options, "ls-files", "--stage", "-z", "--", ":/", **execution)
+        found = _execute(path, *options, "rev-parse", "--show-toplevel", **execution)
+        if found.returncode:
+            return found
+        top = Path(os.fsdecode(found.stdout).rstrip("\r\n")).resolve()
+        if submodule and top != Path(path).resolve():
+            raise execution["error"](f"Refusing to run Git {command[0]}: submodule {path} sets 'core.worktree' to "
+                                     f"another directory, {top}")
+        index = _execute(path, *options, "ls-files", "--full-name", "--stage", "-z", "--", ":/", **execution)
         if index.returncode:
             return index
         for entry in index.stdout.decode("utf-8", errors="surrogateescape").split("\0"):
-            submodule = Path(path or ".") / entry.partition("\t")[2]
-            if entry.startswith("160000 ") and os.path.lexists(submodule / ".git"):
-                failed = _verify_config(submodule, options, command, **execution)
+            nested = top / entry.partition("\t")[2]
+            if entry.startswith("160000 ") and os.path.lexists(nested / ".git"):
+                failed = _verify_config(nested, options, command, submodule=True, **execution)
                 if failed is not None:
                     return failed
     return None
 
 
-def _check_settings(path, options, command, converts, **execution):
+def _check_settings(path, options, command, converts, submodule, **execution):
     result = _execute(path, *options, "config", "--null", "--list", "--show-scope", "--no-includes", **execution)
     if result.returncode:
         return result
@@ -127,13 +141,27 @@ def _check_settings(path, options, command, converts, **execution):
         is_filter = key.startswith("filter.") and key.endswith((".clean", ".smudge", ".process"))
         # The origin is verified in the shared configuration, so one worktree may not replace it.
         replaces_origin = scope == "worktree" and key == "remote.origin.url"
-        if replaces_origin or _is_unsafe(key, value) or (is_filter and converts and value and key not in overridden):
+        if replaces_origin or _is_unsafe(key, value, submodule=submodule) or (is_filter and converts and value and key not in overridden):
             name = re.sub(r"//[^/@]*@", "//***@", key)
             raise execution["error"](
                 f"Refusing to run Git {command[0]} in {path}: the repository's {scope} Git configuration sets "
                 f"{name!r}, which can run a program or contact another host. Review it, then remove it with "
                 f"`git config --{scope} --unset-all`, or move it to your global Git configuration if you trust it")
     return None
+
+
+def _pin_lfs_remote(path, options, **execution):
+    """Return options that make Git LFS use origin, the verified remote, whatever a branch tracks."""
+    result = _execute(path, *options, "config", "--null", "--get-regexp", r"^branch\..*\.remote$", **execution)
+    pins = []
+    for setting in result.stdout.decode("utf-8", errors="surrogateescape").split("\0"):
+        key, _, remote = setting.partition("\n")
+        if key and remote != "origin":
+            if "=" in key:
+                raise execution["error"](f"Refusing to run Git worktree in {path}: cannot override {key!r}, which "
+                                         "can choose another Git LFS host. Rename the branch or track origin")
+            pins += ["-c", f"{key}=origin"]
+    return pins
 
 
 def run_git(path, *args, check=True, stdin=None, error=RuntimeError,
@@ -144,6 +172,11 @@ def run_git(path, *args, check=True, stdin=None, error=RuntimeError,
     if result is None:
         if command[:1] == ("fetch",):
             command = ("fetch", "--no-recurse-submodules", *command[1:])
+        elif command[:2] == ("worktree", "add"):
+            options = (*options, *_pin_lfs_remote(path, options, **execution))
+        if command[:1] == ("fetch",) or command[:2] == ("worktree", "add"):
+            # Callers verify origin first, so a partial clone may get its missing objects from it.
+            extra_env = {"GIT_NO_LAZY_FETCH": "0", **(extra_env or {})}
         result = _execute(path, *options, *command, stdin=stdin, extra_env=extra_env, **execution)
     if (result.returncode < 0 or (check and result.returncode)
             or (allowed_returncodes is not None
@@ -159,14 +192,13 @@ def _execute(path, *args, error, timeout, label, stdin=None, extra_env=None):
         timeout = GIT_TIMEOUT_SECONDS
     timeout = remaining(timeout)
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
-    env.update(extra_env or {})
+    env.update({"GIT_NO_LAZY_FETCH": "1", **(extra_env or {})})
     try:
         # Files cannot leave communicate() waiting on a pipe inherited by a Git helper.
         with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as stderr, \
-                tempfile.TemporaryFile() as input_file, \
-                tempfile.TemporaryDirectory(prefix="phalanx-hooks-") as no_hooks:
+                tempfile.TemporaryFile() as input_file:
             command = ["git", "--no-optional-locks", "--no-pager", "-c", "core.fsmonitor=false",
-                       "-c", f"core.hooksPath={Path(no_hooks).as_posix()}",
+                       "-c", f"core.hooksPath={_NO_HOOKS}",
                        "-c", "protocol.ext.allow=never", "-c", "log.showSignature=false", *args]
             if stdin is not None:
                 input_file.write(stdin.encode())

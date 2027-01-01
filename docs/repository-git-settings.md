@@ -5,7 +5,11 @@ repository or worktree settings choose programs or hosts. It ignores repository 
 monitors, and stops with an error naming any other such setting, including URL rewrites,
 includes, protocol permissions, proxies, SSH commands and credential helpers. Content filters
 are refused only for commands that convert files, such as creating a worktree. Launch also
-requires the effective `origin` to be the registered repository before it fetches.
+requires the effective `origin` to be the registered repository before it fetches. Partial clones
+fetch missing objects only during those steps, and partially cloned submodules are refused.
+
+This is a check before each command, not isolation from a process that edits the settings at the
+same moment.
 
 Phalanx never edits these settings. Review the named one, then remove it or, if you trust it,
 move it to your global Git configuration, which keeps working as usual. For example, install

@@ -195,10 +195,12 @@ class RepositoryConfigurationTest(unittest.TestCase):
             ("extensions.partialClone", "other"), ("remotes.origin", "origin other"),
             ("fetch.bundleURI", "https://example.invalid/bundle"), ("gc.recentObjectsHook", self.program),
             ("hook.probe.command", self.program), ("tar.zip.command", self.program),
+            ("remote.lfsDefault", "other"), ("remote.lfsPushDefault", "other"),
             ("lfs.url", "https://example.invalid"), ("lfs.customtransfer.probe.path", self.program),
             ("core.attributesFile", "//example.invalid/share/attributes"),
+            ("core.attributesFile", ":(optional)//example.invalid/share/attributes"),
         ):
-            with self.subTest(key=key):
+            with self.subTest(key=key, value=value):
                 config = self.repo / ".git" / "config"
                 before = config.read_bytes()
                 git(self.repo, "config", key, value)
@@ -271,6 +273,51 @@ class RepositoryConfigurationTest(unittest.TestCase):
         git(nested, "config", "filter.probe.clean", self.program)
         for command in ("status", "diff"):
             self.assert_refused("filter.probe.clean", command)
+
+        git(nested, "config", "--unset", "filter.probe.clean")
+        git(nested, "config", "remote.origin.promisor", "true")
+        self.assert_refused("remote.origin.promisor", "status")
+
+    def test_status_refuses_a_submodule_redirected_to_an_unchecked_directory(self):
+        nested, moved = self.repo / "nested", self.repo / "moved"
+        git(self.root, "clone", "-q", str(self.source), str(nested))
+        git(self.repo, "update-index", "--add", "--cacheinfo",
+            f"160000,{git(nested, 'rev-parse', 'HEAD')},nested")
+        git(nested, "config", "core.worktree", nested.as_posix())
+        self.assertEqual(run_git(self.repo, "status").returncode, 0)
+        moved.mkdir()
+        git(nested, "config", "core.worktree", moved.as_posix())
+        with self.assertRaisesRegex(WorkspaceError, "core.worktree"):
+            run_git(self.repo, "status", error=WorkspaceError)
+
+    def test_missing_objects_are_fetched_only_while_preparing_files(self):
+        git(self.source, "config", "uploadpack.allowFilter", "true")
+        partial = self.root / "partial"
+        git(self.root, "clone", "-q", "--no-checkout", "--filter=blob:none", self.source.as_uri(), str(partial))
+        result = run_git(partial, "cat-file", "blob", "HEAD:file", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        prepared = self.root / "prepared"
+        run_git(partial, "worktree", "add", "--detach", str(prepared), "HEAD")
+        self.assertEqual((prepared / "file").read_text(), "text\n")
+
+    def test_worktree_files_use_origin_as_the_lfs_remote(self):
+        seen = self.root / "remote"
+        script = self.root / "smudge.sh"
+        script.write_text(f"#!/bin/sh\ngit config branch.main.remote > '{seen.as_posix()}'\ncat\n", newline="\n")
+        global_git_config(self, ("filter.probe.smudge", f"sh '{script.as_posix()}'"))
+        git(self.repo, "config", "branch.main.remote", "other")
+        run_git(self.repo, "worktree", "add", "--detach", str(self.root / "scratch"), "HEAD")
+        self.assertEqual(seen.read_text().strip(), "origin")
+        git(self.repo, "config", "branch.a=b.remote", "other")
+        with self.assertRaisesRegex(WorkspaceError, "cannot override"):
+            run_git(self.repo, "worktree", "add", "--detach", str(self.root / "again"), "HEAD", error=WorkspaceError)
+
+    def test_reused_check_never_covers_a_directory_git_may_use_as_the_repository(self):
+        run_git(self.repo, "status")
+        (self.repo / "HEAD").write_text("ref: refs/heads/main\n")
+        with patch("phalanx.git._check_settings", return_value=None) as check:
+            run_git(self.repo, "rev-parse", "HEAD")
+        check.assert_called_once()
 
     def test_hooks_and_file_monitor_do_not_run_and_ordinary_settings_keep_working(self):
         hook = self.repo / ".git" / "hooks" / "reference-transaction"
