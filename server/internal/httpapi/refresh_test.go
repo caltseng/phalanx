@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -20,9 +18,6 @@ import (
 )
 
 func TestMaintenancePassDrainsPagesUnderReportLoad(t *testing.T) {
-	if runtime.GOOS == "windows" && os.Getenv("PHALANX_RUN_QUARANTINED_MAINTENANCE_PASS") != "1" {
-		t.Skip("quarantined: phalanx item 85a36c265eab43309933786fcda086f4--quarantine-and-root-cause-the-flaky-wind")
-	}
 	app, path := fixtureAppDatabase(t)
 	started := time.Now()
 	now := time.Unix(2_000_000_000, 0)
