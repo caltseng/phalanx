@@ -118,8 +118,9 @@ Rerun the same command at any time; it never opens a second session for a Captai
 | `blocked` | A [readiness](#check-readiness) blocker stops launches | Apply the fix |
 
 If an abandoned start never registered and the owner started and registered a Captain by hand, the
-command reports that Captain instead, even with `--restart`. A stale Captain that already has a
-successor is never reported or resumed.
+command reports that Captain instead, even with `--restart`. `--restart` repeats only a `pending`
+request; to reopen a session that has already recorded activity, use `--resume`. A stale Captain that
+already has a successor is never reported or resumed.
 
 `--resume` reopens the same session in its original directory, including one started by hand or by a
 handoff. It refuses while Claude Code lists that session as open. That list is undocumented, so check
@@ -233,6 +234,7 @@ make the keeper stop recovering until Phalanx is updated.
 | Session stopped | Resumes the same session and registration in a visible terminal |
 | The resumed session shows no activity for ten minutes, or its transcript or directory is gone | Starts one successor with the lost Captain as its parent |
 | Captain ended over ten minutes ago without a successor | Starts one, unless any Captain is live or it ended with `Stop condition met:` under the current charter |
+| Captain left a `Stop condition met:` note under the current charter, but a successor that never registered is still recorded | Opens nothing and says why. Drops the record once that Captain has ended and the session is closed. A successor the owner starts after the stop is kept as usual |
 | A new session closed before recording anything | Repeats that start once |
 | A requested start is still waiting, for example at a prompt | Nothing; the owner answers it, or uses `--restart` after verifying that it closed |
 | The Captain being replaced came back or already has a successor | Drops the replacement that never registered |
