@@ -194,6 +194,25 @@ in its existing final scan. It returns the original error if the report is still
 due or the scan cannot establish its state. It does not replay a write, extend
 either deadline, or change SQLite durability or the fenced wake path.
 
+### Windows copied node.exe cleanup
+
+`test_deployment.ChecksWrapperTest.test_native_checks_invoke_npm_with_the_node_that_was_probed`
+was fixed without a quarantine (item `e1fc35dbb6b54f7c9ee6d27ffc38a957--fix-the-flaky-windows-node-exe-cleanup-f`).
+Its assertions passed, but deleting its temporary copy of `node.exe` failed with
+`PermissionError: [WinError 32]` on `windows-latest` in
+[a main run](https://github.com/caltseng/phalanx/actions/runs/53056740031/job/164291746857) and
+[a docs-only PR run](https://github.com/caltseng/phalanx/actions/runs/53203500812/job/164755803751).
+
+Error 32 means another process had the file open. Deleting an executable that is still running
+fails with error 5 instead, so this was not a leftover Node process. The holder is not
+identified: a scan of the newly written executable is plausible, but the logs cannot show it,
+and the old test did not fail in 224 consecutive repeats in
+[a diagnostic job](https://github.com/caltseng/phalanx/actions/runs/53205902455/job/164763459170).
+
+The test now runs the installed Node and npm, so it has no copied executable to delete. An
+empty `node.exe` first on `PATH` still proves that the checks use the Node beside npm. The new
+version passed 40 consecutive repeats in the same diagnostic job.
+
 ## Phalanx stabilization register
 
 Item `246bc24c01c545689dac7d5c8827980f` quarantined no test. The two same-head failures below
