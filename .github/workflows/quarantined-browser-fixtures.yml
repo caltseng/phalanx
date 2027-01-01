@@ -17,5 +17,5 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Run quarantined operator browser assertion in headless Chrome
+      - name: Run quarantined operator browser checks in headless Chrome
         run: python tests/browser_fixtures.py --quarantined-only

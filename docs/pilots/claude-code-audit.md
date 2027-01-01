@@ -93,6 +93,18 @@ The same Captain then launched Claude Code writers. The writer that recorded thi
 confirmed binding, but when it was written no Claude Code writer had been observed through a
 merged PR, so writer acceptance stays open.
 
+## Folder trust (2027-01-01)
+
+With Claude Code 2.1.356 on Windows, the shared `worktrees` folder and one checkout were trusted.
+The first writer for a different repository opened but recorded no transcript, and its checkout had
+no trust entry. The prompt itself wasn't observed. This fits the documented rule that a worktree
+uses its main checkout's answer and a parent folder's answer doesn't cover a repository inside it;
+see [Folder trust](../claude-code.md#folder-trust). The earlier `worktrees_trust` check read the
+wrong folder and was replaced by one answer per mapped checkout.
+
+`shift claude-captain` is covered by synthetic tests only. Starting and resuming a real Captain with
+it still needs a live run.
+
 ## Desktop app sessions (2027-01-01)
 
 The owner asked for Claude Code Captains and writers to run as desktop app sessions. One read-only
@@ -144,10 +156,11 @@ implemented from assumptions.
    [documented](../claude-code.md#scheduled-wakes) and its interval
    [measured](#live-captain-wakes-2027-01-01), with no headless runs. Remaining: observe a wake
    after closing and resuming the Captain session, and a missed-wake recovery.
-3. **Keeper and successor launch.** Acceptance: a keeper starts
-   `claude --session-id <new UUID>` in a visible terminal with the keeper or `shift handoff`
-   kickoff. It registers that UUID without duplicating a live Captain, and the
-   creation-recovery rules hold after a restart.
+3. **Keeper and successor launch.** [Implemented](../claude-code.md#keep-it-running) and covered by
+   synthetic tests only. Remaining: on a live host, observe one shift handoff that reaches `ready`,
+   one keeper resume after closing the Captain's terminal, and the schedule on each supported OS.
+   On Windows with Claude Code 2.1.356, each open client had a `sessions/<PID>.json` record with
+   `sessionId`, `pid` and `procStart`. What a crash or a normal exit leaves behind wasn't observed.
 4. **Transcript format guard.** Acceptance: pin the Claude Code version observed in the pilot.
    Fail closed with an actionable reason when the `projects/` layout, `sessionId`, `cwd`,
    `message.usage` or `compact_boundary` fields change. Add fixtures from real (redacted)

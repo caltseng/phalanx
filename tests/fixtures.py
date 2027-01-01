@@ -70,6 +70,26 @@ def git(path, *args):
     ).stdout.strip()
 
 
+def global_git_config(test, *settings):
+    """Give the test its own global Git configuration holding the (key, value) settings."""
+    temp = TemporaryDirectory(prefix="phalanx-git-home-")
+    test.addCleanup(temp.cleanup)
+    home = Path(temp.name)
+    for key, value in settings:
+        git(home, "config", "--file", str(home / ".gitconfig"), "--add", key, value)
+    patcher = patch.dict(os.environ, {"HOME": str(home), "XDG_CONFIG_HOME": str(home)})
+    patcher.start()
+    test.addCleanup(patcher.stop)
+
+
+def serve_origin_locally(test, remote, source):
+    """Fetch a public remote from a local repository, which launch would otherwise refuse."""
+    global_git_config(test, (f"url.{source}.insteadOf", remote))
+    patcher = patch("phalanx.workspaces.WorkspaceManager.verify_origin_transport")
+    patcher.start()
+    test.addCleanup(patcher.stop)
+
+
 def digest(value):
     return sha256(value.encode("utf-8")).hexdigest()
 

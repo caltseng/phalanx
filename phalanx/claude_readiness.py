@@ -14,7 +14,8 @@ from . import claude_code
 
 PROBE_TIMEOUT_SECONDS = 10
 BLOCKER_LIMIT = 512
-BLOCKING = {"missing", "signed_out", "untrusted"}
+TRUSTED = "trusted"
+BLOCKING = {"missing", "signed_out"}
 INSTALL_CLAUDE = ("install Claude Code (https://code.claude.com/docs/en/setup) or set claude_code in the shift "
                   "config to its path; restart the Captain if it stays missing")
 INSTALL_GH = "install GitHub CLI (https://cli.github.com); restart the Captain if it stays missing"
@@ -69,27 +70,32 @@ def _gh_login(executable, environment, timeout):
 
 
 def _trust(config):
-    """Read recorded folder-trust answers. Claude Code documents the key but not worktree inheritance."""
+    """Report each mapped checkout's recorded folder-trust answer.
+
+    Claude Code keys trust on the main checkout's root, for its Git worktrees too. A trusted parent
+    folder doesn't cover a repository inside it
+    (https://code.claude.com/docs/en/permissions#project-allow-rules-and-workspace-trust).
+    """
     try:
         projects = json.loads(_state_file().read_text(encoding="utf-8-sig"))["projects"]
-        recorded = {}
-        for path, entry in projects.items():
-            key = os.path.normcase(os.path.normpath(path))
-            recorded[key] = recorded.get(key, False) or entry.get("hasTrustDialogAccepted") is True
+        trusted = {os.path.normcase(os.path.normpath(path)) for path, entry in projects.items()
+                   if entry.get("hasTrustDialogAccepted") is True}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return "unknown"
-
-    def answer(path):
-        return recorded.get(os.path.normcase(os.path.abspath(path)))
-
-    worktrees = Path(config["worktrees"]).absolute()
-    if any(answer(path) for path in (worktrees, *worktrees.parents)):
-        return "trusted"
-    checkouts = [mapping["checkout"] for mapping in config["repositories"].values() if mapping.get("checkout")]
-    # Trust in a checkout may cover its worktrees, so a declined folder alone proves nothing then.
-    if answer(worktrees) is False and not any(answer(path) for path in checkouts):
-        return "untrusted"
-    return "unknown"
+        trusted = None
+    # The desktop app asks separately, and a wrapper may select another configuration directory.
+    terminal = config.get("claude_code_launch") != "app"
+    direct = Path((config.get("claude_code") or ["claude"])[0]).stem.lower() == "claude"
+    states = {}
+    for repository, mapping in config["repositories"].items():
+        if not mapping or not mapping.get("checkout"):
+            continue
+        checkout = Path(mapping["checkout"])
+        spellings = {os.path.normcase(path) for path in (os.path.abspath(checkout), checkout.resolve())}
+        # Only a main checkout has a .git directory; trust for a home directory is never recorded.
+        known = (trusted is not None and terminal and direct and (checkout / ".git").is_dir()
+                 and checkout.resolve() != Path.home().resolve())
+        states[repository] = (TRUSTED if trusted and spellings & trusted else "untrusted" if known else "unknown")
+    return states
 
 
 def readiness(config, *, timeout=PROBE_TIMEOUT_SECONDS):
@@ -105,7 +111,6 @@ def readiness(config, *, timeout=PROBE_TIMEOUT_SECONDS):
         "gh_cli": "found" if gh else "missing",
         "gh_login": _gh_login(gh, environment, timeout) if gh else "unknown",
         "claude_code_terminal": "configured" if config.get("claude_code_terminal") else "not_configured",
-        "worktrees_trust": _trust(config),
     }
     if app:
         # The desktop app runs its own client and sign-in, and no terminal is opened.
@@ -118,9 +123,8 @@ def readiness(config, *, timeout=PROBE_TIMEOUT_SECONDS):
         "gh_login": ("owner", "run `gh auth login`"),
         "claude_code_terminal": ("agent", "set claude_code_terminal in the shift config "
                                           "(docs/claude-code.md#configuration)"),
-        "worktrees_trust": ("owner", f"run `claude` in {config['worktrees']} and answer its folder trust prompt"),
     }
-    ready = {"found", "signed_in", "configured", "trusted"}
+    ready = {"found", "signed_in", "configured"}
     actions = [{"check": name, "state": state, "blocking": state in BLOCKING,
                 "actor": remedies[name][0], "fix": remedies[name][1]}
                for name, state in checks.items() if state not in ready]
@@ -129,4 +133,15 @@ def readiness(config, *, timeout=PROBE_TIMEOUT_SECONDS):
     blocker = "Claude Code launch blocked: " + "; ".join(blockers) if blockers else None
     if blocker and len(blocker) > BLOCKER_LIMIT:
         blocker = blocker[:BLOCKER_LIMIT - 3] + "..."
-    return {"runtime": claude_code.RUNTIME, "checks": checks, "actions": actions, "blocker": blocker}
+    # Missing trust holds back only its own repository, so the Captain keeps launching the others.
+    trust, blocks = _trust(config), {}
+    for repository, state in trust.items():
+        if state == TRUSTED:
+            continue
+        fix = f"run `claude` in {config['repositories'][repository]['checkout']} and answer its folder trust prompt"
+        actions.append({"check": "repository_trust", "repository": repository, "state": state,
+                        "blocking": state == "untrusted", "actor": "owner", "fix": fix})
+        if state == "untrusted":
+            blocks[repository] = f"Folder trust needed: owner: {fix}, then run `phx shift heartbeat`"
+    return {"runtime": claude_code.RUNTIME, "checks": checks, "repository_trust": trust, "actions": actions,
+            "blocker": blocker, "repository_blocks": blocks}

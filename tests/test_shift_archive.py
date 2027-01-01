@@ -13,7 +13,7 @@ from phalanx.api_client import APIClient
 from phalanx.flag_actions import required_flag_actions
 from phalanx.work_cli import credential
 
-from fixtures import OWNER, SharedServerFixture, git, write_transaction
+from fixtures import OWNER, SharedServerFixture, git, serve_origin_locally, write_transaction
 from shift_fixtures import ShiftRepositoryFixture
 
 
@@ -46,7 +46,9 @@ class CleanupHandoffTest(unittest.TestCase):
         self.assertEqual([action["flag"]["session_id"] for action in
                           required_flag_actions(api("/v1/flags")["flags"], [], "captain")], [archived])
         with mock.patch.object(shift_archive, "_archive_preservation",
-                               side_effect=workspaces.WorkspaceError("Worktree has local changes")):
+                               side_effect=workspaces.WorkspaceError("Worktree has local changes")), \
+                mock.patch.object(shift_archive, "repository_remotes", return_value={}), \
+                mock.patch.object(shift_archive, "verify_registered_origin"):
             kwargs = (api, {"runtime": "copilot-app"}, {}, "captain", inventory)
             first = shift_archive.owner_cleanup_digest(*kwargs)
             repeat = shift_archive.owner_cleanup_digest(*kwargs, previous_revision=first["revision"])
@@ -214,7 +216,7 @@ class ShiftArchiveTest(ShiftRepositoryFixture, SharedServerFixture, unittest.Tes
         checkout = Path(self.config["repositories"]["repo"]["checkout"])
         remote = "https://github.com/example/archive.git"
         local = git(checkout, "remote", "get-url", "origin")
-        git(checkout, "config", f"url.{local}.insteadOf", remote)
+        serve_origin_locally(self, remote, local)
         git(checkout, "remote", "set-url", "origin", remote)
         self.assertEqual(self.request("/v1/repositories", OWNER, {"id": "github", "remote": remote})[0], 200)
         self.config["repositories"]["github"] = self.config["repositories"]["repo"]
@@ -576,7 +578,7 @@ class ShiftArchiveTest(ShiftRepositoryFixture, SharedServerFixture, unittest.Tes
         git(worktree, "config", "--worktree", "remote.origin.url", "https://github.com/example/wrong.git")
         checked = self.check_archive(item)
         self.assertFalse(checked["can_archive"], checked)
-        self.assertRegex(checked["reason"], "registered remote|single nonempty origin URL")
+        self.assertRegex(checked["reason"], "worktree Git configuration sets 'remote.origin.url'")
 
     def test_completed_archive_fetches_remote_preservation_without_stale_refs(self):
         item, worktree, head = self.completed_nondefault_writer()
@@ -882,6 +884,16 @@ class ShiftArchiveTest(ShiftRepositoryFixture, SharedServerFixture, unittest.Tes
         self.assertFalse(checked["can_archive"])
         self.assertIn("in-progress Git operation", checked["reason"])
         self.assertTrue((git_dir / "rebase-merge").is_dir())
+
+    def test_explicit_worktree_needs_a_registered_origin(self):
+        _, _, worktree = self.ended_writer()
+        git(worktree, "remote", "set-url", "origin", (worktree / "elsewhere").as_uri())
+        with mock.patch.object(shift_archive, "_archive_preservation") as preservation:
+            checked = shift_archive.archive_check(self.api, self.config, self.charter,
+                                                  "helper", "creator", worktree=worktree)
+        self.assertFalse(checked["can_archive"])
+        self.assertIn("not a registered repository", checked["reason"])
+        preservation.assert_not_called()
 
     def test_other_operation_markers_still_block_clean_worktree(self):
         _, item, worktree = self.ended_writer()

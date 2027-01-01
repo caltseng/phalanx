@@ -353,14 +353,14 @@ def _tracked_blobs(checkout, head, paths):
                (line.split("\t", 1) for line in listing.splitlines())}
     return {
         path: run_git(checkout, "--no-replace-objects", "cat-file", "blob", entries[path][2],
-                      error=WorkspaceError).stdout
+                      # A partial clone may fetch these from origin, which the caller has verified.
+                      error=WorkspaceError, extra_env={"GIT_NO_LAZY_FETCH": "0"}).stdout
         for path in paths if entries.get(path, [])[:2] in (["100644", "blob"], ["100755", "blob"])
     }
 
 
 def _base_inputs(manager, branch, *, reviewed_head=None):
     try:
-        manager.verify_origin_transport()
         head = manager.resolve_origin_base(branch, fetch=True)
         if reviewed_head is not None and head != reviewed_head:
             raise ShiftError("The origin candidate branch no longer matches its reviewed head")

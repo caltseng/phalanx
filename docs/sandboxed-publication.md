@@ -59,7 +59,8 @@ configured API and requires all of these:
 
 The repository comes from the server's registration, and the branch from the item ID. The push runs
 from a temporary bare repository under `~/.phalanx/publish`, which borrows the checkout's objects, so
-the worktree's hooks, URL rewrites and credential helpers never run. Keep that directory outside every
+the worktree's hooks, URL rewrites and credential helpers never run. The command also stops, naming
+the setting, while the shared configuration holds [unsafe settings](repository-git-settings.md). Keep that directory outside every
 writer's writable roots; the shared temp directory is not safe for this. The push never uses force, but
 Git's fast-forward check reads objects the sandbox can replace. Use a branch rule on GitHub if item
 branches must be protected from history rewrites. An open PR that is not the registered primary, or this execution's closed PR, is refused. The
