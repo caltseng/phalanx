@@ -13,7 +13,8 @@ from .api_client import repository_remotes
 from .flag_actions import owner_cleanup_flag
 from .github import github_repository
 from .session_links import session_reference
-from .workspaces import WorkspaceError, WorkspaceManager, git, read_only_status, status as workspace_status, symbolic_head
+from .workspaces import (WorkspaceError, WorkspaceManager, git, read_only_status, status as workspace_status,
+                         symbolic_head, verify_registered_origin)
 
 
 def archive_status(api, session_id):
@@ -313,6 +314,8 @@ def _check_preservation(api, config, current, session_id, item_id, worktree, no_
     elif not worktree and not no_worktree:
         raise WorkspaceError("Identify the session's worktree, or explicitly pass --no-worktree")
     if worktree:
+        if workspace is None:
+            verify_registered_origin(Path(worktree), repository_remotes(api).values())
         _archive_preservation(Path(worktree), fallback, completed=completed, workspace=workspace, read_only=read_only)
     return {"can_archive": True, "session_id": session_id,
             "reason": "Commits are preserved on origin and worktree is clean" if worktree else "No worktree to remove"}

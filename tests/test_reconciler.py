@@ -27,8 +27,8 @@ from phalanx.file_lock import try_file_lock
 from phalanx.transitions import item_branch
 
 from fixtures import (
-    OWNER, RUNNER, WAIT_SECONDS, SharedServerFixture, claim_stage, connect, digest, git, initialize,
-    write_transaction,
+    OWNER, RUNNER, WAIT_SECONDS, SharedServerFixture, claim_stage, connect, digest, git, global_git_config,
+    initialize, write_transaction,
 )
 from reconciler_fixtures import BASE, FakeGitHub, pull_request
 
@@ -893,7 +893,7 @@ class ReconcilerPassTest(unittest.TestCase):
             heads[branch] = git(source, "rev-parse", "HEAD")
         git(self.root, "clone", bare.as_uri(), str(checkout))
         git(checkout, "remote", "set-url", "origin", "https://github.com/example/repo.git")
-        git(checkout, "config", f"url.{bare.as_uri()}.insteadOf", "https://github.com/example/repo.git")
+        global_git_config(self, (f"url.{bare.as_uri()}.insteadOf", "https://github.com/example/repo.git"))
         self.config["repositories"]["repo"] = {"checkout": str(checkout), "base_branch": "main"}
         return checkout, heads
 
@@ -1540,6 +1540,17 @@ class ReconcilerPassTest(unittest.TestCase):
         result = self.reconciler(api).run_pass()
         self.assertEqual(api.posts, [])
         self.assertIn("is not a checkout of the registered remote", result["errors"][0])
+
+    def test_local_checks_verify_the_origin_again_before_preparing_files(self):
+        branch = item_branch("one")
+        checkout, heads = self.repository({branch: True})
+        remote = "https://github.com/example/repo"
+        reconciler = self.reconciler(FakeAPI([], {}))
+        reconciler.checkout("repo", remote, {})
+        git(checkout, "remote", "set-url", "origin", "https://github.com/example/other")
+        with self.assertRaisesRegex(ReconcilerError, "does not match the registered remote"):
+            reconciler.run_checks(checkout.resolve(), heads[branch], [])
+        self.assertEqual(len(git(checkout, "worktree", "list").splitlines()), 1)
 
     def test_local_checks_run_once_per_head_and_report_failures(self):
         branch = item_branch("one")

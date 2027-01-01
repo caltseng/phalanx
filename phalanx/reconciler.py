@@ -114,6 +114,7 @@ class Reconciler:
         self.clock = clock
         self.github_client = github_client
         self.backoff = {}
+        self.remotes = {}
         self.notified = set()
         self.missing_mapping_diagnostic = frozenset()
         self.config_diagnostic = None
@@ -645,7 +646,15 @@ class Reconciler:
                 f"{checkout} is not a checkout of the registered remote for {repo}: {error}") from error
         git(checkout, "fetch", "--no-tags", "--prune", "origin")
         fetched[repo] = checkout
+        self.remotes[checkout] = remote
         return checkout
+
+    def verify_origin(self, checkout):
+        """Verify the origin again before using it: earlier checks may have run for minutes."""
+        try:
+            WorkspaceManager(checkout, self.remotes[checkout], self.state).verify_checkout()
+        except WorkspaceError as error:
+            raise ReconcilerError(f"Cannot run local checks in {checkout}: {error}") from error
 
     def run_checks(self, checkout, head, checks):
         """Run trusted checks serially in a scratch worktree of the head. Return the failures."""
@@ -657,8 +666,10 @@ class Reconciler:
             raise ReconcilerError(f"Cannot create the check scratch directory: {error}") from None
         if git(checkout, "rev-parse", "--verify", "--quiet", f"{head}^{{commit}}",
                check=False, allowed_returncodes=(0, 1)).returncode:
+            self.verify_origin(checkout)
             git(checkout, "fetch", "--no-tags", "origin", head)
         try:
+            self.verify_origin(checkout)
             git(checkout, "worktree", "add", "--detach", str(scratch), head)
             failures = []
             for check in checks:
