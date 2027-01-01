@@ -93,6 +93,42 @@ The same Captain then launched Claude Code writers. The writer that recorded thi
 confirmed binding, but when it was written no Claude Code writer had been observed through a
 merged PR, so writer acceptance stays open.
 
+## Desktop app sessions (2027-01-01)
+
+The owner asked for Claude Code Captains and writers to run as desktop app sessions. One read-only
+probe was started from an app session on Windows with Claude Code 2.1.355.
+
+**Observed in the probe:**
+
+- `start_session` refused `C:/...` as another spelling of the folder and accepted `C:\...`.
+- It returned a `local_<UUID>` ID. The transcript had a different UUID, in the usual `projects`
+  folder, and the existing reader returned its directory and nonce.
+- The first message held the background text, then the prompt, then a note the app added.
+- `list_sessions` returned the local ID, directory, `auto` permission mode and a `claude://` link.
+- `archive_session` archived the probe. Its folder wasn't a Git worktree, so this says nothing
+  about worktree removal.
+
+**Observed from a terminal writer session:** `ListAgents` listed both terminal sessions and a
+session marked as Claude Desktop. No message was sent.
+
+**Stated by the app's own instructions, not exercised:** a start is refused on a turn begun by
+another session's message or an automated event.
+
+**Covered only by synthetic tests:** start arguments, nonce recovery, both IDs, a refused start,
+the terminal fallback and a terminal-to-app Captain handoff.
+
+**Still needs a live app Captain.** Record each result here, separately from the merge:
+
+| Check | Result |
+| --- | --- |
+| Captain registers and wakes every 5 minutes from `CronCreate` | Not run |
+| Owner-begun turn starts a writer that reaches a merged PR, and Scribe's link opens it | Not run |
+| Scheduled wake calls `start_session`: exact outcome | Not run |
+| `app-or-terminal` starts the terminal writer after a refusal | Not run |
+| Captain and writer exchange a message | Not run |
+| Terminal Captain hands over with a live writer | Not run |
+| Archiving a session at a disposable Git worktree that the app didn't create keeps the worktree and its ignored files | Not run |
+
 ## Remaining gaps and proposed follow-up items
 
 Each item below needs evidence from a live Claude Code session. They are intentionally not
@@ -121,7 +157,7 @@ implemented from assumptions.
    them with the reason shown in usage.
 6. **Archive and rename.** Acceptance: if a supported Claude Code archive or rename command
    exists, add it behind the existing archive-check contract. Otherwise keep the recorded
-   refusal.
+   refusal. The desktop app has an archive tool; see [the open check](#desktop-app-sessions-2027-01-01).
 
 ## Live pilot to close PH-23
 

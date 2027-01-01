@@ -126,6 +126,18 @@ class ClaudeReadinessTest(unittest.TestCase):
         self.assert_action(self.check(), "claude_code_terminal", "not_configured", "agent", "claude_code_terminal",
                            blocking=False)
 
+    def test_app_writers_do_not_need_the_terminal_client(self):
+        del self.config["claude_code_terminal"]
+        self.installed = {"gh"}
+        self.config["claude_code_launch"] = "app"
+        result = self.check()
+        self.assertEqual(result["checks"], {
+            "gh_cli": "found", "gh_login": "signed_in", "worktrees_trust": "trusted"})
+        self.assertIsNone(result["blocker"])
+        # The terminal fallback still needs it.
+        self.config["claude_code_launch"] = "app-or-terminal"
+        self.assert_action(self.check(), "claude_cli", "missing", "agent", "install Claude Code", blocking=True)
+
     def test_folder_trust_is_reported_only_where_recorded(self):
         for answers, state in (({self.worktrees.parent: True}, "trusted"),
                                ({self.worktrees: False}, "untrusted"),

@@ -16,6 +16,9 @@ const (
 )
 
 var nativeID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// The Claude desktop app reports this link for its own session ID, which differs from the transcript ID.
+var claudeAppLink = regexp.MustCompile(`^claude://claude\.ai/(?:[A-Za-z0-9_-]+/)*local_[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
 var ipvFutureHost = regexp.MustCompile(`^v[0-9A-Fa-f]+\..+$`)
 
 // Linkable prefixes are URL schemes the runtime opens; others only scope native identities.
@@ -111,6 +114,8 @@ func sessionTarget(reference, runtime, identity, availability string, explicitUR
 		if key.native() && !unlinkable(key.runtime) && (prefix == "" || strings.HasPrefix(reference, prefix)) &&
 			(identity == "" || normalizeSessionID(identity) == key.id) {
 			target = &reference
+		} else if runtime == claudeCodeRuntime && claudeAppLink.MatchString(reference) {
+			target = &reference
 		} else if strings.HasPrefix(reference, "https://") && !strings.ContainsRune(reference, '\\') {
 			space := false
 			for _, r := range reference {
@@ -148,7 +153,7 @@ func sessionTarget(reference, runtime, identity, availability string, explicitUR
 	}
 	reason := "session unavailable: host or identity unknown, or invalid link"
 	if target == nil && (unlinkable(runtime) || unlinkable(recordedSessionKey(reference, "").runtime)) {
-		reason = "recorded session; this runtime has no openable session link"
+		reason = "recorded session; no openable app link was reported"
 	}
 	if target != nil {
 		reason = "recorded session; existence unverified"

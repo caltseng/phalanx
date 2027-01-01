@@ -71,7 +71,8 @@ It changes no execution state, writer release, authorization, preservation or re
    Git timeouts twice with backoff before recording a blocker; other failures aren't retried.
 2. If true and still eligible, call the runtime archive-session tool once. If the native
    operation also removes the direct Git worktree and cannot be scoped to the session alone,
-   skip it and record that capability gap. Verify the returned session and outcome. On a missing
+   skip it and record that capability gap ([Claude desktop app](../../docs/claude-code.md#archive)).
+   Verify the returned session and outcome. On a missing
    or uncertain receipt, inspect the exact native session and reconcile with
    `phx shift archive-status --session <ID> --by <your native session ID>` before any retry;
    repair only the missing receipt against native evidence, never repeat a native effect to get a receipt.
