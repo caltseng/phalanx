@@ -446,6 +446,7 @@ class ClaudeCodeCaptainTest(ShiftFixture, unittest.TestCase):
         run()
         with self.assertRaisesRegex(ShiftError, "exact refusal"):
             run(refused=" ")
+        run(restart=True)
         with mock.patch.object(claude_code, "subprocess") as process:
             waiting = run(refused="this turn was started by an automated event")
             process.Popen.assert_not_called()
@@ -458,6 +459,9 @@ class ClaudeCodeCaptainTest(ShiftFixture, unittest.TestCase):
         self.api(f"/v1/items/{item['id']}/captain-actions", body={
             "captain_id": captain["id"], "action": "released", "reason": "The owner began this turn"})
         again = shift.launch(self.api, config, self.charter, captain["id"], item["id"])
+        # Replaying the old refusal cannot hold the relaunched item.
+        with self.assertRaisesRegex(ShiftError, "no requested app start"):
+            run(refused="this turn was started by an automated event")
         self.assertEqual(again["worktree"], launch["worktree"])
         self.assertNotEqual(again["writer"]["id"], launch["writer"]["id"])
 
@@ -469,9 +473,14 @@ class ClaudeCodeCaptainTest(ShiftFixture, unittest.TestCase):
             popen = process.Popen
             self.assertEqual(run()["status"], "not_started")
             popen.assert_not_called()
+            # A fallback that could not start stays retryable.
+            with self.assertRaisesRegex(ShiftError, "not found"):
+                run(refused="refused", config={"claude_code_terminal": ["missing-terminal"]})
             fallback = run(refused="refused")
             self.assertEqual((fallback["status"], fallback["session_id"]), ("starting", session_id))
-            self.assertEqual(run()["status"], "pending")
+            # A lost reply must not open a second terminal.
+            for options in ({}, {"refused": "refused"}):
+                self.assertEqual(run(**options)["status"], "pending")
             popen.assert_called_once()
             self.record(launch, session_id)
             # A late refusal report confirms the session that exists instead of starting another.

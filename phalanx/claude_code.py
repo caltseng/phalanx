@@ -24,6 +24,8 @@ RUNTIME = "claude-code"
 # Fixed namespace so the same nonce always maps to the same session ID.
 _NAMESPACE = uuid.UUID("6f0f3f5e-8a7c-4d0a-9f55-2b3c4d5e6f70")
 KICKOFF_FILE = "phalanx-kickoff.md"
+# Holds the kickoff whose terminal fallback was started after the app refused it.
+FALLBACK_FILE = "phalanx-terminal-fallback.md"
 NONCE = re.compile(r"Phalanx writer nonce ([A-Za-z0-9_-]+)")
 # The desktop app's own session ID and the link its session list reports. Neither is the transcript ID.
 APP_SESSION = re.compile(f"local_{NATIVE_ID}")
@@ -38,8 +40,8 @@ APP_BACKGROUND = (
 SESSION_MARKERS = frozenset({
     "AI_AGENT", "CLAUDECODE", "CLAUDE_AGENT_SDK_VERSION", "CLAUDE_CODE_CHILD_NOTES_DIR",
     "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH",
-    "CLAUDE_CODE_HOST_SESSION_ID", "CLAUDE_CODE_IN_CLAUDES_TERMINAL", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
-    "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_HOST_SESSION_ID", "CLAUDE_CODE_IN_CLAUDES_TERMINAL",
+    "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_SESSION_ID",
     "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS", "CLAUDE_EFFORT", "CLAUDE_PID",
 })
 USAGE_COUNTERS = {
