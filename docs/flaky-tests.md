@@ -79,6 +79,17 @@ The required CI workflow's **Browser fixtures** job still runs the rest of the s
 Follow-up Phalanx item `f5e1b6748e3340909068e3867b6e0b85--re-enable-the-quarantined-1920px-operato`
 tracks removal after the fix merges and 20 consecutive fresh runs pass on that runner.
 
+The whole `operator-routes-fixture.html` (800px) check is quarantined the same way, because
+its failure stops the page before any assertion runs. Item
+`adc5239c8a194334979c09074ee525e7--quarantine-and-root-cause-the-flaky-oper`.
+In [the failing job](https://github.com/caltseng/phalanx/actions/runs/53196243896/job/164732806802)
+neither `operator-detail.js` nor `operator-shell.js` ran. The fixture server used Python's
+default listen backlog of 5. Adding a 50 ms delay before each accept made Chrome report
+`ERR_CONNECTION_REFUSED` for page scripts and reproduced the exact error; a backlog of 128
+passed under the same delay. The CI log has no network record, so the refused connections
+there are inferred from that match. The server now uses 128, and the fixture reports
+scripts that fail to load.
+
 ### Shared soak on `main`
 
 Phalanx's **Quarantine soak** workflow runs on `main` pushes, every two hours
@@ -185,15 +196,16 @@ either deadline, or change SQLite durability or the fenced wake path.
 
 ## Phalanx stabilization register
 
-Item `246bc24c01c545689dac7d5c8827980f`. No test was quarantined. The two same-head
-failures below cover protected behavior, so CI keeps requiring them through `Tests`.
+Item `246bc24c01c545689dac7d5c8827980f` quarantined no test. The two same-head failures below
+cover protected behavior. CI requires the envelope probe through `Tests`; the routes fixture
+is now temporarily quarantined, as described above.
 Read historical logs by run and attempt (`gh run view <run-id> --attempt 1 --log`);
 per-job log output can show the rerun instead.
 
 | Check | Same-head evidence and failure signature | Suspected cause and stabilization |
 | --- | --- | --- |
 | Envelope probe (`ubuntu-latest`) | [Attempt 1](https://github.com/caltseng/phalanx/actions/runs/49714383089/attempts/1) reported six HTTP 503s outside simulated fault windows (two intake, three progress, one result), with SQLite read/write admission busy. `scenario_timeout: 600.0` was configuration, not the failure. [Attempt 2](https://github.com/caltseng/phalanx/actions/runs/49714383089/attempts/2) passed on the same head. | Observed product-side admission contention under probe load; investigate admission wait times around restart/outage boundaries and verify fault-window timing. Keep the probe's failure, authorization, and safety assertions blocking. |
-| `operator-routes-fixture.html` at 800px (`windows-latest`) | [Attempt 1](https://github.com/caltseng/phalanx/actions/runs/49696491852/attempts/1) timed out waiting for `.board-navigation` after session and execution requests. The create fixture passed. [Attempt 2](https://github.com/caltseng/phalanx/actions/runs/49696491852/attempts/2) passed on the same head. | Could be fixture timing or a product initialization stall. Instrument the transition from session and execution responses to navigation rendering. Preserve the fixture's blocking report-rendering and link-safety assertions, including rejection of credential-bearing links. |
+| `operator-routes-fixture.html` at 800px (`windows-latest`) | [Attempt 1](https://github.com/caltseng/phalanx/actions/runs/49696491852/attempts/1) timed out waiting for `.board-navigation` after session and execution requests. The create fixture passed. [Attempt 2](https://github.com/caltseng/phalanx/actions/runs/49696491852/attempts/2) passed on the same head. | Could be fixture timing or a product initialization stall. A script lost to the fixture server's small listen backlog (fixed 2027-01-01, above) also fits, but the log cannot confirm it. Instrument the transition from session and execution responses to navigation rendering. Its report-rendering and link-safety assertions, including rejection of credential-bearing links, are quarantined with the fixture since 2027-01-01 and must block again when it is re-enabled. |
 
 `Tests` failed on [the Envelope run](https://github.com/caltseng/phalanx/actions/runs/49714383089/job/153145406469)
 and [the Browser run](https://github.com/caltseng/phalanx/actions/runs/49696491852/job/153085756635)
