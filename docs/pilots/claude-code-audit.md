@@ -93,6 +93,18 @@ The same Captain then launched Claude Code writers. The writer that recorded thi
 confirmed binding, but when it was written no Claude Code writer had been observed through a
 merged PR, so writer acceptance stays open.
 
+## Folder trust (2027-01-01)
+
+With Claude Code 2.1.356 on Windows, the shared `worktrees` folder and one checkout were trusted.
+The first writer for a different repository opened but recorded no transcript, and its checkout had
+no trust entry. The prompt itself wasn't observed. This fits the documented rule that a worktree
+uses its main checkout's answer and a parent folder's answer doesn't cover a repository inside it;
+see [Folder trust](../claude-code.md#folder-trust). The earlier `worktrees_trust` check read the
+wrong folder and was replaced by one answer per mapped checkout.
+
+`shift claude-captain` is covered by synthetic tests only. Starting and resuming a real Captain with
+it still needs a live run.
+
 ## Desktop app sessions (2027-01-01)
 
 The owner asked for Claude Code Captains and writers to run as desktop app sessions. One read-only
@@ -144,7 +156,8 @@ implemented from assumptions.
    [documented](../claude-code.md#scheduled-wakes) and its interval
    [measured](#live-captain-wakes-2027-01-01), with no headless runs. Remaining: observe a wake
    after closing and resuming the Captain session, and a missed-wake recovery.
-3. **Keeper and successor launch.** Acceptance: a keeper starts
+3. **Keeper and successor launch.** [`shift claude-captain`](../claude-code.md#start-a-captain)
+   starts or finds a Captain by a fixed UUID. Remaining acceptance: a keeper starts
    `claude --session-id <new UUID>` in a visible terminal with the keeper or `shift handoff`
    kickoff. It registers that UUID without duplicating a live Captain, and the
    creation-recovery rules hold after a restart.
