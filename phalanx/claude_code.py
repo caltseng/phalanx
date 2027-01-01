@@ -125,7 +125,7 @@ def read_session(path, cwd=None):
     message = (first or {}).get("message") or {}
     stamps = [stamp for stamp in (_time(record.get("timestamp")) for record in own) if stamp]
     return {
-        "session_id": session_id, "path": str(path),
+        "session_id": session_id, "path": str(path), "cwd": launched,
         "first_message": "\n".join(_texts(message.get("content"))) if isinstance(message, dict) else "",
         "created_at": min(stamps).isoformat() if stamps else None,
         "last_event_at": max(stamps).isoformat() if stamps else None,

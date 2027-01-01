@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 
-from . import claude_code, claude_readiness, codex_threads, publication, quota as quota_source, shift
+from . import claude_captain, claude_code, claude_readiness, codex_threads, publication, quota as quota_source, shift
 from .api_client import APIClient, quote_segment as _q
 from .api_client import repository_remotes
 from .charter import ShiftError, delegated_intake, load_charter, load_config
@@ -266,6 +266,20 @@ def configure_shift_parser(shift):
     rename.add_argument("--name", required=True)
     actions.add_parser("claude-readiness", parents=[shared],
                        help="check Claude Code launch prerequisites without changing anything")
+    claude_captain_parser = actions.add_parser(
+        "claude-captain", parents=[shared],
+        help="set up, start or find this host's visible Claude Code Captain, or resume its exact session")
+    claude_captain_parser.add_argument("--from", dest="source", type=Path, metavar="CONFIG",
+                                       help="existing Captain config to derive a missing --config from")
+    claude_captain_parser.add_argument("--cwd", type=Path,
+                                       help="Captain directory for a first start (default: this directory)")
+    claude_captain_parser.add_argument("--open-trust", action="store_true",
+                                       help="also open Claude Code at each checkout that still needs the owner's "
+                                            "folder trust answer")
+    again = claude_captain_parser.add_mutually_exclusive_group()
+    again.add_argument("--resume", action="store_true", help="reopen the same session after its terminal closed")
+    again.add_argument("--restart", action="store_true",
+                       help="repeat a pending start or resume after verifying no terminal for it is open")
     claude = actions.add_parser("claude-writer", parents=[shared],
                                 help="start or recover a launch's Claude Code session at its worktree and "
                                      "confirm the writer")
@@ -447,8 +461,7 @@ def _refused_app_start(api, captain, launch, reason):
 
 
 def _claude_writer_command(api, config, args):
-    if config["runtime"] != claude_code.RUNTIME:
-        raise ShiftError("This command needs a shift config whose runtime is claude-code")
+    _require_claude_code(config)
     mode = config.get("claude_code_launch", "terminal")
     if mode == "terminal" and (args.refused is not None or args.app_session or args.app_link):
         raise ShiftError("The app options need a shift config whose claude_code_launch uses the app")
@@ -518,6 +531,39 @@ def _claude_writer_command(api, config, args):
                      "Start argv unchanged in a new visible terminal at cwd, then rerun")}
 
 
+def _claude_captain_config(args):
+    """Create a missing Claude Code config from --from; an existing one is used unchanged."""
+    if args.config is None or args.home is not None:
+        raise ShiftError("Pass --config with the Claude Code Captain's own shift config path")
+    if args.config.exists():
+        return {"path": str(args.config.resolve()), "created": False}
+    if args.source is None:
+        raise ShiftError(f"{args.config} does not exist; pass --from with an existing Captain config to derive it")
+    dropped = claude_captain.create_config(args.config, args.source)
+    return {"path": str(args.config.resolve()), "created": True, "dropped": dropped}
+
+
+def _claude_captain_command(api, config, args, setup):
+    _require_claude_code(config)
+    readiness = claude_readiness.readiness(config)
+    result = {"config": setup, "runtime_readiness": readiness,
+              "missing_trust": claude_captain.missing_trust(config, readiness)}
+    if args.open_trust:
+        result["opened_trust_prompts"] = claude_captain.open_trust_prompts(config, readiness)
+        if result["missing_trust"] and not config.get("claude_code_terminal"):
+            result["trust_next"] = "Without claude_code_terminal, run `claude` in each missing_trust checkout"
+    if readiness["blocker"]:
+        return {**result, "captain": {"status": "blocked", "next": readiness["blocker"]}}
+    return {**result, "captain": claude_captain.open_captain(
+        api, config, args.config, _shift_command(config, args.config, None),
+        cwd=args.cwd, resume=args.resume, restart=args.restart)}
+
+
+def _require_claude_code(config):
+    if config["runtime"] != claude_code.RUNTIME:
+        raise ShiftError("This command needs a shift config whose runtime is claude-code")
+
+
 def _shift_command(config, config_path, home):
     option = f'--home "{home}"' if home is not None else f'--config "{Path(config_path).resolve()}"'
     return config.get("shift_command") or f"python -m phalanx shift {option}"
@@ -565,8 +611,10 @@ def run_shift(args):
     if args.shift_command == "prompt":
         print(shift.prompt(args.name))
         return
-    home = None
-    if args.config is None or args.home is not None:
+    home = setup = None
+    if args.shift_command == "claude-captain":
+        setup = _claude_captain_config(args)
+    elif args.config is None or args.home is not None:
         home, args.config = direct_config("shift", args.home)
     config = load_config(args.config, home=home)
     charter = load_charter(config)
@@ -589,8 +637,7 @@ def run_shift(args):
     elif args.shift_command == "codex-rename":
         result = _codex_rename_command(config, args)
     elif args.shift_command == "claude-readiness":
-        if config["runtime"] != claude_code.RUNTIME:
-            raise ShiftError("This command needs a shift config whose runtime is claude-code")
+        _require_claude_code(config)
         result = claude_readiness.readiness(config)
     elif args.shift_command == "claude-sessions":
         directories = args.cwd or [path for path in Path(config["worktrees"]).glob("*") if path.is_dir()]
@@ -670,6 +717,7 @@ def run_shift(args):
             "quota": lambda: _quota_command(api, config, args),
             "writer": lambda: _writer_command(api, args),
             "codex-thread": lambda: _codex_thread_command(api, config, args),
+            "claude-captain": lambda: _claude_captain_command(api, config, args, setup),
             "claude-writer": lambda: _claude_writer_command(api, config, args),
             "withdraw": lambda: _withdraw_command(api, args),
             "publish": lambda: publication.publish(api, config, args.captain, args.item),

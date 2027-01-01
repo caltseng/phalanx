@@ -33,7 +33,8 @@ class ClaudeReadinessTest(unittest.TestCase):
         self.addCleanup(patch.stop)
         self.installed = {"claude", "gh"}
         self.replies = {"claude": (0, SIGNED_IN, "warning: synthetic"), "gh": (0, GH_SIGNED_IN, "")}
-        self.trust({self.worktrees: True})
+        (self.checkout / ".git").mkdir(parents=True)
+        self.trust({self.checkout: True})
 
     def trust(self, answers):
         (self.home / ".claude.json").write_text(json.dumps({"projects": {
@@ -74,7 +75,8 @@ class ClaudeReadinessTest(unittest.TestCase):
         result = self.check()
         self.assertEqual(result["checks"], {
             "claude_cli": "found", "claude_login": "signed_in", "gh_cli": "found", "gh_login": "signed_in",
-            "claude_code_terminal": "configured", "worktrees_trust": "trusted"})
+            "claude_code_terminal": "configured"})
+        self.assertEqual((result["repository_trust"], result["repository_blocks"]), ({"repo": "trusted"}, {}))
         self.assertEqual((result["actions"], result["blocker"]), ([], None))
         self.assertEqual(self.calls, [["/bin/claude", "auth", "status"],
                                       ["/bin/gh", "auth", "status", "--hostname", "github.com"]])
@@ -116,8 +118,9 @@ class ClaudeReadinessTest(unittest.TestCase):
         self.assertNotIn("/bin/wrapper", [call[0] for call in self.calls])
         del self.config["claude_code"]
         (self.home / ".claude.json").unlink()
-        checks = self.check()["checks"]
-        self.assertEqual((checks["claude_login"], checks["worktrees_trust"]), ("unknown", "unknown"))
+        result = self.check()
+        self.assertEqual((result["checks"]["claude_login"], result["repository_trust"]),
+                         ("unknown", {"repo": "unknown"}))
         self.assertNotIn("/bin/claude", [call[0] for call in self.calls])
         self.assertFalse((self.home / ".claude.json").exists())
 
@@ -132,36 +135,52 @@ class ClaudeReadinessTest(unittest.TestCase):
         self.config["claude_code_launch"] = "app"
         result = self.check()
         self.assertEqual(result["checks"], {
-            "gh_cli": "found", "gh_login": "signed_in", "worktrees_trust": "trusted"})
+            "gh_cli": "found", "gh_login": "signed_in"})
         self.assertIsNone(result["blocker"])
         # The terminal fallback still needs it.
         self.config["claude_code_launch"] = "app-or-terminal"
         self.assert_action(self.check(), "claude_cli", "missing", "agent", "install Claude Code", blocking=True)
 
-    def test_folder_trust_is_reported_only_where_recorded(self):
-        for answers, state in (({self.worktrees.parent: True}, "trusted"),
-                               ({self.worktrees: False}, "untrusted"),
-                               ({self.worktrees: False, self.checkout: True}, "unknown"),
-                               ({}, "unknown")):
+    def assert_trust(self, state):
+        result = self.check()
+        self.assertEqual(result["repository_trust"], {"repo": state})
+        self.assertIsNone(result["blocker"])
+        fix = f"run `claude` in {self.checkout} "
+        self.assertEqual([(action["repository"], action["actor"], action["blocking"], fix in action["fix"])
+                          for action in result["actions"]],
+                         [] if state == "trusted" else [("repo", "owner", state == "untrusted", True)])
+        self.assertEqual(list(result["repository_blocks"]), ["repo"] if state == "untrusted" else [])
+
+    def test_trust_is_read_from_each_main_checkout_not_its_parent_or_worktrees_folder(self):
+        for answers, state in (({self.checkout: True}, "trusted"),
+                               ({self.checkout: False}, "untrusted"),
+                               ({self.checkout.parent: True, self.worktrees: True}, "untrusted"),
+                               ({}, "untrusted")):
             with self.subTest(answers=answers):
                 self.trust(answers)
-                result = self.check()
-                if state == "trusted":
-                    self.assertEqual(result["checks"]["worktrees_trust"], state)
-                else:
-                    self.assert_action(result, "worktrees_trust", state, "owner", str(self.worktrees),
-                                       blocking=state == "untrusted")
+                self.assert_trust(state)
+
+    def test_undeterminable_trust_is_unknown_and_does_not_block(self):
         for text in ("{partial", "[]", '{"projects": {"/x": 1}}'):
-            (self.home / ".claude.json").write_text(text, encoding="utf-8")
-            self.assertEqual(self.check()["checks"]["worktrees_trust"], "unknown")
+            with self.subTest(text):
+                (self.home / ".claude.json").write_text(text, encoding="utf-8")
+                self.assert_trust("unknown")
+        self.trust({})
+        with mock.patch.object(Path, "home", return_value=self.checkout):
+            self.assertEqual(claude_readiness._trust(self.config), {"repo": "unknown"})
+        for setting in ({"claude_code_launch": "app"}, {"claude_code": ["wrapper", "claude"]}):
+            self.assertEqual(claude_readiness._trust({**self.config, **setting}), {"repo": "unknown"})
+        # A linked worktree or submodule has a .git file; its main checkout holds the answer.
+        (self.checkout / ".git").rmdir()
+        (self.checkout / ".git").write_text("gitdir: elsewhere", encoding="utf-8")
+        self.assert_trust("unknown")
 
     def test_every_blocker_is_reported_at_once_within_the_server_limit(self):
         self.installed = set()
-        self.config["worktrees"] = str(self.worktrees / ("x" * 400))
-        self.trust({Path(self.config["worktrees"]): False})
-        result = self.check()
+        with mock.patch.object(claude_readiness, "INSTALL_GH", "x" * 600):
+            result = self.check()
         self.assertEqual([action["check"] for action in result["actions"] if action["blocking"]],
-                         ["claude_cli", "gh_cli", "worktrees_trust"])
+                         ["claude_cli", "gh_cli"])
         self.assertEqual(len(result["blocker"]), claude_readiness.BLOCKER_LIMIT)
 
     def test_probe_is_bounded_and_tolerates_unrunnable_tools(self):
@@ -221,6 +240,21 @@ class ClaudeReadinessPickupTest(ShiftFixture, unittest.TestCase):
         filled = shift.launch_fill(self.api, self.config, self.charter, captain)
         self.assertEqual(filled["launches"][0]["writer"]["captain_id"], captain)
         self.assertNotIn("launch_blocker", self.api(f"/v1/captains/{captain}")["pickup"])
+
+    def test_missing_trust_holds_back_only_its_repository_until_a_heartbeat_sees_the_answer(self):
+        item = self.item()
+        route = f"/v1/operator/items/{item['id']}"
+        reason = "Folder trust needed: owner: run `claude` in checkout"
+        self.claude_readiness.return_value = {"blocker": None, "repository_blocks": {"repo": reason}}
+        captain = shift.start(self.api, self.charter, "claude-captain", config=self.config)["captain"]
+        self.assertEqual(captain["pickup"]["repositories"]["repo"], reason)
+        self.assertNotIn("launch_blocker", captain["pickup"])
+        self.assertFalse(self.api(route)["item"]["pickup"]["eligible"])
+        with self.assertRaisesRegex(ValueError, "Folder trust needed"):
+            shift.launch(self.api, self.config, self.charter, captain["id"], item["id"])
+        self.claude_readiness.return_value = {"blocker": None, "repository_blocks": {}}
+        shift.heartbeat(self.api, self.charter, captain["id"], config=self.config)
+        self.assertEqual(self.api(route)["item"]["pickup"]["captain_ids"], [captain["id"]])
 
     def test_wake_reports_a_blocker_that_appears_after_registration(self):
         captain = shift.start(self.api, self.charter, "claude-captain", config=self.config)["captain"]["id"]
