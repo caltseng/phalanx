@@ -80,8 +80,10 @@ in its visible session. Times are the `scheduled_task_fire` records in its local
 - The 285-second interval matches the documented 4 minutes 45 seconds.
 - The 330-second interval is a wake held by a busy turn: it fired within 0.1 seconds of that
   turn ending, and later wakes were timed from it.
-- `CronCreate` reported the task as session-only with a 30-day expiry, matching the
-  [documentation](https://code.claude.com/docs/en/scheduled-tasks).
+- `CronCreate` reported a 30-day expiry, matching the
+  [documentation](https://code.claude.com/docs/en/scheduled-tasks). It also said the task "dies
+  when Claude exits", while the documentation says resuming restores it. Until a live resume
+  settles this, check `CronList` after every resume.
 
 This sample covers about 25 minutes. Closing, resuming and expiry are documented in
 [Scheduled wakes](../claude-code.md#scheduled-wakes) but were not exercised, nor was missed-wake

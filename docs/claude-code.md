@@ -59,8 +59,11 @@ and recreate the task before it expires.
 
 Scribe shows the Captain as stale and raises `captain_stale` or `no_live_captain` once its
 heartbeat passes the [stale window](direct-path.md#captain-shifts-and-handoff). First rule out a
-[shared outage](../phalanx/prompts/captain.md#shared-apicontrol-plane-outages), then find the
-Captain's terminal:
+[shared outage](../phalanx/prompts/captain.md#shared-apicontrol-plane-outages). Then run
+`phx shift status`: if this Captain has ended, or a successor or another live Captain exists, don't
+resume or wake it; the live Captain [retires](direct-sessions.md#retiring-stale-captain-registrations)
+a stale registration. If status can't be read, retry before resuming. Otherwise find the Captain's
+terminal:
 
 - **Terminal open:** answer any waiting permission prompt or let the running turn finish; a due
   wake then fires. If the session is idle and nothing fires, ask it to list its scheduled tasks
