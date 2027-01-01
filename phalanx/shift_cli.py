@@ -177,6 +177,15 @@ def configure_shift_parser(shift):
                        help="inactive only: the native session's last recorded activity (ISO 8601)")
     stale.add_argument("--observed-at", help="when the native lookup ran (default: now); at most five minutes old")
     stale.add_argument("--evidence", required=True, help="what the exact native lookup showed")
+    transfer = actions.add_parser(
+        "transfer-captain", parents=[shared],
+        help="owner-directed transfer from an unavailable stale Captain to a live Captain")
+    transfer.add_argument("--source", required=True, help="source Captain registration ID")
+    transfer.add_argument("--source-session-ref", required=True, help="exact provider-scoped source binding")
+    transfer.add_argument("--expected-heartbeat-at", required=True, help="exact recorded source heartbeat_at")
+    transfer.add_argument("--destination", required=True, help="live destination Captain registration ID")
+    transfer.add_argument("--destination-session-ref", required=True, help="exact provider-scoped destination binding")
+    transfer.add_argument("--reason", required=True, help="why the source is unavailable and transfer is needed")
     lookup = actions.add_parser("archive-status", parents=[shared],
                                 help="inspect exact session bindings and receipt without retrying cleanup")
     lookup.add_argument("--session", required=True)
@@ -712,6 +721,17 @@ def run_shift(args):
     elif args.shift_command == "claude-sessions":
         directories = args.cwd or [path for path in Path(config["worktrees"]).glob("*") if path.is_dir()]
         result = {"sessions": claude_code.inventory(directories)}
+    elif args.shift_command == "transfer-captain":
+        token = os.environ.get("PHALANX_OWNER_TOKEN")
+        if not token:
+            raise ShiftError("Set PHALANX_OWNER_TOKEN for owner-directed Captain transfer")
+        result = APIClient(config["base_url"], token).call(
+            f"/v1/captains/{_q(args.source)}/transfer",
+            body={"source_session_ref": args.source_session_ref,
+                  "expected_heartbeat_at": args.expected_heartbeat_at,
+                  "destination_captain_id": args.destination,
+                  "destination_session_ref": args.destination_session_ref,
+                  "reason": args.reason})
     elif args.shift_command == "intake":
         runner_token = os.environ.get("PHALANX_RUNNER_TOKEN")
         owner_token = os.environ.get("PHALANX_OWNER_TOKEN")
