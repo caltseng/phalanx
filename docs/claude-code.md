@@ -49,14 +49,12 @@ looked up on the `PATH` that writers start with:
 | `claude_cli`, `gh_cli` | `found`, **`missing`** | Agent installs it |
 | `claude_login`, `gh_login` | `signed_in`, **`signed_out`**, `unknown` | Owner runs `claude auth login` or `gh auth login` |
 | `claude_code_terminal` | `configured`, `not_configured` | Agent sets it; writers can still be started manually |
-| `worktrees_trust` | `trusted`, **`untrusted`**, `unknown` | Owner answers the prompt in the `worktrees` folder |
+| `repository_trust`, per mapped repository | `trusted`, `untrusted` (holds back only that repository), `unknown` | Owner answers the prompt in that checkout; see [Folder trust](#folder-trust) |
 
 `actions` lists the exact fix and its `actor` for each check that isn't ready. The Captain applies
 `agent` fixes within its authority and asks the owner for `owner` fixes. States in bold block launches.
 `unknown` never blocks: a tool timed out (10 seconds each), GitHub couldn't be reached,
-`claude_code` is a wrapper, Claude Code has never run with this configuration directory, or no
-trust answer is recorded. `trusted` describes the `worktrees` folder itself; Claude Code doesn't
-document whether Git worktrees inside it inherit that answer, so a writer may still prompt.
+`claude_code` is a wrapper, or Claude Code has never run with this configuration directory.
 With `claude_code_launch` set to `app`, only the `gh` and trust checks run; the app has its own
 client and sign-in.
 
@@ -67,18 +65,71 @@ other eligible Captains continue. After a fix, run `shift heartbeat` or wait for
 to clear it; don't rerun `shift start`. Phalanx never signs in, answers trust
 prompts or edits permission settings.
 
+### Folder trust
+
+Claude Code [documents](https://code.claude.com/docs/en/permissions#project-allow-rules-and-workspace-trust)
+(checked 2027-01-01) how it applies the folder trust answer:
+
+- In a Git repository, trust belongs to the repository root. A linked worktree uses its **main
+  checkout's** root, so one answer in the mapped checkout covers every item worktree.
+- Trusting a parent folder doesn't cover a repository inside it. Trusting `worktrees` or a folder
+  of checkouts therefore doesn't help writers.
+- Trust given in the home directory is never saved.
+
+Phalanx reads the recorded answers from Claude Code's `.claude.json` and never writes them. A
+repository without one is `untrusted`: its items wait with the fix as their pickup reason while the
+Captain launches other repositories. Once the owner answers, the next heartbeat or wake releases
+them. Trust is `unknown`, and never blocks, when that file can't be read, `claude_code` is a
+wrapper, writers run only in the desktop app, or the mapped path isn't a main checkout. If Claude
+Code doesn't ask in a checkout listed as `untrusted`, update it; older versions may apply trust
+differently.
+
 ## Start a Captain
 
-1. After the [readiness check](#check-readiness), start the Captain in a visible terminal with a fresh UUID, for example
-   `claude --session-id <UUID>`, and ask it to print `phx shift prompt captain` and follow it.
-   Its first wake registers it with `shift start --session-ref <that UUID>`.
-2. Wake the Captain every 5 minutes from its own session, using one of:
+Run one command, from any terminal that has `PHALANX_RUNNER_TOKEN`:
+
+```text
+phx shift --config captain-claude.json claude-captain --from captain.json --cwd <Captain directory> --open-trust
+```
+
+1. **Config.** If `--config` doesn't exist, it is derived from the `--from` Captain config. Repository
+   mappings and shared settings are kept; `session_workspace`, `codex_app_server` and `account` are
+   dropped; `shift_command` is pointed at the new file. Windows gets the documented terminal
+   setting; on macOS and Linux set `claude_code_terminal` yourself. An existing file is used
+   unchanged, and the `--from` file is never changed.
+2. **Trust.** `missing_trust` lists every mapped repository without a confirmed answer.
+   `--open-trust` also opens Claude Code in each `untrusted` checkout, so the owner can answer them
+   all in one pass and close those windows. Phalanx never answers.
+3. **Session.** It opens a visible terminal with a fixed session UUID and the standard Captain
+   kickoff. The Captain registers itself, without a parent unless it replaces this config's ended
+   Captain. Captains on other runtimes, their writers and their worktrees are left alone.
+
+Rerun the same command at any time; it never opens a second session for a Captain it can find:
+
+| `captain.status` | Meaning | Next step |
+| --- | --- | --- |
+| `starting`, `resuming` | A terminal was opened | Answer any prompt there |
+| `not_started` | No terminal is configured, or `claude_code_launch` uses the desktop app | Follow `next` |
+| `pending` | A terminal was requested but has recorded nothing | Find it. Use `--restart` only after verifying that none is open |
+| `running`, `unregistered` | The session exists but hasn't registered | Let it finish its first wake |
+| `registered` | The Captain is registered | None. If its terminal closed, add `--resume` |
+| `ambiguous` | Several Claude Code Captains are registered from this host | Hand off or retire all but one |
+| `blocked` | A [readiness](#check-readiness) blocker stops launches | Apply the fix |
+
+`--resume` reopens the same session in its original directory, including one started by hand or by a
+handoff. It refuses while Claude Code lists that session as open. That list is undocumented, so check
+that the terminal is closed first. The session ID is kept beside the config in
+`<config name>.claude-captain.json`; don't delete it while that Captain is open.
+
+Then, in the Captain session:
+
+1. Wake the Captain every 5 minutes from its own session, using one of:
    - **Scheduled task:** ask the Captain to create a recurring `CronCreate` task with schedule
      `*/5 * * * *` and the wake prompt. See [Scheduled wakes](#scheduled-wakes).
    - **Sleep loop:** after each wake the Captain waits within its shell timeout, for example
      `sleep 300` (PowerShell `Start-Sleep 300`), then runs the wake prompt. Use this when
      scheduled tasks are unavailable, such as with `CLAUDE_CODE_DISABLE_CRON=1`.
-3. Read `compaction_count` for the Captain's own ID from
+2. Read `compaction_count` for the Captain's own ID from
    `shift claude-sessions --cwd <Captain directory>` when it heartbeats.
 
 ### Scheduled wakes
@@ -111,10 +162,9 @@ terminal:
 - **Terminal open:** answer any waiting permission prompt or let the running turn finish; a due
   wake then fires. If the session is idle and nothing fires, ask it to list its scheduled tasks
   (`CronList`), recreate the wake if it is missing and run the wake prompt now.
-- **Terminal closed:** in a visible terminal at the Captain's original directory, run
-  `claude --resume <UUID>` with the UUID from its `claude-code://sessions/<UUID>` reference. Ask
-  it to check `CronList`, recreate the wake only if it is missing and run the wake prompt now.
-  It keeps the same registration; don't run `shift start` again. Restart a sleep loop the same way.
+- **Terminal closed:** rerun the [start command](#start-a-captain) with `--resume`. It reopens the
+  same session and tells it to keep its registration, check `CronList`, recreate the wake only if it
+  is missing and wake now. Restart a sleep loop the same way.
 - **Session can't be resumed:** follow the [keeper](../phalanx/prompts/keeper.md) recovery steps.
   Never start a second Captain while the first may still be running.
 
