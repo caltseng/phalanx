@@ -27,6 +27,9 @@ Operational detail lives in its canonical home:
 
 - [Removing obsolete Captain registrations](docs/api.md#removing-obsolete-captain-registrations)
   and [direct muster discovery](docs/configuration.md#direct-muster-discovery-and-status).
+- [Owner-directed Captain transfer](docs/direct-sessions.md#owner-directed-captain-transfer)
+  atomically ends an exact stale registration and moves open writer and intent coordination
+  to an exact live registration. The owner receipt is immutable and execution state stays intact.
 - [Deployment tooling and `deploy init`](docs/deployment.md),
   [local self-host services](docs/deployment.md#local-self-host-unsupported-for-production).
 
