@@ -14,7 +14,13 @@ Set the shift config's `runtime` to `claude-code`. `session_workspace` is not ne
   trust decision.
 - Optional `claude_code_terminal` is an argv prefix that opens a new visible terminal and runs
   the rest of its arguments in the current directory, such as `["cmd", "/c", "start", ""]` on
-  Windows. Without it, `shift claude-writer` returns the command to start instead.
+  Windows. The empty argument is the window title that `start` expects; keep it. Without this
+  setting, `shift claude-writer` returns the command to start instead.
+
+Phalanx starts that terminal without the Captain's Claude Code session markers. On Windows it
+also adds `PATH` directories installed since the Captain started, so no wrapper script is needed.
+A launcher that hands off to an already running terminal program may not pass this environment on.
+On macOS and Linux, restart the Captain if its `PATH` predates a new tool directory.
 
 `shift start` records a UUID session reference as `claude-code://sessions/<UUID>`. It scopes
 the identity but has no openable link, so Scribe shows it as a recorded session.
@@ -42,6 +48,8 @@ See the Claude Code column in [runtime capabilities](runtime-capabilities.md).
    the session to read it.
 3. With `claude_code_terminal` set, Phalanx opens the terminal. Otherwise the result's `argv`
    must be started unchanged in a new visible terminal at its `cwd`, by the Captain or the owner.
+   If the launcher or client executable cannot be found or started, the command fails without
+   staging a start; fix the named setting and rerun.
 4. Rerun the command until it reports `confirmed`. A `pending` result means a start was already
    staged: verify that terminal before using `--restart`, and never start a second one.
 5. Report inventory from `shift claude-sessions` on every wake. Entries with an `error` were

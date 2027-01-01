@@ -5,13 +5,15 @@ from datetime import UTC, datetime, timedelta
 import json
 import os
 from pathlib import Path
+import re
+import sys
 from tempfile import TemporaryDirectory
 import time
 import unittest
 from unittest import mock
 
 from phalanx import claude_code, shift, shift_cli, usage_collection
-from phalanx.charter import ShiftError
+from phalanx.charter import ShiftError, load_config
 from phalanx.session_links import session_reference
 
 from shift_fixtures import ShiftFixture
@@ -138,9 +140,92 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
     def test_terminal_launch_is_operator_configured(self):
         self.assertFalse(claude_code.start(["claude"], self.home, None))
         with mock.patch.object(claude_code, "subprocess") as process:
-            self.assertTrue(claude_code.start(["claude", "x"], self.home, ["wt", "-d", "."]))
-        self.assertEqual(process.Popen.call_args.args[0], ["wt", "-d", ".", "claude", "x"])
+            self.assertTrue(claude_code.start([sys.executable, "x"], self.home, [sys.executable, "-d", ""]))
+        self.assertEqual(process.Popen.call_args.args[0], [sys.executable, "-d", "", sys.executable, "x"])
         self.assertEqual(process.Popen.call_args.kwargs["cwd"], self.home)
+
+    def load_launcher(self, **settings):
+        path = self.home / "shift.json"
+        path.write_text(json.dumps({
+            "base_url": "http://127.0.0.1:1", "repositories": {}, "charter": "charter.toml",
+            "worktrees": str(self.home), "runtime": RUNTIME, **settings}), encoding="utf-8")
+        return load_config(path)
+
+    def documented_terminals(self):
+        docs = Path(__file__).resolve().parents[1] / "docs"
+        for name in ("claude-code.md", "pilots/claude-code-audit.md"):
+            example, = re.findall(r'`(\["cmd".*?\])`', (docs / name).read_text(encoding="utf-8"))
+            yield json.loads(example)
+
+    def test_documented_terminal_examples_load(self):
+        for example in self.documented_terminals():
+            self.assertEqual(self.load_launcher(claude_code_terminal=example)["claude_code_terminal"], example)
+
+    def test_invalid_launcher_settings_name_the_key_and_a_working_example(self):
+        for key in ("codex_app_server", "claude_code", "claude_code_terminal"):
+            for invalid in ("cmd /c start", [], [""], [" "], ["cmd", 1], None):
+                with self.subTest(key=key, invalid=invalid), self.assertRaises(ShiftError) as caught:
+                    self.load_launcher(**{key: invalid})
+                self.assertIn(f"Shift config {key} ", str(caught.exception))
+                example = json.loads(str(caught.exception).partition("for example ")[2])
+                self.assertEqual(self.load_launcher(**{key: example})[key], example)
+
+    def test_writer_environment_drops_session_markers_and_adds_installed_tools(self):
+        inherited, installed = str(self.home / "old"), str(self.home / "new")
+        environment = {"PATH": inherited, "CLAUDE_CONFIG_DIR": "kept", "CLAUDECODE": "1",
+                       "CLAUDE_CODE_SESSION_ID": "captain", "CLAUDE_CODE_MESSAGING_TOKEN": "captain"}
+        with (mock.patch.dict(os.environ, environment, clear=True),
+              mock.patch.object(claude_code, "_installed_path",
+                                return_value=[inherited + os.sep, "", installed, installed])):
+            self.assertEqual(claude_code.writer_environment(), {
+                "PATH": os.pathsep.join([inherited, installed]), "CLAUDE_CONFIG_DIR": "kept"})
+        if os.name == "nt":
+            self.assertTrue(claude_code._installed_path())
+        else:
+            self.assertEqual(claude_code._installed_path(), [])
+
+    def start_probe(self, terminal):
+        """Start a Python probe, never Claude Code, and return what reached it."""
+        worktree = self.home / "item worktree"
+        worktree.mkdir()
+        probe, output = self.home / "probe script.py", self.home / "probe.json"
+        probe.write_text(
+            "import json, os, sys\n"
+            "partial = sys.argv[1] + '.partial'\n"
+            "with open(partial, 'w', encoding='utf-8') as file:\n"
+            "    json.dump([sys.argv[2:], os.getcwd(), 'CLAUDECODE' in os.environ], file)\n"
+            "os.replace(partial, sys.argv[1])\n", encoding="utf-8")
+        arguments = ["--session-id", "id", "", claude_code.prompt("nonce-1")]
+        with mock.patch.dict(os.environ, {"CLAUDECODE": "1"}):
+            self.assertTrue(claude_code.start(
+                [sys.executable, str(probe), str(output), *arguments], worktree, terminal))
+        deadline = time.monotonic() + 30
+        while not output.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        received, cwd, marked = json.loads(output.read_text(encoding="utf-8"))
+        self.assertEqual(received, arguments)
+        self.assertTrue(os.path.samefile(cwd, worktree))
+        self.assertFalse(marked)
+
+    @unittest.skipUnless(os.name == "nt", "cmd start exists only on Windows")
+    def test_documented_windows_terminal_keeps_arguments_and_directory(self):
+        self.start_probe(next(self.documented_terminals()))
+
+    @unittest.skipIf(os.name == "nt", "env is a POSIX launcher")
+    def test_posix_launcher_keeps_arguments_and_directory(self):
+        self.start_probe(["env"])
+
+    def test_failed_starts_name_the_setting(self):
+        missing = str(self.home / "missing")
+        for argv, terminal, key in (([sys.executable], [missing], "claude_code_terminal"),
+                                    ([missing], [sys.executable], "claude_code")):
+            with (self.subTest(key=key), mock.patch.object(claude_code.subprocess, "Popen") as popen,
+                  self.assertRaisesRegex(ShiftError, f"{key} executable .* not found")):
+                claude_code.start(argv, self.home, terminal)
+            popen.assert_not_called()
+        with (mock.patch.object(claude_code.subprocess, "Popen", side_effect=PermissionError("denied")),
+              self.assertRaisesRegex(ShiftError, "Cannot start the Claude Code terminal launcher: denied")):
+            claude_code.start([sys.executable], self.home, [sys.executable])
 
 
 class ClaudeCodeCaptainTest(ShiftFixture, unittest.TestCase):
@@ -182,10 +267,17 @@ class ClaudeCodeCaptainTest(ShiftFixture, unittest.TestCase):
                              launch["kickoff"])
             # A staged start is never repeated blindly; --restart is the explicit recovery.
             self.assertEqual(shift_cli._claude_writer_command(self.api, self.config, args)["status"], "pending")
-            restarted = shift_cli._claude_writer_command(
-                self.api, dict(self.config, claude_code_terminal=["term"]), Namespace(**{**vars(args), "restart": True}))
-            self.assertEqual(restarted["status"], "starting")
-            self.assertEqual(popen.call_args.args[0][:2], ["term", "claude"])
+            restart = Namespace(**{**vars(args), "restart": True})
+            config = dict(self.config, claude_code=[sys.executable], claude_code_terminal=["missing-terminal"])
+            with self.assertRaisesRegex(ShiftError, "claude_code_terminal executable"):
+                shift_cli._claude_writer_command(self.api, config, restart)
+            popen.assert_not_called()
+            # A start that never happened is not left pending.
+            config["claude_code_terminal"] = [sys.executable, ""]
+            self.assertEqual(shift_cli._claude_writer_command(self.api, config, args)["status"], "starting")
+            self.assertEqual(popen.call_args.args[0][:3], [sys.executable, "", sys.executable])
+            self.assertEqual(shift_cli._claude_writer_command(self.api, config, args)["status"], "pending")
+            self.assertEqual(shift_cli._claude_writer_command(self.api, config, restart)["status"], "starting")
 
         worktree = Path(launch["worktree"]).resolve()
         # Events fall inside writer ownership and before the provisional cutoff.

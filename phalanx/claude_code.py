@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import uuid
 
@@ -20,6 +21,15 @@ RUNTIME = "claude-code"
 # Fixed namespace so the same nonce always maps to the same session ID.
 _NAMESPACE = uuid.UUID("6f0f3f5e-8a7c-4d0a-9f55-2b3c4d5e6f70")
 KICKOFF_FILE = "phalanx-kickoff.md"
+# Set by a Claude Code session for its own child processes. Operator settings such as
+# CLAUDE_CONFIG_DIR are not listed, so writers keep them.
+SESSION_MARKERS = frozenset({
+    "AI_AGENT", "CLAUDECODE", "CLAUDE_AGENT_SDK_VERSION", "CLAUDE_CODE_CHILD_NOTES_DIR",
+    "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_CODE_IN_CLAUDES_TERMINAL", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS", "CLAUDE_EFFORT", "CLAUDE_PID",
+})
 USAGE_COUNTERS = {
     "input": "input_tokens", "output": "output_tokens", "cache_read": "cache_read_input_tokens",
     "cache_write": "cache_creation_input_tokens",
@@ -167,12 +177,55 @@ def stage_kickoff(worktree, kickoff):
     return path
 
 
+def _installed_path():
+    """Return the PATH directories Windows gives newly opened programs; empty elsewhere."""
+    if os.name != "nt":
+        return []
+    import winreg
+
+    directories = []
+    for root, name in ((winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+                       (winreg.HKEY_CURRENT_USER, "Environment")):
+        try:
+            with winreg.OpenKey(root, name) as key:
+                value = winreg.QueryValueEx(key, "Path")[0]
+        except OSError:
+            continue  # That scope defines no PATH.
+        directories += winreg.ExpandEnvironmentStrings(value).split(os.pathsep)
+    return directories
+
+
+def writer_environment():
+    """Return this environment without Captain session markers and with newly installed tools on PATH."""
+    environment = {key: value for key, value in os.environ.items() if key not in SESSION_MARKERS}
+    path = environment.get("PATH", "")
+    known = {os.path.normcase(os.path.normpath(entry)) for entry in path.split(os.pathsep) if entry}
+    added = []
+    for entry in _installed_path():
+        directory = os.path.normcase(os.path.normpath(entry)) if entry else ""
+        if directory and directory not in known:
+            known.add(directory)
+            added.append(entry)
+    if added:
+        environment["PATH"] = os.pathsep.join([*([path] if path else []), *added])
+    return environment
+
+
 def start(argv, cwd, terminal):
-    """Start the visible terminal through the operator's launcher; never a headless process."""
+    """Start the visible terminal through the operator's launcher; never a headless process.
+
+    A ShiftError means nothing was started.
+    """
     if not terminal:
         return False
+    environment = writer_environment()
+    # A terminal launcher reports a missing client only in its own window, so check both first.
+    for key, command in (("claude_code_terminal", terminal), ("claude_code", argv)):
+        if shutil.which(command[0], path=environment.get("PATH")) is None:
+            raise ShiftError(f"Shift config {key} executable {command[0]!r} was not found on PATH; "
+                             "install it or set its full path")
     try:
-        subprocess.Popen([*terminal, *argv], cwd=cwd, stdin=subprocess.DEVNULL,
+        subprocess.Popen([*terminal, *argv], cwd=cwd, env=environment, stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError as error:
         raise ShiftError(f"Cannot start the Claude Code terminal launcher: {error}") from error
