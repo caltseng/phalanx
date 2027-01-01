@@ -28,7 +28,6 @@ QUERY = """query($owner: String!, $name: String!, $number: Int!) {
       state isDraft isCrossRepository headRefName headRefOid baseRefName mergeable mergeStateStatus
       reviewDecision viewerCanMergeAsAdmin
       autoMergeRequest { enabledAt } mergeQueueEntry { id } mergedBy { login } mergeCommit { oid }
-      baseRef { target { oid } }
       commits(last: 1) { nodes { commit { oid message statusCheckRollup { state } } } }
       latestOpinionatedReviews(first: 100) { pageInfo { hasNextPage } nodes { state } }
       reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { isResolved } }
@@ -86,9 +85,6 @@ def _verify(gh, repository, number, request, branch, base):
     ):
         if not passed:
             raise PublicationRefused(f"Not merged: {reason}")
-    compared = json.loads(gh("api", f"repos/{repository}/compare/{pull['baseRef']['target']['oid']}...{head}"))
-    if compared["behind_by"] != 0:
-        raise PublicationRefused(f"Not merged: the head lacks {compared['behind_by']} commits of current {base}")
     issue = request.get("source_issue")
     if issue and not delivered_issue_snapshot(commit["message"], issue["repository"], issue["number"],
                                               error=PublicationUnavailable):

@@ -22,13 +22,13 @@ class FakeGitHub:
     """The GitHub reads and the one write a host merge makes."""
 
     def __init__(self, branch):
-        self.merges, self.behind, self.before_put, self.failure = [], 0, None, None
+        self.merges, self.failure = [], None
         self.commit = {"oid": HEAD, "message": "Change", "statusCheckRollup": {"state": "SUCCESS"}}
         self.pull = {
             "state": "OPEN", "isDraft": False, "isCrossRepository": False, "headRefName": branch, "headRefOid": HEAD,
             "baseRefName": "main", "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "reviewDecision": None,
             "viewerCanMergeAsAdmin": False, "autoMergeRequest": None, "mergeQueueEntry": None, "mergedBy": None,
-            "mergeCommit": None, "baseRef": {"target": {"oid": BASE}}, "commits": {"nodes": [{"commit": self.commit}]},
+            "mergeCommit": None, "commits": {"nodes": [{"commit": self.commit}]},
             "latestOpinionatedReviews": {"pageInfo": {"hasNextPage": False}, "nodes": []},
             "reviewThreads": {"pageInfo": {"hasNextPage": False}, "nodes": []}}
 
@@ -40,8 +40,6 @@ class FakeGitHub:
             return json.dumps({"data": {"viewer": {"login": "host"}, "repository": {
                 "squashMergeAllowed": True, "mergeCommitAllowed": True, "rebaseMergeAllowed": True,
                 "pullRequest": self.pull}}})
-        if args[1].startswith("repos/e/r/compare/"):
-            return json.dumps({"behind_by": self.behind})
         if args[:4] != ("api", "--method", "PUT", "repos/e/r/pulls/7/merge"):
             raise AssertionError(f"unexpected GitHub call {args}")
         self.merges.append(body)
@@ -176,6 +174,7 @@ class HostMergeTest(ShiftFixture, unittest.TestCase):
             ({"reviewThreads": thread}, "thread is unresolved"), ({"latestOpinionatedReviews": rejected}, "requested changes"),
             ({"autoMergeRequest": {"enabledAt": "now"}}, "auto-merge"), ({"mergeQueueEntry": {"id": "1"}}, "merge queue"),
             ({"viewerCanMergeAsAdmin": True}, "bypass branch protection"), ({"mergeStateStatus": "BLOCKED"}, "BLOCKED"),
+            ({"mergeStateStatus": "BEHIND"}, "BEHIND"),
             ({"mergeable": "CONFLICTING"}, "CONFLICTING"),
         ):
             with self.subTest(change=change):
@@ -193,8 +192,6 @@ class HostMergeTest(ShiftFixture, unittest.TestCase):
                 self.assertIn("checks are", self.merge()["reason"])
                 self.head_call("merge-request")
         self.gh.commit["statusCheckRollup"] = {"state": "SUCCESS"}
-        self.gh.behind = 2
-        self.assertIn("lacks 2 commits of current main", self.merge()["reason"])
         self.assertEqual(self.gh.merges, [])
 
     def test_phalanx_gates_are_read_again_right_before_the_merge(self):
@@ -205,7 +202,7 @@ class HostMergeTest(ShiftFixture, unittest.TestCase):
             # The change lands after GitHub's gates pass and before the host claims the request.
             def gh(*args, **options):
                 reply = read(*args, **options)
-                if args[1].startswith("repos/e/r/compare/"):
+                if args[:2] == ("api", "graphql"):
                     change()
                 return reply
             return gh

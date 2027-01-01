@@ -68,7 +68,7 @@ item text and a local board without a token cannot. Each record keeps who allowe
 and when. A PR permission records the head it was given for and covers later heads of that PR, each of
 which needs its own review, checks and request. Withdrawing stops any merge the host has not yet sent.
 
-**Writer.** Once review, CI and the current base pass, run `phx work pre-merge`, then
+**Writer.** Once review and CI pass, run `phx work pre-merge`, then
 `phx work request-merge --pr URL --head SHA`. Don't record a wait or ask a question: a hold blocks the
 merge. Read the answer in `merge_request` of `phx work status`. After `refused`, fix the stated reason
 and request again. A new head needs a new request.
@@ -79,8 +79,9 @@ merges only if all of these hold:
 
 - the PR is open, ready, from the item's branch, on the target branch and at exactly the requested head;
 - every reported check succeeded, no review requests changes, no thread is unresolved, and GitHub
-  reports the PR mergeable with its branch rules satisfied;
-- the head contains the current base, with no auto-merge or merge queue entry;
+  reports the PR mergeable with its branch rules satisfied. A moved target branch alone
+  [doesn't block it](writer-operations.md#target-branch-advances) unless those rules require an up-to-date branch;
+- no auto-merge or merge queue entry is active;
 - the host's `gh` account cannot bypass the branch's protection;
 - for a source issue, the head commit has its delivery trailers.
 
