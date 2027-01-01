@@ -23,7 +23,8 @@
   }
 
   function rowReason(item, flags) {
-    return firstLine(item.nextStep?.summary) || firstLine(item.waitReason) ||
+    const merge = flags.find(flag => flag.kind === "host_merge_authorization");
+    return firstLine(merge?.reason) || firstLine(item.nextStep?.summary) || firstLine(item.waitReason) ||
       firstLine(item.nextAction) || firstLine(item.writer?.progressNote) || firstLine(flags[0]?.reason) ||
       firstLine(item.resumeTrigger) || label(item.status);
   }

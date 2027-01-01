@@ -61,7 +61,8 @@ also resets the streak and resumes drafting with the latest findings.
 Writers merge or enable auto-merge **only** for the current `checked_in` target after the
 [merge decision gates](docs/writer-operations.md#merge-decision-before-auto-merge) pass.
 The writer pre-merge check refuses a required independent review without an `APPROVE` verdict
-for the registered primary PR's exact final head. A `ready_for_check_in` item is never merged
+for the registered primary PR's exact final head. The same check guards a
+[host-side merge](docs/sandboxed-publication.md#merge-from-a-sandboxed-writer), which the owner must allow. A `ready_for_check_in` item is never merged
 by its writer. Steering between PR targets is allowed while open, including delivery. New work on a
 completed item requires a rerun.
 

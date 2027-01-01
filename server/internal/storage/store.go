@@ -218,6 +218,17 @@ type Tx interface {
 	EndWriter(writerID, now, reason string) error
 	HistoryEventDetails(executionID string, version int64, event string) (*string, error)
 	LatestUsage(writerID string) (*LatestUsage, error)
+	MergeAuthorization(id string) (*MergeAuthorization, error)
+	// ActiveMergeAuthorization returns the owner's permission for one scope, unless withdrawn.
+	ActiveMergeAuthorization(scope, subject string) (*MergeAuthorization, error)
+	MergeAuthorizations(limit int) ([]MergeAuthorization, error)
+	InsertMergeAuthorization(row MergeAuthorization) error
+	WithdrawMergeAuthorization(id, by, now string) error
+	MergeRequest(id string) (*MergeRequest, error)
+	LatestMergeRequest(executionID string) (*MergeRequest, error)
+	OpenMergeRequests(executionID string) ([]MergeRequest, error)
+	InsertMergeRequest(row MergeRequest) error
+	UpdateMergeRequest(row MergeRequest) error
 	// DispatchSettings omits scoped pauses whose resume time is at or before now.
 	DispatchSettings(now string) (DispatchSettings, error)
 	// DispatchPauses returns only the scoped pauses still active at now.

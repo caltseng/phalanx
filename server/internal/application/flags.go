@@ -669,6 +669,9 @@ func executionFlags(tx storage.Tx, now time.Time, executionID string, snapshot *
 	if err := appendFlags(quarantineFlags(tx, now, executionID)); err != nil {
 		return nil, err
 	}
+	if err := appendFlags(hostMergeFlags(tx, executionID)); err != nil {
+		return nil, err
+	}
 	if executionID == "" {
 		if err := appendFlags(reconcilerStaleFlags(tx, now)); err != nil {
 			return nil, err
@@ -720,11 +723,17 @@ func (a *App) CurrentWriter(ctx context.Context, writerID string) (any, error) {
 		if err != nil {
 			return err
 		}
+		merge, err := tx.LatestMergeRequest(writer.ExecutionID)
+		if err != nil {
+			return err
+		}
 		result = struct {
 			writerBinding
 			Flags           []FlagView       `json:"flags"`
 			CheckInReceipts []checkInReceipt `json:"check_in_receipts"`
-		}{binding, flags, receipts}
+			// MergeRequest is the latest request for the host to merge, with its outcome.
+			MergeRequest *storage.MergeRequest `json:"merge_request,omitempty"`
+		}{binding, flags, receipts, merge}
 		return nil
 	})
 	return result, err

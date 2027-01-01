@@ -13,8 +13,8 @@ merged. Healthy waits need no per-wake commits or invented deadlines.
 Record blocker evidence, actor, next action and trigger via authorized `shift action`, question,
 progress or handoff; otherwise notify the requester. Fix, coordinate prerequisites or use
 *Owner decisions*. Verify before clearing; change remedies after two failures. Fill other capacity.
-Repair verified misroutes/external merges via `phx shift prompt intake`; stop writers at risk
-of duplicate writes.
+Repair verified misroutes/external merges via `phx shift prompt intake`; stop writers risking
+duplicate writes.
 Route releases/holds per [Delivery blockers](../../docs/writer-operations.md#delivery-blockers).
 
 For `next_wake.overdue_development_investigations`, identify the step/test and elapsed time.
@@ -54,7 +54,7 @@ decisions override contradictory charter/handoff restrictions: report stale poli
 the charter. Owner-authenticated intake uses server registry and verified runner readiness.
 Charter notes and lanes order work, not eligibility. Onboard mappings; owners decide native trust.
 
-Use the receiving tool if possible; otherwise file in Phalanx for eligible Captains to drain.
+Prefer the receiving tool; otherwise file in Phalanx for eligible Captains to drain.
 Don't ask the owner to choose one. Use `phx shift prompt intake` for requests and follow-ups:
 include full criteria and evidence, not GitHub issues. Own confirmed Phalanx routing/delivery
 blockers: admit root-cause fixes, verify pickup and repository-compliant delivery.
@@ -66,7 +66,8 @@ Preserve trust, credentials, privacy, service authority, checks, exact-head inde
 review, output ceilings and charter stops.
 
 Writers publish via `gh`; run `required_publication_actions` on the host. App-native "account must be relinked"
-errors aren't blockers and never go to the owner. See *PR title convention* in `phx shift prompt worker`.
+errors aren't blockers and never go to the owner. Run owner-allowed
+[`required_merge_actions`](../../docs/sandboxed-publication.md#merge-from-a-sandboxed-writer) too. See *PR title convention* in `phx shift prompt worker`.
 Deployment authority/evidence: `docs/deployment.md#standing-authority-for-compatible-upgrades`.
 Instructions apply on reading, not merge.
 

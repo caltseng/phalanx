@@ -299,7 +299,9 @@ def configure_work_parser(work):
     integration.add_argument("checked_head")
     review = actions.add_parser("review", help="record an independent verdict on the exact primary PR head")
     pre_merge = actions.add_parser("pre-merge", help="check the primary PR's exact-head review and source-issue gates")
-    for action in (review, pre_merge):
+    request_merge = actions.add_parser("request-merge", help="ask the host to merge the exact reviewed head, "
+                                                             "when this sandbox has no GitHub access")
+    for action in (review, pre_merge, request_merge):
         action.add_argument("--pr", required=True, help="registered primary PR URL")
         action.add_argument("--head", required=True, help="full head SHA verified on GitHub")
     review.add_argument("--reviewer-type", choices=("agent", "human"), required=True)
@@ -438,17 +440,18 @@ def run_work(args):
             except ValueError as error:
                 raise ValueError("Cannot read the reviewed commit for the publication handoff") from error
         result = api("/v1/writer/capacity", body=body)
-    elif args.work_command in {"review", "pre-merge"}:
+    elif args.work_command in {"review", "pre-merge", "request-merge"}:
         current = api("/v1/writer")
         payload = {"expected_version": current["version"], "pr_url": args.pr, "head": args.head}
         if args.work_command == "review":
             payload.update(reviewer_type=args.reviewer_type, reviewer_id=args.reviewer_id,
                            independent=args.independent, verdict=args.verdict, scope=args.scope, source=args.source)
-        else:
+        elif args.work_command == "pre-merge":
             payload.update(require_review=args.require_review, auto=args.auto)
-        result = api(f"/v1/writer/{args.work_command}", body=payload)
-        if args.work_command == "pre-merge" and (issue := current.get("source_issue")) is not None:
-            if args.auto:
+        if args.work_command != "request-merge":
+            result = api(f"/v1/writer/{args.work_command}", body=payload)
+        if args.work_command != "review" and (issue := current.get("source_issue")) is not None:
+            if args.work_command == "pre-merge" and args.auto:
                 raise ValueError("Source-issue delivery requires a direct merge pinned to its head, not auto-merge")
             repository, number = issue["repository"], issue["number"]
             try:
@@ -462,6 +465,8 @@ def run_work(args):
                 raise ValueError(f"PR head {args.head} must contain exactly one Phalanx-Full-Delivery: "
                                  f"{repository}#{number} and one Phalanx-Issue-Snapshot: <64-hex fingerprint>. "
                                  "Refresh the issue snapshot, fix the head commit trailers, and repeat exact-head checks.")
+        if args.work_command == "request-merge":
+            result = api("/v1/writer/merge-request", body=payload)
     elif args.work_command == "publish":
         from . import publication
 

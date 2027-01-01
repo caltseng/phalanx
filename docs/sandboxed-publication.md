@@ -1,4 +1,4 @@
-# Sandboxed publication
+# Sandboxed publication and merging
 
 A writer whose sandbox cannot use the host's GitHub credentials asks the host to publish for it.
 The writer keeps its session, worktree, branch and credential. The host pushes the reviewed head,
@@ -42,10 +42,59 @@ sandbox or change global Git or `gh` configuration.
    nothing adds no Captain action to the timeline, even from a successor Captain. If `pr_head_matches` is
    false, GitHub had not caught up with the push yet.
 
-Host publication never merges or enables auto-merge. The writer still runs `work review` and
-`work pre-merge`, which need only its Phalanx credential. When every gate passes, it asks the Captain
-with `work wait` for the SHA-bound merge in the
-[merge decision](../phalanx/prompts/worker.md#merge-decision-publication-and-delivery).
+Host publication never merges or enables auto-merge. Merging needs the owner's separate permission.
+
+## Merge from a sandboxed writer
+
+By default the host merges nothing. The owner can allow it for one PR, or as a standing choice for a
+repository or a writer runtime. That changes only who performs the merge: every gate in the
+[merge decision](../phalanx/prompts/worker.md#merge-decision-publication-and-delivery) still applies.
+
+**Owner.** When a reviewed PR is ready and only permission is missing, Scribe shows it once in
+**Needs you** with **Allow host merge of this PR**. Repeated requests don't ask again. Scribe's
+**Settings > Host-side merges** lists what is allowed, adds standing choices and withdraws any of them.
+The CLI does the same with `PHALANX_OWNER_TOKEN`:
+
+```powershell
+python -m phalanx merge allow --item ITEM          # this item's primary PR
+python -m phalanx merge allow --repository REPO    # every sandboxed PR in a registered repository
+python -m phalanx merge allow --runtime codex      # every sandboxed PR from that writer runtime
+python -m phalanx merge list
+python -m phalanx merge withdraw AUTHORIZATION_ID
+```
+
+Only the owner's token or Google session can allow or withdraw. Captains, writers, viewers, messages,
+item text and a local board without a token cannot. Each record keeps who allowed it, who withdrew it
+and when. A PR permission records the head it was given for and covers later heads of that PR, each of
+which needs its own review, checks and request. Withdrawing stops any merge the host has not yet sent.
+
+**Writer.** Once review, CI and the current base pass, run `phx work pre-merge`, then
+`phx work request-merge --pr URL --head SHA`. Don't record a wait or ask a question: a hold blocks the
+merge. Read the answer in `merge_request` of `phx work status`. After `refused`, fix the stated reason
+and request again. A new head needs a new request.
+
+**Captain.** `shift wake` lists requests the host can answer in `required_merge_actions`. Run the listed
+`phx shift merge --captain ID --item ITEM` in the host user's session. It reads the PR from GitHub and
+merges only if all of these hold:
+
+- the PR is open, ready, from the item's branch, on the target branch and at exactly the requested head;
+- every reported check succeeded, no review requests changes, no thread is unresolved, and GitHub
+  reports the PR mergeable with its branch rules satisfied;
+- the head contains the current base, with no auto-merge or merge queue entry;
+- the host's `gh` account cannot bypass the branch's protection;
+- for a source issue, the head commit has its delivery trailers.
+
+A missing or unknown answer, including a PR with no checks, counts as a failure. The command then claims the
+request. In that one transaction the server reads the owner's permission again, along with the live writer,
+stops, holds, prerequisites, reviewed head and independent approval. Only then does the host send one
+merge pinned to that head. The writer receives the outcome, never a credential.
+
+The result is `merged`, `refused` (recorded for the writer), `needs_owner` or `retry`. After an outage
+or a lost reply, rerun the same command: it reads GitHub first and never merges twice. The timeline's
+`host_merge` event records the exact head, merge commit, Captain, and who authorized it and how.
+
+The owner API is `GET` and `POST /v1/merge-authorizations` (exactly one of `item_id`, `repository_id` or
+`runtime`) and `POST /v1/merge-authorizations/withdraw` (`id`). Runners can only read it.
 
 ## What the host verifies
 

@@ -117,6 +117,7 @@
    * source.openReport?(output) opens a stored report in the host. Reject failed reads.
    * source.openNewItem?(trigger, created) opens host intake; call created(item) on acknowledgment.
    * source.decideScout?(issue, decision) records a scout decision; without it decision controls are hidden.
+   * source.authorizeMerge?(scope) lets the host merge a PR; without it the row shows the CLI command.
    * source.concurrencyControl? is the host's authoritative settings disclosure; the host restores it on cleanup.
    * Reads reuse the same result object for unchanged snapshots; changed snapshots return new objects.
    * options selects home/queue/history/detail, URL filters/cursors and an itemId or executionId.
@@ -156,6 +157,7 @@
     const recordReport = source.openReport ? (button, output) => reportOutputs.set(button, output) : null;
     const scoutIssues = new WeakMap();
     let finalizationRetry;
+    let hostMerge;
 
     const announce = h("p", { class: "sr-only", role: "status" });
     const health = h("div", { class: "health" });
@@ -612,6 +614,8 @@
         const flags = flagsFor(index, item);
         const expanded = state.expanded === item.id && expandedWork === item;
         const row = itemRow(item, kind, flags, now, { ...view, expanded, changedAt: state.changed.get(item.id) });
+        const merge = mergeControl(item, flags);
+        if (merge) row.append(merge);
         if (expanded) row.append(detailBox(item, flags, state.details.get(item.id)));
         return row;
       };
@@ -860,6 +864,35 @@
         }
       });
       return h("div", {}, button, h("p", { role: "status", text: sameVersion ? current.message : "" }));
+    }
+
+    // The owner's one action for a PR whose writer cannot merge it.
+    function mergeControl(item, flags) {
+      const flag = flags.find(flag => flag.kind === "host_merge_authorization");
+      if (!flag) return null;
+      if (!source.authorizeMerge) return h("p", { class: "block", text: flag.recovery });
+      const mine = hostMerge?.id === item.id ? hostMerge : null;
+      const button = h("button", { type: "button", text: "Allow host merge of this PR",
+        "data-focus": "host-merge:" + item.id });
+      button.disabled = mine?.pending === true || mine?.accepted === true;
+      button.addEventListener("click", async () => {
+        const attempt = hostMerge = { id: item.id, pending: true, message: "Saving..." };
+        render();
+        try {
+          await source.authorizeMerge({ item_id: item.itemId });
+          attempt.accepted = true;
+          attempt.message = "Allowed. The host merges it once every check and review passes.";
+        } catch (error) {
+          attempt.message = "Could not confirm the change: " + error.message;
+        } finally {
+          attempt.pending = false;
+          if (!disposed) {
+            render();
+            refreshAll();
+          }
+        }
+      });
+      return h("div", { class: "block" }, button, h("p", { role: "status", text: mine?.message || "" }));
     }
 
     function refreshAll() {

@@ -499,6 +499,32 @@ var serveWriterPreMerge = withBody(contract.ValidateWriterPreMerge,
 		return h.App.WriterPreMerge(q.ctx, q.writerID, request)
 	})
 
+var serveWriterMergeRequest = withBody(contract.ValidateMergeRequest,
+	func(h *Handler, q *requestState, request contract.ReviewHead) (any, error) {
+		return h.App.WriterMergeRequest(q.ctx, q.writerID, request)
+	})
+
+func (h *Handler) serveMergeAuthorizations(w http.ResponseWriter, r *http.Request, q *requestState) {
+	result, err := h.App.MergeAuthorizations(q.ctx)
+	h.respond(w, 200, result, err)
+}
+
+var serveMergeAuthorize = withBody(contract.ValidateMergeAuthorization,
+	func(h *Handler, q *requestState, request contract.MergeAuthorization) (any, error) {
+		return h.App.AuthorizeMerge(q.ctx, request, q.actor)
+	})
+
+var serveMergeWithdraw = withBody(contract.ValidateMergeWithdrawal,
+	func(h *Handler, q *requestState, request contract.MergeWithdrawal) (any, error) {
+		return h.App.WithdrawMergeAuthorization(q.ctx, request, q.actor)
+	})
+
+var serveHostMerge = withBody(contract.ValidateHostMerge,
+	func(h *Handler, q *requestState, request contract.HostMerge) (any, error) {
+		q.captainActor = request.CaptainID
+		return h.App.HostMerge(q.ctx, q.route.itemID, q.route.executionID, request)
+	})
+
 var serveWriterRegister = withBody(contract.ValidateWriterRegistration,
 	func(h *Handler, q *requestState, request contract.WriterRegistration) (any, error) {
 		q.captainActor = request.CaptainID

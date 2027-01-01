@@ -9,5 +9,6 @@
   ["008_provider_quotas.sql", true],
   ["009_captain_briefings.sql", true],
   ["010_maintenance_wake.sql", true],
-  ["011_reconciler_candidates.sql", true]
+  ["011_reconciler_candidates.sql", true],
+  ["012_host_merges.sql", true]
 ]

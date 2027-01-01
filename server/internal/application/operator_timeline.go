@@ -127,6 +127,13 @@ func operatorTimelineEvent(row storage.OperatorEvent) (map[string]any, error) {
 		text := reasonText("Independent review "+verdict+" by "+reviewer, 400)
 		reason, candidate = &text, &head
 	}
+	if row.Event == "host_merge" {
+		head, _ := details["head"].(string)
+		authorizedBy, _ := details["authorized_by"].(string)
+		scope, _ := details["authorization_scope"].(string)
+		text := reasonText("Host merged "+head+", authorized by "+authorizedBy+" ("+strings.ReplaceAll(scope, "_", " ")+")", 400)
+		reason, candidate = &text, &head
+	}
 	return map[string]any{"version": row.Version, "event": row.Event, "created_at": row.CreatedAt,
 		"attempt_id": row.AttemptID, "stage": row.Stage, "status": row.Status, "from_stage": row.FromStage,
 		"reason": reason, "answered_by": row.AnsweredBy, "candidate": candidate, "pr_url": details["pr_url"]}, nil
