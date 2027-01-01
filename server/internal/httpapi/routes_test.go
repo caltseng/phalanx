@@ -48,6 +48,7 @@ POST /v1/items/{itemID}/executions/{executionID}/reply`, "owner intake", "Owner 
 	{`
 GET /v1/owner/status
 POST /v1/captains/{captainID}/remove
+POST /v1/captains/{captainID}/transfer
 PUT /v1/issue-scout/settings
 PUT /v1/dispatch/settings
 POST /v1/repositories
