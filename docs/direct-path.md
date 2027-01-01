@@ -31,10 +31,11 @@ and optional `notify_command`. It never reads an execution-runner config.
 - Only one reconciler can use a `--state` directory at a time.
 - A checkout whose configured `origin` URL isn't the registered remote is refused.
 - Owner-notify flags go once each to `notify_command`.
-- Each pass prints one JSON line; `--once` runs one pass and exits nonzero on any error.
+- Each pass prints JSON; `--once` exits nonzero on error.
 
-For an existing installation, use the [service-owner adoption procedure](deployment.md#existing-installations),
-preserving reconciler identity, scratch path, credentials and active writers.
+For upgrades, see [service-owner adoption](deployment.md#existing-installations) and
+verify with [`reconcile --status`](self-host.md#client-adoption).
+The [flaky-resolution scan](flaky-tests.md) filters closed history.
 
 For repositories that deploy from their base branch, an optional `post_merge_check` mapping
 observes the deployment; its behavior is in [direct-session reconciliation](direct-sessions.md#github-reconciliation).

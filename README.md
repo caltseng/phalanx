@@ -128,8 +128,8 @@ boundaries.
 
 ### Storage and deployment modes
 
-The same Go server, state machine and HTTP clients serve every mode; only the
-storage selection and where the API runs differ.
+The same Go server, state machine and HTTP clients serve every mode. Storage,
+hosting and how server maintenance wakes up can differ.
 
 | Mode | Storage selection | Where it runs |
 | --- | --- | --- |
@@ -137,9 +137,12 @@ storage selection and where the API runs differ.
 | **Local PostgreSQL 17** | `PHALANX_STORAGE=postgres` and a private `PHALANX_POSTGRES_DSN`, with `PHALANX_DB` unset. | Loopback Go server or `deploy run server`; see the [local PostgreSQL alternative](#local-postgresql-alternative). |
 | **Hosted (operator-managed)** | PostgreSQL 17 on Google Cloud SQL. | The Go server in container listen mode on Google Cloud Run, over HTTPS with Phalanx bearer-token auth. |
 
-The maintainer's production API runs hosted; Captains, writers, the reconciler and the CLI
-stay on the execution host and reach it at `PHALANX_API_URL`. Selecting a backend never
-converts data. See [configuration](docs/configuration.md#local-storage-modes),
+The maintainer's production API uses request-based billing, a service minimum of zero
+and no revision-level minimum override, with
+[external maintenance](docs/cloud-run-maintenance-rollout.md). New hosted installs start
+warm; standalone servers default to in-process maintenance. Captains, writers, the
+reconciler and the CLI stay on the execution host and reach the API at `PHALANX_API_URL`.
+Selecting a backend never converts data. See [configuration](docs/configuration.md#local-storage-modes),
 [deployment](docs/deployment.md) and [recovery](docs/recovery.md).
 
 ### Work lifecycle

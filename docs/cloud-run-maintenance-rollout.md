@@ -1,8 +1,12 @@
 # Cloud Run maintenance rollout
 
-The default remains always-allocated CPU, a warm revision and local maintenance
-loops. Standalone and SQLite modes are unchanged. This runbook and its offline
-planner do not provision resources, enable senders or authorize live changes.
+The maintainer's production deployment runs `external-request`: request-based CPU
+billing, automatic scaling, service minimum zero and no revision minimum override.
+Cloud Tasks wakes maintenance from durable database state; an independent Cloud
+Scheduler POST to the stable service runs every five minutes even if Tasks fails.
+The warm [bootstrap](cloud-run-bootstrap.md) and standalone in-process loops remain
+the defaults for new installs. This runbook and its offline planner do not provision
+resources, enable senders or authorize live changes.
 
 ## Staging prerequisites
 
@@ -195,6 +199,8 @@ failed attempts. A successful task request is not a Scheduler success.
 Also track task retries/exhaustion, age of oldest queued wake, HTTP
 401/403/429/5xx and the server's `Maintenance producer handoff failed` and
 `Maintenance wake failed` events (`sweep` distinguishes failures).
+A `204` can also be a stale, duplicate or no-op wake, or a successful bounded
+pass that handed off more work. It is not proof of completion or an empty backlog.
 Use bounded, read-only PostgreSQL sampling of overdue `report_finalizations`
 (`due_at` is Unix seconds; zero means immediately due rather than 1970),
 stalled rows (`due_at IS NULL`), pending dependency jobs and audit cursor
@@ -213,6 +219,8 @@ SQL/backup costs separately and the total. Measure an isolated staging-only
 quiet window to demonstrate eligibility for zero instances; report normal
 residency separately. A five-minute fallback is degraded service, not a
 latency guarantee.
+Lower billable instance time is a usage signal, not verified dollar savings.
+Use billed costs over comparable windows before claiming net savings.
 
 ## Rollback and restore
 
