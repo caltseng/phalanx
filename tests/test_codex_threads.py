@@ -70,20 +70,45 @@ for line in sys.stdin:
 
 
 def unix_listener(path):
-    listener = socket.socket(getattr(socket, "AF_UNIX", 1), socket.SOCK_STREAM)
+    if not hasattr(socket, "AF_UNIX"):
+        return windows_unix_listener(path)
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
-        if hasattr(socket, "AF_UNIX"):
-            listener.bind(os.fspath(path))
-        else:
-            import ctypes
-            import struct
+        listener.bind(os.fspath(path))
+        listener.listen()
+    except BaseException:
+        listener.close()
+        raise
+    return listener
 
-            winsock = ctypes.WinDLL("Ws2_32.dll")
-            bind = winsock.bind
-            bind.argtypes = [ctypes.c_size_t, ctypes.c_char_p, ctypes.c_int]
-            address = struct.pack("=H108s", 1, str(path).encode("utf-8"))
-            if bind(listener.fileno(), address, len(address)):
+
+def windows_unix_listener(path):
+    import ctypes
+    from select import select
+    import struct
+
+    winsock = ctypes.WinDLL("Ws2_32.dll")
+    bind = winsock.bind
+    bind.argtypes = [ctypes.c_size_t, ctypes.c_char_p, ctypes.c_int]
+    accept = winsock.accept
+    accept.argtypes = [ctypes.c_size_t, ctypes.c_void_p, ctypes.c_void_p]
+    accept.restype = ctypes.c_size_t
+
+    class Listener(socket.socket):
+        def accept(self):
+            # Windows CPython cannot decode an AF_UNIX peer address. The fixture doesn't need it.
+            if self.gettimeout() is not None and not select([self], [], [], self.gettimeout())[0]:
+                raise TimeoutError("Unix fixture accept timed out")
+            descriptor = accept(self.fileno(), None, None)
+            if descriptor == ctypes.c_size_t(-1).value:
                 raise ctypes.WinError(winsock.WSAGetLastError())
+            return socket.socket(1, socket.SOCK_STREAM, fileno=descriptor), None
+
+    listener = Listener(1, socket.SOCK_STREAM)
+    try:
+        address = struct.pack("=H108s", 1, str(path).encode("utf-8"))
+        if bind(listener.fileno(), address, len(address)):
+            raise ctypes.WinError(winsock.WSAGetLastError())
         listener.listen()
     except BaseException:
         listener.close()
