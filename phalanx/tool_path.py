@@ -6,7 +6,7 @@ from pathlib import Path
 import shutil
 import tempfile
 
-_writer_roots = set()
+_writer_roots = set()  # Real paths, normalized like those from _inspect.
 
 
 def _installed_path():
@@ -30,28 +30,33 @@ def _installed_path():
 def distrust_writer_directories(config):
     """Never run a tool from this shift or reconciler config's worktrees and mapped checkouts."""
     roots = [config.get("worktrees"), *(mapping.get("checkout") for mapping in config["repositories"].values())]
-    _writer_roots.update(os.path.realpath(root) for root in roots if root)
+    _writer_roots.update(_normalized(root) for root in roots if root)
+
+
+def _normalized(path):
+    return os.path.normcase(os.path.realpath(path))
 
 
 def _temporary_roots():
     """Shared temp directories, which agent sandboxes commonly let writers change."""
-    return {os.path.realpath(root) for root in (tempfile.gettempdir(), *(["/tmp"] if os.name != "nt" else []))}
+    return {_normalized(root) for root in (tempfile.gettempdir(), *(["/tmp"] if os.name != "nt" else []))}
 
 
 # Inspecting every PATH directory again for each Git command would be a large part of its run time.
 @lru_cache(maxsize=1024)
 def _inspect(directory):
-    """Return the directory's real path and whether it is in a linked Git worktree, whose .git is a file."""
-    real = Path(os.path.realpath(directory))
-    return real, any(os.path.isfile(parent / ".git") for parent in (real, *real.parents))
+    """Return the real directory with its parents, and whether it is in a linked Git worktree, whose .git is a file."""
+    real = Path(_normalized(directory))
+    lineage = frozenset(map(str, (real, *real.parents)))
+    return lineage, any(os.path.isfile(os.path.join(parent, ".git")) for parent in lineage)
 
 
 def _trusted(directory, roots):
     """Linked worktrees are refused by their own marker because a reconciler config doesn't name their root."""
     if not Path(directory).is_absolute():
         return False
-    real, linked = _inspect(directory)
-    return not linked and not any(real.is_relative_to(root) for root in roots)
+    lineage, linked = _inspect(directory)
+    return not linked and lineage.isdisjoint(roots)
 
 
 def trusted_path():

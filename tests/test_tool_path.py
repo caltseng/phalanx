@@ -84,7 +84,7 @@ class ToolPathTest(unittest.TestCase):
         self.plant(self.host, "gh")
         with self.path(self.host):
             self.assertIsNotNone(tool_path.find_tool("gh"))
-            with mock.patch.object(tool_path, "_temporary_roots", return_value={str(self.root)}):
+            with mock.patch.object(tool_path, "_temporary_roots", return_value={os.path.normcase(self.root)}):
                 self.assertIsNone(tool_path.find_tool("gh"))
 
     @unittest.skipIf(os.name == "nt", "Windows links need extra privileges")
