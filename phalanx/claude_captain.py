@@ -23,6 +23,8 @@ from .session_links import PREFIX
 OTHER_RUNTIME_SETTINGS = ("session_workspace", "codex_app_server", "account")
 # The documented launcher that opens a visible terminal without extra software.
 WINDOWS_TERMINAL = ["cmd", "/c", "start", ""]
+# The keeper's allowance for a successor that was launched but has not registered yet.
+HANDOFF_SECONDS = 10 * 60
 HEADLESS = {"-p", "--print", "--bg", "--background"}
 
 
@@ -195,9 +197,11 @@ def _open_captain(api, config, config_path, command, cwd, resume, restart):
     record = _read_record(_record_path(config_path))
     registered = _registrations(api)
     recorded = registered.get(record["session_id"]) if record else None
-    parent = None
+    parent, handing_off = record.get("parent") if record else None, False
     if recorded and recorded["state"] == "ended":
         parent = None if recorded["successors"] else recorded["id"]
+        ended = datetime.now(UTC) - datetime.fromisoformat(recorded["heartbeat_at"])
+        handing_off = parent is not None and ended.total_seconds() < HANDOFF_SECONDS
         record = None
     if record is None:
         # A Captain started by hand or by its predecessor counts once its transcript is on this host.
@@ -210,6 +214,11 @@ def _open_captain(api, config, config_path, command, cwd, resume, restart):
         if found:
             record = {"session_id": found[0][0], "cwd": found[0][1]["cwd"] or str(Path(cwd or Path.cwd()).resolve())}
 
+    if record is None and handing_off and not (resume or restart):
+        return {"status": "pending", "captain_id": parent, "state": "ended",
+                "next": "This Captain just ended and its successor may still be starting. Look for it, then rerun "
+                        "once it registers or ten minutes after the handoff. Use --restart only after verifying "
+                        "that no successor was started."}
     if config.get("claude_code_launch", "terminal") != "terminal" and (record is None or resume):
         kickoff = config_path.with_name(f"{config_path.stem}.claude-captain.md")
         kickoff.write_text(_resume_text(command) if record else _kickoff(command, None, parent), encoding="utf-8")
@@ -220,7 +229,8 @@ def _open_captain(api, config, config_path, command, cwd, resume, restart):
     if record is None:
         if resume:
             raise ShiftError("This host has no open Claude Code Captain to resume; run without --resume to start one")
-        record = {"session_id": str(uuid.uuid4()), "cwd": str(Path(cwd or Path.cwd()).resolve())}
+        record = {"session_id": str(uuid.uuid4()), "cwd": str(Path(cwd or Path.cwd()).resolve()),
+                  **({"parent": parent} if parent else {})}
         return _open(config, config_path, record, _kickoff(command, record["session_id"], parent), resume=False)
 
     session_id, session = record["session_id"], _session(record["session_id"])
@@ -248,10 +258,13 @@ def _open_captain(api, config, config_path, command, cwd, resume, restart):
 
 
 def open_trust_prompts(config, readiness):
-    """Open Claude Code at each folder that still needs the owner's answer. Never answers a prompt."""
+    """Open Claude Code at each folder that still needs the owner's answer. Never answers a prompt.
+
+    Without a configured terminal this opens nothing; the caller still lists the folders.
+    """
     client, terminal = config.get("claude_code") or ["claude"], config.get("claude_code_terminal")
     if not terminal:
-        raise ShiftError("--open-trust needs claude_code_terminal; otherwise run `claude` in each listed checkout")
+        return []
     opened = []
     for entry in missing_trust(config, readiness):
         if entry["state"] == "untrusted" and entry["checkout"] not in opened:

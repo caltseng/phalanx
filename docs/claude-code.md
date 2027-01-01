@@ -99,7 +99,8 @@ phx shift --config captain-claude.json claude-captain --from captain.json --cwd 
    unchanged, and the `--from` file is never changed.
 2. **Trust.** `missing_trust` lists every mapped repository without a confirmed answer.
    `--open-trust` also opens Claude Code in each `untrusted` checkout, so the owner can answer them
-   all in one pass and close those windows. Phalanx never answers.
+   all in one pass and close those windows. Without a configured terminal, run `claude` in each
+   listed checkout instead. Phalanx never answers.
 3. **Session.** It opens a visible terminal with a fixed session UUID and the standard Captain
    kickoff. The Captain registers itself, without a parent unless it replaces this config's ended
    Captain. Captains on other runtimes, their writers and their worktrees are left alone.
@@ -110,7 +111,7 @@ Rerun the same command at any time; it never opens a second session for a Captai
 | --- | --- | --- |
 | `starting`, `resuming` | A terminal was opened | Answer any prompt there |
 | `not_started` | No terminal is configured, or `claude_code_launch` uses the desktop app | Follow `next` |
-| `pending` | A terminal was requested but has recorded nothing | Find it. Use `--restart` only after verifying that none is open |
+| `pending` | A terminal was requested but has recorded nothing, or this Captain ended under ten minutes ago and its successor may be starting | Find it. Use `--restart` only after verifying that none is open |
 | `running`, `unregistered` | The session exists but hasn't registered | Let it finish its first wake |
 | `registered` | The Captain is registered | None. If its terminal closed, add `--resume` |
 | `ambiguous` | Several Claude Code Captains are registered from this host | Hand off or retire all but one |
@@ -119,7 +120,8 @@ Rerun the same command at any time; it never opens a second session for a Captai
 `--resume` reopens the same session in its original directory, including one started by hand or by a
 handoff. It refuses while Claude Code lists that session as open. That list is undocumented, so check
 that the terminal is closed first. The session ID is kept beside the config in
-`<config name>.claude-captain.json`; don't delete it while that Captain is open.
+`<config name>.claude-captain.json`; don't delete it while that Captain is open. Delete it only if
+that Captain's registration was removed from Phalanx, which otherwise shows as `unregistered`.
 
 Then, in the Captain session:
 

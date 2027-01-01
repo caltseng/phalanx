@@ -195,12 +195,22 @@ class ClaudeCaptainSessionTest(ShiftFixture, unittest.TestCase):
         self.launched()
         self.transcript(session_id)
         captain = self.register(session_id)
+        shift.handoff(self.api, self.charter, captain["id"], "note", "phx-command")
         shift.heartbeat(self.api, self.charter, captain["id"], state="ended")
-        replacement = self.open()
+        # Its successor may be open but not registered yet, as in the keeper's rule.
+        waiting = self.open()
+        self.assertEqual((waiting["status"], waiting["captain_id"]), ("pending", captain["id"]))
+        self.popen.assert_not_called()
+        kickoff = self.home / "captain-claude.claude-captain.md"
+        with mock.patch.object(claude_captain, "HANDOFF_SECONDS", 0):
+            replacement = self.open()
         self.launched()
         self.assertNotEqual(replacement["session_id"], session_id)
-        self.assertIn(f"--parent {captain['id']}",
-                      (self.home / "captain-claude.claude-captain.md").read_text(encoding="utf-8"))
+        self.assertIn(f"--parent {captain['id']}", kickoff.read_text(encoding="utf-8"))
+        # Repeating that start keeps its session and its predecessor.
+        self.assertEqual(self.open(restart=True)["session_id"], replacement["session_id"])
+        self.launched()
+        self.assertIn(f"--parent {captain['id']}", kickoff.read_text(encoding="utf-8"))
         # A successor that the ended Captain started itself is found instead.
         (self.home / "captain-claude.claude-captain.json").write_text(
             json.dumps({"session_id": session_id, "cwd": str(self.cwd)}), encoding="utf-8")
@@ -263,6 +273,14 @@ class ClaudeCaptainSessionTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(repeated["captain"]["session_id"], created["captain"]["session_id"])
         self.assertEqual(self.launched(), ([sys.executable], checkout))
         self.assertEqual(self.path.read_bytes(), written)
+        # Without a terminal, as on a first macOS or Linux run, the folders are still listed.
+        config = json.loads(written)
+        del config["claude_code_terminal"]
+        self.path.write_text(json.dumps(config), encoding="utf-8")
+        manual = command("--open-trust")
+        self.assertEqual((manual["opened_trust_prompts"], len(manual["missing_trust"])), ([], 1))
+        self.assertIn("run `claude`", manual["trust_next"])
+        self.popen.assert_not_called()
 
 
 if __name__ == "__main__":

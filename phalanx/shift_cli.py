@@ -550,6 +550,8 @@ def _claude_captain_command(api, config, args, setup):
               "missing_trust": claude_captain.missing_trust(config, readiness)}
     if args.open_trust:
         result["opened_trust_prompts"] = claude_captain.open_trust_prompts(config, readiness)
+        if result["missing_trust"] and not config.get("claude_code_terminal"):
+            result["trust_next"] = "Without claude_code_terminal, run `claude` in each missing_trust checkout"
     if readiness["blocker"]:
         return {**result, "captain": {"status": "blocked", "next": readiness["blocker"]}}
     return {**result, "captain": claude_captain.open_captain(
