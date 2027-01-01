@@ -1,6 +1,13 @@
 (() => {
   "use strict";
 
+  // Deferred scripts run in order, so this first one sees any later script that fails to load.
+  window.addEventListener?.("error", event => {
+    if (event.target?.tagName !== "SCRIPT") return;
+    const notice = document.querySelector("#operator-load-error");
+    if (notice) notice.hidden = false;
+  }, true);
+
   function h(tag, props = {}, ...children) {
     const node = document.createElement(tag);
     for (const [key, value] of Object.entries(props)) {

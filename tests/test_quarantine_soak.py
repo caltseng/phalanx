@@ -72,3 +72,16 @@ class SoakTest(unittest.TestCase):
                 with patch.object(soak.subprocess, "run", return_value=subprocess.CompletedProcess(
                         [], 1, prefix + message, "")), patch("builtins.print"):
                     self.assertEqual(soak.run_test({"test": soak.BROWSER}), expected)
+
+    def test_routes_fixture_requires_its_own_result(self):
+        prefix = "operator-routes-fixture.html (800px, quarantine): "
+        for output, code, expected in [
+            (prefix + "PASS", 0, "pass"),
+            (prefix + "PASS", 1, None),
+            (prefix + "FAIL - Timed out", 1, "fail"),
+            ("operator-board-fixture.html (1920px): PASS", 0, None),
+        ]:
+            with self.subTest(output=output, code=code):
+                with patch.object(soak.subprocess, "run", return_value=subprocess.CompletedProcess(
+                        [], code, output, "")), patch("builtins.print"):
+                    self.assertEqual(soak.run_test({"test": soak.ROUTES}), expected)
