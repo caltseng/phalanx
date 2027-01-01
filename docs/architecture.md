@@ -71,11 +71,10 @@ launch replay and exclusion; they are not execution journals.
 Startup and maintenance loops remain the defaults. The opt-in
 [maintenance receiver](../server/README.md#maintenance-receiver) runs fenced,
 [bounded passes](../server/internal/application/maintenance.go).
-[External mode](cloud-run-maintenance-rollout.md), used by the maintainer's hosted service,
-replaces both loops, records the
-audit epoch before listening, and schedules Cloud Tasks from committed state
-before responding. An independent five-minute Cloud Scheduler sweep recovers missed wakes.
-Neither runs local GitHub or worktree duties.
+The [hosted external mode](cloud-run-maintenance-rollout.md) replaces both loops,
+records the audit epoch before listening, and schedules Cloud Tasks from committed
+state before responding. Cloud Scheduler recovers missed wakes every five minutes.
+GitHub and worktree duties remain local.
 
 ## One writer, separately fenced stages
 
