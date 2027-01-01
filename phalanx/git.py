@@ -11,11 +11,12 @@ GIT_TIMEOUT_SECONDS = 60
 
 
 def run_git(path, *args, check=True, stdin=None, error=RuntimeError,
-            allowed_returncodes=None, timeout=None):
+            allowed_returncodes=None, timeout=None, extra_env=None):
     if timeout is None:
         timeout = GIT_TIMEOUT_SECONDS
     timeout = remaining(timeout)
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
+    env.update(extra_env or {})
     command = ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", *args]
     try:
         # Files cannot leave communicate() waiting on a pipe inherited by a Git helper.

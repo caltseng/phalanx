@@ -169,7 +169,8 @@ Retry failed edits next pass.
 - `publication`: push to `origin` and $publication
   Use the `gh` CLI from the worktree (`gh pr create`, `gh pr ready`, `gh pr edit`), never app-native
   PR tools. If `gh auth status` confirms the host's owner account and `repo` scope, ignore app
-  relink errors. If `gh` is unauthenticated, record a `gh auth` blocker, not an app relink.
+  relink errors. If sandboxed `gh` or Git lacks credentials,
+  use [`$work publish`](../../docs/sandboxed-publication.md), not an app relink.
   Reconcile current-execution PRs in all states. Create only if a bounded search finds no match.
   Register one primary; surface duplicates.
   End with one `Spearheaded by [Phalanx](https://github.com/caltseng/phalanx)` footer immediately after `Model:` (runtime
