@@ -183,6 +183,9 @@ Retired: skip. Cleanup-only: follow *Retirement sweep* (`phx shift prompt cleanu
      `--stopped` after confirming the exact session stopped.
 
    **Other actions:**
+   - A native launch blocker applies to the reporting Captain. Follow the reported remediation
+     and recheck at the next wake. For a confirmed Codex writer that cannot execute, use
+     [same-thread recovery](../../docs/codex-launch.md#readiness-and-recovery).
    - Repository trust blocked: keep the writer and session whatever its activity shows. Record
      `phx shift action --captain <id> --item <item> --action "Repository trust blocked"
      --reason "<native reason; execution/writer/session IDs; project/path; required owner approval>"`

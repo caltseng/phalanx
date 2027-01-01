@@ -61,6 +61,10 @@ def load_config(path, *, home=None):
                 isinstance(config[key], list) and config[key]
                 and all(isinstance(part, str) and part for part in config[key])):
             raise ShiftError(f"Shift config {key} must be a non-empty argv list of strings")
+    if "codex_app_server_socket" in config:
+        path = config["codex_app_server_socket"]
+        if not isinstance(path, str) or not Path(path).is_absolute() or "\0" in path:
+            raise ShiftError("Shift config codex_app_server_socket must be an absolute Unix socket path")
     return config
 
 

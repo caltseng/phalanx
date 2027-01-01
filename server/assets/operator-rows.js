@@ -295,9 +295,9 @@
       h("span", { class: "stat", text: "wakes " + (captain.wakeCount ?? 0) }),
       Number.isSafeInteger(captain.compactionCount) && captain.compactionCount >= 0
         ? h("span", { class: "stat", text: "compactions " + captain.compactionCount }) : h("span", {}),
-      h("span", { class: "reason", title: [focus.join(", "), captain.handoffNote].filter(Boolean).join("\n"),
-        text: captain.handoffNote ? "handoff: " + firstLine(captain.handoffNote)
-          : focus.length ? "focus: " + focus.join(", ") : "no focus" })));
+      h("span", { class: "reason", title: [captain.launchBlocker, focus.join(", "), captain.handoffNote].filter(Boolean).join("\n"),
+        text: captain.launchBlocker || (captain.handoffNote ? "handoff: " + firstLine(captain.handoffNote)
+          : focus.length ? "focus: " + focus.join(", ") : "no focus") })));
   }
 
   window.PhalanxOperatorRows = { flagIndex, flagsFor, reportLink, prCell, chips, captainReference,

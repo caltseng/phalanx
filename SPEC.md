@@ -132,6 +132,9 @@ unavailable resolved model without guessing. Keep the footer exactly once and la
    eligible work, records a writer intent/nonce and scoped token digest before launching
    one native session. Registration atomically enforces one open writer per execution and
    the persisted dispatch Building and Total limits across all repositories. Dispatch pause stops new admissions.
+   A known local launch blocker reported by a bounded runtime readiness check excludes that Captain
+   from new reservations, leaving existing bindings and other eligible Captains available. A native
+   execution failure after confirmation is recorded on the item and recovered in the same binding.
 3. The writer uses an isolated item worktree, reads repository instructions and performs
    its stage. `phx work` submits progress, result/evidence or a focused question using the
    credential in the item's Git directory. Never expose it in chat or commits.
