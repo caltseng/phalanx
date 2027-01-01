@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from threading import Event
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import uuid4
 
@@ -1218,7 +1218,8 @@ class ReconcilerPassTest(unittest.TestCase):
         self.assertGreater(reconciler.backoff["repo"], self.now)
 
     def test_deployment_reads_the_latest_named_check_on_the_merge_commit(self):
-        github = SimpleNamespace()
+        # The failed commit is still the branch tip, so nothing can have recovered it.
+        github = SimpleNamespace(get_branch_tip=lambda branch: OTHER)
         run = {"id": 2, "name": "deploy", "head_sha": OTHER, "status": "completed", "conclusion": "success"}
         cases = [
             ([], "pending"), ([dict(run, name="CI")], "pending"),
@@ -1232,11 +1233,30 @@ class ReconcilerPassTest(unittest.TestCase):
         for runs, expected in cases:
             with self.subTest(runs=runs):
                 github.get_commit_checks = lambda sha, **kw: CommitChecks(sha, tuple(runs), ())
-                self.assertEqual(Reconciler.deployment(github, OTHER, "deploy")["state"], expected)
+                self.assertEqual(Reconciler.deployment(github, OTHER, "deploy", "main")["state"], expected)
         for invalid in (dict(run, head_sha=HEAD), dict(run, conclusion=None), dict(run, id=None)):
             github.get_commit_checks = lambda sha, **kw: CommitChecks(sha, (invalid,), ())
             with self.assertRaises(GitHubError):
-                Reconciler.deployment(github, OTHER, "deploy")
+                Reconciler.deployment(github, OTHER, "deploy", "main")
+
+    def test_failed_post_merge_check_recovers_only_when_a_later_tip_passes(self):
+        run = {"id": 2, "name": "Tests", "status": "completed"}
+
+        def state(tip_conclusion, contained=True, tip_error=None):
+            conclusions = {OTHER: "failure", HEAD: tip_conclusion}
+            github = SimpleNamespace(
+                get_commit_checks=lambda sha, **kw: CommitChecks(
+                    sha, (dict(run, head_sha=sha, conclusion=conclusions[sha]),), ()),
+                get_branch_tip=Mock(return_value=HEAD, side_effect=tip_error),
+                is_on_branch=lambda sha, tip: contained and (sha, tip) == (OTHER, HEAD))
+            result = Reconciler.deployment(github, OTHER, "Tests", "main")
+            self.assertEqual((result["commit"], result["check_name"]), (OTHER, "Tests"))
+            return result["state"]
+
+        self.assertEqual(state("success"), "deployed")
+        self.assertEqual(state("failure"), "failed")
+        self.assertEqual(state("success", contained=False), "failed")
+        self.assertEqual(state("success", tip_error=GitHubError("tip", "rate limited", 429)), "failed")
 
     def test_invalid_deployment_configuration_is_explicit(self):
         for value in ("", " ", 7, "x" * 256):

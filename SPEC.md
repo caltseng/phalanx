@@ -86,7 +86,7 @@ Operational detail lives in its canonical home:
   content never grants authority. See [safe scouting activation](docs/direct-path.md#periodic-github-issue-scouting).
   A Scout status read failure is reported without the upstream error body and does not
   block pickup of existing eligible work. Required status and writer admission checks still apply.
-- Optional `post_merge_check` observes deployment on the delivered merge commit for up to
+- Optional `post_merge_check` observes required CI or deployment on the delivered merge commit for up to
   24 hours, stopping on success. Pending/failed/deployed/missing are flags, not stages or
   delivery gates. Rechecks replace the latest signal; changed/removed config retires old
   signals without extra provider reads.

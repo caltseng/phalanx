@@ -229,29 +229,17 @@ GitHub protections still apply.
 
 ### Target branch advances
 
-For the same PR, head, base repository and ref, use
-`$work compare-base <old-base> <new-base> <head>` for review. Disjoint paths may preserve
-exact-head review, not integration: a new caller can break against an unrelated file's
-renamed function. Overlap, conflict, rewrite or uncertainty requires review revalidation.
+Base movement alone never requires a refresh, new CI, a renewed review or a merge window.
+Merge once the exact head has green required CI, any required independent approval, no merge
+conflict and a passing pre-merge check, even if the target branch advanced after that CI ran.
+Refresh only for a real merge conflict, or where the repository's GitHub rules require an
+up-to-date branch. A refreshed head needs its own required checks and exact-head review.
+Every other [merge decision](#merge-decision-before-auto-merge) gate still applies.
 
-Keep the fast path only when exact-head checks still apply and the base they tested is
-known and unchanged. After an advance, prefer an allowed merge queue with required
-merge-group checks. Escalate a required but prohibited queue; never bypass it. Otherwise,
-when other gates are ready, fetch the target tip, refresh the PR head onto it and require
-green CI on the exact new head or its current test-merge revision, as applicable. Renew any
-required independent exact-head verdict.
-
-Immediately before direct merge, recheck PR identity, actual target tip, mergeability,
-active rulesets and legacy protection. After refresh, require
-`$work verify-integration-base <live-base> <checked-head>` on the fetched tip and verified PR
-head. This proves ancestry, not CI; verify required checks separately. If the base moved
-again beyond coverage, hold and coordinate a stable merge window. Mergeability and disjoint
-paths never substitute for integration evidence. Guard the head: under non-strict rules this
-doesn't lock the base. Never leave auto-merge armed on a client-side check.
-
-Run both helpers in the comparison checkout with complete history and the verified,
-configured client, not candidate code. They need no writer credential; never assume a
-missing helper's result.
+Required CI on the target branch after each merge is the safety net, not a merge gate.
+Name that check in the repository's [`post_merge_check`](direct-sessions.md#github-reconciliation).
+If it fails, `deployment_failed` names the merge commit and check; the Captain promptly
+admits a fix or revert.
 
 ## Bounded performance work
 

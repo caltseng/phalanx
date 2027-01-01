@@ -471,7 +471,7 @@ class Reconciler:
                 check = self.config["repositories"][repo].get("post_merge_check")
                 # Deployment outages must not delay recording the merge itself.
                 if check and execution.get("outcome") == "checked_in":
-                    body["deployment"] = self.deployment(github, pull.merge_commit_sha, check)
+                    body["deployment"] = self.deployment(github, pull.merge_commit_sha, check, base)
             draft_only = execution["publication_mode"] == "draft"
             if pull.state == "open" and not draft_only and execution.get("outcome") != "ready_for_check_in":
                 policy = self.policy(repo, policies)
@@ -587,8 +587,22 @@ class Reconciler:
                                            f"base:{tip}", url, at)
         return resolutions
 
+    @classmethod
+    def deployment(cls, github, commit, name, base):
+        state = cls.check_state(github, commit, name)
+        if state == "failed":
+            # A fix or revert lands as a later commit; this commit's own check may never pass.
+            try:
+                tip = github.get_branch_tip(base)
+                if (tip != commit and cls.check_state(github, tip, name) == "deployed"
+                        and github.is_on_branch(commit, tip)):
+                    state = "deployed"
+            except GitHubError:
+                pass  # Report the known failure; a later pass retries recovery.
+        return {"commit": commit, "check_name": name, "state": state}
+
     @staticmethod
-    def deployment(github, commit, name):
+    def check_state(github, commit, name):
         checks = github.get_commit_checks(commit, include_statuses=False)
         runs = [run for run in checks.check_runs if run.get("name") == name]
         state = "pending"
@@ -601,7 +615,7 @@ class Reconciler:
                 if not isinstance(latest.get("conclusion"), str):
                     raise GitHubError("read deployment check", "completed check has no conclusion")
                 state = "deployed" if latest["conclusion"] == "success" else "failed"
-        return {"commit": commit, "check_name": name, "state": state}
+        return state
 
     @staticmethod
     def feedback(github, number):
