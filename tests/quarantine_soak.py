@@ -10,7 +10,6 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-BROWSER = "operator-board-fixture.html (1920px): Staleness does not change collapsed rows"
 ROUTES = "operator-routes-fixture.html (800px)"
 GO_ID = re.compile(r"(github\.com/caltseng/phalanx/server/[\w/]+)::(Test\w+)")
 HOSTED = re.compile(r"(?:ubuntu|windows|macos)-(?:latest|\d+(?:\.\d+)?)(?:-arm)?")
@@ -72,20 +71,6 @@ def run_test(entry):
     if entry.get("suite") == "unittest":
         result = subprocess.run([sys.executable, __file__, "unittest", test_id], timeout=300)
         return {0: "pass", 1: "fail"}.get(result.returncode)
-    if test_id == BROWSER:
-        result = subprocess.run([sys.executable, str(ROOT / "tests" / "browser_fixtures.py"),
-                                 "--quarantined-only", "operator-board-fixture.html"], capture_output=True, text=True,
-                                encoding="utf-8", timeout=300)
-        print(result.stdout, end="")
-        print(result.stderr, end="", file=sys.stderr)
-        prefix = "operator-board-fixture.html (1920px, quarantine): "
-        if any(line == prefix + "PASS: Staleness does not change collapsed rows"
-               for line in result.stdout.splitlines()) and result.returncode == 0:
-            return "pass"
-        if any(line.startswith(prefix + "FAIL: Staleness does not change collapsed rows")
-               for line in result.stdout.splitlines()):
-            return "fail"
-        return None
     if test_id == ROUTES:
         result = subprocess.run([sys.executable, str(ROOT / "tests" / "browser_fixtures.py"),
                                  "--quarantined-only", "operator-routes-fixture.html"],
@@ -103,7 +88,7 @@ def run_test(entry):
         package, name = match.groups()
         result = subprocess.run(["go", "test", "-count=1", "-json", "-run", f"^{name}$", package],
                                 cwd=ROOT / "server", capture_output=True, text=True, encoding="utf-8",
-                                timeout=300, env={**os.environ, "PHALANX_RUN_QUARANTINED_MAINTENANCE_PASS": "1"})
+                                timeout=300)
         print(result.stdout, end="")
         print(result.stderr, end="", file=sys.stderr)
         terminal = []
