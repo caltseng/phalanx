@@ -27,6 +27,7 @@ func importSource(t *testing.T) (string, *sql.DB) {
 	for _, statement := range []string{
 		"INSERT INTO dispatch_pauses (runtime,account,reason,paused_at,resume_at) VALUES('codex','','Quota exhausted','" +
 			testdb.QueryTime + "','" + testdb.QueryTime + "')",
+		"INSERT INTO issue_scout_cursors VALUES('repo','" + testdb.QueryTime + "',1)",
 		"INSERT INTO provider_quotas VALUES('codex','funded','captain','" + testdb.QueryTime + "','" + testdb.QueryTime +
 			`','{"status":"observed"}','Quota low')`,
 		"INSERT INTO quota_settings VALUES(1,10)",
