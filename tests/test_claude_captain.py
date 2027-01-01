@@ -472,6 +472,119 @@ class ClaudeCaptainSessionTest(ShiftFixture, unittest.TestCase):
         self.launched()
         self.assertIn(f"--parent {captain['id']}", self.kickoff())
 
+    def stopped_with_successor(self, *, end=True):
+        """A Captain that left on an owner stop after its successor was opened but never registered."""
+        _, captain = self.started_captain()
+        handoff = shift.handoff(self.api, self.charter, captain["id"], "Stop condition met: owner", "phx-command")
+        successor = self.open(handoff=handoff)["session_id"]
+        self.launched()
+        self.crash()
+        if end:
+            shift.heartbeat(self.api, self.charter, captain["id"], state="ended")
+        return captain, successor
+
+    def keep_current(self):
+        with self.later():
+            return self.keep(charter_revision=self.charter["revision"])
+
+    def test_owner_stop_drops_an_unregistered_successor(self):
+        record = self.home / "captain-claude.claude-captain.json"
+        for case in ("never seen", "closed at once", "has transcript"):
+            with self.subTest(case):
+                captain, successor = self.stopped_with_successor()
+                if case != "never seen":
+                    self.client(successor, pid=5)
+                    kept = self.keep_current()
+                    self.assertEqual(kept["status"], "running")
+                    self.assertIn("Stop condition met:", kept["next"])
+                    self.assertTrue(record.exists())  # The only pointer to a session that is still open.
+                    self.crash(5)
+                if case == "has transcript":
+                    self.transcript(successor)
+                dropped = self.keep_current()
+                self.assertEqual((dropped["status"], dropped["session_id"], dropped["captain_id"]),
+                                 ("nothing_to_keep", successor, captain["id"]))
+                self.assertIn("Stop condition met:", dropped["next"])
+                self.assertFalse(record.exists())
+                self.assertEqual(self.keep_current()["status"], "nothing_to_keep")
+                self.popen.assert_not_called()
+                for path in (self.home / "projects").glob("*/*.jsonl"):
+                    path.unlink()
+
+    def test_owner_stop_holds_while_its_captain_is_still_ending(self):
+        captain, successor = self.stopped_with_successor(end=False)
+        self.client(successor, pid=5, alive=False)
+        self.assertEqual(self.keep_current()["status"], "nothing_to_keep")
+        # The ending Captain's own check still finds that start instead of opening another.
+        self.assertEqual(self.open(handoff={"captain": captain, "kickoff": "k", "session_name": "n"})["status"],
+                         "pending")
+        self.popen.assert_not_called()
+
+    def test_captain_lost_while_ending_on_an_owner_stop_is_not_replaced(self):
+        session_id, captain = self.started_captain()
+        shift.handoff(self.api, self.charter, captain["id"], "Stop condition met: owner", "phx-command")
+        self.crash()
+        self.assertEqual(self.keep_current()["status"], "resuming")  # It may finish ending.
+        self.assertEqual(self.launched()[0][1:3], ["--resume", session_id])
+        for _ in range(2):
+            self.assertEqual(self.keep_current()["status"], "registered")
+        self.popen.assert_not_called()
+
+    def test_changed_charter_lifts_the_stop_for_a_recorded_successor(self):
+        _, successor = self.stopped_with_successor()
+        self.client(successor, pid=5, alive=False)
+        with self.later():
+            self.assertEqual(self.keep(charter_revision="changed")["status"], "starting")
+        self.assertEqual(self.launched()[0][1:3], ["--session-id", successor])
+
+    def test_registered_successor_of_a_stopped_captain_is_kept(self):
+        captain, successor = self.stopped_with_successor()
+        self.transcript(successor)
+        row = self.register(successor, parent_id=captain["id"])
+        self.client(successor, pid=5)
+        kept = self.keep_current()
+        self.assertEqual((kept["status"], kept["captain_id"]), ("registered", row["id"]))
+        self.popen.assert_not_called()
+        self.crash(5)
+        self.assertEqual(self.keep_current()["status"], "resuming")
+        self.assertEqual(self.launched()[0][1:3], ["--resume", successor])
+
+    def test_owner_start_after_a_stop_is_recovered_as_usual(self):
+        current = {"charter_revision": self.charter["revision"]}
+        for case in ("new start", "restart"):
+            with self.subTest(case):
+                if case == "new start":
+                    _, captain = self.started_captain()
+                    self.hand_off(captain, "Stop condition met: owner")
+                    self.crash()
+                    with self.later():
+                        started = self.open(**current)["session_id"]
+                else:
+                    _, started = self.stopped_with_successor()
+                    self.assertEqual(self.open(restart=True, **current)["session_id"], started)
+                self.launched()
+                self.assertEqual(self.keep(**current)["status"], "pending")
+                self.client(started, pid=5, alive=False)
+                self.assertEqual(self.keep_current()["status"], "starting")
+                self.assertEqual(self.launched()[0][1:3], ["--session-id", started])
+                self.transcript(started)
+                self.assertEqual(self.keep_current()["status"], "resuming")
+                self.assertEqual(self.launched()[0][1:3], ["--resume", started])
+                self.assertEqual(self.keep(**current)["status"], "pending")
+                for path in (self.home / "projects").glob("*/*.jsonl"):
+                    path.unlink()
+                (self.home / "captain-claude.claude-captain.json").unlink()
+
+    def test_restart_never_reopens_a_session_that_has_no_pending_request(self):
+        session_id = self.open()["session_id"]
+        self.launched()
+        self.transcript(session_id)
+        # Claude Code lists no client for it, so an open terminal can't be ruled out.
+        self.assertEqual(self.open(restart=True)["status"], "unregistered")
+        self.register(session_id)
+        self.assertEqual(self.open(restart=True)["status"], "registered")
+        self.popen.assert_not_called()
+
     def test_keeper_recovers_an_unregistered_successor_with_its_parent(self):
         _, captain = self.started_captain()
         handoff = self.ending(captain)
