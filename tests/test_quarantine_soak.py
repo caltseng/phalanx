@@ -62,17 +62,6 @@ class SoakTest(unittest.TestCase):
                         [], code, event, "")), patch("builtins.print"):
                     self.assertEqual(soak.run_test(entry), expected)
 
-    def test_browser_fixture_failure_must_name_the_quarantined_assertion(self):
-        prefix = "operator-board-fixture.html (1920px, quarantine): "
-        for message, expected in [
-            ("FAIL: An earlier assertion", None),
-            ("FAIL: Staleness does not change collapsed rows (before: ...)", "fail"),
-        ]:
-            with self.subTest(message=message):
-                with patch.object(soak.subprocess, "run", return_value=subprocess.CompletedProcess(
-                        [], 1, prefix + message, "")), patch("builtins.print"):
-                    self.assertEqual(soak.run_test({"test": soak.BROWSER}), expected)
-
     def test_routes_fixture_requires_its_own_result(self):
         prefix = "operator-routes-fixture.html (800px, quarantine): "
         for output, code, expected in [

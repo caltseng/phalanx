@@ -98,7 +98,7 @@ Operational detail lives in its canonical home:
   are listed again. The Captain reads comments only for listed open issues the server says could
   still be imported. Owner-approved issues are fetched individually, because approval changes
   nothing on GitHub.
-- Optional `post_merge_check` observes deployment on the delivered merge commit for up to
+- Optional `post_merge_check` observes required CI or deployment on the delivered merge commit for up to
   24 hours, stopping on success. Pending/failed/deployed/missing are flags, not stages or
   delivery gates. Rechecks replace the latest signal; changed/removed config retires old
   signals without extra provider reads.

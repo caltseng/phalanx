@@ -1406,7 +1406,6 @@
     const expandedQuestion = () => root.querySelector("#detail-wait");
     const healthLabel = () => root.querySelector(".health strong").textContent;
     const replyCommand = () => expandedQuestion()?.querySelector(".cmd")?.textContent;
-    const quarantine = new URLSearchParams(location.search).get("quarantine");
     const collapsedRowText = () => {
       const row = item("run").closest(".line").cloneNode(true);
       // Refreshing can legitimately update the relative age; compare its underlying timestamp.
@@ -1414,7 +1413,7 @@
       if (age) age.textContent = age.dateTime;
       return row.textContent;
     };
-    const collapsedRow = quarantine === "skip" ? null : collapsedRowText();
+    const collapsedRow = collapsedRowText();
     assert(replyCommand()?.includes("--version 3"), "Matching detail exposes the versioned reply");
 
     waitingRow = { ...waiting, version: 4, waitReason: "Updated deployment constraints." };
@@ -1426,20 +1425,11 @@
       expandedQuestion().textContent.includes(waitingRow.waitReason) &&
       expandedQuestion().textContent.includes("Confirm the deployment region.") && !replyCommand(),
     "A failed detail read marks the board partial and keeps the new list version without the old reply");
-    // quarantined: phalanx item d677d621e7a3432794d184f1ab9e5252--quarantine-and-root-cause-flaky-test-sus
-    if (quarantine !== "skip") {
-      const message = "Staleness does not change collapsed rows";
-      const refreshedRow = collapsedRowText();
-      const refreshedExpanded = item("run").getAttribute("aria-expanded");
-      assert(refreshedRow === collapsedRow && refreshedExpanded === "false",
-        `${message} (before: ${JSON.stringify(collapsedRow)}, ` +
-        `after: ${JSON.stringify(refreshedRow)}, aria-expanded: ${refreshedExpanded})`);
-      if (quarantine === "only") {
-        result.textContent = "PASS: " + message;
-        result.dataset.status = "passed";
-        return;
-      }
-    }
+    const refreshedRow = collapsedRowText();
+    const refreshedExpanded = item("run").getAttribute("aria-expanded");
+    assert(refreshedRow === collapsedRow && refreshedExpanded === "false",
+      `Staleness does not change collapsed rows (before: ${JSON.stringify(collapsedRow)}, ` +
+      `after: ${JSON.stringify(refreshedRow)}, aria-expanded: ${refreshedExpanded})`);
 
     waitingDetailFails = false;
     refresh();
