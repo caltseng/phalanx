@@ -129,7 +129,7 @@ Retired: skip. Cleanup-only: follow *Retirement sweep* (`phx shift prompt cleanu
    `phx shift launch --captain <id> --fill` with charter review flags per *Launch identity/recovery*;
    then refresh status. On partial failure, see *Keep work moving*; use `--item`
    for other eligible work instead of repeating an unchanged batch. Launch or name
-   each `launch_stalls` blocker.
+   each `launch_stalls`/[`runtime_readiness`](../../docs/claude-code.md#check-readiness) blocker.
    On `workspace_blocker`, skip launch, maintenance and preservation writes. Send only
    a wake hint to an authorized writable Captain from fresh `pickup.captain_ids` and verified
    native inventory. Its own registration owns dispatch and recovery. If none exists,

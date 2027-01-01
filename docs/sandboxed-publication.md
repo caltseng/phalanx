@@ -72,8 +72,10 @@ GitHub. Missing access refuses the launch, with the cause, remedy and retry trig
 `errors` for `--fill`), and nothing is reserved. An outage doesn't block: the launch reports
 `publication_access.status: unverified`. Replayed reservations skip the check.
 
-The check covers the host, which publishes for any sandboxed writer. Runtime readiness, such as the
-app-server or native sandbox setup, is a separate signal.
+The check covers the host, which publishes for any sandboxed writer, and one repository at a time.
+[Claude Code readiness](claude-code.md#check-readiness) runs first and blocks the whole Captain when `gh`
+is missing or signed out. This check adds what that one leaves `unknown`: whether `gh` and Git can push to
+the item's repository, on any runtime. Codex app-server and native sandbox setup are separate signals.
 
 ## Resume a retained writer
 

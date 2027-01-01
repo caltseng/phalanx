@@ -335,6 +335,10 @@ class PublicationTest(ShiftFixture, unittest.TestCase):
         self.request_publication()
         self.assertNotIn("attribution_error", self.publish())
         self.assertEqual(json.dumps(self.api(self.route + "/timeline")).count(f"Reviewed head {self.head}"), 1)
+        successor = shift.start(self.api, self.charter, "chat-3", config=self.config)["captain"]["id"]
+        self.request_publication()
+        self.assertNotIn("attribution_error", publication.publish(
+            self.api, self.config, successor, self.item_id, gh=self.gh))
 
     def test_never_forces_diverged_history(self):
         self.reviewed()

@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 
-from . import claude_code, codex_threads, publication, quota as quota_source, shift
+from . import claude_code, claude_readiness, codex_threads, publication, quota as quota_source, shift
 from .api_client import APIClient, quote_segment as _q
 from .api_client import repository_remotes
 from .charter import ShiftError, delegated_intake, load_charter, load_config
@@ -264,6 +264,8 @@ def configure_shift_parser(shift):
     rename = actions.add_parser("codex-rename", parents=[shared], help="rename an exact Codex thread")
     rename.add_argument("--session", required=True)
     rename.add_argument("--name", required=True)
+    actions.add_parser("claude-readiness", parents=[shared],
+                       help="check Claude Code launch prerequisites without changing anything")
     claude = actions.add_parser("claude-writer", parents=[shared],
                                 help="start or recover a launch's Claude Code session at its worktree and "
                                      "confirm the writer")
@@ -518,6 +520,10 @@ def run_shift(args):
         result = _codex_captain_command(config, args, home)
     elif args.shift_command == "codex-rename":
         result = _codex_rename_command(config, args)
+    elif args.shift_command == "claude-readiness":
+        if config["runtime"] != claude_code.RUNTIME:
+            raise ShiftError("This command needs a shift config whose runtime is claude-code")
+        result = claude_readiness.readiness(config)
     elif args.shift_command == "claude-sessions":
         directories = args.cwd or [path for path in Path(config["worktrees"]).glob("*") if path.is_dir()]
         result = {"sessions": claude_code.inventory(directories)}

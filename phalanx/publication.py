@@ -408,8 +408,8 @@ def publish(api, config, captain_id, item_id, *, gh=run_gh, client=APIClient):
             api(f"/v1/items/{_q(item_id)}/captain-actions", body={
                 "captain_id": captain_id, "action": "Published for a sandboxed writer",
                 "reason": f"Reviewed head {result['head']} on {branch}: {result['pr']['url']}"},
-                # Refreshing checks for the same head replays this record instead of adding another.
-                key=f"host-publication-{item['execution']['id']}-{result['head']}")
+                # One record per Captain and head: refreshing checks replays it instead of adding another.
+                key=f"host-publication-{item['execution']['id']}-{result['head']}-{captain_id}")
         except APIError as error:
             result = {**result, "attribution_error": _clean(str(error))}
     return {"item_id": item_id, **result}
