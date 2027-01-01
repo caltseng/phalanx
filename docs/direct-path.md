@@ -29,7 +29,7 @@ and optional `notify_command`. It never reads an execution-runner config.
 
 - With a validation policy, it reports each open PR's configured GitHub checks and runs the trusted local checks once per PR head, one at a time, in a scratch worktree under `--state`, heartbeating while they run. Results go to their own `local-checks` route, so they never re-assert an older PR snapshot. Failures raise a flag; they never gate the item.
 - Only one reconciler can use a `--state` directory at a time.
-- A checkout whose configured `origin` URL isn't the registered remote is refused.
+- A checkout whose `origin` URL isn't the registered remote, or with [unsafe Git settings](repository-git-settings.md), is refused.
 - Owner-notify flags go once each to `notify_command`.
 - Each pass prints one JSON line; `--once` runs one pass and exits nonzero on any error.
 

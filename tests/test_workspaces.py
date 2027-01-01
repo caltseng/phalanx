@@ -14,7 +14,7 @@ from phalanx.git import run_git
 from phalanx.work_cli import post_result, refuse_base_candidate
 from phalanx.workspaces import WorkspaceError, WorkspaceManager
 
-from fixtures import git
+from fixtures import git, global_git_config
 
 
 class WorkspaceTests(unittest.TestCase):
@@ -68,8 +68,9 @@ class WorkspaceTests(unittest.TestCase):
         with self.assertRaisesRegex(WorkspaceError, "clean filter 'probe' failed"):
             self.manager.inspect("item", read_only=True)
         self.assertFalse(Path(marker).exists())
-        self.assertTrue(self.manager.inspect("item").dirty)
-        self.assertTrue(Path(marker).is_file())
+        with self.assertRaisesRegex(WorkspaceError, "filter.probe.clean"):
+            self.manager.inspect("item")
+        self.assertFalse(Path(marker).exists())
 
     def test_read_only_status_rejects_gitlinks_added_or_removed_in_index(self):
         workspace = self.prepare()
@@ -381,13 +382,11 @@ class WorkspaceTests(unittest.TestCase):
         hooks = self.directory / "hooks"
         hooks.mkdir()
         git(self.checkout, "config", "core.hooksPath", hooks.as_posix())
-        for name, guard in (
-            ("post-checkout", b""),
-            # Origin fetch is separate from local branch and reservation setup.
-            ("reference-transaction", b"grep -Eq ' refs/(heads|phalanx)/' || exit 0\n"),
+        for name in (
+            "post-checkout", "reference-transaction",
         ):
             hook = hooks / name
-            hook.write_bytes(b"#!/bin/sh\n" + guard + b"printf 'hook ran\\n' >> hook-ran\n")
+            hook.write_bytes(b"#!/bin/sh\nprintf 'hook ran\\n' >> hook-ran\n")
             hook.chmod(0o755)
         git(self.checkout, "branch", "control")
         self.assertTrue((self.checkout / "hook-ran").is_file())
@@ -397,6 +396,40 @@ class WorkspaceTests(unittest.TestCase):
         self.assertFalse((self.checkout / "hook-ran").exists())
         self.assertFalse((workspace.path / "hook-ran").exists())
         self.assertFalse(workspace.dirty)
+
+    def test_launch_refuses_an_origin_rewritten_to_another_repository_before_fetching(self):
+        other = self.directory / "other.git"
+        copytree(self.origin, other)
+        before = git(self.checkout, "for-each-ref")
+        rewrite = (f"url.{other.as_posix()}.insteadOf", str(self.origin))
+        git(self.checkout, "config", *rewrite)
+        with self.assertRaisesRegex(WorkspaceError, "insteadof"):
+            self.prepare()
+        git(self.checkout, "config", "--unset", rewrite[0])
+        # A global rewrite is the operator's own, but it must still reach the registered repository.
+        global_git_config(self, rewrite)
+        with self.assertRaisesRegex(WorkspaceError, "transport resolves to a different repository"):
+            self.prepare()
+        self.assertEqual(git(self.checkout, "for-each-ref"), before)
+        self.assertFalse(self.root.exists())
+
+    def test_launch_verifies_the_origin_again_after_waiting_for_the_lock(self):
+        lock = workspaces._git_lock
+
+        def changed_while_waiting(common):
+            git(self.checkout, "remote", "set-url", "origin", str(self.directory / "elsewhere"))
+            return lock(common)
+
+        with patch.object(workspaces, "_git_lock", side_effect=changed_while_waiting), \
+                self.assertRaisesRegex(WorkspaceError, "transport resolves to a different repository"):
+            self.prepare()
+        self.assertFalse(self.root.exists())
+        git(self.checkout, "config", "--unset-all", "remote.origin.url")
+        for url in (self.origin, self.directory / "elsewhere"):
+            git(self.checkout, "config", "--add", "remote.origin.url", str(url))
+        with self.assertRaisesRegex(WorkspaceError, "single nonempty origin URL"):
+            self.manager.verify_origin_transport()
+        self.assertEqual(git(self.checkout, "for-each-ref", "refs/phalanx"), "")
 
     def test_concurrent_processes_reuse_one_registration_per_item(self):
         script = (

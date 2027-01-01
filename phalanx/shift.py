@@ -90,6 +90,8 @@ def pickup_scope(api, charter, config=None, *, remotes=None, readiness=None):
                     manager.resolve_origin_base(base)
                 except WorkspaceError as error:
                     reason = f"Checkout blocked: {repository} on origin/{base}: {error}"
+            if reason is None and readiness:
+                reason = readiness.get("repository_blocks", {}).get(repository)
             repositories[repository] = reason
     scope = {"repositories": repositories, "charter_repositories": charter["repositories"]}
     # Provider scope for owner-set scoped dispatch pauses; account is optional operator config.
