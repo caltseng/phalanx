@@ -21,9 +21,11 @@ from uuid import uuid4
 
 from .api_client import APIClient, APIError, quote_segment as _q, repository_remotes
 from .charter import ShiftError
+from .cli_errors import WorkspaceGitError
 from .file_lock import wait_file_lock
 from .git import git_text, run_git
 from .github import github_repository
+from .tool_path import refreshed_path
 from .transitions import item_branch, item_digest
 from .workspaces import READ_ONLY_GIT_FLAGS, WorkspaceError, WorkspaceManager
 
@@ -58,6 +60,15 @@ class PublicationBlocked(ShiftError):
                          f"Retry when {RETRY_TRIGGER}.")
 
 
+class PublicationFailed(ShiftError):
+    """Git failed locally on this host; that is neither a refusal nor evidence about access."""
+
+    retry_trigger = "the local Git error is fixed on this host; rerun the same command, or wait for the next Captain wake"
+
+    def __init__(self, detail):
+        super().__init__(f"Local Git failed on this host: {detail}")
+
+
 class PublicationUnavailable(ShiftError):
     """An outage or unclassified failure; nothing is known about access."""
 
@@ -68,22 +79,29 @@ def _clean(text):
 
 def _private_root():
     """A directory in the host user's home; sandboxes commonly let writers write the shared temp directory."""
-    root = Path.home() / ".phalanx" / "publish"
     try:
+        root = Path.home() / ".phalanx" / "publish"
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    except OSError as error:
-        raise PublicationBlocked(f"this process cannot create {root}.", "run this command in the host user's own "
-                                 "session, outside an agent sandbox, with a writable home directory.") from error
+        # An existing directory can still be read-only here. Probe it directly: on Windows, tempfile can
+        # retry a denied directory almost without end.
+        probe = root / f"probe-{uuid4().hex}"
+        probe.mkdir()
+        probe.rmdir()
+    except (OSError, RuntimeError) as error:  # Path.home raises RuntimeError when there is no home.
+        raise PublicationBlocked(f"this process cannot create directories in ~/.phalanx/publish ({error}).",
+                                 "run this command in the host user's own session, outside an agent sandbox, "
+                                 "with a writable home directory.") from error
     return root
 
 
 def run_gh(*args, body=None):
     """Run the host's gh outside any checkout and return its standard output."""
-    executable = shutil.which("gh")
+    path = refreshed_path()
+    executable = shutil.which("gh", path=path)
     if executable is None:
-        raise PublicationBlocked("the gh CLI is not on this process's PATH.",
+        raise PublicationBlocked("the gh CLI was not found on this host's PATH.",
                                  "install gh or add it to the PATH of the host process running this command.")
-    env = {**os.environ, "GH_HOST": "github.com", "GH_PROMPT_DISABLED": "1", "NO_COLOR": "1"}
+    env = {**os.environ, "PATH": path, "GH_HOST": "github.com", "GH_PROMPT_DISABLED": "1", "NO_COLOR": "1"}
     try:
         result = subprocess.run([executable, *args], cwd=_private_root(), env=env, capture_output=True,
                                 input=b"" if body is None else json.dumps(body).encode(), timeout=60)
@@ -133,10 +151,13 @@ def _git_failure(detail):
 def _borrowed_objects(objects):
     """A bare repository that reads the item's commits but none of its config, hooks or refs."""
     with tempfile.TemporaryDirectory(dir=_private_root(), ignore_cleanup_errors=True) as directory:
-        run_git(directory, "init", "--quiet", "--bare", "--template=", ".", error=ShiftError)
+        run_git(directory, "init", "--quiet", "--bare", "--template=", ".", error=PublicationFailed)
         info = Path(directory) / "objects" / "info"
-        info.mkdir(parents=True, exist_ok=True)
-        (info / "alternates").write_bytes(os.fsencode(Path(objects).as_posix()) + b"\n")
+        try:
+            info.mkdir(parents=True, exist_ok=True)
+            (info / "alternates").write_bytes(os.fsencode(Path(objects).as_posix()) + b"\n")
+        except OSError as error:
+            raise PublicationFailed(f"cannot prepare {directory}: {error}") from error
         yield directory
 
 
@@ -144,7 +165,8 @@ def _push(repository, remote, head, ref, *, dry_run=False):
     result = run_git(repository, "--git-dir=.", "-c", "credential.interactive=false", "push", "--porcelain",
                      *(["--dry-run"] if dry_run else []), remote, f"{head}:{ref}", check=False,
                      error=PublicationUnavailable, timeout=60 if dry_run else 300,
-                     extra_env={"GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"})
+                     # Git's credential helper is often gh itself.
+                     extra_env={"PATH": refreshed_path(), "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"})
     output = result.stdout.decode("utf-8", errors="replace")
     if result.returncode:
         # Porcelain reports a rejected ref on stdout and everything else on stderr.
@@ -162,8 +184,8 @@ def _check_account(repository, gh):
 def check_access(remote, objects, commit, *, gh=run_gh):
     """Verify gh and Git push access without changing GitHub; return None for a non-GitHub remote.
 
-    Missing access raises PublicationBlocked. An outage is reported, not raised: it says nothing
-    about access and must not stop work from starting.
+    Missing access raises PublicationBlocked. An outage or a local Git failure is reported, not raised:
+    it says nothing about access and must not stop work from starting.
     """
     repository = github_repository(remote)
     if repository is None:
@@ -172,9 +194,12 @@ def check_access(remote, objects, commit, *, gh=run_gh):
         _check_account(repository, gh)
         with _borrowed_objects(objects) as scratch:
             _push(scratch, remote, commit, PROBE_REF, dry_run=True)
-    except (PublicationUnavailable, PublicationRefused, ValueError) as error:
-        if isinstance(error, PublicationBlocked):
-            raise
+    except PublicationBlocked:
+        raise
+    except PublicationFailed as error:
+        return {"status": "failed", "reason": _clean(str(error)),
+                "retry_trigger": "the local Git error is fixed on this host; `shift publish` then runs normally"}
+    except ValueError as error:
         return {"status": "unverified", "reason": _clean(str(error))}
     return {"status": "verified"}
 
@@ -355,15 +380,16 @@ def publish(api, config, captain_id, item_id, *, gh=run_gh, client=APIClient):
     common = manager.verify_checkout()
     worktree, branch, _ = manager.reserved_location(common, item_id)
     with wait_file_lock(manager.root / f".phalanx-publish-{item_digest(item_id)[:16]}.lock", error=ShiftError):
-        wrong_branch = tip = None
+        unverified = tip = None
         try:
             # Without this flag, hostile config can make Git run a helper to fetch a missing commit.
             git_dir, tip = manager.worktree_identity(worktree, branch, common, git_flags=READ_ONLY_GIT_FLAGS)
         except WorkspaceError as error:
-            wrong_branch = f"The worktree is not on its prepared branch {branch}: {error}"
+            unverified = (PublicationFailed(error) if isinstance(error, WorkspaceGitError) else
+                          PublicationRefused(f"The worktree is not on its prepared branch {branch}: {error}"))
             git_dir = common / "worktrees" / worktree.name
             if not git_dir.is_dir() or git_dir.resolve() != git_dir:
-                raise PublicationRefused(wrong_branch) from error
+                raise unverified from error
         current = pending(git_dir)
         if current is None:
             return {"item_id": item_id, "outcome": "nothing_pending"}
@@ -386,8 +412,8 @@ def publish(api, config, captain_id, item_id, *, gh=run_gh, client=APIClient):
             return binding
 
         try:
-            if wrong_branch:
-                raise PublicationRefused(wrong_branch)
+            if unverified:
+                raise unverified
             if not _valid_text(current.get("title"), current.get("body")):
                 raise PublicationRefused("The request needs a one-line title and a body")
             authorize(binding_now(), current.get("head"))
@@ -400,16 +426,20 @@ def publish(api, config, captain_id, item_id, *, gh=run_gh, client=APIClient):
         except (ShiftError, APIError, KeyError, TypeError, ValueError) as error:
             # Anything else may be transient or partly applied. The same request replays safely.
             result = {"outcome": "retry", "reason": _TOKEN.sub("[redacted]", str(error) or type(error).__name__),
-                      "retry_trigger": RETRY_TRIGGER}
+                      "retry_trigger": getattr(error, "retry_trigger", RETRY_TRIGGER)}
         _write(git_dir / RECEIPT, {"request_id": current.get("id"), **result,
                                    "at": datetime.now(UTC).isoformat(timespec="seconds")})
     if result["outcome"] == "published":
+        execution = item["execution"]["id"]
+        action = {"action": "Published for a sandboxed writer",
+                  "reason": f"Reviewed head {result['head']} on {branch}: {result['pr']['url']}"}
         try:
-            api(f"/v1/items/{_q(item_id)}/captain-actions", body={
-                "captain_id": captain_id, "action": "Published for a sandboxed writer",
-                "reason": f"Reviewed head {result['head']} on {branch}: {result['pr']['url']}"},
-                # One record per Captain and head: refreshing checks replays it instead of adding another.
-                key=f"host-publication-{item['execution']['id']}-{result['head']}-{captain_id}")
+            # One record per head and PR, whichever Captain made it: refreshing checks changes nothing.
+            timeline = api(f"/v1/items/{_q(item_id)}/executions/{_q(execution)}/timeline")
+            if not any(event["event"] == "captain_action" and action.items() <= event["details"].items()
+                       for event in timeline):
+                api(f"/v1/items/{_q(item_id)}/captain-actions", body={"captain_id": captain_id, **action},
+                    key=f"host-publication-{execution}-{result['head']}-{captain_id}")
         except APIError as error:
             result = {**result, "attribution_error": _clean(str(error))}
     return {"item_id": item_id, **result}
