@@ -617,6 +617,11 @@ var serveCaptainRetire = withBody(contract.ValidateCaptainRetirement,
 		return h.App.RetireCaptain(q.ctx, q.route.captainID, request, q.role == "owner")
 	})
 
+var serveCaptainTransfer = withBody(contract.ValidateCaptainTransfer,
+	func(h *Handler, q *requestState, request contract.CaptainTransfer) (any, error) {
+		return h.App.TransferCaptain(q.ctx, q.route.captainID, request, q.actor)
+	})
+
 var serveCaptainAction = withBody(contract.ValidateCaptainAction,
 	func(h *Handler, q *requestState, request contract.CaptainAction) (any, error) {
 		q.captainActor = request.CaptainID
