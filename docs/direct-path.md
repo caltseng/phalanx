@@ -322,8 +322,7 @@ Start and heartbeat publish runner readiness in `pickup.repositories`, separatel
 `charter_repositories`. `shift status --captain ID` lists urgent/normal/low FIFO
 `pickup_candidates`. Status, launch, Scribe and the operator API share the unbound
 execution's `pickup` decision and `wait_reason`.
-They include Captain-local launch blockers from [Claude Code](claude-code.md#check-readiness)
-and [Codex](codex-launch.md#readiness-and-recovery).
+They include Captain-local [launch blockers](claude-code.md#check-readiness).
 
 Lane order and mutual exclusion belong to the charter and the Captain's selection, not a
 server setting. The Captain records `held` actions for deliberately deferred runnable work as
