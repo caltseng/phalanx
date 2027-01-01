@@ -65,6 +65,10 @@ class ShiftRepositoryFixture:
         patch = mock.patch.dict(os.environ, {"PHALANX_RUNNER_TOKEN": RUNNER})
         patch.start()
         self.addCleanup(patch.stop)
+        # Synthetic GitHub remotes must never reach github.com through the launch access check.
+        access = mock.patch("phalanx.publication.check_access", return_value={"status": "verified"})
+        access.start()
+        self.addCleanup(access.stop)
         self.api = APIClient(self.config["base_url"], RUNNER).call
         self.charter = load_charter(self.config)
 
