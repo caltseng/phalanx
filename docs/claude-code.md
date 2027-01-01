@@ -223,7 +223,8 @@ It acts only when it can prove that the Captain's session stopped:
 2. The session has recorded nothing for ten minutes, so the keeper doesn't race someone reopening it.
 3. The Phalanx API answers. During an outage the command fails and starts nothing.
 
-Missed heartbeats alone never count. Without proof it reports that and starts nothing; check the
+If another Claude or Node process reuses a closed client's process ID, the session looks open until that
+process exits. Missed heartbeats alone never count. Without proof it reports that and starts nothing; check the
 terminal and use `--resume`. Claude Code's process list is undocumented, so a future version could
 make the keeper stop recovering until Phalanx is updated.
 
@@ -232,7 +233,9 @@ make the keeper stop recovering until Phalanx is updated.
 | Session stopped | Resumes the same session and registration in a visible terminal |
 | The resumed session shows no activity for ten minutes, or its transcript or directory is gone | Starts one successor with the lost Captain as its parent |
 | Captain ended over ten minutes ago without a successor | Starts one, unless any Captain is live or it ended with `Stop condition met:` under the current charter |
-| A requested start is still waiting, for example at a prompt | Nothing; the owner answers it |
+| A new session closed before recording anything | Repeats that start once |
+| A requested start is still waiting, for example at a prompt | Nothing; the owner answers it, or uses `--restart` after verifying that it closed |
+| The Captain being replaced came back or already has a successor | Drops the replacement that never registered |
 | No Claude Code Captain has run on this host | Nothing; [start the first one](#start-a-captain) yourself |
 
 A lock and the session record beside the config make overlapping keepers, retries and restarts find

@@ -156,10 +156,15 @@ def _seconds_since(stamp):
     return (datetime.now(UTC) - datetime.fromisoformat(stamp)).total_seconds()
 
 
+def _unless_parent_is_back(parent):
+    # A crashed Captain can look live until its declared wake passes, so only a newer heartbeat counts.
+    return (f"First run `phx shift status --captain {parent}`. If it already has a successor, or is `active` with a "
+            f"`heartbeat_at` later than {datetime.now(UTC).isoformat()}, don't register: stop and tell the owner.")
+
+
 def _kickoff(command, session_id, parent):
     start = f"phx shift start --session-ref {session_id or '<your native session ID>'}"
-    lineage = (f"You replace Captain {parent}. First run `phx shift status --captain {parent}`; if it is active and "
-               "live, or already has a successor, don't register: stop and tell the owner." if parent
+    lineage = (f"You replace Captain {parent}. {_unless_parent_is_back(parent)}" if parent
                else "You have no predecessor, so register without `--parent`.")
     return (f"You are a Phalanx Captain in this visible Claude Code session. In this chat, `phx shift` means "
             f"`{command}`. Run `phx shift prompt captain` and follow First wake; register with "
@@ -178,10 +183,10 @@ def _handoff_kickoff(kickoff, session_id):
 
 
 def _resume_text(command, parent=None):
-    lineage = f", and register with `--parent {parent}`" if parent else ""
+    lineage = f", and register with `--parent {parent}`. {_unless_parent_is_back(parent)}" if parent else "."
     return (f"This Phalanx Captain session was resumed. In this chat, `phx shift` means `{command}`. Run "
             "`phx shift status` first. If your registration has ended or has a successor, stop and tell the owner. "
-            f"If you never registered, follow First wake in `phx shift prompt captain`{lineage}. Otherwise keep your "
+            f"If you never registered, follow First wake in `phx shift prompt captain`{lineage} If you did register, keep your "
             "registration and don't run `phx shift start` again. Then check `CronList`, recreate your recurring "
             "wake only if it is missing, and run your wake now. If you are `ending`, finish *Ending a shift*.\n")
 
@@ -257,6 +262,15 @@ def _successor_status(api, predecessor):
                     "your next one. If it isn't progressing, look for a prompt in its session."}
 
 
+def _came_back(row, record):
+    """Whether the Captain that this recorded start replaces is coordinating again."""
+    if row["state"] != "active":
+        return False
+    session_id = row["session_ref"].removeprefix(PREFIX[claude_code.RUNTIME]).lower()
+    return (_client(session_id)[0] == "running"
+            or datetime.fromisoformat(row["heartbeat_at"]) > datetime.fromisoformat(record["requested_at"]))
+
+
 def open_captain(api, config, config_path, command, *, cwd=None, resume=False, restart=False, keeper=False,
                  handoff=None, refused=None, charter_revision=None):
     """Start, find, resume, succeed or keep this host's Claude Code Captain.
@@ -316,6 +330,9 @@ def _open_captain(api, config, config_path, command, cwd, resume, restart, keepe
         # A Captain started by hand or by its predecessor counts once its transcript is on this host. One
         # that already has a successor was replaced, and so was the recorded start's own predecessor.
         if record is None or not recorded and _client(record["session_id"], record.get("process"))[0] != "running":
+            replaced = next((row for row in rows if row["id"] == parent), None)
+            if replaced and (replaced["successors"] or _came_back(replaced, record)):
+                record = parent = None  # That start is obsolete; its predecessor is found again if it came back.
             found = [(session_id, session) for session_id, row in registered.items()
                      if row["state"] != "ended" and not row["successors"] and row["id"] != parent
                      for session in [_session(session_id)] if session]
@@ -386,8 +403,10 @@ def _open_captain(api, config, config_path, command, cwd, resume, restart, keepe
         overdue = waiting and _seconds_since(record["requested_at"]) >= HANDOFF_SECONDS
         directory = session and session["cwd"] or record["cwd"]
         quiet_since = session["last_event_at"] if session and session["last_event_at"] else row and row["heartbeat_at"]
-        if waiting and not row and session is None and client == "stopped":
-            restart = True  # That start opened and closed without recording anything.
+        if overdue and not row and session is None and client == "stopped" and not record.get("relaunched"):
+            # That start opened and closed without recording anything. Repeat it once: its dead client's
+            # record can outlive it, so a second repeat could not tell a new terminal from a closed one.
+            restart = True
         elif not waiting and (client != "stopped" or quiet_since and _seconds_since(quiet_since) < HANDOFF_SECONDS):
             return {"status": "registered" if row else "unregistered", **found,
                     "next": "Its session closed moments ago; a later pass recovers it." if client == "stopped" else
@@ -399,23 +418,25 @@ def _open_captain(api, config, config_path, command, cwd, resume, restart, keepe
                 return owner_opens(_kickoff(command, None, row["id"]))
             return begin(row["id"], directory if Path(directory).is_dir() else cwd or Path.cwd())
         elif not waiting:
-            if in_app:
-                return owner_opens(_resume_text(command, parent), session_id)
             resume = True
     if waiting and not restart:
         return {"status": "pending", **found,
                 "next": "A start was already requested. Look for it and answer any prompt there. Use --restart "
                         "only after verifying that no terminal or app session for it is open."}
-    if session is None:
-        if row:
-            raise ShiftError(f"Captain {row['id']} is registered but its transcript is not in "
-                             f"{claude_code.config_dir()}; use its Claude Code directory or keeper recovery")
-        return _open(config, config_path, {key: value for key, value in record.items() if key not in ("process", "app")},
-                     _handoff_kickoff(handoff["kickoff"], session_id) if handoff
-                     else _kickoff(command, session_id, parent), resume=False)
-    if not (resume or restart):
+    if session and not (resume or restart):
         return {"status": "registered" if row else "unregistered", **found,
                 "next": "Nothing was started. If its terminal is closed, rerun with --resume."}
+    if session is None and row:
+        raise ShiftError(f"Captain {row['id']} is registered but its transcript is not in "
+                         f"{claude_code.config_dir()}; use its Claude Code directory or keeper recovery")
+    if in_app and not handoff:
+        return (owner_opens(_resume_text(command, None if row else parent), session_id) if session
+                else owner_opens(_kickoff(command, None, parent)))
+    if session is None:
+        again = {key: record[key] for key in ("session_id", "cwd", "parent") if key in record}
+        return _open(config, config_path, {**again, **({"relaunched": True} if keeper else {})},
+                     _handoff_kickoff(handoff["kickoff"], session_id) if handoff
+                     else _kickoff(command, session_id, parent), resume=False)
     return _open(config, config_path, {"session_id": session_id, "cwd": session["cwd"] or record["cwd"],
                                        **({"parent": parent} if parent and not row else {})},
                  _resume_text(command, None if row else parent), resume=True)

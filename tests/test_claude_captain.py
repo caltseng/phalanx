@@ -480,13 +480,65 @@ class ClaudeCaptainSessionTest(ShiftFixture, unittest.TestCase):
         self.client(successor, pid=5)
         self.assertEqual(self.keep()["status"], "running")
         self.crash(5)
-        self.assertEqual(self.keep()["session_id"], successor)  # It closed before recording anything.
+        self.assertEqual(self.keep()["status"], "pending")
+        # It closed before recording anything. Its dead client's record must not cause a second repeat.
+        with self.later():
+            self.assertEqual([self.keep()["status"] for _ in range(3)], ["starting", "pending", "pending"])
         self.assertEqual(self.launched()[0][1:3], ["--session-id", successor])
         self.transcript(successor)
         with self.later():
             self.assertEqual(self.keep()["status"], "resuming")
         self.assertEqual(self.launched()[0][1:3], ["--resume", successor])
         self.assertIn(f"register with `--parent {captain['id']}`", self.kickoff())
+
+    def test_replacement_is_dropped_once_its_predecessor_is_back_or_succeeded(self):
+        for outcome in ("heartbeat", "client", "succeeded"):
+            with self.subTest(outcome):
+                session_id, captain = self.started_captain()
+                self.crash()
+                with self.later():
+                    self.assertEqual(self.keep()["status"], "resuming")
+                    self.launched()
+                    replacement = self.keep()["session_id"]
+                    self.launched()
+                    self.assertIn("is `active` with a `heartbeat_at` later than", self.kickoff())
+                    self.transcript(replacement)
+                    self.client(replacement, pid=6)
+                    self.assertEqual(self.keep()["status"], "running")
+                    self.crash(6)
+                    # A crashed Captain that merely still looks live does not stop its replacement.
+                    self.assertTrue(self.api(f"/v1/captains/{captain['id']}")["live"])
+                    self.assertEqual((self.keep()["status"], self.launched()[0][2]), ("resuming", replacement))
+                    self.assertIn("is `active` with a `heartbeat_at` later than", self.kickoff())
+                    self.transcript(replacement)
+                    if outcome == "heartbeat":
+                        shift.heartbeat(self.api, self.charter, captain["id"])
+                        self.crash(record_left=False)
+                    elif outcome == "client":
+                        self.client(session_id)
+                    else:
+                        other = shift.start(self.api, self.charter, OTHER, captain["id"], runtime="codex")["captain"]
+                    expected = "nothing_to_keep" if outcome == "succeeded" else "registered"
+                    self.assertEqual(self.keep()["status"], expected)
+                    if outcome != "succeeded":
+                        found = self.open(restart=True)
+                        self.assertEqual((found["status"], found["captain_id"]), ("registered", captain["id"]))
+                    self.popen.assert_not_called()
+                for ended in [captain["id"], *([other["id"]] if outcome == "succeeded" else [])]:
+                    shift.heartbeat(self.api, self.charter, ended, state="ended")
+                # Clear this host's synthetic sessions for the next case.
+                for path in (self.home / "projects").glob("*/*.jsonl"):
+                    path.unlink()
+                (self.home / "captain-claude.claude-captain.json").unlink(missing_ok=True)
+
+    def test_app_mode_restart_never_opens_a_terminal(self):
+        _, captain = self.started_captain()
+        self.config["claude_code_launch"] = "app"
+        self.open(handoff=self.ending(captain))
+        result = self.open(restart=True)
+        self.assertEqual(result["status"], "not_started")
+        self.assertIn(f"--parent {captain['id']}", self.kickoff())
+        self.popen.assert_not_called()
 
     def ending(self, captain):
         return shift.handoff(self.api, self.charter, captain["id"], "note", "phx-command")
