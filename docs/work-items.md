@@ -21,6 +21,9 @@ classify (`--reason-category`), link replacements (repeat `--superseded-by`), pi
 (point new dependencies at the replacement). The server validates the reason category;
 the CLI displays the server's error if the category is invalid.
 
+To enroll or rerun a passive quarantine monitor, use `--quarantine-monitor` as described in
+[Shared soak on `main`](flaky-tests.md#shared-soak-on-main).
+
 ### Cancelling prerequisites
 
 When cancelling work with open dependents, choose one disposition:
