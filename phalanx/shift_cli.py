@@ -462,18 +462,18 @@ def _codex_thread_command(api, config, args):
     with wait_file_lock(credential.with_name(shift.LAUNCH_LOCK), error=ShiftError, timeout=shift.LAUNCH_LOCK_SECONDS):
         observed = api(f"/v1/operator/items/{item}")["item"]
         writer = observed.get("writer") or {}
+        bound = writer.get("session_id")
         nonce = launch.get("session_identity", {}).get("writer_nonce")
         if (observed["id"] != launch["execution_id"]
                 or writer.get("id") != launch["writer"]["id"] or writer.get("state") == "ended"
-                or writer.get("captain_id") != args.captain or writer.get("runtime") != "codex"
+                or (not bound and writer.get("captain_id") != args.captain) or writer.get("runtime") != "codex"
                 or not nonce or writer.get("nonce") != nonce or shift._read_credential(credential).get("nonce") != nonce):
             raise ShiftError("Launch no longer matches this Captain's active Codex writer and full nonce")
-        bound = writer.get("session_id")
         if failed_turn is not None and not bound:
             raise ShiftError("--resume-after requires a confirmed Codex thread")
 
         if failed_turn is not None:
-            _codex_recovery_action(api, item, writer, failed_turn, recovered=False)
+            _codex_recovery_action(api, item, args.captain, writer["id"], failed_turn, recovered=False)
         ready = codex_threads.readiness(**endpoint)
         if ready["blocker"]:
             raise ShiftError(ready["blocker"])
@@ -482,19 +482,19 @@ def _codex_thread_command(api, config, args):
             raise ShiftError("The launch execution changed or is stopping; reconcile it before resuming Codex")
         thread = codex_threads.open_worker_thread(launch, **endpoint, bound_session=bound, failed_turn=failed_turn)
         if failed_turn is not None:
-            _codex_recovery_action(api, item, writer, failed_turn, recovered=True)
+            _codex_recovery_action(api, item, args.captain, writer["id"], failed_turn, recovered=True)
         return {"thread": thread, "runtime_readiness": ready,
                 "writer": writer if bound else _confirm_writer(api, args.captain, launch, thread["session_id"])}
 
 
-def _codex_recovery_action(api, item, writer, turn, *, recovered):
+def _codex_recovery_action(api, item, captain, writer_id, turn, *, recovered):
     action = "runtime_recovered" if recovered else "runtime_failed"
     reason = ("Resumed the confirmed Codex writer after native readiness recovered." if recovered else
               "Native execution failed in the confirmed Codex thread. Restore Codex readiness and retry the "
               "same thread with codex-thread --resume-after; the writer and worktree are retained.")
-    key = sha256(f"{writer['id']}:{turn}:{action}".encode()).hexdigest()
+    key = sha256(f"{captain}:{writer_id}:{turn}:{action}".encode()).hexdigest()
     api(f"/v1/items/{item}/captain-actions", key=key,
-        body={"captain_id": writer["captain_id"], "action": action, "reason": reason})
+        body={"captain_id": captain, "action": action, "reason": reason})
 
 
 def _refused_app_start(api, captain, launch, reason):

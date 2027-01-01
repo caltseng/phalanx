@@ -295,6 +295,7 @@ class CodexThreadTest(unittest.TestCase):
                          ["initialize", "windowsSandbox/readiness"])
         state = dict(self.recorded(), readiness="ready")
         self.state.write_text(json.dumps(state), encoding="utf-8")
+        args.captain = "successor-captain"
         for outcome in ("started", "already_sent"):
             result = shift_cli._codex_thread_command(api, config, args)
             self.assertEqual(result["thread"]["recovery"], outcome)
@@ -305,6 +306,7 @@ class CodexThreadTest(unittest.TestCase):
         self.assertFalse(any(call.get("method") == "PATCH" for _, call in calls))
         self.assertEqual(credential.read_bytes(), original)
         self.assertEqual(calls[-1][1]["body"]["action"], "runtime_recovered")
+        self.assertEqual(calls[-1][1]["body"]["captain_id"], "successor-captain")
 
     def test_missing_confirmed_thread_cannot_be_replaced_by_nonce_search(self):
         self.seed("other-thread", self.launch["kickoff"])
