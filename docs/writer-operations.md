@@ -91,6 +91,8 @@ Use the bound writer, `stage: "delivery"` and exact `expected_version`.
   the same writer without recording a reply. Unbound questions still need a
   [normal reply](work-items.md#answer-a-waiting-item).
 
+Without GitHub access in the sandbox, use [sandboxed publication](sandboxed-publication.md).
+
 ## Writers
 
 The Captain prepares an isolated worktree with `shift launch`, registers the nonce and
