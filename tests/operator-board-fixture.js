@@ -1140,6 +1140,11 @@
     assert(!captainLine().textContent.includes("compactions") &&
       captainLine().textContent.includes("wakes 3") && captainLine().textContent.includes("focus:"),
       "Unavailable refreshed telemetry removes only the compaction badge");
+    captains[2].launchBlocker = "Launch blocked: sign in";
+    refresh();
+    await tick();
+    assert(captainLine().textContent.includes("Launch blocked: sign in"), "A launch blocker shows on its Captain");
+    delete captains[2].launchBlocker;
     captains[2].compactionCount = 1;
     assert(section("captains").querySelector(".captains li").textContent.includes("cap-1"), "Live Captains sort first");
     assert([...section("captains").querySelectorAll(".captain-environment")].map(node => node.title).join("|") ===

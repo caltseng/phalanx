@@ -129,7 +129,7 @@ Retired: skip. Cleanup-only: follow *Retirement sweep* (`phx shift prompt cleanu
    `phx shift launch --captain <id> --fill` with charter review flags per *Launch identity/recovery*;
    then refresh status. On partial failure, see *Keep work moving*; use `--item`
    for other eligible work instead of repeating an unchanged batch. Launch or name
-   each `launch_stalls` blocker.
+   each `launch_stalls`/[`runtime_readiness`](../../docs/claude-code.md#check-readiness) blocker.
    On `workspace_blocker`, skip launch, maintenance and preservation writes. Send only
    a wake hint to an authorized writable Captain from fresh `pickup.captain_ids` and verified
    native inventory. Its own registration owns dispatch and recovery. If none exists,
@@ -174,9 +174,7 @@ Retired: skip. Cleanup-only: follow *Retirement sweep* (`phx shift prompt cleanu
      A null workspace needs owner configuration; path trust may differ from project trust.
      Path-launched runtimes' documented launchers
      perform the same nonce recovery and confirmation ([Codex](../../docs/codex-launch.md),
-     [Claude](../../docs/claude-code.md)). Claude desktop app Captains call `start_session` with the
-     launcher's exact arguments and report a refusal with `--refused`; never work around it. On an
-     owner-begun turn, [release and launch](../../docs/claude-code.md#unattended-starts) items held for it.
+     [Claude](../../docs/claude-code.md)).
    - If inspection is inconclusive, a create outcome is uncertain or the replay credential is
      missing, keep the intent and record the precise blocker; never create a competing session.
      Only the owning Captain recovers an unconfirmed intent until it ends, goes stale or runs

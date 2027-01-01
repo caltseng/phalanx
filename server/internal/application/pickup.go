@@ -18,6 +18,7 @@ type pickupCaptain struct {
 	Runtime           string
 	Account           string
 	WorkspaceReadOnly bool
+	LaunchBlocker     *string
 }
 
 const readOnlyPickup = "Workspace is read-only; use a separately authorized writable Captain"
@@ -65,7 +66,7 @@ func pickupSnapshot(tx storage.Tx, now time.Time) (pickupContext, error) {
 		result.Captains = append(result.Captains, pickupCaptain{ID: row.ID, Repositories: pickup.Repositories,
 			Initialized: pickup.CharterRepositories != nil,
 			RawPickup:   json.RawMessage(row.PickupJSON), Runtime: pickup.runtime, Account: pickup.account,
-			WorkspaceReadOnly: pickup.WorkspaceReadOnly})
+			WorkspaceReadOnly: pickup.WorkspaceReadOnly, LaunchBlocker: pickup.LaunchBlocker})
 	}
 	holds, err := tx.ActiveCaptainHolds()
 	if err != nil {
@@ -118,7 +119,7 @@ func staleReadyPickup(captains []storage.Captain, live map[string]storage.Captai
 		if err != nil {
 			return nil, err
 		}
-		if pickup.WorkspaceReadOnly {
+		if pickup.WorkspaceReadOnly || pickup.LaunchBlocker != nil {
 			continue
 		}
 		entry := stalePickupCaptain{ID: captain.ID, Runtime: pickup.runtime, State: captain.State, HeartbeatAt: captain.HeartbeatAt}
@@ -229,13 +230,16 @@ func pickupDecisionForState(row storage.QueueProjection, state State, now time.T
 			"Use `python -m phalanx onboard` on an eligible runner, then heartbeat its readiness"), nil
 	}
 	reasons, unpaused, paused := []string{}, []string{}, []string{}
-	readOnly := false
+	readOnly, launchBlocked := false, false
 	for _, captain := range scoped {
 		if reason := captain.Repositories[row.RepositoryID]; reason != nil {
 			reasons = append(reasons, describePickupCaptain(captain.ID, captain.Runtime)+": "+*reason)
 		} else if captain.WorkspaceReadOnly {
 			reasons = append(reasons, describePickupCaptain(captain.ID, captain.Runtime)+": "+readOnlyPickup)
 			readOnly = true
+		} else if captain.LaunchBlocker != nil {
+			reasons = append(reasons, describePickupCaptain(captain.ID, captain.Runtime)+": "+*captain.LaunchBlocker)
+			launchBlocked = true
 		} else if pause := findPause(current.Capacity.PausedScopes, captain.Runtime, captain.Account, true); pause != nil {
 			paused = append(paused, describePause(*pause))
 		} else {
@@ -243,6 +247,10 @@ func pickupDecisionForState(row storage.QueueProjection, state State, now time.T
 		}
 	}
 	if len(unpaused) == 0 && len(paused) == 0 {
+		if launchBlocked {
+			return blockedRepositoryPickup(stale, "repository_blocked", strings.Join(reasons, "; "),
+				"Resolve the reported launch blocker and heartbeat that Captain, or use another eligible Captain"), nil
+		}
 		if readOnly {
 			return blockedRepositoryPickup(stale, "repository_blocked", strings.Join(reasons, "; "),
 				"Start or heartbeat an authorized writable Captain with a verified checkout and native trust"), nil

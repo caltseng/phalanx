@@ -16,6 +16,8 @@ type Pickup struct {
 	Account *string `json:"account,omitempty"`
 	// MachineName is the short hostname advertised by the Captain for display.
 	MachineName *string `json:"machine_name,omitempty"`
+	// LaunchBlocker describes a local runtime prerequisite for new writers.
+	LaunchBlocker *string `json:"launch_blocker,omitempty"`
 }
 
 type CaptainRegistration struct {
@@ -221,6 +223,10 @@ func (v *validator) pickup(value any, prefix []any) Pickup {
 		}
 		result.MachineName = &name
 	}
+	if value, exists := body["launch_blocker"]; exists && value != nil {
+		text := v.text(value, location(prefix, "launch_blocker"), true, 1, 512, nil)
+		result.LaunchBlocker = &text
+	}
 	if input, exists := body["charter_repositories"]; exists {
 		repositories := []string{}
 		if v.list(input, location(prefix, "charter_repositories"), 0, func(entry any, at []any) {
@@ -233,7 +239,7 @@ func (v *validator) pickup(value any, prefix []any) Pickup {
 		result.WorkspaceReadOnly = v.boolean(value, location(prefix, "workspace_read_only"), true)
 	}
 	v.extras(ObjectKeys(value), []string{"repositories", "charter_repositories", "runtime", "account",
-		"machine_name", "workspace_read_only"}, prefix)
+		"machine_name", "workspace_read_only", "launch_blocker"}, prefix)
 	return result
 }
 
