@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sys
 from tempfile import TemporaryDirectory
 import time
@@ -206,6 +207,15 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         self.assertEqual(received, arguments)
         self.assertTrue(os.path.samefile(cwd, worktree))
         self.assertFalse(marked)
+        # Windows keeps the directory in use until the launcher and probe have exited.
+        while True:
+            try:
+                shutil.rmtree(worktree)
+                break
+            except PermissionError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.05)
 
     @unittest.skipUnless(os.name == "nt", "cmd start exists only on Windows")
     def test_documented_windows_terminal_keeps_arguments_and_directory(self):
@@ -214,6 +224,15 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "env is a POSIX launcher")
     def test_posix_launcher_keeps_arguments_and_directory(self):
         self.start_probe(["env"])
+
+    def test_launcher_installed_after_the_captain_is_started_by_its_path(self):
+        installed = self.home / "new"
+        installed.mkdir()
+        launcher = Path(shutil.copy(sys.executable, installed / ("term.exe" if os.name == "nt" else "term")))
+        with (mock.patch.object(claude_code, "_installed_path", return_value=[str(installed)]),
+              mock.patch.object(claude_code.subprocess, "Popen") as popen):
+            claude_code.start([sys.executable], self.home, ["term"])
+        self.assertTrue(os.path.samefile(popen.call_args.args[0][0], launcher))
 
     def test_failed_starts_name_the_setting(self):
         missing = str(self.home / "missing")

@@ -11,7 +11,8 @@ Set the shift config's `runtime` to `claude-code`. `session_workspace` is not ne
 
 - Optional `claude_code` is the Claude Code client argv that `shift claude-writer` starts.
   Default: `["claude"]`. Writer permission flags, such as `--permission-mode`, are the owner's
-  trust decision.
+  trust decision. On Windows, name a `.cmd` client by its bare name on `PATH`; `start` cannot run
+  one from a full path that contains spaces.
 - Optional `claude_code_terminal` is an argv prefix that opens a new visible terminal and runs
   the rest of its arguments in the current directory, such as `["cmd", "/c", "start", ""]` on
   Windows. The empty argument is the window title that `start` expects; keep it. Without this

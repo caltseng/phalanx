@@ -220,12 +220,15 @@ def start(argv, cwd, terminal):
         return False
     environment = writer_environment()
     # A terminal launcher reports a missing client only in its own window, so check both first.
+    found = {}
     for key, command in (("claude_code_terminal", terminal), ("claude_code", argv)):
-        if shutil.which(command[0], path=environment.get("PATH")) is None:
+        found[key] = shutil.which(command[0], path=environment.get("PATH"))
+        if found[key] is None:
             raise ShiftError(f"Shift config {key} executable {command[0]!r} was not found on PATH; "
-                             "install it or set its full path")
+                             "install it or correct the setting")
     try:
-        subprocess.Popen([*terminal, *argv], cwd=cwd, env=environment, stdin=subprocess.DEVNULL,
+        # Windows looks up a bare launcher name on the Captain's PATH, not the writer's.
+        subprocess.Popen([found["claude_code_terminal"], *terminal[1:], *argv], cwd=cwd, env=environment, stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError as error:
         raise ShiftError(f"Cannot start the Claude Code terminal launcher: {error}") from error
