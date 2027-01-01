@@ -64,10 +64,13 @@ func (tx *Tx) ConfigureScout(enabled bool, cadence int64, author string, authorI
 	if err != nil {
 		return err
 	}
+	// Rows can move between pages before the next pass, so a kept cursor restarts at its first page.
+	cursors := "UPDATE issue_scout_cursors SET page=1"
 	if resetCursors {
-		if _, err := tx.conn.ExecContext(tx.ctx, "DELETE FROM issue_scout_cursors"); err != nil {
-			return err
-		}
+		cursors = "DELETE FROM issue_scout_cursors"
+	}
+	if _, err := tx.conn.ExecContext(tx.ctx, cursors); err != nil {
+		return err
 	}
 	_, err = tx.conn.ExecContext(tx.ctx, `UPDATE issue_scout_passes SET state=`+tx.text("superseded")+`,completed_at=?,
 		claim_id=NULL,lease_until=NULL WHERE completed_at IS NULL`, now)

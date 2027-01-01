@@ -905,6 +905,15 @@ class IssueScoutTest(SharedServerFixture, unittest.TestCase):
         with connect(self.path, mode="ro") as db:
             self.assertEqual(db.execute("SELECT count(*) FROM issue_sources").fetchone()[0], 250)
 
+    def test_superseded_pass_restarts_its_cursor_at_the_first_page(self):
+        self.submit(self.claim(), [self.issue()], has_more=True)
+        self.submit(self.claim(), [self.issue()], has_more=True)
+        self.assertEqual(self.claim()["page"], 2)
+        self.configure(enabled=False)
+        self.configure()
+        claim = self.claim()
+        self.assertEqual((claim["since"], claim["page"]), (SEEN, 1))
+
     def test_failed_or_interrupted_pass_keeps_the_cursor_until_its_page_is_recorded(self):
         self.submit(self.claim(), [self.issue()])
         baseline = self.cursor()
