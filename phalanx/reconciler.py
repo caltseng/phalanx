@@ -35,6 +35,7 @@ from .muster import direct_config, resolve_home
 from .json_utils import print_json, unique_object
 from .priority import foreground_priority
 from .reconciler_status import LIVE_LOCK, STATE_LOCK, PassReceipt, reconcile_status, timestamp
+from .tool_path import distrust_writer_directories
 from .transitions import item_branch
 from .validation import Phase, PreOutcome
 from .validation_policy import ValidationPolicyError, load_validation_policy
@@ -99,6 +100,7 @@ def load_reconciler_config(path):
             not isinstance(config["notify_command"], list) or not config["notify_command"]
             or not all(isinstance(part, str) and part for part in config["notify_command"])):
         raise ReconcilerError(f"Invalid reconciler config {path}: notify_command must be a non-empty argv list")
+    distrust_writer_directories(config)
     return config
 
 

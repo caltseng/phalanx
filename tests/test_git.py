@@ -34,7 +34,7 @@ class GitExecutionTest(unittest.TestCase):
             launched = []
 
             def launch(argv, **kwargs):
-                if argv[0] != "git":
+                if Path(argv[0]).stem != "git":
                     return original(argv, **kwargs)
                 process = original([sys.executable, "-c", script], **dict(kwargs, stdout=subprocess.PIPE))
                 processes.append(process)

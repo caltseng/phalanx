@@ -3,6 +3,7 @@
 import http.client
 import json
 import re
+import subprocess
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -15,6 +16,7 @@ from urllib.request import Request, build_opener
 
 from .api_client import NoRedirect, quote_segment
 from .cli_errors import GitHubError
+from .tool_path import find_tool, tool_environment
 
 _SHA = re.compile(r"[0-9a-fA-F]{40}")
 _NEXT_LINK = re.compile(r'<([^>]+)>\s*;\s*rel="next"')
@@ -30,6 +32,15 @@ GITHUB_REMOTE = re.compile(
 def github_repository(remote, *, lowercase=True):
     match = GITHUB_REMOTE.fullmatch(remote)
     return (match[1].lower() if lowercase else match[1]) if match else None
+
+
+def gh_cli_token():
+    """Return the token gh holds for github.com; raise OSError or SubprocessError when there is none to read."""
+    executable = find_tool("gh")
+    if executable is None:
+        raise FileNotFoundError("gh was not found on PATH")
+    return subprocess.run([executable, "auth", "token", "--hostname", "github.com"], env=tool_environment(),
+                          capture_output=True, text=True, timeout=10, check=True).stdout.strip()
 
 
 def github_issue_key(repository_id, repository, number):
