@@ -6,8 +6,8 @@ audited base `be986bc8` by file and symbol or section. Fixes keep one adapter pe
 and add no runtime preference to core.
 
 **Result:** Claude Code can now follow the same stage and recovery contract in contract tests.
-PH-23 stays open for Claude Code until a live pilot verifies the assumptions listed under
-[Live pilot](#live-pilot-to-close-ph-23).
+A live Captain has since run [scheduled wakes](#live-captain-wakes-2027-01-01). PH-23 stays open
+for Claude Code until the rest of the [live pilot](#live-pilot-to-close-ph-23) is demonstrated.
 
 ## Findings
 
@@ -20,7 +20,7 @@ PH-23 stays open for Claude Code until a live pilot verifies the assumptions lis
 | 5 | Writer launch readiness | `_mapping_block` in `phalanx/shift.py` requires `session_workspace` unless the runtime is `codex` | Captain mapping reported Claude Code runners as not configured | Path-launched runtimes (`codex`, `claude-code`) share one set (`session_links.PATH_LAUNCHED`) |
 | 6 | Writer launch and kickoff | Copilot uses `create_session`; Codex uses `open_worker_thread` in `phalanx/codex_threads.py` over app-server JSON-RPC. Neither exists in Claude Code | No way to start or recover a Claude Code writer | New adapter `phalanx/claude_code.py` and `shift claude-writer` (below) |
 | 7 | Wake and heartbeat inventory, compaction counting | Inventory comes from app session tools or `codex_threads`; “Authority and shift lifetime” in `phalanx/prompts/captain.md` needs a verified `--compaction-count` | No inventory or compaction source | `shift claude-sessions` reads local transcripts, including `compact_boundary` counts |
-| 8 | Owner-config validation | `load_config` in `phalanx/charter.py` validates only `codex_app_server` argv | Claude Code commands were unchecked | The same argv check covers `claude_code` and `claude_code_terminal` |
+| 8 | Owner-config validation | `load_config` in `phalanx/charter.py` validates only `codex_app_server` argv | Claude Code commands were unchecked | The same argv check covers `claude_code` and `claude_code_terminal`; arguments after the executable may be empty |
 | 9 | Writer usage | `SOURCES` in `phalanx/usage_collection.py` lists only `codex` and `copilot-app`; `configure_work_parser` and `run_work` in `phalanx/work_cli.py` accept only a Copilot row for native usage; the query in `phalanx/prompts/copilot-usage-query.md` needs the app's `session_store_sql` tool | Claude Code writers could only submit hand-built `--file` snapshots | `work usage --claude-code` reads the confirmed session transcript |
 | 10 | Captain usage finalization | See `configure_shift_parser` and `_usage_command` in `phalanx/shift_cli.py`. `usageBackfillFilter` in `server/internal/application/usage.go` selects only `copilot-app`, and `usageBackfill` in `server/internal/sqlstore/usage.go` filters on that runtime | Provisional Claude Code usage would never be finalized | `shift usage --claude-code`; backfill now covers a runtime list |
 | 11 | Usage provider and capability text | `provider_for` in `phalanx/quota.py` maps no Claude provider; `usageProjection` in `server/internal/application/usage_projection.go` lists only two runtimes | Usage showed an unknown provider and no capability note | `anthropic` provider and a Claude Code capability note |
@@ -63,10 +63,40 @@ inventory) and an end-to-end Captain flow: registration, current lookup, every l
 inventory, provisional usage, backfill and finalization. On the Go side,
 `TestClaudeCodeSessionsAreNativeButUnlinked` covers identity and link behavior.
 
+## Live Captain wakes (2027-01-01)
+
+On Windows with Claude Code 2.1.356, a registered Captain created a recurring `*/5 * * * *` task
+in its visible session. Times are the `scheduled_task_fire` records in its local transcript:
+
+| Wake (UTC) | Seconds since previous wake |
+| --- | --- |
+| 17:41:29.728 | – |
+| 17:46:14.810 | 285.1 |
+| 17:51:45.007 | 330.2 |
+| 17:56:30.089 | 285.1 |
+| 18:01:15.206 | 285.1 |
+| 18:06:00.296 | 285.1 |
+
+- The 285-second interval matches the documented 4 minutes 45 seconds.
+- The 330-second interval is a wake held by a busy turn: it fired within 0.1 seconds of that
+  turn ending, and later wakes were timed from it.
+- `CronCreate` reported a 30-day expiry, matching the
+  [documentation](https://code.claude.com/docs/en/scheduled-tasks). It also said the task "dies
+  when Claude exits", while the documentation says resuming restores it. Until a live resume
+  settles this, check `CronList` after every resume.
+
+This sample covers about 25 minutes. Closing, resuming and expiry are documented in
+[Scheduled wakes](../claude-code.md#scheduled-wakes) but were not exercised, nor was missed-wake
+recovery or the sleep loop.
+
+The same Captain then launched Claude Code writers. The writer that recorded this section had a
+confirmed binding, but when it was written no Claude Code writer had been observed through a
+merged PR, so writer acceptance stays open.
+
 ## Remaining gaps and proposed follow-up items
 
-Each item below needs a live Claude Code session. They are intentionally not implemented from
-assumptions.
+Each item below needs evidence from a live Claude Code session. They are intentionally not
+implemented from assumptions.
 
 1. **Live Claude Code pilot (closes PH-23 for Claude Code).**
    Acceptance: a Claude Code Captain registers, wakes and launches two writers through
@@ -74,10 +104,10 @@ assumptions.
    `shift claude-sessions` reports its session and compactions. The [usage commands](../usage.md)
    record nonzero tokens and finalization clears `usage_backfill`. Fix adapter mismatches with
    regression tests.
-2. **Captain wake automation.** Claude Code has no verified recurring session automation.
-   Acceptance: document and pilot a visible, owner-approved wake (an in-session bounded wait
-   loop or an OS scheduler that resumes the same session). Record the measured wake interval,
-   with no headless runs.
+2. **Captain wake automation.** The in-session scheduled task is
+   [documented](../claude-code.md#scheduled-wakes) and its interval
+   [measured](#live-captain-wakes-2027-01-01), with no headless runs. Remaining: observe a wake
+   after closing and resuming the Captain session, and a missed-wake recovery.
 3. **Keeper and successor launch.** Acceptance: a keeper starts
    `claude --session-id <new UUID>` in a visible terminal with the keeper or `shift handoff`
    kickoff. It registers that UUID without duplicating a live Captain, and the
@@ -95,14 +125,7 @@ assumptions.
 
 ## Live pilot to close PH-23
 
-Claude Code is not installed on the owner's machine (`claude` is not on `PATH` and there is no
-`~/.claude`). Closing PH-23 for Claude Code needs the owner to:
-
-1. Install the Claude Code CLI and confirm `claude --version` runs in a terminal.
-2. Sign in with an Anthropic account or API key that is allowed to run Captain and writer
-   sessions, and accept the usage charges.
-3. Choose writer permission flags for the `claude_code` argv (for example a `--permission-mode`),
-   or decide to approve prompts in each writer terminal.
-4. Optionally set `claude_code_terminal` so Phalanx can open visible writer terminals.
-
-The pilot itself is follow-up item 1. It is not required to merge this adapter.
+The pilot host now has Claude Code installed and signed in, and its Captain registers and wakes.
+Closing PH-23 for Claude Code still needs follow-up item 1: two writers launched through
+`shift claude-writer` that each reach a merged PR, with session, compaction and finalized usage
+evidence. It also needs the remaining wake evidence in item 2 and a check of session cleanup.

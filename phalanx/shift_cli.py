@@ -434,8 +434,12 @@ def _claude_writer_command(api, config, args):
             return {"status": "pending", "session_id": session_id, "cwd": worktree, "argv": plan["argv"],
                     "next": "The kickoff was already staged for a start. Rerun once the visible session "
                             "records its first message; use --restart only after verifying it never ran."}
-        claude_code.stage_kickoff(worktree, launch["kickoff"])
-        started = claude_code.start(plan["argv"], worktree, config.get("claude_code_terminal"))
+        staged = claude_code.stage_kickoff(worktree, launch["kickoff"])
+        try:
+            started = claude_code.start(plan["argv"], worktree, config.get("claude_code_terminal"))
+        except ShiftError:
+            staged.unlink()  # Nothing started, so a rerun may start it without --restart.
+            raise
         return {"status": "starting" if started else "not_started", "session_id": session_id, "cwd": worktree,
                 "argv": plan["argv"],
                 "next": ("Rerun once the visible session records its first message" if started else
@@ -594,7 +598,7 @@ def run_shift(args):
             "codex-thread": lambda: _codex_thread_command(api, config, args),
             "claude-writer": lambda: _claude_writer_command(api, config, args),
             "withdraw": lambda: _withdraw_command(api, args),
-            "publish": lambda: publication.publish(api, config, args.item),
+            "publish": lambda: publication.publish(api, config, args.captain, args.item),
         }
         result = handlers[args.shift_command]()
         # Kickoffs embed work_command, so flag a partial client adoption before writers launch.

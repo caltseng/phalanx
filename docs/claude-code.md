@@ -2,8 +2,9 @@
 
 Claude Code runs Phalanx Captains and writers as visible terminal sessions that open by
 worktree path, like the [Codex launcher](codex-launch.md). The shared stage and recovery
-contract is unchanged. The adapter is covered by contract tests, but no live Claude Code pilot
-has run yet; see the [Claude Code audit](pilots/claude-code-audit.md) for remaining gaps.
+contract is unchanged. The adapter is covered by contract tests, and a live Captain has run
+scheduled wakes. The pilot stays open; see the [Claude Code audit](pilots/claude-code-audit.md)
+for measurements and remaining gaps.
 
 ## Configuration
 
@@ -11,10 +12,17 @@ Set the shift config's `runtime` to `claude-code`. `session_workspace` is not ne
 
 - Optional `claude_code` is the Claude Code client argv that `shift claude-writer` starts.
   Default: `["claude"]`. Writer permission flags, such as `--permission-mode`, are the owner's
-  trust decision.
+  trust decision. On Windows, name a `.cmd` client by its bare name on `PATH`; `start` cannot run
+  one from a full path that contains spaces.
 - Optional `claude_code_terminal` is an argv prefix that opens a new visible terminal and runs
   the rest of its arguments in the current directory, such as `["cmd", "/c", "start", ""]` on
-  Windows. Without it, `shift claude-writer` returns the command to start instead.
+  Windows. The empty argument is the window title that `start` expects; keep it. Without this
+  setting, `shift claude-writer` returns the command to start instead.
+
+Phalanx starts that terminal without the Captain's Claude Code session markers. On Windows it
+also adds `PATH` directories installed since the Captain started, so no wrapper script is needed.
+A launcher that hands off to an already running terminal program may not pass this environment on.
+On macOS and Linux, restart the Captain if its `PATH` predates a new tool directory.
 
 `shift start` records a UUID session reference as `claude-code://sessions/<UUID>`. It scopes
 the identity but has no openable link, so Scribe shows it as a recorded session.
@@ -28,10 +36,51 @@ See the Claude Code column in [runtime capabilities](runtime-capabilities.md).
 1. Start the Captain in a visible terminal with a fresh UUID, for example
    `claude --session-id <UUID>`, and ask it to print `phx shift prompt captain` and follow it.
    Its first wake registers it with `shift start --session-ref <that UUID>`.
-2. Wake the Captain every 5 minutes from its own session: after each wake it waits within its
-   shell timeout, for example `sleep 300` (PowerShell `Start-Sleep 300`), then runs the
-   wake prompt. Read `compaction_count` for its own ID from
+2. Wake the Captain every 5 minutes from its own session, using one of:
+   - **Scheduled task:** ask the Captain to create a recurring `CronCreate` task with schedule
+     `*/5 * * * *` and the wake prompt. See [Scheduled wakes](#scheduled-wakes).
+   - **Sleep loop:** after each wake the Captain waits within its shell timeout, for example
+     `sleep 300` (PowerShell `Start-Sleep 300`), then runs the wake prompt. Use this when
+     scheduled tasks are unavailable, such as with `CLAUDE_CODE_DISABLE_CRON=1`.
+3. Read `compaction_count` for the Captain's own ID from
    `shift claude-sessions --cwd <Captain directory>` when it heartbeats.
+
+### Scheduled wakes
+
+The task belongs to the visible Captain session. Per the
+[Claude Code documentation](https://code.claude.com/docs/en/scheduled-tasks) (checked 2027-01-01):
+
+| Event | What happens to the wake |
+| --- | --- |
+| Session idle | `*/5 * * * *` runs 4 minutes 45 seconds after the previous run. |
+| Session busy | The wake waits for the current turn to end, then fires once, however many were due. |
+| Session closes | Wakes stop. |
+| `claude --resume` or `--continue` | Restores an unexpired recurring task, but not if the session was exited with **Exit and stop tasks**. Missed wakes aren't replayed; the next due one runs. |
+| 30 days after creation | The task runs one last time if the session is still running, then deletes itself. Tasks created before v2.1.330 expire after 7 days. |
+
+Captains normally [rotate](../phalanx/prompts/captain.md#authority-and-shift-lifetime) well before
+expiry, and each successor schedules its own wake. To keep a longer-lived session waking, cancel
+and recreate the task before it expires.
+
+### Recover missed wakes
+
+Scribe shows the Captain as stale and raises `captain_stale` or `no_live_captain` once its
+heartbeat passes the [stale window](direct-path.md#captain-shifts-and-handoff). First rule out a
+[shared outage](../phalanx/prompts/captain.md#shared-apicontrol-plane-outages). Then run
+`phx shift status`: if this Captain has ended, or a successor or another live Captain exists, don't
+resume or wake it; the live Captain [retires](direct-sessions.md#retiring-stale-captain-registrations)
+a stale registration. If status can't be read, retry before resuming. Otherwise find the Captain's
+terminal:
+
+- **Terminal open:** answer any waiting permission prompt or let the running turn finish; a due
+  wake then fires. If the session is idle and nothing fires, ask it to list its scheduled tasks
+  (`CronList`), recreate the wake if it is missing and run the wake prompt now.
+- **Terminal closed:** in a visible terminal at the Captain's original directory, run
+  `claude --resume <UUID>` with the UUID from its `claude-code://sessions/<UUID>` reference. Ask
+  it to check `CronList`, recreate the wake only if it is missing and run the wake prompt now.
+  It keeps the same registration; don't run `shift start` again. Restart a sleep loop the same way.
+- **Session can't be resumed:** follow the [keeper](../phalanx/prompts/keeper.md) recovery steps.
+  Never start a second Captain while the first may still be running.
 
 ## Launch a writer
 
@@ -42,6 +91,8 @@ See the Claude Code column in [runtime capabilities](runtime-capabilities.md).
    the session to read it.
 3. With `claude_code_terminal` set, Phalanx opens the terminal. Otherwise the result's `argv`
    must be started unchanged in a new visible terminal at its `cwd`, by the Captain or the owner.
+   If the launcher or client executable cannot be found or started, the command fails without
+   staging a start; fix the named setting and rerun.
 4. Rerun the command until it reports `confirmed`. A `pending` result means a start was already
    staged: verify that terminal before using `--restart`, and never start a second one.
 5. Report inventory from `shift claude-sessions` on every wake. Entries with an `error` were

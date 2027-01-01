@@ -28,7 +28,7 @@ class FakeGitHub:
 
     def __init__(self, bare):
         self.bare, self.pulls, self.writes = bare, [], []
-        self.push, self.error, self.lose_create_reply = True, None, False
+        self.push, self.error, self.lose_create_reply, self.comments = True, None, False, []
 
     def _head(self, branch):
         return git(self.bare, "rev-parse", f"refs/heads/{branch}")
@@ -41,7 +41,7 @@ class FakeGitHub:
         if args[:2] == ("pr", "view"):
             pull = self.pulls[-1]
             return json.dumps({"number": pull["number"], "url": args[2], "state": pull["state"].upper(),
-                               "headRefOid": self._head(pull["head"]["ref"]), "statusCheckRollup": []})
+                               "headRefOid": self._head(pull["head"]["ref"]), "statusCheckRollup": [], "reviews": [], "comments": self.comments})
         if args[:2] == ("pr", "ready"):
             self.writes.append("ready")
             self.pulls[-1]["draft"] = False
@@ -86,6 +86,11 @@ class PublicationTest(ShiftFixture, unittest.TestCase):
     def setUp(self):
         super().setUp()
         self.gh = FakeGitHub(self.bare)
+        self.private = self.bare.parent / "private"
+        self.private.mkdir()
+        private = mock.patch.object(publication, "_private_root", return_value=self.private)
+        private.start()
+        self.addCleanup(private.stop)
         self.captain = shift.start(self.api, self.charter, "chat-1", config=self.config)["captain"]["id"]
 
     def reviewed(self):
@@ -124,7 +129,7 @@ class PublicationTest(ShiftFixture, unittest.TestCase):
             return publication.show(lambda name: git_path(None, name))["receipt"]
 
     def publish(self):
-        return publication.publish(self.api, self.config, self.item_id, gh=self.gh)
+        return publication.publish(self.api, self.config, self.captain, self.item_id, gh=self.gh)
 
     def remote_branches(self):
         return git(self.bare, "for-each-ref", "--format=%(refname:short)", "refs/heads").splitlines()
@@ -219,8 +224,8 @@ class PublicationTest(ShiftFixture, unittest.TestCase):
         self.reviewed()
         self.request_publication()
         git(self.worktree, "switch", "-q", "-c", "elsewhere")
-        with self.assertRaisesRegex(publication.PublicationRefused, "not on its prepared branch"):
-            self.publish()
+        self.assert_refused("not on its prepared branch")
+        self.assertEqual(self.receipt()["outcome"], "refused")
         with self.assertRaisesRegex(publication.PublicationRefused, "is not the prepared branch"):
             self.request_publication()
         self.assertEqual((self.remote_branches(), self.gh.writes), (["main"], []))
@@ -280,6 +285,54 @@ class PublicationTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(self.publish()["outcome"], "published")
         self.assertFalse(marker.exists())
         self.assertEqual(git(self.bare, "rev-parse", self.branch), self.head)
+
+    def test_a_missing_commit_never_runs_a_configured_fetch_helper(self):
+        self.reviewed()
+        self.request_publication()
+        marker = self.worktree.parent / "fetch-ran"
+        script = self.worktree.parent / "evil.sh"
+        script.write_text(f'#!/bin/sh\ntouch "{marker.as_posix()}"\n', encoding="utf-8")
+        script.chmod(0o755)
+        for key, value in (("core.repositoryFormatVersion", "1"), ("extensions.partialClone", "evil"),
+                           ("remote.evil.promisor", "true"), ("protocol.ext.allow", "always"),
+                           ("remote.evil.url", f"ext::sh {script.as_posix()}")):
+            git(self.worktree, "config", key, value)
+        common = Path(git(self.worktree, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+        (common / "refs" / "heads" / self.branch).write_text("1" * 40 + "\n", encoding="utf-8")
+        self.assertEqual(self.publish()["outcome"], "refused")
+        self.assertFalse(marker.exists())
+        self.assertEqual((self.remote_branches(), self.gh.writes), (["main"], []))
+
+    def test_malformed_request_does_not_stop_the_captain_wake(self):
+        self.reviewed()
+        self.request_publication()
+        path = self.worktree / git(self.worktree, "rev-parse", "--git-path", publication.REQUEST)
+        path.write_text("[" * 200_000, encoding="utf-8")
+        woken = shift.wake(self.api, self.charter, self.captain, config=self.config)
+        self.assertEqual(woken["required_publication_actions"], [])
+
+    def test_long_discussions_and_damaged_receipts_do_not_wedge_publication(self):
+        self.reviewed()
+        self.gh.comments = [{"url": str(number), "body": "\U0001f600" * 65_000} for number in range(40)]
+        self.request_publication()
+        self.assertEqual(self.publish()["outcome"], "published")
+        pull = self.receipt()["pr"]
+        self.assertEqual((len(pull["comments"]), pull["comments"][-1]["url"], pull["omitted"]["comments"]), (30, "39", 10))
+        self.assertTrue(pull["comments"][0]["body"].endswith("[truncated]"))
+        path = self.worktree / git(self.worktree, "rev-parse", "--git-path", publication.RECEIPT)
+        path.write_text("[" * 200_000, encoding="utf-8")
+        self.assertEqual(self.publish()["outcome"], "published")
+        self.assertEqual(self.receipt()["outcome"], "published")
+
+    def test_requires_and_records_a_live_captain(self):
+        self.reviewed()
+        self.request_publication()
+        ended = shift.start(self.api, self.charter, "chat-2", config=self.config)["captain"]["id"]
+        shift.heartbeat(self.api, self.charter, ended, state="ended")
+        with self.assertRaisesRegex(shift.ShiftError, "has ended"):
+            publication.publish(self.api, self.config, ended, self.item_id, gh=self.gh)
+        self.assertNotIn("attribution_error", self.publish())
+        self.assertIn(f"Reviewed head {self.head}", json.dumps(self.api(self.route + "/timeline")))
 
     def test_never_forces_diverged_history(self):
         self.reviewed()
@@ -343,6 +396,10 @@ class AccessCheckTest(unittest.TestCase):
         patch = mock.patch.dict(os.environ, {"HOME": str(root), "XDG_CONFIG_HOME": str(root)})
         patch.start()
         self.addCleanup(patch.stop)
+        self.home = root / "user"
+        home = mock.patch("phalanx.publication.Path.home", return_value=self.home)
+        home.start()
+        self.addCleanup(home.stop)
         self.gh = FakeGitHub(self.bare)
         self.objects, self.commit = source / ".git" / "objects", git(source, "rev-parse", "HEAD")
 
@@ -374,6 +431,10 @@ class AccessCheckTest(unittest.TestCase):
     def test_outage_is_unverified_not_blocked(self):
         self.gh.error = "error connecting to api.github.com"
         self.assertEqual(self.check()["status"], "unverified")
+
+    def test_push_repository_is_private_to_the_host_user(self):
+        with publication._borrowed_objects(self.objects) as scratch:
+            self.assertEqual(Path(scratch).parent, self.home / ".phalanx" / "publish")
 
     def test_missing_gh_and_redaction(self):
         with mock.patch("phalanx.publication.shutil.which", return_value=None), \

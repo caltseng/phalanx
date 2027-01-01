@@ -25,7 +25,7 @@ from .file_lock import wait_file_lock
 from .git import git_text, run_git
 from .github import github_repository
 from .transitions import item_branch, item_digest
-from .workspaces import WorkspaceError, WorkspaceManager
+from .workspaces import READ_ONLY_GIT_FLAGS, WorkspaceError, WorkspaceManager
 
 CREDENTIAL = "phalanx-writer.json"
 REQUEST = "phalanx-publication-request.json"
@@ -33,10 +33,14 @@ RECEIPT = "phalanx-publication-receipt.json"
 # Dry-run only: this branch is never created.
 PROBE_REF = "refs/heads/phalanx/publication-access-check"
 MAX_REQUEST_BYTES = 512 * 1024
+MAX_RECEIPT_BYTES = 8 * 1024 * 1024
+# Bounds on the GitHub text a receipt repeats; the writer follows the URL for the rest.
+MAX_COMMENTS, MAX_COMMENT_CHARACTERS = 30, 2000
 STAGES = ("publication", "delivery")
 TERMINAL = ("completed", "failed", "cancelled")
 PR_FIELDS = ("number,url,state,isDraft,title,headRefName,headRefOid,baseRefName,mergeable,mergeStateStatus,"
              "reviewDecision,statusCheckRollup,reviews,comments")
+COMMENT_FIELDS = ("reviews", "comments", "reviewComments")
 _SHA = re.compile(r"[0-9a-f]{40}")
 _TOKEN = re.compile(r"\b(?:gh[a-z]_|github_pat_)\w+")
 RETRY_TRIGGER = "the access check passes on this host; rerun the same command, or wait for the next Captain wake"
@@ -62,6 +66,13 @@ def _clean(text):
     return _TOKEN.sub("[redacted]", text.strip())[-600:]
 
 
+def _private_root():
+    """A directory in the host user's home; sandboxes commonly let writers write the shared temp directory."""
+    root = Path.home() / ".phalanx" / "publish"
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return root
+
+
 def run_gh(*args, body=None):
     """Run the host's gh outside any checkout and return its standard output."""
     executable = shutil.which("gh")
@@ -70,7 +81,7 @@ def run_gh(*args, body=None):
                                  "install gh or add it to the PATH of the host process running this command.")
     env = {**os.environ, "GH_HOST": "github.com", "GH_PROMPT_DISABLED": "1", "NO_COLOR": "1"}
     try:
-        result = subprocess.run([executable, *args], cwd=tempfile.gettempdir(), env=env, capture_output=True,
+        result = subprocess.run([executable, *args], cwd=_private_root(), env=env, capture_output=True,
                                 input=b"" if body is None else json.dumps(body).encode(), timeout=60)
     except (OSError, subprocess.SubprocessError) as error:
         raise PublicationUnavailable(f"gh {args[0]} did not complete: {type(error).__name__}") from error
@@ -117,7 +128,7 @@ def _git_failure(detail):
 @contextmanager
 def _borrowed_objects(objects):
     """A bare repository that reads the item's commits but none of its config, hooks or refs."""
-    with tempfile.TemporaryDirectory(prefix="phalanx-publish-", ignore_cleanup_errors=True) as directory:
+    with tempfile.TemporaryDirectory(dir=_private_root(), ignore_cleanup_errors=True) as directory:
         run_git(directory, "init", "--quiet", "--bare", "--template=", ".", error=ShiftError)
         info = Path(directory) / "objects" / "info"
         info.mkdir(parents=True, exist_ok=True)
@@ -199,16 +210,16 @@ def _write(path, data):
         raise
 
 
-def _read(path):
+def _read(path, limit=MAX_REQUEST_BYTES):
     """Read a small regular JSON object, or None. Never echo content: a link could name a secret."""
     try:
         info = path.lstat()
-        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_REQUEST_BYTES:
-            raise PublicationRefused(f"{path.name} must be a regular file of at most {MAX_REQUEST_BYTES} bytes")
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            raise PublicationRefused(f"{path.name} must be a regular file of at most {limit} bytes")
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, RecursionError) as error:
         if isinstance(error, ShiftError):
             raise
         raise PublicationRefused(f"{path.name} is not readable JSON") from None
@@ -220,7 +231,10 @@ def _read(path):
 def pending(git_dir):
     """Return the unanswered request in this Git directory, if any."""
     request = _read(git_dir / REQUEST)
-    receipt = _read(git_dir / RECEIPT) if request else None
+    try:
+        receipt = _read(git_dir / RECEIPT, MAX_RECEIPT_BYTES) if request else None
+    except PublicationRefused:
+        receipt = None  # An unreadable receipt answers nothing; the next one replaces it.
     answered = receipt and receipt.get("request_id") == request.get("id") and receipt.get("outcome") != "retry"
     return None if answered else request
 
@@ -257,7 +271,7 @@ def show(git_path):
     current = _read(git_path(REQUEST))
     if current is None:
         raise ValueError("No publication request is recorded in this worktree")
-    receipt = _read(git_path(RECEIPT))
+    receipt = _read(git_path(RECEIPT), MAX_RECEIPT_BYTES)
     answered = receipt is not None and receipt.get("request_id") == current.get("id")
     return {"request": {key: current.get(key) for key in ("id", "head", "title", "requested_at")},
             "receipt": receipt if answered else None}
@@ -293,6 +307,12 @@ def _pull_request(gh, repository, branch, base, request, state, created_at):
         **wanted, "head": branch, "draft": state["publication_mode"] != "ready"}))["html_url"]
 
 
+def _bounded(rows):
+    """The latest comments with long text cut, given oldest first."""
+    return [{**row, "body": row["body"][:MAX_COMMENT_CHARACTERS] + " [truncated]"}
+            if len(row.get("body") or "") > MAX_COMMENT_CHARACTERS else row for row in rows[-MAX_COMMENTS:]]
+
+
 def _deliver(binding_now, request, manager, common, remote, branch, base, gh):
     repository, head = github_repository(remote), request["head"]
     _check_account(repository, gh)
@@ -306,18 +326,22 @@ def _deliver(binding_now, request, manager, common, remote, branch, base, gh):
                         datetime.fromisoformat(binding["created_at"]))
     pull = json.loads(gh("pr", "view", url, "--json", PR_FIELDS))
     comments = json.loads(gh("api", "--method", "GET", f"repos/{repository}/pulls/{pull['number']}/comments",
-                             "-f", "per_page=100"))
+                             "-f", "sort=created", "-f", "direction=desc", "-f", "per_page=100"))
     pull["reviewComments"] = [{key: row.get(key) for key in ("html_url", "path", "line", "commit_id", "body")}
-                              for row in comments]
+                              for row in reversed(comments)]
+    pull["omitted"] = {key: max(0, len(pull.get(key) or []) - MAX_COMMENTS) for key in COMMENT_FIELDS}
+    pull.update({key: _bounded(pull.get(key) or []) for key in COMMENT_FIELDS})
     return {"outcome": "published", "head": head, "branch": branch, "pushed": "[up to date]" not in output,
             # GitHub can show the previous head for a moment after a push; request again if so.
             "pr_head_matches": pull["headRefOid"] == head, "pr": pull}
 
 
-def publish(api, config, item_id, *, gh=run_gh, client=APIClient):
+def publish(api, config, captain_id, item_id, *, gh=run_gh, client=APIClient):
     """Host side: verify and carry out one item's pending request, and leave the writer a receipt."""
     if config.get("workspace_read_only"):
         raise ShiftError("Host publication needs a Captain with a writable workspace")
+    if api(f"/v1/captains/{_q(captain_id)}")["state"] == "ended":
+        raise ShiftError(f"Captain {captain_id} has ended; publish as a live Captain")
     item = api(f"/v1/items/{_q(item_id)}")
     remote = repository_remotes(api).get(item["repository_id"])
     mapping = config["repositories"].get(item["repository_id"])
@@ -327,10 +351,15 @@ def publish(api, config, item_id, *, gh=run_gh, client=APIClient):
     common = manager.verify_checkout()
     worktree, branch, _ = manager.reserved_location(common, item_id)
     with wait_file_lock(manager.root / f".phalanx-publish-{item_digest(item_id)[:16]}.lock", error=ShiftError):
+        wrong_branch = tip = None
         try:
-            git_dir, tip = manager.worktree_identity(worktree, branch, common)
+            # Without this flag, hostile config can make Git run a helper to fetch a missing commit.
+            git_dir, tip = manager.worktree_identity(worktree, branch, common, git_flags=READ_ONLY_GIT_FLAGS)
         except WorkspaceError as error:
-            raise PublicationRefused(f"The worktree is not on its prepared branch {branch}: {error}") from error
+            wrong_branch = f"The worktree is not on its prepared branch {branch}: {error}"
+            git_dir = common / "worktrees" / worktree.name
+            if not git_dir.is_dir() or git_dir.resolve() != git_dir:
+                raise PublicationRefused(wrong_branch) from error
         current = pending(git_dir)
         if current is None:
             return {"item_id": item_id, "outcome": "nothing_pending"}
@@ -353,6 +382,8 @@ def publish(api, config, item_id, *, gh=run_gh, client=APIClient):
             return binding
 
         try:
+            if wrong_branch:
+                raise PublicationRefused(wrong_branch)
             if not _valid_text(current.get("title"), current.get("body")):
                 raise PublicationRefused("The request needs a one-line title and a body")
             authorize(binding_now(), current.get("head"))
@@ -368,6 +399,13 @@ def publish(api, config, item_id, *, gh=run_gh, client=APIClient):
                       "retry_trigger": RETRY_TRIGGER}
         _write(git_dir / RECEIPT, {"request_id": current.get("id"), **result,
                                    "at": datetime.now(UTC).isoformat(timespec="seconds")})
+    if result["outcome"] == "published":
+        try:
+            api(f"/v1/items/{_q(item_id)}/captain-actions", body={
+                "captain_id": captain_id, "action": "Published for a sandboxed writer",
+                "reason": f"Reviewed head {result['head']} on {branch}: {result['pr']['url']}"})
+        except APIError as error:
+            result = {**result, "attribution_error": _clean(str(error))}
     return {"item_id": item_id, **result}
 
 

@@ -5,7 +5,7 @@ to native tools. If a capability is unavailable, use the stated fallback and rep
 Never substitute a hidden or headless process for a visible session, claim an unconfirmed
 effect, or infer absence from incomplete inventory.
 
-| Capability | GitHub Copilot app | Codex app | Claude Code ([pilot pending](pilots/claude-code-audit.md)) |
+| Capability | GitHub Copilot app | Codex app | Claude Code ([pilot open](pilots/claude-code-audit.md)) |
 | --- | --- | --- | --- |
 | Shift config `runtime` | `copilot-app` | `codex` | `claude-code` |
 | Optional shift config `account` ([scoped dispatch pauses](api.md#direct-writers-and-dispatch)) | Operator-chosen account label | Operator-chosen account label | Operator-chosen account label |
@@ -17,8 +17,8 @@ effect, or infer absence from incomplete inventory.
 | Cross-session messaging | `send_session_message` to the verified session ID for agent messages; use native original-message forwarding only when provenance is supported | On a supporting App Server, send to the verified idle thread with [`turn/start.toolOutput.kind: delegation`](https://github.com/openai/codex/blob/main/codex-rs/app-server/README.md#delivered-prompts-in-turn-summaries). This labels agent text; it does not authenticate the sender. If unsupported, report the gap rather than sending agent text as user input | No verified messaging route between separate visible terminals; report the gap |
 | Autonomous mode for writers | Kickoff mode `autopilot` | `codex-thread` configures workspace-write, explicit writable roots, network access and `approvalPolicy: never`; denials fail rather than escalating | Owner-chosen `claude_code` argv or permission settings; otherwise approval prompts appear in the terminal |
 | Publish when the writer cannot read GitHub credentials | [`work publish`](sandboxed-publication.md) requests it from the host | Expected inside the workspace-write sandbox: [`work publish`](sandboxed-publication.md) | [`work publish`](sandboxed-publication.md) if the owner enables a sandbox |
-| Recurring Captain wake on its own chat | Session automation (`save_session_automation`), every 5 minutes | Thread automation on the Captain's thread, every 5 minutes | No verified native automation; use a bounded wait and wake again in the same visible session |
-| Early wake when a writer goes idle | Idle notices can wake the Captain early; coalesce cleanup when nothing changed | No early wake documented; use the 5-minute wake | No early wake documented; use the Captain's wake loop |
+| Recurring Captain wake on its own chat | Session automation (`save_session_automation`), every 5 minutes | Thread automation on the Captain's thread, every 5 minutes | In-session [scheduled task](claude-code.md#scheduled-wakes) every 5 minutes, or a bounded wait in the same visible session; both stop when the session closes |
+| Early wake when a writer goes idle | Idle notices can wake the Captain early; coalesce cleanup when nothing changed | No early wake documented; use the 5-minute wake | No early wake documented; use the 5-minute wake |
 | Scheduled keeper that starts a fresh run | App automation (`save_workflow`, `*/30 * * * *`) | Standalone or project automation every 30 minutes | No verified native scheduler; an OS scheduler can open a visible terminal with the keeper prompt |
 | Keeper starts a Captain with its own wake | `create_session` with a 5-minute `schedule` | [`shift codex-captain --keeper`](codex-launch.md#captain-threads); configure thread automation separately | Start a [visible Captain](claude-code.md#start-a-captain) with the keeper kickoff and register its UUID |
 | Ending Captain starts its successor | `create_session` with `shift handoff`'s `session_name` and `kickoff` | [`shift codex-captain --handoff`](codex-launch.md#captain-threads) reconciles and starts the successor; configure its wake separately | Start a visible Captain with `shift handoff`'s kickoff and register its UUID |
