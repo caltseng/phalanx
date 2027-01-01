@@ -13,7 +13,7 @@ import time
 import unittest
 from unittest import mock
 
-from phalanx import claude_code, shift, shift_cli, usage_collection
+from phalanx import claude_code, shift, shift_cli, tool_path, usage_collection
 from phalanx.charter import ShiftError, load_config
 from phalanx.session_links import session_reference
 
@@ -176,14 +176,14 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         environment = {"PATH": inherited, "CLAUDE_CONFIG_DIR": "kept", "CLAUDECODE": "1",
                        "CLAUDE_CODE_SESSION_ID": "captain", "CLAUDE_CODE_MESSAGING_TOKEN": "captain"}
         with (mock.patch.dict(os.environ, environment, clear=True),
-              mock.patch.object(claude_code, "_installed_path",
+              mock.patch.object(tool_path, "_installed_path",
                                 return_value=[inherited + os.sep, "", installed, installed])):
             self.assertEqual(claude_code.writer_environment(), {
                 "PATH": os.pathsep.join([inherited, installed]), "CLAUDE_CONFIG_DIR": "kept"})
         if os.name == "nt":
-            self.assertTrue(claude_code._installed_path())
+            self.assertTrue(tool_path._installed_path())
         else:
-            self.assertEqual(claude_code._installed_path(), [])
+            self.assertEqual(tool_path._installed_path(), [])
 
     def start_probe(self, terminal):
         """Start a Python probe, never Claude Code, and return what reached it."""
@@ -229,7 +229,7 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         installed = self.home / "new"
         installed.mkdir()
         launcher = Path(shutil.copy(sys.executable, installed / ("term.exe" if os.name == "nt" else "term")))
-        with (mock.patch.object(claude_code, "_installed_path", return_value=[str(installed)]),
+        with (mock.patch.object(tool_path, "_installed_path", return_value=[str(installed)]),
               mock.patch.object(claude_code.subprocess, "Popen") as popen):
             claude_code.start([sys.executable], self.home, ["term"])
         self.assertTrue(os.path.samefile(popen.call_args.args[0][0], launcher))

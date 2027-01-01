@@ -16,6 +16,7 @@ import subprocess
 import uuid
 
 from .charter import ShiftError
+from .tool_path import refreshed_path
 
 RUNTIME = "claude-code"
 # Fixed namespace so the same nonce always maps to the same session ID.
@@ -177,37 +178,11 @@ def stage_kickoff(worktree, kickoff):
     return path
 
 
-def _installed_path():
-    """Return the PATH directories Windows gives newly opened programs; empty elsewhere."""
-    if os.name != "nt":
-        return []
-    import winreg
-
-    directories = []
-    for root, name in ((winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
-                       (winreg.HKEY_CURRENT_USER, "Environment")):
-        try:
-            with winreg.OpenKey(root, name) as key:
-                value = winreg.QueryValueEx(key, "Path")[0]
-        except OSError:
-            continue  # That scope defines no PATH.
-        directories += winreg.ExpandEnvironmentStrings(value).split(os.pathsep)
-    return directories
-
-
 def writer_environment():
     """Return this environment without Captain session markers and with newly installed tools on PATH."""
     environment = {key: value for key, value in os.environ.items() if key not in SESSION_MARKERS}
-    path = environment.get("PATH", "")
-    known = {os.path.normcase(os.path.normpath(entry)) for entry in path.split(os.pathsep) if entry}
-    added = []
-    for entry in _installed_path():
-        directory = os.path.normcase(os.path.normpath(entry)) if entry else ""
-        if directory and directory not in known:
-            known.add(directory)
-            added.append(entry)
-    if added:
-        environment["PATH"] = os.pathsep.join([*([path] if path else []), *added])
+    if path := refreshed_path():
+        environment["PATH"] = path
     return environment
 
 
