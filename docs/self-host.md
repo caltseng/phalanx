@@ -92,6 +92,14 @@ check publishes no partial result. The OS releases the lock when its owner exits
 only the reconciler was forcibly terminated, confirm its check descendants have exited
 before restarting so they cannot still be using the scratch worktree.
 
+### Relay changed writer policy
+
+Running writers keep their original kickoff and worktree docs. After adopting a client whose
+writer policy changed, each Captain relays the changed section verbatim to its running writers,
+including a section the worker prompt only links to, such as
+[Target branch advances](writer-operations.md#target-branch-advances). To get that section's
+post-merge failure flag, set `post_merge_check` in the reconciler configuration.
+
 ## Hosted Cloud Run deployment (optional)
 
 Only for a fork that deploys through the [deploy workflow](deployment.md#automatic-cloud-run-deployment).
