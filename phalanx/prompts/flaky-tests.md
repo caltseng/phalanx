@@ -60,9 +60,14 @@ same test within 7 days. Aggregate check conclusions are not test evidence.
 
 ## Captain: shared quarantine soak
 
-After the fix merges on `main`, enroll the re-enable item with
-`target_branch: main`, verified merge SHA, merge time, and exact registry test/runner pairs as
-`quarantine_monitor`. Passive monitors consume no writer slot. If the server
+After the fix merges on `main`, write the verified merge SHA, merge time, and exact registry
+test/runner pairs to a [monitor JSON file](../../docs/flaky-tests.md#shared-soak-on-main), then enroll:
+
+- a new re-enable item: `phx intake <repository> "<goal>" --quarantine-monitor <file> --key <key>`;
+- the same closed item, when the owner authorized its rerun: `phx rerun <item>
+  --quarantine-monitor <file> --execution <inspected execution> --version <inspected version>`.
+
+Passive monitors consume no writer slot. If the server
 flags `quarantine_soak_overdue`, inspect the shared workflow and restore missing
 evidence or dispatch one shared batch; do not dispatch work just to watch it.
 Only pick up the item after the server queues re-enablement or investigation.
