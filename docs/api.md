@@ -199,14 +199,6 @@ observations return distinct 409 messages. Bare-UUID references require `archive
 registration. Replays return the original immutable receipt. See
 [retirement](direct-sessions.md#retiring-stale-captain-registrations) to end stale registrations.
 
-### Owner-directed Captain transfer
-
-`POST /v1/captains/{captain_id}/transfer` requires owner authentication. The path names
-the source. Send `source_session_ref`, the exact source `expected_heartbeat_at`,
-`destination_captain_id`, `destination_session_ref` and `reason`. Use provider-scoped
-native references for both bindings. An exact retry by the same actor returns the
-original receipt. See [when and how to transfer](direct-sessions.md#owner-directed-captain-transfer).
-
 ### Session archival records
 
 Runtime tools archive; the API records verified evidence. Unfinished writers, Captain

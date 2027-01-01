@@ -226,7 +226,8 @@ phx shift transfer-captain --source <source-id> --source-session-ref <source-ref
   --destination-session-ref <destination-ref> --reason "<why the source is unavailable>"
 ```
 
-Pass those arguments in one command with the configured owner credential. The API
+Pass those arguments in one command with the configured owner credential. The CLI
+calls `POST /v1/captains/{captain_id}/transfer`, whose path names the source. The API
 atomically ends the stale source, clears its stale flag and assigns open writer and
 launch-intent records to the destination. The source heartbeat is preserved as evidence.
 A recovered source heartbeat or an inactive destination prevents transfer. The receipt
