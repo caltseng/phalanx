@@ -211,10 +211,12 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         environment = {"PATH": inherited, "CLAUDE_CONFIG_DIR": "kept", "CLAUDECODE": "1",
                        "CLAUDE_CODE_SESSION_ID": "captain", "CLAUDE_CODE_HOST_SESSION_ID": "local_captain", "CLAUDE_CODE_MESSAGING_TOKEN": "captain"}
         with (mock.patch.dict(os.environ, environment, clear=True),
+              mock.patch.object(tool_path, "_temporary_roots", return_value=set()),
               mock.patch.object(tool_path, "_installed_path",
                                 return_value=[inherited + os.sep, "", installed, installed])):
             self.assertEqual(claude_code.writer_environment(), {
-                "PATH": os.pathsep.join([inherited, installed]), "CLAUDE_CONFIG_DIR": "kept"})
+                "PATH": os.pathsep.join([inherited, installed]), "CLAUDE_CONFIG_DIR": "kept",
+                **({"NODEFAULTCURRENTDIRECTORYINEXEPATH": "1"} if os.name == "nt" else {})})
         if os.name == "nt":
             self.assertTrue(tool_path._installed_path())
         else:
@@ -265,6 +267,7 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         installed.mkdir()
         launcher = Path(shutil.copy(sys.executable, installed / ("term.exe" if os.name == "nt" else "term")))
         with (mock.patch.object(tool_path, "_installed_path", return_value=[str(installed)]),
+              mock.patch.object(tool_path, "_temporary_roots", return_value=set()),
               mock.patch.object(claude_code.subprocess, "Popen") as popen):
             claude_code.start([sys.executable], self.home, ["term"])
         self.assertTrue(os.path.samefile(popen.call_args.args[0][0], launcher))

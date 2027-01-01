@@ -12,6 +12,7 @@ import tomllib
 from .api_client import quote_segment as _q
 from .git import run_git
 from .session_links import PREFIX, captain_lookup_route, session_reference
+from .tool_path import distrust_writer_directories
 
 CHARTER_LISTS = ("repositories", "allowed_actions", "escalate", "stop_when")
 # Elapsed-time rotation. Actual degradation remains an independent reason to hand off.
@@ -76,6 +77,7 @@ def load_config(path, *, home=None):
         raise ShiftError(f"Shift config claude_code_launch must be one of {', '.join(CLAUDE_CODE_LAUNCH)}")
     if launch == "app-or-terminal" and "claude_code_terminal" not in config:
         raise ShiftError("Shift config claude_code_launch app-or-terminal needs claude_code_terminal")
+    distrust_writer_directories(config)
     return config
 
 

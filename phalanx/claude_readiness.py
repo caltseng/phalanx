@@ -7,10 +7,10 @@ it cannot establish is `unknown`. Sign-in and folder trust are only observed, ne
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 
 from . import claude_code
+from .tool_path import find_tool
 
 PROBE_TIMEOUT_SECONDS = 10
 BLOCKER_LIMIT = 512
@@ -101,10 +101,9 @@ def _trust(config):
 def readiness(config, *, timeout=PROBE_TIMEOUT_SECONDS):
     # Writers start with this environment, so a tool installed after the Captain started counts as found.
     environment = claude_code.writer_environment()
-    path = environment.get("PATH")
     app = config.get("claude_code_launch") == "app"
-    claude = shutil.which((config.get("claude_code") or ["claude"])[0], path=path)
-    gh = shutil.which("gh", path=path)
+    claude = find_tool((config.get("claude_code") or ["claude"])[0])
+    gh = find_tool("gh")
     checks = {
         "claude_cli": "found" if claude else "missing",
         "claude_login": _claude_login(claude, environment, timeout) if claude and not app else "unknown",

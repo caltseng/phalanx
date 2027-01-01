@@ -96,6 +96,17 @@ schedules for Captain/keeper sessions. Existing explicit paths remain valid. See
 | `PHALANX_GITHUB_TOKEN` | Reconciler, `onboard`, `ingest-issue` | Local GitHub reads, onboarding CI discovery and issue import. Source issue fallback uses the same token and only writes where it already has permission. Direct writers publish using their configured Git/GitHub credentials. |
 | `FORWARDED_ALLOW_IPS` | HTTP server | Trusted proxy peer IPs/networks; unset trusts only `127.0.0.1`, explicit empty trusts none, explicit `*` trusts all peers. Trusted forwarded scheme affects bearer same-origin checks and redirects, never tokenless local-board authority. |
 
+### Host tools
+
+Host-side commands look up `gh`, `git` and the Claude Code client and its terminal launcher on `PATH`,
+then, on Windows, in the saved `PATH` that newly opened programs get, so a tool installed since the
+process started is found. They never use the current directory, relative `PATH` entries, or directories
+that writers can change: the config's `worktrees` and mapped checkouts, any linked Git worktree, and the
+shared temp directory. The tools they start get a `PATH` without those entries. Name a configured client
+by its bare name or an absolute path outside those directories.
+
+If a tool is reported missing but runs in your shell, install it outside those directories.
+
 ### Local storage modes
 
 SQLite is the default; run one API per file under its service lock. Production uses Cloud

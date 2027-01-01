@@ -75,7 +75,7 @@ GitHub. Missing access refuses the launch, with the cause, remedy and retry trig
 `errors` for `--fill`), and nothing is reserved. That includes a host process that cannot write
 `~/.phalanx/publish`. An outage doesn't block: the launch reports `publication_access.status: unverified`.
 Neither does a local Git failure, reported as `failed` with a `retry_trigger`. `gh` is looked up as in the
-readiness check, so one installed after the Captain started is found. Replayed reservations skip the check.
+readiness check, so one installed after the Captain started is found; see [host tools](configuration.md#host-tools). Replayed reservations skip the check.
 
 The check covers the host, which publishes for any sandboxed writer, and one repository at a time.
 [Claude Code readiness](claude-code.md#check-readiness) runs first and blocks the whole Captain when `gh`
