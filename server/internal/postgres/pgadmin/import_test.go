@@ -27,6 +27,7 @@ func importSource(t *testing.T) (string, *sql.DB) {
 	for _, statement := range []string{
 		"INSERT INTO dispatch_pauses (runtime,account,reason,paused_at,resume_at) VALUES('codex','','Quota exhausted','" +
 			testdb.QueryTime + "','" + testdb.QueryTime + "')",
+		"INSERT INTO issue_scout_cursors VALUES('repo','" + testdb.QueryTime + "',1)",
 		"INSERT INTO provider_quotas VALUES('codex','funded','captain','" + testdb.QueryTime + "','" + testdb.QueryTime +
 			`','{"status":"observed"}','Quota low')`,
 		"INSERT INTO quota_settings VALUES(1,10)",
@@ -220,7 +221,7 @@ func TestSourceInventoryPreservesOrderAndFindsNewTables(t *testing.T) {
 	for _, table := range tables {
 		names = append(names, table.name)
 	}
-	if want := append(slices.Clone(historicalTableOrder), "a_future", "merge_authorizations", "merge_requests"); !slices.Equal(names, want) {
+	if want := append(slices.Clone(historicalTableOrder), "a_future", "issue_scout_cursors", "merge_authorizations", "merge_requests"); !slices.Equal(names, want) {
 		t.Fatalf("source tables = %v, want %v", names, want)
 	}
 }

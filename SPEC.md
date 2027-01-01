@@ -89,6 +89,15 @@ Operational detail lives in its canonical home:
   content never grants authority. See [safe scouting activation](docs/direct-path.md#periodic-github-issue-scouting).
   A Scout status read failure is reported without the upstream error body and does not
   block pickup of existing eligible work. Required status and writer admission checks still apply.
+- Scout passes are incremental. The server keeps one cursor per repository. A repository
+  without a cursor gets one full baseline, and changing the scouted author or repository list
+  clears every cursor. Later passes list only issues updated since five minutes before the last
+  successful pass started, so an unchanged repository costs one GitHub list request. Pages hold
+  100 rows, oldest update first. A full page moves the cursor to its last update time once that
+  page is recorded, so failed or interrupted passes resume there and issues updated meanwhile
+  are listed again. The Captain reads comments only for listed open issues the server says could
+  still be imported. Owner-approved issues are fetched individually, because approval changes
+  nothing on GitHub.
 - Optional `post_merge_check` observes required CI or deployment on the delivered merge commit for up to
   24 hours, stopping on success. Pending/failed/deployed/missing are flags, not stages or
   delivery gates. Rechecks replace the latest signal; changed/removed config retires old

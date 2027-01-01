@@ -93,6 +93,7 @@ POST /v1/captains
 GET /v1/session-archives
 PUT /v1/session-archives
 POST /v1/issue-scout/passes/{passID}/page
+POST /v1/issue-scout/passes/{passID}/candidates
 POST /v1/issue-scout/passes/{passID}/failure
 POST /v1/items/{itemID}/captain-actions
 POST /v1/items/{itemID}/executions/{executionID}/hold

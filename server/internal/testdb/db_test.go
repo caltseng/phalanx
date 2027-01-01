@@ -48,6 +48,8 @@ func TestGoldenSchema(t *testing.T) {
 		golden  string
 		version int64
 	}{
+		{SchemaAt(t, 32), "39af50718e2353806027be9e68e1aea18ec0b78e41fabf74512e58732125c9a6", 32},
+		{SchemaAt(t, 31), "2cff0c9a44ff064ed41a89be1f1609d4685a16f6c7a081e35de02fa6b4d7fbfe", 31},
 		{SchemaAt(t, 30), "03345e7bd5f00845d99b80b92d5daf328cf288dfe5f4ab009d2d683f6749781e", 30},
 		{SchemaAt(t, 29), "b3fffdb48c8796c4044124017b4f435a4903f804a5b26c611dc961c440667924", 29},
 		{SchemaAt(t, 28), "dd86c58528cd03f744352df9645def213d9afd0fab2fb1cfe0733c391cead32f", 28},

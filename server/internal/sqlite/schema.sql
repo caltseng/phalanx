@@ -1,5 +1,5 @@
 PRAGMA application_id=1346915416;
-PRAGMA user_version=32;
+PRAGMA user_version=33;
 
 CREATE TABLE attempts (
         id TEXT PRIMARY KEY NOT NULL,
@@ -147,6 +147,12 @@ CREATE TABLE github_observations (
         observation_json TEXT NOT NULL CHECK (json_valid(observation_json)),
         PRIMARY KEY (execution_id, pr_url, head_sha, digest)
     ) WITHOUT ROWID;
+
+CREATE TABLE issue_scout_cursors (
+        repository_id TEXT PRIMARY KEY NOT NULL REFERENCES repositories(id),
+        since TEXT NOT NULL,
+        page INTEGER NOT NULL
+    );
 
 CREATE TABLE issue_scout_decisions (
         repository_id TEXT NOT NULL,

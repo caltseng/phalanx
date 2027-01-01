@@ -336,7 +336,7 @@ func TestScoutStatusKeepsLastCompletionAndMarksAnUnfinishedPassOverdue(t *testin
 	}
 	second := claim()
 	page := nativeScoutPage(second)
-	page.HasMore = true
+	page.HasMore, page.LastUpdatedAt = true, &page.Issues[0].UpdatedAt
 	if _, err := app.ScoutPage(ctx, second.ID, page); err != nil {
 		t.Fatal(err)
 	}

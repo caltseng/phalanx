@@ -5,7 +5,7 @@ import json
 import re
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from time import time
 from typing import Any
@@ -19,6 +19,7 @@ from .cli_errors import GitHubError
 _SHA = re.compile(r"[0-9a-fA-F]{40}")
 _NEXT_LINK = re.compile(r'<([^>]+)>\s*;\s*rel="next"')
 GITHUB_TIMEOUT_SECONDS = 30
+SCOUT_PAGE_SIZE = 100  # GitHub's maximum
 # Reconciler observation window for post-merge deployments.
 DEPLOYMENT_WINDOW = timedelta(hours=24)
 GITHUB_REMOTE = re.compile(
@@ -338,44 +339,71 @@ class GitHubClient:
             raise GitHubError(operation, "invalid authenticated user response")
         return {"id": data["id"], "login": data["login"]}
 
-    def scout_issues_page(self, page: int) -> tuple[list[dict], bool]:
-        """Stable created-order pages include closures; callers durably own the cursor."""
+    def scout_issues_page(self, page: int, since: str | None = None) -> tuple[list[dict], bool, str | None]:
+        """List issues, closures included, updated at or after since, oldest update first.
+
+        Returns the issues, whether the page was full and its last row's update time. That
+        time counts pull requests, which are otherwise dropped; callers durably own the cursor.
+        """
         if type(page) is not int or page < 1:
             raise ValueError("a positive scout page is required")
         operation = "list scouting issues"
-        data, _ = self._request(
-            operation, "GET",
-            f"{self._repo_url}/issues?state=all&sort=created&direction=asc&per_page=30&page={page}")
-        if not isinstance(data, list) or len(data) > 30:
+        query = {"state": "all", "sort": "updated", "direction": "asc", "per_page": SCOUT_PAGE_SIZE, "page": page}
+        if since is not None:
+            query["since"] = datetime.fromisoformat(since).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        data, _ = self._request(operation, "GET", f"{self._repo_url}/issues?{urlencode(query)}")
+        if not isinstance(data, list) or len(data) > SCOUT_PAGE_SIZE:
             raise GitHubError(operation, "invalid issue page")
         issues = []
+        last_updated_at = None
         for row in data:
             if not isinstance(row, dict):
                 raise GitHubError(operation, "invalid issue page entry")
-            if "pull_request" in row:
-                continue
             try:
-                user = row["user"]
-                login, author_id = (user["login"], user["id"]) if user else (None, None)
-                if (
-                    type(row["number"]) is not int or row["number"] < 1
-                    or row["html_url"].casefold() != self._issue_web_url(row["number"]).casefold()
-                    or row["state"] not in ("open", "closed")
-                    or not isinstance(row["title"], str) or not row["title"].strip()
-                    or row["body"] is not None and not isinstance(row["body"], str)
-                    or len(row["body"] or "") > 1000000
-                    or login is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,92}(?:\[bot\])?", login)
-                    or author_id is not None and (type(author_id) is not int or author_id < 1)
-                    or datetime.fromisoformat(row["updated_at"]).utcoffset() is None
-                ):
-                    raise ValueError("unexpected issue fields")
-            except (KeyError, TypeError, ValueError, AttributeError):
-                raise GitHubError(operation, "invalid scouting issue response") from None
-            issues.append({
-                "number": row["number"], "author_login": login, "author_id": author_id,
-                "state": row["state"], "title": row["title"], "body": row["body"] or "",
-                "updated_at": row["updated_at"]})
-        return issues, len(data) == 30
+                last_updated_at = row["updated_at"]
+                if datetime.fromisoformat(last_updated_at).utcoffset() is None:
+                    raise ValueError("unexpected update time")
+            except (KeyError, TypeError, ValueError):
+                raise GitHubError(operation, "invalid issue page entry") from None
+            if "pull_request" not in row:
+                issues.append(self._scout_issue(row, operation))
+        return issues, len(data) == SCOUT_PAGE_SIZE, last_updated_at
+
+    def scout_issue(self, number: int) -> dict | None:
+        """Read one issue in scouting form; None when it was deleted, moved or converted to a pull request."""
+        operation = "get scouting issue"
+        try:
+            data, _ = self._request(operation, "GET", f"{self._repo_url}/issues/{number}")
+        except GitHubError as error:
+            if error.status in (301, 404, 410):
+                return None
+            raise
+        if not isinstance(data, dict) or data.get("number") != number:
+            raise GitHubError(operation, "invalid scouting issue response")
+        return None if "pull_request" in data else self._scout_issue(data, operation)
+
+    def _scout_issue(self, row: dict, operation: str) -> dict:
+        try:
+            user = row["user"]
+            login, author_id = (user["login"], user["id"]) if user else (None, None)
+            if (
+                type(row["number"]) is not int or row["number"] < 1
+                or row["html_url"].casefold() != self._issue_web_url(row["number"]).casefold()
+                or row["state"] not in ("open", "closed")
+                or not isinstance(row["title"], str) or not row["title"].strip()
+                or row["body"] is not None and not isinstance(row["body"], str)
+                or len(row["body"] or "") > 1000000
+                or login is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,92}(?:\[bot\])?", login)
+                or author_id is not None and (type(author_id) is not int or author_id < 1)
+                or datetime.fromisoformat(row["updated_at"]).utcoffset() is None
+            ):
+                raise ValueError("unexpected issue fields")
+        except (KeyError, TypeError, ValueError, AttributeError):
+            raise GitHubError(operation, "invalid scouting issue response") from None
+        return {
+            "number": row["number"], "author_login": login, "author_id": author_id,
+            "state": row["state"], "title": row["title"], "body": row["body"] or "",
+            "updated_at": row["updated_at"]}
 
     def _issue_web_url(self, number: int) -> str:
         return f"https://github.com/{self._repository}/issues/{number}"

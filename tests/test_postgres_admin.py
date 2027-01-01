@@ -9,7 +9,7 @@ import subprocess
 import unittest
 
 from postgres_fixture import PostgresFixture
-from fixtures import OWNER, RUNNER, WAIT_SECONDS, WriterFixture, digest
+from fixtures import OWNER, RUNNER, WAIT_SECONDS, WriterFixture, connect, digest
 
 
 class PostgresOfflineAdminTest(WriterFixture, PostgresFixture, unittest.TestCase):
@@ -94,7 +94,10 @@ class PostgresOfflineAdminTest(WriterFixture, PostgresFixture, unittest.TestCase
         manifest = self.admin_command("import-sqlite", source)
         self.assertTrue(manifest["verified"])
         self.assertEqual(manifest["tables"], manifest["target_tables"])
-        self.assertEqual(len(manifest["tables"]), 36)
+        with connect(source, mode="ro") as db:
+            tables = {row[0] for row in db.execute(
+                "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
+        self.assertEqual(set(manifest["tables"]), tables)
         self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(), original_digest)
         pg = self.start_postgres(0)
         for endpoint in endpoints:
