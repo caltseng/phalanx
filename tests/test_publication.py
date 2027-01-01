@@ -13,6 +13,7 @@ from phalanx import publication, shift
 from phalanx.api_client import APIClient
 from phalanx.transitions import item_branch
 from phalanx.work_cli import credential, git_path
+from phalanx.workspaces import WorkspaceError
 
 from fixtures import git
 from shift_fixtures import ShiftFixture
@@ -79,6 +80,9 @@ class PublicationTest(ShiftFixture, unittest.TestCase):
         patch = mock.patch.dict(os.environ, {"HOME": str(home), "XDG_CONFIG_HOME": str(home)})
         patch.start()
         self.addCleanup(patch.stop)
+        transport = mock.patch("phalanx.workspaces.WorkspaceManager.verify_origin_transport")
+        transport.start()
+        self.addCleanup(transport.stop)
         checkout = root / "checkout"
         git(root, "clone", "-q", REMOTE, str(checkout))
         return checkout, REMOTE
@@ -279,9 +283,14 @@ class PublicationTest(ShiftFixture, unittest.TestCase):
         hook.write_text(f'#!/bin/sh\ntouch "{marker.as_posix()}"\n', encoding="utf-8")
         hook.chmod(0o755)
         git(self.worktree, "config", "core.hooksPath", hooks.as_posix())
-        git(self.worktree, "config", "url.file:///nowhere.pushInsteadOf", "https://github.com/")
-        git(self.worktree, "config", "credential.helper", f'!touch "{marker.as_posix()}"')
         self.request_publication()
+        for key, value in (("url.file:///nowhere.pushInsteadOf", "https://github.com/"),
+                           ("credential.helper", f'!touch "{marker.as_posix()}"')):
+            git(self.worktree, "config", key, value)
+            with self.assertRaisesRegex(WorkspaceError, f"(?i){key}"):
+                self.publish()
+            self.assertEqual(self.remote_branches(), ["main"])
+            git(self.worktree, "config", "--unset", key)
         self.assertEqual(self.publish()["outcome"], "published")
         self.assertFalse(marker.exists())
         self.assertEqual(git(self.bare, "rev-parse", self.branch), self.head)
@@ -299,7 +308,8 @@ class PublicationTest(ShiftFixture, unittest.TestCase):
             git(self.worktree, "config", key, value)
         common = Path(git(self.worktree, "rev-parse", "--path-format=absolute", "--git-common-dir"))
         (common / "refs" / "heads" / self.branch).write_text("1" * 40 + "\n", encoding="utf-8")
-        self.assertEqual(self.publish()["outcome"], "refused")
+        with self.assertRaisesRegex(WorkspaceError, "extensions.partialclone|remote.evil.promisor|protocol.ext.allow"):
+            self.publish()
         self.assertFalse(marker.exists())
         self.assertEqual((self.remote_branches(), self.gh.writes), (["main"], []))
 

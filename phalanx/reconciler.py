@@ -114,6 +114,7 @@ class Reconciler:
         self.clock = clock
         self.github_client = github_client
         self.backoff = {}
+        self.managers = {}
         self.notified = set()
         self.missing_mapping_diagnostic = frozenset()
         self.config_diagnostic = None
@@ -639,12 +640,14 @@ class Reconciler:
             return fetched[repo]
         checkout = Path(self.config["repositories"][repo]["checkout"]).resolve()
         try:
-            WorkspaceManager(checkout, remote, self.state).verify_checkout()
+            manager = WorkspaceManager(checkout, remote, self.state)
+            manager.verify_checkout()
         except WorkspaceError as error:
             raise ReconcilerError(
                 f"{checkout} is not a checkout of the registered remote for {repo}: {error}") from error
         git(checkout, "fetch", "--no-tags", "--prune", "origin")
         fetched[repo] = checkout
+        self.managers[checkout] = manager
         return checkout
 
     def run_checks(self, checkout, head, checks):
@@ -657,6 +660,8 @@ class Reconciler:
             raise ReconcilerError(f"Cannot create the check scratch directory: {error}") from None
         if git(checkout, "rev-parse", "--verify", "--quiet", f"{head}^{{commit}}",
                check=False, allowed_returncodes=(0, 1)).returncode:
+            # Earlier checks may have run for minutes since this pass verified the origin.
+            self.managers[checkout].verify_checkout()
             git(checkout, "fetch", "--no-tags", "origin", head)
         try:
             git(checkout, "worktree", "add", "--detach", str(scratch), head)

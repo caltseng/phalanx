@@ -11,7 +11,7 @@ from unittest.mock import patch
 from phalanx.git import run_git
 from phalanx.local_checks import CLEANUP_TIMEOUT_SECONDS, kill_tree
 from phalanx.workspaces import WorkspaceError, WorkspaceManager
-from fixtures import WAIT_SECONDS
+from fixtures import WAIT_SECONDS, git, global_git_config
 
 
 class GitExecutionTest(unittest.TestCase):
@@ -78,6 +78,8 @@ class GitExecutionTest(unittest.TestCase):
         original = subprocess.Popen
 
         def launch(argv, **kwargs):
+            if "config" in argv:
+                return original(argv, **kwargs)
             script = ("import os, sys; assert 'GIT_DIR' not in os.environ; "
                       "sys.stdout.buffer.write(sys.stdin.buffer.read() + b'\\xff'); "
                       "sys.stderr.buffer.write(b'warning')")
@@ -144,3 +146,147 @@ class GitExecutionTest(unittest.TestCase):
         with patch("phalanx.git.subprocess.Popen", side_effect=launch), \
                 self.assertRaisesRegex(WorkspaceError, "exit -15"):
             run_git(None, "rev-parse", check=False, allowed_returncodes=(0, 1), error=WorkspaceError)
+
+
+class RepositoryConfigurationTest(unittest.TestCase):
+    """Repository settings cannot choose programs or hosts for a host-side Git call."""
+
+    def setUp(self):
+        temp = TemporaryDirectory(prefix="phalanx-git-", ignore_cleanup_errors=True)
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.marker = self.root / "program-ran"
+        script = self.root / "program.sh"
+        script.write_text(f"#!/bin/sh\necho ran > '{self.marker.as_posix()}'\nexit 1\n", newline="\n")
+        script.chmod(0o755)
+        self.program = f"sh '{script.as_posix()}'"
+        self.source, self.repo = self.root / "source", self.root / "repo"
+        git(self.root, "init", "-q", "-b", "main", str(self.source))
+        (self.source / ".gitattributes").write_text("file filter=probe\n")
+        (self.source / "file").write_text("text\n")
+        git(self.source, "add", ".")
+        git(self.source, "commit", "-qm", "base")
+        git(self.root, "clone", "-q", str(self.source), str(self.repo))
+
+    def assert_refused(self, name, *args, path=None):
+        config = (self.repo / ".git" / "config").read_bytes()
+        with self.assertRaises(WorkspaceError) as caught:
+            run_git(path or self.repo, *args, check=False, error=WorkspaceError)
+        self.assertIn(name, str(caught.exception))
+        self.assertIn("global Git configuration", str(caught.exception))
+        self.assertFalse(self.marker.exists())
+        self.assertEqual((self.repo / ".git" / "config").read_bytes(), config)
+
+    def test_refuses_each_setting_that_chooses_a_program_or_host(self):
+        other = self.source.as_uri()
+        for key, value in (
+            (f"url.{other}.insteadOf", "https://example.invalid/"),
+            (f"url.{other}.pushInsteadOf", "https://example.invalid/"),
+            ("protocol.allow", "always"), ("protocol.ext.allow", "always"),
+            ("include.path", "more"), ("includeIf.gitdir:/.path", "more"),
+            ("core.sshCommand", self.program), ("core.gitProxy", self.program),
+            ("core.askPass", self.program), ("core.alternateRefsCommand", self.program),
+            ("credential.helper", "!" + self.program),
+            ("credential.https://example.invalid.helper", "!" + self.program),
+            ("http.proxy", "http://example.invalid"), ("http.https://example.invalid/.proxy", "http://x.invalid"),
+            ("http.curloptResolve", "example.invalid:443:127.0.0.1"), ("http.sslVerify", "false"),
+            ("remote.origin.uploadpack", self.program), ("remote.origin.vcs", "ext"),
+            ("remote.origin.proxy", "http://example.invalid"), ("remote.other.promisor", "true"),
+            ("extensions.partialClone", "other"), ("remotes.origin", "origin other"),
+            ("fetch.bundleURI", "https://example.invalid/bundle"), ("gc.recentObjectsHook", self.program),
+            ("hook.probe.command", self.program), ("tar.zip.command", self.program),
+            ("lfs.url", "https://example.invalid"), ("lfs.customtransfer.probe.path", self.program),
+            ("core.attributesFile", "//example.invalid/share/attributes"),
+        ):
+            with self.subTest(key=key):
+                config = self.repo / ".git" / "config"
+                before = config.read_bytes()
+                git(self.repo, "config", key, value)
+                section, _, rest = key.partition(".")
+                subsection, dot, variable = rest.rpartition(".")
+                self.assert_refused(f"{section.lower()}.{subsection}{dot}{variable.lower()}", "fetch", "origin")
+                config.write_bytes(before)
+
+    def test_every_configuration_change_is_checked_again(self):
+        linked = self.root / "linked"
+        git(self.repo, "worktree", "add", "-q", str(linked))
+        git(self.repo, "config", "user.name", "AA")
+        config = self.repo / ".git" / "config"
+        safe, stat = config.read_bytes(), config.stat()
+        for path in (self.repo, linked):
+            run_git(path, "fetch", "origin")
+            with patch("phalanx.git._check_settings") as check:
+                run_git(path, "fetch", "origin")
+            check.assert_not_called()
+            # The timestamp is restored, so the contents reveal the change.
+            unsafe = b'[tar "zip"]\n\tcommand = x\n'
+            config.write_bytes(unsafe + safe)
+            os.utime(config, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+            self.assert_refused("tar.zip.command", "fetch", "origin", path=path)
+            config.write_bytes(safe)
+
+    def test_message_hides_a_credential_in_the_setting_name(self):
+        git(self.repo, "config", "url.https://user:secret@example.invalid/.insteadOf", "x:")
+        with self.assertRaises(WorkspaceError) as caught:
+            run_git(self.repo, "rev-parse", "HEAD", error=WorkspaceError)
+        self.assertNotIn("secret", str(caught.exception))
+
+    def test_check_does_not_follow_an_included_file(self):
+        (self.repo / ".git" / "more").write_text("[broken")
+        with open(self.repo / ".git" / "config", "a", encoding="utf-8") as config:
+            config.write("[include]\n\tpath = more\n")
+        self.assert_refused("include.path", "rev-parse", "HEAD")
+
+    def test_refuses_linked_worktree_settings(self):
+        linked = self.root / "linked"
+        git(self.repo, "worktree", "add", "-q", str(linked))
+        git(self.repo, "config", "extensions.worktreeConfig", "true")
+        git(linked, "config", "--worktree", "core.sshCommand", self.program)
+        self.assert_refused("core.sshcommand", "fetch", "origin", path=linked)
+        self.assertEqual(run_git(self.repo, "fetch", "origin").returncode, 0)
+        git(linked, "config", "--worktree", "--unset", "core.sshCommand")
+        git(linked, "config", "--worktree", "remote.origin.url", self.root.as_uri())
+        self.assert_refused("remote.origin.url", "fetch", "origin", path=linked)
+
+    def test_filters_are_refused_only_where_git_converts_content(self):
+        for driver in ("clean", "smudge", "process"):
+            with self.subTest(driver=driver):
+                key = f"filter.probe.{driver}"
+                git(self.repo, "config", key, self.program)
+                for args in (("status",), ("diff",), ("archive", "HEAD"),
+                             ("worktree", "add", str(self.root / "scratch"))):
+                    self.assert_refused(key, *args)
+                self.assertEqual(run_git(self.repo, "fetch", "origin").returncode, 0)
+                # Callers that must read such a repository disable the filter on the command line.
+                self.assertEqual(run_git(self.repo, "-c", f"{key}=", "status").returncode, 0)
+                git(self.repo, "config", "--unset", key)
+        self.assertFalse(self.marker.exists())
+
+    def test_status_checks_populated_submodules(self):
+        nested = self.repo / "nested"
+        git(self.root, "clone", "-q", str(self.source), str(nested))
+        head = git(nested, "rev-parse", "HEAD")
+        git(self.repo, "update-index", "--add", "--cacheinfo", f"160000,{head},nested")
+        self.assertEqual(run_git(self.repo, "status").returncode, 0)
+        git(nested, "config", "filter.probe.clean", self.program)
+        for command in ("status", "diff"):
+            self.assert_refused("filter.probe.clean", command)
+
+    def test_hooks_and_file_monitor_do_not_run_and_ordinary_settings_keep_working(self):
+        hook = self.repo / ".git" / "hooks" / "reference-transaction"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text(f"#!/bin/sh\n{self.program}\n", newline="\n")
+        hook.chmod(0o755)
+        for key, value in (("core.fsmonitor", self.program), ("credential.useHttpPath", "true"),
+                           ("remote.origin.promisor", "true"), ("protocol.version", "2"),
+                           ("http.postBuffer", "1048576"), ("user.name", "Someone")):
+            git(self.repo, "config", key, value)
+        global_git_config(self, ("credential.helper", "!" + self.program),
+                          ("core.sshCommand", self.program), ("http.proxy", "http://example.invalid"))
+        git(self.source, "commit", "-q", "--allow-empty", "-m", "next")
+        run_git(self.repo, "fetch", "origin")
+        run_git(self.repo, "status")
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(run_git(self.repo, "rev-parse", "origin/main").stdout.decode().strip(),
+                         git(self.source, "rev-parse", "HEAD"))
+        self.assertIn(b"program.sh", run_git(self.repo, "config", "credential.helper").stdout)

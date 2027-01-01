@@ -360,7 +360,6 @@ def _tracked_blobs(checkout, head, paths):
 
 def _base_inputs(manager, branch, *, reviewed_head=None):
     try:
-        manager.verify_origin_transport()
         head = manager.resolve_origin_base(branch, fetch=True)
         if reviewed_head is not None and head != reviewed_head:
             raise ShiftError("The origin candidate branch no longer matches its reviewed head")
