@@ -265,8 +265,13 @@ def configure_shift_parser(shift):
                                      "confirm the writer")
     claude.add_argument("--captain", required=True)
     claude.add_argument("--launch", type=Path, required=True, help="the saved `shift launch` result JSON")
-    claude.add_argument("--restart", action="store_true",
-                        help="start again after verifying the earlier terminal never ran the session")
+    outcome = claude.add_mutually_exclusive_group()
+    outcome.add_argument("--restart", action="store_true",
+                         help="start again after verifying the earlier start never ran the session")
+    outcome.add_argument("--refused", metavar="REASON",
+                         help="the desktop app refused start_session with this text and started nothing")
+    claude.add_argument("--app-session", help="the local_<UUID> ID the desktop app returned for this writer")
+    claude.add_argument("--app-link", help="the link list_sessions returned for that app session")
     claude_sessions = actions.add_parser("claude-sessions", parents=[shared],
                                          help="list Claude Code sessions recorded at item worktrees or --cwd")
     claude_sessions.add_argument("--cwd", type=Path, action="append",
@@ -404,10 +409,11 @@ def _read_launch(path):
     return launch
 
 
-def _confirm_writer(api, captain, launch, session_id):
+def _confirm_writer(api, captain, launch, session_id, session_url=None):
     route = f"/v1/items/{_q(launch['item_id'])}/executions/{_q(launch['execution_id'])}/writer"
     confirmed = api(route, method="PATCH", body={
-        "captain_id": captain, "writer_id": launch["writer"]["id"], "session_id": session_id})
+        "captain_id": captain, "writer_id": launch["writer"]["id"], "session_id": session_id,
+        **({"session_url": session_url} if session_url else {})})
     return confirmed.get("writer", confirmed)
 
 
@@ -418,30 +424,78 @@ def _codex_thread_command(api, config, args):
     return {"thread": thread, "writer": _confirm_writer(api, args.captain, launch, thread["session_id"])}
 
 
+def _refused_app_start(api, captain, launch, reason):
+    """Release a reservation the app refused to start and show its item as waiting."""
+    route = f"/v1/items/{_q(launch['item_id'])}"
+    api(f"{route}/executions/{_q(launch['execution_id'])}/writer/withdraw", body={
+        "captain_id": captain, "writer_id": launch["writer"]["id"],
+        "reason": f"never launched: the Claude desktop app refused the session start: {reason}"})
+    api(f"{route}/captain-actions", body={
+        "captain_id": captain, "action": "held",
+        "reason": f"Waiting for the owner to message this Captain in the Claude desktop app, which refused an "
+                  f"unattended session start: {reason}"})
+    return {"status": "waiting", "reason": reason,
+            "next": "Never retry on a turn the owner did not begin. On the owner's next message here, record "
+                    "`shift action --action released` for this item and launch it again. For unattended "
+                    "starts the owner can set claude_code_launch to app-or-terminal."}
+
+
 def _claude_writer_command(api, config, args):
     if config["runtime"] != claude_code.RUNTIME:
         raise ShiftError("This command needs a shift config whose runtime is claude-code")
+    mode = config.get("claude_code_launch", "terminal")
+    if mode == "terminal" and (args.refused is not None or args.app_session or args.app_link):
+        raise ShiftError("The app options need a shift config whose claude_code_launch uses the app")
+    if args.refused is not None and not args.refused.strip():
+        raise ShiftError("--refused needs the app's exact refusal")
+    link = claude_code.app_link(args.app_session, args.app_link)
     launch = _read_launch(args.launch)
-    plan = claude_code.writer_launch(launch, command=config.get("claude_code"))
+    plan = claude_code.writer_launch(launch, command=config.get("claude_code"), mode=mode)
     session_id, worktree = plan["session_id"], plan["worktree"]
-    if plan["session"] is None:
-        staged = claude_code.kickoff_path(worktree)
-        if staged.exists() and staged.read_text(encoding="utf-8") == launch["kickoff"] and not args.restart:
-            return {"status": "pending", "session_id": session_id, "cwd": worktree, "argv": plan["argv"],
-                    "next": "The kickoff was already staged for a start. Rerun once the visible session "
-                            "records its first message; use --restart only after verifying it never ran."}
-        staged = claude_code.stage_kickoff(worktree, launch["kickoff"])
-        try:
-            started = claude_code.start(plan["argv"], worktree, config.get("claude_code_terminal"))
-        except ShiftError:
-            staged.unlink()  # Nothing started, so a rerun may start it without --restart.
-            raise
-        return {"status": "starting" if started else "not_started", "session_id": session_id, "cwd": worktree,
-                "argv": plan["argv"],
-                "next": ("Rerun once the visible session records its first message" if started else
-                         "Start argv unchanged in a new visible terminal at cwd, then rerun")}
-    return {"status": "confirmed", "session_id": session_id,
-            "writer": _confirm_writer(api, args.captain, launch, session_id)}
+    if plan["unclear"]:
+        return {"status": "pending", "cwd": worktree, "reason": plan["unclear"], "next": plan["unclear"]}
+    if plan["session"] is not None:
+        if args.app_session and plan["in_terminal"]:
+            raise ShiftError(f"Writer session {session_id} runs in a terminal, so it is not app session "
+                             f"{args.app_session}; inspect both before confirming")
+        result = {"status": "confirmed", "session_id": session_id,
+                  "writer": _confirm_writer(api, args.captain, launch, session_id, link)}
+        if args.app_session:
+            result["app_session_id"] = args.app_session
+        return result
+    staged = claude_code.kickoff_path(worktree)
+    marked = staged.exists() and staged.read_text(encoding="utf-8") == launch["kickoff"]
+    if mode != "terminal" and args.refused is None:
+        if marked and not args.restart:
+            reason = ("A start was already requested, and no transcript at cwd carries this writer nonce yet. Look "
+                      "for a session at cwd in list_sessions, including archived ones, and in any fallback "
+                      "terminal. If one exists, open it and rerun this command. Use --restart only after "
+                      "verifying that none exists and no start_session call is in flight.")
+            return {"status": "pending", "cwd": worktree, "reason": reason, "next": reason}
+        claude_code.stage_kickoff(worktree, launch["kickoff"])
+        return {"status": "not_started", "cwd": worktree, "start_session": plan["start_session"],
+                "next": "Call the app's start_session once with exactly these arguments, then rerun with "
+                        "--app-session and --app-link. If the app refuses, rerun with --refused and its exact "
+                        "text. If the outcome is unknown, rerun without options."}
+    if mode == "app":
+        result = _refused_app_start(api, args.captain, launch, args.refused.strip())
+        staged.unlink(missing_ok=True)
+        return result
+    # Terminal mode, or the owner's configured fallback after the app refused.
+    if marked and not args.restart and args.refused is None:
+        return {"status": "pending", "session_id": session_id, "cwd": worktree, "argv": plan["argv"],
+                "next": "The kickoff was already staged for a start. Rerun once the visible session "
+                        "records its first message; use --restart only after verifying it never ran."}
+    staged = claude_code.stage_kickoff(worktree, launch["kickoff"])
+    try:
+        started = claude_code.start(plan["argv"], worktree, config.get("claude_code_terminal"))
+    except ShiftError:
+        staged.unlink()  # Nothing started, so a rerun may start it without --restart.
+        raise
+    return {"status": "starting" if started else "not_started", "session_id": session_id, "cwd": worktree,
+            "argv": plan["argv"],
+            "next": ("Rerun once the visible session records its first message" if started else
+                     "Start argv unchanged in a new visible terminal at cwd, then rerun")}
 
 
 def _shift_command(config, config_path, home):

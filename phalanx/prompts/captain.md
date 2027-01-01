@@ -174,7 +174,9 @@ Retired: skip. Cleanup-only: follow *Retirement sweep* (`phx shift prompt cleanu
      A null workspace needs owner configuration; path trust may differ from project trust.
      Path-launched runtimes' documented launchers
      perform the same nonce recovery and confirmation ([Codex](../../docs/codex-launch.md),
-     [Claude](../../docs/claude-code.md)).
+     [Claude](../../docs/claude-code.md)). Claude desktop app Captains call `start_session` with the
+     launcher's exact arguments and report a refusal with `--refused`; never work around it. On an
+     owner-begun turn, [release and launch](../../docs/claude-code.md#unattended-starts) items held for it.
    - If inspection is inconclusive, a create outcome is uncertain or the replay credential is
      missing, keep the intent and record the precise blocker; never create a competing session.
      Only the owning Captain recovers an unconfirmed intent until it ends, goes stale or runs
