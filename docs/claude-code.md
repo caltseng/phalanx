@@ -201,8 +201,8 @@ terminal:
   (`CronList`), restore [one wake task](#match-the-wake-timer) and run the wake prompt now.
 - **Terminal closed:** rerun the [start command](#start-a-captain) with `--resume`. It reopens the
   same session and tells it to keep its registration, check `CronList`, restore
-  [one wake task](#match-the-wake-timer) and wake now. Restart a sleep loop the same way. While a registered successor is open,
-  `--resume` applies to the successor.
+  [one wake task](#match-the-wake-timer) and wake now. Restart a sleep loop the same way. While a
+  registered successor is open, `--resume` applies to the successor.
 - **Session can't be resumed:** let the [scheduled keeper](#keep-it-running) start one successor, or
   follow the [keeper](../phalanx/prompts/keeper.md) recovery steps. Never start a second Captain while
   the first may still be running.
@@ -420,7 +420,8 @@ from what still needs a live pilot.
    from its `CLAUDE_CODE_SESSION_ID`. `CLAUDE_CODE_HOST_SESSION_ID` is the app's local ID; don't
    register that one.
 3. It wakes itself as described in [Scheduled wakes](#scheduled-wakes) and
-   [matches its timer](#match-the-wake-timer) to the server's `next_wake`. Keep the app running. Check `CronList` after reopening the app or the session.
+   [matches its timer](#match-the-wake-timer) to the server's `next_wake`. Keep the app running.
+   Check `CronList` after reopening the app or the session.
 
 To move from a live terminal Captain, run the ordinary
 [handoff](../phalanx/prompts/captain.md#ending-a-shift) there, give its `kickoff` to the new app
@@ -446,8 +447,8 @@ don't retry. A terminal Captain always gives the link.
 
 Use `claude_code_launch: "app"` in the Captain's shift config. Keep its own
 [session wake](#match-the-wake-timer), run the OS keeper every ten minutes as the signed-in user,
-and set up an hourly **local Desktop scheduled task** on the Captain directory. Use the same shift command and Claude Code
-configuration directory for both. The scheduled task is a check on the existing Captain; it
+and set up an hourly **local Desktop scheduled task** on the Captain directory. Use the
+same shift command and Claude Code configuration directory for both. The scheduled task is a check on the existing Captain; it
 never registers as a Captain itself.
 
 In the Captain's shift config, set `claude_code_app_captain` to an object with `session_id`
