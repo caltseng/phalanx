@@ -147,9 +147,9 @@ stale ones; ended Captains sit in a collapsed disclosure. Show heartbeat, wakes 
 focus/handoff; show compactions only when the runtime reports a verified count.
 Full-width desktop Captain and work rows stay on one line. Stable colored helmets
 identify Captains across active and completed work and link only eligible recorded
-chats; Copilot app, Codex and Claude Code runtimes show their vendors' unmodified app icons
-(sources and terms in `server/assets/runtime-icons/SOURCES.md`), other tooling a
-generic named glyph. Work rows reserve fixed icon slots before the title so the
+chats; Copilot app and Codex runtimes show their vendors' unmodified app icons and Claude
+Code shows the Claude symbol on white (sources and terms in
+`server/assets/runtime-icons/SOURCES.md`), other tooling a generic named glyph. Work rows reserve fixed icon slots before the title so the
 helmet and tool icon align even when titles truncate. Captain rows alone show reported machine markers,
 with a separate icon/machine legend. Missing historical machine identity is omitted,
 never guessed.
