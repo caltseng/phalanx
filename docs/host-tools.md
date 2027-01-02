@@ -10,9 +10,20 @@ outside those directories.
 
 [Prepared checks](npm-provisioning.md#prepared-checks-refresh) use the same lookup for the Captain's Node.js
 and npm. A repository that needs its own version names that directory in `node-runtime.txt`, and the same
-directories are refused there. `phx shift client-check` runs `work_command` in a shell with that `PATH`.
+directories are refused there. `phx shift client-check` runs `work_command` in a shell with that `PATH`, so
+keep the client's Python environment outside mapped checkouts too. The helper that inspects Claude Code
+terminal windows is the one exception: it runs isolated from Phalanx and starts Windows PowerShell by name.
 
-A reconciler config has no worktrees folder unless you set its optional
-[`worktrees` key](configuration.md#reconciler-config).
+## Reconciler worktrees
+
+The [reconciler config](configuration.md#reconciler-config) has an optional `worktrees` key: the absolute path
+of the folder that holds writers' worktrees. The reconciler never runs a host tool from that folder, and uses
+the key for nothing else. When the reconciler shares a host with writers, set it to the shift config's
+`worktrees` value and restart the reconciler.
+
+Without it, mapped checkouts, linked Git worktrees and the shared temp directory are still refused. A program
+elsewhere in that folder, such as beside the worktrees, could run if its directory is on `PATH`.
+
+## Missing tools
 
 If a tool is reported missing but runs in your shell, install it outside those directories.

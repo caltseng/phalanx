@@ -21,7 +21,6 @@ PROBE_TIMEOUT_SECONDS = 120
 _WRAPPER_ENVIRONMENT = ("PYTHONPATH", "PYTHONHOME")
 _KICKOFF_WORK = re.compile(r"`\$work ([a-z][a-z-]*)")
 _SHIFT_PROMPT = re.compile(r"(?:shift prompt|\$shift_prompt) ([a-z][a-z-]*)")
-_PROGRAM = re.compile(r'\s*(?:"([^"]+)"|(\S+))')
 _PHX_WORK = re.compile(r"`phx work ([a-z][a-z-]*)")
 
 
@@ -56,11 +55,11 @@ def _probe(work_command, cwd):
                                stdin=subprocess.DEVNULL, capture_output=True, text=True,
                                timeout=PROBE_TIMEOUT_SECONDS)
     if completed.returncode:
-        # The shell looked the program up on the trusted PATH; cmd reports a missing one only as exit 1.
-        if completed.returncode == (1 if os.name == "nt" else 127) and (match := _PROGRAM.match(work_command)):
-            program = match[1] or match[2]
-            if os.path.isabs(program) or not os.path.dirname(program):
-                require_tool(program)
+        # cmd also exits 1 when a program that ran has failed, so the shell's own message must name this one.
+        program = f"{work_command} client".split(maxsplit=1)[0].strip('"')
+        if (completed.returncode == (1 if os.name == "nt" else 127) and not os.path.dirname(program)
+                and program in completed.stderr.partition("\n")[0]):
+            require_tool(program)
         detail = (completed.stderr or completed.stdout).strip().splitlines()
         raise ValueError(f"exit {completed.returncode}: {detail[-1] if detail else 'no output'}")
     try:

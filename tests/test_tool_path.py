@@ -124,6 +124,15 @@ class ToolPathTest(unittest.TestCase):
                 result = client_check.client_check(config)
                 self.assertEqual(result["ok"], ok, result)
         self.assertIn("cannot start: 'probe-client' was not found on PATH", result["reason"])
+        # A launcher that ran keeps its own error, even where the lookup would refuse it.
+        failing = self.worktree / ("failing.cmd" if os.name == "nt" else "failing")
+        failing.write_text("@echo stale client crash>&2\n@exit /b 1\n" if os.name == "nt"
+                           else "#!/bin/sh\necho stale client crash >&2\nexit 1\n", encoding="utf-8")
+        failing.chmod(0o755)
+        for command in (f'"{failing}"', f'cd . && "{failing}"'):
+            with self.subTest(command=command), self.path(self.host):
+                result = client_check.client_check({"work_command": command})
+                self.assertIn("failed (exit 1: stale client crash)", result["reason"])
 
     @unittest.skipUnless(os.name == "nt", "scheduled tasks are Windows only")
     def test_windows_powershell_comes_from_a_trusted_directory(self):
