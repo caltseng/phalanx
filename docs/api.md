@@ -234,8 +234,7 @@ correlate an item, page `GET /v1/operator/executions/{execution_id}/timeline` us
 ## GitHub observations
 
 `GET /v1/operator/deployment-candidates?repository=&base_branch=&check_name=&closed_after=`
-pages checked-in executions lacking a deployed observation for that exact check that closed
-after the cutoff or whose latest observation of it failed, whatever their age.
+pages check-ins not deployed for that check: recent or last failed.
 
 Only the trusted runner token can post GitHub observations, local-check facts and
 reconciler heartbeats. The result API rejects writer-supplied provider facts. See
