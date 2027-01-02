@@ -386,7 +386,7 @@
           runtimeIcon(captain.runtime), machineMarker(captain.machineName)),
         sessionNode(captain, { "aria-label": "Open Captain " + short(captain.id),
           "data-focus": "captain:" + captain.id }, h("strong", { text: "Captain " + short(captain.id) })),
-        h("span", { class: "faint", text: word }), control),
+        h("span", { class: "faint", text: word })),
       h("span", { class: "stat" }, h("span", { class: captain.live ? "beat" : "", "aria-hidden": "true", text: "♥" }),
         " heartbeat ", ago(captain.heartbeatAt, now)),
       h("span", { class: "stat", text: "wakes " + (captain.wakeCount ?? 0) }),
@@ -394,7 +394,7 @@
         ? h("span", { class: "stat", text: "compactions " + captain.compactionCount }) : h("span", {}),
       h("span", { class: "reason", title: [captain.launchBlocker, focus.join(", "), captain.handoffNote].filter(Boolean).join("\n"),
         text: captain.launchBlocker || (captain.handoffNote ? "handoff: " + firstLine(captain.handoffNote)
-          : focus.length ? "focus: " + focus.join(", ") : "no focus") })));
+          : focus.length ? "focus: " + focus.join(", ") : "no focus") }), control));
   }
 
   window.PhalanxOperatorRows = { flagIndex, flagsFor, reportLink, prCell, captainReference,

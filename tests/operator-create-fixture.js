@@ -374,7 +374,16 @@
         await until(() => !handoffForm.hidden);
       };
       assert(handOff.every(node => node.getBoundingClientRect().right <= node.parentElement.getBoundingClientRect().right),
-        "The handoff button is not clipped by the Captain's name column");
+        "The handoff button is not clipped by the Captain's row");
+      const boxes = handOff.map(node => [node.getBoundingClientRect(), node.closest(".row").getBoundingClientRect()]);
+      assert(boxes.every(([box, row]) => box.top - row.top >= 3 && row.bottom - box.bottom >= 3 &&
+        box.left === boxes[0][0].left), "Handoff buttons line up and keep clear space inside their rows");
+      for (const [index, node] of handOff.entries()) {
+        node.style.display = "none";
+        assert(Math.abs(node.closest(".row").getBoundingClientRect().height - boxes[index][1].height) < .5,
+          "The handoff button does not make its row taller");
+        node.style.display = "";
+      }
       sourceButton.focus();
       await openHandoff();
       const { destination, shift, reason } = handoffForm.elements;

@@ -409,14 +409,19 @@ body { margin: 0; }
 .fgroup > .rows.flags { margin: 0; border-width: 1px 0 0; border-radius: 0; }
 
 /* Each row is its own grid, so every metric needs a fixed width to line up, including in the Ended list. */
-.captains .line { grid-template-columns: 1rem minmax(21rem, 1.5fr) 11.5rem 6.5rem 8.5rem minmax(0, 4fr); }
+.captains .line { grid-template-columns: 1rem minmax(21rem, 1.5fr) 11.5rem 6.5rem 8.5rem minmax(0, 4fr) 5.4rem; }
 .captains .stat { font-variant-numeric: tabular-nums; }
-/* The owner's Hand off button wraps below the name when the column is too narrow for both. */
-.captains .captain-name:has(button) { flex-wrap: wrap; row-gap: .15rem; }
 .captains .captain-name { display: flex; padding-block: .2rem; }
 @media (760px < width <= 1100px) {
-  .captains .line { grid-template-columns: 1rem minmax(16.5rem, 1.5fr) 11.5rem 6.5rem 8.5rem minmax(0, 2fr); column-gap: .5rem; }
+  .captains .line { grid-template-columns: 1rem minmax(16.5rem, 1.5fr) 10.5rem 6.5rem 8rem minmax(0, 2fr) 5.4rem; column-gap: .5rem; }
 }
+/* The owner's occasional handoff action stays quieter and shorter than the row around it. */
+.phalanx-board .hand-off {
+  padding: 0 .45rem; font-size: 12px; line-height: 16px; white-space: nowrap;
+  color: var(--muted); background: none; border-color: color-mix(in srgb, var(--line-strong) 50%, transparent);
+}
+.phalanx-board .hand-off:is(:hover, :focus-visible) { color: var(--ink); border-color: var(--line-strong); }
+.captains .line > .hand-off { position: relative; justify-self: end; overflow: visible; }
 
 /* Inline detail: keeps the row in place. */
 .detail {
@@ -544,12 +549,17 @@ body { margin: 0; }
   /* Keep clipped links out of the narrow row's tab order; the row opens the full list. */
   .reason-links { display: none; }
   .reason-label { display: inline; }
-  .captains .line { display: grid; grid-template-columns: 44px 11rem 6.5rem minmax(0, 1fr); column-gap: .55rem; padding: .3rem .6rem; min-height: 0; }
+  .captains .line { display: grid; grid-template-columns: 44px 11rem 6.5rem minmax(0, 1fr) auto; column-gap: .55rem; padding: .3rem .6rem; min-height: 0; }
   .captains .captain-name { flex-wrap: wrap; }
   .captains .line > * { order: 0; }
-  .captains .line > :is(.captain-name, .reason) { grid-column: 2 / -1; padding-left: 0; }
+  .captains .line > .captain-name { grid-column: 2 / -2; }
+  .captains .line > .reason { grid-column: 2 / -1; padding-left: 0; }
+  /* The button stays small beside the name; its 44px touch target reaches over the plain text below. */
+  .phalanx-board .captains .hand-off { grid-area: 1 / -2; min-height: 0; line-height: 20px; }
+  .captains .hand-off::before { content: ""; position: absolute; inset: -6px 0 -18px; }
   .captains .line > .captain-helmet { justify-content: center; }
   .captains .line > .stat:nth-child(3) { grid-column: 2; }
+  .captains .line > :nth-child(5) { grid-column: 4 / -1; }
   .item-captain { --helmet-width: 44px; }
   /* Closed rows: title, repository and output above the outcome, age and worked/queued time. */
   .closed .line > .repo { order: 0; max-width: 30%; }
@@ -572,10 +582,18 @@ body { margin: 0; }
 }
 
 @media (width <= 480px) {
-  .captains .line { grid-template-columns: 44px 11rem minmax(0, 1fr); }
+  .captains .line { grid-template-columns: 44px 11rem minmax(0, 1fr) auto; }
+  .captains .line > :nth-child(4) { grid-column: 3 / -1; }
   .captains .line > :nth-child(5) { grid-column: 2; }
   .closed .cancelled .line > .repo { order: 2; }
   .closed .cancelled .line > .stage::before { content: "\00b7"; }
+}
+/* Too narrow for the name and button together: the button ends the last line, which always has text. */
+@media (width <= 374px) {
+  .captains .line > .captain-name { grid-column: 2 / -1; }
+  .captains .line > .reason { grid-column: 2 / -2; }
+  .phalanx-board .captains .hand-off { grid-row: 4; margin-block: -5px 0; }
+  .captains .hand-off::before { inset: -19px 0 -5px; }
 }
 
 /* Sign-in card and report dialog. */

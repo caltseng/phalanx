@@ -912,7 +912,9 @@
     // Opens the owner's handoff dialog for one item or for a Captain's shift.
     function handoffControl({ item, captain }) {
       if (!source.openHandoff || item?.closedAt) return null;
-      const button = h("button", { type: "button", text: captain ? "Hand off…" : "Hand off this item…",
+      const button = h("button", { type: "button", class: "hand-off",
+        text: captain ? "Hand off…" : "Hand off this item…",
+        title: captain ? "Move this Captain's work to another Captain" : "Move this item to another Captain",
         "aria-label": captain ? "Hand off work from Captain " + short(captain.id) : null,
         "data-focus": "handoff:" + (captain || item).id });
       button.addEventListener("click", () => source.openHandoff(button, { item, captain }, refreshAll));
