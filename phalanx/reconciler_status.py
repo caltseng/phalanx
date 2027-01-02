@@ -30,6 +30,22 @@ def client_identity():
     return {"package": str(package), "fingerprint": digest.hexdigest()}
 
 
+def retry_denied(operation):
+    """Windows can deny a receipt read during its replacement, or the replacement during a read."""
+    for _ in range(20):
+        try:
+            return operation()
+        except PermissionError:
+            if os.name != "nt":
+                raise
+            sleep(0.05)
+    return operation()
+
+
+def read_receipt(path):
+    return json.loads(retry_denied(lambda: path.read_text(encoding="utf-8")))
+
+
 class PassReceipt:
     def __init__(self, state):
         self.path = state / RECEIPT
@@ -40,15 +56,7 @@ class PassReceipt:
         self.save()
 
     def save(self):
-        for attempt in range(4):
-            try:
-                write_json(self.path, self.data, newline=True)
-                return
-            except PermissionError:
-                # Windows can refuse replacement while a status reader has the file open.
-                if os.name != "nt" or attempt == 3:
-                    raise
-                sleep(0.05)
+        retry_denied(lambda: write_json(self.path, self.data, newline=True))
 
     def heartbeat(self):
         self.data["heartbeat_at"] = datetime.now(UTC).isoformat()
@@ -74,7 +82,7 @@ def timestamp(value):
 
 def holder_description(state):
     try:
-        receipt = json.loads((state / RECEIPT).read_text(encoding="utf-8"))
+        receipt = read_receipt(state / RECEIPT)
         return f"Last recorded holder: PID {receipt['pid']}, client revision {receipt['client']['fingerprint']}."
     except (OSError, ValueError, TypeError, KeyError):
         return "No holder PID or client revision has been recorded."
@@ -147,7 +155,7 @@ def reconcile_status(state, *, since=None, windows_task=None):
     errors = result["errors"]
     path = state / RECEIPT
     try:
-        receipt = json.loads(path.read_text(encoding="utf-8"))
+        receipt = read_receipt(path)
         result["reconciler"] = receipt
         if not (state / LIVE_LOCK).is_file():
             errors.append("No live reconciler has published a receipt for this state directory")
@@ -156,7 +164,7 @@ def reconcile_status(state, *, since=None, windows_task=None):
                 if unlocked:
                     errors.append("The reconciler that published the receipt is no longer running")
             # A replacement can take over between reading the receipt and probing the lock.
-            if json.loads(path.read_text(encoding="utf-8"))["started_at"] != receipt["started_at"]:
+            if read_receipt(path)["started_at"] != receipt["started_at"]:
                 errors.append("The reconciler restarted during the status check; retry")
         if receipt["client"] != expected:
             errors.append("The running reconciler does not match this client snapshot")

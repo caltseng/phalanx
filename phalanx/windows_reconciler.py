@@ -3,9 +3,10 @@
 import ctypes
 from ctypes import wintypes as w
 from datetime import UTC, datetime, timedelta
-import json
 import os
 import threading
+
+from .reconciler_status import read_receipt
 
 kernel = ctypes.WinDLL("kernel32", use_last_error=True)
 
@@ -58,7 +59,7 @@ def creation_time(handle):
 def receipt_process(path):
     """Pin the observed process for the restart wait, excluding a reused PID."""
     try:
-        receipt = json.loads(path.read_text(encoding="utf-8"))
+        receipt = read_receipt(path)
         started = datetime.fromisoformat(receipt["started_at"])
         handle = open_process(0x101000, False, receipt["pid"])  # SYNCHRONIZE | QUERY_LIMITED_INFORMATION
     except (OSError, ValueError, TypeError, KeyError):

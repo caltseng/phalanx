@@ -23,7 +23,7 @@ from phalanx.github import DEPLOYMENT_WINDOW, CommitChecks, GitHubClient, GitHub
 from phalanx.github_checks import CheckCollection
 from phalanx.issue_closure import delivered_issue_snapshot
 from phalanx.reconciler import RECOVERY_CHECKS, RECOVERY_COMMITS, Reconciler, ReconcilerError
-from phalanx.reconciler_status import reconcile_status
+from phalanx.reconciler_status import PassReceipt, holder_description, read_receipt, reconcile_status
 from phalanx.validation import GateResult, GateState
 from phalanx.file_lock import try_file_lock
 from phalanx.transitions import item_branch
@@ -1585,6 +1585,35 @@ class ReconcilerPassTest(unittest.TestCase):
         self.assertTrue(lock.exists())
         self.assertEqual(reconciler.run(Event(), once=True)["errors"], [])
 
+    @unittest.skipUnless(os.name == "nt", "Windows denies reads during a replacement")
+    def test_receipt_readers_wait_out_a_replacement(self):
+        from phalanx.windows_reconciler import close, receipt_process
+
+        state = self.root / "state"
+        state.mkdir()
+        receipt = PassReceipt(state)
+        read_text = Path.read_text
+        denied = []
+
+        def deny_first_read(path, *args, **kwargs):
+            if path == receipt.path and not denied:
+                denied.append(path)
+                raise PermissionError(13, "Permission denied")
+            return read_text(path, *args, **kwargs)
+
+        with patch.object(Path, "read_text", deny_first_read):
+            self.assertIn(f"PID {os.getpid()}", holder_description(state))
+            denied.clear()
+            self.assertEqual(reconcile_status(state)["reconciler"], receipt.data)
+            denied.clear()
+            handle = receipt_process(receipt.path)
+            self.assertTrue(handle)
+            close(handle)
+        with patch.object(Path, "read_text", side_effect=PermissionError(13, "Permission denied")), \
+                patch("phalanx.reconciler_status.sleep") as pause:
+            self.assertIn("Cannot read reconciler status", reconcile_status(state)["errors"][0])
+        self.assertEqual(pause.call_count, 20)
+
     @unittest.skipUnless(os.name == "nt", "Windows launcher and job lifetime")
     def test_windows_launcher_stops_process_tree_and_allows_immediate_restart(self):
         from phalanx.windows_reconciler import close, open_process, wait
@@ -1642,7 +1671,7 @@ reconciler.run(Event(), log=log)
                             handles.append(handle)
                         # A live orphan would hold the lock even if the configured log is unusable.
                         contender = Reconciler({}, state, None, github_token="fixture")
-                        revision = json.loads((state / "reconciler-status.json").read_text())["client"]["fingerprint"]
+                        revision = read_receipt(state / "reconciler-status.json")["client"]["fingerprint"]
                         with self.assertRaisesRegex(ReconcilerError, f"PID {worker_pid}.*{revision}"):
                             contender.run(Event(), log=self.root)
                         status = reconcile_status(state, since=cutoff)
