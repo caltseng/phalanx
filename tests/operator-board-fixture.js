@@ -539,7 +539,7 @@
     flagSubjects = {
       [executions[0]]: { title: "Add a practice mode", repo: "trainyobrain", prUrl: url },
       [executions[1]]: { title: "Track practice streaks", repo: "trainyobrain", prUrl: url },
-      [executions[2]]: { title: "Move image uploads", repo: "churchtree", prUrl: null },
+      [executions[2]]: { title: "Move image uploads " + sha, repo: "churchtree", prUrl: null },
       [executions[3]]: { title: "Import question packs", repo: "trainyobrain", prUrl: null }
     };
     flags.splice(0, flags.length,
@@ -1216,6 +1216,18 @@
     assert(pickupGroup().open && pickupGroup().querySelector('a[href="/operator/executions/off-page"]') &&
       pickupGroup().querySelector("summary").textContent.includes("3 waiting"),
     "Paging reveals the off-page link without changing the total");
+    const sharedWork = { ...pickupFlag("off-page", "item-off-page"), kind: "active_overdue", notifyOwner: false };
+    flags.push(sharedWork);
+    refresh();
+    await tick();
+    const inFlags = () => flagRow("flags", "Still running after 90 minutes");
+    toggleFlag(inFlags());
+    const detailIds = [...root.querySelectorAll(".flag-details")].map(node => node.id);
+    assert(detailIds.length === 1 && inFlags().contains(document.activeElement) &&
+      document.getElementById(inFlags().querySelector("[data-flag-toggle]").getAttribute("aria-controls")).closest(".sec-flags"),
+      "Work in both the pickup and Flags lists expands and keeps focus only where it was opened");
+    toggleFlag(inFlags());
+    flags.splice(flags.indexOf(sharedWork), 1);
     flags.splice(flags.indexOf(noLive), 1);
     captainlessPickup = [];
     captains.splice(0, captains.length, ...previousCaptains);

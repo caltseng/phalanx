@@ -254,7 +254,7 @@
   const NEXT = { you: "You act next", captain: "A Captain acts next", writer: "A writer acts next",
     nobody: "Nobody needs to act" };
   const FLAG_ROWS = 20;
-  // Session, runner and test names can embed IDs; the expanded row keeps the exact text.
+  // Titles and session, runner and test names can embed IDs; the expanded row keeps the exact text.
   const withoutIds = text => text.replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{12,}/gi, "…");
 
   // What a flag without a work item is about: [singular, plural].
@@ -277,7 +277,7 @@
       const name = /^Reconciler (\S+) /.exec(reason)?.[1];
       return ["Reconciler" + (name ? " " + withoutIds(name) : ""), "reconcilers"];
     }
-    return flag.captainId ? ["Captain " + short(flag.captainId), "Captains"] : ["Workspace", "notices"];
+    return flag.captainId && kind !== "no_live_captain" ? ["Captain " + short(flag.captainId), "Captains"] : ["Workspace", "notices"];
   }
 
   const workKey = flag => flag.executionId || flag.itemId;
@@ -316,7 +316,8 @@
       const text = entry.flags.length === 1 ? one : entry.flags.length + " " + many;
       return { text, nodes: [h("strong", { text })] };
     }
-    const titles = [...work.values()].map(flag => flagSubject(flag, subjects).title || "Work item without a loaded title");
+    const titles = [...work.values()].map(flag =>
+      withoutIds(flagSubject(flag, subjects).title || "Work item without a loaded title"));
     const links = [...work.values()].map((flag, i) => h("a", {
       href: "/operator/" + (flag.executionId ? "executions/" + encodeURIComponent(flag.executionId)
         : "items/" + encodeURIComponent(flag.itemId)),
@@ -366,11 +367,13 @@
   }
 
   // Rows past the first page fold together so a deep backlog can't bury the rest of the board.
-  function flagRows(flags, subjects, now, expandedFlags, captains, foldKey) {
-    const rows = flagEntries(flags, subjects).map(entry => flagRow(entry, subjects, now, expandedFlags, captains));
+  // The list key keeps expansion, ids and focus apart when the same work appears in two lists.
+  function flagRows(flags, subjects, now, expandedFlags, captains, listKey) {
+    const rows = flagEntries(flags, subjects).map(entry =>
+      flagRow({ ...entry, key: listKey + ":" + entry.key }, subjects, now, expandedFlags, captains));
     const visible = h("ul", { class: "rows flags" }, rows.slice(0, FLAG_ROWS));
     if (rows.length <= FLAG_ROWS) return [visible];
-    return [visible, h("div", { class: "rows flags" }, flagGroup(foldKey, (rows.length - FLAG_ROWS) + " more", "",
+    return [visible, h("div", { class: "rows flags" }, flagGroup(listKey, (rows.length - FLAG_ROWS) + " more", "",
       expandedFlags, h("ul", { class: "rows flags" }, rows.slice(FLAG_ROWS))))];
   }
 

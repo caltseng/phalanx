@@ -630,8 +630,8 @@
         if (item.itemId) subjects.set(item.itemId, subject);
       }
       for (const [id, subject] of Object.entries(state.flags.subjects || {})) subjects.set(id, subject);
-      const flagList = (flags, foldKey) =>
-        flagRows(flags, subjects, now, state.flagGroups, view.captains, foldKey);
+      const flagList = (flags, listKey) =>
+        flagRows(flags, subjects, now, state.flagGroups, view.captains, listKey);
       const needs = [];
       const active = [];
       const queued = [];
