@@ -162,7 +162,13 @@ def merge(api, config, captain_id, item_id, *, gh=run_gh):
             return {**result, "outcome": "merged", "merge_commit": commit}
         except PublicationRefused as error:
             reason = _clean(str(error))
-            answer("refused", reason=reason)
+            try:
+                answer("refused", reason=reason)
+            except APIError as unrecorded:
+                # For example, this Captain's shift ended. The request stays open for the next one.
+                return {**result, "outcome": "retry",
+                        "reason": _clean(f"{reason}. That could not be recorded: {unrecorded}"),
+                        "retry_trigger": "an on-shift Captain runs this command, or the service responds again"}
             return {**result, "outcome": "refused", "reason": reason}
         except (ShiftError, APIError, KeyError, TypeError, ValueError) as error:
             # Nothing is known to have failed a gate. The request stays open and replays from GitHub's state.

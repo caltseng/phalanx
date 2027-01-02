@@ -304,6 +304,16 @@ class HostMergeTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(self.merge()["outcome"], "nothing_pending")
         self.assertEqual(self.merges_recorded(), [])
 
+    def test_an_ended_captain_leaves_the_request_for_the_next_one(self):
+        self.requested()
+        shift.heartbeat(self.api, self.charter, self.captain, state="ended")
+        result = self.merge()
+        self.assertEqual((result["outcome"], self.gh.merges), ("retry", []))
+        self.assertIn("An ended Captain cannot merge", result["reason"])
+        self.assertIn("on-shift Captain", result["retry_trigger"])
+        request, = self.api(ROUTE)["requests"]
+        self.assertEqual(request["status"], "requested")
+
     def test_someone_elses_merge_is_never_recorded_as_the_hosts(self):
         self.requested()
         self.gh.land(by="somebody")
