@@ -55,7 +55,6 @@ including owner connections (`?owner`) and tokenless local mode. The board, rout
 create browser fixtures run headless on the Windows CI runner through
 `python tests/browser_fixtures.py` (standard library plus a local Chrome, Chromium or
 Edge; `PHALANX_CHROME` overrides discovery); pass fixture file names to run a subset.
-The default run skips [quarantined fixtures](flaky-tests.md#quarantine-convention); name one to run it.
 The routes fixture waits for each new iframe document before installing its mocks, then
 requires the real shell to mount navigation after its access check.
 The board fixture runs the full scenario at 1920px and layout checks at each
