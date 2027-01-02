@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -741,15 +742,27 @@ func (r scoutRequest) mentions(url string) bool {
 	return historicalURLMatch(text, url)
 }
 
+// scoutHistory returns the items that name each issue of a repository, by issue number.
+type scoutHistory func() (map[string][]storage.HistoricalIssueItem, error)
+
+// newScoutHistory reads the item history at most once, when an issue first needs it. Use one per
+// transaction: items the scout imports meanwhile cover only their own issue, which is then linked.
+func newScoutHistory(tx storage.Tx, repositoryID, repository string) scoutHistory {
+	return sync.OnceValues(func() (map[string][]storage.HistoricalIssueItem, error) {
+		return tx.HistoricalIssueItems(repositoryID, repository)
+	})
+}
+
 // historicalScoutItem returns the oldest item that covers an issue or, failing that, the
 // oldest one that mentions it without saying whether it covers it.
-func historicalScoutItem(tx storage.Tx, repositoryID, repository string, number int64) (covering, mentioning *string, err error) {
-	url := "https://github.com/" + repository + "/issues/" + strconv.FormatInt(number, 10)
-	rows, err := tx.HistoricalIssueItems(repositoryID, repository, number)
+func historicalScoutItem(history scoutHistory, repository string, number int64) (covering, mentioning *string, err error) {
+	text := strconv.FormatInt(number, 10)
+	url := "https://github.com/" + repository + "/issues/" + text
+	items, err := history()
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, row := range rows {
+	for _, row := range items[text] {
 		var request scoutRequest
 		if err := json.Unmarshal([]byte(row.Request), &request); err != nil {
 			return nil, nil, err
@@ -769,7 +782,8 @@ func githubIssueKey(repositoryID, repository, number string) string {
 }
 
 // scoutItem finds the work item an issue already belongs to, or else one that only mentions it.
-func scoutItem(tx storage.Tx, repositoryID, repository string, number int64, previous *storage.ScoutSource) (item, mention *string, err error) {
+func scoutItem(tx storage.Tx, repositoryID, repository string, number int64,
+	previous *storage.ScoutSource, history scoutHistory) (item, mention *string, err error) {
 	if previous != nil && previous.ItemID != nil {
 		return previous.ItemID, nil, nil
 	}
@@ -777,7 +791,7 @@ func scoutItem(tx storage.Tx, repositoryID, repository string, number int64, pre
 	if err != nil || item != nil {
 		return item, nil, err
 	}
-	return historicalScoutItem(tx, repositoryID, repository, number)
+	return historicalScoutItem(history, repository, number)
 }
 
 const scoutImportedReason = "Existing work retained; issue edits/closure never rerun an execution"
@@ -789,7 +803,7 @@ func scoutMentionReason(itemID string) string {
 const scoutResumeTrigger = "Changes on GitHub are reconciled by the next pass; reruns require explicit owner intake"
 
 func (a *App) observeScout(tx storage.Tx, repositoryID, repository string, issue contract.ScoutIssue,
-	configuration storage.ScoutConfiguration, captainID string) (string, error) {
+	configuration storage.ScoutConfiguration, captainID string, history scoutHistory) (string, error) {
 	url := "https://github.com/" + repository + "/issues/" + string(issue.Number)
 	material, err := contract.Canonical(map[string]any{"number": issue.Number, "author_login": issue.AuthorLogin,
 		"author_id": issue.AuthorID, "state": issue.State, "title": issue.Title, "body": issue.Body})
@@ -811,7 +825,7 @@ func (a *App) observeScout(tx storage.Tx, repositoryID, repository string, issue
 		source.Decision, source.DecidedBy, source.DecidedAt = previous.Decision, previous.DecidedBy, previous.DecidedAt
 	}
 	var mention *string
-	source.ItemID, mention, err = scoutItem(tx, repositoryID, repository, number, previous)
+	source.ItemID, mention, err = scoutItem(tx, repositoryID, repository, number, previous, history)
 	if err != nil {
 		return "", err
 	}
@@ -1004,6 +1018,7 @@ func (a *App) ScoutCandidates(ctx context.Context, passID string, request contra
 		if err != nil {
 			return err
 		}
+		history := newScoutHistory(tx, request.RepositoryID, name)
 		for _, value := range request.Numbers {
 			number, err := value.Int64()
 			if err != nil {
@@ -1016,7 +1031,7 @@ func (a *App) ScoutCandidates(ctx context.Context, passID string, request contra
 			if previous != nil && previous.Decision != nil && *previous.Decision == "declined" {
 				continue
 			}
-			item, _, err := scoutItem(tx, request.RepositoryID, name, number, previous)
+			item, _, err := scoutItem(tx, request.RepositoryID, name, number, previous, history)
 			if err != nil {
 				return err
 			}
@@ -1065,9 +1080,10 @@ func (a *App) scoutIssues(tx storage.Tx, passID string, request contract.ScoutPa
 	if err != nil {
 		return
 	}
+	history := newScoutHistory(tx, request.RepositoryID, name)
 	for _, issue := range issues {
 		var state string
-		state, err = a.observeScout(tx, request.RepositoryID, name, issue, configuration, *row.CaptainID)
+		state, err = a.observeScout(tx, request.RepositoryID, name, issue, configuration, *row.CaptainID, history)
 		if err != nil {
 			return
 		}
