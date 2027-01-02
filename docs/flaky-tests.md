@@ -70,13 +70,12 @@ Each managed repository adopts this convention with its first quarantine item:
 registry in its tests.
 
 In Phalanx, manually dispatch **Quarantine soak** on `main` for fresh streak evidence.
-**Quarantined browser fixtures** runs on PRs and manual dispatch for diagnostics,
-not monitor evidence. Rerunning an existing workflow run does not count.
+Rerunning an existing workflow run does not count. Nothing is quarantined now.
 
-The whole `operator-routes-fixture.html` (800px) check is the only current quarantine, because
-its failure stops the page before any assertion runs. Item
-`adc5239c8a194334979c09074ee525e7--quarantine-and-root-cause-the-flaky-oper`.
-It failed when the page lost a script: two in
+The whole `operator-routes-fixture.html` (800px) check was quarantined on 2027-01-01, because
+its failure stopped the page before any assertion ran (item
+`adc5239c8a194334979c09074ee525e7--quarantine-and-root-cause-the-flaky-oper`). It is
+[re-enabled](#re-enabled-2027-01-02) with the fix below. It failed when the page lost a script: two in
 [the first job](https://github.com/caltseng/phalanx/actions/runs/53196243896/job/164732806802) and
 `operator-rows.js` in
 [a later one](https://github.com/caltseng/phalanx/actions/runs/53254349696/job/164918685486), after the
@@ -96,8 +95,7 @@ at the top of an even UTC hour, and on manual dispatch to `main`. A batch runs a
 registered quarantines on their named GitHub-hosted runner classes, ten fresh
 replicas per class by default. Python matches blocking CI (3.12 on Windows,
 3.14 on Linux and macOS); mismatched evidence does not count. Only the shared
-workflow runs quarantine diagnostics on `main` pushes. Legacy diagnostics remain
-available on PRs or by manual dispatch. The soak does not gate CI, deployment, or PRs.
+workflow runs quarantine diagnostics. The soak does not gate CI, deployment, or PRs.
 
 After verifying the fix merged, save the monitor as a JSON file outside the checkout:
 
@@ -149,8 +147,8 @@ Preserve the prior execution history; do not copy counters from legacy jobs.
 
 The Python shard runner reads only entries with `"suite": "unittest"` and applies
 runner-scoped tags to exact test IDs. Standalone browser fixtures are not selected
-by Python shards. No Python or Go test is quarantined now, so CI has no separate job for
-them; a new quarantine adds its non-blocking job back. The delivery-stop
+by Python shards. CI has no separate job for quarantined tests while there are none; a new
+quarantine adds its non-blocking job back, and a browser fixture also adds its soak runner. The delivery-stop
 and simultaneous-builds tests were quarantined on Windows from 2026-12-31 to 2027-01-01
 after these failures, and [re-enabled](#re-enabled-2027-01-01) with the fix below.
 
@@ -220,6 +218,13 @@ run had all ten replicas.
 
 Before `9f25222`, the Go test failed in five of 160 replicas, last in
 [run 16](https://github.com/caltseng/phalanx/actions/runs/53047436890).
+
+### Re-enabled 2027-01-02
+
+`operator-routes-fixture.html` (800px) passed 20 consecutive fresh `windows-latest` replicas
+after its fix, [`5bd9300`](https://github.com/caltseng/phalanx/commit/5bd930058c1fdeaa23040feb528f713d1542b3a7),
+merged: ten in [soak run 67](https://github.com/caltseng/phalanx/actions/runs/53260597558) and ten in
+[soak run 68](https://github.com/caltseng/phalanx/actions/runs/53261001352), all first attempts on `main`.
 
 ### Windows copied node.exe cleanup
 
@@ -295,15 +300,15 @@ same one-second budget. Assertions are unchanged, and all ten diagnostic replica
 ## Phalanx stabilization register
 
 Item `246bc24c01c545689dac7d5c8827980f` quarantined no test. The two same-head failures below
-cover protected behavior. CI requires the envelope probe through `Tests`; the routes fixture
-is now temporarily quarantined, as described above.
+cover protected behavior. CI requires the envelope probe through `Tests`, and the
+routes fixture through **Browser fixtures**.
 Read historical logs by run and attempt (`gh run view <run-id> --attempt 1 --log`);
 per-job log output can show the rerun instead.
 
 | Check | Same-head evidence and failure signature | Suspected cause and stabilization |
 | --- | --- | --- |
 | Envelope probe (`ubuntu-latest`) | [Attempt 1](https://github.com/caltseng/phalanx/actions/runs/49714383089/attempts/1) reported six HTTP 503s outside simulated fault windows (two intake, three progress, one result), with SQLite read/write admission busy. `scenario_timeout: 600.0` was configuration, not the failure. [Attempt 2](https://github.com/caltseng/phalanx/actions/runs/49714383089/attempts/2) passed on the same head. | Observed product-side admission contention under probe load; investigate admission wait times around restart/outage boundaries and verify fault-window timing. Keep the probe's failure, authorization, and safety assertions blocking. |
-| `operator-routes-fixture.html` at 800px (`windows-latest`) | [Attempt 1](https://github.com/caltseng/phalanx/actions/runs/49696491852/attempts/1) timed out waiting for `.board-navigation` after session and execution requests. The create fixture passed. [Attempt 2](https://github.com/caltseng/phalanx/actions/runs/49696491852/attempts/2) passed on the same head. | Could be fixture timing or a product initialization stall. A script lost to a failed loopback connect (above) also fits, but the log cannot confirm it. Instrument the transition from session and execution responses to navigation rendering. Its report-rendering and link-safety assertions, including rejection of credential-bearing links, are quarantined with the fixture since 2027-01-01 and must block again when it is re-enabled. |
+| `operator-routes-fixture.html` at 800px (`windows-latest`) | [Attempt 1](https://github.com/caltseng/phalanx/actions/runs/49696491852/attempts/1) timed out waiting for `.board-navigation` after session and execution requests. The create fixture passed. [Attempt 2](https://github.com/caltseng/phalanx/actions/runs/49696491852/attempts/2) passed on the same head. | Could be fixture timing or a product initialization stall. A script lost to a failed loopback connect (above) also fits, but the log cannot confirm it. Instrument the transition from session and execution responses to navigation rendering. Its report-rendering and link-safety assertions, including rejection of credential-bearing links, were quarantined with the fixture on 2027-01-01 and block again since 2027-01-02. |
 
 `Tests` failed on [the Envelope run](https://github.com/caltseng/phalanx/actions/runs/49714383089/job/153145406469)
 and [the Browser run](https://github.com/caltseng/phalanx/actions/runs/49696491852/job/153085756635)
