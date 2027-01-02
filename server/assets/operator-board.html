@@ -163,5 +163,26 @@
     <p id="operator-create-status" role="status"></p>
     <div id="operator-create-errors" role="alert" tabindex="-1"></div>
   </dialog>
+  <dialog id="operator-handoff" class="phalanx-board" aria-labelledby="operator-handoff-heading">
+    <div class="create-heading">
+      <h2 id="operator-handoff-heading">Hand off work</h2>
+      <button id="operator-handoff-close" type="button">Close</button>
+    </div>
+    <form id="operator-handoff-form" hidden>
+      <fieldset id="operator-handoff-fields">
+        <label for="handoff-destination">New Captain</label>
+        <select id="handoff-destination" name="destination" required></select>
+        <label id="handoff-shift-label"><input id="handoff-shift" name="shift" type="checkbox">
+          Whole shift: every open item, and end this Captain's registration</label>
+        <fieldset id="handoff-items"><legend>Items</legend></fieldset>
+        <label for="handoff-reason">Reason (optional)</label>
+        <input id="handoff-reason" name="reason" maxlength="500">
+        <p class="faint">Current writers keep running with their branch, drafts, PR and questions. The new Captain
+          decides whether to keep or replace them. Checks, reviews and repository trust don't change.</p>
+      </fieldset>
+      <button id="operator-handoff-submit" type="submit">Hand off</button>
+    </form>
+    <div id="operator-handoff-status" role="status"></div>
+  </dialog>
 </body>
 </html>

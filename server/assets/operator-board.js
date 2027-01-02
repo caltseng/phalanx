@@ -13,7 +13,7 @@
   const THEME_KEY = "phalanx-board-theme";
   const FILTER_NAMES = ["repository", "label", "status", "stage", "outcome", "closed_after", "q"];
   const { h, safeUrl, readSignal, relativeAge } = window.PhalanxOperatorHelpers;
-  const { brand, label, epoch, localTime, stamp, sessionTarget, toolbarIcon, runtimeIcon, machineMarker } =
+  const { brand, label, short, epoch, localTime, stamp, sessionTarget, toolbarIcon, runtimeIcon, machineMarker } =
     window.PhalanxOperatorFormat;
   const { flagIndex, flagsFor, itemRow, closedRows, pager, section, list, flagGroup, flagGroups, captainRow } =
     window.PhalanxOperatorRows;
@@ -603,7 +603,7 @@
       for (const [id, at] of state.changed) if (now - at >= CHANGED_MS) state.changed.delete(id);
       const focused = root.contains(document.activeElement) ? document.activeElement.dataset?.focus : null;
       const index = flagIndex(state.flags.rows);
-      const view = { captains: state.captains.rows, recordReport, retryControl };
+      const view = { captains: state.captains.rows, recordReport, retryControl, handoffControl };
       const expandedWork = expandedItem();
       const detailBox = (item, flags, detail, versionMismatch = detailVersionMismatch(item, detail)) =>
         renderDetail(item, flags, now, { ...view, detail, expandedAt: state.expandedAt,
@@ -756,7 +756,8 @@
         const current = state.captains.rows.filter(captain => captain.state !== "ended")
           .sort((a, b) => Number(b.live) - Number(a.live));
         const ended = state.captains.rows.filter(captain => captain.state === "ended");
-        const content = h("div", {}, list(current.map(captain => captainRow(captain, titles, now)),
+        const content = h("div", {}, list(current.map(captain => captainRow(captain, titles, now,
+          handoffControl({ captain }))),
           state.captains.failed ? "Captains unavailable." : "No live Captain.", "captains"));
         const machines = [...new Set(state.captains.rows.map(captain => captain.machineName).filter(Boolean))].sort();
         content.append(h("details", { class: "identity-legend", open: state.legendOpen },
@@ -863,6 +864,16 @@
         }
       });
       return h("div", {}, button, h("p", { role: "status", text: sameVersion ? current.message : "" }));
+    }
+
+    // Opens the owner's handoff dialog for one item or for a Captain's shift.
+    function handoffControl({ item, captain }) {
+      if (!source.openHandoff || item?.closedAt) return null;
+      const button = h("button", { type: "button", text: captain ? "Hand off…" : "Hand off this item…",
+        "aria-label": captain ? "Hand off work from Captain " + short(captain.id) : null,
+        "data-focus": "handoff:" + (captain || item).id });
+      button.addEventListener("click", () => source.openHandoff(button, { item, captain }, refreshAll));
+      return button;
     }
 
     function refreshAll() {

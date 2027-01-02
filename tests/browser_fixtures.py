@@ -27,7 +27,8 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-FIXTURES = ("operator-board-fixture.html", "operator-routes-fixture.html", "operator-create-fixture.html")
+FIXTURES = ("operator-board-fixture.html", "operator-routes-fixture.html", "operator-create-fixture.html",
+            "operator-create-fixture.html?owner")
 BOARD_BREAKPOINTS = (1100, 960, 760, 480, 340)  # operator-board.css, inclusive upper bounds
 BOARD_VIEWPORTS = ((1920, False),) + tuple(
     (width, True) for edge in BOARD_BREAKPOINTS for width in (edge + 1, edge)

@@ -38,6 +38,8 @@ type Tx interface {
 	CaptainHasOpenWriters(id string) (bool, error)
 	OpenCaptainWriters(id string) ([]OpenCaptainWriter, error)
 	TransferCaptainWriters(from, to string) error
+	AssignWriterCaptain(writerID, captainID string) error
+	OpenItemHandoffs() (map[string]string, error)
 	AbandonCaptainIntents(id, now string) error
 	EndCaptain(id, note, now string) error
 	InsertCaptainAction(id, executionID, captainID string, version int64, action, reason, now string) error

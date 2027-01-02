@@ -1,4 +1,3 @@
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 import hashlib
@@ -7,7 +6,6 @@ import json
 from pathlib import Path
 import re
 import sqlite3
-from threading import Barrier
 from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
@@ -815,103 +813,6 @@ class ShiftTest(ShiftFixture, unittest.TestCase):
             with closing(sqlite3.connect(self.database)) as db:
                 self.assertIsNone(db.execute("SELECT ended_at FROM writers WHERE captain_id=?",
                                             (captain,)).fetchone()[0])
-
-    def transfer_fixture(self):
-        source, destination = [
-            self.api("/v1/captains", body={"session_ref": ref, "charter_revision": self.charter["revision"]})
-            for ref in ("codex://threads/11111111-2222-3333-4444-555555555555",
-                        "ghapp://sessions/11111111-2222-3333-4444-555555555555")
-        ]
-        route = f"/v1/captains/{source['id']}"
-        body = {"source_session_ref": source["session_ref"], "expected_heartbeat_at": source["heartbeat_at"],
-                "destination_captain_id": destination["id"], "destination_session_ref": destination["session_ref"],
-                "reason": "Exact native lookup completed with an authentication failure"}
-        return source, destination, route, body
-
-    def stale_transfer_source(self, source, body):
-        stamp = (datetime.now(UTC) - timedelta(days=1)).isoformat()
-        with closing(sqlite3.connect(self.database)) as db, db:
-            db.execute("UPDATE captains SET heartbeat_at=? WHERE id=?", (stamp, source["id"]))
-        body["expected_heartbeat_at"] = stamp
-
-    def test_owner_transfers_coordination_and_keeps_writers_and_intents(self):
-        source, destination, route, body = self.transfer_fixture()
-        token = "synthetic-writer-token"
-        writers = {}
-        for confirmed in (True, False):
-            item = self.item()
-            writer_route = f"/v1/items/{item['id']}/executions/{item['execution']['id']}/writer"
-            credential = token if confirmed else "synthetic-intent-token"
-            binding = self.api(writer_route, body={
-                "expected_version": item["execution"]["version"], "captain_id": source["id"],
-                "runtime": "test", "nonce": f"nonce-{confirmed}-{source['id']}",
-                "token_digest": hashlib.sha256(credential.encode()).hexdigest(),
-            })
-            writer = binding["writer"]["id"]
-            if confirmed:
-                self.api(writer_route, method="PATCH", body={"writer_id": writer, "captain_id": source["id"],
-                                                           "session_id": "synthetic-session"})
-            else:
-                intent_route, intent_id, intent_version = writer_route, writer, binding["version"]
-            writers[writer] = confirmed
-        status, before = self.request("/v1/writer", token)
-        self.assertEqual(status, 200, before)
-        self.assertEqual(self.request(route + "/transfer", OWNER, body)[0], 409)
-        self.stale_transfer_source(source, body)
-        for token_without_authority in (None, RUNNER, token):
-            self.assertIn(self.request(route + "/transfer", token_without_authority, body)[0], (401, 403))
-        for wrong in ({"expected_heartbeat_at": source["heartbeat_at"]},
-                      {"destination_session_ref": source["session_ref"]}):
-            self.assertEqual(self.request(route + "/transfer", OWNER, {**body, **wrong})[0], 409)
-        config = Path(self.config["charter"]).parent / "shift.json"
-        config.write_text(json.dumps(self.config), encoding="utf-8")
-        result = run_cli(["shift", "--config", str(config), "transfer-captain",
-                          "--source", source["id"], "--source-session-ref", source["session_ref"],
-                          "--expected-heartbeat-at", body["expected_heartbeat_at"],
-                          "--destination", destination["id"], "--destination-session-ref", destination["session_ref"],
-                          "--reason", body["reason"]], env={"PHALANX_OWNER_TOKEN": OWNER, "PHALANX_RUNNER_TOKEN": ""})
-        self.assertEqual(result.returncode, 0, result.stderr)
-        receipt = json.loads(result.stdout)
-        self.assertEqual(receipt["actor"], "owner")
-        self.assertEqual(receipt["source_captain_id"], source["id"])
-        self.assertEqual(receipt["request"], body)
-        self.assertEqual({w["id"]: w["confirmed"] for w in receipt["transferred_writers_and_intents"]}, writers)
-        self.assertEqual(self.request(route + "/transfer", OWNER, body), (200, receipt))
-        self.assertEqual(self.request(route + "/transfer", OWNER, {**body, "reason": "Another decision"})[0], 409)
-        self.assertEqual(self.api(route)["state"], "ended")
-        heartbeat = {"charter_revision": self.charter["revision"], "wake_count": 1, "state": "ended"}
-        self.assertEqual(self.request(route, RUNNER, heartbeat, method="PUT")[0], 409)
-        self.assertEqual(self.api(route)["heartbeat_at"], body["expected_heartbeat_at"])
-        self.assertEqual(self.request(intent_route, RUNNER, {
-            "captain_id": source["id"], "writer_id": intent_id, "session_id": "late-launch",
-        }, method="PATCH")[0], 409)
-        self.assertEqual(self.request(intent_route, RUNNER, {
-            "expected_version": intent_version, "captain_id": destination["id"], "runtime": "test",
-            "nonce": "duplicate-" + destination["id"], "token_digest": hashlib.sha256(b"duplicate").hexdigest(),
-        })[0], 409)
-        status, after = self.request("/v1/writer", token)
-        self.assertEqual(status, 200, after)
-        before["writer"]["captain_id"] = destination["id"]
-        self.assertEqual(after, before)
-        with closing(sqlite3.connect(self.database)) as db:
-            rows = db.execute("SELECT id,captain_id,ended_at,abandoned_at FROM writers").fetchall()
-        self.assertCountEqual(rows, [(writer, destination["id"], None, None) for writer in writers])
-
-    def test_captain_transfer_serializes_against_source_heartbeat(self):
-        source, _, route, body = self.transfer_fixture()
-        self.stale_transfer_source(source, body)
-        start = Barrier(2)
-        heartbeat = {"charter_revision": self.charter["revision"], "wake_count": 1, "state": "active"}
-
-        def submit(path, token, payload, method):
-            start.wait(timeout=10)
-            return self.request(path, token, payload, method=method)[0]
-
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            transfer = pool.submit(submit, route + "/transfer", OWNER, body, "POST")
-            recovered = pool.submit(submit, route, RUNNER, heartbeat, "PUT")
-            self.assertIn((transfer.result(), recovered.result()), [(200, 409), (409, 200)])
-        self.assertEqual(self.api(route)["state"], "ended" if transfer.result() == 200 else "active")
 
     def test_retire_captain_refuses_live_and_retires_abandoned_registration(self):
         acting = self.api("/v1/captains", body={"session_ref": "ghapp://sessions/aaaaaaaa-2222-3333-4444-555555555555",

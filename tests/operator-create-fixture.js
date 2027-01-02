@@ -104,6 +104,12 @@
     const rememberedKey = "phalanx-scribe-owner-token";
     if (ownerMode) win.localStorage.removeItem(rememberedKey);
     let saved;
+    const handoffs = [];
+    const captains = ["live source", "live destination"].map((focus, index) => ({
+      id: String(index + 1).repeat(32), state: "active", live: true, stale: false, focus: [],
+      runtime: index ? "codex" : "claude-code", machine_name: "host-" + index, wake_count: 1,
+      heartbeat_at: new Date().toISOString(), started_at: new Date().toISOString()
+    }));
     const loadedRevision = "a".repeat(64);
     let boardRevision = loadedRevision;
     const now = new Date().toISOString();
@@ -170,7 +176,14 @@
         return json({ items: path.includes("kind=open") ? rows.slice(0, limit) : [], next_cursor: null });
       }
       if (path === "/v1/flags") return json({ flags: [] });
-      if (path.startsWith("/v1/captains?")) return json({ captains: [] });
+      if (path.startsWith("/v1/captains?")) return json({ captains });
+      if (path === "/v1/handoffs") {
+        handoffs.push(options);
+        if (handoffs.length === 1) return json({}, 503);
+        if (handoffs.length === 3) return json({ detail: "Captain is not live and active" }, 409);
+        return json({ items: [{ item_id: rows[0].item_id, limits: ["It cannot inspect the other session"] }],
+          destination_captain_id: captains[1].id });
+      }
       if (path === "/operator/api/items") {
         posts.push(options);
         const body = JSON.parse(options.body);
@@ -317,6 +330,55 @@
     await loaded();
     assert(form.elements.goal.value === "" && !fields.disabled, "Success prepares a fresh form");
     close();
+    const handOff = Array.from(doc.querySelectorAll("button")).filter(node => node.textContent === "Hand off…");
+    assert(handOff.length === (ownerMode ? 2 : 0), "Only a signed-in owner can hand a Captain's shift on");
+    if (ownerMode) {
+      rows[0].writer = { state: "busy", runtime: "claude-code", captain_id: captains[0].id };
+      const dialog = doc.querySelector("#operator-handoff");
+      const handoffForm = doc.querySelector("#operator-handoff-form");
+      const handoffStatus = doc.querySelector("#operator-handoff-status");
+      const sourceButton = doc.querySelector(`[data-focus="handoff:${captains[0].id}"]`);
+      const openHandoff = async () => {
+        doc.querySelector(`[data-focus="handoff:${captains[0].id}"]`).click();
+        await until(() => !handoffForm.hidden);
+      };
+      sourceButton.focus();
+      await openHandoff();
+      const { destination, shift, reason } = handoffForm.elements;
+      assert(Array.from(destination.options, option => option.value).join() === captains[1].id,
+        "The dialog offers only other live Captains");
+      assert(shift.checked && doc.querySelector("#handoff-items").disabled, "A Captain's handoff defaults to its whole shift");
+      assert(doc.querySelectorAll("#handoff-items input").length === 1, "Only the source Captain's items are listed");
+      reason.value = "Out of quota";
+      handoffForm.requestSubmit();
+      await until(() => doc.querySelector("#operator-handoff-submit").textContent === "Retry handoff");
+      doc.querySelector("#operator-handoff-close").click();
+      await openHandoff();
+      handoffForm.requestSubmit();
+      await until(() => handoffStatus.textContent.includes("It cannot inspect the other session"));
+      assert(handoffs.length === 2 && handoffs[0].body === handoffs[1].body &&
+        handoffs[0].headers["Idempotency-Key"] === handoffs[1].headers["Idempotency-Key"],
+      "An uncertain handoff retries the same request and key");
+      assert(JSON.stringify(JSON.parse(handoffs[1].body)) === JSON.stringify({
+        destination_captain_id: captains[1].id, source_captain_id: captains[0].id, reason: "Out of quota" }),
+      "A whole-shift handoff names both Captains");
+      assert(handoffStatus.textContent.includes("Existing queued item 0"), "Limits are listed by item title");
+      doc.querySelector("#operator-handoff-close").click();
+      await openHandoff();
+      shift.click();
+      handoffForm.requestSubmit();
+      assert(handoffs.length === 2 && handoffStatus.textContent === "Choose at least one item.", "An empty choice is not sent");
+      doc.querySelector("#handoff-items input").click();
+      handoffForm.requestSubmit();
+      await until(() => handoffStatus.textContent.includes("Nothing was handed off. Captain is not live and active"));
+      assert(JSON.parse(handoffs[2].body).item_ids.join() === rows[0].item_id, "Chosen items are sent by item ID");
+      const box = dialog.getBoundingClientRect();
+      assert(box.left >= 0 && box.right <= win.innerWidth && dialog.scrollWidth <= dialog.clientWidth,
+        "The handoff dialog fits its viewport");
+      doc.querySelector("#operator-handoff-close").click();
+      // Closing returns focus to the handoff button, even after the board rebuilt its rows.
+      await until(() => !dialog.open && doc.activeElement?.dataset.focus === "handoff:" + captains[0].id);
+    }
     const settings = doc.querySelector("#operator-settings");
     const capacity = doc.querySelector("#operator-capacity");
     const quota = doc.querySelector("#operator-quota");
