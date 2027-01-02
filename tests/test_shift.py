@@ -324,7 +324,7 @@ class ShiftPromptTest(unittest.TestCase):
             "errors aren't blockers and never go to the owner.",
             "Archive verified finished or obsolete writer and decision sessions without asking the owner: "
             "require a passing `archive-check` and no live or unfinished work.",
-            "Claude: each wake, archive every `finished_writers.to_archive` session.",
+            "Claude: archive `finished_writers.to_archive`.",
         ):
             self.assertIn(guidance, text)
 

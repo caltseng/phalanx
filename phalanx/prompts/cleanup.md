@@ -67,8 +67,9 @@ list for one that has them.
 
 1. Call `list_sessions` with `include_archived: true` and a `limit` above the number of rows it
    returns. Match the row whose `cwd` is the listed `worktree` and, when `app_session_id` is given,
-   whose `sessionId` equals it. Without an `app_session_id`, several matches: use the only
-   unarchived one, or leave them all if more than one is unarchived.
+   whose `sessionId` equals it. With no unarchived match, go to step 4.
+   Without an `app_session_id`, use the only unarchived match, and only if its title ends in
+   `[phx]`; otherwise leave them all, because the owner may have opened a session there.
 2. Leave the session for a later wake, without a receipt, if it is `pinned`, `isRunning`, or in
    state `working` or `needs_input`, or if another unarchived session has the same `cwd` or was
    `startedBy` it: the app can archive those along with it.
@@ -78,8 +79,9 @@ list for one that has them.
    `--outcome refused` with its exact text and never retry; the list then omits it. If the outcome
    is unclear, read the row again before recording.
 4. If every matching row is already archived, or the complete list has no match and no
-   `app_session_id` was given, don't call `archive_session`. Do the same for a `kept_open` app
-   session whose reason says its worktree is absent, matching the folder named there. Run
+   `app_session_id` was given, don't call `archive_session`. Check a `kept_open` app session whose
+   reason says its worktree is absent the same way, using the folder named there; if a match is
+   still unarchived, leave it and tell the owner once. Otherwise run
    `phx shift archive-check --session <listed session_id>
    --by <your native session ID> --native-archived "<what list_sessions showed>"`.
    With an `app_session_id` but no match, leave the session for a later wake.
