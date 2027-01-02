@@ -245,6 +245,11 @@ func serveScoutPage(h *Handler, w http.ResponseWriter, r *http.Request, q *reque
 	})
 }
 
+var serveScoutCandidates = withBody(contract.ValidateScoutCandidates,
+	func(h *Handler, q *requestState, request contract.ScoutCandidates) (any, error) {
+		return h.App.ScoutCandidates(q.ctx, q.route.passID, request)
+	})
+
 var serveScoutFailure = withBody(contract.ValidateScoutFailure,
 	func(h *Handler, q *requestState, request contract.ScoutFailure) (any, error) {
 		return h.App.ScoutFailure(q.ctx, q.route.passID, request)

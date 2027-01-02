@@ -155,6 +155,7 @@ var routes = []routeSpec{
 	{"/v1/operator/groups/{label}", "GET", "operatorGroup", boardReader, noOrigin, pathWithQuery, (*Handler).serveOperatorGroup},
 	{"/v1/operator/executions/{executionID}/timeline", "GET", "operatorTimeline", boardReader, noOrigin, pathWithQuery, (*Handler).serveOperatorTimeline},
 	{"/v1/issue-scout/passes/{passID}/page", "POST", "scoutPage", ownerRunner, noOrigin, jsonBody, serveScoutPage},
+	{"/v1/issue-scout/passes/{passID}/candidates", "POST", "scoutCandidates", ownerRunner, noOrigin, jsonBody, serveScoutCandidates},
 	{"/v1/issue-scout/passes/{passID}/failure", "POST", "scoutFailure", ownerRunner, noOrigin, jsonBody, serveScoutFailure},
 	{"/v1/issue-scout/issues/{repositoryID}/{number}/decision", "POST", "scoutDecision", ownerOnly, browserOrigin, jsonBody, serveScoutDecision},
 	{"/v1/items/{itemID}", "GET", "inspect", authenticated, noOrigin, intakeScope, (*Handler).serveInspect},

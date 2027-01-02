@@ -123,9 +123,11 @@ class ContainerAcceptance(unittest.TestCase):
         h.initialize()
         h.call("stop", "api")
         # Recreate schema 9 on the disposable database: migration 010 only
-        # added this table and its singleton row, and 011 only added indexes.
+        # added this table and its singleton row, 011 only added indexes
+        # and 012 only added the issue-scout cursors.
         h.sql("""
             BEGIN;
+            DROP TABLE phalanx.issue_scout_cursors;
             DROP INDEX phalanx.reconciler_closed_outcome;
             DROP INDEX phalanx.reconciler_stopped_primary;
             DROP TABLE phalanx.maintenance_wake;
@@ -138,7 +140,7 @@ class ContainerAcceptance(unittest.TestCase):
         h.call("run", "--rm", "--no-deps", "-e", "PHALANX_POSTGRES_RUNTIME_ROLE=phalanx_runtime",
                "migrator", "migrate")
         self.replace()
-        self.assertEqual(h.sql("SELECT max(version) FROM phalanx.schema_migrations"), "11")
+        self.assertEqual(h.sql("SELECT max(version) FROM phalanx.schema_migrations"), "12")
         self.assertEqual(h.sql("SELECT bool_and(has_table_privilege("
                                "'phalanx_runtime','phalanx.maintenance_wake',privilege)) "
                                "FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE']) AS privilege"), "t")

@@ -51,11 +51,12 @@ process-name termination.
 ## Periodic GitHub issue scouting
 
 Scouting starts **disabled**; the [spec](../SPEC.md#work-items-and-repositories) defines
-its contract. Enable it only once the server and Captain client support it.
+its contract. Upgrade the server before Captain clients;
+it refuses older clients.
 
 On the Captain's host, keep `PHALANX_GITHUB_TOKEN` in the private environment with read
-access to the selected repositories, authenticated as the configured author (each page
-verifies GitHub `/user`). Inspect `GET /v1/issue-scout`, then owner-authenticated
+access to the selected repositories, authenticated as the configured author (each wake
+verifies GitHub `/user` once). Inspect `GET /v1/issue-scout`, then owner-authenticated
 `PUT /v1/issue-scout/settings` with the returned `settings.revision`:
 
 ```json

@@ -43,9 +43,23 @@ type ScoutPage struct {
 	VerifiedID    json.Number  `json:"verified_id"`
 	Issues        []ScoutIssue `json:"issues"`
 	HasMore       bool         `json:"has_more"`
+	// LastUpdatedAt is the update time of the last listed row, pull requests included; nil for an empty page.
+	LastUpdatedAt *Timestamp `json:"last_updated_at"`
+	// Unavailable lists approved issues GitHub no longer serves from this repository.
+	Unavailable []json.Number `json:"unavailable"`
 	// Transport preference, not part of the durable page receipt.
 	ClaimNext bool `json:"-"`
 }
+
+type ScoutCandidates struct {
+	ClaimID      string        `json:"claim_id"`
+	RepositoryID string        `json:"repository_id"`
+	Numbers      []json.Number `json:"numbers"`
+}
+
+// A page lists up to 100 GitHub issues and re-fetches up to ScoutApprovedLimit approved ones.
+const ScoutApprovedLimit = 100
+const scoutPageIssues = 100 + ScoutApprovedLimit
 
 type ScoutFailure struct {
 	ClaimID           string       `json:"claim_id"`
@@ -186,7 +200,7 @@ func ValidateScoutPage(value any, keys []string) (ScoutPage, []Issue) {
 	if !ok {
 		return ScoutPage{}, modelIssue(at)
 	}
-	v, result := validator{}, ScoutPage{Issues: []ScoutIssue{}}
+	v, result := validator{}, ScoutPage{Issues: []ScoutIssue{}, Unavailable: []json.Number{}}
 	if value, exists := v.required(body, "claim_id", at); exists {
 		result.ClaimID = v.text(value, location(at, "claim_id"), false, 0, 0, identifier)
 	}
@@ -203,14 +217,50 @@ func ValidateScoutPage(value any, keys []string) (ScoutPage, []Issue) {
 		result.VerifiedID = v.positive(value, location(at, "verified_id"))
 	}
 	if value, exists := v.required(body, "issues", at); exists {
-		v.list(value, location(at, "issues"), 30, func(entry any, at []any) {
+		v.list(value, location(at, "issues"), scoutPageIssues, func(entry any, at []any) {
 			result.Issues = append(result.Issues, v.scoutIssue(entry, at))
 		})
 	}
 	if value, exists := v.required(body, "has_more", at); exists {
 		result.HasMore = v.boolean(value, location(at, "has_more"), false)
 	}
-	v.extras(keys, []string{"claim_id", "repository_id", "page", "verified_login", "verified_id", "issues", "has_more"}, at)
+	if value, exists := v.required(body, "last_updated_at", at); exists && value != nil {
+		updated := v.timestamp(value, location(at, "last_updated_at"))
+		result.LastUpdatedAt = &updated
+	}
+	if value, exists := body["unavailable"]; exists {
+		result.Unavailable = v.issueNumbers(value, location(at, "unavailable"), ScoutApprovedLimit)
+	}
+	v.extras(keys, []string{"claim_id", "repository_id", "page", "verified_login", "verified_id", "issues", "has_more",
+		"last_updated_at", "unavailable"}, at)
+	return result, v.issues
+}
+
+func (v *validator) issueNumbers(value any, at []any, limit int) []json.Number {
+	result := []json.Number{}
+	v.list(value, at, limit, func(entry any, at []any) {
+		result = append(result, v.positive(entry, at))
+	})
+	return result
+}
+
+func ValidateScoutCandidates(value any, keys []string) (ScoutCandidates, []Issue) {
+	body, ok := object(value)
+	at := []any{"body"}
+	if !ok {
+		return ScoutCandidates{}, modelIssue(at)
+	}
+	v, result := validator{}, ScoutCandidates{}
+	if value, exists := v.required(body, "claim_id", at); exists {
+		result.ClaimID = v.text(value, location(at, "claim_id"), false, 0, 0, identifier)
+	}
+	if value, exists := v.required(body, "repository_id", at); exists {
+		result.RepositoryID = v.text(value, location(at, "repository_id"), false, 0, 0, identifier)
+	}
+	if value, exists := v.required(body, "numbers", at); exists {
+		result.Numbers = v.issueNumbers(value, location(at, "numbers"), scoutPageIssues)
+	}
+	v.extras(keys, []string{"claim_id", "repository_id", "numbers"}, at)
 	return result, v.issues
 }
 
