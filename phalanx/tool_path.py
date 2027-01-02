@@ -6,6 +6,8 @@ from pathlib import Path
 import shutil
 import tempfile
 
+# A PATH entry that cannot contain a program: the null device is not a directory.
+_NO_TOOLS = os.path.abspath(os.devnull)
 _writer_roots = set()  # Real paths, normalized like those from _inspect.
 
 
@@ -101,10 +103,8 @@ def require_tool(name):
 
 def tool_environment():
     """Return this environment for a host tool, so the helpers it starts follow the same rule."""
-    environment = {key: value for key, value in os.environ.items() if key != "PATH"}
-    # An empty PATH can mean the current directory, so leave it out instead.
-    if path := trusted_path():
-        environment["PATH"] = path
+    # Shells can search the current directory when PATH is empty or missing, so always name one.
+    environment = {**os.environ, "PATH": trusted_path() or _NO_TOOLS}
     if os.name == "nt":
         environment["NODEFAULTCURRENTDIRECTORYINEXEPATH"] = "1"
     return environment

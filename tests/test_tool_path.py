@@ -57,7 +57,7 @@ class ToolPathTest(unittest.TestCase):
             for name in (*tools, os.path.join(".", "gh"), str(self.worktree / "gh"), str(self.checkout / "git")):
                 with self.subTest(name=name):
                     self.assertIsNone(tool_path.find_tool(name))
-            self.assertNotIn("PATH", tool_path.tool_environment())
+            self.assertEqual(tool_path.tool_environment()["PATH"], tool_path._NO_TOOLS)
             with mock.patch("phalanx.publication.subprocess.run") as run:
                 with self.assertRaisesRegex(publication.PublicationBlocked, "gh CLI was not found"):
                     publication.run_gh("api", "user")
@@ -106,6 +106,19 @@ class ToolPathTest(unittest.TestCase):
                 self.assertEqual(prepared_checks._node_runtime(directory), "linux-x64-137")
                 self.assertEqual(Path(run.call_args.args[0][0]).parent, self.host)
                 self.assertEqual(run.call_args.kwargs["env"]["PATH"], str(path))
+
+    @unittest.skipIf(os.name == "nt", "the test below covers cmd")
+    def test_shells_find_nothing_when_no_directory_is_trusted(self):
+        planted = self.worktree / "probe-client"
+        planted.write_text("#!/bin/sh\necho planted\n", encoding="utf-8")
+        planted.chmod(0o755)
+        with self.path(".", self.worktree):
+            environment = tool_path.tool_environment()
+        for shell in filter(os.path.exists, ("/bin/sh", "/bin/bash", "/bin/dash", "/bin/zsh")):
+            with self.subTest(shell=shell):
+                result = subprocess.run([shell, "-c", "probe-client"], cwd=self.worktree, env=environment,
+                                        capture_output=True, text=True)
+                self.assertEqual((result.returncode, result.stdout), (127, ""))
 
     def test_work_command_probe_ignores_planted_programs_and_names_a_missing_one(self):
         name = "probe-client"
