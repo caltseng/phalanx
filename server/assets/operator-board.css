@@ -353,6 +353,11 @@ body { margin: 0; }
 .captain-helmet, .runtime-icon, .machine-marker { display: inline-flex; align-items: center; flex: none; }
 .runtime-icon img { display: block; width: 16px; height: 16px; }
 .captain-helmet .mark-captain, .machine-marker { color: var(--identity-color); }
+/* Statically positioned so the title cell's overflow does not clip it; the margins place it below the helmet. */
+.item-captain .captain-helmet:focus-visible::after {
+  content: attr(data-tooltip); position: absolute; z-index: 5; margin: 3.6rem 0 0 4.5rem; padding: .1rem .5rem;
+  border: 1px solid var(--line-strong); border-radius: 4px; background: var(--surface); color: var(--ink); font-size: 12px;
+}
 .identity-legend { margin: .35rem .6rem; font-size: 12px; color: var(--muted); }
 .identity-legend summary { cursor: pointer; }
 .identity-legend > div { display: flex; align-items: center; gap: .4rem; margin-block: .4rem; flex-wrap: wrap; }
@@ -425,10 +430,12 @@ body { margin: 0; }
 .fgroup[open] > summary .name strong::before { content: "▾ "; }
 .fgroup > .rows.flags { margin: 0; border-width: 1px 0 0; border-radius: 0; }
 
-.captains .line { grid-template-columns: 1rem minmax(17rem, 1.5fr) 11rem 4.5rem max-content minmax(0, 4fr); }
+/* Each row is its own grid, so every metric needs a fixed width to line up, including in the Ended list. */
+.captains .line { grid-template-columns: 1rem minmax(17rem, 1.5fr) 11.5rem 6.5rem 8.5rem minmax(0, 4fr); }
+.captains .stat { font-variant-numeric: tabular-nums; }
 .captains .captain-name { display: flex; padding-block: .2rem; }
 @media (760px < width <= 1100px) {
-  .captains .line { grid-template-columns: 1rem minmax(13rem, 1.5fr) 10rem 4rem max-content minmax(0, 2fr); column-gap: .5rem; }
+  .captains .line { grid-template-columns: 1rem minmax(16.5rem, 1.5fr) 11rem 6.5rem 7.5rem minmax(0, 2fr); column-gap: .5rem; }
 }
 
 /* Inline detail: keeps the row in place. */
@@ -500,7 +507,7 @@ body { margin: 0; }
   }
   .phalanx-board .name > button.title { min-height: 44px; flex: 1; }
   .phalanx-board .fgroup > summary { min-height: 44px; }
-  .line, .closed .line, .captains .line, .fgroup > summary {
+  .line, .closed .line, .fgroup > summary {
     display: flex; flex-wrap: wrap; column-gap: .55rem; padding: .3rem .6rem; min-height: 0;
   }
   .flag-line { grid-template-columns: 1rem minmax(0, 1fr) auto auto; gap: 0 .75rem; padding-block: .1rem; }
@@ -517,7 +524,6 @@ body { margin: 0; }
   .line > :not(.glyph, .name, .age) { order: 2; font-size: 12px; }
   .line > .repo { margin-left: 1.55rem; }
   .line > .reason { flex: 1 1 100%; padding-left: 1.55rem; }
-  .captains .line > .stat:first-of-type { margin-left: 1.55rem; }
   /*
    * Item rows: the title shares its line with the PR and session targets, so each 44px target
    * costs one line. Queue summaries use that first line for title and repository,
@@ -550,8 +556,12 @@ body { margin: 0; }
   /* Keep clipped links out of the narrow row's tab order; the row opens the full list. */
   .reason-links { display: none; }
   .reason-label { display: inline; }
+  .captains .line { display: grid; grid-template-columns: 44px 11rem 6.5rem minmax(0, 1fr); column-gap: .55rem; padding: .3rem .6rem; min-height: 0; }
   .captains .captain-name { flex-wrap: wrap; }
-  .captains .line > .captain-helmet { order: 0; flex: 0 0 44px; justify-content: center; }
+  .captains .line > * { order: 0; }
+  .captains .line > :is(.captain-name, .reason) { grid-column: 2 / -1; padding-left: 0; }
+  .captains .line > .captain-helmet { justify-content: center; }
+  .captains .line > .stat:nth-child(3) { grid-column: 2; }
   .item-captain { --helmet-width: 44px; }
   /* Closed rows: title, repository and output above the outcome, age and worked/queued time. */
   .closed .line > .repo { order: 0; max-width: 30%; }
@@ -574,6 +584,8 @@ body { margin: 0; }
 }
 
 @media (width <= 480px) {
+  .captains .line { grid-template-columns: 44px 11rem minmax(0, 1fr); }
+  .captains .line > :nth-child(5) { grid-column: 2; }
   .closed .cancelled .line > .repo { order: 2; }
   .closed .cancelled .line > .stage::before { content: "\00b7"; }
 }
