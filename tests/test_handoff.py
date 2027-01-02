@@ -29,6 +29,8 @@ class HandoffTest(ShiftFixture, unittest.TestCase):
         super().setUp()
         self.source = self.captain("source-session")
         self.destination = self.captain("destination-session")
+        for captain in (self.source, self.destination):
+            shift.heartbeat(self.api, self.charter, captain, config=self.config)
         self.keys = 0
 
     def captain(self, reference, **config):
@@ -239,6 +241,37 @@ class HandoffTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(self.handoff(source=self.source, key="whole-shift"), (200, receipt))
         self.assertEqual(self.handoff(source=self.source)[0], 409)
 
+    def test_second_handoff_still_knows_who_launched_the_writer(self):
+        launch = self.launched()
+        with mock.patch("phalanx.shift.socket.gethostname", return_value="second-machine"):
+            middle, last = self.captain("middle-session"), self.captain("last-session")
+            for captain in (middle, last):
+                shift.heartbeat(self.api, self.charter, captain, config=self.config)
+        for captain in (middle, last):
+            row = self.handed(launch["item_id"], to=captain)["items"][0]
+            self.assertEqual(row["source_captain_id"], self.source)
+            self.assertIn("It runs on second-machine", " ".join(row["limits"]))
+        self.assertEqual(self.request(self.route, RUNNER, {
+            "captain_id": middle, "writer_id": launch["writer"]["id"], "state": "stopped"}, method="PATCH")[0], 409)
+        self.update(launch["writer"]["id"], self.source, state="stopped")
+        self.assertEqual(self.replace(launch, last)["writer"]["captain_id"], last)
+
+    def test_returned_writer_is_managed_normally_by_its_launcher(self):
+        launch = self.launched()
+        self.handed(launch["item_id"])
+        self.assertEqual(self.handed(launch["item_id"], to=self.source)["items"][0]["limits"], [])
+        self.assertEqual(self.replace(launch, self.source)["writer"]["captain_id"], self.source)
+
+    def test_shift_handoff_leaves_work_another_captain_recovered(self):
+        item = self.item()
+        self.handed(item["id"])
+        self.expire(self.destination)
+        recovered = shift.launch(self.api, self.config, self.charter, self.source, item["id"])
+        self.assertEqual(self.heartbeat(self.destination)[0], 200)
+        receipt = self.handed(source=self.destination, to=self.captain("third-session"))
+        self.assertEqual(receipt["items"], [])
+        self.assertEqual(self.observed(item["id"])["writer"]["captain_id"], recovered["writer"]["captain_id"])
+
     def test_unconfirmed_launch_cannot_be_duplicated(self):
         item = self.item()
         launch = shift.launch(self.api, self.config, self.charter, self.source, item["id"])
@@ -273,6 +306,15 @@ class HandoffTest(ShiftFixture, unittest.TestCase):
         replacement = self.replace(launch, destination, other)
         self.assertEqual(replacement["writer"]["runtime"], "other-runtime")
         self.assertEqual(self.open_writers(launch["item_id"]), [replacement["writer"]["id"]])
+
+        # The next Captain is still told where the worktree is, even though that writer has ended.
+        self.update(replacement["writer"]["id"], destination, session_id="other-session", state="stopped")
+        self.assertEqual(self.request(self.route + "/withdraw", RUNNER, {
+            "captain_id": destination, "writer_id": replacement["writer"]["id"], "reason": "quota",
+            "stopped": True})[0], 200)
+        row = self.handed(launch["item_id"])["items"][0]
+        self.assertIsNone(row["writer"])
+        self.assertIn("cannot reach the worktree and unpushed changes on second-machine", " ".join(row["limits"]))
 
         # Repository trust is not granted: a Captain without a checkout is told so and stays refused.
         queued = self.item()["id"]

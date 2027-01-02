@@ -729,7 +729,8 @@ func (a *App) authorizeWriter(tx storage.Tx, writer storage.WriterRecord, captai
 // Launch clients attest every replacement, and its new Captain may be unable to see that session.
 func requireInheritedStop(tx storage.Tx, writer storage.WriterRecord) error {
 	handoff, err := currentHandoff(tx, writer.ExecutionID)
-	if err != nil || handoff == nil || !sameText(handoff.WriterID, &writer.ID) || writer.State == "stopped" {
+	if err != nil || handoff == nil || !sameText(handoff.WriterID, &writer.ID) ||
+		sameText(handoff.SourceCaptainID, &handoff.DestinationCaptainID) || writer.State == "stopped" {
 		return err
 	}
 	return &Conflict{"Writer " + writer.ID + " was handed over while " + writer.State +

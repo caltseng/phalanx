@@ -18,7 +18,8 @@ const (
 	shiftHandoffScope = "captain-transfer"
 )
 
-// itemHandoff is the owner's latest decision about which Captain runs one execution.
+// itemHandoff is the owner's latest decision about which Captain runs one execution. WriterID is its
+// newest writer, possibly ended, and SourceCaptainID is the Captain that launched that writer.
 type itemHandoff struct {
 	ID                   string  `json:"id"`
 	Actor                string  `json:"actor"`
@@ -229,20 +230,18 @@ func handoffTargets(tx storage.Tx, request contract.Handoff) ([]handoffTarget, e
 		if Terminal(state.Status) {
 			return nil, &Conflict{"Work item " + itemID + " is already closed; nothing was handed off"}
 		}
-		writer, err := tx.OpenWriterRecord(execution.ID)
-		if err != nil {
+		target := handoffTarget{itemID: itemID, execution: execution, source: request.SourceCaptainID}
+		if target.writer, err = tx.LatestWriterRecord(execution.ID); err != nil {
 			return nil, err
 		}
-		target := handoffTarget{itemID: itemID, execution: execution, writer: writer, source: request.SourceCaptainID}
-		if writer != nil && writer.CaptainID != request.DestinationCaptainID {
-			target.source = &writer.CaptainID
-		} else if writer != nil {
-			// Repeating a handoff must not forget who launched the writer.
+		if target.writer != nil {
+			// The launching Captain can see the session and has the worktree, so later handoffs keep naming it.
+			target.source = &target.writer.CaptainID
 			previous, err := currentHandoff(tx, execution.ID)
 			if err != nil {
 				return nil, err
 			}
-			if previous != nil && sameText(previous.WriterID, &writer.ID) {
+			if previous != nil && sameText(previous.WriterID, &target.writer.ID) {
 				target.source = previous.SourceCaptainID
 			}
 		}
@@ -269,6 +268,12 @@ func shiftItems(tx storage.Tx, captainID string) ([]string, error) {
 		if handoff.DestinationCaptainID != captainID || seen[executionID] {
 			continue
 		}
+		// Another Captain that recovered the item keeps it.
+		if writer, err := tx.OpenWriterRecord(executionID); err != nil {
+			return nil, err
+		} else if writer != nil {
+			continue
+		}
 		itemID, err := tx.ExecutionItem(executionID)
 		if err != nil {
 			return nil, err
@@ -287,6 +292,8 @@ func (a *App) handOver(tx storage.Tx, receipt handoffReceipt, target handoffTarg
 		SourceCaptainID: target.source, DestinationCaptainID: receipt.DestinationCaptainID, Reason: receipt.Reason}
 	if writer := target.writer; writer != nil {
 		record.WriterID = &writer.ID
+	}
+	if writer := target.writer; writer != nil && writer.EndedAt == nil {
 		result.Writer = &handoffWriter{writer.ID, writer.Runtime, writer.State, writer.SessionID}
 		if err := tx.AssignWriterCaptain(writer.ID, receipt.DestinationCaptainID); err != nil {
 			return result, err
@@ -317,7 +324,7 @@ func (a *App) handOver(tx storage.Tx, receipt handoffReceipt, target handoffTarg
 	if err != nil {
 		return result, err
 	}
-	result.Limits, err = handoffLimits(tx, item.RepositoryID, target, pickup, settings)
+	result.Limits, err = handoffLimits(tx, item.RepositoryID, receipt.DestinationCaptainID, target, pickup, settings)
 	return result, err
 }
 
@@ -337,7 +344,7 @@ func endHandedShift(tx storage.Tx, sourceID string, receipt handoffReceipt) erro
 }
 
 // handoffLimits names what the destination still cannot do for one item. A handoff grants none of it.
-func handoffLimits(tx storage.Tx, repositoryID string, target handoffTarget, pickup parsedCaptainPickup,
+func handoffLimits(tx storage.Tx, repositoryID, destinationID string, target handoffTarget, pickup parsedCaptainPickup,
 	settings storage.DispatchSettings) ([]string, error) {
 	limits := []string{}
 	if blocker, mapped := pickup.Repositories[repositoryID]; !mapped {
@@ -360,15 +367,15 @@ func handoffLimits(tx storage.Tx, repositoryID string, target handoffTarget, pic
 	if writer == nil {
 		return limits, nil
 	}
-	if writer.ConfirmedAt == nil {
+	if writer.EndedAt == nil && writer.ConfirmedAt == nil {
 		limits = append(limits, "The writer's launch is unconfirmed: its launching Captain must confirm the session or "+
 			"prove that it never started before a replacement")
 	}
-	if writer.Runtime != pickup.runtime {
+	if writer.EndedAt == nil && writer.Runtime != pickup.runtime {
 		limits = append(limits, "It cannot inspect, message or stop the "+writer.Runtime+" writer session: keep the writer, "+
 			"or have its launching Captain or the owner stop that session and its state reported as stopped before a replacement")
 	}
-	if target.source != nil {
+	if target.source != nil && *target.source != destinationID {
 		source, err := tx.Captain(*target.source)
 		if err != nil {
 			return nil, err
@@ -377,7 +384,9 @@ func handoffLimits(tx storage.Tx, repositoryID string, target handoffTarget, pic
 		if err != nil {
 			return nil, err
 		}
-		if origin.MachineName != nil && pickup.MachineName != nil && *origin.MachineName != *pickup.MachineName {
+		if origin.MachineName == nil || pickup.MachineName == nil {
+			limits = append(limits, "It may be unable to reach the worktree and unpushed changes: a Captain has not reported its machine")
+		} else if *origin.MachineName != *pickup.MachineName {
 			limits = append(limits, "It runs on "+*pickup.MachineName+" and cannot reach the worktree and unpushed changes on "+
 				*origin.MachineName)
 		}

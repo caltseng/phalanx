@@ -750,7 +750,8 @@
         const live = captains.filter(row => row.live && row.state === "active" && row.id !== from);
         destination.replaceChildren(...live.map(row => h("option", { value: row.id,
           text: [short(row.id), row.runtime || "unknown runtime", row.machineName].filter(Boolean).join(" · ") })));
-        const listed = subject.captain ? rows.filter(row => (row.writer?.captainId ?? row.handoff?.captainId) === from)
+        const listed = subject.captain ? rows.filter(row =>
+          (row.writer && row.writer.state !== "ended" ? row.writer : row.handoff ?? row.writer)?.captainId === from)
           : rows.sort((a, b) => Number(b.itemId === subject.item.itemId) - Number(a.itemId === subject.item.itemId));
         items.replaceChildren(h("legend", { text: "Items" }), ...listed.map(row => {
           const box = h("input", { type: "checkbox", name: "item", value: row.itemId });

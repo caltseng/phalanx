@@ -243,9 +243,9 @@ its next heartbeat is refused with the reason, and it must not register again.
 
 **One writer.** While the new Captain is live and active, every other Captain is refused when
 it registers, replaces, withdraws or holds that work, and queued items are offered only to
-the new Captain. If it ends or goes stale, normal [recovery](recovery.md) applies. A writer that
+the new Captain. If it ends, hands over to its own successor or goes stale, normal [recovery](recovery.md) applies. A writer that
 was handed over can be ended or replaced only after `phx shift writer ... --state stopped`
-records its stop. The source Captain can still report that state, even after its shift ends,
+records its stop. The Captain that launched it can still report that state, even after its shift ends,
 because a Captain on another runtime may be unable to see or stop the session. If nobody can
 confirm the stop, keep the writer.
 

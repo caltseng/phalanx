@@ -203,6 +203,7 @@ type Tx interface {
 	WriterIdentityExists(executionID, identity string) (bool, error)
 	WriterByNonce(nonce string) (*WriterRecord, error)
 	OpenWriterRecord(executionID string) (*WriterRecord, error)
+	LatestWriterRecord(executionID string) (*WriterRecord, error)
 	InsertWriter(w WriterRecord) error
 	RequestBuilding(writerID, now string) error
 	GrantBuilding(writerID string) error
