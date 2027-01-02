@@ -145,10 +145,6 @@ type CaptainHold struct{ ExecutionID, CaptainID, Reason string }
 
 type SessionReference struct{ Reference, Runtime string }
 
-// AppSessionKept starts the receipt of a Claude desktop app session that stays open because archiving
-// it may remove its worktree. phalanx/claude_close.py writes it only after the preservation check passes.
-const AppSessionKept = "Desktop app session kept open: "
-
 type UnresolvedArchive struct{ SessionID, Outcome, Reason, UpdatedAt string }
 
 type ActiveWorkProjection struct {

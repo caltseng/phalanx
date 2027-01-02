@@ -339,9 +339,11 @@ repository is refused, as under [Folder trust](#folder-trust).
 
 Every `shift wake` closes this host's sessions of writers whose execution completed, including
 those of this Captain's ended Claude Code predecessors. `phx shift claude-close --captain <ID>` does
-the same on its own, for example on cleanup-only wakes. Worktrees and transcripts are always kept.
+the same on its own, for example on cleanup-only wakes. Phalanx never removes their worktrees or
+transcripts. Desktop app sessions are listed for the Captain to archive, because the CLI can't call
+app tools.
 
-A session is closed only if all of these hold; anything else, or anything unknown, keeps it open:
+A session is closed or listed only if all of these hold; anything else, or anything unknown, keeps it open:
 
 - Its exact execution is `completed`, its writer binding is retired and no Captain uses the session.
 - Its transcript on this host starts with a Phalanx writer kickoff.
@@ -355,11 +357,12 @@ A session is closed only if all of these hold; anything else, or anything unknow
 | Terminal, Windows | The window gets the same request as its close button, only if it is a Windows Terminal window with one tab and one pane, or a classic console window, and runs nothing but this session and its launcher |
 | Terminal, macOS and Linux | The client gets the hangup signal (`SIGHUP`) that closing a terminal sends; no other tab is touched. The window closes if the terminal is set to close when its command ends. Not run on a live host |
 | Background session | `claude stop`, never `claude rm`, which can delete the worktree |
-| Desktop app | Stays open; see [Archive](#archive) |
+| Desktop app | Listed in `to_archive`; the Captain [archives it](#archive) in the app |
 | Already closed | Only the receipt is recorded |
 
-The result is `finished_writers`. `closed` lists the receipts recorded. `kept_open` gives each
-remaining session's reason:
+The result is `finished_writers`. `closed` lists the receipts recorded. `to_archive` lists finished
+app sessions on every wake until the Captain records a result, each with its `worktree` and, while
+the app still runs it, its `app_session_id`. `kept_open` gives each remaining session's reason:
 
 - Busy, recently active or unrecognized sessions are checked again on the next wake, without a flag.
 - Unsaved work, or a window that can't be closed safely, is also recorded as `blocked` and flagged
@@ -517,21 +520,23 @@ than assuming delivery. The owner chooses the app's permission mode.
 
 ### Archive
 
-Archiving stops the session, and the app may delete its worktree, including files Git ignores.
-Anthropic doesn't document what happens to a worktree the app didn't create, and
-[the test](pilots/claude-code-audit.md#closing-finished-writers-2027-01-02) couldn't be run yet.
-Until it shows that the app keeps the worktree, don't call `archive_session` for a session whose
-folder is a Phalanx worktree. Turn off **Auto-archive sessions after PR merge or close** and
-**Archive inactive sessions** in the app's Code settings for the same reason.
+On each wake the Captain archives the finished writers listed in `finished_writers.to_archive`, as
+the [cleanup prompt](../phalanx/prompts/cleanup.md#creator-owned-cleanup) describes. You don't need to
+approve each one. Archived sessions stay in the app's Archived list and can be reopened.
 
-Once a finished app writer's work is saved, the next wake shows this limit once in `kept_open` and
-records it. It isn't flagged or shown again, and the session stays in the app's list. You can archive
-it yourself if losing its worktree, including ignored files, is acceptable. Then have the Captain run
-`phx shift archive-check --session <ID> --by <its native session ID> --native-archived "<evidence>"`,
-or that writer still counts as pending cleanup.
+**Known limit: ignored files.** The app's tool says archiving cleans up the session's worktree by
+default and can delete files that Git ignores. In
+[the test](pilots/claude-code-audit.md#archiving-finished-app-writers-2027-01-02), worktrees that
+Phalanx had prepared were still there minutes later, with their ignored files. A later cleanup by the
+app isn't ruled out. Committed work is safe because the preservation check requires a clean, pushed
+worktree, but that check doesn't look at ignored files. Don't keep anything you need only in one.
+
+Keep **Auto-archive sessions after PR merge or close** and **Archive inactive sessions** off in the
+app's Code settings. They act on the PR or on inactivity alone, so they could archive a writer before
+its Phalanx execution completes or its work is checked, and they leave no Phalanx receipt.
 
 The app also archives finished side sessions along with the session that started them. So don't
-archive an app Captain while writers it started are still listed.
+archive an app Captain while writers it started are still open.
 
 For another Captain or helper with no Git worktree, call `archive_session` once after the
 [creator-owned cleanup](../phalanx/prompts/cleanup.md#creator-owned-cleanup) checks pass and the
