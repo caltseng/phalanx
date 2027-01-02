@@ -24,8 +24,8 @@ LAUNCHER_EXAMPLES = {
     "claude_code": ["claude"],
     "claude_code_terminal": ["cmd", "/c", "start", ""],
 }
-# How `shift claude-writer` starts writers; only the last one falls back to a terminal on its own.
-CLAUDE_CODE_LAUNCH = ("terminal", "app", "app-or-terminal")
+# How `shift claude-writer` starts writers; only `app-or-terminal` falls back to a terminal on its own.
+CLAUDE_CODE_LAUNCH = ("terminal", "app", "app-or-terminal", "background")
 
 
 class ShiftError(ValueError):

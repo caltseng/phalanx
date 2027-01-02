@@ -3,9 +3,11 @@
 Claude Code keeps each session as `<config dir>/projects/<encoded cwd>/<session ID>.jsonl`.
 A writer's session ID is derived from its writer nonce, so a launch can be recovered by
 reading that one transcript instead of guessing. The desktop app assigns its own session IDs, so
-an app writer is found by its exact nonce among the transcripts at the item worktree. Phalanx never
-runs a headless Claude Code process; it starts the visible terminal only through an
-operator-configured launcher, and returns the arguments of the app's session tool to the Captain.
+an app writer is found by its exact nonce among the transcripts at the item worktree. So is a
+background writer, because `claude --bg` ignores `--session-id`. Phalanx never runs a headless
+(`--print`) process; it starts the visible terminal only through an operator-configured launcher,
+returns the arguments of the app's session tool to the Captain, and starts a background session,
+which the owner opens from `claude agents`, only if the owner selected that.
 """
 
 from datetime import datetime
@@ -14,6 +16,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import uuid
 
 from .charter import ShiftError
@@ -31,6 +34,11 @@ NONCE = re.compile(r"Phalanx writer nonce ([A-Za-z0-9_-]+)")
 APP_SESSION = re.compile(f"local_{NATIVE_ID}")
 APP_LINK = re.compile(rf"claude://claude\.ai/(?:[A-Za-z0-9_-]+/)*(local_{NATIVE_ID})")
 APP_TITLE_LIMIT = 59
+# The claude_code_launch choices that start writers with the app's session tool.
+APP_LAUNCH = ("app", "app-or-terminal")
+# Claude Code itself waits about two minutes for a slow background service.
+BACKGROUND_TIMEOUT_SECONDS = 150
+BACKGROUND_ID = re.compile(r"claude attach ([0-9a-f]+)")
 APP_BACKGROUND = (
     "Phalanx is a work queue. This session is the writer for one Phalanx work item, and its folder is the Git "
     "worktree that Phalanx already prepared for that item. The writer's full instructions are staged in the "
@@ -214,7 +222,9 @@ def writer_launch(launch, *, command=None, mode="terminal", home=None):
     # The app decides separately whether the current turn may start one.
     return {"session_id": session["session_id"] if session else session_id, "worktree": worktree, "nonce": nonce,
             "session": session, "unclear": unclear, "in_terminal": bool(session) and session["session_id"] == session_id,
-            "argv": [*(command or ["claude"]), "--session-id", session_id, prompt(nonce)],
+            "argv": ([*(command or ["claude"]), "--bg", "--name", re.sub(r"[^\w .\[\]-]", " ", title), prompt(nonce)]
+                     if mode == "background" else
+                     [*(command or ["claude"]), "--session-id", session_id, prompt(nonce)]),
             "start_session": {"initiation": "user_asked", "context": "fresh", "title": title[:APP_TITLE_LIMIT],
                               "prompt": prompt(nonce), "background": APP_BACKGROUND, "cwd": worktree,
                               "use_worktree": False}}
@@ -278,6 +288,37 @@ def start(argv, cwd, terminal):
     except OSError as error:
         raise ShiftError(f"Cannot start the Claude Code terminal launcher: {error}") from error
     return True
+
+
+def start_background(argv, cwd):
+    """Start one supervised background session without a window.
+
+    Returns the short ID that `claude attach` takes, or None if the outcome is unknown. A ShiftError
+    means nothing was started, such as in a folder the owner has not trusted.
+    """
+    client = find_tool(argv[0])
+    if client is None:
+        raise ShiftError(f"Shift config claude_code executable {argv[0]!r} was not found on PATH; "
+                         "relative and writer-writable directories are ignored; install it or correct the setting")
+    # A file, not a pipe: the background service may outlive this command and keep a pipe open.
+    with tempfile.TemporaryFile() as output:
+        try:
+            result = subprocess.run([client, *argv[1:]], cwd=cwd, env=writer_environment(), stdin=subprocess.DEVNULL,
+                                    stdout=output, stderr=subprocess.STDOUT, timeout=BACKGROUND_TIMEOUT_SECONDS,
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except subprocess.TimeoutExpired:
+            return None
+        except OSError as error:
+            raise ShiftError(f"Cannot start a Claude Code background session: {error}") from error
+        output.seek(0)
+        text = output.read().decode("utf-8", errors="replace").strip()
+    match = BACKGROUND_ID.search(text)
+    if match:
+        return match.group(1)
+    # A client that was killed or crashed explains nothing and may already have handed the session over.
+    if text and 0 < result.returncode < 256:
+        raise ShiftError(f"Claude Code did not start a background session: {text[-500:]}")
+    return None
 
 
 def inventory(directories, home=None):

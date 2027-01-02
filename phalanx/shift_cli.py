@@ -528,7 +528,8 @@ def _refused_app_start(api, captain, launch, reason):
 def _claude_writer_command(api, config, args):
     _require_claude_code(config)
     mode = config.get("claude_code_launch", "terminal")
-    if mode == "terminal" and (args.refused is not None or args.app_session or args.app_link):
+    in_app = mode in claude_code.APP_LAUNCH
+    if not in_app and (args.refused is not None or args.app_session or args.app_link):
         raise ShiftError("The app options need a shift config whose claude_code_launch uses the app")
     if args.refused is not None and not args.refused.strip():
         raise ShiftError("--refused needs the app's exact refusal")
@@ -557,7 +558,7 @@ def _claude_writer_command(api, config, args):
             return {"status": "pending", "session_id": session_id, "cwd": worktree,
                     "reason": "The terminal fallback was already started. Rerun without --refused once that "
                               "terminal records its first message."}
-    elif mode != "terminal":
+    elif in_app:
         if (marked or args.app_session) and not args.restart:
             reason = ("A start was already requested or reported, and no transcript at cwd carries this writer nonce yet. Look "
                       "for a session at cwd in list_sessions, including archived ones, and in any fallback "
@@ -574,6 +575,8 @@ def _claude_writer_command(api, config, args):
         result = _refused_app_start(api, args.captain, launch, args.refused.strip())
         staged.unlink(missing_ok=True)
         return result
+    if mode == "background":
+        return _start_background_writer(launch, plan, staged, marked and not args.restart)
     # Terminal mode, or the owner's configured fallback after the app refused.
     if marked and not args.restart and args.refused is None:
         return {"status": "pending", "session_id": session_id, "cwd": worktree, "argv": plan["argv"],
@@ -594,6 +597,27 @@ def _claude_writer_command(api, config, args):
             "argv": plan["argv"],
             "next": ("Rerun once the visible session records its first message" if started else
                      "Start argv unchanged in a new visible terminal at cwd, then rerun")}
+
+
+def _start_background_writer(launch, plan, staged, requested):
+    worktree = plan["worktree"]
+    if requested:
+        return {"status": "pending", "cwd": worktree,
+                "next": "A start was already requested. Rerun once its transcript records the first message. Use "
+                        "--restart only after `claude agents --json --all` and `shift claude-sessions` show no "
+                        "session at cwd, and no terminal or app session from an earlier launch mode is open there."}
+    claude_code.stage_kickoff(worktree, launch["kickoff"])
+    try:
+        background = claude_code.start_background(plan["argv"], worktree)
+    except ShiftError:
+        staged.unlink()  # Nothing started, so a rerun may start it without --restart.
+        raise
+    if background is None:
+        return {"status": "pending", "cwd": worktree,
+                "next": "Claude Code did not confirm the start, so a session may exist. Rerun without --restart."}
+    return {"status": "starting", "cwd": worktree, "background_id": background,
+            "next": "Rerun once the session records its first message. The owner can open it with "
+                    f"`claude attach {background}` or from `claude agents`."}
 
 
 def _claude_close_command(api, config, charter, args):
@@ -628,7 +652,7 @@ def _claude_captain_command(api, config, args, setup, charter):
     if args.handoff and (args.resume or args.keeper):
         raise ShiftError("--handoff starts or checks a successor; run --resume or --keeper without it")
     if args.refused is not None and (not args.refused.strip() or not args.handoff
-                                     or config.get("claude_code_launch", "terminal") == "terminal"):
+                                     or config.get("claude_code_launch") not in claude_code.APP_LAUNCH):
         raise ShiftError("--refused needs the app's exact text, --handoff and a claude_code_launch that uses the app")
     handoff = _read_handoff(args.handoff) if args.handoff else None
     readiness = claude_readiness.readiness(config)

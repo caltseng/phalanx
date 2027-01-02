@@ -2,7 +2,8 @@
 
 Claude Code runs Phalanx Captains and writers as visible sessions that open by worktree path,
 like the [Codex launcher](codex-launch.md). They run in terminals by default, or in the
-[Claude desktop app](#desktop-app-sessions) if the owner selects it. The shared stage and recovery
+[Claude desktop app](#desktop-app-sessions) if the owner selects it. Writers can also run as
+[background sessions](#background-writers) without a window. The shared stage and recovery
 contract is unchanged. The adapter is covered by contract tests, and a live Captain has run
 scheduled wakes. The pilot stays open; see the [Claude Code audit](pilots/claude-code-audit.md)
 for measurements and remaining gaps.
@@ -21,9 +22,9 @@ Set the shift config's `runtime` to `claude-code`. `session_workspace` is not ne
   Windows. The empty argument is the window title that `start` expects; keep it. Without this
   setting, `shift claude-writer` returns the command to start instead.
 
-- Optional `claude_code_launch` selects where writers start: `terminal` (default), `app`, or
-  `app-or-terminal`, which also needs `claude_code_terminal`. See
-  [Desktop app sessions](#desktop-app-sessions).
+- Optional `claude_code_launch` selects where writers start: `terminal` (default), `app`,
+  `app-or-terminal`, which also needs `claude_code_terminal`, or `background`. See
+  [Desktop app sessions](#desktop-app-sessions) and [Background writers](#background-writers).
 
 Phalanx starts that terminal without the Captain's Claude Code session markers. On Windows it
 also adds `PATH` directories installed since the Captain started, so no wrapper script is needed.
@@ -298,6 +299,43 @@ session waiting at a prompt counts as open and needs the owner.
    absence only for the configured Claude Code directory (`CLAUDE_CONFIG_DIR` or `~/.claude`)
    on this host.
 
+## Background writers
+
+With `claude_code_launch` set to `background`, `shift claude-writer` starts each writer with
+[`claude --bg`](https://code.claude.com/docs/en/agent-view) in its prepared worktree. No terminal
+window is opened, and starts also work on scheduled wakes. It applies to writers only: `shift claude-captain` still
+opens Captains and successors in `claude_code_terminal`. The
+[pilot](pilots/claude-code-audit.md#unattended-writers-without-a-window-2027-01-02) records what was observed.
+
+1. Run `shift claude-writer --captain <ID> --launch <file>`. It returns `starting` with a
+   `background_id`.
+2. Rerun until it reports `confirmed`. `--bg` ignores `--session-id`, so Phalanx finds the
+   transcript by its exact writer nonce and records that UUID.
+3. On `pending`, a start was already requested. Use `--restart` only after `claude agents --json --all`
+   and `shift claude-sessions` show no session at `cwd`. If Claude Code refuses the start, the command
+   fails with its message and can be rerun after the fix.
+
+**See, open and answer.** `claude agents` lists the writers by item name and shows which are waiting.
+`claude attach <background_id>` opens one in the current terminal. Scribe shows a recorded session
+that it can't open.
+
+**Permissions.** The writer uses `claude_code` flags and the owner's own settings; Phalanx adds none.
+A permission prompt waits, listed as `blocked`, until the owner attaches and answers it. An untrusted
+repository is refused, as under [Folder trust](#folder-trust).
+
+**Limits:**
+
+- The sessions run under Claude Code's background service, which supplies most of their environment.
+  `PATH` comes from the start command, but other variables set there may not reach the writer.
+- Shutdown stops the sessions. A session that has finished its turn and been unattached for an hour
+  may have its process stopped. Both keep the conversation, and the owner continues it with
+  `claude attach <background_id>`. Don't use `claude --resume <session UUID> --bg`: if the session is
+  still running, it starts a copy in the same worktree.
+- Phalanx [stops finished writers](#close-finished-writers) itself; `claude stop <background_id>` stops one by
+  hand and keeps its worktree. Don't use `claude rm` or delete a
+  writer in `claude agents` before the [cleanup checks](../phalanx/prompts/cleanup.md#creator-owned-cleanup)
+  pass: Claude Code documents that deletion can remove a session's worktree.
+
 ## Close finished writers
 
 Every `shift wake` closes this host's sessions of writers whose execution completed, including
@@ -408,6 +446,9 @@ for example by relaying the request through another session. Rerun `shift claude
   `shift action --action released` for each such item and launches it during that turn.
 - **`app-or-terminal`:** Phalanx starts that writer in the configured terminal. Choose this to keep
   unattended dispatch working.
+
+To dispatch unattended without terminal windows, use [`background`](#background-writers) instead;
+those writers don't appear as sessions the app started.
 
 ### Messages and permissions
 

@@ -173,6 +173,8 @@ stopping on success. Latest runs derive pending/failed/deployed flags. A failure
 past the window and through pending reruns, until that commit passes or a later commit on the
 mapped base branch that contains it does. Each pass searches the branch's 20 newest first-parent
 commits; recovery is recorded as `deployed` with the passing commit in `deployment.recovered_by`.
+To bound GitHub requests, each pass rechecks at most five recorded failures per repository,
+least recently checked first.
 Only failed and missing checks become Captain actions. After the window,
 success clears, failure stays and pending becomes owner-notifying `deployment_missing`.
 Changing/removing configuration retires old signals without provider reads. These observations

@@ -11,6 +11,7 @@ from functools import partial
 import json
 import os
 from pathlib import Path
+import random
 import re
 import shutil
 import subprocess
@@ -49,6 +50,8 @@ HEARTBEAT_SECONDS = 60
 BACKOFF_SECONDS = 60
 # Newest base-branch commits searched for a pass after a failed post-merge check.
 RECOVERY_COMMITS = 20
+# Recorded post-merge failures rechecked per repository each pass; the rest take turns.
+RECOVERY_CHECKS = 5
 MAX_REASON = 4000
 MAX_CONFIG_BYTES = 1024 * 1024
 _HIDDEN = {"PHALANX_RUNNER_TOKEN", "PHALANX_OWNER_TOKEN", "PHALANX_GITHUB_TOKEN"}
@@ -129,6 +132,7 @@ class Reconciler:
         self.ledger = Ledger(self.state / LEDGER)
         self.base_runs = {}
         self.base_checks = {}
+        self.failure_turns = {}
         for repo, mapping in config.get("repositories", {}).items():
             check = mapping.get("post_merge_check")
             if check is not None and (not isinstance(check, str) or not check.strip() or len(check) > 255):
@@ -375,6 +379,27 @@ class Reconciler:
         for execution in scan("Stopped executions with pending PRs", "closed", pending_terminal_pr="true"):
             if execution.get("outcome") in ("cancelled", "failed") and execution.get("primary_pr_url"):
                 yield execution
+        failures = {}
+        for execution in self.deployments(scan, errors):
+            repo = execution["repository_id"]
+            deployment = execution.get("deployment") or {}
+            if (deployment.get("state") == "failed"
+                    and deployment.get("check_name") == self.config["repositories"][repo]["post_merge_check"]):
+                failures.setdefault(repo, []).append(execution)
+            else:
+                yield execution
+        for repo, recorded in failures.items():
+            # Least recently checked first. Shuffling the unchecked ones keeps restarts from favoring the same few.
+            random.shuffle(recorded)
+            recorded.sort(key=lambda execution: self.failure_turns.get(execution["id"], 0))
+            for execution in recorded[:RECOVERY_CHECKS]:
+                if self.backoff.get(repo, 0) > self.clock():
+                    break  # Keep the unread failures' turns.
+                self.failure_turns[execution["id"]] = max(self.failure_turns.values(), default=0) + 1
+                yield execution
+
+    def deployments(self, scan, errors):
+        """Checked-in executions whose post-merge check still needs observing."""
         mappings = {repo: mapping for repo, mapping in self.config.get("repositories", {}).items()
                     if mapping.get("post_merge_check")}
         if not mappings:
@@ -443,7 +468,7 @@ class Reconciler:
             pull, duplicate_count = self.find_pull(github, owner, branch, primary)
         body = {"observed_at": datetime.now(UTC).isoformat()}
         checks = ()
-        evidence = None
+        evidence = recovery_error = None
         if pull is None:
             if execution.get("outcome") == "ready_for_check_in":
                 raise ReconcilerError("Completed ready execution's primary PR was not found")
@@ -478,7 +503,7 @@ class Reconciler:
                 check = self.config["repositories"][repo].get("post_merge_check")
                 # Deployment outages must not delay recording the merge itself.
                 if check and execution.get("outcome") == "checked_in":
-                    body["deployment"] = self.deployment(
+                    body["deployment"], recovery_error = self.deployment(
                         github, repo, pull.merge_commit_sha, check, base, execution.get("deployment"))
             draft_only = execution["publication_mode"] == "draft"
             if pull.state == "open" and not draft_only and execution.get("outcome") != "ready_for_check_in":
@@ -502,6 +527,8 @@ class Reconciler:
                 body["feedback"] = [_clip(text) for _, text in self.feedback(github, pull.number)[:50]]
         execution_path = f"/v1/items/{quote_segment(item_id)}/executions/{quote_segment(execution['id'])}"
         result = self.api.call(execution_path + "/github-observation", body)
+        if recovery_error is not None:
+            raise recovery_error  # The known failure is posted; now log the error and back off.
         if evidence is not None:
             self.record_runs(github, repo, base, pull, evidence)
         if not checks or result["local_checks_recorded"]:
@@ -596,6 +623,8 @@ class Reconciler:
         return resolutions
 
     def deployment(self, github, repo, commit, name, base, previous=None):
+        """Return the deployment state and any error that cut its recovery search short."""
+        error = None
         result = {"commit": commit, "check_name": name, "state": self.check_state(github, commit, name)}
         if result["state"] == "pending" and previous and all(
                 previous.get(key) == value for key, value in dict(result, state="failed").items()):
@@ -604,11 +633,11 @@ class Reconciler:
             # A fix or revert lands as a later commit; this commit's own check may never pass.
             try:
                 recovered_by = self.recovery(github, repo, commit, name, base)
-            except GitHubError:
-                recovered_by = None  # Report the known failure; a later pass retries recovery.
+            except GitHubError as failure:
+                recovered_by, error = None, failure  # Still report the known failure.
             if recovered_by:
                 result.update(state="deployed", recovered_by=recovered_by)
-        return result
+        return result, error
 
     def recovery(self, github, repo, commit, name, base):
         """The newest later base-branch commit that contains this one and passes the check, or None."""
