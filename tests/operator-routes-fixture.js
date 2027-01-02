@@ -120,7 +120,7 @@
     repository_id: "churchtree-with-a-long-repository-name", writer: { ...row.writer, captain_id: "captain-long-title" } });
   let ageOffset = 0, prerequisiteActor = false;
   const hb1 = "b".repeat(32) + "--hb1-heartbeat";
-  const waitingRow = () => ({ ...row, status: "waiting_for_input", outcome: null, output: null, closed_at: null,
+  const waitingRow = () => ({ ...row, status: prerequisiteActor ? "queued" : "waiting_for_input", outcome: null, output: null, closed_at: null,
     stage: "development", version: 3, wait_reason: approval, resume_trigger: approval,
     next_action: "The owner answers the open question", dispatch: { position: 2, of: 5 },
     next_step: { summary: "The writer asked the owner a question", action: "The owner answers the open question",
@@ -893,8 +893,10 @@
     await new Promise(resolve => app.win.requestAnimationFrame(resolve));
     prerequisiteActor = true;
     app = await load("/operator/");
-    await until(() => app.doc.querySelector(".sec-needs [data-item]"));
-    app.doc.querySelector(".sec-needs [data-item]").click();
+    const blockedRow = () => app.doc.querySelector('[data-item="' + execution + '"]');
+    await until(blockedRow);
+    assert(!blockedRow().closest(".sec-needs"), "Work waiting on a prerequisite does not need the owner");
+    blockedRow().click();
     await until(() => app.doc.querySelector(".next-step"));
     const who = [...app.doc.querySelectorAll(".next-step a")].find(link => link.textContent === "HB1 heartbeat" &&
       !link.closest(".chain"));

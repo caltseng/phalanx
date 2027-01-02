@@ -672,3 +672,85 @@ func TestNoneMatchParsesEntityTagLists(t *testing.T) {
 		}
 	}
 }
+
+func TestNeedsYouCountsExactlyTheItemsWhoseNextStepIsTheOwners(t *testing.T) {
+	cancelled := Cancelled
+	for _, test := range []struct {
+		name, trigger     string
+		stopping, pending *Status
+		live              bool
+		want              int64
+	}{
+		{name: "question for the owner", trigger: "owner reply", live: true, want: 1},
+		{name: "question without a writer", trigger: "owner reply", want: 1},
+		{name: "question while the writer stops", trigger: "owner reply", stopping: &cancelled, live: true},
+		{name: "question while a Captain records the stop", trigger: "owner reply", stopping: &cancelled},
+		{name: "question while the final record is saved", trigger: "owner reply", pending: &cancelled},
+		{name: "question for a Captain", trigger: captainReply},
+		{name: "question for a Captain while the writer stops", trigger: captainReply, stopping: &cancelled, live: true},
+		{name: "five failures before waits named a Captain", trigger: "owner intervention"},
+		{name: "five failures with a live writer", trigger: "owner intervention", live: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			app, db := writerStore(t, 2, 1)
+			ctx := t.Context()
+			if _, err := db.Exec(`INSERT INTO operator_change VALUES ('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
+				INSERT INTO issue_scout_settings(id) VALUES (1);
+				UPDATE work_items SET request_json='{"goal":"Ask","target":"checked_in"}'`); err != nil {
+				t.Fatal(err)
+			}
+			if test.live {
+				if _, err := app.RegisterWriter(ctx, "up", "execution", contract.WriterRegistration{ExpectedVersion: "1",
+					CaptainID: "captain", Runtime: "codex", Nonce: "needs-you-count-0001", TokenDigest: contract.Digest("needs")}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			state := Start(MergedTarget, ReadyMode)
+			state.Status, state.Wait = WaitingForInput, &Wait{"Which one?", test.trigger}
+			state.Stopping, state.PendingOutput = test.stopping, test.pending
+			text, err := contract.Canonical(state)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec("UPDATE executions SET state_json=?,updated_at=? WHERE id='execution'", text, timestamp(time.Now())); err != nil {
+				t.Fatal(err)
+			}
+			overview, err := app.OperatorOverview(ctx, ConditionalRead{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			count := overview.Body.(map[string]any)["sections"].(map[string]int64)["needs_you"]
+			list, err := app.OperatorList(ctx, contract.OperatorQuery{Kind: "open", Limit: 25}, ConditionalRead{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			encoded, err := json.Marshal(list.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var page struct {
+				Items []struct {
+					ID       string `json:"id"`
+					NextStep struct {
+						Actor struct {
+							Kind string `json:"kind"`
+						} `json:"actor"`
+					} `json:"next_step"`
+				} `json:"items"`
+			}
+			if err := json.Unmarshal(encoded, &page); err != nil {
+				t.Fatal(err)
+			}
+			rows, found := int64(0), false
+			for _, item := range page.Items {
+				found = found || item.ID == "execution"
+				if item.NextStep.Actor.Kind == "owner" {
+					rows++
+				}
+			}
+			if !found || count != test.want || rows != test.want {
+				t.Fatalf("counted %d and listed %d for the owner, want %d: %s", count, rows, test.want, encoded)
+			}
+		})
+	}
+}

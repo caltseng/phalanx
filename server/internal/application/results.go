@@ -77,6 +77,11 @@ func checkAttempt(tx storage.Tx, writerID, executionID string, state State, atte
 // only a question a writer asks waits on the owner.
 const captainReply = "Captain reply"
 
+// waitsOnCaptain also covers work that stopped after five failures before those waits named a Captain.
+func waitsOnCaptain(trigger string) bool {
+	return trigger == captainReply || trigger == "owner intervention"
+}
+
 func stalledRework(tx storage.Tx, executionID string, next State) (map[string]any, error) {
 	const repeatLimit = 2
 	text := func(value *string) string {

@@ -881,6 +881,14 @@
       asked.textContent.includes("Which finding applies?") && !asked.querySelector(".ask, .cmd"),
     "A question for a Captain and a session notice are neutral and give the owner no reply command");
     item("run").click();
+    const stoppingTotal = headerNeeds().textContent;
+    for (const kind of ["writer", "server"]) {
+      running.nextStep = { ...running.nextStep, summary: "Stopping", actor: { ...running.nextStep.actor, kind } };
+      refresh();
+      await tick();
+      assert(!section("needs").contains(item("run")) && headerNeeds().textContent === stoppingTotal,
+        "A question on stopping work is neither listed nor counted");
+    }
     Object.assign(running, ownStatus);
     delete running.waitReason;
     captainQuestion = null;

@@ -431,10 +431,16 @@ class ShiftWakeTest(ShiftFixture, unittest.TestCase):
         def escalated():
             return [flag for flag in self.api("/v1/flags")["flags"] if flag["kind"] == "owner_action"]
 
+        unknown = [*command[:2], "0" * 32, *command[3:], "--reason", "Problem", "--action", "Act"]
+        refused = self.shift_cli(*unknown)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("is not live", refused.stderr)
+        self.assertEqual(escalated(), [])
         raised = self.shift_cli(*command, "--reason", "Three repairs failed", "--action", "Choose a branch to keep")
         self.assertEqual(raised.returncode, 0, raised.stderr)
         flag, = escalated()
         self.assertTrue(flag["notify_owner"])
+        self.assertEqual(flag["captain_id"], captain, "The escalation records who escalated")
         self.assertEqual((flag["reason"], flag["recovery"]), ("Three repairs failed", "Choose a branch to keep"))
         action, = required_flag_actions([flag], [], captain)
         self.assertIn("--clear", action["instruction"])

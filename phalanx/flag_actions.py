@@ -45,11 +45,11 @@ def review_flag(api, item_id, execution_id, kind, outcome, captain_id=None):
                body=body, key=f"flag-review-{execution_id}-{digest}")
 
 
-def escalate(api, item_id, execution_id, *, reason=None, action=None, clear=False):
+def escalate(api, captain_id, item_id, execution_id, *, reason=None, action=None, clear=False):
     """Put one problem a Captain can't settle in the owner's Needs you list, or remove it once settled."""
     if clear == bool(reason and reason.strip() and action and action.strip()) or (clear and (reason or action)):
         raise ValueError("Use --clear alone or provide --reason and --action")
-    key = {"kind": OWNER_ACTION, "item_id": item_id, "execution_id": execution_id}
+    key = {"kind": OWNER_ACTION, "item_id": item_id, "execution_id": execution_id, "captain_id": captain_id}
     if clear:
         return api("/v1/flags/clear", body=key)
     return api("/v1/flags", method="PUT", body={**key, "reason": reason, "recovery": action, "notify_owner": True})

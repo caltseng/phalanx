@@ -61,13 +61,58 @@ func storedFlag(row storage.FlagRecord) FlagView {
 		Reason: row.Reason, Recovery: row.Recovery, FirstSeen: row.FirstSeen, NotifyOwner: row.NotifyOwner, Source: "stored"}
 }
 
+// ownerAction is the problem a Captain escalated to the owner. An execution has one, whose
+// captain_id names the live Captain that last escalated it.
+const ownerAction = "owner_action"
+
+// openEscalation returns the execution's open escalation, whichever Captain raised it, after
+// verifying that a live Captain is acting.
+func (a *App) openEscalation(tx storage.Tx, key contract.FlagKey) (*storage.FlagRecord, error) {
+	if key.ItemID == "" || key.ExecutionID == "" || key.CaptainID == "" {
+		return nil, &Conflict{"An escalation names its item, execution and the Captain acting on it"}
+	}
+	_, live, err := liveSnapshot(tx, a.Clock().UTC())
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := live[key.CaptainID]; !ok {
+		return nil, &Conflict{"Captain " + key.CaptainID + " is not live; only a live Captain escalates to the owner or clears an escalation"}
+	}
+	if _, err := executionRow(tx, key.ItemID, key.ExecutionID); err != nil {
+		return nil, err
+	}
+	rows, err := tx.StoredFlags(key.ExecutionID)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if row.Kind == ownerAction && row.ItemID == key.ItemID {
+			return &row, nil
+		}
+	}
+	return nil, nil
+}
+
 func (a *App) RaiseFlag(ctx context.Context, request contract.Flag) (any, error) {
 	var result any
 	err := a.Store.Write(ctx, func(tx storage.Tx) error {
 		now := timestamp(a.Clock())
+		firstSeen := now
+		if request.Kind == ownerAction {
+			open, err := a.openEscalation(tx, request.FlagKey)
+			if err != nil {
+				return err
+			}
+			if open != nil {
+				firstSeen = open.FirstSeen
+				if _, err := tx.ClearFlag(open.Kind, open.ItemID, open.ExecutionID, open.CaptainID); err != nil {
+					return err
+				}
+			}
+		}
 		row, err := tx.RaiseFlag(storage.FlagRecord{Kind: request.Kind, ItemID: request.ItemID, ExecutionID: request.ExecutionID,
 			CaptainID: request.CaptainID, Reason: request.Reason, Recovery: request.Recovery, NotifyOwner: request.NotifyOwner,
-			FirstSeen: now, UpdatedAt: now})
+			FirstSeen: firstSeen, UpdatedAt: now})
 		if err != nil {
 			return err
 		}
@@ -83,7 +128,17 @@ func (a *App) ClearFlag(ctx context.Context, request contract.FlagKey) (any, err
 		return nil, &Conflict{"Record the outcome of reviewing this merge with `review-flag`; it cannot be cleared without one"}
 	}
 	err := a.Store.Write(ctx, func(tx storage.Tx) error {
-		cleared, err := tx.ClearFlag(request.Kind, request.ItemID, request.ExecutionID, request.CaptainID)
+		captainID := request.CaptainID
+		if request.Kind == ownerAction {
+			open, err := a.openEscalation(tx, request)
+			if err != nil {
+				return err
+			}
+			if open != nil {
+				captainID = open.CaptainID
+			}
+		}
+		cleared, err := tx.ClearFlag(request.Kind, request.ItemID, request.ExecutionID, captainID)
 		if err != nil {
 			return err
 		}

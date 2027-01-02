@@ -300,9 +300,10 @@
     return flag.notifyOwner && !["orphan_session", "captain_app_recovery"].includes(flag.kind);
   }
 
-  // Phalanx raises some questions itself; those wait on a Captain, not the owner.
+  // The server names who acts next: a Captain answers questions Phalanx raises itself, and nobody
+  // answers one on work that is stopping. The server's needs_you count follows the same rule.
   function asksOwner(item) {
-    return item.status === "waiting_for_input" && item.nextStep?.actor.kind !== "captain";
+    return item.status === "waiting_for_input" && (!item.nextStep || item.nextStep.actor.kind === "owner");
   }
 
   function tone(item) {
