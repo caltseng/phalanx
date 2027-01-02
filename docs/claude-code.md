@@ -245,7 +245,7 @@ make the keeper stop recovering until Phalanx is updated.
 | A new session closed before recording anything | Repeats that start once |
 | A requested start is still waiting, for example at a prompt | Nothing; the owner answers it, or uses `--restart` after verifying that it closed |
 | The Captain being replaced came back or already has a successor | Drops the replacement that never registered |
-| A retiring Captain's session stopped before its successor registered | Resumes the retiring Captain and keeps the successor's start. If that resume shows no activity for ten minutes, starts one successor as above |
+| A retiring Captain's session stopped before its successor registered | Resumes the retiring Captain and keeps the successor's start. If that Captain doesn't come back, returns to the start that is already waiting and adds no other |
 | A retiring Captain's successor took over and later ended | Never resumes the retiring Captain. Treats the successor as the Captain that ended, so an owner stop holds |
 | No Claude Code Captain has run on this host | Nothing; [start the first one](#start-a-captain) yourself |
 

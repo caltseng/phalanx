@@ -188,7 +188,8 @@ def _handoff_kickoff(kickoff, session_id):
     identity = (f"Your native session ID is {session_id}." if session_id
                 else "Your native session ID is the value of CLAUDE_CODE_SESSION_ID.")
     return (f"{identity} Before you register, schedule your own wakes with a recurring `CronCreate` task "
-            "(`*/5 * * * *`).\n\n"
+            "(`*/5 * * * *`). Then check your predecessor with `phx shift status --captain <its Captain ID>`: if it "
+            "already has another successor that hasn't ended, don't register; stop and tell the owner.\n\n"
             + (kickoff.replace("<your native session ID>", session_id) if session_id else kickoff))
 
 
@@ -257,10 +258,15 @@ def _offer_app_start(config_path, record, text, title):
                     "--refused and its exact text."}
 
 
-def _took_over(successor, charter_revision):
-    """Whether this ended successor had replaced its predecessor, or left on an owner stop that still holds."""
+def _took_over(successor, predecessor, charter_revision):
+    """Whether this ended successor had replaced its predecessor, or left on an owner stop that still holds.
+
+    Wakes on trial don't count once the predecessor has outlived it.
+    """
     return bool(successor["successors"] or _stopped(successor, charter_revision)
-                or successor["wake_count"] >= SUCCESSOR_WAKES and not successor.get("launch_blocker"))
+                or successor["wake_count"] >= SUCCESSOR_WAKES and not successor.get("launch_blocker")
+                and datetime.fromisoformat(successor["heartbeat_at"])
+                > datetime.fromisoformat(predecessor["heartbeat_at"]))
 
 
 def _replaced(row, rows, charter_revision):
@@ -271,7 +277,7 @@ def _replaced(row, rows, charter_revision):
     """
     if row["state"] == "active" and row.get("handoff_note"):
         successors = [other for other in rows if other.get("parent_id") == row["id"]]
-        return any(other["state"] != "ended" or not row["live"] and _took_over(other, charter_revision)
+        return any(other["state"] != "ended" or not row["live"] and _took_over(other, row, charter_revision)
                    for other in successors)
     return bool(row["successors"])
 
@@ -446,6 +452,10 @@ def _open_captain(api, config, config_path, command, cwd, resume, restart, keepe
             retiring = record.get("predecessor")
         elif record and registered.get(record["session_id"], {}).get("id") == parent:
             retiring = {key: record[key] for key in ("session_id", "cwd", "process") if key in record}
+        if record and record.get("parent") == parent and not record.get("handoff"):
+            # This Captain is back at work, so the keeper recovers it first again.
+            record = {**record, "handoff": True}
+            write_json(record_path, record, indent=2, newline=True)
         if predecessor["successors"]:
             checked = successor_status(api, predecessor)
             begun = record and record.get("parent") == parent and record["session_id"] not in registered
@@ -587,6 +597,16 @@ def _open_captain(api, config, config_path, command, cwd, resume, restart, keepe
             if stopped(row["id"]):
                 return {"status": "registered", **found,
                         "next": "This Captain was ending on a `Stop condition met:` note, so it is not replaced."}
+            if record.get("successor"):
+                # Its successor's start may still be waiting for the owner, so go back to that start instead
+                # of adding another. Without `handoff`, no later pass tries this Captain again first.
+                start = {key: value for key, value in record["successor"].items() if key != "handoff"}
+                if not Path(start["cwd"]).is_dir():
+                    start["cwd"] = str(Path(cwd or Path.cwd()).resolve())
+                write_json(record_path, start, indent=2, newline=True)
+                return {"status": "pending", "session_id": start["session_id"], "cwd": start["cwd"],
+                        "next": f"Captain {row['id']} did not come back, and its successor was already requested. "
+                                "Look for that start and answer any prompt there."}
             return begin(row["id"], directory if Path(directory).is_dir() else cwd or Path.cwd())
         elif not waiting:
             resume = True
