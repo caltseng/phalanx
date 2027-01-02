@@ -181,6 +181,11 @@ python -m phalanx reply ITEM_ID EXECUTION_ID "Use the existing interface" --vers
 
 Use `--answered-by captain` when the Captain answered a routine question itself. Reuse the same key and body when retrying after a lost response. The reply queues the same stage for the retained writer, which reads it as `last_reply` from `work status`.
 
+## Hand work to another Captain
+
+Run `phx handoff <item> --to <captain>` in your own terminal, or use **Hand off** in Scribe. See
+[the owner flow](direct-sessions.md#hand-work-to-another-captain).
+
 ## Pause dispatch by provider
 
 Besides the global pause, the owner can pause one Captain runtime (such as `codex` or `copilot-app`) or one account of it, so an exhausted provider does not block a funded one:

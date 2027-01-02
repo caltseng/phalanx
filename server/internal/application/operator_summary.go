@@ -58,6 +58,7 @@ type OperatorSummary struct {
 	Delivery                 *operatorDelivery    `json:"delivery"`
 	Deployment               json.RawMessage      `json:"deployment"`
 	Writer                   *operatorWriter      `json:"writer"`
+	Handoff                  *handoffView         `json:"handoff,omitempty"`
 	*OperatorBrief
 }
 

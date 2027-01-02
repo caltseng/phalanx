@@ -125,7 +125,8 @@
   // A Google viewer session may only read the board: drop every write and owner-only read
   // from the board source so the shell and board hide their controls.
   function readOnly(source) {
-    for (const name of ["create", "repositories", "capacity", "saveCapacity", "saveScoutSettings", "decideScout", "retryFinalization"]) {
+    for (const name of ["create", "repositories", "capacity", "saveCapacity", "saveScoutSettings", "decideScout", "retryFinalization",
+      "handoff"]) {
       delete source[name];
     }
     source.readOnly = true;

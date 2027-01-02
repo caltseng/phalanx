@@ -173,6 +173,32 @@ func (tx *Tx) TransferCaptainWriters(from, to string) error {
 	return err
 }
 
+func (tx *Tx) AssignWriterCaptain(writerID, captainID string) error {
+	_, err := tx.conn.ExecContext(tx.ctx, "UPDATE writers SET captain_id=? WHERE id=? AND ended_at IS NULL", captainID, writerID)
+	return err
+}
+
+// OpenItemHandoffs maps each open execution the owner handed to a Captain to its handoff record.
+func (tx *Tx) OpenItemHandoffs() (map[string]string, error) {
+	rows, err := tx.conn.QueryContext(tx.ctx, `SELECT execution.id,receipt.response_json FROM request_receipts AS receipt
+		JOIN executions AS execution ON execution.id=receipt.idempotency_key
+		WHERE receipt.scope=? AND execution.status NOT IN (`+tx.text("completed")+`,`+tx.text("failed")+`,`+tx.text("cancelled")+`)`,
+		storage.ItemHandoffScope)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := map[string]string{}
+	for rows.Next() {
+		var id, record string
+		if err := rows.Scan(&id, &record); err != nil {
+			return nil, err
+		}
+		result[id] = record
+	}
+	return result, rows.Err()
+}
+
 func (tx *Tx) AbandonCaptainIntents(id, now string) error {
 	_, err := tx.conn.ExecContext(tx.ctx, `UPDATE writers SET abandoned_at=? WHERE captain_id=?
 		AND confirmed_at IS NULL AND abandoned_at IS NULL AND ended_at IS NULL`, now, id)
