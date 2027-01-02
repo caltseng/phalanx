@@ -17,8 +17,8 @@ Set the shift config's `runtime` to `claude-code`. `session_workspace` is not ne
   trust decision. Name either client by its bare name on `PATH` or an absolute path; see
   [host tools](host-tools.md). On Windows, name a `.cmd` client by its bare name on `PATH`; `start` cannot run
   one from a full path that contains spaces.
-  Phalanx adds `--no-chrome`, because writers don't need the owner's browser. To give writers
-  browser tools, add `--chrome` here; see [Startup questions](#startup-questions).
+  Phalanx adds `--no-chrome`, because writers and Captains don't need the owner's browser. To give
+  them browser tools, add `--chrome` here; see [Startup questions](#startup-questions).
 - Optional `claude_code_terminal` is an argv prefix that opens a new visible terminal and runs
   the rest of its arguments in the current directory, such as `["cmd", "/c", "start", ""]` on
   Windows. The empty argument is the window title that `start` expects; keep it. Without this
@@ -313,8 +313,8 @@ to use a detected Chrome extension. Phalanx never answers such a question or cha
 
 - **Chrome.** [`--no-chrome`](https://code.claude.com/docs/en/chrome) keeps browser tools off for that
   one session, and version 2.1.356 then skips its Chrome question. It is added to terminal and
-  [background](#background-writers) writers. Captains start without it, and the desktop app decides
-  for its own sessions.
+  [background](#background-writers) writers, and to every terminal Captain start, successor, resume and
+  keeper recovery. The desktop app decides for its own sessions.
 - **Any other question.** If a terminal writer has recorded nothing two minutes after its start was requested,
   rerunning `shift claude-writer` looks for its process on this host:
 

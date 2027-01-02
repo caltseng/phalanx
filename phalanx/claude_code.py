@@ -273,8 +273,8 @@ def _carrying(worktree, nonce, home=None):
     return started, starting
 
 
-def _without_browser(command):
-    """Keep the owner's browser out of writers, which also skips Claude Code's startup question about it.
+def without_browser(command):
+    """Keep the owner's browser out of Phalanx sessions, which also skips Claude Code's startup question about it.
 
     The owner's own --chrome in claude_code wins. This declines browser tools for one session only.
     """
@@ -311,7 +311,7 @@ def writer_launch(launch, *, command=None, mode="terminal", home=None):
             unclear = (f"Claude Code session {starting[0]} has this writer nonce queued but has not recorded its "
                        "first message; open it, answer any prompt there, then rerun")
     title = launch.get("session_name") or "Phalanx writer"
-    client = _without_browser(command or ["claude"])
+    client = without_browser(command or ["claude"])
     # `initiation` says who wants the task: the owner told this Captain to start writers as sessions.
     # The app decides separately whether the current turn may start one.
     return {"session_id": session["session_id"] if session else session_id, "worktree": worktree, "nonce": nonce,

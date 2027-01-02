@@ -106,7 +106,11 @@ class ClaudeCaptainSessionTest(ShiftFixture, unittest.TestCase):
         """Return the client arguments and directory of the only terminal opened since the last call."""
         call, = self.popen.call_args_list
         self.popen.reset_mock()
-        return call.args[0][2:], call.kwargs["cwd"]
+        arguments = call.args[0][2:]
+        # Every start, successor, resume and keeper recovery skips the startup question about Chrome.
+        if arguments[1:]:  # Without arguments it only opens a trust prompt for the owner.
+            self.assertEqual([part for part in arguments if "chrome" in part], ["--no-chrome"])
+        return arguments, call.kwargs["cwd"]
 
     def transcript(self, session_id, *, at=None, cwd=None):
         path = claude_code.transcript_path(cwd or self.cwd, session_id)
@@ -133,7 +137,7 @@ class ClaudeCaptainSessionTest(ShiftFixture, unittest.TestCase):
         self.assertEqual((first["status"], cwd), ("starting", str(self.cwd)))
         self.assertEqual(arguments[:3], [sys.executable, "--session-id", session_id])
         self.assertFalse(claude_captain.HEADLESS & set(arguments))
-        self.assertNotRegex(arguments[3], r"[\"'\n\\]")
+        self.assertNotRegex(arguments[-1], r"[\"'\n\\]")
         kickoff = (self.home / "captain-claude.claude-captain.md").read_text(encoding="utf-8")
         self.assertIn(f"`phx shift start --session-ref {session_id}`", kickoff)
         self.assertIn("`phx shift` means `phx-command`", kickoff)
@@ -155,6 +159,11 @@ class ClaudeCaptainSessionTest(ShiftFixture, unittest.TestCase):
         writer = self.api(f"/v1/operator/items/{item['id']}")["item"]["writer"]
         self.assertEqual((writer["id"], writer["captain_id"]), (reserved["writer"]["id"], other["id"]))
         self.assertTrue(Path(reserved["worktree"]).is_dir())
+
+    def test_owner_choice_of_browser_tools_wins(self):
+        self.config["claude_code"] = [sys.executable, "--chrome"]
+        arguments = self.open()["argv"]
+        self.assertEqual([part for part in arguments if "chrome" in part], ["--chrome"])
 
     def test_restart_repeats_the_same_session_only_when_attested(self):
         session_id = self.open()["session_id"]
