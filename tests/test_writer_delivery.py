@@ -1113,6 +1113,18 @@ class WriterDeliveryTest(WriterBase, unittest.TestCase):
             self.assertEqual((page["items"][0]["outcome"], page["items"][0]["delivery"]["merge_commit"]),
                              ("checked_in", MERGE))
             self.assertEqual(page["items"][0]["deployment"]["state"], state)
+        # A later commit's pass is recorded with the commit that ended the failure.
+        recovered = dict(body["deployment"], state="deployed", recovered_by=OTHER)
+        observe(deployment=recovered)
+        flag, = [flag for flag in self.ok("/v1/flags", OWNER)["flags"] if flag["execution_id"] == binding["id"]]
+        self.assertEqual(flag["kind"], "deployed")
+        self.assertIn(OTHER, flag["reason"])
+        self.assertEqual(self.ok("/v1/operator/executions?kind=closed", OWNER)["items"][0]["deployment"], recovered)
+        for invalid in (dict(recovered, state="failed"), dict(recovered, recovered_by=MERGE),
+                        dict(recovered, recovered_by="short")):
+            self.ok(path + "/github-observation", RUNNER,
+                    dict(body, observed_at=datetime.now(UTC).isoformat(), deployment=invalid), 422)
+        observe()
         # A delayed older snapshot cannot restore a previous failed state.
         stale = dict(body, deployment=dict(body["deployment"], state="failed"),
                      observed_at=(datetime.now(UTC) - timedelta(minutes=5)).isoformat())

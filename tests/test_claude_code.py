@@ -177,6 +177,7 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         with self.assertRaisesRegex(ShiftError, "needs claude_code_terminal"):
             self.load_launcher(claude_code_launch="app-or-terminal")
         self.load_launcher(claude_code_launch="app-or-terminal", claude_code_terminal=["term"])
+        self.load_launcher(claude_code_launch="background")  # Needs no terminal.
 
     def test_app_values_must_match_each_other(self):
         self.assertIsNone(claude_code.app_link(None, None))
@@ -211,10 +212,12 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         environment = {"PATH": inherited, "CLAUDE_CONFIG_DIR": "kept", "CLAUDECODE": "1",
                        "CLAUDE_CODE_SESSION_ID": "captain", "CLAUDE_CODE_HOST_SESSION_ID": "local_captain", "CLAUDE_CODE_MESSAGING_TOKEN": "captain"}
         with (mock.patch.dict(os.environ, environment, clear=True),
+              mock.patch.object(tool_path, "_temporary_roots", return_value=set()),
               mock.patch.object(tool_path, "_installed_path",
                                 return_value=[inherited + os.sep, "", installed, installed])):
             self.assertEqual(claude_code.writer_environment(), {
-                "PATH": os.pathsep.join([inherited, installed]), "CLAUDE_CONFIG_DIR": "kept"})
+                "PATH": os.pathsep.join([inherited, installed]), "CLAUDE_CONFIG_DIR": "kept",
+                **({"NODEFAULTCURRENTDIRECTORYINEXEPATH": "1"} if os.name == "nt" else {})})
         if os.name == "nt":
             self.assertTrue(tool_path._installed_path())
         else:
@@ -265,6 +268,7 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         installed.mkdir()
         launcher = Path(shutil.copy(sys.executable, installed / ("term.exe" if os.name == "nt" else "term")))
         with (mock.patch.object(tool_path, "_installed_path", return_value=[str(installed)]),
+              mock.patch.object(tool_path, "_temporary_roots", return_value=set()),
               mock.patch.object(claude_code.subprocess, "Popen") as popen):
             claude_code.start([sys.executable], self.home, ["term"])
         self.assertTrue(os.path.samefile(popen.call_args.args[0][0], launcher))
@@ -519,11 +523,67 @@ class ClaudeCodeCaptainTest(ShiftFixture, unittest.TestCase):
         with self.assertRaisesRegex(ShiftError, "runs in a terminal"):
             run(app_session=APP_LOCAL)
 
-    def test_terminal_mode_rejects_app_options(self):
-        _, _, _, _, run = self.reserve("terminal")
-        for options in ({"refused": "x"}, {"app_session": APP_LOCAL}):
-            with self.subTest(options=options), self.assertRaisesRegex(ShiftError, "claude_code_launch"):
-                run(**options)
+    def test_modes_without_the_app_reject_app_options(self):
+        for mode in ("terminal", "background"):
+            _, _, _, _, run = self.reserve(mode)
+            for options in ({"refused": "x"}, {"app_session": APP_LOCAL}):
+                with self.subTest(mode=mode, options=options), self.assertRaisesRegex(ShiftError, "claude_code_launch"):
+                    run(**options)
+
+    def fake_client(self, body):
+        """A client that logs its arguments and directory, then behaves as `body` says."""
+        script = self.home / "client.py"
+        script.write_text("import json, os, sys, time\n"
+                          f"with open({str(self.home / 'starts.jsonl')!r}, 'a', encoding='utf-8') as log:\n"
+                          "    log.write(json.dumps({'argv': sys.argv[1:], 'cwd': os.getcwd(),\n"
+                          "                          'marked': 'CLAUDECODE' in os.environ}) + '\\n')\n"
+                          f"{body}\n", encoding="utf-8")
+        return [sys.executable, str(script), "--permission-mode", "manual"]
+
+    def starts(self):
+        log = self.home / "starts.jsonl"
+        return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+
+    def test_background_writer_starts_once_without_a_terminal_and_is_confirmed_by_nonce(self):
+        client = self.fake_client("print('backgrounded 44ef2d3c\\n  claude attach 44ef2d3c    open in this terminal')")
+        _, _, _, launch, run = self.reserve("background", claude_code=client)
+        nonce = launch["session_identity"]["writer_nonce"]
+        worktree = Path(launch["worktree"]).resolve()
+        with mock.patch.dict(os.environ, {"CLAUDECODE": "1"}):
+            first = run()
+        self.assertEqual((first["status"], first["background_id"]), ("starting", "44ef2d3c"))
+        started, = self.starts()
+        # Only the owner's own flags set permissions, and no ID is passed because --bg ignores it.
+        self.assertEqual(started["argv"][:4], ["--permission-mode", "manual", "--bg", "--name"])
+        self.assertEqual(started["argv"][5:], [claude_code.prompt(nonce)])
+        self.assertEqual(Path(started["cwd"]).resolve(), worktree)
+        self.assertFalse(started["marked"])
+        self.assertEqual(claude_code.kickoff_path(worktree).read_text(encoding="utf-8"), launch["kickoff"])
+        self.assertEqual(run()["status"], "pending")
+        self.assertEqual(len(self.starts()), 1)
+        self.record(launch, APP_TRANSCRIPT)
+        confirmed = run()
+        self.assertEqual((confirmed["status"], confirmed["session_id"]), ("confirmed", APP_TRANSCRIPT))
+        self.assertEqual(run(restart=True)["session_id"], APP_TRANSCRIPT)
+        self.assertEqual(len(self.starts()), 1)
+
+    def test_refused_background_start_is_retryable_and_an_unknown_one_is_not(self):
+        refuse = self.fake_client("sys.exit('Workspace not trusted. Run claude there once.')")
+        _, _, _, launch, run = self.reserve("background", claude_code=refuse)
+        for _ in range(2):
+            with self.assertRaisesRegex(ShiftError, "Workspace not trusted"):
+                run()
+        self.assertFalse(claude_code.kickoff_path(launch["worktree"]).exists())
+        with self.assertRaisesRegex(ShiftError, "not found"):
+            run(config={"claude_code": ["missing-claude"]})
+        for body in ("time.sleep(30)", "sys.exit(1)", "print('started')"):
+            with self.subTest(body=body):
+                client = self.fake_client(body)
+                with mock.patch.object(claude_code, "BACKGROUND_TIMEOUT_SECONDS", 2):
+                    self.assertEqual(run(config={"claude_code": client}, restart=True)["status"], "pending")
+                count = len(self.starts())
+                self.assertEqual(run(config={"claude_code": client})["status"], "pending")
+                self.assertEqual(len(self.starts()), count)
 
     def test_app_captain_takes_over_a_terminal_captain_with_its_writer(self):
         config, terminal, item, launch, run = self.reserve("terminal")

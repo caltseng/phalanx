@@ -138,6 +138,7 @@ var routes = []routeSpec{
 	{"/v1/merge-authorizations/withdraw", "POST", "mergeWithdraw", ownerOnly, browserOrigin, jsonBody, serveMergeWithdraw},
 	{"/v1/dispatch/settings", "GET", "dispatch", boardReader, noOrigin, noOptions, (*Handler).serveDispatch},
 	{"/v1/dispatch/settings", "PUT", "setDispatch", ownerOnly, browserOrigin, jsonBody, serveSetDispatch},
+	{"/v1/handoffs", "POST", "handoff", ownerOnly, browserOrigin, jsonBody | keyRequired, serveHandoff},
 	{"/v1/captains", "GET", "captains", boardReader, noOrigin, noOptions, (*Handler).serveCaptains},
 	{"/v1/captains", "POST", "captainRegister", ownerRunner, noOrigin, jsonBody | keyOptional | createdStatus, serveCaptainRegister},
 	{"/v1/captains/current", "GET", "captainCurrent", boardReader, noOrigin, noOptions, (*Handler).serveCaptainCurrent},
@@ -199,7 +200,6 @@ var routes = []routeSpec{
 	{"/v1/captains/{captainID}/quota", "PUT", "captainQuota", ownerRunner, noOrigin, jsonBody, (*Handler).serveCaptainQuota},
 	{"/v1/captains/{captainID}/remove", "POST", "captainRemove", ownerOnly, browserOrigin, jsonBody, serveCaptainRemove},
 	{"/v1/captains/{captainID}/retire", "POST", "captainRetire", ownerRunner, noOrigin, jsonBody, serveCaptainRetire},
-	{"/v1/captains/{captainID}/transfer", "POST", "captainTransfer", ownerOnly, browserOrigin, jsonBody, serveCaptainTransfer},
 }
 
 func match(path, method string) (route, string) {

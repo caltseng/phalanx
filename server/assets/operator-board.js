@@ -12,10 +12,11 @@
   const CHANGED_MS = 2400;
   const THEME_KEY = "phalanx-board-theme";
   const FILTER_NAMES = ["repository", "label", "status", "stage", "outcome", "closed_after", "q"];
-  const { h, safeUrl, readSignal, relativeAge } = window.PhalanxOperatorHelpers;
-  const { brand, label, epoch, localTime, stamp, sessionTarget, toolbarIcon, runtimeIcon, machineMarker } =
+  const { h, safeUrl, readSignal, relativeAge, copyText } = window.PhalanxOperatorHelpers;
+  const { brand, label, short, localTime, stamp, updateAge, sessionTarget, toolbarIcon, runtimeIcon, machineMarker,
+    reserveHelmets } =
     window.PhalanxOperatorFormat;
-  const { flagIndex, flagsFor, itemRow, closedRows, pager, section, list, flagGroup, flagGroups, captainRow } =
+  const { flagIndex, flagsFor, itemRow, closedRows, pager, section, list, flagGroup, flagKey, flagRows, captainRow } =
     window.PhalanxOperatorRows;
   const { renderDetail } = window.PhalanxOperatorDetail;
   const pageCount = count => count + " on this page";
@@ -108,7 +109,8 @@
    * delivery?: {mergeCommit, method?, mergedAt?} once GitHub shows the PR merged,
    * writer?: {state, runtime, captainId, sessionLink: {url, reason}, lastProgressAt?, progressNote?}.
    * Optional source.flags({signal}) resolves to {flags: [{kind, itemId?, executionId?, captainId?, reason,
-   * recovery, firstSeen, notifyOwner}]}, and source.captains({signal}) to {captains: [{id, sessionLink,
+   * recovery, firstSeen, notifyOwner, sessionId?, retained?}], subjects?: {[executionId]: {title, repo, prUrl?}}},
+   * which names flagged work outside the loaded pages, and source.captains({signal}) to {captains: [{id, sessionLink,
    * state, live, stale, heartbeatAt, wakeCount, compactionCount?, charterRevision?, focus, handoffNote?}]}.
    * source.detail({id, cursor, limit, signal}) resolves to
    * {item, attempt?, question?, dependencies?, events, nextCursor}.
@@ -362,12 +364,18 @@
 
     async function loadFlags() {
       const data = await guarded(state.flags, signal => source.flags({ signal }));
-      if (data) state.flags.rows = data.flags;
+      if (data) {
+        state.flags.rows = data.flags;
+        state.flags.subjects = data.subjects || {};
+      }
     }
 
     async function loadCaptains() {
       const data = await guarded(state.captains, signal => source.captains({ signal }));
-      if (data) state.captains.rows = data.captains;
+      if (data) {
+        state.captains.rows = data.captains;
+        reserveHelmets(data.captains);
+      }
     }
 
     async function loadOverview() {
@@ -605,7 +613,7 @@
       for (const [id, at] of state.changed) if (now - at >= CHANGED_MS) state.changed.delete(id);
       const focused = root.contains(document.activeElement) ? document.activeElement.dataset?.focus : null;
       const index = flagIndex(state.flags.rows);
-      const view = { captains: state.captains.rows, recordReport, retryControl };
+      const view = { captains: state.captains.rows, recordReport, retryControl, handoffControl };
       const expandedWork = expandedItem();
       const detailBox = (item, flags, detail, versionMismatch = detailVersionMismatch(item, detail)) =>
         renderDetail(item, flags, now, { ...view, detail, expandedAt: state.expandedAt,
@@ -620,10 +628,18 @@
         return row;
       };
       const titles = new Map();
+      const subjects = new Map();
       for (const item of lists.flatMap(kind => state[kind].rows)) {
         titles.set(item.id, item.title);
         if (item.itemId) titles.set(item.itemId, item.title);
+        const subject = { title: item.title, repo: item.repo,
+          prUrl: item.primaryPrUrl || (item.output?.kind === "pr" ? item.output.url : null) };
+        subjects.set(item.id, subject);
+        if (item.itemId) subjects.set(item.itemId, subject);
       }
+      for (const [id, subject] of Object.entries(state.flags.subjects || {})) subjects.set(id, subject);
+      const flagList = (flags, listKey) =>
+        flagRows(flags, subjects, now, state.flagGroups, view.captains, listKey);
       const needs = [];
       const active = [];
       const queued = [];
@@ -652,7 +668,10 @@
         else queued.push(item);
       }
       for (const item of needs) for (const flag of flagsFor(index, item)) shown.add(flag);
-      const looseNotify = state.flags.rows.filter(flag => flag.notifyOwner && !shown.has(flag));
+      // An owner notice brings along the other flags about its PR or item, so they stay one row.
+      const unshown = state.flags.rows.filter(flag => !shown.has(flag));
+      const notifyKeys = new Set(unshown.filter(flag => flag.notifyOwner).map(flag => flagKey(flag, subjects)));
+      const looseNotify = unshown.filter(flag => notifyKeys.has(flagKey(flag, subjects)));
       for (const flag of looseNotify) shown.add(flag);
       const otherFlags = state.flags.rows.filter(flag => !shown.has(flag));
       const totals = state.overview.data;
@@ -670,9 +689,10 @@
         sections.push(section("detail", item?.title || "Work detail", "", "", content));
       }
       if (page === "home" && enabled.open) {
-        const needRows = needs.map(item => renderRow(item, "open"));
+        const needRows = needs.map(item => renderRow(item, "needs"));
         const needContent = h("div", {});
         const scoutNeeds = state.overview.scoutNeeds || [];
+        if (needRows.length) needContent.append(list(needRows, "", "items"));
         for (const issue of scoutNeeds) {
           const row = h("div", { class: "block" },
             h("a", { href: safeUrl(issue.url, { httpsOnly: true }), text: issue.repository_id + " #" + issue.number }),
@@ -691,11 +711,8 @@
         }
         if (showPickupGroup) {
           const expanded = state.flagGroups.has(pickupGroup);
-          const disclosure = flagGroup(pickupGroup, expanded ? [...state.pickup.rows, ...heartbeat] : [],
-            titles, now, state.flagGroups, view.captains, {
-              title: "Pickup blocked", count: captainlessCount + " waiting", reason: noPickupCaptain,
-              notifyOwner: true, showAge: false
-            });
+          const disclosure = flagGroup(pickupGroup, captainlessCount + " waiting for a Captain", noPickupCaptain,
+            state.flagGroups, expanded && flagList([...state.pickup.rows, ...heartbeat], "more-pickup"));
           if (expanded) {
             if (state.pickup.failed || !state.pickup.updated || !state.pickup.rows.length) {
               disclosure.append(h("p", { text: state.pickup.failed ? "Could not load pickup waits."
@@ -706,12 +723,13 @@
           }
           needContent.append(h("div", { class: "rows flags" }, disclosure));
         }
-        if (looseNotify.length) needContent.append(h("div", { class: "rows flags" },
-          flagGroups(looseNotify, titles, now, state.flagGroups, view.captains)));
-        const needCount = needs.length + looseNotify.length + scoutNeeds.length + Number(captainlessCount > 0);
-        needContent.append(needRows.length || (!looseNotify.length && !captainlessCount)
-          ? list(needRows, state.open.updated ? "No work needing you on this page." : "Loading…", "items") : "");
-        sections.push(section("needs", "Needs you", pageCount(needCount), needCount ? "attn" : "", needContent));
+        if (looseNotify.length) needContent.append(...flagList(looseNotify, "more-needs"));
+        const needCount = needs.length + scoutNeeds.length;
+        if (!needCount && !looseNotify.length && !showPickupGroup) {
+          needContent.append(list([], state.open.updated ? "No work needing you on this page." : "Loading…", "items"));
+        }
+        sections.push(section("needs", "Needs you", pageCount(needCount + (needCount === 1 ? " item" : " items")),
+          needCount ? "attn" : "", needContent));
       }
       const scout = state.overview.scout;
       if (page === "home" && scout) {
@@ -749,7 +767,7 @@
       if (page === "home" && enabled.flags) {
         sections.push(section("flags", "Flags", otherFlags.length,
           otherFlags.some(flag => !["queue_backlogged", "deployed"].includes(flag.kind)) ? "wait" : "",
-          otherFlags.length ? h("div", { class: "rows flags" }, flagGroups(otherFlags, titles, now, state.flagGroups, view.captains))
+          otherFlags.length ? h("div", {}, flagList(otherFlags, "more-flags"))
             : h("p", { class: "empty", text: state.flags.failed ? "Flags unavailable." : "No flags. Nothing has drifted." })));
       }
       if (page === "home" && enabled.captains) {
@@ -757,7 +775,8 @@
         const current = state.captains.rows.filter(captain => captain.state !== "ended")
           .sort((a, b) => Number(b.live) - Number(a.live));
         const ended = state.captains.rows.filter(captain => captain.state === "ended");
-        const content = h("div", {}, list(current.map(captain => captainRow(captain, titles, now)),
+        const content = h("div", {}, list(current.map(captain => captainRow(captain, titles, now,
+          handoffControl({ captain }))),
           state.captains.failed ? "Captains unavailable." : "No live Captain.", "captains"));
         const machines = [...new Set(state.captains.rows.map(captain => captain.machineName).filter(Boolean))].sort();
         content.append(h("details", { class: "identity-legend", open: state.legendOpen },
@@ -874,7 +893,8 @@
         if (hostMerge?.id === item.id && !hostMerge.pending) hostMerge = undefined;
         return null;
       }
-      if (!source.authorizeMerge) return h("p", { class: "block", text: flag.recovery });
+      const reason = h("p", { text: flag.reason });
+      if (!source.authorizeMerge) return h("div", { class: "block" }, reason, h("p", { text: flag.recovery }));
       const mine = hostMerge?.id === item.id ? hostMerge : null;
       const button = h("button", { type: "button", text: "Allow host merge of this PR",
         "data-focus": "host-merge:" + item.id });
@@ -896,7 +916,17 @@
           }
         }
       });
-      return h("div", { class: "block" }, button, h("p", { role: "status", text: mine?.message || "" }));
+      return h("div", { class: "block" }, reason, button, h("p", { role: "status", text: mine?.message || "" }));
+    }
+
+    // Opens the owner's handoff dialog for one item or for a Captain's shift.
+    function handoffControl({ item, captain }) {
+      if (!source.openHandoff || item?.closedAt) return null;
+      const button = h("button", { type: "button", text: captain ? "Hand off…" : "Hand off this item…",
+        "aria-label": captain ? "Hand off work from Captain " + short(captain.id) : null,
+        "data-focus": "handoff:" + (captain || item).id });
+      button.addEventListener("click", () => source.openHandoff(button, { item, captain }, refreshAll));
+      return button;
     }
 
     function refreshAll() {
@@ -1016,6 +1046,24 @@
         }
         return;
       }
+      const flagToggle = event.target.closest?.("button[data-flag-toggle]");
+      if (flagToggle && body.contains(flagToggle)) {
+        const key = flagToggle.dataset.flagToggle;
+        if (!state.flagGroups.delete(key)) state.flagGroups.add(key);
+        render();
+        return;
+      }
+      const copy = event.target.closest?.("button[data-copy]");
+      if (copy && body.contains(copy)) {
+        try {
+          await copyText(copy.dataset.copy);
+          copy.textContent = "Copied";
+        } catch {
+          copy.textContent = "Copy failed";
+        }
+        if (!disposed) announce.textContent = copy.textContent + ".";
+        return;
+      }
       const report = event.target.closest?.("button[data-report]");
       if (report && body.contains(report)) {
         source.openReport(reportOutputs.get(report));
@@ -1097,11 +1145,7 @@
       if (document.hidden) return;
       const now = Date.now();
       for (const node of body.querySelectorAll("time[datetime]")) {
-        const time = epoch(node.dateTime);
-        const text = relativeAge(time - now, "compact");
-        if (node.textContent === text) continue;
-        node.textContent = text;
-        node.setAttribute("aria-label", [node.dataset.ageContext, text, stamp(time)].filter(Boolean).join(" · "));
+        updateAge(node, now);
       }
       renderHealth();
     }

@@ -50,10 +50,9 @@ class ClaudeReadinessTest(unittest.TestCase):
             return self.replies[Path(argv[0]).stem]
 
         self.calls = []
-        # Tools resolve only on the writer's PATH, as when installed after the Captain started.
         with (mock.patch.object(claude_readiness.claude_code, "writer_environment", return_value=environment),
-              mock.patch.object(claude_readiness.shutil, "which", side_effect=lambda name, path: (
-                  f"/bin/{name}" if name in self.installed and path == environment["PATH"] else None)),
+              mock.patch.object(claude_readiness, "find_tool", side_effect=lambda name: (
+                  f"/bin/{name}" if name in self.installed else None)),
               mock.patch.object(claude_readiness, "_run", side_effect=run)):
             result = claude_readiness.readiness(self.config)
         for secret in SECRETS:

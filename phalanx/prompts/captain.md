@@ -203,7 +203,8 @@ Retired: skip. Cleanup-only: follow *Retirement sweep* (`phx shift prompt cleanu
      recovery. The replaced session must never write again.
    - Apply *Creator-owned cleanup* to `orphan_session`, `duplicate_writer` and `ended_writers`
      even outside open-item discovery. For `captain_stale`, see
-     [retirement and owner transfer](../../docs/direct-sessions.md#retiring-stale-captain-registrations).
+     [retirement](../../docs/direct-sessions.md#retiring-stale-captain-registrations).
+   - `owner_handoffs`: follow [handed-over work](../../docs/direct-sessions.md#handed-over-work).
 
    Record launches, replacements, withdrawals, answers and escalations with
    `phx shift action --captain <id> --item <item> --action <action> --reason "<why>"`.

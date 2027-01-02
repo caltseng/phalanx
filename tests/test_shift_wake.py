@@ -1453,7 +1453,8 @@ class ShiftPickupTest(ShiftFixture, unittest.TestCase):
         self.assertEqual(self.request("/v1/dispatch/settings", OWNER, {"max_writers": 1}, method="PUT")[0], 200)
         decision(queued, "capacity", "Total capacity exhausted")
 
-    def test_scoped_pause_follows_the_captain_runtime_and_account(self):
+    @mock.patch.object(shift.codex_threads, "readiness", return_value={"blocker": None})
+    def test_scoped_pause_follows_the_captain_runtime_and_account(self, _readiness):
         config = {**self.config, "runtime": "codex", "account": "funded"}
         captain = shift.start(self.api, self.charter, "scoped-captain", config=config)["captain"]
         self.assertEqual((captain["pickup"]["runtime"], captain["pickup"]["account"]), ("codex", "funded"))

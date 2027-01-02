@@ -14,6 +14,7 @@ import tempfile
 
 from .local_checks import kill_tree
 from .preview_budget import remaining
+from .tool_path import find_tool, tool_environment
 
 GIT_TIMEOUT_SECONDS = 60
 # Settings that run a program or choose a host. Keys are (section, variable); any subsection matches.
@@ -190,13 +191,17 @@ def _execute(path, *args, error, timeout, label, stdin=None, extra_env=None):
     if timeout is None:
         timeout = GIT_TIMEOUT_SECONDS
     timeout = remaining(timeout)
-    env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
-    env.update({"GIT_NO_LAZY_FETCH": "1", **(extra_env or {})})
     try:
+        # Name the .exe: a .cmd wrapper would reinterpret arguments such as HEAD^{commit}.
+        executable = find_tool("git.exe" if os.name == "nt" else "git")
+        if executable is None:
+            raise FileNotFoundError("git was not found on PATH; relative and writer-writable directories are ignored")
+        env = {key: value for key, value in tool_environment().items() if not key.upper().startswith("GIT_")}
+        env.update({"GIT_NO_LAZY_FETCH": "1", **(extra_env or {})})
         # Files cannot leave communicate() waiting on a pipe inherited by a Git helper.
         with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as stderr, \
                 tempfile.TemporaryFile() as input_file:
-            command = ["git", "--no-optional-locks", "--no-pager", "-c", "core.fsmonitor=false",
+            command = [executable, "--no-optional-locks", "--no-pager", "-c", "core.fsmonitor=false",
                        "-c", f"core.hooksPath={_NO_HOOKS}",
                        "-c", "protocol.ext.allow=never", "-c", "log.showSignature=false", *args]
             if stdin is not None:

@@ -686,17 +686,50 @@ func executionFlags(tx storage.Tx, now time.Time, executionID string, snapshot *
 	return flags, nil
 }
 
+type flagSubject struct {
+	Title        string  `json:"title"`
+	RepositoryID string  `json:"repository_id"`
+	PRURL        *string `json:"pr_url"`
+}
+
+// flagSubjects names each flagged execution's work, which need not be on any loaded board page.
+func flagSubjects(tx storage.Tx, flags []FlagView) (map[string]flagSubject, error) {
+	result := map[string]flagSubject{}
+	ids := []string{}
+	for _, flag := range flags {
+		if flag.ExecutionID != "" {
+			ids = append(ids, flag.ExecutionID)
+		}
+	}
+	if len(ids) == 0 {
+		return result, nil
+	}
+	rows, err := tx.FlagSubjects(uniqueStrings(ids))
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		result[row.ExecutionID] = flagSubject{itemTitle(row.DisplayTitle, textValue(row.Goal)), row.RepositoryID, row.PRURL}
+	}
+	return result, nil
+}
+
 func (a *App) Flags(ctx context.Context) (any, error) {
 	var flags []FlagView
+	var subjects map[string]flagSubject
 	err := a.Store.Read(ctx, func(tx storage.Tx) error {
 		var err error
 		flags, err = executionFlags(tx, a.Clock().UTC(), "", nil)
+		if err != nil {
+			return err
+		}
+		subjects, err = flagSubjects(tx, flags)
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"flags": flags}, nil
+	return map[string]any{"flags": flags, "subjects": subjects}, nil
 }
 
 func (a *App) CurrentWriter(ctx context.Context, writerID string) (any, error) {

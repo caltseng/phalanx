@@ -2,7 +2,9 @@ import argparse
 from importlib import import_module
 import os
 from pathlib import Path
+import sys
 from urllib.parse import urlencode
+from uuid import uuid4
 
 from .api_client import APIClient, quote_segment
 from .cli_errors import GitHubError, ReconcilerError, WorkspaceError
@@ -95,6 +97,15 @@ def build_parser():
     reply.add_argument("--key", required=True, help="reuse this key when retrying the same reply")
     reply.add_argument("--answered-by", choices=("owner", "captain"), default="owner",
                        help="who answered: the owner, or the Captain triaging a routine question")
+    handoff = commands.add_parser(
+        "handoff", help="the owner hands items, or a Captain's whole shift, to another live Captain")
+    handoff.add_argument("item_id", nargs="*", help="items to hand off")
+    handoff.add_argument("--from", dest="source", metavar="CAPTAIN",
+                         help="hand off this Captain's whole shift instead, and end its registration")
+    handoff.add_argument("--to", dest="destination", metavar="CAPTAIN", required=True,
+                         help="the live Captain that takes over, on any runtime")
+    handoff.add_argument("--reason", help="why, shown to both Captains")
+    handoff.add_argument("--key", help="reuse the printed key when retrying the same handoff")
     onboard = commands.add_parser(
         "onboard", help="register, clone, map and configure validation for a target repository, "
                         "then report what is still missing")
@@ -183,7 +194,7 @@ def _run_onboard(args):
 
 
 OWNER_COMMANDS = ("register", "intake", "ingest-issue", "inbox", "reply", "cancel", "rerun", "record-delivery", "inspect",
-                  "edit", "dispatch", "merge")
+                  "edit", "dispatch", "merge", "handoff")
 
 
 def _dispatch(api, args):
@@ -215,6 +226,31 @@ def _merge(api, args):
         return api(route + "/withdraw", body={"id": args.authorization_id})
     return api(route, body={field: value for field, value in (
         ("item_id", args.item), ("repository_id", args.repository), ("runtime", args.runtime)) if value is not None})
+
+
+def _handoff(api, args):
+    if bool(args.item_id) == bool(args.source):
+        raise ValueError("Name the items to hand off, or --from CAPTAIN for its whole shift")
+    if not sys.stdin.isatty():
+        raise ValueError("Only the owner hands work off. Run this yourself in a terminal, or use Hand off in Scribe; "
+                         "agents cannot grant it to themselves")
+    captain = api(f"/v1/captains/{quote_segment(args.destination)}")
+    subject = f"Captain {args.source}'s whole shift" if args.source else f"{len(args.item_id)} item(s)"
+    place = " on ".join(filter(None, (captain.get("runtime"), captain.get("machine_name"))))
+    key = args.key or str(uuid4())
+    print(f"Hand {subject} to Captain {captain['id']} ({place or 'unknown runtime'}). "
+          f"Key {key}; reuse it with --key if the outcome is uncertain.", file=sys.stderr)
+    print("Type yes to continue: ", end="", file=sys.stderr, flush=True)
+    if sys.stdin.readline().strip().lower() != "yes":
+        raise ValueError("Nothing was handed off")
+    body = {"destination_captain_id": args.destination}
+    if args.source:
+        body["source_captain_id"] = args.source
+    else:
+        body["item_ids"] = args.item_id
+    if args.reason is not None:
+        body["reason"] = args.reason
+    return api("/v1/handoffs", key=key, body=body)
 
 
 def _run_owner(args):
@@ -249,6 +285,8 @@ def _run_owner(args):
         return _dispatch(api, args)
     if args.command == "merge":
         return _merge(api, args)
+    if args.command == "handoff":
+        return _handoff(api, args)
     item = quote_segment(args.item_id)
     if args.command == "record-delivery":
         from .external_delivery import record_external_delivery

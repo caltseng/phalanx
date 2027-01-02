@@ -20,6 +20,35 @@ from shift_fixtures import CHARTER, ShiftFixture
 
 
 class ShiftLaunchTest(ShiftFixture, unittest.TestCase):
+    def test_codex_blocker_precedes_reservation_and_other_captains_remain_eligible(self):
+        codex = {**self.config, "runtime": "codex"}
+        ready = {"app_server": "reachable", "windows_sandbox": "ready", "blocker": None}
+        blocked = {**ready, "windows_sandbox": "updateRequired",
+                   "blocker": "Codex Windows sandbox reports updateRequired. Repair in Codex, then heartbeat."}
+        item = self.item()
+        with mock.patch.object(shift.codex_threads, "readiness", return_value=ready) as probe:
+            captain = shift.start(self.api, self.charter, "codex-captain", config=codex)["captain"]["id"]
+            probe.return_value = blocked
+            with self.assertRaisesRegex(ValueError, "updateRequired"):
+                shift.launch(self.api, codex, self.charter, captain, item["id"])
+            route = f"/v1/operator/items/{item['id']}"
+            observed = self.api(route)["item"]
+            self.assertIsNone(observed["writer"])
+            self.assertIn("updateRequired", observed["pickup"]["reason"])
+            self.assertIn("heartbeat", observed["pickup"]["trigger"])
+
+            other = shift.start(self.api, self.charter, "other-captain", config=self.config)["captain"]["id"]
+            self.assertEqual(self.api(route)["item"]["pickup"]["captain_ids"], [other])
+            summaries = self.api("/v1/captains?view=summary")["captains"]
+            self.assertEqual(next(row for row in summaries if row["id"] == captain)["launch_blocker"], blocked["blocker"])
+
+            probe.return_value = ready
+            result = shift.launch_fill(self.api, codex, self.charter, captain)
+            self.assertEqual(result["runtime_readiness"], ready)
+            self.assertEqual(result["reserved_count"], 1)
+            self.assertEqual(result["launches"][0]["writer"]["captain_id"], captain)
+            self.assertNotIn("launch_blocker", self.api(f"/v1/captains/{captain}")["pickup"])
+
     def test_launch_uses_server_redacted_name_without_changing_goal(self):
         captain = shift.start(self.api, self.charter, "chat-1", config=self.config)["captain"]["id"]
         goal = 'Fix token="example"ghp_example in logs'

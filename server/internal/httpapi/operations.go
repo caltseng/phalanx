@@ -622,10 +622,17 @@ var serveCaptainRetire = withBody(contract.ValidateCaptainRetirement,
 		return h.App.RetireCaptain(q.ctx, q.route.captainID, request, q.role == "owner")
 	})
 
-var serveCaptainTransfer = withBody(contract.ValidateCaptainTransfer,
-	func(h *Handler, q *requestState, request contract.CaptainTransfer) (any, error) {
-		return h.App.TransferCaptain(q.ctx, q.route.captainID, request, q.actor)
+// serveHandoff refuses Captain-attributed requests even with the owner token: a Captain can't grant itself work.
+func serveHandoff(h *Handler, w http.ResponseWriter, r *http.Request, q *requestState) {
+	if r.Header.Get("X-Phalanx-Captain-ID") != "" || r.Header.Get("X-Phalanx-Captain-Session") != "" {
+		writeJSON(w, 403, map[string]any{"detail": "Only the owner hands work off; a Captain session cannot"})
+		return
+	}
+	request, issues := contract.ValidateHandoff(q.input, q.keys)
+	h.respondValid(w, q, issues, func() (any, error) {
+		return h.App.Handoff(q.ctx, request, q.actor, q.key)
 	})
+}
 
 var serveCaptainAction = withBody(contract.ValidateCaptainAction,
 	func(h *Handler, q *requestState, request contract.CaptainAction) (any, error) {

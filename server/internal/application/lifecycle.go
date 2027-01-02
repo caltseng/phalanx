@@ -404,6 +404,9 @@ func (a *App) WorkHold(ctx context.Context, itemID, executionID string, request 
 			if _, err := requireActingCaptain(tx, request.CaptainID, "An ended Captain cannot hold work"); err != nil {
 				return nil, err
 			}
+			if err := requireHandoffCaptain(tx, executionID, request.CaptainID, a.Clock()); err != nil {
+				return nil, err
+			}
 			row, state, err := checkCurrent(tx, itemID, executionID, request.ExpectedVersion)
 			if err != nil {
 				return nil, err

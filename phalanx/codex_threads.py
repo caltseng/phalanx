@@ -9,13 +9,69 @@ supported. A thread whose kickoff carries the nonce is reused after an interrupt
 from hashlib import sha256
 import os
 from pathlib import Path
+import sys
 import time
 
+from . import codex_install
 from .charter import ShiftError
 from .claude_code import _same_path
-from .codex_rpc import AppServer, RequestError
+from .codex_rpc import AppServer, ProtocolMismatch, RequestError, SOCKET_REPAIR, STDIO_REPAIR
 from .file_lock import wait_file_lock
 from .git import git_text
+
+
+READINESS_METHOD = "windowsSandbox/readiness"
+SANDBOX_REPAIR = ("Restore native Windows sandbox readiness in Codex, then retry on the next Captain heartbeat")
+INSTALL_REPAIR = ("Restart only that app-server from the current installation, as docs/codex-launch.md describes "
+                  "under Recover a stale Windows app-server, then retry on the next Captain heartbeat")
+
+
+def _unknown_method(error, method):
+    return error.code == -32601 or (error.code == -32600 and f"unknown variant `{method}`" in str(error))
+
+
+def readiness(*, command=None, socket_path=None, timeout=5):
+    """Inspect the launch endpoint without opening a thread, running a command or setting up Windows."""
+    result = {"app_server": "unavailable", "windows_sandbox": "unknown", "blocker": None}
+    repair = STDIO_REPAIR if command else SOCKET_REPAIR
+    try:
+        with AppServer(command, timeout, socket_path=socket_path, proxy=True, experimental=True) as server:
+            result["app_server"] = "reachable"
+            try:
+                _check_sandbox(server, result)
+            except (OSError, RequestError):
+                result["blocker"] = f"Codex app-server initialized but could not report sandbox readiness. {repair}."
+            # A removed installation breaks every native command, so its repair comes first.
+            missing = codex_install.missing_component(server)
+            if missing:
+                result.update(app_server="stale_installation", blocker=(
+                    f"Codex app-server is reachable, but its installed {missing} is missing, usually after a "
+                    f"desktop app update. {INSTALL_REPAIR}."))
+    except ImportError:
+        result["blocker"] = "Codex socket client dependency is missing. Adopt the current Phalanx client and retry."
+    except ProtocolMismatch as error:
+        result.update(app_server="protocol_mismatch", blocker=str(error))
+    except (OSError, RequestError):
+        result["blocker"] = f"Codex app-server could not initialize over the configured transport. {repair}."
+    return result
+
+
+def _check_sandbox(server, result):
+    try:
+        reply = server.call(READINESS_METHOD)
+    except RequestError as error:
+        if not _unknown_method(error, READINESS_METHOD):
+            raise
+        result["windows_sandbox"] = "unsupported"
+        return
+    status = reply.get("status") if isinstance(reply, dict) else None
+    platform = server.hello.get("platformOs", sys.platform)
+    if status not in ("ready", "notConfigured", "updateRequired"):
+        result["blocker"] = f"Codex returned an unrecognized Windows sandbox status. {SANDBOX_REPAIR}."
+        return
+    result["windows_sandbox"] = status
+    if status == "updateRequired" or (status == "notConfigured" and platform in ("windows", "win32")):
+        result["blocker"] = f"Codex Windows sandbox reports {status}. {SANDBOX_REPAIR}."
 
 
 def _git_dirs(worktree):
@@ -44,9 +100,7 @@ def _first_message(server, thread_id):
         turns = page.get("data") or []
     except RequestError as error:
         # Older Codex servers report unknown methods as invalid requests.
-        if error.code != -32601 and not (
-            error.code == -32600 and "unknown variant `thread/turns/list`" in str(error)
-        ):
+        if not _unknown_method(error, "thread/turns/list"):
             raise
         reply = server.call("thread/read", {"threadId": thread_id, "includeTurns": True}) or {}
         turns = (reply.get("thread") or {}).get("turns") or []
@@ -74,7 +128,7 @@ def _matching_threads(server, cwd, matches_kickoff):
             return matches
 
 
-def open_worker_thread(launch, *, command=None, timeout=120):
+def open_worker_thread(launch, *, command=None, socket_path=None, timeout=120, bound_session=None, failed_turn=None):
     """Start, or recover by nonce, the Codex thread for a `shift launch` result.
 
     Returns the native thread ID. The thread runs at the exact prepared worktree with
@@ -86,19 +140,28 @@ def open_worker_thread(launch, *, command=None, timeout=120):
     kickoff = launch.get("kickoff")
     if not worktree or not Path(worktree).is_absolute() or not Path(worktree).is_dir():
         raise ShiftError("The launch has no existing absolute item worktree")
-    if not nonce or not isinstance(kickoff, str) or nonce not in kickoff:
+    if not nonce or not isinstance(kickoff, str) or f"- Writer nonce: {nonce}" not in kickoff.splitlines():
         raise ShiftError("The launch kickoff must carry its full writer nonce")
     worktree = str(Path(worktree).resolve())
     roots = [worktree]
     for path in _git_dirs(worktree):
         if not any(_same_path(path, root) for root in roots):
             roots.append(path)
-    return _launch_thread(worktree, kickoff, launch.get("session_name"), roots,
-                          lambda message: nonce in message, "writer nonce", command, timeout,
-                          approval_policy="never")
+
+    def matches(message):
+        return (f"- Writer nonce: {nonce}" in message.splitlines()
+                or (message == launch.get("launch_prompt") and message.startswith(f"Phalanx writer nonce {nonce} ")))
+    if bound_session:
+        try:
+            with AppServer(command, timeout, proxy=True, experimental=True, socket_path=socket_path) as server:
+                return _bound_thread(server, bound_session, worktree, roots, matches, failed_turn)
+        except (OSError, RequestError, ImportError) as error:
+            raise ShiftError(str(error)) from error
+    return _launch_thread(worktree, kickoff, launch.get("session_name"), roots, matches, "writer nonce",
+                          command, socket_path, timeout, approval_policy="never")
 
 
-def open_captain_thread(cwd, kickoff, name, parent, *, config_path, command=None, timeout=120):
+def open_captain_thread(cwd, kickoff, name, parent, *, config_path, command=None, socket_path=None, timeout=120):
     """Start or recover the Captain for this predecessor (or the initial keeper)."""
     if not Path(cwd).is_absolute() or not Path(cwd).is_dir():
         raise ShiftError("A Codex Captain needs an existing absolute workspace path")
@@ -112,24 +175,59 @@ def open_captain_thread(cwd, kickoff, name, parent, *, config_path, command=None
     with wait_file_lock(lock, error=ShiftError, timeout=timeout):
         return _launch_thread(cwd, marker + "\n" + kickoff, name, [cwd],
                               lambda message: message.startswith(marker),
-                              "Captain launch identity", command, timeout, approval_policy="on-request")
+                              "Captain launch identity", command, socket_path, timeout, approval_policy="on-request")
 
 
-def _launch_thread(cwd, kickoff, name, roots, matches_kickoff, identity, command, timeout, *, approval_policy):
+def _launch_thread(cwd, kickoff, name, roots, matches_kickoff, identity, command, socket_path, timeout, *, approval_policy):
     try:
-        with AppServer(command, timeout, proxy=True, experimental=True) as server:
+        with AppServer(command, timeout, proxy=True, experimental=True, socket_path=socket_path) as server:
             return _open_thread(server, cwd, kickoff, name, roots, matches_kickoff, identity, approval_policy)
-    except (OSError, RequestError) as error:
+    except (OSError, RequestError, ImportError) as error:
         raise ShiftError(str(error)) from error
 
 
-def rename_thread(thread_id, name, *, command=None, timeout=120):
+def rename_thread(thread_id, name, *, command=None, socket_path=None, timeout=120):
     try:
-        with AppServer(command, timeout, proxy=True) as server:
+        with AppServer(command, timeout, proxy=True, socket_path=socket_path) as server:
             if not isinstance(server.call("thread/name/set", {"threadId": thread_id, "name": name}), dict):
                 raise ShiftError("Codex thread/name/set did not confirm the rename")
-    except (OSError, RequestError) as error:
+    except (OSError, RequestError, ImportError) as error:
         raise ShiftError(str(error)) from error
+
+
+def _bound_thread(server, thread_id, cwd, roots, matches_kickoff, failed_turn):
+    params = {"threadId": thread_id}
+    thread = (server.call("thread/read", params) or {}).get("thread") or {}
+    if (thread.get("id") != thread_id or not _same_path(thread.get("cwd"), cwd)
+            or not matches_kickoff(_first_message(server, thread_id))):
+        raise ShiftError("The confirmed Codex thread did not verify against the item worktree and writer nonce")
+    result = {"session_id": thread_id, "reused": True, "cwd": cwd}
+    if failed_turn is None:
+        return result
+    page = server.call("thread/turns/list", {**params, "limit": 1, "sortDirection": "desc", "itemsView": "full"}) or {}
+    latest = next(iter(page.get("data") or []), {})
+    marker = f"Phalanx runtime recovery after turn {failed_turn}."
+    if any(text.startswith(marker + "\n") for item in latest.get("items") or []
+           if item.get("type") == "userMessage" for text in _texts(item)):
+        return {**result, "recovery": "already_sent"}
+    if latest.get("id") != failed_turn or latest.get("status") not in {"failed", "interrupted", "completed"}:
+        raise ShiftError("The reported failed turn is no longer the latest finished turn; inspect the existing thread")
+    resumed = (server.call("thread/resume", {**params, "excludeTurns": True}) or {}).get("thread") or {}
+    if resumed.get("id") != thread_id or not _same_path(resumed.get("cwd"), cwd):
+        raise ShiftError("Codex thread/resume did not confirm the bound thread and worktree")
+    if (resumed.get("status") or {}).get("type") == "active":
+        raise ShiftError("The bound Codex thread is already active; inspect it before retrying")
+    _start_turn(server, thread_id, f"{marker}\nThe native runtime is reachable again. Verify `work status` and "
+                "continue the current assignment using the existing writer and worktree.", roots, "never")
+    return {**result, "recovery": "started"}
+
+
+def _start_turn(server, thread_id, text, roots, approval_policy):
+    return server.call("turn/start", {
+        "threadId": thread_id, "input": [{"type": "text", "text": text}],
+        "approvalPolicy": approval_policy,
+        "sandboxPolicy": {"type": "workspaceWrite", "writableRoots": roots, "networkAccess": True},
+    })
 
 
 def _open_thread(server, cwd, kickoff, name, roots, matches_kickoff, identity, approval_policy):
@@ -156,11 +254,7 @@ def _open_thread(server, cwd, kickoff, name, roots, matches_kickoff, identity, a
             server.call("thread/name/set", {"threadId": thread_id, "name": name})
         except RequestError as error:
             result["name_error"] = str(error)
-    server.call("turn/start", {
-        "threadId": thread_id, "input": [{"type": "text", "text": kickoff}],
-        "approvalPolicy": approval_policy,
-        "sandboxPolicy": {"type": "workspaceWrite", "writableRoots": roots, "networkAccess": True},
-    })
+    _start_turn(server, thread_id, kickoff, roots, approval_policy)
     # Recovery uses the recorded first message, so return only once it is durable.
     while True:
         if matches_kickoff(_first_message(server, thread_id)):

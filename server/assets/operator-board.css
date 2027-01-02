@@ -265,6 +265,7 @@ body { margin: 0; }
 .count.t-attn { background: var(--attn); border-color: var(--attn); color: light-dark(#fffdf9, #1a1917); }
 .count.t-wait { color: var(--wait); border-color: color-mix(in srgb, var(--wait) 40%, transparent); }
 .sec-needs .rows.items { border-color: color-mix(in srgb, var(--attn) 35%, var(--line)); }
+.sec-needs .rows + * { margin-top: .35rem; }
 .empty { margin: 0; padding: .4rem .75rem; color: var(--faint); border: 1px dashed var(--line); border-radius: 8px; }
 .warn { margin: .25rem .25rem 0; color: var(--wait); }
 .scout-details > summary { cursor: pointer; color: var(--muted); }
@@ -292,6 +293,16 @@ body { margin: 0; }
 .line > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .items .line { cursor: pointer; }
 .items .line:hover, .fgroup > summary:hover { background: var(--hover); }
+.items .needs-line { grid-template-columns: 1rem minmax(0, max-content) max-content; }
+.owner-action { color: var(--muted); font-weight: 600; }
+.queue-line {
+  grid-template-columns: 1rem minmax(9rem, 3fr) minmax(6rem, 1.25fr) 7.5rem 7rem 2.6rem 5rem minmax(0, 2fr);
+}
+.queue-line > .repo { color: var(--ink); font-weight: 600; }
+.row-notes, .row-flags { display: flex; align-items: center; gap: .35rem; }
+.row-notes > .reason, .row-flags, .row-flags > .chip { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.row-flags { flex: 0 1 auto; max-width: 50%; }
+.row-flags > .chip { flex-shrink: 1; }
 @media (width > 760px) {
   .rows.closed {
     display: grid; column-gap: .75rem;
@@ -342,6 +353,11 @@ body { margin: 0; }
 .captain-helmet, .runtime-icon, .machine-marker { display: inline-flex; align-items: center; flex: none; }
 .runtime-icon img { display: block; width: 16px; height: 16px; }
 .captain-helmet .mark-captain, .machine-marker { color: var(--identity-color); }
+/* Statically positioned so the title cell's overflow does not clip it; the margins place it below the helmet. */
+.item-captain .captain-helmet:not(.tooltip-dismissed):focus-visible::after {
+  content: attr(data-tooltip); position: absolute; z-index: 5; margin: 3.6rem 0 0 4.5rem; padding: .1rem .5rem;
+  border: 1px solid var(--line-strong); border-radius: 4px; background: var(--surface); color: var(--ink); font-size: 12px;
+}
 .identity-legend { margin: .35rem .6rem; font-size: 12px; color: var(--muted); }
 .identity-legend summary { cursor: pointer; }
 .identity-legend > div { display: flex; align-items: center; gap: .4rem; margin-block: .4rem; flex-wrap: wrap; }
@@ -377,25 +393,51 @@ body { margin: 0; }
 .chip .flag-mark { font-size: 1em; }
 .flag-mark { color: var(--flag); }
 .t-info .flag-mark, .c-info .flag-mark { color: var(--muted); }
-.c-good .flag-mark, .fgroup.t-ok .flag-mark { color: var(--ok); }
+.c-good .flag-mark, .t-ok .flag-mark { color: var(--ok); }
 .captain-ref { display: inline-flex; align-items: baseline; gap: .3em; }
 .captain-ended, .captain-ended .stat, .captain-ended .reason { color: var(--muted); }
 .captain-ended strong { font-weight: 400; }
 .ended-captains { margin-top: .35rem; }
 .ended-captains > summary { cursor: pointer; color: var(--muted); padding: .3rem .6rem; }
 
-/* Flag groups. */
-.fgroup > summary { list-style: none; cursor: pointer; grid-template-columns: 1rem minmax(12rem, 1.4fr) minmax(10rem, 4fr) 3.4rem; }
+/* Flag rows wrap instead of clipping: the sentence, next actor and age are always readable. */
+.flag-line {
+  display: grid; align-items: center; gap: .15rem .75rem; padding: .25rem .6rem; min-height: var(--row);
+  grid-template-columns: 1rem minmax(0, 5fr) minmax(0, 4fr) 9.5rem 2.5rem 4.5rem;
+}
+.flag-line > * { min-width: 0; overflow-wrap: anywhere; }
+.flag-subject { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .6rem; }
+.flag-titles { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+.flag-subject :is(strong, .flag-titles > a) { font-weight: 550; color: var(--ink); }
+.flag-ref { white-space: nowrap; }
+.flag-what > span { display: block; }
+.flag-next, .flag-age { color: var(--muted); }
+.flag-age { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.flag-row.t-attn > .flag-line { background: var(--attn-bg); box-shadow: inset 3px 0 var(--attn); }
+.flag-row.t-attn .flag-next { color: var(--attn); font-weight: 700; }
+.flag-row.t-info .flag-what { color: var(--muted); }
+.flag-details { margin: 0; padding: .5rem .6rem .6rem 2.35rem; list-style: none; background: var(--raised); display: grid; gap: .9rem; }
+.flag-details > li { min-width: 0; display: grid; gap: .4rem; justify-items: start; }
+.flag-details h3 { margin: 0; font-size: inherit; }
+.flag-details button { padding: 0 .4rem; font-size: 12px; }
+.flag-facts { margin: 0; display: grid; gap: .1rem; }
+.flag-facts > div { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: .5rem; align-items: baseline; }
+.flag-facts dt { color: var(--faint); }
+.flag-facts dd { margin: 0; overflow-wrap: anywhere; }
+.fgroup > summary { list-style: none; cursor: pointer; grid-template-columns: max-content minmax(0, 1fr); }
 .fgroup > summary::-webkit-details-marker { display: none; }
 .fgroup > summary .name strong::before { content: "▸ "; color: var(--faint); }
 .fgroup[open] > summary .name strong::before { content: "▾ "; }
-.flist { margin: 0; padding: 0 0 .25rem; list-style: none; background: var(--raised); }
-.flist .line { grid-template-columns: 1rem minmax(12rem, 1.4fr) minmax(10rem, 4fr) 3.4rem; min-height: 1.6rem; color: var(--muted); }
+.fgroup > .rows.flags { margin: 0; border-width: 1px 0 0; border-radius: 0; }
 
-.captains .line { grid-template-columns: 1rem minmax(17rem, 1.5fr) 11rem 4.5rem max-content minmax(0, 4fr); }
+/* Each row is its own grid, so every metric needs a fixed width to line up, including in the Ended list. */
+.captains .line { grid-template-columns: 1rem minmax(21rem, 1.5fr) 11.5rem 6.5rem 8.5rem minmax(0, 4fr); }
+.captains .stat { font-variant-numeric: tabular-nums; }
+/* The owner's Hand off button wraps below the name when the column is too narrow for both. */
+.captains .captain-name:has(button) { flex-wrap: wrap; row-gap: .15rem; }
 .captains .captain-name { display: flex; padding-block: .2rem; }
 @media (760px < width <= 1100px) {
-  .captains .line { grid-template-columns: 1rem minmax(13rem, 1.5fr) 10rem 4rem max-content minmax(0, 2fr); column-gap: .5rem; }
+  .captains .line { grid-template-columns: 1rem minmax(16.5rem, 1.5fr) 11.5rem 6.5rem 8.5rem minmax(0, 2fr); column-gap: .5rem; }
 }
 
 /* Inline detail: keeps the row in place. */
@@ -467,19 +509,27 @@ body { margin: 0; }
   }
   .phalanx-board .name > button.title { min-height: 44px; flex: 1; }
   .phalanx-board .fgroup > summary { min-height: 44px; }
-  .line, .closed .line, .captains .line, .fgroup > summary, .flist .line {
+  .line, .closed .line, .fgroup > summary {
     display: flex; flex-wrap: wrap; column-gap: .55rem; padding: .3rem .6rem; min-height: 0;
   }
+  .flag-line { grid-template-columns: 1rem minmax(0, 1fr) auto auto; gap: 0 .75rem; padding-block: .1rem; }
+  .flag-line > :is(.flag-subject, .flag-what) { grid-column: 2 / -1; }
+  .flag-line > .glyph { align-self: start; padding-top: .9rem; }
+  .flag-subject > :is(strong, span.flag-ref) { padding-block: .7rem; }
+  .flag-line > .flag-next { grid-column: 2; }
+  .phalanx-board .flag-subject a { justify-content: flex-start; text-align: start; }
+  .flag-details { padding-inline: .6rem; }
+  .flag-facts > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .line > .glyph { width: 1rem; flex: none; }
   .line > .name { flex: 1 1 calc(100% - 6rem); }
   .line > .age { order: 1; flex: none; }
   .line > :not(.glyph, .name, .age) { order: 2; font-size: 12px; }
   .line > .repo { margin-left: 1.55rem; }
   .line > .reason { flex: 1 1 100%; padding-left: 1.55rem; }
-  .captains .line > .stat:first-of-type { margin-left: 1.55rem; }
   /*
    * Item rows: the title shares its line with the PR and session targets, so each 44px target
-   * costs one line; repository, stage and age follow as one compact line, then the reason.
+   * costs one line. Queue summaries use that first line for title and repository,
+   * with links and other metadata below.
    */
   .items .line { padding: 0 .6rem .45rem 2.15rem; }
   .items .line > .glyph { margin-left: -1.55rem; }
@@ -491,15 +541,29 @@ body { margin: 0; }
   .items .line > :is(.repo, .stage, .age, .dur) { order: 2; flex: 0 1 auto; font-size: 12px; color: var(--muted); }
   .items .line > :is(.stage, .age)::before { content: "·"; margin-right: .55rem; color: var(--faint); }
   .items .line > .repo { margin-left: 0; }
-  .items .line > .reason {
+  .items .line > .reason, .items .line > .row-notes {
     order: 3; flex: 1 1 100%; padding-left: 0; white-space: normal; overflow-wrap: anywhere;
   }
   .items .line > .reason-summary { white-space: nowrap; overflow-wrap: normal; }
+  .items .queue-line > .repo { order: 0; flex: 0 1 auto; max-width: 44%; color: var(--ink); }
+  .items .queue-line > :is(.pr, .writer) { order: 2; }
+  .items .queue-line > .stage::before { content: none; }
+  .row-notes > .reason { white-space: normal; overflow-wrap: anywhere; }
+  .row-notes > .reason-summary { white-space: nowrap; }
+  .items .needs-line { padding-block: .1rem; }
+  .items .needs-line > .glyph { margin-left: 0; }
+  .items .needs-line > .name { flex: 0 1 auto; }
+  .items .needs-line > .owner-action { order: 0; flex: none; max-width: 45%; white-space: normal; }
+  .items .needs-line::after { content: none; }
   /* Keep clipped links out of the narrow row's tab order; the row opens the full list. */
   .reason-links { display: none; }
   .reason-label { display: inline; }
+  .captains .line { display: grid; grid-template-columns: 44px 11rem 6.5rem minmax(0, 1fr); column-gap: .55rem; padding: .3rem .6rem; min-height: 0; }
   .captains .captain-name { flex-wrap: wrap; }
-  .captains .line > .captain-helmet { order: 0; flex: 0 0 44px; justify-content: center; }
+  .captains .line > * { order: 0; }
+  .captains .line > :is(.captain-name, .reason) { grid-column: 2 / -1; padding-left: 0; }
+  .captains .line > .captain-helmet { justify-content: center; }
+  .captains .line > .stat:nth-child(3) { grid-column: 2; }
   .item-captain { --helmet-width: 44px; }
   /* Closed rows: title, repository and output above the outcome, age and worked/queued time. */
   .closed .line > .repo { order: 0; max-width: 30%; }
@@ -522,6 +586,8 @@ body { margin: 0; }
 }
 
 @media (width <= 480px) {
+  .captains .line { grid-template-columns: 44px 11rem minmax(0, 1fr); }
+  .captains .line > :nth-child(5) { grid-column: 2; }
   .closed .cancelled .line > .repo { order: 2; }
   .closed .cancelled .line > .stage::before { content: "\00b7"; }
 }
@@ -623,16 +689,16 @@ body { margin: 0; }
   #operator-report .report-heading button { width: 44px; height: 44px; }
 }
 
-#operator-create {
+#operator-create, #operator-handoff {
   box-sizing: border-box; width: min(42rem, calc(100vw - 1rem)); max-height: 90dvh; overflow-y: auto;
   margin: auto; padding: 1rem; color: var(--ink); background: var(--surface);
   border: 1px solid var(--line-strong); border-radius: 10px;
 }
-#operator-create::backdrop { background: #0008; }
+#operator-create::backdrop, #operator-handoff::backdrop { background: #0008; }
 .create-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .create-heading h2 { margin: 0; font-size: 16px; }
-#operator-create fieldset { border: 0; padding: 0; margin: .75rem 0; min-width: 0; }
-#operator-create label { display: block; margin-top: .5rem; }
+#operator-create fieldset, #operator-handoff fieldset { border: 0; padding: 0; margin: .75rem 0; min-width: 0; }
+#operator-create label, #operator-handoff label { display: block; margin-top: .5rem; }
 #operator-create input, #operator-create select, #operator-create textarea {
   box-sizing: border-box; width: 100%; font: inherit; color: var(--ink); background: var(--raised);
   border: 1px solid var(--line-strong); border-radius: 6px; padding: .4rem .5rem;
@@ -641,8 +707,11 @@ body { margin: 0; }
 #operator-create .create-options { display: grid; grid-template-columns: 1fr 1fr; gap: 0 .75rem; }
 #operator-create-errors { color: var(--flag); white-space: pre-wrap; overflow-wrap: anywhere; }
 #operator-create [aria-invalid="true"] { border-color: var(--flag); }
+#operator-handoff select, #handoff-reason { width: 100%; box-sizing: border-box; }
+#handoff-items { max-height: 40vh; overflow: auto; }
+#operator-handoff button, #operator-handoff select, #handoff-reason,
 #operator-create button, #operator-create input, #operator-create select { min-height: 44px; }
-#operator-create :disabled { opacity: .65; cursor: default; }
+#operator-create :disabled, #operator-handoff :disabled { opacity: .65; cursor: default; }
 @media (max-width: 480px) {
   .bar { gap: 0; padding-bottom: 0; }
   .bar-meta { padding: 0 .45rem; }
