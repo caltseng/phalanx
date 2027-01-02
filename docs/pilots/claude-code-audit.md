@@ -145,6 +145,31 @@ the terminal fallback and a terminal-to-app Captain handoff.
 | Terminal Captain hands over with a live writer | Not run |
 | Archiving a session at a disposable Git worktree that the app didn't create keeps the worktree and its ignored files | Not run |
 
+## Unattended writers without a window (2027-01-02)
+
+Two candidates were compared on Windows with Claude Code 2.1.356. `claude --bg` was run in disposable
+worktrees of this repository. App scheduled tasks were **not run**: the writer doing this pilot ran in a
+terminal, without the app's tools. Their column comes only from the
+[documentation](https://code.claude.com/docs/en/desktop-scheduled-tasks).
+
+| Question | `claude --bg` (observed unless noted) | App scheduled task (documented only) |
+| --- | --- | --- |
+| Starts from a scheduled wake | Yes: a `CronCreate` wake in another session ran the start command and the new session worked | Runs on its own schedule while the app is open and the computer is awake. Whether a wake turn may create one: not tested |
+| Runs in the prepared worktree | Yes. It edited there and created no worktree of its own | Runs in the chosen local folder; a separate worktree is optional |
+| Transcript UUID that Phalanx can confirm | Yes, but not a chosen one: `--session-id` is ignored with a warning. The existing nonce search found the transcript | Not stated |
+| Where the owner sees, opens and answers it | `claude agents` and `claude attach <id>`, in a terminal. Visibility in the app wasn't checked | A session in the app's **Scheduled** list |
+| Permissions | Used the owner's default mode (`auto`). With `--permission-mode manual`, a write waited as `blocked` / `permission prompt` and no file was written. An untrusted repository was refused with exit code 1 | Each task has its own mode and saved approvals |
+| Limits | A variable set for one start didn't reach the session; `gh` was found and the runner token was present, as in terminal writers. Documented: shutdown stops sessions, and idle ones may be stopped after an hour | Each run starts a few minutes late; a run missed during sleep is caught up at most once |
+| Stop and remove | `claude stop` and `claude rm` both kept a worktree that Claude Code didn't create | Deleting a task archives its sessions |
+
+**Result:** `claude --bg` is available as [`claude_code_launch: background`](../claude-code.md#background-writers).
+App scheduled tasks aren't used: each writer would need its own task, and the owner must confirm
+that use before Phalanx dispatches with them.
+
+The start code was run live through the real client once and asks Windows for no console window; nobody
+watched the screen to confirm that none flashed. **Not run:** a complete Phalanx writer in this
+mode through a merged PR, macOS and Linux, and recovery after a restart or an idle stop.
+
 ## Remaining gaps and proposed follow-up items
 
 Each item below needs evidence from a live Claude Code session. They are intentionally not
