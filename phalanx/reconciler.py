@@ -45,6 +45,8 @@ PASS_SECONDS = 120
 HEARTBEAT_SECONDS = 60
 # GitHub may rate-limit without saying for how long.
 BACKOFF_SECONDS = 60
+# Newest base-branch commits searched for a pass after a failed post-merge check.
+RECOVERY_COMMITS = 20
 MAX_REASON = 4000
 MAX_CONFIG_BYTES = 1024 * 1024
 _HIDDEN = {"PHALANX_RUNNER_TOKEN", "PHALANX_OWNER_TOKEN", "PHALANX_GITHUB_TOKEN"}
@@ -124,6 +126,7 @@ class Reconciler:
         self.pass_receipt = None
         self.ledger = Ledger(self.state / LEDGER)
         self.base_runs = {}
+        self.base_checks = {}
         for repo, mapping in config.get("repositories", {}).items():
             check = mapping.get("post_merge_check")
             if check is not None and (not isinstance(check, str) or not check.strip() or len(check) > 255):
@@ -142,7 +145,7 @@ class Reconciler:
         missing_repositories = {}
         self.ledger = Ledger.load(self.state / LEDGER)
         self.ledger.prune(datetime.now(UTC))
-        self.base_runs, links = {}, {}
+        self.base_runs, self.base_checks, links = {}, {}, {}
         for execution in self.executions(errors):
             self.heartbeat()
             try:
@@ -473,7 +476,8 @@ class Reconciler:
                 check = self.config["repositories"][repo].get("post_merge_check")
                 # Deployment outages must not delay recording the merge itself.
                 if check and execution.get("outcome") == "checked_in":
-                    body["deployment"] = self.deployment(github, pull.merge_commit_sha, check, base)
+                    body["deployment"] = self.deployment(
+                        github, repo, pull.merge_commit_sha, check, base, execution.get("deployment"))
             draft_only = execution["publication_mode"] == "draft"
             if pull.state == "open" and not draft_only and execution.get("outcome") != "ready_for_check_in":
                 policy = self.policy(repo, policies)
@@ -589,19 +593,36 @@ class Reconciler:
                                            f"base:{tip}", url, at)
         return resolutions
 
-    @classmethod
-    def deployment(cls, github, commit, name, base):
-        state = cls.check_state(github, commit, name)
-        if state == "failed":
+    def deployment(self, github, repo, commit, name, base, previous=None):
+        result = {"commit": commit, "check_name": name, "state": self.check_state(github, commit, name)}
+        if result["state"] == "pending" and previous and all(
+                previous.get(key) == value for key, value in dict(result, state="failed").items()):
+            result["state"] = "failed"  # A rerun in progress is not a pass.
+        if result["state"] == "failed":
             # A fix or revert lands as a later commit; this commit's own check may never pass.
             try:
-                tip = github.get_branch_tip(base)
-                if (tip != commit and cls.check_state(github, tip, name) == "deployed"
-                        and github.is_on_branch(commit, tip)):
-                    state = "deployed"
+                recovered_by = self.recovery(github, repo, commit, name, base)
             except GitHubError:
-                pass  # Report the known failure; a later pass retries recovery.
-        return {"commit": commit, "check_name": name, "state": state}
+                recovered_by = None  # Report the known failure; a later pass retries recovery.
+            if recovered_by:
+                result.update(state="deployed", recovered_by=recovered_by)
+        return result
+
+    def recovery(self, github, repo, commit, name, base):
+        """The newest later base-branch commit that contains this one and passes the check, or None."""
+        # Failed merges in one repo share the branch's history and check reads for the pass.
+        history_key = repo, base
+        if history_key not in self.base_checks:
+            self.base_checks[history_key] = github.get_recent_first_parents(base)[:RECOVERY_COMMITS]
+        for later in self.base_checks[history_key]:
+            if later == commit:
+                return None
+            check_key = repo, later, name
+            if check_key not in self.base_checks:
+                self.base_checks[check_key] = self.check_state(github, later, name)
+            if self.base_checks[check_key] == "deployed":
+                return later if github.is_on_branch(commit, later) else None
+        return None
 
     @staticmethod
     def check_state(github, commit, name):

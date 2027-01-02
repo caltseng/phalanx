@@ -1219,7 +1219,8 @@ class ReconcilerPassTest(unittest.TestCase):
 
     def test_deployment_reads_the_latest_named_check_on_the_merge_commit(self):
         # The failed commit is still the branch tip, so nothing can have recovered it.
-        github = SimpleNamespace(get_branch_tip=lambda branch: OTHER)
+        github = SimpleNamespace(get_recent_first_parents=lambda branch: (OTHER,))
+        reconciler = self.reconciler(FakeAPI([], {}))
         run = {"id": 2, "name": "deploy", "head_sha": OTHER, "status": "completed", "conclusion": "success"}
         cases = [
             ([], "pending"), ([dict(run, name="CI")], "pending"),
@@ -1233,30 +1234,61 @@ class ReconcilerPassTest(unittest.TestCase):
         for runs, expected in cases:
             with self.subTest(runs=runs):
                 github.get_commit_checks = lambda sha, **kw: CommitChecks(sha, tuple(runs), ())
-                self.assertEqual(Reconciler.deployment(github, OTHER, "deploy", "main")["state"], expected)
+                self.assertEqual(reconciler.deployment(github, "repo", OTHER, "deploy", "main")["state"], expected)
         for invalid in (dict(run, head_sha=HEAD), dict(run, conclusion=None), dict(run, id=None)):
             github.get_commit_checks = lambda sha, **kw: CommitChecks(sha, (invalid,), ())
             with self.assertRaises(GitHubError):
-                Reconciler.deployment(github, OTHER, "deploy", "main")
+                reconciler.deployment(github, "repo", OTHER, "deploy", "main")
 
-    def test_failed_post_merge_check_recovers_only_when_a_later_tip_passes(self):
-        run = {"id": 2, "name": "Tests", "status": "completed"}
+    def test_failed_post_merge_check_recovers_when_any_later_commit_passes(self):
+        newest, middle, older = "1" * 40, "2" * 40, "3" * 40
+        history = (newest, middle, OTHER, older)
 
-        def state(tip_conclusion, contained=True, tip_error=None):
-            conclusions = {OTHER: "failure", HEAD: tip_conclusion}
+        def deployment(conclusions, *, commit=OTHER, contained=True, error=None, previous=None):
+            def checks(sha, **kw):
+                conclusion = conclusions.get(sha)
+                return CommitChecks(sha, ({
+                    "id": 2, "name": "Tests", "head_sha": sha, "conclusion": conclusion,
+                    "status": "completed" if conclusion else "in_progress"},), ())
             github = SimpleNamespace(
-                get_commit_checks=lambda sha, **kw: CommitChecks(
-                    sha, (dict(run, head_sha=sha, conclusion=conclusions[sha]),), ()),
-                get_branch_tip=Mock(return_value=HEAD, side_effect=tip_error),
-                is_on_branch=lambda sha, tip: contained and (sha, tip) == (OTHER, HEAD))
-            result = Reconciler.deployment(github, OTHER, "Tests", "main")
-            self.assertEqual((result["commit"], result["check_name"]), (OTHER, "Tests"))
-            return result["state"]
+                get_commit_checks=Mock(side_effect=checks),
+                get_recent_first_parents=Mock(return_value=history, side_effect=error),
+                is_on_branch=lambda sha, later: contained)
+            result = self.reconciler(FakeAPI([], {})).deployment(
+                github, "repo", commit, "Tests", "main", previous)
+            self.assertEqual((result["commit"], result["check_name"]), (commit, "Tests"))
+            return result["state"], result.get("recovered_by")
 
-        self.assertEqual(state("success"), "deployed")
-        self.assertEqual(state("failure"), "failed")
-        self.assertEqual(state("success", contained=False), "failed")
-        self.assertEqual(state("success", tip_error=GitHubError("tip", "rate limited", 429)), "failed")
+        failed = {OTHER: "failure"}
+        self.assertEqual(deployment({**failed, newest: "success"}), ("deployed", newest))
+        # The branch tip is still running, or failed again for its own reasons.
+        self.assertEqual(deployment({**failed, middle: "success"}), ("deployed", middle))
+        self.assertEqual(deployment({**failed, newest: "failure", middle: "success"}), ("deployed", middle))
+        # An earlier pass, or a commit without the failed merge, is not recovery.
+        self.assertEqual(deployment({**failed, older: "success"}), ("failed", None))
+        self.assertEqual(deployment({**failed, newest: "success"}, contained=False), ("failed", None))
+        self.assertEqual(deployment({**failed, newest: "success"}, error=GitHubError("tip", "rate limited", 429)),
+                         ("failed", None))
+        # A later failure keeps its own flag after the earlier one recovered.
+        self.assertEqual(deployment({**failed, middle: "success", newest: "failure"}, commit=newest), ("failed", None))
+        # A pending rerun doesn't end a recorded failure; its own pass does.
+        previous = {"commit": OTHER, "check_name": "Tests", "state": "failed"}
+        self.assertEqual(deployment({}), ("pending", None))
+        self.assertEqual(deployment({}, previous=previous), ("failed", None))
+        self.assertEqual(deployment({}, previous=dict(previous, check_name="Other")), ("pending", None))
+        self.assertEqual(deployment({OTHER: "success"}, previous=previous), ("deployed", None))
+
+    def test_failed_merges_share_later_check_reads_within_a_pass(self):
+        first, second, tip = "1" * 40, "2" * 40, "3" * 40
+        github = SimpleNamespace(
+            get_commit_checks=Mock(side_effect=lambda sha, **kw: CommitChecks(sha, ({
+                "id": 2, "name": "Tests", "head_sha": sha, "status": "completed", "conclusion": "failure"},), ())),
+            get_recent_first_parents=Mock(return_value=(tip, second, first)))
+        reconciler = self.reconciler(FakeAPI([], {}))
+        for commit in (first, second):
+            self.assertEqual(reconciler.deployment(github, "repo", commit, "Tests", "main")["state"], "failed")
+        github.get_recent_first_parents.assert_called_once_with("main")
+        self.assertEqual([call.args[0] for call in github.get_commit_checks.call_args_list].count(tip), 1)
 
     def test_invalid_deployment_configuration_is_explicit(self):
         for value in ("", " ", 7, "x" * 256):
@@ -1781,6 +1813,74 @@ class DeploymentCandidatesTest(SharedServerFixture, unittest.TestCase):
         self.assertEqual([row["id"] for row in restarted["items"]], [later, *expected])
         changed_query = path.replace("base_branch=main", "base_branch=release")
         self.assertEqual(self.get(changed_query + "&" + urlencode({"cursor": first["next_cursor"]}), RUNNER)[0], 400)
+
+    def test_old_failures_stay_flagged_until_a_later_commit_on_their_branch_passes(self):
+        now = datetime.now(UTC)
+        old = (now - 3 * DEPLOYMENT_WINDOW).isoformat(timespec="microseconds")
+        fix = "f" * 40
+        conclusions, histories, pulls, rows = {}, {}, {}, {}
+        for name, repo, branch, merge in (
+                ("one", "repo", None, "1" * 40), ("two", "other", "main", "2" * 40),
+                ("release", "repo", "release", "3" * 40)):
+            self.assertEqual(self.request("/v1/repositories", OWNER, {
+                "id": repo, "remote": f"https://github.com/example/{repo}"})[0], 200)
+            request = {"repository_id": repo, "goal": name, "target": "checked_in"}
+            if branch:
+                request["target_branch"] = branch
+            code, item = self.request("/v1/items", OWNER, request)
+            self.assertEqual(code, 201, item)
+            number = len(rows) + 1
+            primary = f"https://github.com/example/{repo}/pull/{number}"
+            state = dict(item["execution"]["state"], stage="delivery", status="completed", primary_pr=primary,
+                         final_output={"url": primary, "revision": {"head": HEAD, "base": BASE}, "merge_commit": merge})
+            with write_transaction(self.path) as db:
+                db.execute("UPDATE executions SET state_json=?,updated_at=? WHERE id=?",
+                           (json.dumps(state), old, item["execution"]["id"]))
+                db.execute("""INSERT INTO github_observations
+                    (execution_id,pr_url,head_sha,digest,version,observed_at,last_observed_at,observation_json)
+                    VALUES (?,?,?,?,?,?,?,?)""",
+                           (item["execution"]["id"], primary, HEAD, "seed", item["execution"]["version"], old, old,
+                            json.dumps({"deployment": {"state": "failed", "check_name": "Tests", "commit": merge}})))
+            rows[name] = item["execution"]["id"]
+            conclusions[merge] = "failure"
+            histories.setdefault(repo, []).insert(0, merge)
+            pulls.setdefault(repo, []).append(replace(
+                pull_request(HEAD, item_branch(item["id"]), state="closed"), number=number, url=primary, merged=True,
+                merge_commit_sha=merge, merged_at=old, base_ref=branch or "main"))
+
+        def github(owner, repo, token):
+            client = FakeGitHub(pulls[repo])
+            client.get_commit_checks = lambda sha, **kw: CommitChecks(sha, ({
+                "id": 2, "name": "Tests", "head_sha": sha, "status": "completed",
+                "conclusion": conclusions[sha]},), ())
+            client.get_recent_first_parents = lambda branch: tuple(histories[repo])
+            client.is_on_branch = lambda sha, later: True
+            return client
+
+        api = APIClient(self.url, RUNNER)
+        mapping = {"base_branch": "main", "post_merge_check": "Tests"}
+        config = {"base_url": self.url, "reconciler_id": "local", "repositories": {"repo": mapping, "other": mapping}}
+        with TemporaryDirectory() as root:
+            reconciler = Reconciler(config, Path(root), api, github_token="token", github_client=github)
+
+            def failures():
+                result = reconciler.run_pass()
+                self.assertEqual(result["errors"], [])
+                flags = self.get("/v1/flags", OWNER)[1]["flags"]
+                names = {row: name for name, row in rows.items()}
+                return result["observed"], {names[flag["execution_id"]] for flag in flags
+                                            if flag["kind"] == "deployment_failed"}
+
+            self.assertEqual(failures(), (2, {"one", "two", "release"}))
+            # A pass in one repository clears neither the other repository nor another branch.
+            histories["repo"].insert(0, fix)
+            conclusions[fix] = "success"
+            self.assertEqual(failures(), (2, {"two", "release"}))
+            self.assertEqual(failures(), (1, {"two", "release"}))
+        recorded = {row["id"]: row["deployment"] for row in api.call("/v1/operator/executions?kind=closed")["items"]}
+        self.assertEqual(recorded[rows["one"]], {
+            "commit": "1" * 40, "check_name": "Tests", "state": "deployed", "recovered_by": fix})
+        self.assertEqual(recorded[rows["two"]]["state"], "failed")
 
 
 if __name__ == "__main__":

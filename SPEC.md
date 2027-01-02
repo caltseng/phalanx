@@ -90,8 +90,9 @@ Operational detail lives in its canonical home:
   A Scout status read failure is reported without the upstream error body and does not
   block pickup of existing eligible work. Required status and writer admission checks still apply.
 - Optional `post_merge_check` observes required CI or deployment on the delivered merge commit for up to
-  24 hours, stopping on success. Pending/failed/deployed/missing are flags, not stages or
-  delivery gates. Rechecks replace the latest signal; changed/removed config retires old
+  24 hours, stopping on success; a failure is observed until that commit or a later base-branch
+  commit containing it passes, and the passing commit is recorded. Pending/failed/deployed/missing
+  are flags, not stages or delivery gates. Rechecks replace the latest signal; changed/removed config retires old
   signals without extra provider reads.
 
 ## Dispatch and execution

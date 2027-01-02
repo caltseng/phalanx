@@ -169,8 +169,10 @@ Optional `post_merge_check` is the exact name of one check run that the target b
 produces: its required CI check (`Tests` for Phalanx) or a post-merge deployment job. A
 deployment job that waits for CI never starts when CI fails, so name the CI check to catch
 those failures. It observes the exact delivered **merge commit** for up to 24 hours,
-stopping on success. Latest runs derive pending/failed/deployed flags. A failure also counts
-as recovered (`deployed`) once the same check passes on the branch tip containing that commit.
+stopping on success. Latest runs derive pending/failed/deployed flags. A failure stays flagged,
+past the window and through pending reruns, until that commit passes or a later commit on the
+mapped base branch that contains it does. Each pass searches the branch's 20 newest first-parent
+commits; recovery is recorded as `deployed` with the passing commit in `deployment.recovered_by`.
 Only failed and missing checks become Captain actions. After the window,
 success clears, failure stays and pending becomes owner-notifying `deployment_missing`.
 Changing/removing configuration retires old signals without provider reads. These observations

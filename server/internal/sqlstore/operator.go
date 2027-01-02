@@ -537,8 +537,16 @@ func (tx *Tx) operatorFilterSQL(filter storage.OperatorFilter) (string, []any) {
 		parameters = append(parameters, outcome)
 	}
 	if filter.ClosedAfter != nil {
-		where += " AND execution.updated_at>?"
+		recent := "execution.updated_at>?"
 		parameters = append(parameters, *filter.ClosedAfter)
+		if filter.DeploymentCheck != nil {
+			// A recorded failure stays a candidate until it passes, however old it is.
+			recent = `(` + recent + ` OR coalesce((SELECT ` + tx.json("observation.observation_json", "deployment", "state") +
+				`=` + tx.text("failed") + ` AND ` + tx.json("observation.observation_json", "deployment", "check_name") +
+				`=?` + latestOperatorObservation + `),false))`
+			parameters = append(parameters, *filter.DeploymentCheck)
+		}
+		where += " AND " + recent
 	}
 	if filter.DeploymentCheck != nil {
 		branch := tx.json("item.request_json", "target_branch")
