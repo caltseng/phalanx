@@ -289,6 +289,8 @@ def configure_shift_parser(shift):
                        help="repeat a pending start or resume after verifying no terminal or app session for it is open")
     again.add_argument("--keeper", action="store_true",
                        help="one scheduled pass: recover the Captain only if its session provably stopped")
+    claude_captain_parser.add_argument("--app-recovery-refused", nargs=2, metavar=("CAPTAIN", "HEARTBEAT"),
+                                       help="with --keeper: report the native app's refused recovery for this wake")
     again.add_argument("--refused", metavar="REASON",
                        help="with --handoff: the desktop app refused start_session with this text and started nothing")
     claude_captain_parser.add_argument("--handoff", type=Path, metavar="FILE",
@@ -622,6 +624,11 @@ def _claude_captain_config(args):
 
 def _claude_captain_command(api, config, args, setup, charter):
     _require_claude_code(config)
+    app = config.get("claude_code_launch") == "app"
+    if args.app_recovery_refused and not (args.keeper and app):
+        raise ShiftError("--app-recovery-refused needs --keeper and claude_code_launch app")
+    if args.open_trust and app:
+        raise ShiftError("Open folder trust prompts in Claude Desktop when claude_code_launch is app")
     if args.handoff and (args.resume or args.keeper):
         raise ShiftError("--handoff starts or checks a successor; run --resume or --keeper without it")
     if args.refused is not None and (not args.refused.strip() or not args.handoff
@@ -635,12 +642,12 @@ def _claude_captain_command(api, config, args, setup, charter):
         result["opened_trust_prompts"] = claude_captain.open_trust_prompts(config, readiness)
         if result["missing_trust"] and not config.get("claude_code_terminal"):
             result["trust_next"] = "Without claude_code_terminal, run `claude` in each missing_trust checkout"
-    if readiness["blocker"]:
+    if readiness["blocker"] and not (args.keeper and app):
         return {**result, "captain": {"status": "blocked", "next": readiness["blocker"]}}
     return {**result, "captain": claude_captain.open_captain(
         api, config, args.config, _shift_command(config, args.config, None),
         cwd=args.cwd, resume=args.resume, restart=args.restart, keeper=args.keeper, handoff=handoff,
-        refused=args.refused, charter_revision=charter["revision"])}
+        refused=args.refused, charter_revision=charter["revision"], app_refused=args.app_recovery_refused)}
 
 
 def _require_claude_code(config):
