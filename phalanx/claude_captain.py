@@ -19,7 +19,7 @@ from .charter import ShiftError, load_config
 from .file_lock import wait_file_lock
 from .json_utils import write_json
 from .session_links import PREFIX
-from .shift import STOP_NOTE, successor_status
+from .shift import STOP_NOTE, SUCCESSOR_WAKES, successor_status
 from .tool_path import find_tool
 
 # Settings that name another runtime's workspace, client or provider account.
@@ -257,27 +257,37 @@ def _offer_app_start(config_path, record, text, title):
                     "--refused and its exact text."}
 
 
-def _replaced(row, rows):
+def _took_over(successor, charter_revision):
+    """Whether this ended successor had replaced its predecessor, or left on an owner stop that still holds."""
+    return bool(successor["successors"] or _stopped(successor, charter_revision)
+                or successor["wake_count"] >= SUCCESSOR_WAKES and not successor.get("launch_blocker"))
+
+
+def _replaced(row, rows, charter_revision):
     """Whether another Captain took this one's place, or is open and proving that it can.
 
-    A Captain that began a handoff stays on shift when its successor ended without taking over.
+    A Captain that began a handoff stays on shift when its successor ended without taking over. Only a
+    successor whose predecessor went stale takes over from an `active` one, so a live one is still on shift.
     """
     if row["state"] == "active" and row.get("handoff_note"):
-        return any(other.get("parent_id") == row["id"] and other["state"] != "ended" for other in rows)
+        successors = [other for other in rows if other.get("parent_id") == row["id"]]
+        return any(other["state"] != "ended" or not row["live"] and _took_over(other, charter_revision)
+                   for other in successors)
     return bool(row["successors"])
 
 
-def _stranded_predecessor(record, registered, rows):
+def _stranded_predecessor(record, registered, rows, charter_revision):
     """Return the record of a retiring Captain that went stale before its recorded successor registered.
 
     It was still on shift, so it is recovered first. Its record keeps the successor's start, so a
-    later handoff check finds that start instead of opening another.
+    later handoff check finds that start instead of opening another. Only a start that the handoff
+    requested counts: the keeper starts a replacement because this Captain could not be resumed.
     """
-    if not record or record["session_id"] in registered:
+    if not record or not record.get("handoff") or record["session_id"] in registered:
         return None
     for session_id, row in registered.items():
         if (row["id"] == record.get("parent") and row["state"] == "active" and row.get("handoff_note")
-                and not row["live"] and not _replaced(row, rows)):
+                and not row["live"] and not _replaced(row, rows, charter_revision)):
             session = _session(session_id)
             if session is None or _client(record["session_id"], record.get("process"))[0] == "running":
                 return None
@@ -301,15 +311,16 @@ def _came_back(row, record):
 
 def _keep_app(api, config, record_path, record, registered, rows, charter_revision, app_refused):
     """Observe the app Captain. Only the app or its owner can send a turn to it."""
-    record = _stranded_predecessor(record, registered, rows) or record
+    record = _stranded_predecessor(record, registered, rows, charter_revision) or record
     recorded_id = record and record["session_id"]
     local = [(session_id, row, session) for session_id, row in registered.items()
              for session in [_session(session_id)] if session_id == recorded_id or session]
     candidates = [(session_id, row, session) for session_id, row, session in local
-                  if row["state"] != "ended" and not _replaced(row, rows)]
+                  if row["state"] != "ended" and not _replaced(row, rows, charter_revision)]
     # A recorded app handoff without its registration may still be waiting for trust.
     pending = (record and recorded_id not in registered
-               and not any(row["id"] == record.get("parent") and _replaced(row, rows) for row in rows))
+               and not any(row["id"] == record.get("parent") and _replaced(row, rows, charter_revision)
+                           for row in rows))
     if len(candidates) > 1 or pending:
         return {"status": "pending", "next": "Verify the existing app sessions before recovering a Captain."}
 
@@ -317,7 +328,7 @@ def _keep_app(api, config, record_path, record, registered, rows, charter_revisi
     notices = {flag["captain_id"]: flag["reason"] for flag in api("/v1/flags")["flags"]
                if flag["kind"] == APP_RECOVERY_FLAG and flag["captain_id"] in local_ids} if local_ids else set()
     for _, row, _ in local:
-        if row["id"] in notices and (row["live"] or row["state"] == "ended" or _replaced(row, rows)
+        if row["id"] in notices and (row["live"] or row["state"] == "ended" or _replaced(row, rows, charter_revision)
                                      or _stopped(row, charter_revision)):
             api("/v1/flags/clear", {"kind": APP_RECOVERY_FLAG, "captain_id": row["id"]}, method="POST")
             del notices[row["id"]]
@@ -414,8 +425,7 @@ def _open_captain(api, config, config_path, command, cwd, resume, restart, keepe
         new = {"session_id": str(uuid.uuid4()), "cwd": str(Path(directory).resolve()),
                **({"parent": parent} if parent else {}),
                # Kept so that the keeper can still prove what happened to a Captain that stays on shift.
-               **({"predecessor": {key: record[key] for key in ("session_id", "cwd", "process") if key in record}}
-                  if handoff and record and registered.get(record["session_id"], {}).get("id") == parent else {}),
+               **({"handoff": True} if handoff else {}), **({"predecessor": retiring} if handoff and retiring else {}),
                # The owner started this one after the stop, so the keeper recovers it like any other.
                **({"after_stop": True} if not (keeper or handoff) and stopped(parent) else {})}
         if in_app:
@@ -424,6 +434,7 @@ def _open_captain(api, config, config_path, command, cwd, resume, restart, keepe
                 else _kickoff(command, new["session_id"], parent))
         return _open(config, config_path, new, text, resume=False)
 
+    retiring = None  # What this host knows about the Captain that is handing off.
     if handoff:
         parent, kickoff, title = handoff["captain"]["id"], handoff["kickoff"], handoff["session_name"]
         predecessor = api(f"/v1/captains/{_q(parent)}")
@@ -431,9 +442,17 @@ def _open_captain(api, config, config_path, command, cwd, resume, restart, keepe
             # The keeper recovered this Captain while that start was waiting.
             record = {**record["successor"],
                       "predecessor": {key: record[key] for key in ("session_id", "cwd", "process") if key in record}}
+        if record and record.get("parent") == parent:
+            retiring = record.get("predecessor")
+        elif record and registered.get(record["session_id"], {}).get("id") == parent:
+            retiring = {key: record[key] for key in ("session_id", "cwd", "process") if key in record}
         if predecessor["successors"]:
             checked = successor_status(api, predecessor)
             begun = record and record.get("parent") == parent and record["session_id"] not in registered
+            if begun and record.get("app") and checked["status"] == "ended":
+                # The app chose its own session ID, so only time tells this start from the one that ended.
+                begun = all(datetime.fromisoformat(row["heartbeat_at"]) < datetime.fromisoformat(record["requested_at"])
+                            for row in rows if row["id"] in predecessor["successors"])
             if checked["status"] != "ended" or not (begun or restart):
                 return checked
             if not begun:
@@ -456,7 +475,7 @@ def _open_captain(api, config, config_path, command, cwd, resume, restart, keepe
     else:
         recorded = registered.get(record["session_id"]) if record else None
         parent, handing_off, last = record.get("parent") if record else None, False, None
-        if recorded and (recorded["state"] == "ended" or _replaced(recorded, rows)):
+        if recorded and (recorded["state"] == "ended" or _replaced(recorded, rows, charter_revision)):
             record = parent = None
         if keeper and record and not recorded and not record.get("after_stop") and stopped(parent):
             predecessor = next(row for row in rows if row["id"] == parent)
@@ -474,17 +493,17 @@ def _open_captain(api, config, config_path, command, cwd, resume, restart, keepe
                 record_path.unlink()
                 return {"status": "nothing_to_keep", **held,
                         "next": f"{why} Its record was dropped; close its terminal if one is still open."}
-        stranded = _stranded_predecessor(record, registered, rows) if keeper or resume else None
+        stranded = _stranded_predecessor(record, registered, rows, charter_revision) if keeper or resume else None
         if stranded:
             record, recorded, parent = stranded, registered[stranded["session_id"]], None
         # A Captain started by hand or by its predecessor counts once its transcript is on this host. One
         # that already has a successor was replaced, and so was the recorded start's own predecessor.
         if record is None or not recorded and _client(record["session_id"], record.get("process"))[0] != "running":
             replaced = next((row for row in rows if row["id"] == parent), None)
-            if replaced and (_replaced(replaced, rows) or _came_back(replaced, record)):
+            if replaced and (_replaced(replaced, rows, charter_revision) or _came_back(replaced, record)):
                 record = parent = None  # That start is obsolete; its predecessor is found again if it came back.
             found = [(session_id, session) for session_id, row in registered.items()
-                     if row["state"] != "ended" and not _replaced(row, rows) and row["id"] != parent
+                     if row["state"] != "ended" and not _replaced(row, rows, charter_revision) and row["id"] != parent
                      for session in [_session(session_id)] if session]
             if len(found) > 1:
                 return {"status": "ambiguous", "session_ids": [session_id for session_id, _ in found],
@@ -498,7 +517,8 @@ def _open_captain(api, config, config_path, command, cwd, resume, restart, keepe
         if record is None:
             # The last Captain to leave may be a successor this command never opened, so the record
             # can't name it.
-            last = max((row for session_id, row in registered.items() if (row["state"] == "ended" or _replaced(row, rows))
+            last = max((row for session_id, row in registered.items()
+                        if (row["state"] == "ended" or _replaced(row, rows, charter_revision))
                         and (row is recorded or _session(session_id))),
                        key=lambda row: datetime.fromisoformat(row["heartbeat_at"]), default=None)
             if last and not last["successors"]:
@@ -584,12 +604,13 @@ def _open_captain(api, config, config_path, command, cwd, resume, restart, keepe
         return (owner_opens(_resume_text(command, None if row else parent), session_id) if session
                 else owner_opens(_kickoff(command, None, parent)))
     if session is None:
-        again = {key: record[key] for key in ("session_id", "cwd", "parent", "after_stop", "predecessor") if key in record}
+        again = {key: record[key] for key in ("session_id", "cwd", "parent", "after_stop", "handoff", "predecessor")
+                 if key in record}
         return _open(config, config_path, {**again, **({"relaunched": True} if keeper else {})},
                      _handoff_kickoff(handoff["kickoff"], session_id) if handoff
                      else _kickoff(command, session_id, parent), resume=False)
     return _open(config, config_path, {"session_id": session_id, "cwd": session["cwd"] or record["cwd"],
-                                       **{key: record[key] for key in ("successor", "predecessor") if key in record},
+                                       **{key: record[key] for key in ("successor", "handoff", "predecessor") if key in record},
                                        **({"parent": parent} if parent and not row else {}),
                                        **({"after_stop": True} if record.get("after_stop") and not row else {})},
                  _resume_text(command, None if row else parent), resume=True)
