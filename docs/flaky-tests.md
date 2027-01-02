@@ -234,6 +234,23 @@ The test now runs the installed Node and npm, so it has no copied executable to 
 empty `node.exe` first on `PATH` still proves that the checks use the Node beside npm. The new
 version passed 40 consecutive repeats in the same diagnostic job.
 
+### Windows Go upstream-timeout pass
+
+`TestMaintenancePassMakesProgressAfterUpstreamTimeout` was fixed without a quarantine (item
+`4785d65487964824b10cd336cb475eba--stop-the-go-test-testmaintenancepassmake`). It failed in
+[a main run](https://github.com/caltseng/phalanx/actions/runs/53206806645/job/164766293525) with
+the upstream job retained and the report stored, as intended, but the audit still pending.
+
+The test's one-second pass gave every unit 150 ms of wall-clock time, including the healthy
+audit, and the slow runner took longer. A 200 ms stall added to the audit write reproduces the
+exact failure. Only the test is affected: an audit that times out keeps its cursor and the pass
+returns an error for retry, and hosted maintenance allows up to six seconds per unit. The report-load
+failure above also came from slow writes, but there a commit's outcome was unknown.
+
+The test now runs on a fake clock (`testing/synctest`) that advances only for the deliberate
+upstream stall, so disk speed cannot expire the other units. Its budgets and assertions are
+unchanged. It passes with the same 200 ms stall, and still fails if units lose their own deadline.
+
 ## Phalanx stabilization register
 
 Item `246bc24c01c545689dac7d5c8827980f` quarantined no test. The two same-head failures below

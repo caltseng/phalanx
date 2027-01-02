@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/caltseng/phalanx/server/internal/application"
@@ -209,38 +210,43 @@ func (s *slowFirstMaintenanceWrite) Write(ctx context.Context, fn func(storage.T
 	return s.Store.Write(ctx, fn)
 }
 
+// The fake clock advances only while every goroutine is blocked, so the stalled
+// upstream unit spends its whole budget while slow disk writes cannot use up
+// the budgets of the units after it.
 func TestMaintenancePassMakesProgressAfterUpstreamTimeout(t *testing.T) {
-	app, path := fixtureAppDatabase(t)
-	pendingReport(t, app, path, application.ReportStorage, "# Independent report")
-	upstream, unusedJob := pendingReport(t, app, path, application.ReportStorage, "# Prerequisite")
-	db := testdb.Open(t, path)
-	if _, err := db.Exec("DELETE FROM report_finalizations WHERE execution_id=?", unusedJob); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`INSERT INTO dependency_refresh_jobs VALUES (?, '', 0);
-		INSERT INTO dependency_audit(id,cursor) VALUES (1,'')`, upstream); err != nil {
-		t.Fatal(err)
-	}
-	app.Store = &slowFirstMaintenanceWrite{Store: app.Store}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	if next, err := app.RunMaintenancePass(ctx, 100*time.Millisecond, 400*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) ||
-		!strings.Contains(err.Error(), "upstream refresh") || next != nil {
-		t.Fatal("failed unit should trigger transport retry", next, err)
-	}
-	var jobs, reports, audit int
-	if err := db.QueryRow(`SELECT
-		(SELECT count(*) FROM dependency_refresh_jobs),
-		(SELECT count(*) FROM reports),
-		(SELECT count(*) FROM dependency_audit WHERE cursor IS NOT NULL)`).
-		Scan(&jobs, &reports, &audit); err != nil || jobs != 1 || reports != 1 || audit != 0 {
-		t.Fatal("failed job should remain while audit and reports progress", jobs, reports, audit, err)
-	}
-	retry, retryCancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer retryCancel()
-	if next, err := app.RunMaintenancePass(retry, time.Second, time.Second); err != nil || next != nil {
-		t.Fatal("replay should drain the failed job", next, err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		app, path := fixtureAppDatabase(t)
+		pendingReport(t, app, path, application.ReportStorage, "# Independent report")
+		upstream, unusedJob := pendingReport(t, app, path, application.ReportStorage, "# Prerequisite")
+		db := testdb.Open(t, path)
+		if _, err := db.Exec("DELETE FROM report_finalizations WHERE execution_id=?", unusedJob); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`INSERT INTO dependency_refresh_jobs VALUES (?, '', 0);
+			INSERT INTO dependency_audit(id,cursor) VALUES (1,'')`, upstream); err != nil {
+			t.Fatal(err)
+		}
+		app.Store = &slowFirstMaintenanceWrite{Store: app.Store}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if next, err := app.RunMaintenancePass(ctx, 100*time.Millisecond, 400*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) ||
+			!strings.Contains(err.Error(), "upstream refresh") || next != nil {
+			t.Fatal("failed unit should trigger transport retry", next, err)
+		}
+		var jobs, reports, audit int
+		if err := db.QueryRow(`SELECT
+			(SELECT count(*) FROM dependency_refresh_jobs),
+			(SELECT count(*) FROM reports),
+			(SELECT count(*) FROM dependency_audit WHERE cursor IS NOT NULL)`).
+			Scan(&jobs, &reports, &audit); err != nil || jobs != 1 || reports != 1 || audit != 0 {
+			t.Fatal("failed job should remain while audit and reports progress", jobs, reports, audit, err)
+		}
+		retry, retryCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer retryCancel()
+		if next, err := app.RunMaintenancePass(retry, time.Second, time.Second); err != nil || next != nil {
+			t.Fatal("replay should drain the failed job", next, err)
+		}
+	})
 }
 
 type lateMaintenanceScan struct {
