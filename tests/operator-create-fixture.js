@@ -342,6 +342,8 @@
         doc.querySelector(`[data-focus="handoff:${captains[0].id}"]`).click();
         await until(() => !handoffForm.hidden);
       };
+      assert(handOff.every(node => node.getBoundingClientRect().right <= node.parentElement.getBoundingClientRect().right),
+        "The handoff button is not clipped by the Captain's name column");
       sourceButton.focus();
       await openHandoff();
       const { destination, shift, reason } = handoffForm.elements;

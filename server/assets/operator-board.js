@@ -13,7 +13,8 @@
   const THEME_KEY = "phalanx-board-theme";
   const FILTER_NAMES = ["repository", "label", "status", "stage", "outcome", "closed_after", "q"];
   const { h, safeUrl, readSignal, relativeAge, copyText } = window.PhalanxOperatorHelpers;
-  const { brand, label, short, localTime, stamp, updateAge, sessionTarget, toolbarIcon, runtimeIcon, machineMarker } =
+  const { brand, label, short, localTime, stamp, updateAge, sessionTarget, toolbarIcon, runtimeIcon, machineMarker,
+    reserveHelmets } =
     window.PhalanxOperatorFormat;
   const { flagIndex, flagsFor, itemRow, closedRows, pager, section, list, flagGroup, flagKey, flagRows, captainRow } =
     window.PhalanxOperatorRows;
@@ -369,7 +370,10 @@
 
     async function loadCaptains() {
       const data = await guarded(state.captains, signal => source.captains({ signal }));
-      if (data) state.captains.rows = data.captains;
+      if (data) {
+        state.captains.rows = data.captains;
+        reserveHelmets(data.captains);
+      }
     }
 
     async function loadOverview() {
