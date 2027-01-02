@@ -206,7 +206,8 @@ def _close(api, config, charter, row, by, running, now):
     if entry is None:
         return "The Claude Code session had already ended; its transcript and worktree are kept"
     # The checks above take time, so confirm that nothing started meanwhile.
-    fresh = _idle_client(session_id, processes(), now)
+    running = processes()
+    fresh = _idle_client(session_id, running, now)
     if fresh is None or (fresh["pid"], fresh["statusUpdatedAt"]) != (entry["pid"], entry["statusUpdatedAt"]):
         raise KeepOpen("The session changed during its checks")
     if kind[0] == "bg":
