@@ -1,6 +1,12 @@
 (() => {
   "use strict";
 
+  // The load-error listener is in the helpers script, so it cannot report that script's own loss.
+  if (!window.PhalanxOperatorHelpers) {
+    document.querySelector("#operator-load-error").hidden = false;
+    return;
+  }
+
   const ID = /^[0-9a-f]{32}$/;
   const ITEM_ID = /^(?=.{32,74}$)[0-9a-f]{32}(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?$/;
   const CURSOR = /^[A-Za-z0-9_-]{1,512}$/;

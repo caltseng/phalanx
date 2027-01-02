@@ -13,6 +13,7 @@ DevTools client from ``tests/browser_fixtures.py``.
 
 import base64
 import functools
+import http.server
 import json
 import shutil
 import subprocess
@@ -25,12 +26,26 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests"))
-from browser_fixtures import QuietHandler, QuietServer, Socket, find_browser  # noqa: E402
+from browser_fixtures import Socket, find_browser  # noqa: E402
 
 OUTPUT = ROOT / "server" / "assets" / "landing"
 SCENES = ("flow", "question", "delivery")
 WIDTH, HEIGHT = 1280, 640
 FORMATS = (("webm", "video/webm;codecs=vp9"), ("mp4", "video/mp4;codecs=avc1.42E01E"))
+
+
+class QuietHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+class QuietServer(http.server.ThreadingHTTPServer):
+    # Chrome opens several connections at once; Windows refuses those beyond the default backlog of 5.
+    request_queue_size = 128
+
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], ConnectionError):
+            super().handle_error(request, client_address)
 
 
 def open_page(port, url):
