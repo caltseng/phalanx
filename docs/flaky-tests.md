@@ -76,13 +76,18 @@ not monitor evidence. Rerunning an existing workflow run does not count.
 The whole `operator-routes-fixture.html` (800px) check is the only current quarantine, because
 its failure stops the page before any assertion runs. Item
 `adc5239c8a194334979c09074ee525e7--quarantine-and-root-cause-the-flaky-oper`.
-In [the failing job](https://github.com/caltseng/phalanx/actions/runs/53196243896/job/164732806802)
-neither `operator-detail.js` nor `operator-shell.js` ran. The fixture server used Python's
-default listen backlog of 5. Adding a 50 ms delay before each accept made Chrome report
-`ERR_CONNECTION_REFUSED` for page scripts and reproduced the exact error; a backlog of 128
-passed under the same delay. The CI log has no network record, so the refused connections
-there are inferred from that match. The server now uses 128, and the fixture reports
-scripts that fail to load.
+It failed when the page lost a script: two in
+[the first job](https://github.com/caltseng/phalanx/actions/runs/53196243896/job/164732806802) and
+`operator-rows.js` in
+[a later one](https://github.com/caltseng/phalanx/actions/runs/53254349696/job/164918685486), after the
+fixture server's listen backlog had been raised from 5 to 128.
+
+Sampling the same script requests through that server on `windows-latest`, with nothing injected,
+reproduced the loss of single scripts. Chrome's network log shows the
+[loopback connect failing immediately](https://github.com/caltseng/phalanx/actions/runs/53257848473)
+with `ERR_NO_BUFFER_SPACE`, so the server never saw the request. CI did not record the network error for
+the two original failures. The runner now answers page requests over its DevTools connection, so
+no page request opens a socket, and a failed check lists any request Chrome could not load.
 
 ### Shared soak on `main`
 
@@ -298,7 +303,7 @@ per-job log output can show the rerun instead.
 | Check | Same-head evidence and failure signature | Suspected cause and stabilization |
 | --- | --- | --- |
 | Envelope probe (`ubuntu-latest`) | [Attempt 1](https://github.com/caltseng/phalanx/actions/runs/49714383089/attempts/1) reported six HTTP 503s outside simulated fault windows (two intake, three progress, one result), with SQLite read/write admission busy. `scenario_timeout: 600.0` was configuration, not the failure. [Attempt 2](https://github.com/caltseng/phalanx/actions/runs/49714383089/attempts/2) passed on the same head. | Observed product-side admission contention under probe load; investigate admission wait times around restart/outage boundaries and verify fault-window timing. Keep the probe's failure, authorization, and safety assertions blocking. |
-| `operator-routes-fixture.html` at 800px (`windows-latest`) | [Attempt 1](https://github.com/caltseng/phalanx/actions/runs/49696491852/attempts/1) timed out waiting for `.board-navigation` after session and execution requests. The create fixture passed. [Attempt 2](https://github.com/caltseng/phalanx/actions/runs/49696491852/attempts/2) passed on the same head. | Could be fixture timing or a product initialization stall. A script lost to the fixture server's small listen backlog (fixed 2027-01-01, above) also fits, but the log cannot confirm it. Instrument the transition from session and execution responses to navigation rendering. Its report-rendering and link-safety assertions, including rejection of credential-bearing links, are quarantined with the fixture since 2027-01-01 and must block again when it is re-enabled. |
+| `operator-routes-fixture.html` at 800px (`windows-latest`) | [Attempt 1](https://github.com/caltseng/phalanx/actions/runs/49696491852/attempts/1) timed out waiting for `.board-navigation` after session and execution requests. The create fixture passed. [Attempt 2](https://github.com/caltseng/phalanx/actions/runs/49696491852/attempts/2) passed on the same head. | Could be fixture timing or a product initialization stall. A script lost to a failed loopback connect (above) also fits, but the log cannot confirm it. Instrument the transition from session and execution responses to navigation rendering. Its report-rendering and link-safety assertions, including rejection of credential-bearing links, are quarantined with the fixture since 2027-01-01 and must block again when it is re-enabled. |
 
 `Tests` failed on [the Envelope run](https://github.com/caltseng/phalanx/actions/runs/49714383089/job/153145406469)
 and [the Browser run](https://github.com/caltseng/phalanx/actions/runs/49696491852/job/153085756635)

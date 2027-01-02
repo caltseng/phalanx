@@ -3,24 +3,23 @@
 Usage: python tests/browser_fixtures.py [fixture.html ...]
        python tests/browser_fixtures.py --quarantined-only [fixture.html ...]
 
-Serves the repository root on loopback, opens each fixture in a headless
-Chrome/Chromium/Edge (``PHALANX_CHROME`` overrides discovery) and polls the
-fixture's ``#result`` text over the DevTools protocol. Standard library only.
+Opens each fixture in a headless Chrome/Chromium/Edge (``PHALANX_CHROME`` overrides
+discovery), answers its requests from the repository root and polls its ``#result``
+text, all over the DevTools protocol. Standard library only.
 """
 
 import argparse
 import base64
-import functools
-import http.server
 import json
+import mimetypes
 import os
+import select
 import shutil
 import socket
 import struct
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import urllib.parse
 import urllib.request
@@ -34,6 +33,8 @@ BOARD_VIEWPORTS = ((1920, False),) + tuple(
     (width, True) for edge in BOARD_BREAKPOINTS for width in (edge + 1, edge)
 )
 TIMEOUT = 180
+# Never contacted: FixturePage answers every request to it. localhost names are secure contexts.
+ORIGIN = "http://phalanx-fixtures.localhost"
 # Skipped by the default blocking run; --quarantined-only or an explicit name runs them.
 QUARANTINED_FIXTURES = {
     "operator-routes-fixture.html": "quarantined: phalanx item adc5239c8a194334979c09074ee525e7--quarantine-and-root-cause-the-flaky-oper",
@@ -117,18 +118,66 @@ class Socket:
                 if first & 0x80:
                     return json.loads(message)
 
-    def call(self, method, **params):
+    def post(self, method, **params):
         self.next_id += 1
         self.send({"id": self.next_id, "method": method, "params": params})
+        return self.next_id
+
+    def call(self, method, **params):
+        call_id = self.post(method, **params)
         while True:
             reply = self.receive()
-            if reply.get("id") == self.next_id:
+            if reply.get("id") == call_id:
                 if "error" in reply:
                     raise RuntimeError(reply["error"])
                 return reply["result"]
+            self.on_event(reply)
+
+    def wait(self, seconds):
+        """Handle events for this long."""
+        deadline = time.monotonic() + seconds
+        while (left := deadline - time.monotonic()) > 0:
+            if select.select([self.sock], [], [], left)[0]:
+                self.on_event(self.receive())
+
+    def on_event(self, message):
+        pass
 
     def close(self):
         self.sock.close()
+
+
+def read_fixture(url):
+    """Return the status, content type and body for a repository file's URL."""
+    path = (ROOT / urllib.parse.unquote(urllib.parse.urlsplit(url).path).lstrip("/")).resolve()
+    if not path.is_relative_to(ROOT) or not path.is_file():
+        return 404, "text/plain", b"Not found"
+    return 200, mimetypes.guess_type(path.name)[0] or "application/octet-stream", path.read_bytes()
+
+
+class FixturePage(Socket):
+    """Answer page requests over DevTools, so none needs its own connection.
+
+    On hosted Windows runners Chrome's loopback connects occasionally fail at once with
+    ERR_NO_BUFFER_SPACE. No server sees the request, and the page runs without that script.
+    """
+
+    def __init__(self, url):
+        super().__init__(url)
+        self.failed = []
+        self.call("Network.enable")
+        self.call("Fetch.enable", patterns=[{"urlPattern": ORIGIN + "/*"}])
+
+    def on_event(self, message):
+        params = message.get("params", {})
+        if message.get("method") == "Fetch.requestPaused":
+            status, content_type, body = read_fixture(params["request"]["url"])
+            # No reply is awaited: a request whose page has gone is already cancelled.
+            self.post("Fetch.fulfillRequest", requestId=params["requestId"], responseCode=status,
+                      responseHeaders=[{"name": "Content-Type", "value": content_type}],
+                      body=base64.b64encode(body).decode())
+        elif message.get("method") == "Network.loadingFailed" and not params.get("canceled"):
+            self.failed.append(f"{params.get('type')} {params.get('errorText')}")
 
 
 def check_board_selection(page, origin):
@@ -203,28 +252,26 @@ def check_board_selection(page, origin):
     return "FAIL: " + "; ".join(failures) if failures else "PASS"
 
 
-def run_fixture(port, origin, name, width=800, height=600, *, header_only=False, selection=False):
+def run_fixture(port, name, width=800, height=600, *, header_only=False, selection=False):
     params = {}
     if header_only:
         params["header-only"] = "1"
     if selection:
         params["selection"] = "1"
-    fixture_url = f"{origin}/tests/{name}" + ("?" + urllib.parse.urlencode(params) if params else "")
-    target_url = fixture_url if width == 800 and not params else "about:blank"
-    request = urllib.request.Request(
-        f"http://127.0.0.1:{port}/json/new?{urllib.parse.quote(target_url, safe=':/?=&')}", method="PUT")
+    fixture_url = f"{ORIGIN}/tests/{name}" + ("?" + urllib.parse.urlencode(params) if params else "")
+    request = urllib.request.Request(f"http://127.0.0.1:{port}/json/new?about:blank", method="PUT")
     with urllib.request.urlopen(request, timeout=30) as response:
         target = json.load(response)
-    page = Socket(target["webSocketDebuggerUrl"])
+    page = FixturePage(target["webSocketDebuggerUrl"])
     try:
-        if target_url == "about:blank":
+        if width != 800 or params:
             page.call("Emulation.setDeviceMetricsOverride", width=width, height=height,
                       deviceScaleFactor=1, mobile=width <= 760)
             if not header_only:
                 page.call("Emulation.setEmulatedMedia", features=[
                     {"name": "prefers-reduced-motion", "value": "reduce"}])
-            page.call("Page.bringToFront")
-            page.call("Page.navigate", url=fixture_url)
+        page.call("Page.bringToFront")
+        page.call("Page.navigate", url=fixture_url)
         deadline = time.monotonic() + TIMEOUT
         text = ""
         while time.monotonic() < deadline:
@@ -232,37 +279,22 @@ def run_fixture(port, origin, name, width=800, height=600, *, header_only=False,
                               returnByValue=True)["result"].get("value", "")
             text = value.strip()
             if selection and text == "READY":
-                return check_board_selection(page, origin)
-            if text.startswith(("PASS", "FAIL")):
+                return check_board_selection(page, ORIGIN)
+            if text.startswith("PASS"):
                 return text
-            time.sleep(0.25)
-        return "FAIL: timed out; last result: " + text
+            if text.startswith("FAIL"):
+                break
+            page.wait(0.25)
+        else:
+            text = "FAIL: timed out; last result: " + text
+        return text + (f" Failed requests: {page.failed}" if page.failed else "")
     finally:
         page.close()
         urllib.request.urlopen(f"http://127.0.0.1:{port}/json/close/{target['id']}", timeout=30).close()
 
 
-class QuietHandler(http.server.SimpleHTTPRequestHandler):
-    def log_message(self, *args):
-        pass
-
-
-class QuietServer(http.server.ThreadingHTTPServer):
-    # Chrome opens several connections at once. With socketserver's default backlog of 5, a
-    # brief accept stall makes Windows refuse some, and the page runs without those scripts.
-    request_queue_size = 128
-
-    def handle_error(self, request, client_address):
-        if not isinstance(sys.exc_info()[1], ConnectionError):
-            super().handle_error(request, client_address)
-
-
 def main(names, *, quarantined_only=False):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    handler = functools.partial(QuietHandler, directory=str(ROOT))
-    server = QuietServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    origin = f"http://127.0.0.1:{server.server_address[1]}"
     profile = tempfile.mkdtemp(prefix="phalanx-fixtures-")
     browser = subprocess.Popen(
         [find_browser(), "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
@@ -286,7 +318,7 @@ def main(names, *, quarantined_only=False):
         port = int(port_text.split()[0])
         if quarantined_only:
             for name in names or QUARANTINED_FIXTURES:
-                outcome = run_fixture(port, origin, name)
+                outcome = run_fixture(port, name)
                 print(f"{name} (800px, quarantine): {outcome}", flush=True)
                 failures += not outcome.startswith("PASS")
             return int(failures > 0)
@@ -296,11 +328,11 @@ def main(names, *, quarantined_only=False):
                 continue
             viewports = BOARD_VIEWPORTS if name == "operator-board-fixture.html" else ((800, False),)
             for width, header_only in viewports:
-                outcome = run_fixture(port, origin, name, width, header_only=header_only)
+                outcome = run_fixture(port, name, width, header_only=header_only)
                 print(f"{name} ({width}px): {outcome}", flush=True)
                 failures += not outcome.startswith("PASS")
             if name == "operator-board-fixture.html":
-                outcome = run_fixture(port, origin, name, selection=True)
+                outcome = run_fixture(port, name, selection=True)
                 print(f"{name} (native selection): {outcome}", flush=True)
                 failures += not outcome.startswith("PASS")
     finally:
@@ -309,7 +341,6 @@ def main(names, *, quarantined_only=False):
             browser.wait(timeout=30)
         except subprocess.TimeoutExpired:
             browser.kill()
-        server.shutdown()
         shutil.rmtree(profile, ignore_errors=True)
     return 1 if failures else 0
 

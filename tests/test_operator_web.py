@@ -75,6 +75,20 @@ assert(!notice.hidden);
         scripts = [line for line in (STATIC / "operator-board.html").read_text(encoding="utf-8").splitlines()
                    if "<script" in line]
         self.assertIn("operator-helpers.js", scripts[0], "The listener must run before the scripts it watches")
+        self.assertIn("operator-shell.js", scripts[-1], "The last script reports a lost helpers script")
+
+    def test_a_lost_helpers_script_shows_the_reload_notice(self):
+        script = r"""
+const assert = require('node:assert/strict');
+globalThis.window = globalThis;
+const notice = {hidden: true};
+globalThis.document = {querySelector: selector => selector === '#operator-load-error' ? notice : null};
+require(process.argv[1]);
+assert(!notice.hidden);
+"""
+        result = subprocess.run(["node", "-e", script, str(STATIC / "operator-shell.js")],
+                                capture_output=True, text=True, timeout=REQUEST_TIMEOUT)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 @unittest.skipUnless(shutil.which("node"), "Node.js runs the browser helper")
