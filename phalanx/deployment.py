@@ -268,4 +268,5 @@ def run_deploy(args):
         from .windows_reconciler import contain_reconciler
 
         contain_reconciler()
-    return run_service(path, config, env, args.service, once=args.once, go_binary=args.go_binary, log=args.log)
+    return run_service(path, config, env, args.service, once=args.once, go_binary=args.go_binary,
+                       log=getattr(args, "log", None))

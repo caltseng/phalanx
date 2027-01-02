@@ -42,12 +42,10 @@ flowchart LR
 ```
 
 Arrows name the caller, not an API push channel. Scribe uses [adaptive polling](../DASHBOARD.md#performance-and-data).
-Native sessions verify their own runtime bindings; the API does not attest those
-identities. Captains inspect native sessions themselves; writers submit their own results. The
-reconciler does not launch sessions or merge PRs. Its only GitHub writes are
-[source-issue closures](direct-path.md#run-the-github-reconciler) after a verified full delivery.
-The [Windows deployment launcher](self-host.md#windows-reconciler-restart) owns the
-reconciler process tree. Server transactions remain the boundary for complete writes.
+Native sessions verify runtime bindings, Captains inspect sessions, and writers submit
+results. The reconciler's only GitHub writes are [source-issue closures](direct-path.md#run-the-github-reconciler)
+after verified delivery. The [Windows launcher](self-host.md#windows-reconciler-restart)
+owns the reconciler process tree. Server transactions protect writes.
 
 | Boundary | Authoritative state / responsibility | Implementation |
 | --- | --- | --- |

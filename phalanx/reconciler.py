@@ -797,15 +797,17 @@ def configure_reconcile_parser(parser):
 
 
 def run_reconcile(args):
-    if args.status or args.restart:
+    restart = getattr(args, "restart", False)
+    log = getattr(args, "log", None)
+    if args.status or restart:
         state = args.state
         if state is None:
             if args.config is not None:
                 raise ReconcilerError("Pass --state with an explicit --config")
             state = resolve_home(args.home) / "reconciler"
-        if args.log is not None:
+        if log is not None:
             raise ReconcilerError("--log applies only when running the reconciler")
-        if args.restart:
+        if restart:
             if not args.windows_task or args.since is not None:
                 raise ReconcilerError("--restart requires --windows-task and sets its own cutoff")
             from .reconciler_status import restart_windows_task
@@ -834,12 +836,12 @@ def run_reconcile(args):
         reconciler = Reconciler(config, args.state, APIClient(config["base_url"], runner_token),
                                 github_token=github_token, notify=command_notifier(config.get("notify_command")),
                                 config_path=args.config)
-        result = reconciler.run(threading.Event(), once=args.once, log=args.log)
+        result = reconciler.run(threading.Event(), once=args.once, log=log)
     except KeyboardInterrupt:
         print("reconciler stopped", file=sys.stderr)
         return 0
     except (OSError, ReconcilerError) as error:
-        if args.log is not None:
+        if log is not None:
             # Task Scheduler can discard stderr. Keep startup errors available independently
             # of the pass log, which can itself be locked or inaccessible.
             try:
