@@ -378,11 +378,12 @@
       const boxes = handOff.map(node => [node.getBoundingClientRect(), node.closest(".row").getBoundingClientRect()]);
       assert(boxes.every(([box, row]) => box.top - row.top >= 3 && row.bottom - box.bottom >= 3 &&
         box.left === boxes[0][0].left), "Handoff buttons line up and keep clear space inside their rows");
-      const rowHeight = boxes[0][1].height;
-      handOff[0].style.display = "none";
-      assert(handOff[0].closest(".row").getBoundingClientRect().height === rowHeight,
-        "The handoff button does not make its row taller");
-      handOff[0].style.display = "";
+      for (const [index, node] of handOff.entries()) {
+        node.style.display = "none";
+        assert(Math.abs(node.closest(".row").getBoundingClientRect().height - boxes[index][1].height) < .5,
+          "The handoff button does not make its row taller");
+        node.style.display = "";
+      }
       sourceButton.focus();
       await openHandoff();
       const { destination, shift, reason } = handoffForm.elements;

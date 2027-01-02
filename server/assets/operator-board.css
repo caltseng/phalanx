@@ -588,10 +588,12 @@ body { margin: 0; }
   .closed .cancelled .line > .repo { order: 2; }
   .closed .cancelled .line > .stage::before { content: "\00b7"; }
 }
-/* Too narrow for the name and button together: the button sits beside the compactions instead. */
+/* Too narrow for the name and button together: the button ends the last line, which always has text. */
 @media (width <= 374px) {
   .captains .line > .captain-name { grid-column: 2 / -1; }
-  .phalanx-board .captains .hand-off { grid-row: 3; margin-block: -3px; }
+  .captains .line > .reason { grid-column: 2 / -2; }
+  .phalanx-board .captains .hand-off { grid-row: 4; margin-block: -5px 0; }
+  .captains .hand-off::before { inset: -19px 0 -5px; }
 }
 
 /* Sign-in card and report dialog. */
