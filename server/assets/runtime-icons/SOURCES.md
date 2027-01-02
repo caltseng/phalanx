@@ -12,11 +12,11 @@ don't draw substitute marks.
 | `github-copilot-app-64.png` | `copilot-app` | Same app, `icons/64x64.png` | `9e562f7ebd6d5b7fb7436a79ddfff286aa0f5ee99a5483c70eabc5f7c0cd2b55` |
 | `codex-app-32.png` | `codex` | App icon on OpenAI's Codex page, <https://openai.com/codex/> (`Blossom_4k_Icon_1.png`, rendered by OpenAI's CDN at `?w=32&fm=png`) | `29264720b127304142c9b624899b182baf1cacc71739d29a7f56fa1ac3eee05e` |
 | `codex-app-64.png` | `codex` | Same asset at `?w=64&fm=png` | `56f1303a3dd8dd33b5a2ba976f4e307fa9c85f5214d699c8c89b167b11141847` |
-| `claude-app-32.png` | `claude-code` | Claude symbol PNG supplied by the Phalanx owner on 2027-01-02 (960×960, transparent, SHA-256 `0a445d1d1eeb36f0781adf7920ec2f83a46f2be00cd0f260187b7a0106bbf4fb`), prepared as below at 32×32 | `8d7213ad00ee1420b8e13f3ea268fa4f0c584dae0a9cb511c932c48fb3126a96` |
-| `claude-app-64.png` | `claude-code` | Same image, prepared as below at 64×64 | `862934affb515dcc209beae3219e1808ab2db04ec5f96132861642d288fd7024` |
+| `claude-app-32.png` | `claude-code` | Claude symbol PNG supplied by the Phalanx owner on 2027-01-02 (960×960, transparent, SHA-256 `0a445d1d1eeb36f0781adf7920ec2f83a46f2be00cd0f260187b7a0106bbf4fb`), prepared as below at 32×32 | `4e67b08061e128175c4db1ac11ec53d6462beda63c861c6c69a25197d08e542a` |
+| `claude-app-64.png` | `claude-code` | Same image, prepared as below at 64×64 | `2bc4f69ecd3ac0997184d97fd0ad2b7db45cbe9490f4532416ccbd0cb5e76497` |
 
 The Claude symbol keeps its shape, color and proportions. It is scaled to 13/16 of the
-tile (bicubic) and centered on an opaque white square whose corners are rounded at 7/32
+tile (bilinear) and centered on an opaque white square whose corners are rounded at 7/32
 of its side; only the area outside those corners is transparent.
 
 OpenAI now ships the Codex desktop app as the ChatGPT desktop app

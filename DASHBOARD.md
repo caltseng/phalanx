@@ -49,8 +49,8 @@ Use runtime/platform-neutral language and icons plus text, never color alone.
 Full keyboard navigation, visible focus, WCAG 2.2 AA contrast and reduced motion apply.
 Up/down or j/k navigate rows, Enter expands, Escape collapses. Narrow layouts place full
 questions, wait text and links below metadata. No third-party scripts, fonts or
-analytics; preserve strict CSP. Browser storage holds only the theme choice and an
-opted-in remembered token.
+analytics; preserve strict CSP. Browser storage holds only the theme choice, open
+Captains' helmet colors and an opted-in remembered token.
 
 Light/dark follow the system with an Auto/Dark/Light override. Restrained thematic
 motion never moves row text or layout, stays in phase across refreshes and stops under
@@ -147,8 +147,10 @@ stale ones; ended Captains sit in a collapsed disclosure. Show heartbeat, wakes 
 focus/handoff; show compactions only when the runtime reports a verified count.
 Full-width desktop Captain and work rows stay on one line. Stable colored helmets
 identify Captains across active and completed work and link only eligible recorded
-chats; Copilot app and Codex runtimes show their vendors' unmodified app icons and Claude
-Code shows the Claude symbol on white (sources and terms in
+chats. Each open Captain reserves a distinct helmet color until it ends, saved per browser
+so reloads, tabs and views agree; ended Captains use a color derived from their ID. The short
+ID stays visible or appears on hover and focus. Copilot app and Codex runtimes show their vendors' unmodified app icons and
+Claude Code shows the Claude symbol on white (sources and terms in
 `server/assets/runtime-icons/SOURCES.md`), other tooling a generic named glyph. Work rows reserve fixed icon slots before the title so the
 helmet and tool icon align even when titles truncate. Captain rows alone show reported machine markers,
 with a separate icon/machine legend. Missing historical machine identity is omitted,

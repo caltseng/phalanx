@@ -124,8 +124,13 @@
       text: "Captain unassigned" });
     if (detailed) return captainReference(id, captains);
     const captain = captains.find(row => row.id === id);
-    return h("span", { class: "item-captain", title: id },
-      captainHelmet(id, captain, "item-captain:" + item.id),
+    const helmet = captainHelmet(id, captain, "item-captain:" + item.id);
+    if (!sessionTarget(captain).url) {
+      // The row shows no Captain ID, so a helmet without a link still takes focus to reveal it.
+      helmet.tabIndex = 0;
+      helmet.setAttribute("role", "link");
+    }
+    return h("span", { class: "item-captain", title: id }, helmet,
       runtimeIcon(captain?.runtime || item.writer?.runtime));
   }
 
